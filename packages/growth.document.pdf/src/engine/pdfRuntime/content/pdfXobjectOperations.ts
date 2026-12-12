@@ -24,10 +24,14 @@ function appendPdfImageMask(context, stream, encoding) {
     context.renderOps.push(command);
     return true;
 }
+function imageOccurrenceId(pageNumber, target) {
+    const anchor = target.nodeId ?? [target.streamObjectNumber,target.streamGenerationNumber,target.transformOperatorIndex].join(':');
+    return `pdf-image-occurrence:${pageNumber}:${anchor}`;
+}
 function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
     const edit = alternate ? undefined : context.currentImageEditContext?.(name);
     const occurrenceId = edit
-        ? `pdf-image-occurrence:${context.pageNumber}:${edit.target.streamObjectNumber}:${edit.target.streamGenerationNumber}:${edit.target.operatorIndex}`
+        ? imageOccurrenceId(context.pageNumber, edit.target)
         : `pdf-image-occurrence:${context.pageNumber}:render:${context.images.size}`;
     const image = createPdfImageResourceSnapshot({
         filePath: context.filePath,
@@ -47,6 +51,8 @@ function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
     if (context.astSelection) image.astSelection = context.astSelection;
     const paintOrder = context.currentPaintOrder?.();
     if (paintOrder !== undefined) image.paintOrder = paintOrder;
+    const hitClips=context.currentImageClips?.();
+    if (hitClips===null || hitClips?.length) image.hitClips=hitClips;
     context.images.set(occurrenceId, image);
     return image;
 }
@@ -198,10 +204,12 @@ export function appendPdfInlineImage(context, dict, data) {
     const edit = context.currentImageEditContext?.(pdfInlineImageEditName);
     if (!edit) return;
     const resourceId = pdfInlineImageResourceId(context.pageNumber, edit.target);
-    const occurrenceId = `pdf-image-occurrence:${context.pageNumber}:${edit.target.streamObjectNumber}:${edit.target.streamGenerationNumber}:${edit.target.operatorIndex}`;
+    const occurrenceId = imageOccurrenceId(context.pageNumber, edit.target);
+    const hitClips=context.currentImageClips?.();
     context.images.set(occurrenceId, {
         resourceId,
         occurrenceId,
+        ...(hitClips===null || hitClips?.length ? {hitClips} : {}),
         name: pdfInlineImageEditName,
         pageNumber: context.pageNumber,
         width: command.width,

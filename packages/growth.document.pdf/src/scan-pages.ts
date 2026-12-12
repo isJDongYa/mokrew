@@ -1,5 +1,6 @@
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
+import { crc32 } from 'node:zlib';
 import { zipSync } from 'fflate';
 import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntime/pdfEngine.js';
 import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
@@ -122,7 +123,29 @@ function safeName(value: string) {
   name = name.replace(/^[\s.]+|[\s.]+$/gu, '') || 'PDF';
   return /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(name) ? '_' + name : name;
 }
-export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal) {
+// Canvas PNG encoders may emit a fixed 96 dpi. Preserve the chosen physical size in pHYs.
+export function pdfPngDensity(png:Buffer,dpi:number) {
+  const chunk=Buffer.alloc(21);
+  chunk.writeUInt32BE(9,0);
+  chunk.write('pHYs',4);
+  const metre=Math.round(dpi/.0254);
+  chunk.writeUInt32BE(metre,8);
+  chunk.writeUInt32BE(metre,12);
+  chunk[16]=1;
+  chunk.writeUInt32BE(crc32(chunk.subarray(4,17)),17);
+  const parts=[png.subarray(0,8)];
+  for (let offset=8;offset<png.length;) {
+    const type=png.toString('ascii',offset+4,offset+8);
+    const end=offset+12+png.readUInt32BE(offset);
+    if (type!=='pHYs') parts.push(png.subarray(offset,end));
+    if (type==='IHDR') parts.push(chunk);
+    offset=end;
+  }
+  return Buffer.concat(parts);
+}
+
+export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal,
+  render?:(page:number)=>Promise<Uint8Array>) {
   const pages=request.pageNumbers;
   if (!Array.isArray(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
     throw new RangeError('Select valid pages to export PDF images');
@@ -148,7 +171,7 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
         values.push({mimeType:image.mimeType,bytes:image.buffer});
       }
     } else if (request.mode==='page') {
-      const bytes = await renderScanPage(source,page,raster,signal);
+      const bytes = render ? await render(page) : await renderScanPage(source,page,raster,signal);
       total += bytes.byteLength;
       if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
       values = [{ mimeType: 'image/png', bytes }];

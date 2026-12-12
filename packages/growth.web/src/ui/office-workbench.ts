@@ -69,6 +69,7 @@ export type SheetSelection = {
 
 export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; sectionId?: string; textRange?: { start: number; end: number } };
 
+export type PdfSelectedWidget = { field: Fields; widget: Fields };
 export type PdfSelection = {
   page: number;
   point?: { x: number; y: number };
@@ -78,13 +79,16 @@ export type PdfSelection = {
   selectedText?: boolean;
   textRange?: { start: number; end: number };
   nativeTextRange?: { anchor:{ item: Fields; offset: number }; focus:{ item: Fields; offset: number } };
+  textStyleRanges?: readonly {text:Fields;start:number;end:number}[];
   text?: Fields;
+  textBlocks?: readonly Fields[];
   image?: Fields;
   path?: Fields;
   form?: Fields;
   objects?: readonly PdfObjectPick[];
   annotation?: Fields;
   field?: Fields;
+  fieldWidgets?: readonly PdfSelectedWidget[];
 };
 
 export const typefaces = ['Aptos', 'Arial', 'Calibri', 'Cambria', 'Georgia', 'Helvetica', 'Times New Roman',

@@ -73,6 +73,8 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         widths,
         cidWidths,
         defaultWidth,
+        ascent: numericValue(dictValue(objects,descriptor,'Ascent')) ?? 800,
+        descent: numericValue(dictValue(objects,descriptor,'Descent')) ?? -200,
         toUnicode,
         encoding: encodingMaps.unicode,
         encodingGlyphNames: encodingMaps.glyphNames,

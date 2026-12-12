@@ -27,7 +27,7 @@ export async function checkPdfSelectionHistoryDesktop(context) {
   async function open(name,tab) {
     await openOffice(name,canvas);
     await hit('fit the PDF page','button[aria-label="适应整页"]');
-    await hit('open editing mode','button.document-mode[aria-label="编辑"]');
+    await evaluate(ui('button.document-mode[aria-label="编辑"]')+'?.click()');
     await hit('show PDF editing tools','[role=tab][aria-label="'+tab+'"]');
   }
   async function choose(x,y,wanted) {

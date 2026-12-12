@@ -5,7 +5,7 @@ import {
 import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { createParsedPdfDocumentFromModel } from '../document/pdfParsedDocument.js';
 import type { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
-import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
+import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction } from '../font/pdfTextRun.js';
 import { invertPdfMatrix, multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
 import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
@@ -33,8 +33,12 @@ export type PdfTextBlockGeometryCommand = {
     target: Position;
     dx?: number;
     dy?: number;
+    rotationDelta?: number;
     width?: number;
+    height?: number;
+    scaleGlyphs?: boolean;
     text?: string;
+    runTexts?: string[];
 };
 type ObservedRun = {
     stream: { objectNumber: number; generationNumber: number };
@@ -44,7 +48,7 @@ type ObservedRun = {
     textMatrix: Matrix;
     textState: TextState;
     font: Font;
-    decoded: { advance: number; text: string; vertical: boolean };
+    decoded: ReturnType<typeof decodeAndMeasurePdfText>;
 };
 type Run = ObservedRun & { sourceMatrix: Matrix };
 type Reflow = { text: string; first: Run; origin: number[]; lineHeight: number; scaleX: number; leadingBlanks: number; trailingBlanks: number };
@@ -58,6 +62,9 @@ type Block = {
     text: string;
     reflow?: Reflow;
     storedWidth?: number;
+    storedHeight?: number;
+    minimumHeight: number;
+    mixedInline: boolean;
 };
 
 const showOperators = new Set(['Tj', 'TJ', "'", '"']);
@@ -174,7 +181,7 @@ function blockLines(runs: Run[], marker?: Record<string, unknown>) {
         && storedGaps.every(value => typeof value === 'string' && /^[ \n]*$/u.test(value))
         && storedGaps.reduce((length, gap) => length + gap.length, 0) <= 4000 ? storedGaps : undefined;
     const head = gaps?.[0] ?? '', tail = gaps?.at(-1) ?? '';
-    const text = baselines.map(({ text }, index) => (gaps?.[index] ?? (index ? ' ' : '')) + text).join('') + tail;
+    const text = baselines.map(({ text }, index) => (gaps?.[index] ?? (index ? '\n' : '')) + text).join('') + tail;
     const storedLeading = gaps ? marker?.LineHeight : undefined;
     const lineHeight = typeof storedLeading === 'number' && Number.isFinite(storedLeading) ? storedLeading
         : breakCount ? (baselines[0]!.y - baselines.at(-1)!.y) / breakCount
@@ -251,18 +258,38 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
             const marker = body.map(geometryMarker).find(value => value !== undefined);
             const firstShow = runs[0]!.operatorIndex;
             const lastShow = runs.at(-1)!.operatorIndex;
-            const styleSafe = !body.some(op => markupOperators.has(op.operator)) && nodes.slice(firstShow + 1, lastShow).every(op =>
+            const textSafe = runs.every(run => !pdfNativeTextEditRestriction(run.font,run.decoded,run.textState.renderingMode));
+            const styleSafe = textSafe && !body.some(op => markupOperators.has(op.operator)) && nodes.slice(firstShow + 1, lastShow).every(op =>
                 showOperators.has(op.operator) || positionOperators.has(op.operator) || textSetup.has(op.operator) || !!geometryMarker(op));
-            const reflow = styleSafe ? blockLines(runs, marker) : undefined;
+            const reflow = styleSafe && marker?.Mixed !== true ? blockLines(runs, marker) : undefined;
+            const gaps = marker?.Gaps;
+            const marked = marker?.Mixed === true && Array.isArray(gaps) && gaps.length === runs.length + 1
+                && gaps.every(gap => typeof gap === 'string' && /^[ \n]*$/u.test(gap))
+                && gaps.join('').length <= 4000;
+            const mixedInline = textSafe && !reflow && (marked || runs.length > 1) && runs.every(run =>
+                close(run.sourceMatrix[1], 0) && close(run.sourceMatrix[2], 0) && !run.decoded.vertical
+                && run.sourceMatrix[0] > 0 && run.sourceMatrix[3] > 0 && run.textState.fontSize > 0
+                && run.textState.horizontalScale > 0 && run.sourceMatrix.slice(0,4).every((v,i)=>close(v,runs[0]!.sourceMatrix[i]!)))
+                && !body.some(op => markupOperators.has(op.operator))
+                && nodes.slice(firstShow + 1, lastShow + 1).every(op =>
+                    op.operator === 'Tj' || op.operator === 'TJ' || marked && op.operator === 'Tm'
+                    || textSetup.has(op.operator) || paintSetup.has(op.operator));
+            const mixedText = mixedInline && marked
+                ? runs.map((run,i)=>gaps[i]+run.decoded.text).join('')+gaps.at(-1) : undefined;
             const stored = marker?.Width;
-            const storedWidth = reflow && typeof stored === 'number' && Number.isFinite(stored) && stored >= 1 ? stored : undefined;
-            if (storedWidth !== undefined && reflow) {
-                bounds[2] = bounds[0] + storedWidth;
-                bounds[3] += reflow.leadingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
-                bounds[1] -= reflow.trailingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
+            const storedWidth = (reflow || mixedInline) && typeof stored === 'number' && Number.isFinite(stored) && stored >= 1 ? stored : undefined;
+            const height = marker?.Height;
+            const storedHeight = (reflow || mixedInline) && typeof height === 'number' && Number.isFinite(height) && height >= 1 ? height : undefined;
+            const blankSpace=reflow ? (reflow.leadingBlanks+reflow.trailingBlanks)*reflow.lineHeight*reflow.first.sourceMatrix[3]! : 0;
+            const minimumHeight=bounds[3]-bounds[1]+blankSpace;
+            if ((reflow || mixedInline) && (storedWidth !== undefined || storedHeight !== undefined)) {
+                if (storedWidth !== undefined) bounds[2] = bounds[0] + storedWidth;
+                if (reflow) bounds[3] += reflow.leadingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
+                if (reflow) bounds[1] -= reflow.trailingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
+                if (storedHeight !== undefined) bounds[1] = bounds[3] - storedHeight;
             }
-            blocks.push({ source, stream, first: begin, last: index, runs, bounds, reflow, storedWidth,
-                text: reflow?.text ?? runs.map(run => run.decoded.text).join(' ') });
+            blocks.push({ source, stream, first: begin, last: index, runs, bounds, reflow, storedWidth, storedHeight, minimumHeight, mixedInline,
+                text: reflow?.text ?? mixedText ?? runs.map(run => run.decoded.text).join(mixedInline ? '' : ' ') });
         }
     }
     return blocks;
@@ -288,8 +315,14 @@ export function projectPdfTextBlocks(model: Model, page: Page, observed: Observe
             text: block.text,
             bounds: block.bounds,
             canMove: true,
-            canResize: Boolean(block.reflow),
+            canRotate: block.runs.every(run=>!run.decoded.vertical),
+            rotation: Math.atan2(first.sourceMatrix[1],first.sourceMatrix[0])*180/Math.PI,
+            canResize: Boolean(block.reflow || block.mixedInline),
             canEditText: Boolean(block.reflow),
+            ...(block.storedWidth !== undefined ? { hasExplicitWidth: true } : {}),
+            ...(block.storedHeight !== undefined ? { hasExplicitHeight: true } : {}),
+            ...(block.reflow ? { lineHeight:block.reflow.lineHeight*block.reflow.first.sourceMatrix[3]!, minimumHeight:block.minimumHeight } : {}),
+            ...(block.mixedInline ? { canEditInlineRanges: true } : {}),
             members,
         };
     });
@@ -300,17 +333,24 @@ export function validatePdfTextBlockGeometry(command: PdfTextBlockGeometryComman
         || !command.target || !Number.isSafeInteger(command.target.streamObjectNumber)
         || !Number.isSafeInteger(command.target.streamGenerationNumber) || !Number.isSafeInteger(command.target.operatorIndex)
         || !Number.isSafeInteger(command.target.textOperandIndex)) throw new TypeError('请选择有效的 PDF 原生文字块。');
-    if ([command.dx, command.dy, command.width, command.text].every(value => value === undefined)
+    if ([command.dx, command.dy, command.width, command.height, command.text, command.rotationDelta].every(value => value === undefined)
         || [command.dx, command.dy].some(value => value !== undefined && (!Number.isFinite(value) || Math.abs(value) > 14400))
-        || (command.width !== undefined && (!Number.isFinite(command.width) || command.width < 1 || command.width > 14400))) {
+        || (command.rotationDelta !== undefined && (!Number.isFinite(command.rotationDelta) || Math.abs(command.rotationDelta)>360))
+        || [command.width,command.height].some(value=>value!==undefined && (!Number.isFinite(value) || value<1 || value>14400))
+        || (command.scaleGlyphs!==undefined && typeof command.scaleGlyphs!=='boolean')
+        || command.scaleGlyphs && (command.text!==undefined || command.width===undefined && command.height===undefined)) {
         throw new RangeError('PDF 文字块的尺寸或位移无效。');
+    }
+    if (command.runTexts !== undefined && (!Array.isArray(command.runTexts) || command.runTexts.length > 4000
+        || command.runTexts.some(part=>typeof part !== 'string') || command.runTexts.join('') !== command.text)) {
+        throw new Error('文字样式范围与当前内容不一致。');
     }
     if (command.text !== undefined && (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 4000)) {
         throw new RangeError('请输入不超过 4000 字符且包含可见字符的 PDF 文字。');
     }
 }
 
-function spacingBetweenLines(text: string, lines: string[]): string[] {
+export function spacingBetweenLines(text: string, lines: string[]): string[] {
     let offset = 0;
     const gaps: string[] = [];
     for (const line of lines) {
@@ -322,6 +362,82 @@ function spacingBetweenLines(text: string, lines: string[]): string[] {
     gaps.push(text.slice(offset));
     if (gaps.some(gap => !/^[ \n]*$/u.test(gap))) throw new Error('无法在保留全文时重排此文字块。');
     return gaps;
+}
+
+// Each show operator stays under its original font, paint and text-state operators.
+// Line breaks are layout information, never encoded as glyphs in a PDF string.
+function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, width: number, height: number | undefined,
+    transform: (matrix:number[])=>number[]): Draft[] {
+    const { runs, first, last, stream } = block;
+    const baseline = runs[0]!;
+    const contents = (command.text ?? block.text).replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
+    const original = runs.map(run=>run.decoded.text);
+    const gaps = spacingBetweenLines(block.text,original);
+    const pieces = command.runTexts ?? original.map((part,i)=>gaps[i]+part+(i===runs.length-1 ? gaps.at(-1) : ''));
+    if (pieces.length !== runs.length || pieces.join('').replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ') !== contents) {
+        throw new Error('请重新选择当前修订的文字样式范围。');
+    }
+    const size = Math.max(...runs.map(run=>run.textState.fontSize));
+    const leading = size*1.2;
+    const [sx,,,sy] = baseline.sourceMatrix;
+    const start = (gaps[0]!.split('\n').length-1)*leading;
+    const displayed: string[] = [];
+    const body: Draft[] = [];
+    let x=0, line=0, next=0;
+    for (let index=first+1;index<last;index++) {
+        const op=stream.nodes[index]!;
+        if (positionOperators.has(op.operator) || geometryMarker(op)) continue;
+        if (!showOperators.has(op.operator)) { body.push(op); continue; }
+        let keepId=true;
+        while (runs[next]?.operatorIndex===index) {
+            const run=runs[next]!;
+            const piece=pieces[next++]!.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
+            const measure=(text:string)=>{
+                const codes=encodePdfTextForFont(text,run.font);
+                const metrics=decodeAndMeasurePdfText(codes,run.font,run.textState);
+                if(metrics.text!==text) throw new Error('当前字体无法保留所输入的原生文字。');
+                return { codes, advance:metrics.advance };
+            };
+            const put=(part:string)=>{
+                if (!part) return;
+                const {codes,advance}=measure(part);
+                body.push(draft('Tm',transform(multiplyPdfMatrix(baseline.textMatrix,[1,0,0,1,x,start-line*leading]))),
+                    {...draft('Tj',[codes]),...(keepId ? {meta:op.meta}: {})});
+                keepId=false;
+                displayed.push(part);
+                x+=advance;
+            };
+            let part='',pending=0;
+            for (const token of piece.match(/[^\n ]+|[ ]+|\n/gu) ?? []) {
+                if (token!=='\n' && token.trim()) {
+                    const tokenWidth=measure(token).advance;
+                    if (tokenWidth*sx<=width+.01 && (x+pending+tokenWidth)*sx>width+.01) {
+                        put(part); part=''; pending=0; line++; x=0;
+                    }
+                }
+                for (const character of token) {
+                    if (character==='\n') {
+                        put(part); part=''; pending=0; line++; x=0; continue;
+                    }
+                    const {advance}=measure(character);
+                    if (advance*sx>width+.01) throw new Error('文字超出了当前框的宽度。请扩大文字框。');
+                    if ((x+pending+advance)*sx>width+.01) {
+                        put(part); part=''; pending=0; line++; x=0;
+                    }
+                    part+=character;
+                    pending+=advance;
+                }
+            }
+            put(part);
+        }
+    }
+    if (next!==runs.length || !displayed.length || displayed.length>4000
+        || (line*leading+size*1.04)*sy>(height ?? 14400)+.01) {
+        throw new Error('文字超出了当前框的高度。请扩大文字框、减小字号或取消。');
+    }
+    body.unshift(draft('DP',[pdfName(widthMarker),pdfDict({Mixed:true, Width:width, LineHeight:leading,
+        Gaps:spacingBetweenLines(contents,displayed), ...(height!==undefined ? {Height:height}: {})})]));
+    return body;
 }
 
 export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeometryCommand, environmentBonds?: unknown) {
@@ -342,43 +458,95 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     if (!block) throw new Error('此文字块已变化或含有不能独立移动的内容。');
     const { stream, source, first, last, runs, reflow } = block;
     const requestedWidth = command.width;
+    const requestedHeight = command.height;
     const dx = command.dx ?? 0;
     const dy = command.dy ?? 0;
+    const rotation = (command.rotationDelta ?? 0)%360;
+    if (rotation && runs.some(run=>run.decoded.vertical)) throw new Error('竖排文字块的原生旋转暂不可用。');
     const text = command.text?.replace(/\r\n?/gu, '\n').replace(/\t/gu, '    ');
-    if ((requestedWidth !== undefined || text !== undefined) && !reflow) throw new Error('此文字块的字体或版面无法在保持源式样时重排。');
+    if ((requestedWidth !== undefined || requestedHeight !== undefined || text !== undefined) && !reflow && !block.mixedInline) {
+        throw new Error('此文字块的字体或版面无法在保持源式样时调整尺寸。');
+    }
     const currentWidth = block.storedWidth ?? block.bounds[2] - block.bounds[0];
+    const currentHeight = block.storedHeight ?? block.bounds[3] - block.bounds[1];
     const width = requestedWidth ?? currentWidth;
-    const resize = !close(width, currentWidth) || (text !== undefined && text !== block.text);
-    if (!resize && !dx && !dy) return { objects: [] };
-    const pageMatrix = pdfPageUserSpaceTransform(page);
+    const height = requestedHeight ?? currentHeight;
+    const widthChanged=!close(width,currentWidth);
+    const dimensionsChanged = widthChanged || !close(height,currentHeight);
+    const glyphScaling = command.scaleGlyphs===true && dimensionsChanged;
+    const heightOnly = !glyphScaling && dimensionsChanged && !widthChanged && text===undefined;
+    const resize = !glyphScaling && !heightOnly && (dimensionsChanged || text!==undefined && text!==block.text);
+    if (!resize && !heightOnly && !glyphScaling && !dx && !dy && !rotation) return { objects: [] };
+    if (heightOnly && height+.01<block.minimumHeight) {
+        throw new Error('文字超出了当前框的高度。请扩大文字框、减小字号或取消。');
+    }
+    const pageMatrix = pdfPageUserSpaceTransform(page) as Matrix;
     const inverse = invertPdfMatrix(runs[0]!.ctm)!;
     const [newDx, newDy] = distance(...distance(dx, dy, pageMatrix), inverse);
-    const translate = (matrix: number[]) => matrix.map((value, index) => value + (index === 4 ? newDx : index === 5 ? newDy : 0));
-    const shifted = (operation: ContentOperation): Draft => ({ ...operation, operands: translate(operation.operands as number[]) });
+    const [left,bottom,right,top]=block.bounds;
+    const scaleX=glyphScaling ? width/currentWidth : 1;
+    const scaleY=glyphScaling ? height/currentHeight : 1;
+    const scale:Matrix=[scaleX,0,0,scaleY,left*(1-scaleX),top*(1-scaleY)];
+    let pageTransform:number[]=scale;
+    if (rotation) {
+        const x=(left+right)/2,y=(bottom+top)/2;
+        const radians=rotation*Math.PI/180;
+        const c=Math.cos(radians),s=Math.sin(radians);
+        const turn:Matrix=[c,s,-s,c,x-x*c+y*s,y-x*s-y*c];
+        pageTransform=multiplyPdfMatrix(turn,scale);
+    }
+    let localTransform: number[] | undefined;
+    if (glyphScaling || rotation) {
+        const textToPage=multiplyPdfMatrix(invertPdfMatrix(pageMatrix) as Matrix,runs[0]!.ctm) as Matrix;
+        localTransform=multiplyPdfMatrix(invertPdfMatrix(textToPage)!,multiplyPdfMatrix(pageTransform,textToPage));
+    }
+    const transform = (matrix: number[]) => {
+        const result=localTransform ? multiplyPdfMatrix(localTransform,matrix) : [...matrix];
+        result[4]!+=newDx;
+        result[5]!+=newDy;
+        return result;
+    };
+    const shifted = (operation: ContentOperation): Draft => ({ ...operation, operands: transform(operation.operands as number[]) });
     const body = stream.nodes.slice(first + 1, last);
     let replacement: Draft[];
     if (!resize) {
         const firstMatrix = body.findIndex(op => op.operator === 'Tm');
         const firstShow = runs[0]!.operatorIndex - first - 1;
-        replacement = body.map(op => op.operator === 'Tm' ? shifted(op) : op);
-        if (firstMatrix < 0 || firstMatrix > firstShow) replacement.unshift(draft('Tm', translate([1, 0, 0, 1, 0, 0])));
+        let updatedMarker=false;
+        replacement = body.map(op => {
+            if (op.operator==='Tm') return shifted(op);
+            const marker=(glyphScaling || heightOnly) && geometryMarker(op);
+            if (!marker) return op;
+            updatedMarker=true;
+            return draft('DP',[pdfName(widthMarker),pdfDict({...marker,
+                ...(block.storedWidth!==undefined ? {Width:width} : {}),
+                ...(heightOnly || block.storedHeight!==undefined ? {Height:height} : {})})]);
+        });
+        if (heightOnly && !updatedMarker) replacement.splice(firstShow,0,draft('DP',[pdfName(widthMarker),pdfDict({Height:height})]));
+        if (firstMatrix < 0 || firstMatrix > firstShow) replacement.unshift(draft('Tm', transform([1, 0, 0, 1, 0, 0])));
+    } else if (block.mixedInline) {
+        replacement = reflowMixedText(block, command, width, requestedHeight ?? block.storedHeight, transform);
     } else {
         const { first: baseline, origin, scaleX, lineHeight } = reflow!;
         const contents = text ?? reflow!.text;
+        const explicitHeight=requestedHeight ?? block.storedHeight;
+        const capacity=explicitHeight===undefined ? 14400 : Math.max(1,Math.min(14400,explicitHeight/baseline.sourceMatrix[3]!));
         const layout = measurePdfTextBlock(baseline.font, baseline.textState,
-            { text: contents, width: width / scaleX, height: 14400, lineHeight, indent: 0, align: 'left' });
-        if (layout.overflow) {
-            throw new Error('这个宽度不足以排下原文字。请扩大文字块。');
+            { text: contents, width: Math.max(1,width / scaleX), height: capacity, lineHeight, indent: 0, align: 'left' });
+        if (layout.overflow || layout.usedWidth*scaleX>width+.01 || explicitHeight!==undefined
+            && (layout.usedHeight+baseline.textState.fontSize*.04)*baseline.sourceMatrix[3]!>explicitHeight+.01) {
+            throw new Error('文字超出了当前框的尺寸。请扩大文字框、减小字号或取消。');
         }
         const visible = layout.lines.filter(line => line.codes);
         if (!visible.length || visible.some(line => decodeAndMeasurePdfText(line.codes,baseline.font,baseline.textState).text !== line.text)) {
             throw new Error('当前字体无法保留所输入的原生文字。');
         }
         const gaps = spacingBetweenLines(contents, visible.map(line => line.text));
-        const marker = draft('DP', [pdfName(widthMarker), pdfDict({ Width: width, LineHeight: lineHeight, Gaps: gaps })]);
+        const marker = draft('DP', [pdfName(widthMarker), pdfDict({ Width: width, LineHeight: lineHeight, Gaps: gaps,
+            ...(explicitHeight!==undefined ? {Height:explicitHeight} : {}) })]);
         const oldFirstShow = stream.nodes[baseline.operatorIndex]!;
         const newLines = visible.flatMap(({ x, y, codes }, index) => [
-            draft('Tm', translate(multiplyPdfMatrix(origin, [1, 0, 0, 1, x, y]))),
+            draft('Tm', transform(multiplyPdfMatrix(origin, [1, 0, 0, 1, x, y]))),
             { ...draft('Tj', [codes]), ...(index === 0 ? { meta: oldFirstShow.meta } : {}) },
         ]);
         replacement = body.flatMap((operation, offset) => {

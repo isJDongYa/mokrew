@@ -8,7 +8,8 @@ import { createPdfImageEncodingContext, decodePdfStream, } from './content/pdfSt
 import { createParsedPdfDocumentFromModel } from './document/pdfParsedDocument.js';
 import { assertPdfDocumentAst, createPdfDocumentAst, parsePdfDocumentAst, readPdfDocumentContentStreamAst } from './document/pdfDocumentAst.js';
 import { normalizePdfPageLimit, normalizePdfPageOffset, selectPdfPageWindow, } from './document/pdfPageSelection.js';
-import { classifyPdfPage, composePdfPageText, } from './document/pdfPageSnapshot.js';
+import { classifyPdfPage, composePdfPageText, searchPdfPageText } from './document/pdfPageSnapshot.js';
+import { mergePdfPreviewTextItems } from './display/pdfPreviewTextLayer.js';
 import { parsePdfFontResourceId, parsePdfImageResourceId, parsePdfInlineImageResourceId, } from './document/pdfResourceIds.js';
 import { encodePdfImageStreamAsPng, pdfImageMimeType, } from './image/pdfImageEncoding.js';
 import { pdfPageViewportSize as pageSize, } from './geometry/pdfPageGeometry.js';
@@ -68,7 +69,7 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
     });
     const pages = selectPdfPageWindow(document.pages, pageOffset, pageLimit).map((page) => {
         const astSelection = pageSelection(page);
-        const blockRuns = options.textHitGeometry && document.canonicalEditTargets ? [] : undefined;
+        const blockRuns = (options.textHitGeometry || options.textGeometry==='layout') && document.canonicalEditTargets ? [] : undefined;
         const interpretation = interpretPdfPage(
             filePath,
             document,
@@ -162,6 +163,9 @@ function createDocumentSnapshot(filePath, document, options = {}, glyphResources
         pageLabels: document.structure.pageLabels,
         attachments: document.structure.attachments,
         formFields: document.structure.formFields,
+        pageLinks: [...document.structure.pageAnnotations.values()].flatMap(items => items.flatMap(item =>
+            item.subtype === 'Link' && item.destination?.pageNumber
+                ? [{ from: item.pageNumber, to: item.destination.pageNumber }] : [])),
         annotationIndex: [...document.structure.pageAnnotations.values()].flat().filter(item =>
             !['Widget', 'Popup', 'Link'].includes(item.subtype) && (item.screenVisible!==false && !(item.flags & (2 | 32))
                 || item.inReplyToRef && item.stateModel === 'Review')),
@@ -247,15 +251,18 @@ class ParsedPdfPreviewDocumentSource {
             runs: snapshot.pages[0]?.textItems ?? [],
         };
     }
-    readTextPages(query?: string, pageNumbers?: unknown, unreadable?: number[]) {
+    readTextPages(query?: string, pageNumbers?: unknown, unreadable?: number[], search?: { truncated:boolean; signal?:AbortSignal }) {
         if (pageNumbers !== undefined && (!Array.isArray(pageNumbers) || !pageNumbers.length
             || pageNumbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > this.document.pages.length))) {
             throw new RangeError('PDF text export requires a valid page selection');
         }
         const selected = pageNumbers === undefined ? undefined : new Set(pageNumbers);
         const terms = typeof query === 'string' ? query.toLocaleLowerCase() : undefined;
+        const pattern = search && query?.trim() ? new RegExp(query.trim().split(/\s+/u)
+            .map(term=>term.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')).join('\\s+'),'giu') : undefined;
         const text = [];
         for (const page of this.document.pages) {
+            search?.signal?.throwIfAborted();
             if (selected && !selected.has(page.pageNumber)) continue;
             let interpreted;
             try {
@@ -267,6 +274,13 @@ class ParsedPdfPreviewDocumentSource {
                 continue;
             }
             const reading=orderPdfPageText(page,interpreted.textItems,this.document.structure.logicalStructure);
+            if (pattern && search) {
+                const {hits,truncated}=searchPdfPageText(mergePdfPreviewTextItems(reading.items),pattern,10000-text.length);
+                text.push(...hits.map(hit=>({page:page.pageNumber,...hit})));
+                search.truncated=truncated;
+                if (truncated) break;
+                continue;
+            }
             const value = composePdfPageText(reading.items);
             if (terms === undefined) { text.push({ page: page.pageNumber, text: value }); continue; }
             if (!value.toLocaleLowerCase().includes(terms)) continue;

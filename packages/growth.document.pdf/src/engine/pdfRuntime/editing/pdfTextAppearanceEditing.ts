@@ -1,5 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextAppearanceEditing.mjs
+import { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
+import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
+import { measurePdfTextBlock } from './pdfTextBlockLayout.js';
+import { spacingBetweenLines } from './pdfTextBlockGeometry.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
@@ -30,17 +34,39 @@ export function writePdfAppendedTextFont({ nextRef, addObject, completeMetrics }
     return reference;
 }
 
-export function pdfAppendedTextOperations(command, fontName = 'MokrewHelvetica') {
+export function pdfAppendedTextOperations(command, fontName = 'MokrewHelvetica', alphaName) {
     const color = command.color ?? [0, 0, 0];
     const fontSize = command.fontSize ?? 12;
     const radians = (command.rotationDegrees ?? 0) * Math.PI / 180;
     const cos = Math.cos(radians), sin = Math.sin(radians);
     const matrix = [cos, sin, -sin, cos, command.x, command.y].map(value => Number(formatNumber(value)));
     const operation = (operator, operands = []) => ({ operator, operands });
+    const shows = [operation('Tm',matrix),operation('Tj',[command.text])];
+    if (command.boxWidth!==undefined || /[\r\n]/u.test(command.text)) {
+        const text=command.text.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
+        const font=createPdfFontDefinition(new Map(),fontName,dict({
+            Type:name('Font'), Subtype:name('Type1'), BaseFont:name('Helvetica'), Encoding:name('WinAnsiEncoding'),
+        }));
+        const width=command.boxWidth ?? 14400, height=command.boxHeight ?? 14400, lineHeight=fontSize*1.2;
+        const layout=measurePdfTextBlock(font,{fontSize,charSpacing:0,wordSpacing:0,horizontalScale:100},
+            {text,width,height,lineHeight,indent:0,align:'left'});
+        if (layout.overflow || layout.usedHeight+fontSize*.04>height+.01) {
+            throw new Error('文字超出了当前框的尺寸。请扩大文字框、减小字号或取消。');
+        }
+        const lines=layout.lines.filter(line=>line.codes);
+        shows.length=0;
+        shows.push(operation('DP',[name('MokrewTextGeometry'),dict({
+            Width:command.boxWidth ?? layout.usedWidth, LineHeight:lineHeight,
+            Gaps:spacingBetweenLines(text,lines.map(line=>line.text)),
+            ...(command.boxHeight!==undefined ? {Height:height}:{}),
+        })]));
+        for (const line of lines) {
+            shows.push(operation('Tm',multiplyPdfMatrix(matrix,[1,0,0,1,line.x,line.y])),operation('Tj',[line.codes]));
+        }
+    }
     return [
-        operation('q'), operation('rg', color), operation('BT'),
-        operation('Tf', [name(fontName), fontSize]), operation('Tm', matrix),
-        operation('Tj', [command.text]), operation('ET'), operation('Q'),
+        operation('q'), ...(alphaName ? [operation('gs',[name(alphaName)])] : []), operation('rg', color), operation('BT'),
+        operation('Tf', [name(fontName), fontSize]), ...shows, operation('ET'), operation('Q'),
     ];
 }
 

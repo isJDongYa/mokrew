@@ -100,6 +100,26 @@ export async function checkPdfDraftsDesktop(context) {
     copyFileSync(source,join(savedChecklistSamples,'pdf-47-independent-disk-source.pdf'));
   }
   await shot('checklist-pdf-47-native-draft-copy-reopened');
+  await edit();
+  const abandoned='Unstored draft deliberately discarded';
+  await append(abandoned);
+  const amended=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  await context.toggleMax(false);
+  await hit('request closure with the unsaved change on the copy','[data-view=document] .tab[data-active=true] .tab-close');
+  await until(()=>evaluate('Boolean('+ui(close)+')'),'show the unsaved prompt over the current PDF');
+  for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Delete',code:'Delete',windowsVirtualKeyCode:46});
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,amended.cursor);
+  assert.ok(await contains(abandoned));
+  const discard=close+' .actions button.flat-button:not([aria-label="取消"])';
+  await hit('discard only the deliberately unsaved edit on the copy',discard);
+  const closedTab='.tab button.title[aria-label='+JSON.stringify(copyName)+']';
+  await until(()=>evaluate('!'+ui(close)+' && !'+ui(closedTab)),'close the copy and remove the discarded local draft');
+  assert.deepEqual(readFileSync(draft),saved);
+  await openOffice(copyName,canvas);
+  assert.ok(await contains(second));
+  assert.equal(await contains(abandoned),false);
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).dirty,false);
+  await shot('pdf-draft-discard-reopens-durable-revision');
   passed('PDF-E020','PDF-E021','PDF-E022','PDF-E023','PDF-E029','PDF-E032','PDF-V124','PDF-V125');
 }
 

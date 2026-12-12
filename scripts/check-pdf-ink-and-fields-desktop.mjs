@@ -5,6 +5,116 @@ import { join } from 'node:path';
 const review = 'pdf-18-annotation-review-and-measurement.pdf';
 const fields = 'pdf-03-multipage-acroform.pdf';
 export const pdfInkAndFieldFixtures = [review];
+const penCopy='pdf-18-pen-pressure-witness.pdf';
+export const pdfPenPressureFixtures=[[review,penCopy]];
+
+export async function checkPdfTouchDesktop({activeDocument,call,evaluate,hit,host,openOffice,resize,shot,ui,until}) {
+  const stage='.pdf-stage[data-page="1"]:not([hidden])';
+  const title=stage+' .pdf-text span';
+  const press=(type,...points)=>call('Input.dispatchTouchEvent',{type,touchPoints:points.map((point,index)=>({id:index+1,...point,radiusX:5,radiusY:5}))});
+  const end=()=>press('touchEnd');
+  const zoom=()=>evaluate('parseFloat('+ui('.pdf-zoom-status')+'?.textContent)');
+  await resize(1480,960);
+  await openOffice(penCopy,stage+' canvas.pdf-page');
+  await hit('fit the document before the touch gestures','button[aria-label="适应整页"]');
+  await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
+  const points=await until(()=>evaluate(`(()=>{
+    for(const span of document.querySelectorAll(${JSON.stringify(title)})){
+      if(!span.firstChild || !/^[A-Za-z]{3,} .{4,}/u.test(span.textContent)) continue;
+      const at=index=>{const range=document.createRange();range.setStart(span.firstChild,index);range.setEnd(span.firstChild,index+1);
+        const b=range.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}};
+      const a=at(1),b=at(span.textContent.length-2);
+      if(span.contains(document.elementFromPoint(a.x,a.y)))return [a,b];
+    }
+  })()`),'find visible native text for touch selection');
+  await press('touchStart',points[0]);
+  const handles='.pdf-touch-handle';
+  await until(()=>evaluate('document.querySelectorAll("'+handles+'").length===2'),'show both touch selection handles on long press');
+  await end();
+  const before=await evaluate('getSelection().toString()');
+  assert.ok(before.length>=3);
+  const edge=await evaluate(`(()=>{const b=${ui(handles+'[data-edge=end]')}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
+  await press('touchStart',edge);await press('touchMove',points[1]);await end();
+  await until(()=>evaluate('getSelection().toString().length>'+before.length),'extend text selection using a touch handle');
+  await shot('pdf-touch-selection-handles');
+  const {x,y}=await evaluate(`(()=>{const b=${ui(stage)}.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);
+  const level=await zoom();
+  await press('touchStart',{x:x-55,y},{x:x+55,y});
+  await press('touchMove',{x:x-115,y},{x:x+115,y});
+  await end();
+  await until(async()=>await zoom()>level*1.5,'pinch to zoom the page around the finger midpoint');
+  const top=()=>evaluate(ui('.pdf-document')+'.scrollTop');
+  const previous=await top();
+  await press('touchStart',{x,y});await press('touchMove',{x,y:y-80});await end();
+  await until(async()=>await top()>previous+45,'pan with one finger');
+  await shot('pdf-touch-pinch-and-pan');
+  await call('Emulation.setTouchEmulationEnabled',{enabled:false});
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).dirty,false);
+}
+
+export async function checkPdfPenPressureDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,
+  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}) {
+  const stage='.pdf-stage[data-page="1"]:not([hidden])';
+  const paper=stage+' canvas.pdf-page';
+  const toolbar='.document-ribbon';
+  const brush=toolbar+' button[aria-label="墨迹批注"]:enabled';
+  const status=async()=> (await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
+  const ink=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0].annotations
+    .filter(item=>item.subtype==='Ink');
+  const point=(x,y)=>until(()=>evaluate(`(() => {const node=${ui(stage)},b=node?.getBoundingClientRect();if(!b?.width)return;
+    const x=b.left+b.width*${x/612},y=b.top+b.height*(1-${y/792});
+    if(node.contains(document.elementFromPoint(x,y))) return {x,y};})()`),'reach a native ink point with the test pen');
+  const pen=(type,point,force)=>call('Input.dispatchMouseEvent',{type,...point,force,pointerType:'pen',button:'left',
+    buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
+  await resize(1530,1010);
+  await openOffice(penCopy,paper);
+  await hit('fit the real PDF for simulated pen input','button[aria-label="适应整页"]');
+  await hit('edit the isolated pen witness file','button.document-mode[aria-label="编辑"]');
+  await hit('show annotation drawing tools',toolbar+' [role=tab][aria-label="批注"]');
+  const original=await ink();
+  const [a,b,c,d]=await Promise.all([[150,160],[185,180],[222,176],[260,190]].map(([x,y])=>point(x,y)));
+  await evaluate(`document.addEventListener('pointerdown',event=>{window.pdfWitnessPen=event.pointerId},true)`);
+  await hit('arm the native Ink tool',brush);
+  await until(()=>evaluate('Boolean('+ui('[data-pdf-drawing="ink"]')+')'),'open the pen editing scope');
+  await pen('mousePressed',a,.12);await pen('mouseMoved',b,.22);
+  await until(()=>evaluate('Boolean('+ui('.pdf-annotation-sketch[data-mode=ink] .pdf-pressure-trace[d^=M]')+')'),'paint the low-pressure draft stroke');
+  await evaluate(`(() => {const page=${ui(stage)},id=window.pdfWitnessPen;page.releasePointerCapture(id);
+    page.dispatchEvent(new PointerEvent('lostpointercapture',{bubbles:true,pointerType:'pen',pointerId:id}));})()`);
+  await until(()=>evaluate('!'+ui('.pdf-annotation-sketch,.pdf-ink-brush-cursor')),'discard the partial stroke when the pen capture is lost');
+  await pen('mouseReleased',b,0);
+  assert.equal(await status(),0);
+  await hit('restart the native Ink tool after the capture loss',brush);
+  await until(()=>evaluate('Boolean('+ui('[data-pdf-drawing="ink"]')+')'),'open a fresh native pen transaction');
+  await pen('mousePressed',a,.12);
+  await pen('mouseMoved',b,.22);
+  await evaluate(`(()=>{
+    const area=${ui(stage)};
+    for (const type of ['pointerdown','pointermove','pointercancel']) area.dispatchEvent(new PointerEvent(type,{
+      bubbles:true,pointerType:'touch',pointerId:310,width:65,height:57,buttons:1,clientX:${c.x},clientY:${c.y+60}
+    }));
+  })()`);
+  assert.equal(await status(),0);
+  await pen('mouseMoved',c,.9);
+  await pen('mouseMoved',d,.95);
+  await until(()=>evaluate(`new Set(Array.from(document.querySelectorAll('.pdf-pressure-trace[d^=M]'),path=>path.style.strokeWidth)).size>=3`),
+    'reflect multiple applied pressure levels in the visible ink preview');
+  await shot('pdf-pen-pressure-levels-visible-during-capture');
+  await pen('mouseReleased',d,0);
+  const stroke=await until(async()=>{const strokes=await ink();return strokes.length===original.length+1 && strokes.at(-1)},
+    'commit one standard native Ink annotation with the calibrated appearance');
+  assert.equal(await status(),1);
+  assert.ok(stroke.inkList[0].length>=8);
+  assert.ok(stroke.inkList[0].filter((_,index)=>index%2).every(y=>y>=150),'palm touches did not write ink');
+  for (const [label,count] of [['撤销',0],['重做',1]]) {
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await until(async()=> (await ink()).length===original.length+count,'restore the pen stroke on '+label);
+  }
+  await saveDocument();
+  await reopenSavedOffice(penCopy,paper);
+  assert.deepEqual((await ink()).find(item=>item.id===stroke.id).inkList,stroke.inkList);
+  if (savedChecklistSamples) copyFileSync(join(project,penCopy),join(savedChecklistSamples,'pdf-18-pen-pressure-reopened.pdf'));
+  await shot('pdf-pen-pressure-visible-after-native-reopen');
+}
 const canvas = '.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
 const toolbar = '.document-ribbon:not([hidden])';
 const control = label=>`button[aria-label=${JSON.stringify(label)}]`;
@@ -29,14 +139,10 @@ export async function checkPdfInkAndFieldsDesktop(context) {
   };
   const drag = async locations=>{
     const positions=await points(locations);
-    await evaluate(`(() => {
-      const target=${ui(canvas)};
-      const positions=${JSON.stringify(positions)};
-      for (const [index,point] of positions.entries()) {
-        const type=index===0?'pointerdown':index===positions.length-1?'pointerup':'pointermove';
-        target.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:81,button:0,clientX:point.x,clientY:point.y}));
-      }
-    })()`);
+    for(const [index,point] of positions.entries()) {
+      const type=index===0?'mousePressed':index===positions.length-1?'mouseReleased':'mouseMoved';
+      await call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
+    }
   };
   const press = async (x,y)=>{
     const [point]=await points([[x,y]]);
@@ -56,16 +162,20 @@ export async function checkPdfInkAndFieldsDesktop(context) {
       if (${ui(canvas)}?.width) ${ui(toolbar+' '+control('墨迹批注')+':not(:disabled)')}?.click();
       return false;
     })()`),'switch to physical pen input after a fresh page paint');
+    const [start]=await points(coords);
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...start});
+    await until(()=>evaluate(`Boolean(${ui('.pdf-ink-brush-cursor')}) && getComputedStyle(${ui('.pdf-ink-brush-cursor')}).pointerEvents==='none'`),
+      'show the round pen-width cursor at the actual paper pointer');
     await drag(coords);
+    await until(()=>evaluate('!'+ui('.pdf-ink-brush-cursor,.pdf-annotation-sketch')),'clear the pen cursor and temporary stroke on release');
   };
   const selectAnno=async (id,x,y)=>{
+    const {astRevision}=await read();
+    await until(()=>evaluate(`${ui('.pdf-stage[data-page="1"] .pdf-surface')}?.dataset.pdfRevision===${JSON.stringify(String(astRevision.revision))}`),
+      'paint the current native annotations before selecting');
     await until(async()=>{
-      const [point]=await points([[x,y]]);
-      return evaluate(`(() => {
-        const target=${ui(canvas)};
-        target?.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0,clientX:${point.x},clientY:${point.y}}));
-        return ${ui('.pdf-selected-annotation')}?.dataset.annotationId===${JSON.stringify(id)};
-      })()`);
+      await press(x,y);
+      return evaluate(`${ui('.pdf-selected-annotation')}?.dataset.annotationId===${JSON.stringify(id)}`);
     },'hit the expected item on the actual-size page');
   };
   const widgetPixels = rect=>evaluate(`(() => {
@@ -91,13 +201,10 @@ export async function checkPdfInkAndFieldsDesktop(context) {
   await drawInk(secondInk);
   const removed=await expectNew('Ink',base+2);
   assert.ok(removed.inkList[0].length>=8 && retained.id!==removed.id);
-  const priorShapes=new Set((await annotations()).map(item=>item.id));
-  await press(310,425);
-  await command('矩形标注');
-  const square=await until(async()=>(await annotations()).find(item=>item.pageNumber===1 && item.subtype==='Square' && !priorShapes.has(item.id)),
-    'add a native drawing shape on the first page');
-  const [x0,y0,x1,y1]=square.rect;
-  await selectAnno(square.id,(x0+x1)/2,(y0+y1)/2);
+  const square=(await annotations()).find(item=>item.pageNumber===1 && item.subtype==='Square' && item.contents==='Handoff outline');
+  assert.ok(square);
+  const [x0,y0,,y1]=square.rect;
+  await selectAnno(square.id,x0+1,(y0+y1)/2);
   await until(()=>evaluate(`${ui('.pdf-selection-status')}?.textContent==='批注'`),'the native editor reports the selected annotation');
   await shot('checklist-pdf-actual-size-selected-shape');
   await saveDocument();
@@ -106,11 +213,50 @@ export async function checkPdfInkAndFieldsDesktop(context) {
   await hit('activate native actual-size coordinates again',control('原始大小'));
   await edit();
   await hit('return to the drawing group',tab('批注'));
-  const [a,b,c,d]=removed.rect;
-  await selectAnno(removed.id,(a+c)/2,(b+d)/2);
+  await press(220,498);
+  assert.notEqual(await evaluate(ui('.pdf-selected-annotation')+'?.dataset.annotationId'),removed.id,'the ink rectangle does not own unused corners');
+  const [, , x, y]=removed.inkList[0];
+  await selectAnno(removed.id,x,y);
   await shot('checklist-pdf-selected-ink-before-erase');
-  await command('擦除所选墨迹');
+  const cursor=async()=> (await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
+  const previous=await cursor();
+  async function mode(label) {
+    await command('墨迹橡皮擦');
+    await hit('choose '+label,'[role=menuitem][aria-label='+JSON.stringify(label)+']');
+    await until(()=>evaluate('Boolean('+ui('.pdf-document[data-pdf-drawing^="ink-erase"]')+')'),'arm the requested ink eraser mode');
+  }
+  const [ux,uy,vx,vy]=removed.inkList[0].slice(2,6);
+  const middle=[(ux+vx)/2,(uy+vy)/2];
+  await mode('局部擦除墨迹');
+  const [at]=await points([middle]);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
+  await until(()=>evaluate('Boolean('+ui('.pdf-ink-eraser-cursor[data-pdf-ink-hit]')+')'),'show hit feedback only on the real ink path');
+  await shot('pdf-eraser-circle-and-native-stroke-preview');
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...at,button:'left',buttons:1,clickCount:1});
+  for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...at,button:'left',clickCount:1});
+  await until(()=>evaluate('!'+ui('.pdf-ink-eraser-cursor,.pdf-ink-eraser-preview')),'cancel the path eraser without a partial stroke');
+  assert.equal(await cursor(),previous);
+  assert.deepEqual((await annotations()).find(item=>item.id===removed.id).inkList,removed.inkList);
+  await mode('局部擦除墨迹');
+  await drag([middle,[middle[0]+2,middle[1]],[middle[0]+4,middle[1]]]);
+  const clipped=await until(async()=> (await annotations()).find(item=>item.id===removed.id && item.inkList?.length===2),
+    'erase the swept middle area, splitting the original annotation into two remaining native paths');
+  assert.equal(await cursor(),previous+1);
+  assert.deepEqual(clipped.inkList[0].slice(0,2),removed.inkList[0].slice(0,2));
+  assert.deepEqual(clipped.inkList.at(-1).slice(-2),removed.inkList[0].slice(-2));
+  await hit('undo partial erasing','.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async()=> (await annotations()).find(item=>item.id===removed.id)?.inkList.length===1,'restore the complete native stroke');
+  await hit('redo partial erasing','.office-quick-actions button[aria-label="重做"]:enabled');
+  await until(async()=> (await annotations()).find(item=>item.id===removed.id)?.inkList.length===2,'restore the two clipped native paths');
+  await mode('擦除整条墨迹');
+  const [rx,ry]=clipped.inkList[0];
+  await drag([[rx-6,ry],[rx,ry],[rx+4,ry]]);
   await until(async()=>!(await annotations()).some(item=>item.id===removed.id),'remove only the selected stroke from the PDF');
+  await hit('undo removal of the actual ink path','.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async()=> (await annotations()).some(item=>item.id===removed.id),'restore exactly the erased annotation');
+  await hit('redo removal of the actual ink path','.office-quick-actions button[aria-label="重做"]:enabled');
+  await until(async()=> !(await annotations()).some(item=>item.id===removed.id),'erase the same ink path again');
   await saveDocument();
   await reopenSavedOffice(review,canvas);
   const reopened=await annotations();

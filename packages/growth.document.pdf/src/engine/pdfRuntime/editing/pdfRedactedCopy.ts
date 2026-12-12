@@ -44,7 +44,10 @@ function listMarks(model) {
 
 export function pdfTextRedactionOptions(model) {
     assertWritable(model);
-    return { marks:listMarks(model).map(({ id, annotationId, page, index, rect }) => ({ id, annotationId, page, index, rect })) };
+    return {
+        marks:listMarks(model).map(({ id, annotationId, page, index, rect }) => ({ id, annotationId, page, index, rect })),
+        ...(model.catalog.entries.OCProperties !== undefined ? { hasLayers:true } : {}),
+    };
 }
 
 function contentsOf(model, page) {
@@ -257,6 +260,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
         }
     };
     const analysis = {
+        includeHidden:true,
         content(ast) {
             if (ast.trailingOperandCount) throw new Error('The PDF has text operands split across streams. No copy was created.');
         },
@@ -298,14 +302,27 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
                     throw new Error(failure);
                 }
             }
+            for (const tag of tags) if (tag.optional) {
+                if (op==='q') tag.depth++;
+                if (op==='Q' && --tag.depth<0 || !tag.depth && ['cm','W','W*'].includes(op)) throw new Error(failure);
+            }
             if (op === 'BDC' || op === 'BMC') {
-                if (pdfNameValue(operands[0]) === 'OC') throw new Error(failure);
+                const optional = pdfNameValue(operands[0])==='OC';
                 const property = op === 'BDC' ? operands[1] : undefined;
                 if (op === 'BDC' && !isPdfName(property) && !isPdfDict(property)) throw new Error(failure);
-                tags.push({ source,index,property });
+                if (optional) {
+                    // Never silently skip hidden operators. Only accept independent layer scopes;
+                    // a layer modifying a shared transform can move a target when toggled.
+                    const properties=model.resolve(resources?.entries.Properties);
+                    const layer=model.resolve(isPdfName(property) ? properties?.entries[pdfNameValue(property)] : property);
+                    if (textOpen || !isPdfDict(layer) || !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type))
+                        || Object.keys(layer.entries).some(key=>textAliases.has(key))) throw new Error(failure);
+                }
+                tags.push({ source,index,property:optional ? undefined : property, optional, depth:0 });
             } else if (op === 'EMC') {
                 if (!tags.length) throw new Error(failure);
-                tags.pop();
+                const tag=tags.pop();
+                if (tag.optional && (textOpen || tag.depth)) throw new Error(failure);
             } else if (op === 'DP' && (isPdfName(operands[1]) || Object.keys(operands[1]?.entries ?? {}).some(key => textAliases.has(key)))) {
                 throw new Error(failure);
             }
@@ -358,7 +375,6 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
         || new Set(request.markIds).size !== request.markIds.length || request.markIds.some(id => !known.has(id))) {
         throw new RangeError('Choose one or more current PDF redaction marks');
     }
-    if (model.catalog.entries.OCProperties !== undefined) throw new Error('PDFs with optional layers require layer-aware redaction');
     const byPage = new Map();
     for (const id of request.markIds) {
         const mark = known.get(id);
@@ -437,8 +453,37 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
     const filter = value => removedMarks.has(value) ? omitPdfValue : undefined;
     return {
         ast: applyPdfDocumentAstMutation(ast, { objects: [...objects.values()], contentStreams }), filter,
+        ranges: request.markIds.map(id=>{
+            const mark=known.get(id);
+            return {page:mark.page,polygons:pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints))};
+        }),
         report: { glyphs, ocrBlocks, paths, images: imagePlan?.images ?? 0, imageMasks: imagePlan?.masks ?? 0, marks: request.markIds.length },
     };
+}
+
+export function verifyRedactedPage(model,pageNumber,ranges,environmentBonds) {
+    const document=createParsedPdfDocumentFromModel(model);
+    const page=document.pages[pageNumber-1];
+    if (!page || !ranges.length) throw new Error('无法定位脱敏核验范围。');
+    const matrix=pdfPageUserSpaceTransform(page);
+    const groups=ranges.map(({polygons})=>({regions:polygons.map(polygon=>polygon.map(p=>point(matrix,p))),hits:0}));
+    const glyphs=[];
+    const analysis={
+        includeHidden:true,
+        skipStream(stream,source,state) {
+            if (stream.dict.entries.EchoInkOCR!==true) return false;
+            const shape=verifyNativePdfOcrBounds(model,page,stream,state,matrix).map(p=>point(matrix,p));
+            for (const group of groups) if (group.regions.some(region=>overlaps(region,shape))) group.hits++;
+            return true;
+        },
+        text(run) {
+            glyphReplacements(run,groups);
+            glyphs.push([run.decoded.text,run.ctm,run.textMatrix,run.textState.renderingMode]);
+        },
+    };
+    const result=interpretPdfPage('verification.pdf',document,page,undefined,environmentBonds,undefined,undefined,analysis);
+    if (result.diagnostics.some(item=>item.severity==='error')) throw new Error(failure);
+    return {remaining:groups.filter(group=>group.hits>0).length,glyphs};
 }
 
 export function createPdfContentRedactedCopy(source, request, environmentBonds, canvas) {

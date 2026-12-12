@@ -13,13 +13,18 @@ export type PdfCleanCopyOptions = {
 export type PdfCleanCopySelection = { metadataKeys: string[]; xmp: boolean; attachmentIds: string[] };
 
 export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, signal: AbortSignal,
-  download: (selection: PdfCleanCopySelection) => Promise<void>): void {
+  download: (selection: PdfCleanCopySelection, signal:AbortSignal) => Promise<void>): void {
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const dialog = element('dialog', 'pdf-scan-preview pdf-clean-copy');
   const title = local('生成清理副本', 'Create a clean copy');
   dialog.setAttribute('aria-label', title);
+  const controller=new AbortController();
+  const operation=AbortSignal.any([signal,controller.signal]);
   const header = element('header');
-  header.append(element('strong', '', title), button(local('关闭', 'Close'), () => dialog.close(), 'x'));
+  header.append(element('strong', '', title), button(local('关闭', 'Close'), () => {
+    controller.abort();
+    dialog.close();
+  }, 'x'));
   const content = element('div', 'pdf-clean-copy-options');
   if (options.signatureImpact === 'invalidated') {
     const impact = element('p', 'pdf-clean-copy-signature-impact', local('完整重写会使现有签名失效。此文件可继续阅读。',
@@ -57,15 +62,18 @@ export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, s
     save.disabled = true;
     const checked = (name: string) => [...dialog.querySelectorAll<HTMLInputElement>('input[name="' + name + '"]:checked')].map(input => input.value);
     try {
-      await download({ metadataKeys: checked('metadata'), xmp: checked('xmp').length > 0, attachmentIds: checked('attachment') });
-      if (!signal.aborted) dialog.close();
+      await download({ metadataKeys: checked('metadata'), xmp: checked('xmp').length > 0, attachmentIds: checked('attachment') },operation);
+      if (!operation.aborted) dialog.close();
+    } catch (error) {
+      if (!operation.aborted) throw error;
     } finally { save.disabled = false; }
   }), 'download', 'primary-button');
   save.append(element('span', '', local('下载 PDF 副本', 'Download PDF copy')));
   save.disabled = options.signatureImpact === 'invalidated';
   footer.append(counters, save);
   dialog.append(header, content, footer);
-  const close = () => dialog.remove();
+  const close = () => { controller.abort(); dialog.remove() };
+  dialog.addEventListener('cancel',()=>controller.abort(),{once:true});
   dialog.addEventListener('close', () => { signal.removeEventListener('abort', close); close() }, { once: true });
   signal.addEventListener('abort', close, { once: true });
   document.body.append(dialog);

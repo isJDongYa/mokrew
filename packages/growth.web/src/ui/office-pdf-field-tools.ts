@@ -1,6 +1,8 @@
 import type { Caption, Fields, OfficeField, OfficeOption } from './office-ribbon.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { OfficeView } from './office-workbench.js';
+import type { OfficeView, PdfSelectedWidget } from './office-workbench.js';
+import { openPdfPlacementForm, type PdfPagePlacement } from './pdf-page-placement.js';
+import { pdfWidgetBox } from './pdf-selection-transform.js';
 
 const fieldTypes: readonly [type: string, label: Caption, icon: string][] = [
   ['text', ['文本域', 'Text field'], 'type'], ['choice', ['下拉选择域', 'Dropdown'], 'list'],
@@ -8,31 +10,142 @@ const fieldTypes: readonly [type: string, label: Caption, icon: string][] = [
   ['signature', ['签名域', 'Signature field'], 'signature'], ['button', ['按钮', 'Pushbutton'], 'square'],
 ];
 
+const fieldAlignments = [
+  ['left',['以主字段左对齐','Align left to primary'],'align-start-vertical'],
+  ['top',['以主字段顶端对齐','Align top to primary'],'align-start-horizontal'],
+  ['horizontal',['水平等距分布','Distribute horizontally'],'distribute-horizontal'],
+  ['vertical',['垂直等距分布','Distribute vertically'],'distribute-vertical'],
+] as const;
+type WidgetAlignment = typeof fieldAlignments[number][0];
+type SelectedGeometry = PdfSelectedWidget & { box:NonNullable<ReturnType<typeof pdfWidgetBox>> };
+
+function fieldLayoutOffsets(entries: SelectedGeometry[], alignment: WidgetAlignment, rotation: number) {
+  const axis=[
+    [[1,0],[0,-1]], [[0,1],[1,0]], [[-1,0],[0,1]], [[0,-1],[-1,0]],
+  ][Math.round(((rotation%360)+360)%360/90)%4]!;
+  const [ax,ay]=axis[alignment==='left' || alignment==='horizontal' ? 0 : 1] as [number,number];
+  const positions=entries.map(({box,field,widget})=>{
+    const [left,bottom,right,top]=box;
+    const a=left*ax+bottom*ay,b=right*ax+top*ay;
+    return {box,field,widget,start:Math.min(a,b),end:Math.max(a,b)};
+  });
+  const arrange=(item:typeof positions[number],start:number)=>{
+    const offset=start-item.start;
+    return { ...item,x:item.box[0]+ax*offset,y:item.box[1]+ay*offset,offset };
+  };
+  if (alignment==='left' || alignment==='top') return positions.map(item=>arrange(item,positions.at(-1)!.start));
+  const sorted=positions.sort((a,b)=>a.start-b.start || a.end-b.end);
+  const occupied=sorted.reduce((length,item)=>length+item.end-item.start,0);
+  const gap=(sorted.at(-1)!.end-sorted[0]!.start-occupied)/(sorted.length-1);
+  if (gap<-.001) return;
+  let pointer=sorted[0]!.start;
+  return sorted.map(item=>{
+    const position=arrange(item,pointer);
+    pointer+=item.end-item.start+Math.max(0,gap);
+    return position;
+  });
+}
+
+export function pdfFieldGroupTools(view:OfficeView, entries:readonly PdfSelectedWidget[], all:Fields[],
+  pageNumber:number,crop:number[],rotation:number) {
+  const {tools}=view;
+  const selected=entries.flatMap(entry=>{
+    const box=pdfWidgetBox(entry.widget);
+    return box ? [{...entry,box}] : [];
+  });
+  const [left,bottom,right,top]=crop as [number,number,number,number];
+  const dispatch=(edits:Fields[])=>edits.length ? tools.dispatch(edits.length===1 ? edits[0]! : {operation:'batch',edits}) : undefined;
+  const layout=tools.action(['对齐或分布字段','Align or distribute fields'],'align-start-vertical',anchor=>
+    tools.app.popups.menu(anchor.getBoundingClientRect(),fieldAlignments.map(([key,label,icon])=>({
+      label:tools.label(label),icon,disabled:selected.length<(key==='left'||key==='top' ? 2 : 3),
+      run:()=>tools.app.act(async()=>{
+        const positions=fieldLayoutOffsets(selected,key,rotation);
+        if (!positions) throw new Error(tools.label(['所选字段之间没有足够的分布空间。','The selected fields need more room for equal spacing.']));
+        const edits=positions.flatMap(({x,y,box,field,widget,offset})=>{
+          if (Math.abs(offset)<.001) return [];
+          const width=box[2]-box[0],height=box[3]-box[1];
+          if (x<left-.001 || y<bottom-.001 || x+width>right+.001 || y+height>top+.001) {
+            throw new Error(tools.label(['调整会将字段移出可见页面。','This layout would place a field outside the visible page.']));
+          }
+          return [{operation:'updateFormField',pageNumber,fieldId:field.id,widgetId:widget.id,x,y,width,height}];
+        });
+        await dispatch(edits);
+      }),
+    }))),{disabled:selected.length<2});
+  layout.setAttribute('aria-haspopup','menu');
+  const supported=selected.length>0 && selected.every(({field})=>['Tx','Ch','Btn'].includes(stringValue(field.type))
+    && !(field.type==='Btn' && numeric(field.flags)&((1<<15)|(1<<16))));
+  const duplicate=tools.action(['复制为独立字段','Duplicate as independent fields'],'copy',anchor=>{
+    const occupied=new Set(all.map(field=>stringValue(field.name)));
+    const base=selected.map(({field})=>{
+      const stem=stringValue(field.partialName).replaceAll('.','_') || 'Field';
+      let index=1,title=stem+'_copy';
+      while ([...occupied].some(name=>name===title || name.startsWith(title+'.'))) title=stem+'_copy_'+(++index);
+      occupied.add(title);
+      return title;
+    });
+    const location=anchor.getBoundingClientRect();
+    tools.app.form(location,selected.map(({field},i)=>({
+      id:String(i),label:tools.label(['独立字段名','Independent field name'])+' · '+stringValue(field.name),value:base[i],
+    })),async values=>{
+      const edits=selected.map(({field,widget,box},i)=>{
+        const [x1,y1,x2,y2]=box;
+        const dx=Math.min(16,right-x2)>=8 ? Math.min(16,right-x2) : -Math.min(16,x1-left);
+        const dy=Math.min(20,y1-bottom)>=8 ? -Math.min(20,y1-bottom) : Math.min(20,top-y2);
+        if (Math.abs(dx)<.01 && Math.abs(dy)<.01) {
+          throw new Error(tools.label(['页面内没有空间偏移副本。','There is no room to offset the copy on the page.']));
+        }
+        return {operation:'duplicateFormField',pageNumber,fieldId:field.id,widgetId:widget.id,name:values[String(i)],x:x1+dx,y:y1+dy};
+      });
+      await dispatch(edits);
+    });
+  },{disabled:!supported});
+  duplicate.title=tools.label(['副本保留当前值和外观。原字段保留动作与计算。',
+    'Copies keep the current values and appearances. Actions and calculations stay with the source fields.']);
+  return [layout,duplicate];
+}
+
 export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: number, point: { x: number; y: number },
-  fieldOptions: (field: Fields) => OfficeOption[]) {
+  fieldOptions: (field: Fields) => OfficeOption[], place?: (label:Caption, setup:(placement:PdfPagePlacement)=>void)=>void) {
   const { tools } = view;
   const dispatch = (operation: string, values: Fields) => tools.dispatch({ operation, pageNumber, ...values });
   const text = (id: string, label: Caption, value = ''): OfficeField => ({ id, label, value });
   const size = (id: string, label: Caption, value: number): OfficeField => ({ id, label, type: 'number', value: String(value) });
   const controls = (spec: OfficeField[]) => spec.map(item => ({ ...item, label: tools.label(item.label), step: item.type === 'number' ? 'any' : undefined,
     options: item.options?.map(([value, label]) => ({ value, label: tools.label(label) })) }));
-  const addField = tools.action(['添加表单字段', 'Add form field'], 'plus', anchor => tools.app.popups.menu(anchor,
+  function addFields(caption:Caption, direct:boolean) {
+    const command=tools.action(caption, 'plus', anchor => tools.app.popups.menu(anchor,
     fieldTypes.map(([type, label, icon]) => ({ label: tools.label(label), icon,
       run: () => {
-        const input = [text('name', ['字段名', 'Field name']), text('description', ['字段说明', 'Field description']),
-          size('width', ['宽度（pt）', 'Width (pt)'], type === 'checkbox' ? 24 : 148),
-          size('height', ['高度（pt）', 'Height (pt)'], type === 'signature' ? 48 : 26)];
-        if (type === 'choice' || type === 'radio') input.push({ id: 'options', label: ['选项（每行一个）', 'Options (one per line)'],
-          type: 'textarea', value: type === 'radio' ? 'Option 1\nOption 2' : '' });
-        if (type === 'button') input.push(text('caption', ['按钮文字', 'Button caption'], 'Button'));
-        tools.app.form(anchor, controls(input), values => dispatch('addFormField', { ...point, fieldType: type,
-          name: values.name, description: values.description, width: Number(values.width), height: Number(values.height),
-          ...(values.caption === undefined ? {} : { caption: values.caption }),
-          ...(values.options === undefined ? {} : { options: values.options.split(/\r?\n/u).map(value => value.trim()).filter(Boolean) }),
-        }));
+        const setup=(placement?:PdfPagePlacement)=>{
+          const box=placement?.box;
+          const width=box ? box[2]-box[0] : type==='checkbox' ? 24 : 148;
+          const height=box ? box[3]-box[1] : type==='signature' ? 48 : 26;
+          const input=[text('name',['字段名','Field name']),text('description',['字段说明','Field description']),
+            size('width',['宽度（pt）','Width (pt)'],Math.round(width*100)/100),
+            size('height',['高度（pt）','Height (pt)'],Math.round(height*100)/100)];
+          if (type==='choice' || type==='radio') input.push({id:'options',label:type==='radio' && placement
+            ? ['共享字段选项（每行一个）','Shared field options (one per line)'] : ['选项（每行一个）','Options (one per line)'],
+            type:'textarea',value:type==='radio' ? 'Option 1\nOption 2' : ''});
+          if (type==='button') input.push(text('caption',['按钮文字','Button caption'],'Button'));
+          const configure=(values:Record<string,string>)=>tools.dispatch({ operation:'addFormField',
+            pageNumber:placement?.page ?? pageNumber, ...(box ? {x:box[0],y:box[3]} : point),fieldType:type,
+            name:values.name,description:values.description,width:Number(values.width),height:Number(values.height),
+            ...(values.caption===undefined ? {} : {caption:values.caption}),
+            ...(values.options===undefined ? {} : {options:values.options.split(/\r?\n/u).map(value=>value.trim()).filter(Boolean)}),
+          });
+          if (placement) openPdfPlacementForm(tools.app,placement,controls(input),configure);
+          else tools.app.form(anchor,controls(input),configure);
+        };
+        if (direct) place?.(label,setup);
+        else setup();
       },
-    }))));
-  addField.setAttribute('aria-haspopup', 'menu');
+    }))),{disabled:direct&&!place});
+    command.setAttribute('aria-haspopup','menu');
+    return command;
+  }
+  const addField=addFields(['添加表单字段','Add form field'],false);
+  const placeField=addFields(['在页上创建字段','Create a field on page'],true);
 
   const targets = fields.filter(field => typeof field.ref === 'string' && typeof field.name === 'string');
   type Entry = { label: string; field: Fields; widget?: Fields };
@@ -75,8 +188,14 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
     }));
   const resize = edit(['调整字段尺寸', 'Resize field'], 'move', widgets, ({ widget }) => {
     const [left, bottom, right, top] = widget!.rect as number[];
-    return [size('width', ['宽度（pt）', 'Width (pt)'], right! - left!), size('height', ['高度（pt）', 'Height (pt)'], top! - bottom!)];
-  }, ({ widget }, values) => ({ widgetId: widget!.id, width: Number(values.width), height: Number(values.height) }));
+    return [size('x', ['左位置（pt）', 'Left position (pt)'], left!), size('y', ['下位置（pt）', 'Bottom position (pt)'], bottom!),
+      size('width', ['宽度（pt）', 'Width (pt)'], right! - left!), size('height', ['高度（pt）', 'Height (pt)'], top! - bottom!)];
+  }, ({ widget }, values) => {
+    const rect = widget!.rect as number[];
+    const x = Number(values.x), y = Number(values.y);
+    return { widgetId: widget!.id, width: Number(values.width), height: Number(values.height),
+      ...(x === rect[0] ? {} : { x }), ...(y === rect[1] ? {} : { y }) };
+  });
   const pushbuttons = widgets.filter(({ field }) => field.type === 'Btn' && Boolean(numeric(field.flags) & (1 << 16)));
   const configure = tools.action(['配置表单动作', 'Configure form action'], 'mouse-pointer-2', anchor => tools.app.popups.menu(anchor,
     pushbuttons.map(({ label, field, widget }) => ({ label, run: () => {
@@ -98,5 +217,5 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
           action: values.action === 'none' ? 'none' : 'reset', ...(selected ? { fieldNames: names, exclude: values.action === 'exclude' } : {}) });
       });
     } }))), { disabled: !pushbuttons.length });
-  return { addField, rename, description, defaultValue, resize, configure };
+  return { addField, placeField, rename, description, defaultValue, resize, configure };
 }

@@ -6,6 +6,7 @@ import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { createPdfAnnotationSnapshot } from './pdfAnnotationStructure.js';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureRefKey, pdfStructureSnapshotValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
+import { pdfStandardDateFormat } from './pdfStandardFormRules.js';
 const PDF_FORM_FIELD_FLAGS = {
     common: [
         [1, 'ReadOnly'],
@@ -240,11 +241,18 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         }
         if (additionalActions) {
             fieldSnapshot.additionalActions = additionalActions;
+            if (type === 'Tx' && !(flags & (4096 | 8192 | 1048576 | 33554432))) {
+                const dateFormat = pdfStandardDateFormat(additionalActions);
+                if (dateFormat) fieldSnapshot.dateFormat = dateFormat;
+            }
         }
         if (widgets) {
             fieldSnapshot.widgets = widgets;
         }
         if (type === 'Sig') {
+            const signature=pdfStructureResolvedDict(document,field.entries.V);
+            const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
+            fieldSnapshot.signatureStatus=signed ? 'signed' : signature || (flags&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);
             if (lock) fieldSnapshot.signatureLock = lock;
         }

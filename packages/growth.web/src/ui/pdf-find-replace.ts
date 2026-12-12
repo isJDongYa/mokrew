@@ -3,7 +3,7 @@ import { officeLabel } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-export type PdfReplacementMatch = {page:number; target:Fields; text:string; start:number; end:number};
+export type PdfReplacementMatch = {page:number; text:string; start:number; end:number; target?:Fields; notice?:string};
 
 export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSignal, options:{
   find:(query:string,signal:AbortSignal)=>Promise<{revision:number;matches:PdfReplacementMatch[];truncated:boolean}>;
@@ -29,7 +29,7 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
   const footer=element('footer','pdf-clean-copy-footer');
   const apply=textButton(local('替换已确认项目','Replace confirmed occurrences'),()=>app.act(async()=>{
     if (!plan || apply.disabled) return;
-    const selected=rows.filter(({box})=>box.checked).map(({match})=>match);
+    const selected=rows.filter(({box})=>box.checked && !box.disabled).map(({match})=>match);
     const grouped=new Map<string,PdfReplacementMatch[]>();
     for(const match of selected) {
       const key=JSON.stringify([match.page,match.target]);
@@ -57,15 +57,26 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
   let plan:Awaited<ReturnType<typeof options.find>>|undefined;
   let rows:{box:HTMLInputElement;match:PdfReplacementMatch}[]=[];
   function update():void {
-    apply.disabled=!plan || !rows.some(({box})=>box.checked);
+    apply.disabled=!plan || !rows.some(({box})=>box.checked && !box.disabled);
     if(plan) {
-      status.textContent=rows.filter(({box})=>box.checked).length+' / '+rows.length+' '+local('项已确认','confirmed');
+      const usable=rows.filter(({box})=>!box.disabled);
+      status.textContent=usable.filter(({box})=>box.checked).length+' / '+usable.length+' '+local('项已确认','confirmed');
+      const restricted=rows.length-usable.length;
+      if (restricted) status.textContent+=' · '+restricted+' '+local('项只读或为识别文字','read-only or recognized matches');
       if(plan.truncated) status.textContent+=' · '+local('仅显示前 200 项','Showing the first 200');
     }
   }
   query.addEventListener('input',()=>{
     running?.abort(); plan=undefined; rows=[]; results.replaceChildren(); status.textContent=''; update();
   });
+  const replacementValue=()=>replacement.value ? replacementLabel+' · '+replacement.value : local('删除此范围','Remove this range');
+  const updateReplacement=()=>{
+    results.querySelectorAll<HTMLElement>('[data-pdf-replacement-value]').forEach(preview=>{
+      preview.textContent=replacementValue();
+    });
+  };
+  replacement.addEventListener('input',updateReplacement);
+  replacement.addEventListener('change',updateReplacement);
   form.addEventListener('submit',event=>{
     event.preventDefault();
     if (!query.value.trim()) return;
@@ -82,17 +93,28 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
         const row=element('label','pdf-find-replace-match');
         const box=input('', '', 'checkbox');
         box.setAttribute('aria-label',local('确认第 '+(index+1)+' 项','Confirm match '+(index+1)));
+        box.disabled=!match.target;
         box.addEventListener('change',update);
         const excerpt=element('span','pdf-find-replace-excerpt');
         excerpt.append(match.text.slice(Math.max(0,match.start-28),match.start),
           element('mark','',match.text.slice(match.start,match.end)),match.text.slice(match.end,match.end+36));
+        if (match.target) {
+          const value=element('span','muted pdf-find-replace-detail',replacementValue());
+          value.dataset.pdfReplacementValue='';
+          excerpt.append(value);
+        } else if (match.notice) {
+          const reason=element('span','muted pdf-find-replace-detail',match.notice);
+          reason.id='pdf-replacement-notice-'+crypto.randomUUID();
+          box.setAttribute('aria-describedby',reason.id);
+          excerpt.append(reason);
+        }
         row.dataset.page=String(match.page);
         row.append(box,element('span','muted',local('第 '+match.page+' 页','Page '+match.page)),excerpt);
         results.append(row);
         rows.push({box,match});
       }
       update();
-      if(!rows.length) status.textContent=local('没有可替换的原生文字','No editable native text matched');
+      if(!rows.length) status.textContent=local('没有匹配项','No matches');
     });
   });
   const close=()=>{ lifetime.abort(); dialog.remove(); };

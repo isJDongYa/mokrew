@@ -100,7 +100,10 @@ export function decodeAndMeasurePdfText(value, font, state) {
         let fallback;
         if (cidCmap) {
             entry=readPdfCmapCode(cidCmap.spaces,bytes,index);
-            if (entry) cid=cidCmap.map(entry.code,entry.consumed);
+            if (entry) {
+                cid=cidCmap.map(entry.code,entry.consumed);
+                if (predefinedCMap==='UniGB-UCS2-H' || predefinedCMap==='UniGB-UCS2-V') fallback=String.fromCharCode(entry.code);
+            }
         }
         else if (predefinedCMap) {
             entry=decodePdfPredefinedCMapCharacter(predefinedCMap,bytes,index);
@@ -158,6 +161,16 @@ export function decodeAndMeasurePdfText(value, font, state) {
         }
     }
     return { text, advance, glyphs, vertical };
+}
+export function pdfNativeTextEditRestriction(font, decoded, mode) {
+    if (mode >= 4) return 'text-clip';
+    if (mode === 3) return 'invisible';
+    if (decoded.vertical) return 'vertical';
+    if (font.subtype === 'Type3') return 'type3';
+    if (decoded.glyphs.some(glyph => !glyph.unicodeMapped)) return 'unmapped';
+    if (decoded.glyphs.some(glyph => Array.from(glyph.text).length > 1 || /[\uFB00-\uFB06]/u.test(glyph.text))) {
+        return 'ligature';
+    }
 }
 export function pdfTextRenderingModePaints(mode) {
     return mode === 0 || mode === 1 || mode === 2 || mode === 4 || mode === 5 || mode === 6;

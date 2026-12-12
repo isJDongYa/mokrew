@@ -109,6 +109,8 @@ import { showPdfProcessScreenProof } from './pdf-process-screen-proof.js';
 import { showPdfCleanCopy } from './pdf-clean-copy.js';
 import { openPdfFindReplace } from './pdf-find-replace.js';
 import type { PdfReplacementMatch } from './pdf-find-replace.js';
+import { showPdfImageReplacement, type PdfImageFit } from './pdf-image-replacement.js';
+import { showPdfAnnotationImport, type PdfAnnotationImportPreview } from './pdf-annotation-import.js';
 import { showPdfFastWebCopy } from './pdf-fast-web-copy.js';
 import { showPdfConformanceCopy } from './pdf-conformance-copy.js';
 import { showPdfTextBlockLayout } from './pdf-text-block-layout.js';
@@ -116,7 +118,10 @@ import { showPdfResourceCleanup } from './pdf-resource-cleanup.js';
 import type { PdfCleanCopyOptions } from './pdf-clean-copy.js';
 import { showPdfRedactionPreview, showPdfRedactedCopy } from './office-pdf-redaction.js';
 import type { PdfRedactionMark } from './office-pdf-redaction.js';
+import { pdfRedactedCopyProof, rememberPdfRedactedCopy } from './office-pdf-redaction.js';
+import { showPdfFormImport, type PdfFormImportPreview } from './pdf-form-import-preview.js';
 import { pdfRibbon } from './office-pdf.js';
+import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 import { showPdfSpecialAnnotations } from './office-pdf-catalog.js';
 import { mountPdfAttachments } from './pdf-attachments.js';
 import { showPdfPptxConversion } from './pdf-pptx-conversion.js';
@@ -124,8 +129,11 @@ import { showPdfDocxConversion } from './pdf-docx-conversion.js';
 import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
 import { mountPdfPrintLayout, type PdfPrintSource } from './pdf-print-layout.js';
 import { pdfObjectProperties } from './pdf-object-properties.js';
+import { pdfNativeEditNotice } from './pdf-inline-text.js';
+import { mountPdfObjectPanel } from './pdf-object-panel.js';
 import { showPdfSignatures } from './pdf-signatures.js';
 import { openPdfSigning } from './pdf-signing.js';
+import { showPdfSignatureAppearance } from './pdf-signature-appearance.js';
 import { openPdfProtection, openOfficePackageProtection, requestDocumentPassword } from './pdf-protection.js';
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
@@ -168,10 +176,15 @@ import { inlineText, replaceRunText, textReplacement } from './document-inline.j
 import { mountDocumentPages } from './document-pages.js';
 import type { Panel } from './panels.js';
 import { mountPdfReader, renderPdfPrintPage } from './pdf-reader.js';
-import type { PdfViewLocation } from './pdf-reader.js';
+import type { PdfCanvasTool, PdfViewLocation } from './pdf-reader.js';
+import { enablePdfPageReorder } from './pdf-page-reorder.js';
 import { mountPdfReview, pdfReviewAnnotations } from './pdf-review-panel.js';
+import type { PdfReviewDisplay } from './pdf-review-panel.js';
 import { createPdfOcrPanel, pdfPageRange } from './pdf-ocr-panel.js';
+import { showPdfPageImportPreview } from './pdf-page-import-preview.js';
+import type { PdfPageImportPreview } from './pdf-page-import-preview.js';
 import type { PdfOcrBox, PdfOcrResult } from './pdf-ocr-panel.js';
+import { showPdfImageOutput } from './pdf-image-output.js';
 import { createPdfScanPanel } from './pdf-scan-panel.js';
 import type { ScanExport, ScanPrepared, ScanPreview } from './pdf-scan-panel.js';
 import { openPdfComparison } from './pdf-compare-dialog.js';
@@ -386,10 +399,20 @@ function documentMatch(root: Node | readonly Node[], query: string, previous?: S
 const slideClipboard = new WeakMap<Workbench, { origin: string; ready: Promise<string> }>();
 
 function pdfSelectionCaption(selection: PdfSelection): Caption | undefined {
+  const fields=selection.fieldWidgets?.length ?? 0;
+  if (fields>1) return ['已选 '+fields+' 个字段',fields+' fields selected'];
+  const blocks=selection.textBlocks?.length ?? 0;
+  if (blocks>1) return ['已选 '+blocks+' 个文字块',blocks+' text blocks selected'];
   const count=selection.objects?.length ?? 0;
   if (count>1) return ['已选 ' + count + ' 个对象', count + ' objects selected'];
   if (selection.field) return ['表单字段', 'Form field'];
-  if (selection.annotation) return ['批注', 'Annotation'];
+  if (selection.annotation) {
+    const flags=number(selection.annotation.flags);
+    if (flags & 64) return ['只读批注','Read-only annotation'];
+    if (flags & 128) return ['批注已锁定','Locked annotation'];
+    if (flags & 512) return ['批注内容已锁定','Annotation contents locked'];
+    return ['批注', 'Annotation'];
+  }
   if (selection.text) return selection.text.source === 'ocr' ? ['识别文字', 'Recognized text'] : ['原生文字', 'Native text'];
   if (selection.image) return ['图片', 'Image'];
   if (selection.form) return ['复用图形', 'Form XObject'];
@@ -399,6 +422,7 @@ function pdfSelectionCaption(selection: PdfSelection): Caption | undefined {
 
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const id = tab.resource!;
+  const local = (caption: Caption) => officeLabel(app, caption);
   host.classList.add('document-pane');
   const bar = element('div', 'actions panel-toolbar editor-toolbar document-toolbar');
   const status = element('div', 'editor-status');
@@ -422,6 +446,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfDirtyStatus = element('span', 'pdf-dirty-status');
   const pdfSelectionStatus = element('span', 'pdf-selection-status');
   const pdfReadingQuality = element('span','pdf-inferred-reading-status');
+  const pdfCopyVerification=element('span','pdf-copy-verification');
+  const verifyPdfCopy=button(local(['核验脱敏副本','Verify redacted copy']),()=>app.act(checkPdfRedactedCopy),'badge-check');
+  pdfCopyVerification.setAttribute('role','status');
+  pdfCopyVerification.hidden=verifyPdfCopy.hidden=true;
+  let copyVerification: {revision:number;state:'verified'|'mismatch'|'partial'} | undefined;
   pdfPageStatus.hidden = pdfZoomStatus.hidden = pdfDirtyStatus.hidden = pdfSelectionStatus.hidden = pdfReadingQuality.hidden = true;
   pdfDirtyStatus.setAttribute('role', 'status');
   pdfSelectionStatus.setAttribute('role', 'status');
@@ -439,6 +468,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfSearchSource = element('span', 'document-search-source muted');
   pdfSearchSource.setAttribute('role', 'status');
   pdfSearchSource.hidden = true;
+  const pdfFindNavigation = element('div','pdf-find-navigation');
+  const pdfFindCount = element('span','pdf-find-count');
+  pdfFindCount.setAttribute('role','status');
+  const pdfPreviousMatch = button(local(['上一处匹配','Previous match']),()=>app.act(()=>stepPdfSearch(find.value,-1)),'chevron-left');
+  const pdfNextMatch = button(local(['下一处匹配','Next match']),()=>app.act(()=>stepPdfSearch(find.value,1)),'chevron-right');
+  pdfFindNavigation.hidden=true;
+  const clearPdfFindButton=button(local(['清除 PDF 查找','Clear PDF search']),()=>{
+    clearPdfSearch(true);
+    (find.isConnected ? find : pdfFindAnchor)?.focus({preventScroll:true});
+  },'x');
+  pdfFindNavigation.append(pdfFindCount,pdfPreviousMatch,pdfNextMatch,clearPdfFindButton);
   const ribbon = element('div', 'document-ribbon');
   const reading = element('div', 'panel-toolbar pdf-reading-toolbar document-reading-controls');
   const pageTools = element('div', 'office-page-tools pdf-reading-toolbar');
@@ -462,6 +502,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const navigation = element('aside', 'office-side office-nav');
   const properties = element('aside', 'office-side office-properties');
   const navContent = element('div', 'office-side-content');
+  const pdfBookmarkPane = element('div','office-side-content pdf-bookmark-pane');
+  const pdfBookmarkExpansion = new Map<string,boolean>();
+  const pdfCommentVisibility=new Map<string,boolean>();
   const pdfAttachments = element('div', 'office-side-content pdf-attachments');
   const closedPdfAttachmentFolders = new Set<number>();
   const pdfLayers = element('div', 'office-side-content pdf-layers');
@@ -601,9 +644,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let pdfTarget: PdfSelection = { page: pdf };
   let pdfReadLocation: PdfViewLocation | undefined;
   let pdfEditLocation: PdfViewLocation | undefined;
+  let pdfFilling = false;
+  let pdfLinkEditing = false;
+  function setPdfLinkEditing(active:boolean): void {
+    pdfLinkEditing=active;
+    pdfTarget={page:pdf};
+    pdfReader?.refreshTool();
+    syncRibbon();
+  }
+  let pdfWidgetFocus: string | undefined;
   let pdfRestoreLocation: PdfViewLocation | undefined;
   let pdfEditSelection: { revision: View['revision']; target: PdfSelection } | undefined;
   let pdfReselect: PdfSelection | undefined;
+  let pdfPropertyFocus:{owner:string;revision:number;field:Element;label:string}|undefined;
   let pdfTextBrush: { revision: View['revision']; style: Fields } | undefined;
   const pdfSelectionHistory = new Map<number, { before: ReturnType<typeof pdfHistoryAnchor>; after: ReturnType<typeof pdfHistoryAnchor> }>();
   function pdfHistoryAnchor() {
@@ -624,25 +677,70 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (image) pdfTarget = {page,image};
     } else if (prior.text) {
       const items = list(projection.textItems);
+      if (prior.nativeTextRange && prior.textStyleRanges?.length) {
+        const locate=({item,offset}: {item:Fields;offset:number})=>{
+          const survivor=items.find(text=>samePdfEditorNode(item.editTarget,text.editTarget));
+          if (survivor?.text===item.text && survivor && offset<=String(survivor.text).length) return {item:survivor,offset};
+          const editedRange=prior.textStyleRanges?.find(range=>samePdfEditorNode(range.text.editTarget,item.editTarget));
+          if (survivor && editedRange && survivor.text===String(item.text).slice(editedRange.start,editedRange.end)
+            && offset>=editedRange.start && offset<=editedRange.end) {
+            return {item:survivor,offset:offset-editedRange.start};
+          }
+          if (typeof item.textBlockId!=='string' || typeof item.textBlockStart!=='number') return;
+          const position=item.textBlockStart+offset;
+          const run=items.find(text=>text.textBlockId===item.textBlockId && typeof text.textBlockStart==='number'
+            && typeof text.text==='string' && position>=text.textBlockStart && position<=text.textBlockStart+text.text.length);
+          if (run) return {item:run,offset:position-number(run.textBlockStart)};
+        };
+        const anchor=locate(prior.nativeTextRange.anchor),focus=locate(prior.nativeTextRange.focus);
+        if (anchor && focus) {
+          const a=items.indexOf(anchor.item),b=items.indexOf(focus.item);
+          const [first,last]=a<b || a===b && anchor.offset<=focus.offset ? [anchor,focus] : [focus,anchor];
+          const ranges=items.slice(Math.min(a,b),Math.max(a,b)+1).flatMap(text=>{
+            if (typeof text.text!=='string') return [];
+            const start=text===first.item ? first.offset : 0;
+            const end=text===last.item ? last.offset : text.text.length;
+            return end>start ? [{text,start,end}] : [];
+          });
+          if (ranges[0]) {
+            pdfTarget={page,text:ranges[0].text,selectedText:true,textStyleRanges:ranges,nativeTextRange:{anchor,focus}};
+            return;
+          }
+        }
+      }
       const exact = items.filter(item => item.text === prior.text?.text && item.x === prior.text?.x && item.y === prior.text?.y);
       const run = items.find(item => samePdfEditorNode(prior.text?.editTarget, item.editTarget))
         ?? items.find(item => typeof prior.text?.textBlockId === 'string' && item.textBlockId === prior.text.textBlockId)
         ?? (exact.length === 1 ? exact[0] : undefined);
       if (run) {
         const textRange = run.text === prior.text.text ? prior.textRange : undefined;
-        pdfTarget = {page,text:run,...(textRange ? {textRange,selectedText:true,nativeTextRange:prior.nativeTextRange} : {})};
+        const knownBlocks=list(projection.textBlocks);
+        const textBlocks=prior.textBlocks?.flatMap(block=>{
+          const fresh=knownBlocks.find(item=>item.id===block.id || samePdfEditorNode(block.target,item.target));
+          return fresh ? [fresh] : [];
+        });
+        pdfTarget = {page,text:run,textBlocks,...(textRange ? {textRange,selectedText:true,nativeTextRange:prior.nativeTextRange} : {})};
       }
     } else if (prior.field) {
-      const field = list(snapshot.formFields).find(item=>item.id===prior.field?.id);
+      const fields=list(snapshot.formFields);
+      const widgets=list(projection.annotations);
+      const field = fields.find(item=>item.id===prior.field?.id);
       const widgetId = obj(prior.field.widget).id;
-      const widget = list(projection.annotations).find(item=>item.id===widgetId);
-      if (field) pdfTarget = {page,field:{...field,...(widget ? {widget} : {})}};
+      const widget=widgets.find(item=>item.id===widgetId);
+      const fieldWidgets=prior.fieldWidgets?.flatMap(entry=>{
+        const liveField=fields.find(item=>item.id===entry.field.id);
+        const liveWidget=widgets.find(item=>item.id===entry.widget.id);
+        return liveField && liveWidget ? [{field:liveField,widget:liveWidget}] : [];
+      });
+      if (field) pdfTarget = {page,fieldWidgets,field:{...field,...(widget ? {widget} : {})}};
     } else if (prior.annotation) {
       const annotation = list(projection.annotations).find(item=>item.id===prior.annotation?.id);
       if (annotation) pdfTarget = {page,annotation};
     }
   }
   async function applyPdfObjectProperty(edit: Fields, revision: number, selection: PdfSelection): Promise<void> {
+    const focused=window.document.activeElement;
+    const focusedLabel=focused?.closest('.pdf-object-properties') && focused.getAttribute('aria-label');
     const inline = pdfReader?.hasTextEdit();
     if (inline) await pdfReader?.commitTextEdit();
     const changed = () => new Error(local(['PDF 已修改，请重新选择要设置的对象','The PDF changed. Select the object again.']));
@@ -656,9 +754,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           || document.revision !== current) throw changed();
       edit = {...edit,target:selected.editTarget,end:selected.text.length};
     }
-    await applyCommand({edit});
+    const focus=focused && focusedLabel ? {owner:document.id,revision:document.revision,field:focused,label:focusedLabel} : undefined;
+    pdfPropertyFocus=focus;
+    try { await applyCommand({edit}) }
+    catch (error) { if (pdfPropertyFocus===focus) pdfPropertyFocus=undefined; throw error }
+    if (focus && pdfPropertyFocus===focus) {
+      if (document.revision===focus.revision) pdfPropertyFocus=undefined;
+      else renderInspector();
+    }
   }
   let pdfReviewVisible = false;
+  let pdfObjectsVisible=false;
+  let pdfClipOutlines=false;
+  const selectedPdfAnnotations=new Set<string>();
   let pdfOcrVisible = false;
   let pdfOcr: ReturnType<typeof createPdfOcrPanel> | undefined;
   let pdfScanVisible = false;
@@ -667,7 +775,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordComparison: ReturnType<typeof openWordComparison> | undefined;
   const pdfExpandedThreads = new Set<string>();
   let pdfReviewAuthor = '';
+  const pdfReviewDisplay:PdfReviewDisplay={query:'',order:'page'};
   let pdfReader: ReturnType<typeof mountPdfReader>;
+  let pdfViewLanguage = app.language;
   let sheetView: ReturnType<typeof mountSheetView> | undefined;
   let sheetPainter: { sheetId: string; cell: string } | undefined;
   let sheetDrawingRestore: Parameters<typeof mountSheetView>[3]['retainDrawing'];
@@ -675,7 +785,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let searchTick = 0;
   let searchKey = '';
   let searchIndex = -1;
-  let pdfReadNavigation: 'thumbnails' | 'attachments' | 'layers' | undefined;
+  let pdfFindAnchor: HTMLElement | undefined;
+  let pdfMatchSelection: Range | undefined;
+  let pdfSearch: { query:string; matches:Fields[]; index:number; partial:boolean; truncated:boolean } | undefined;
+  type PdfNavigationSection = 'thumbnails' | 'bookmarks' | 'attachments' | 'layers';
+  let pdfReadNavigation: PdfNavigationSection | undefined;
+  const collapsedPdfLayers=new Set<string>();
   let pdfOrganizing = false;
   let pdfPagePivot: number | undefined;
   const pdfPageSelection = new Set<number>();
@@ -693,15 +808,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let lastFoundText = '';
   bar.hidden = true;
   status.append(format, wordPageStatus, wordCountStatus, wordDirtyStatus, sheetDirtyStatus, slideDirtyStatus,
-    pdfPageStatus, pdfZoomStatus, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfSearchSource, pdfReadingQuality, sourceStatus);
+    pdfPageStatus, pdfZoomStatus, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfFindNavigation, pdfSearchSource,
+    pdfReadingQuality, verifyPdfCopy, pdfCopyVerification, sourceStatus);
   bar.append(status, sheetStatusTools, slideStatusTools, actions);
   host.append(reading, ribbon, ruler, workspace, bar);
   find.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.isComposing) return;
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && document?.format === 'pdf' && !pdfFindNavigation.hidden) {
+      event.preventDefault();
+      event.stopPropagation();
+      clearPdfSearch(true);
+      return;
+    }
+    if (event.key !== 'Enter') return;
     event.preventDefault();
-    app.act(() => findText(find.value));
+    app.act(() => document?.format === 'pdf' ? stepPdfSearch(find.value,event.shiftKey ? -1 : 1) : findText(find.value));
   });
-  find.addEventListener('input', clearWordSearch);
+  find.addEventListener('input', () => {
+    clearWordSearch();
+    if (document?.format === 'pdf') clearPdfSearch();
+  });
   const get = (fields: Fields = { page: pdf, view: 'workbench' }, signal?: AbortSignal) =>
     app.api<{ document: View; content: Fields }>('document.preview', {
       ...scope,
@@ -770,7 +896,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function wordParagraphSelection(paragraphId: string, start: number, end: number): WordHistorySelection {
     return { start: { paragraphId, offset: start }, end: { paragraphId, offset: end } };
   }
-  function applyCommand(data: Fields, selectedPdfPage?: number, wordSelection?: WordSelectionChange, sheetSelection?: SheetViewAnchor): Promise<void> {
+  function applyCommand(data: Fields, selectedPdfPage?: number | { page:number; group:number[]; location?:PdfViewLocation },
+    wordSelection?: WordSelectionChange, sheetSelection?: SheetViewAnchor): Promise<void> {
     const expected = document?.revision;
     const beforeSelection = document?.format === 'docx' && !data.direction ? wordSelection?.before ?? currentWordRange() : undefined;
     const beforeSheet = document?.format === 'xlsx' && !data.direction ? sheetView?.selectionAnchor() : undefined;
@@ -869,18 +996,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pdfPagePivot = restored.pivot;
           localStorage.setItem(savedPage, String(pdf));
         } else if (selectedPdfPage !== undefined) {
-          pdf = selectedPdfPage;
+          const selection = typeof selectedPdfPage === 'number' ? { page:selectedPdfPage, group:[selectedPdfPage] } : selectedPdfPage;
+          pdf = selection.page;
           localStorage.setItem(savedPage, String(pdf));
           pdfPageSelection.clear();
-          pdfPageSelection.add(pdf);
+          for (const page of selection.group) pdfPageSelection.add(page);
           pdfPagePivot = pdf;
+          if (selection.location) pdfRestoreLocation = selection.location;
           pdfTarget = { page: pdf };
         } else if (!data.direction || movedPdfCursor) {
           const editOperation = text(pdfEdit?.operation);
           const keepsObject = ['replaceText','setTextStyle','clearTextStyle','setTextBlockGeometry','setImagePlacement',
             'setImageCrop','setImageOpacity','replaceImageOccurrence'].includes(editOperation)
+            || editOperation==='batch' && Boolean(beforePdf?.target.image)
+              && list(pdfEdit?.edits).every(item=>['setImagePlacement','setImageCrop'].includes(text(item.operation)))
+            || editOperation==='batch' && Boolean(beforePdf?.target.textBlocks?.length || beforePdf?.target.textStyleRanges?.length)
+              && list(pdfEdit?.edits).every(item=>['setTextBlockGeometry','setTextStyle','clearTextStyle'].includes(text(item.operation)))
+            || Boolean(beforePdf?.target.fieldWidgets?.length) && (editOperation==='duplicateFormField'
+              || editOperation==='batch' && list(pdfEdit?.edits).every(item=>['updateFormField','duplicateFormField'].includes(text(item.operation))))
             || pdfEdit?.fieldId && pdfEdit.fieldId === beforePdf?.target.field?.id
-            || editOperation.startsWith('update') && pdfEdit?.annotationId && pdfEdit.annotationId === beforePdf?.target.annotation?.id;
+            || (editOperation.startsWith('update') || editOperation==='moveAnnotation') && pdfEdit?.annotationId && pdfEdit.annotationId === beforePdf?.target.annotation?.id;
           if (movedPdfCursor && keepsObject) {
             pdfReselect = beforePdf?.target;
           }
@@ -890,7 +1025,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await load();
       if (movedPdfCursor && beforePdf) {
         for (const cursor of pdfSelectionHistory.keys()) if (cursor >= update.cursor) pdfSelectionHistory.delete(cursor);
-        pdfSelectionHistory.set(update.cursor, { before:beforePdf, after:pdfHistoryAnchor() });
+        const after=pdfHistoryAnchor();
+        if (pdfReselect?.page===after.target.page) after.target=pdfReselect;
+        pdfSelectionHistory.set(update.cursor, { before:beforePdf, after });
       }
       if (relocatedChart) {
         const destination=sheets().find(item=>item.kind==='chartSheet' && item.name===mutation.name);
@@ -983,37 +1120,85 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return task;
   }
   const command = (data: Fields) => app.act(() => applyCommand(data));
+  async function editPdfTextBlocks(selection:PdfSelection, style?:Fields, revision=document?.revision): Promise<void> {
+    const ids=new Set(selection.textBlocks?.map(block=>block.id));
+    const stillSelected=()=>document?.format==='pdf' && document.mode==='edit' && document.revision===revision
+      && pdfTarget.page===selection.page && pdfTarget.textBlocks?.length===ids.size
+      && pdfTarget.textBlocks.every(block=>ids.has(block.id));
+    const changed=()=>new Error(local(['PDF 文字块选区已变化，请重新选择。','The PDF text block selection changed. Select the blocks again.']));
+    if (!ids.size || !stillSelected()) throw changed();
+    const result=await get({page:selection.page},request?.signal);
+    if (result.document.revision!==revision || !stillSelected()) throw changed();
+    const runs=list(list(result.content.pages)[0]?.textItems).filter(run=>ids.has(run.textBlockId) && text(run.text));
+    if (new Set(runs.map(run=>run.textBlockId)).size!==ids.size || runs.length>1000
+      || runs.some(run=>!Object.keys(obj(run.editTarget)).length || pdfNativeEditNotice(run))) {
+      throw new Error(local(['无法安全修改所选文字块。','The selected PDF text blocks cannot be changed safely.']));
+    }
+    const edits=runs.map(run=>style ? {operation:'setTextStyle',pageNumber:selection.page,target:run.editTarget,
+      start:0,end:text(run.text).length,style} : {operation:'replaceText',pageNumber:selection.page,target:run.editTarget,text:''});
+    if (edits.length) await applyCommand({edit:{operation:'batch',edits}});
+  }
+  function confirmPdfBlockDelete(anchor:HTMLElement,selection:PdfSelection):void {
+    const count=selection.textBlocks?.length ?? 0;
+    if (!count) return;
+    const revision=document?.revision;
+    const label=count===1 ? local(['删除文字块','Delete text block']) : local(['删除 '+count+' 个文字块','Delete '+count+' text blocks']);
+    app.popups.menu(anchor.getBoundingClientRect(),[{label,icon:'trash-2',
+      danger:true,run:()=>app.act(()=>editPdfTextBlocks(selection,undefined,revision))}]);
+  }
   function pdfNativeTextSelection() {
     const range=pdfTarget.textRange;
     const source=text(pdfTarget.text?.text);
     const target=obj(pdfTarget.text?.editTarget);
-    return range && range.end>range.start && range.end<=source.length && Object.keys(target).length
-      ? {range,source,target,pageNumber:pdfTarget.page,selected:source.slice(range.start,range.end)} : undefined;
+    return range && range.end>range.start && range.end<=source.length && Object.keys(target).length && !pdfNativeEditNotice(pdfTarget.text)
+      ? {range,source,target,pageNumber:pdfTarget.page,selected:source.slice(range.start,range.end),
+        blockId:text(pdfTarget.text?.textBlockId)} : undefined;
   }
   function pdfClipboardSelection(event:ClipboardEvent): boolean {
-    return document?.format==='pdf' && document.mode==='edit' && snapshot.pdfLegacyPageReorderOnly!==true && !(event.target instanceof Element
+    return document?.format==='pdf' && document.mode==='edit' && snapshot.pdfLegacyPageReorderOnly!==true
+      && ['general','content'].includes(documentRoot.dataset.pdfTool ?? 'general') && !(event.target instanceof Element
       && event.target.closest('input,textarea,select,[contenteditable=true]'));
   }
   function replacePdfClipboard(selection:NonNullable<ReturnType<typeof pdfNativeTextSelection>>,value:string): Fields {
     const {range,target,pageNumber}=selection;
     return {operation:'replaceText',pageNumber,target,replacements:[{...range,text:value}]};
   }
-  const pastePdfClipboard = async (value:string) => {
+  const pastePdfClipboard = async (value:string, selection=pdfNativeTextSelection(), insert=false) => {
     if (document?.format!=='pdf' || document.mode!=='edit' || snapshot.pdfLegacyPageReorderOnly===true) return;
     const plain=value.replace(/\r\n?/gu,'\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/gu,'').replace(/\t/gu,'    ');
     if (!plain.trim()) return;
     if (plain.length>100_000) throw new RangeError(local(['PDF 粘贴文本最多 100000 个字符','Paste up to 100,000 PDF characters']));
-    const selection=pdfNativeTextSelection();
+    if (selection) {
+      if (!plain.includes('\n')) { await applyCommand({edit:replacePdfClipboard(selection,plain)}); return }
+      const generation=document.revision;
+      const result=await get({page:selection.pageNumber},request?.signal);
+      if (result.document.revision!==generation || document.revision!==generation) return;
+      const page=list(result.content.pages)[0];
+      const block=list(page?.textBlocks).find(item=>item.id===selection.blockId);
+      const run=list(page?.textItems).find(item=>samePdfEditorNode(selection.target,item.editTarget));
+      const start=number(run?.textBlockStart)+selection.range.start;
+      const end=number(run?.textBlockStart)+selection.range.end;
+      if (block?.canEditText!==true || typeof block.text!=='string' || run?.textBlockId!==block.id
+        || block.text.slice(start,end)!==selection.selected) {
+        throw new Error(local(['这段文字的现有样式只支持单行粘贴。','This text’s formatting supports single-line paste.']));
+      }
+      await applyCommand({edit:{operation:'setTextBlockGeometry',pageNumber:selection.pageNumber,target:block.target,
+        text:block.text.slice(0,start)+plain+block.text.slice(end)}});
+      return;
+    }
+    if (!insert) {
+      throw new Error(local(['请先选中文字，或双击文字块定位输入。','Select text or double-click a text block to position the insertion point.']));
+    }
     const bounds=list(snapshot.pageSizes)[pdf-1];
     const box=Array.isArray(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
     const location=pdfTarget.point ?? {x:box[0]!+28,y:box[3]!-44};
     const lines=plain.split('\n');
-    const commands=lines.flatMap((line,index)=>index===0 && selection ? [replacePdfClipboard(selection,line)] : line
+    const commands=lines.flatMap((line,index)=>line
       ? [{operation:'appendText',pageNumber:pdf,text:line,x:location.x,y:location.y-index*17,fontSize:12}] : []);
     await applyCommand({edit:commands.length===1 ? commands[0] : {operation:'batch',edits:commands}});
   };
   host.addEventListener('cut',event=>{
-    if (!pdfClipboardSelection(event) || !event.clipboardData) return;
+    if (!pdfClipboardSelection(event) || !event.clipboardData || obj(snapshot.pdfAccess).copy===false) return;
     const selection=pdfNativeTextSelection();
     if (!selection) return;
     event.preventDefault();
@@ -1028,6 +1213,38 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     app.act(()=>pastePdfClipboard(plain));
   });
   host.addEventListener('keydown', event => {
+    const annotation=pdfTarget.annotation;
+    if (document?.format==='pdf' && document.mode==='edit' && documentRoot.dataset.pdfTool==='annotation'
+      && !documentRoot.hasAttribute('data-pdf-drawing') && event.target===documentRoot
+      && !event.isComposing && !event.defaultPrevented && ['Backspace','Delete'].includes(event.key)
+      && annotation?.subtype==='FreeText' && typeof annotation.ref==='string' && !(number(annotation.flags)&(64|128))
+      && obj(snapshot.pdfAccess).annotate!==false && selectedPdfAnnotations.size<2) {
+      event.preventDefault();
+      command({edit:{operation:'deleteAnnotation',pageNumber:pdfTarget.page,annotationId:annotation.id}});
+      return;
+    }
+    const textObjectFocus=event.target===documentRoot || event.target instanceof Element && documentRoot.contains(event.target)
+      && event.target.matches('[data-pdf-inline-text-target]');
+    const styleKey=event.key.toLowerCase()==='b' ? 'bold' : event.key.toLowerCase()==='i' ? 'italic' : undefined;
+    if (styleKey && textObjectFocus && document?.format==='pdf' && document.mode==='edit'
+      && documentRoot.dataset.pdfTool==='content' && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey
+      && !event.isComposing && !event.defaultPrevented && !documentRoot.hasAttribute('data-pdf-drawing')) {
+      const toggle=host.querySelector<HTMLButtonElement>(`[data-pdf-style-toggle="${styleKey}"]:enabled`);
+      if (toggle) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) toggle.click();
+        return;
+      }
+    }
+    if (document?.format==='pdf' && document.mode==='edit' && !event.defaultPrevented && !event.isComposing
+      && ['Backspace','Delete'].includes(event.key) && pdfTarget.textBlocks?.length && !pdfTarget.textRange && textObjectFocus
+      && documentRoot.dataset.pdfTool==='content' && !documentRoot.hasAttribute('data-pdf-drawing')
+      && obj(snapshot.pdfAccess).modify!==false && snapshot.pdfCertifiedAnnotationsOnly!==true) {
+      event.preventDefault();
+      confirmPdfBlockDelete(pdfSelectionStatus,pdfTarget);
+      return;
+    }
     if (event.key === 'Escape' && slidePathTarget) {
       setSlidePathTarget();
       syncRibbon();
@@ -1145,7 +1362,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   });
 
-  const mode = button(app.tr('edit'), () => app.act(async () => {
+  const mode = button(app.tr('edit'), () => app.act(switchDocumentMode), 'eye', 'document-mode');
+  async function switchDocumentMode(): Promise<void> {
     if (!document || switchingMode || tab.readOnly) return;
     switchingMode = true;
     mode.setAttribute('aria-busy', 'true');
@@ -1163,8 +1381,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (document.format === 'xlsx') sheetView?.remember();
       if (document.format === 'pdf') {
         if (edit) {
-          pdfReadLocation = pdfReader?.location();
-          pdfRestoreLocation = pdfEditLocation;
+          const reading = pdfReader?.location();
+          pdfRestoreLocation = reading && reading.page !== pdfReadLocation?.page ? reading : pdfEditLocation ?? reading;
+          pdfReadLocation = reading;
         } else {
           pdfEditLocation = pdfReader?.location();
           pdfRestoreLocation = pdfReadLocation;
@@ -1201,7 +1420,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       switchingMode = false;
       mode.removeAttribute('aria-busy');
     }
-  }), 'eye', 'document-mode');
+  }
   const download = button(app.tr('download'), () => app.act(async () => {
     const saved = await app.api<{ id: string }>('document.download', scope);
     const url = await app.objectUrl(saved.id);
@@ -1302,7 +1521,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   copy.addEventListener('pointerdown', event => event.preventDefault());
   actions.append(copy, download, mode);
 
-  const local = (caption: Caption) => officeLabel(app, caption);
   const defaultWordLocale = () => text(obj(obj(snapshot.word).defaultLanguage).language);
   function selectedWordLocale(): string {
     return wordProofingLocale(wordTarget.paragraph, wordTarget.start ?? 0, defaultWordLocale());
@@ -1537,9 +1755,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }, undefined, 'office-file-menu');
   fileMenu.append(icon('chevron-down'));
   fileMenu.setAttribute('aria-haspopup', 'menu');
+  function pdfToolForTab(tab: string|undefined): PdfCanvasTool {
+    if (tab==='forms') return pdfFilling ? 'fill' : 'form';
+    if (tab==='comment') return 'annotation';
+    if (tab==='protect') return 'redaction';
+    if (tab==='edit' && pdfLinkEditing) return 'link';
+    return tab==='edit' || tab==='picture' ? 'content' : 'general';
+  }
   const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, undo, redo],
     () => document?.format === 'docx' ? 'word' : document?.format === 'xlsx' ? 'sheet' : document?.format === 'pptx' ? 'slide'
-      : document?.format === 'pdf' ? 'pdf' : undefined);
+      : document?.format === 'pdf' ? 'pdf' : undefined, {
+      commit: tab => document?.format==='pdf' && document.mode==='edit' ? pdfReader?.commitBeforeToolChange(pdfToolForTab(tab)) : undefined,
+      refresh: () => { if (document?.format==='pdf') pdfReader?.refreshTool() },
+    });
   const tools = new OfficeTools(app, native => {
     if (document?.format === 'pdf') return applyCommand({ edit: native });
     if (native.kind === 'presentation.formatTextRange' || native.kind === 'presentation.clearTextFormatting') commitInput();
@@ -1551,7 +1779,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return display[area] ?? (area === 'navigation' && document?.format === 'pdf');
   }
   function toggle(area: OfficeDisplay): void {
-    if (area === 'layers' || area === 'navigation' && document?.format === 'pdf' && document.mode === 'edit' && pdfReadNavigation === 'layers') {
+    const closingPdfPane=document?.format==='pdf' && (area==='properties' || area==='navigation') && show(area);
+    if (area === 'layers') {
       pdfReadNavigation = pdfReadNavigation === 'layers' ? undefined : 'layers';
       syncDisplay();
       syncRibbon();
@@ -1560,6 +1789,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (area === 'navigation' && document?.format === 'pdf' && document.mode === 'read') {
       pdfReadNavigation = pdfReadNavigation ? undefined : 'thumbnails';
       syncDisplay();
+      if (navigation.hidden) documentRoot.focus({preventScroll:true});
+      return;
+    }
+    if (area==='navigation' && document?.format==='pdf' && pdfReadNavigation) {
+      pdfReadNavigation=undefined;
+      display.navigation=false;
+      localStorage.setItem(displayKey,JSON.stringify(display));
+      syncDisplay();
+      syncRibbon();
+      documentRoot.focus({preventScroll:true});
       return;
     }
     display[area] = !show(area);
@@ -1568,6 +1807,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (area === 'notes') renderSlideNotes();
     renderInspector();
     syncRibbon();
+    if (closingPdfPane) {
+      documentRoot.focus({preventScroll:true});
+      pdfReader?.restoreNativeTextSelection();
+    }
   }
   function sideTitle(caption: Caption, area: 'navigation' | 'properties'): HTMLElement {
     const title = element('div', 'office-side-title');
@@ -1577,12 +1820,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfOrganizeTools = element('div', 'pdf-organize-tools');
   const pdfOrganizeActions = element('div', 'pdf-organize-actions');
   const pdfSelectedCount = element('span', 'pdf-organize-count');
+  let stopPageReorder: (() => void) | undefined;
   pdfSelectedCount.setAttribute('aria-live', 'polite');
   const pdfOrganizeButton = button(local(['组织页面', 'Organize pages']), () => {
     pdfOrganizing = !pdfOrganizing;
     pdfPageSelection.clear();
     pdfPagePivot = pdfOrganizing ? pdf : undefined;
-    if (pdfOrganizing) pdfPageSelection.add(pdf);
+    if (pdfOrganizing) {
+      pdfPageSelection.add(pdf);
+      stopPageReorder ??= enablePdfPageReorder(navContent, navigation, viewEvents.signal, {
+        active: () => pdfOrganizing && !navContent.hidden && !navigation.hidden && document?.mode === 'edit'
+          && obj(snapshot.pdfAccess).assemble !== false,
+        select: page => {
+          if (!pdfPageSelection.has(page)) {
+            pdfPageSelection.clear();
+            pdfPageSelection.add(page);
+            pdfPagePivot = page;
+            syncPdfOrganization();
+          }
+          return selectedPdfPages();
+        },
+        label: count => count + ' ' + local(['页', 'pages']),
+        move: (selection, boundary) => {
+          const position=pdfPagesExceptSelection(selection).filter(page=>page<boundary).length+1;
+          app.act(()=>movePdfPages(selection,position));
+        },
+      });
+    } else stopPageReorder?.();
     syncPdfOrganization();
   }, 'layout-grid');
 
@@ -1590,8 +1854,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const total = number(snapshot.pageCount);
     return [...pdfPageSelection].filter(page => page >= 1 && page <= total).sort((a, b) => a - b);
   }
-  function pdfPagesExceptSelection() {
-    return Array.from({ length: number(snapshot.pageCount) }, (_, index) => index + 1).filter(page => !pdfPageSelection.has(page));
+  function pdfPagesExceptSelection(selection:Iterable<number>=pdfPageSelection) {
+    const picked=new Set(selection);
+    return Array.from({ length: number(snapshot.pageCount) }, (_, index) => index + 1).filter(page => !picked.has(page));
+  }
+  async function movePdfPages(selected: number[], position: number): Promise<void> {
+    const others = pdfPagesExceptSelection(selected);
+    const pageNumbers = [...others.slice(0, position - 1), ...selected, ...others.slice(position - 1)];
+    if (!selected.length || pageNumbers.every((page, index) => page === index + 1)) return;
+    const active = selected.includes(pdf) ? pdf : selected[0]!;
+    const page = pageNumbers.indexOf(active) + 1;
+    const location = active === pdf ? pdfReader?.location() : undefined;
+    await applyCommand({ edit:{ operation:'keepPages', pageNumbers } }, {
+      page, group:selected.map(item => pageNumbers.indexOf(item) + 1), ...(location ? { location:{ ...location, page } } : {}),
+    });
   }
   const pdfMovePages = button(local(['移动选中页', 'Move selected pages']), event => {
     const selected = selectedPdfPages();
@@ -1602,9 +1878,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!Number.isInteger(position) || position < 1 || position > others.length + 1) {
         throw new Error(local(['起始页码应介于 1 与', 'Starting page must be between 1 and']) + ' ' + (others.length + 1));
       }
-      const pageNumbers = [...others.slice(0, position - 1), ...selected, ...others.slice(position - 1)];
-      if (pageNumbers.every((page, index) => page === index + 1)) return;
-      await applyCommand({ edit: { operation: 'keepPages', pageNumbers } }, position);
+      await movePdfPages(selected, position);
     });
   }, 'move');
   const pdfCopyPages = button(local(['复制选中页', 'Duplicate selected pages']), () => app.act(async () => {
@@ -1614,12 +1888,109 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const commands = selected.map((pageNumber, index) => ({ operation: 'duplicatePage', pageNumber, position: firstPosition + index }));
     await applyCommand({ edit: { operation: 'batch', edits: commands } }, firstPosition);
   }), 'copy-plus');
-  const pdfDeletePages = button(local(['删除选中页', 'Delete selected pages']), () => app.act(async () => {
-    const firstSelected = selectedPdfPages()[0];
-    const pageNumbers = pdfPagesExceptSelection();
-    if (!firstSelected || !pageNumbers.length) return;
-    await applyCommand({ edit: { operation: 'keepPages', pageNumbers } }, Math.min(firstSelected, pageNumbers.length));
-  }), 'trash-2');
+  const pdfRotatePages=button(local(['旋转选中页','Rotate selected pages']),event=>{
+    const selection=selectedPdfPages();
+    const original=document;
+    if (!selection.length || original?.mode!=='edit') return;
+    const anchor=event.currentTarget as HTMLElement;
+    const sizes=list(snapshot.pageSizes);
+    const labels=new Map(list(snapshot.pageLabels).map(item=>[number(item.pageNumber),text(item.label)]));
+    const scope=element('div','pdf-delete-pages-summary',local(['永久旋转 ','Rotate permanently '])+selection.map(page=>{
+      const label=labels.get(page);
+      return String(page)+(label && label!==String(page) ? ' · '+label : '');
+    }).join('、'));
+    app.popups.menu(anchor,([[-90,['逆时针旋转 90°','Rotate 90° counterclockwise'],'rotate-ccw'],
+      [90,['顺时针旋转 90°','Rotate 90° clockwise'],'rotate-cw'],[180,['旋转 180°','Rotate 180°'],'rotate-cw']] as const).map(([angle,label,icon])=>({
+      label:local(label),icon,run:()=>app.act(async()=>{
+        if (document?.revision!==original.revision || document.mode!=='edit') {
+          throw new Error(local(['PDF 已修改，请重新选择要旋转的页。','The PDF changed. Select the pages to rotate again.']));
+        }
+        const edits=selection.map(page=>({operation:'setPageGeometry',pageNumber:page,
+          rotation:(number(sizes[page-1]?.rotation)+angle+360)%360}));
+        await applyCommand({edit:{operation:'batch',edits}},{page:pdf,group:selection,location:pdfReader?.location()});
+      }),
+    })),{toolbar:scope});
+  },'rotate-cw');
+  const keepOnePage=local(['请至少保留一页，再删除其余页。','Keep at least one page before deleting the others.']);
+  function confirmPdfPageDeletion(anchor:HTMLElement, selection:number[]):void {
+    const original=document;
+    const firstSelected=selection[0];
+    const pageNumbers=pdfPagesExceptSelection(selection);
+    if (original?.mode!=='edit' || !firstSelected || obj(snapshot.pdfAccess).assemble===false
+      || snapshot.pdfLegacyPageReorderOnly===true) return;
+    if (!pageNumbers.length) { app.alert(keepOnePage); return }
+    const selected=new Set(selection);
+    const labels=new Map(list(snapshot.pageLabels).map(item=>[number(item.pageNumber),text(item.label)]));
+    const caption=(page:number)=>{
+      const label=labels.get(page);
+      return label && label!==String(page) ? page+' · '+label : String(page);
+    };
+    const inbound=list(snapshot.pageLinks).filter(link=>!selected.has(number(link.from)) && selected.has(number(link.to)));
+    const summary=element('div','pdf-delete-pages-summary');
+    summary.append(element('strong','',local(['确认页面删除','Confirm page deletion'])),
+      element('p','pdf-delete-page-labels',local(['将删除 ','Pages to delete '])+selection.map(caption).join('、')),
+      element('p','pdf-delete-page-links',inbound.length
+        ? local(['受影响的链接 ','Affected links '])+inbound.length+' · '+inbound.slice(0,5)
+          .map(link=>caption(number(link.from))+' → '+caption(number(link.to))).join('，')+(inbound.length>5?' …':'')
+        : local(['没有保留页面的链接指向所选页。','No links on retained pages point to the selected pages.'])));
+    app.popups.menu(anchor,[{
+      label:app.tr('cancel'),run:()=>anchor.focus({preventScroll:true}),
+    },{
+      label:local(['删除 '+selection.length+' 个选中页','Delete '+selection.length+' selected pages']),icon:'trash-2',danger:true,
+      run:()=>app.act(async()=>{
+        if (document?.revision!==original.revision || document.mode!=='edit' || disposed) {
+          throw new Error(local(['PDF 已修改，请重新选择要删除的页。','The PDF changed. Select the pages to delete again.']));
+        }
+        const next=Math.min(firstSelected,pageNumbers.length);
+        await applyCommand({edit:{operation:'keepPages',pageNumbers}},next);
+        if (pdfOrganizing) navContent.querySelector<HTMLElement>(`[data-office-pdf-page="${next}"]`)?.focus({preventScroll:true});
+      }),
+    }],{toolbar:summary});
+  }
+  const pdfDeletePages=button(local(['删除选中页','Delete selected pages']),event=>
+    confirmPdfPageDeletion(event.currentTarget as HTMLElement,selectedPdfPages()),'trash-2');
+  navContent.addEventListener('keydown',event=>{
+    if (document?.format!=='pdf' || event.isComposing || !(event.target instanceof HTMLElement)
+      || !event.target.matches('[data-office-pdf-page]')) return;
+    const anchor=event.target;
+    const page=Number(anchor.dataset.officePdfPage);
+    const modified=event.metaKey||event.ctrlKey;
+    const organizing=pdfOrganizing && document.mode==='edit';
+    if (event.key==='Enter' && !modified) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) anchor.click();
+      return;
+    }
+    if (organizing && modified && event.key.toLowerCase()==='a') {
+      event.preventDefault();
+      event.stopPropagation();
+      for (const thumb of navContent.querySelectorAll<HTMLElement>('[data-office-pdf-page]')) {
+        pdfPageSelection.add(Number(thumb.dataset.officePdfPage));
+      }
+      syncPdfOrganization();
+      return;
+    }
+    if (organizing && (event.key==='Delete' || event.key==='Backspace')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!pdfDeletePages.hidden) confirmPdfPageDeletion(anchor,selectedPdfPages());
+      return;
+    }
+    const total=number(snapshot.pageCount);
+    const next=event.key==='ArrowUp' ? page-1 : event.key==='ArrowDown' ? page+1
+      : event.key==='Home' ? 1 : event.key==='End' ? total : page;
+    if (next===page || next<1 || next>total) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (organizing && event.shiftKey) {
+      const pivot=pdfPagePivot ?? page;
+      if (!modified) pdfPageSelection.clear();
+      for (let i=Math.min(pivot,next);i<=Math.max(pivot,next);i++) pdfPageSelection.add(i);
+      syncPdfOrganization();
+    }
+    navContent.querySelector<HTMLElement>(`[data-office-pdf-page="${next}"]`)?.focus();
+  },{signal:viewEvents.signal});
   function exportPdfPageRanges(anchor: HTMLElement, split: boolean) {
     const state = document;
     const signal = request?.signal;
@@ -1651,10 +2022,43 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   const pdfExtractPages = button(local(['抽取选中页', 'Extract selected pages']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,false), 'file-output');
   const pdfSplitPages = button(local(['按范围拆分', 'Split by range']), event => exportPdfPageRanges(event.currentTarget as HTMLElement,true), 'split');
-  pdfOrganizeActions.append(pdfMovePages, pdfCopyPages, pdfDeletePages, pdfExtractPages, pdfSplitPages);
+  pdfOrganizeActions.append(pdfMovePages,pdfCopyPages,pdfRotatePages,pdfDeletePages,pdfExtractPages,pdfSplitPages);
   pdfOrganizeTools.append(pdfOrganizeButton, pdfSelectedCount, pdfOrganizeActions);
   const navigationTitle = sideTitle(['导航', 'Navigation'], 'navigation');
-  navigation.append(navigationTitle, pdfOrganizeTools, navContent, pdfAttachments, pdfLayers);
+  navigation.append(navigationTitle, pdfOrganizeTools, navContent, pdfBookmarkPane, pdfAttachments, pdfLayers);
+  const pdfNavigationGrip=element('div','word-properties-grip pdf-navigation-grip');
+  pdfNavigationGrip.tabIndex=0;
+  pdfNavigationGrip.setAttribute('role','separator');
+  pdfNavigationGrip.setAttribute('aria-orientation','vertical');
+  pdfNavigationGrip.setAttribute('aria-label',local(['调整 PDF 导航窗格宽度','Resize PDF navigation pane']));
+  pdfNavigationGrip.hidden=true;
+  workspace.insertBefore(pdfNavigationGrip,center);
+  const pdfNavigationWidthKey=app.storage(':pdf-navigation-width');
+  function resizePdfNavigation(width:number):void {
+    const next=Math.round(Math.min(workspace.clientWidth*.45,Math.max(120,width)));
+    navigation.style.setProperty('--pdf-navigation-width',next+'px');
+    pdfNavigationGrip.setAttribute('aria-valuenow',String(next));
+    localStorage.setItem(pdfNavigationWidthKey,String(next));
+  }
+  let pdfNavigationDrag:{pointer:number;origin:number;width:number}|undefined;
+  pdfNavigationGrip.addEventListener('pointerdown',event=>{
+    if (event.button!==0) return;
+    event.preventDefault();
+    pdfNavigationGrip.focus({preventScroll:true});
+    pdfNavigationGrip.setPointerCapture(event.pointerId);
+    pdfNavigationDrag={pointer:event.pointerId,origin:event.clientX,width:navigation.getBoundingClientRect().width};
+  });
+  pdfNavigationGrip.addEventListener('pointermove',event=>{
+    if (pdfNavigationDrag?.pointer===event.pointerId) resizePdfNavigation(pdfNavigationDrag.width+event.clientX-pdfNavigationDrag.origin);
+  });
+  for (const type of ['pointerup','pointercancel','lostpointercapture'] as const) {
+    pdfNavigationGrip.addEventListener(type,()=>{ pdfNavigationDrag=undefined });
+  }
+  pdfNavigationGrip.addEventListener('keydown',event=>{
+    if (event.key!=='ArrowLeft' && event.key!=='ArrowRight') return;
+    event.preventDefault();
+    resizePdfNavigation(navigation.getBoundingClientRect().width+(event.key==='ArrowRight' ? 16 : -16));
+  });
   const propertiesTitle = sideTitle(['属性', 'Properties'], 'properties');
   const slidePropertyContext = element('span', 'slide-property-context');
   slidePropertyContext.hidden = true;
@@ -1693,14 +2097,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const rulerTrack = element('div', 'office-ruler-track');
   rulerTrack.append(...Array.from({ length: 40 }, (_, index) => element('span', '', String(index))));
   ruler.append(rulerTrack);
-  const pdfNavigation = (target: 'thumbnails' | 'attachments' | 'layers', caption: Caption, glyph: string) =>
+  const pdfNavigation = (target: PdfNavigationSection, caption: Caption, glyph: string) =>
     button(local(caption), () => {
       pdfReadNavigation = pdfReadNavigation === target ? undefined : target;
       syncDisplay();
     }, glyph);
   const pdfThumbnails = pdfNavigation('thumbnails', ['缩略图', 'Thumbnails'], 'panel-left');
+  const pdfBookmarksButton = pdfNavigation('bookmarks', ['书签导航', 'Bookmark navigation'], 'book-open');
   const pdfAttachmentButton = pdfNavigation('attachments', ['附件', 'Attachments'], 'paperclip');
   const pdfLayerButton = pdfNavigation('layers', ['图层', 'Layers'], 'layers');
+  const pdfNavigationSections=element('div','pdf-navigation-sections');
+  const pdfNavigationChoices=[
+    {section:'thumbnails',caption:['导航缩略图','Navigation thumbnails'],glyph:'panel-left'},
+    {section:'bookmarks',caption:['导航书签','Navigation bookmarks'],glyph:'book-open'},
+    {section:'attachments',caption:['导航附件','Navigation attachments'],glyph:'paperclip'},
+    {section:'layers',caption:['导航图层','Navigation layers'],glyph:'layers'},
+  ] as const;
+  const pdfNavigationButtons=pdfNavigationChoices.map(({section,caption,glyph})=>({
+    section,caption,glyph,control:button(local(caption),()=>{
+      pdfReadNavigation=section;
+      syncDisplay();
+    },glyph),
+  }));
+  pdfNavigationSections.append(...pdfNavigationButtons.map(({control})=>control));
+  navigation.insertBefore(pdfNavigationSections,pdfOrganizeTools);
   const pdfPrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
   function hasPdfProcessScreen(): boolean {
     return obj(snapshot.pdfAccess).print !== false && list(snapshot.pages).some(page =>
@@ -1857,12 +2277,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   slideReadActions.addEventListener('click', () => closeSlideViewOptions?.());
   function syncPdfOrganization() {
     const selected = selectedPdfPages();
+    navContent.toggleAttribute('data-pdf-organizing', pdfOrganizing && obj(snapshot.pdfAccess).assemble !== false);
     pdfOrganizeButton.setAttribute('aria-pressed', String(pdfOrganizing));
     pdfOrganizeActions.hidden = pdfSelectedCount.hidden = !pdfOrganizing;
-    pdfSelectedCount.textContent = `${selected.length} ${local(['页已选', 'selected'])}`;
-    pdfMovePages.disabled = pdfDeletePages.disabled = !selected.length || selected.length >= number(snapshot.pageCount);
-    pdfCopyPages.disabled = !selected.length;
-    pdfCopyPages.hidden = pdfDeletePages.hidden = pdfExtractPages.hidden = pdfSplitPages.hidden = snapshot.pdfLegacyPageReorderOnly === true;
+    const all=selected.length>0 && selected.length===number(snapshot.pageCount);
+    pdfSelectedCount.textContent = `${selected.length} ${local(['页已选', 'selected'])}`+(all?' · '+keepOnePage:'');
+    const canAssemble = obj(snapshot.pdfAccess).assemble !== false;
+    pdfMovePages.disabled = pdfDeletePages.disabled = !canAssemble || !selected.length || selected.length >= number(snapshot.pageCount);
+    if (all) pdfDeletePages.setAttribute('aria-description',keepOnePage);
+    else pdfDeletePages.removeAttribute('aria-description');
+    pdfCopyPages.disabled = !canAssemble || !selected.length;
+    pdfRotatePages.disabled=pdfCopyPages.disabled;
+    pdfCopyPages.hidden = pdfRotatePages.hidden = pdfDeletePages.hidden = pdfExtractPages.hidden = pdfSplitPages.hidden = snapshot.pdfLegacyPageReorderOnly === true;
     for (const thumb of navContent.querySelectorAll<HTMLElement>('[data-office-pdf-page]')) {
       if (pdfOrganizing) thumb.setAttribute('aria-pressed', String(pdfPageSelection.has(Number(thumb.dataset.officePdfPage))));
       else thumb.removeAttribute('aria-pressed');
@@ -1888,22 +2314,43 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const masterView = edit && document?.format === 'pptx' && slideMasterSelection;
     const closeNavigation = navigationTitle.querySelector('button');
     if (closeNavigation) closeNavigation.hidden = Boolean(masterView);
-    const layers = document?.format === 'pdf' && pdfReadNavigation === 'layers' && list(obj(snapshot.optionalContent).groups).length > 0;
-    navigation.hidden = edit ? (!show('navigation') && !layers && !masterView) || document?.format === 'xlsx'
+    const isPdf=document?.format==='pdf';
+    const availablePdfNavigation={
+      thumbnails:true,bookmarks:list(snapshot.outline).length>0,
+      attachments:obj(snapshot.pdfAccess).copy!==false && list(snapshot.attachments).length>0,
+      layers:list(obj(snapshot.optionalContent).groups).length>0,
+    };
+    const pdfSection=isPdf && pdfReadNavigation && availablePdfNavigation[pdfReadNavigation] ? pdfReadNavigation : undefined;
+    const layers=pdfSection==='layers', bookmarks=pdfSection==='bookmarks', attachments=pdfSection==='attachments';
+    navigation.hidden = edit ? (!show('navigation') && !pdfSection && !masterView) || document?.format === 'xlsx'
       : document?.format === 'docx' || document?.format === 'pptx' ? !show('navigation') : document?.format !== 'pdf' || !pdfReadNavigation;
-    const attachments = !edit && document?.format === 'pdf' && pdfReadNavigation === 'attachments';
-    navContent.hidden = attachments || layers;
+    navContent.hidden = attachments || layers || bookmarks;
+    pdfBookmarkPane.hidden=!bookmarks;
     pdfAttachments.hidden = !attachments;
     pdfLayers.hidden = !layers;
-    if (document?.format === 'pdf' && !navigation.hidden && !attachments && !layers) pdfReader?.thumbnails();
-    pdfOrganizeTools.hidden = !edit || document?.format !== 'pdf' || layers;
+    navigation.toggleAttribute('data-pdf-navigation-pane',isPdf);
+    pdfNavigationSections.hidden=!isPdf;
+    pdfNavigationGrip.hidden=!isPdf || navigation.hidden;
+    if (!pdfNavigationGrip.hidden) {
+      const width=Number(localStorage.getItem(pdfNavigationWidthKey));
+      if (width>0) navigation.style.setProperty('--pdf-navigation-width',width+'px');
+    }
+    for (const {section,control} of pdfNavigationButtons) {
+      control.hidden=!availablePdfNavigation[section];
+      control.setAttribute('aria-pressed',String((pdfSection ?? 'thumbnails')===section));
+    }
+    if (isPdf && !navigation.hidden && !navContent.hidden) pdfReader?.thumbnails();
+    pdfOrganizeTools.hidden = !edit || !isPdf || navContent.hidden;
     if (!pdfOrganizeTools.hidden) syncPdfOrganization();
     if (!edit && pdfOrganizing) {
       pdfOrganizing = false;
+      stopPageReorder?.();
+      navContent.removeAttribute('data-pdf-organizing');
       pdfPagePivot = undefined;
       pdfPageSelection.clear();
     }
     pdfThumbnails.setAttribute('aria-pressed', String(pdfReadNavigation === 'thumbnails'));
+    pdfBookmarksButton.setAttribute('aria-pressed',String(bookmarks));
     pdfAttachmentButton.setAttribute('aria-pressed', String(pdfReadNavigation === 'attachments'));
     pdfLayerButton.setAttribute('aria-pressed', String(pdfReadNavigation === 'layers'));
     wordNavigation.setAttribute('aria-pressed', String(document?.format === 'docx' && show('navigation')));
@@ -1917,6 +2364,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const slideReview = document?.format === 'pptx' && !masterView && slideInspector === 'comments';
     properties.toggleAttribute('data-slide-format-pane', document?.format === 'pptx' && !masterView && slideInspector === 'properties');
     properties.hidden = snapshot.pdfLegacyPageReorderOnly === true || (!edit && !slideReview) || !show('properties') || document?.format === 'docx' && wordComments.open;
+    if (properties.hidden && pdfOcrVisible) pdfReader?.clearOcrRegion();
     propertiesGrip.hidden = properties.hidden;
     const width = Number(localStorage.getItem(paneWidthKey()));
     if (!propertiesGrip.hidden && width > 0) properties.style.setProperty('--word-properties-width', width + 'px');
@@ -1932,6 +2380,93 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideNotesButton.setAttribute('aria-pressed', String(!notes.hidden));
     slideNotesButton.setAttribute('aria-expanded', String(!notes.hidden));
     slideReviewButton.setAttribute('aria-pressed', String(Boolean(slideReview && !properties.hidden)));
+  }
+
+  async function placePdfImage(file:Pick<OfficeFile,'mime'|'base64'>,signatureAppearance=false):Promise<void> {
+    const signal=request?.signal;
+    const reader=pdfReader;
+    if (!signal || !reader) return;
+    const img=element('img','pdf-image-placement-ghost');
+    img.alt='';
+    img.setAttribute('aria-hidden','true');
+    img.src='data:'+file.mime+';base64,'+file.base64;
+    await img.decode();
+    await reader.commitTextEdit();
+    await pendingMutation;
+    if (signal.aborted || pdfReader!==reader) return;
+    if (signatureAppearance) {officeRibbon.activate('edit');reader.refreshTool()}
+    const pageBox=list(snapshot.pageSizes)[pdf-1]?.cropBox;
+    const [left,bottom,right,top]=Array.isArray(pageBox) ? pageBox as number[] : [0,0,612,792];
+    const ratio=Math.min(180/img.naturalWidth,(right!-left!)*.7/img.naturalWidth,(top!-bottom!)*.7/img.naturalHeight);
+    const width=img.naturalWidth*ratio,height=img.naturalHeight*ratio;
+    const caption:Caption=signatureAppearance ? ['待放置签名外观','Signature appearance placement'] : ['待放置图片','Image placement'];
+    reader.beginPagePlacement('image-point',caption,placement=>{
+      const [x,y,maxX,maxY]=placement.box;
+      const apply=(position:Fields)=>applyCommand({edit:{operation:'addImage',pageNumber:placement.page,...position,
+        mimeType:file.mime,dataBase64:file.base64}});
+      if (signatureAppearance) {reader.stageSignatureAppearance(placement,img.src,apply);return}
+      app.act(async()=>{
+        try { await apply({x,y,width:maxX-x,height:maxY-y}) }
+        finally { placement.anchor.remove() }
+      });
+    },{width,height,element:img});
+  }
+
+  async function pastePdfImage():Promise<void> {
+    const signal=request?.signal;
+    if (!signal || signal.aborted) return;
+    let items;
+    try { items=await navigator.clipboard.read() }
+    catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof DOMException && error.name==='NotAllowedError') {
+        throw new Error(local(['无法读取剪贴板，请允许访问或从文件选择图片。','Allow clipboard access or choose an image from a file.']));
+      }
+      throw error;
+    }
+    if (signal.aborted) return;
+    for (const item of items) {
+      const mime=item.types.find(type=>type==='image/png' || type==='image/jpeg');
+      if (!mime) continue;
+      const blob=await item.getType(mime);
+      if (blob.size>20*1024*1024) throw new Error(local(['插入的文件不能超过 20 MiB','Inserted files must be at most 20 MiB']));
+      const bytes=new Uint8Array(await blob.arrayBuffer());
+      let binary='';
+      for (let index=0;index<bytes.length;index+=8192) binary+=String.fromCharCode(...bytes.subarray(index,index+8192));
+      if (!signal.aborted) await placePdfImage({mime,base64:btoa(binary)});
+      return;
+    }
+    throw new Error(local(['剪贴板中没有 PNG 或 JPEG 图片。','The clipboard has no PNG or JPEG image.']));
+  }
+
+  function replacePdfImage(anchor:HTMLElement,page:number,image:Fields):void {
+    const owner=document;
+    if (owner?.format!=='pdf' || owner.mode!=='edit' || obj(snapshot.pdfAccess).modify===false || typeof image.name!=='string'
+      || !Object.keys(obj(image.editTarget)).length) return;
+    const current=()=>document?.id===owner.id && document.revision===owner.revision && document.mode==='edit';
+    const stale=()=>new Error(local(['PDF 已修改，请重新选择图片。','The PDF changed. Select the image again.']));
+    chooseFile(['替换选中的图片实例','Replace the selected image instance'],anchor,['png','jpeg','jpg'],async file=>{
+      if (!current()) throw stale();
+      const edit=(fit:PdfImageFit)=>({operation:'replaceImageOccurrence',pageNumber:page,imageName:image.name,
+        target:image.editTarget,mimeType:file.mime,dataBase64:file.base64,fit});
+      showPdfImageReplacement(app,anchor,file,owner.name,page,viewEvents.signal,async (fit,cancel)=>{
+        const response=await get({view:'image-replacement-preview',page,edit:edit(fit)},cancel);
+        if (!current() || response.document.revision!==owner.revision) throw stale();
+        return text(response.content.image);
+      },async fit=>{
+        if (!current()) throw stale();
+        await applyCommand({edit:edit(fit)});
+      });
+    });
+  }
+
+  function cropPdfImage(page:number,image:Fields):void {
+    const shared={pageNumber:page,imageName:image.name,target:image.editTarget};
+    const opened=pdfReader?.beginImageCrop(page,image,async (crop,move)=>{
+      const clip={operation:'setImageCrop',...shared,...crop};
+      await applyCommand({edit:move ? {operation:'batch',edits:[{operation:'setImagePlacement',...shared,...move},clip]} : clip});
+    });
+    if (!opened) app.alert(local(['当前图片尚未完成渲染或无法在页上裁剪。','This image is still rendering or does not support cropping on the page.']));
   }
 
   async function readOfficeFile(path: string, extensions: readonly string[]): Promise<OfficeFile> {
@@ -2718,7 +3253,167 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             exportVideo: planSlideVideo,
             removePictureBackground: removeSlidePictureBackground, exportPictureSelection: exportSlidePictureSelection })
       : pdfRibbon(view, snapshot, pdfTarget, exportPdf, pdfReader?.annotations(pdf), pdfReader?.openView, {
-        draw: pdfReader?.drawAnnotation,
+        draw: pdfReader && obj(snapshot.pdfAccess).annotate!==false ? (mode,finish,selection,calibration)=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          pdfReader?.drawAnnotation(mode,finish,selection,undefined,undefined,undefined,undefined,calibration);
+        }) : undefined,
+        placeText: pdfReader && (() => app.act(() => pdfReader?.beginTextPlacement())),
+        cropPage: pdfReader && obj(snapshot.pdfAccess).assemble !== false ? () => app.act(() => pdfReader?.beginPageCrop(selectedPdfPages(),
+          edits => applyCommand({ edit:edits.length===1 ? edits[0] : { operation:'batch', edits } }))) : undefined,
+        markupText: pdfReader && obj(snapshot.pdfAccess).annotate !== false ? kind => app.act(() => pdfReader?.beginTextMarkup(kind,
+          edits => command({ edit:edits.length===1 ? edits[0] : { operation:'batch', edits } }), scheduleRibbon)) : undefined,
+        markupMode: pdfReader?.markupMode,
+        drawingMode:pdfReader?.drawingMode,
+        drawingPlacement:pdfReader?.drawingPlacement,
+        preserveTextSelection: () => {
+          const owner=document?.id, page=pdfTarget.page;
+          const release=pdfReader?.holdNativeTextSelection();
+          if (!release) return;
+          documentRoot.focus({preventScroll:true});
+          return () => {
+            release();
+            queueMicrotask(() => {
+              if (document?.id===owner && pdf===page && host.isConnected) pdfReader?.restoreNativeTextSelection(true);
+            });
+          };
+        },
+        previewTextFormat:async(edit,cancel)=>{
+          if (!edit) {pdfReader?.showTextFormatPreview();return}
+          const page=number(edit.pageNumber ?? list(edit.edits)[0]?.pageNumber);
+          const owner=document;
+          const reader=pdfReader;
+          if (!page || !owner || !reader) return;
+          const result=await get({view:'text-format-preview',edit:{...edit,pageNumber:page}},cancel);
+          cancel?.throwIfAborted();
+          if (reader===pdfReader && owner.revision===document?.revision && owner.revision===result.document.revision) {
+            reader.showTextFormatPreview(page,text(result.content.image));
+          }
+        },
+        previewReplacementFont:async(edit,cancel)=>{
+          const revision=document?.revision;
+          const response=await get({view:'text-font-replacement',edit},cancel);
+          if (response.document.revision!==revision || document?.revision!==revision) {
+            throw new Error(local(['PDF 已修改，请重新选择文字。','The PDF changed. Select the text again.']));
+          }
+          return {width:number(response.content.width),available:number(response.content.available),fits:response.content.fits===true};
+        },
+        placeField: pdfReader && obj(snapshot.pdfAccess).form !== false ? (label,setup)=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          pdfFilling=false;
+          pdfReader?.refreshTool();
+          pdfReader?.beginPagePlacement('widget-area',label,setup);
+        }) : undefined,
+        deletePage: obj(snapshot.pdfAccess).assemble!==false && snapshot.pdfLegacyPageReorderOnly!==true
+          ? (anchor,page)=>confirmPdfPageDeletion(anchor,[page]) : undefined,
+        duplicatePage:page=>applyCommand({edit:{operation:'duplicatePage',pageNumber:page,position:page+1}},page+1),
+        previewPageImport:sources=>{
+          const signal=request?.signal, owner=document;
+          if (!signal || !owner) return;
+          const check=(current:View)=>{
+            if (signal.aborted || current.revision!==owner.revision || document?.revision!==owner.revision || document.mode!=='edit') {
+              throw new Error(local(['PDF 已修改，请重新预览插页。','The PDF changed. Preview the page insertion again.']));
+            }
+          };
+          showPdfPageImportPreview(app,owner.name,signal,async(offset,cancel)=>{
+            const result=await get({view:'page-import-preview',sources,offset},cancel);
+            check(result.document);
+            return result.content as PdfPageImportPreview;
+          },async position=>{
+            await pendingMutation;
+            check(await app.api<View>('document.status',scope,signal));
+            const edits=sources.map(source=>source.edit);
+            await applyCommand({edit:edits.length===1 ? edits[0] : {operation:'batch',edits}},position);
+          });
+        },
+        pageViewRotation:()=>pdfReader?.location().rotation ?? 0,
+        importFormData:obj(snapshot.pdfAccess).form!==false ? async (file,retry)=>{
+          const signal=request?.signal;
+          if (!signal) return;
+          const previous=await get({view:'form-data-import-preview',dataBase64:file.base64},signal);
+          signal.throwIfAborted();
+          showPdfFormImport(app,file.name,previous.content as PdfFormImportPreview,signal,async()=>{
+            await pendingMutation;
+            if (document?.id!==previous.document.id || document.revision!==previous.document.revision || signal.aborted) {
+              throw new Error(local(['表单已修改，请重新预览导入。','The form changed. Preview the import again.']));
+            }
+            await applyCommand({edit:{operation:'importFormData',dataBase64:file.base64}});
+          },retry);
+        } : undefined,
+        flattenFormCopy:obj(snapshot.metadata).encrypted!==true && obj(snapshot.pdfAccess).form!==false ? async fieldIds=>{
+          const signal=request?.signal;
+          const before=document;
+          if (!signal || !before) return;
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          signal.throwIfAborted();
+          const result=await get({view:'form-fields-copy',fieldIds},signal);
+          if (before.id!==result.document.id || before.revision!==result.document.revision) {
+            throw new Error(local(['表单已修改，请重新选择扁平化范围。','The form changed. Choose the flattening scope again.']));
+          }
+          const data=Uint8Array.from(atob(text(result.content.base64)),char=>char.charCodeAt(0));
+          const filename=safeFilename(before.name.replace(/\.pdf$/iu,''),'document')+'-flattened.pdf';
+          downloadOfficeAsset(new Blob([data],{type:'application/pdf'}),filename);
+        } : undefined,
+        linkToolActive:pdfLinkEditing,
+        linkTool:pdfReader && obj(snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          setPdfLinkEditing(!pdfLinkEditing);
+        }) : undefined,
+        placeLink:pdfReader && obj(snapshot.pdfAccess).annotate!==false ? setup=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          setPdfLinkEditing(true);
+          pdfReader?.beginPagePlacement('link-area',['新链接','New link'],setup);
+        }) : undefined,
+        placeAnnotation:pdfReader && obj(snapshot.pdfAccess).annotate!==false ? (area,label,setup,preview,shape)=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          pdfReader?.beginPagePlacement(area?'annotation-area':'annotation-point',label,setup,preview,shape);
+        }) : undefined,
+        placeFreeText:pdfReader && obj(snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          pdfReader?.beginPagePlacement('annotation-area',['文本框批注','Text box annotation'],placement=>pdfReader?.openNewFreeText(placement));
+        }) : undefined,
+        placeImage:pdfReader && obj(snapshot.pdfAccess).modify!==false ? file=>placePdfImage(file) : undefined,
+        placeSignatureAppearance:pdfReader && obj(snapshot.pdfAccess).modify!==false ? async appearance=>{
+          if (typeof appearance!=='string') return placePdfImage(appearance,true);
+          const signal=request?.signal;
+          if (signal) showPdfSignatureAppearance(app,appearance,signal,file=>placePdfImage(file,true));
+        } : undefined,
+        replaceImage:pdfReader && obj(snapshot.pdfAccess).modify!==false ? replacePdfImage : undefined,
+        vectorEdit:pdfReader && obj(snapshot.pdfAccess).modify!==false ? {...pdfReader.vectorEdit(),toggle:()=>
+          pdfReader?.toggleVectorEdit((pageNumber,target,points)=>applyCommand({edit:{operation:'setVectorVertices',pageNumber,target,points}}))} : undefined,
+        cropImage:pdfReader && obj(snapshot.pdfAccess).modify!==false ? cropPdfImage : undefined,
+        eraseInkPath:pdfReader && obj(snapshot.pdfAccess).annotate!==false ? strategy=>pdfReader?.startInkEraser(strategy,edits=>
+          app.act(()=>applyCommand({edit:edits.length===1?edits[0]:{operation:'batch',edits}}))) : undefined,
+        pasteImage:pdfReader && obj(snapshot.pdfAccess).modify!==false && typeof navigator.clipboard?.read==='function'
+          ? pastePdfImage : undefined,
+        addPlacedAnnotation:addPlacedPdfAnnotation,
+        previewDecoration: request && {
+          signal:request.signal,
+          async inspect(edit,page,signal) {
+            const revision=document?.revision;
+            const result=await get({view:'page-decoration-draft',page,edit},signal);
+            signal.throwIfAborted();
+            if (result.document.revision!==revision || document?.revision!==revision) {
+              throw new Error(local(['PDF 已变化，请重新预览装饰。','The PDF changed. Preview the decoration again.']));
+            }
+            return result.content;
+          },
+        },
+        textBlockActions:(pdfTarget.textBlocks?.length ?? 0)>1 ? {
+          style: (selection,style)=>editPdfTextBlocks(selection,style),
+          remove:confirmPdfBlockDelete,
+        } : undefined,
+        openObjects:pdfReader && (()=>{
+          showPdfInspector(false);
+          pdfObjectsVisible=true;
+          renderInspector();
+        }),
         translateSelection: pdfTarget.selectedText ? translatePdfSelection : undefined,
         cutSelection: pdfNativeTextSelection() ? () => app.act(async()=>{
           const selection=pdfNativeTextSelection();
@@ -2730,7 +3425,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         pasteText: () => app.act(async()=>{
           const revision=document?.revision;
           const plain=await navigator.clipboard.readText();
-          if (document?.revision===revision) await pastePdfClipboard(plain);
+          if (document?.revision===revision) await pastePdfClipboard(plain,pdfNativeTextSelection(),true);
         }),
         findReplace:startPdfFindReplace,
         textBrush:pdfTextBrush?.revision===document.revision ? pdfTextBrush?.style : undefined,
@@ -2793,7 +3488,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if(!signal) return;
           const {document:source,content:options}=await get({view:'conformance-copy-options'},signal);
           signal.throwIfAborted();
-          showPdfConformanceCopy(app,options,signal,async (profile,cancel)=>{
+          showPdfConformanceCopy(app,options,source,signal,async (profile,cancel)=>{
             const {document:current,content}=await get({view:'conformance-copy',profile},cancel);
             if(current.revision!==source.revision) throw new Error(local(['PDF 已修改，请重新验证。','The PDF changed. Validate again.']));
             return content;
@@ -2828,20 +3523,44 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (!signal) return;
           const original = await get({ view: 'text-redaction-options' }, signal);
           signal.throwIfAborted();
-          const { marks } = original.content as { marks: PdfRedactionMark[] };
+          const { marks, hasLayers } = original.content as { marks: PdfRedactionMark[]; hasLayers?:boolean };
           const filename = safeFilename(original.document.name.replace(/\.pdf$/iu, ''), 'document') + '-redacted.pdf';
-          showPdfRedactedCopy(app, marks, { page, annotationId }, signal, async markIds => {
-            const result = await get({ view: 'content-redacted-copy', markIds }, signal);
-            signal.throwIfAborted();
+          showPdfRedactedCopy(app, marks, { page, annotationId },
+            {name:original.document.name,revision:original.document.revision,filename,hasLayers}, signal, async (markIds,cancel) => {
+            const result = await get({ view: 'content-redacted-copy', markIds }, cancel);
+            cancel.throwIfAborted();
             if (original.document.revision !== result.document.revision) {
               throw new Error(local(['请重新选择 PDF 遮盖标记', 'Choose the PDF redaction marks again']));
             }
             const bytes = Uint8Array.from(atob(text(result.content.base64)), char => char.charCodeAt(0));
+            rememberPdfRedactedCopy(app,filename,{digest:text(result.content.digest),pendingMarks:marks.length-markIds.length,
+              pageCount:list(snapshot.pageSizes).length,checks:result.content.checks});
             downloadOfficeAsset(new Blob([bytes], { type: 'application/pdf' }), filename);
+            app.alert(local(['已交给下载，副本待重开核验','Download started. Reopen the copy to verify it.'])+' · '+filename);
           });
         },
         open: () => showPdfInspector(true),
-        openForm: () => showPdfInspector(false),
+        selectAnnotations:pdfReader && snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
+          await pdfReader?.commitTextEdit();await pendingMutation;
+          showPdfInspector(true);pdfReader?.beginAnnotationBatch();
+        }) : undefined,
+        openForm: () => app.act(async () => {
+          await pdfReader?.commitTextEdit();
+          const selected=pdfTarget.page===pdf ? text(pdfTarget.fieldWidgets?.at(-1)?.widget.id ?? obj(pdfTarget.field?.widget).id) : '';
+          const focus=selected || pdfWidgetFocus;
+          pdfFilling = true;
+          pdfTarget = { page: pdf };
+          pdfReader?.refreshTool();
+          showPdfInspector(false);
+          if (focus) pdfReader?.focusFormWidget(focus,pdf);
+        }),
+        designForm: () => app.act(async()=>{
+          await pdfReader?.commitTextEdit();
+          await pendingMutation;
+          pdfFilling = false;
+          pdfReader?.refreshTool();
+          showPdfInspector(false);
+        }),
         signatures: inspectPdfSignatures,
         protection: protectPdf,
         openOcr: () => showPdfInspector('ocr'),
@@ -2854,13 +3573,35 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return exportPdf('text', { pageNumbers: pages.length ? pages : [pdf] });
         },
         next: () => {
-          const items = pdfReviewAnnotations(list(snapshot.annotationIndex), pdfReviewAuthor);
+          const items=pdfReviewAnnotations(list(snapshot.annotationIndex),pdfReviewAuthor,pdfReviewDisplay);
           if (!items.length) return;
           const index = items.findIndex(item => item.id === pdfTarget.annotation?.id);
           showReviewAnnotation(items[(index + 1) % items.length]!);
         },
-        hasNext: pdfReviewAnnotations(list(snapshot.annotationIndex), pdfReviewAuthor).length > 0,
+        hasNext: pdfReviewAnnotations(list(snapshot.annotationIndex),pdfReviewAuthor,pdfReviewDisplay).length>0,
+        importAnnotations:obj(snapshot.pdfAccess).annotate!==false ? async file=>{
+          const owner=document;
+          if (!owner || owner.format!=='pdf' || owner.mode!=='edit') return;
+          const stale=()=>new Error(local(['PDF 已修改，请重新检查批注导入。','The PDF changed. Review the annotation import again.']));
+          showPdfAnnotationImport(app,file.name,viewEvents.signal,async (pageNumbers,cancel)=>{
+            const response=await get({view:'annotation-import-preview',dataBase64:file.base64,pageNumbers},cancel);
+            if (response.document.revision!==owner.revision || document?.revision!==owner.revision) throw stale();
+            return response.content as PdfAnnotationImportPreview;
+          },async pageNumbers=>{
+            if (document?.id!==owner.id || document.mode!=='edit' || document.revision!==owner.revision) throw stale();
+            await applyCommand({edit:{operation:'importAnnotations',dataBase64:file.base64,pageNumbers}});
+          });
+        } : undefined,
         export: onlySelected => {
+          if (onlySelected==='all') return exportPdf('annotation-data', {
+            pageNumbers:Array.from({length:number(snapshot.pageCount)},(_,index)=>index+1),
+          });
+          if (onlySelected && selectedPdfAnnotations.size>1) {
+            const annotations=list(snapshot.annotationIndex).filter(item=>selectedPdfAnnotations.has(text(item.id)));
+            if (annotations.length) return exportPdf('annotation-data',{
+              pageNumbers:[...new Set(annotations.map(item=>number(item.pageNumber)))],annotationIds:annotations.map(item=>item.id),
+            });
+          }
           const chosen = pdfTarget.annotation;
           if (onlySelected && chosen?.id) return exportPdf('annotation-data', { pageNumbers: [number(chosen.pageNumber) || pdf], annotationIds: [chosen.id] });
           const pages = selectedPdfPages();
@@ -2872,6 +3613,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (groups) tabs.push(groups);
     }
     officeRibbon.update(tabs);
+    if (document.format === 'pdf') pdfReader?.refreshTool();
     syncPdfSelectionStatus();
     renderInspector();
     paintSlideTextRange();
@@ -2900,8 +3642,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && !properties.hidden && slideInspector === 'animation');
     const active = window.document.activeElement;
     const focusInInspector = active instanceof HTMLElement && inspector.contains(active);
-    if (!document || properties.hidden || focusInInspector
+    const propertyFocus=pdfPropertyFocus;
+    if (propertyFocus && (document?.id!==propertyFocus.owner || active!==propertyFocus.field && active!==window.document.body)) {
+      pdfPropertyFocus=undefined;
+    }
+    const restoreProperty=pdfPropertyFocus && document?.revision!==pdfPropertyFocus.revision && !pdfReselect;
+    if (!document || properties.hidden || focusInInspector && !restoreProperty
       && (document.format !== 'pptx' || active.matches('input,select,textarea'))) return;
+    if (document.format==='pdf' && pdfReviewVisible && inspector.querySelector('[data-pdf-review-menu-open]')) return;
     const focusedRow = focusInInspector ? active.closest<HTMLElement>('[data-slide-object]')?.dataset.slideObject : undefined;
     const focusedIndex = focusInInspector ? [...active.parentElement?.children ?? []].indexOf(active) : -1;
     const heading = propertiesTitle.querySelector('span');
@@ -3131,6 +3879,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       for (const comment of list(item.comments)) property(['批注', 'Comment'], text(comment.text), info);
       inspector.append(details);
     } else {
+      if (pdfObjectsVisible && document.mode==='edit' && pdfReader) {
+        const focused=window.document.activeElement instanceof HTMLElement
+          ? window.document.activeElement.dataset.pdfObjectKey : undefined;
+        mountPdfObjectPanel(app,inspector,{
+          page:pdf,total:number(snapshot.pageCount),objects:pdfReader.objects(pdf),current:pdfReader.objectKey(),clips:pdfClipOutlines,
+          jump:page=>pdfReader?.jump(page),select:key=>{
+            officeRibbon.activate('edit');
+            if (pdfLinkEditing) setPdfLinkEditing(false);
+            pdfReader?.refreshTool();
+            pdfReader?.locateObject(pdf,key);
+          },
+          toggleClips:()=>{
+            pdfClipOutlines=!pdfClipOutlines;
+            pdfReader?.updateObjectClipOutline();
+            renderInspector();
+          },
+          close:()=>showPdfInspector(false),
+        });
+        if (focused) {
+          Array.from(inspector.querySelectorAll<HTMLElement>('[data-pdf-object-key]'))
+            .find(row=>row.dataset.pdfObjectKey===focused)?.focus({preventScroll:true});
+        }
+        return;
+      }
       if (pdfScanVisible && pdfScan) {
         inspector.append(pdfScan.root);
         pdfScan.update();
@@ -3157,15 +3929,38 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (document.mode==='edit' && snapshot.pdfLegacyPageReorderOnly!==true && snapshot.pdfCertifiedAnnotationsOnly!==true) {
         const revision = document.revision;
         const selection = pdfTarget;
-        const editProperties = pdfObjectProperties(app,selection,edit=>applyPdfObjectProperty(edit,revision,selection));
-        if (editProperties) inspector.append(editProperties);
+        const editProperties = pdfObjectProperties(app,selection,edit=>applyPdfObjectProperty(edit,revision,selection),
+          number(list(snapshot.pageSizes)[selection.page-1]?.userUnit)||1,
+          obj(snapshot.pdfAccess).modify!==false ? replacePdfImage : undefined);
+        if (editProperties) {
+          inspector.append(editProperties);
+          if (restoreProperty && propertyFocus) {
+            pdfPropertyFocus=undefined;
+            editProperties.querySelector<HTMLElement>(`[aria-label="${CSS.escape(propertyFocus.label)}"]`)?.focus({preventScroll:true});
+          }
+        }
       }
       if (pdfReviewVisible) {
         mountPdfReview(app, inspector, list(snapshot.annotationIndex), text(pdfTarget.annotation?.id), pdfReviewAuthor, author => {
           pdfReviewAuthor = author;
+          selectedPdfAnnotations.clear();
           renderInspector();
           scheduleRibbon();
-        }, showReviewAnnotation, downloadDocumentResource, pdfExpandedThreads, renderInspector);
+        },showReviewAnnotation,downloadDocumentResource,pdfExpandedThreads,renderInspector,pdfReviewDisplay,
+        document.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).annotate!==false ? {
+          selection:selectedPdfAnnotations,
+          changed:()=>pdfReader?.refreshAnnotationBatch(),
+          async apply(edits) {
+            if (!edits.length) return;
+            await pendingMutation;
+            await applyCommand({edit:edits.length===1?edits[0]:{operation:'batch',edits}});
+            if (edits[0]?.operation==='deleteAnnotation' || edits[0]?.operation==='setAnnotationFlags') {
+              selectedPdfAnnotations.clear();
+              pdfReader?.refreshAnnotationBatch();
+              renderInspector();
+            }
+          },
+        } : undefined);
       } else {
         for (const annotation of pdfReader?.annotations(pdf) ?? list(list(snapshot.pages).find(page => page.pageNumber === pdf)?.annotations)) {
           property(['批注', 'Annotation'], text(annotation.contents ?? annotation.text));
@@ -3188,6 +3983,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function showPdfInspector(review: boolean | 'ocr' | 'scan'): void {
     if (inspector.contains(window.document.activeElement)) (window.document.activeElement as HTMLElement).blur();
     pdfReviewVisible = review === true;
+    pdfObjectsVisible=false;
+    pdfClipOutlines=false;
+    pdfReader?.updateObjectClipOutline();
+    if (!pdfReviewVisible) {
+      selectedPdfAnnotations.clear();
+      pdfReader?.refreshAnnotationBatch();
+    }
+    if (pdfOcrVisible && review!=='ocr') pdfReader?.clearOcrRegion();
     pdfOcrVisible = review === 'ocr';
     pdfScanVisible = review === 'scan';
     if (pdfScanVisible) pdfScan ??= createPdfScanPanel(app, {
@@ -3214,6 +4017,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         await applyCommand({ edit: { operation: 'batch', edits: commands } });
       },
+      pageOutput:openPdfImageOutput,
       export: async (pageNumbers, mode, template, signal) =>
         (await get({ view: 'scan-export', pageNumbers, mode, template }, signal)).content as ScanExport,
     });
@@ -3221,7 +4025,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       selection: () => {
         const bounds = pdfTarget.selectedArea ? pdfTarget.box : undefined;
         const region: PdfOcrBox | undefined = bounds ? [bounds.x, bounds.y, bounds.x+bounds.width, bounds.y+bounds.height] : undefined;
-        return { page: region ? pdfTarget.page : pdf, total: number(snapshot.pageCount), region };
+        return { page:region ? pdfTarget.page : pdf,total:number(snapshot.pageCount),region,name:document?.name };
       },
       revision: () => document?.revision ?? -1,
       languages: async signal => (await get({ view: 'ocr-languages' }, signal)).content as { available: boolean; languages: string[] },
@@ -3234,6 +4038,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return;
         }
         const state = await app.api<View>('document.status', scope);
+        signal.throwIfAborted();
         if (revision !== state.revision || revision !== document?.revision) {
           throw new Error(local(['PDF 已修改，请重新识别', 'The PDF changed. Run recognition again.']));
         }
@@ -3336,6 +4141,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
+  async function addPlacedPdfAnnotation(edit:Fields):Promise<void> {
+    const page=number(edit.pageNumber);
+    const revision=document?.revision;
+    const previous=await get({page},viewEvents.signal);
+    if (document?.revision!==revision || previous.document.revision!==revision) {
+      throw new Error(local(['PDF 已变化，请重新放置批注。','The PDF changed. Place the annotation again.']));
+    }
+    const before=new Set(list(list(previous.content.pages)[0]?.annotations).map(item=>item.id));
+    await applyCommand({edit});
+    if (viewEvents.signal.aborted) return;
+    const {content}=await get({page},viewEvents.signal);
+    const created=list(list(content.pages)[0]?.annotations).find(item=>!before.has(item.id));
+    if (created) showReviewAnnotation({...created,pageNumber:page});
+  }
   function showReviewAnnotation(annotation: Fields): void {
     const page = number(annotation.pageNumber);
     if (!page) return;
@@ -4071,32 +4890,63 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && text(documentRoot.dataset.currentDocumentRevision) === String(document.revision);
   }
   async function showPdfMatches(anchor: HTMLElement, query: string): Promise<void> {
+    pdfFindAnchor=anchor;
     const serial = ++searchTick;
     const signal = request?.signal;
-    const { content } = await get({ view: 'search', query }, signal);
-    if (serial !== searchTick || signal?.aborted) return;
-    const matches = list(content.matches);
-    const partial = Array.isArray(content.unreadable) && content.unreadable.length > 0;
-    if (!matches.length) {
-      pdfSearchSource.hidden = true;
-      app.alert(partial ? local(['可读页面中未匹配，部分页面无法搜索', 'No matches on readable pages. Some pages could not be searched.']) : app.tr('noMatch'));
-      return;
+    const result = await readPdfMatches(query,serial,signal);
+    if (!result?.matches.length) return;
+    const firstByPage = new Map<number,number>();
+    for (const [index,hit] of result.matches.entries()) {
+      const page=number(hit.page);
+      if (!firstByPage.has(page)) firstByPage.set(page,index);
     }
-    const lower = query.toLocaleLowerCase();
-    app.popups.menu(anchor, matches.map((hit, index) => {
-      const pageText = text(hit.text);
-      const offset = pageText.toLocaleLowerCase().indexOf(lower);
-      const excerpt = offset < 0 ? '' : pageText.slice(Math.max(0, offset - 24), offset + query.length + 40).replace(/\s+/gu, ' ');
-      return {
-        label: app.tr('page') + ' ' + number(hit.page), shortcut: excerpt, run: () => app.act(async () => {
-          if (signal?.aborted || serial !== searchTick) return;
-          searchKey = query;
-          searchIndex = index;
-          lastFoundText = query;
-          await locatePdfMatch(hit, query, partial, ++searchTick, signal);
-        }),
-      };
-    }), { caption: partial ? local(['查找结果 · 已跳过无法读取的页面', 'Find results · Unreadable pages skipped']) : local(['查找结果', 'Find results']) });
+    app.popups.menu(anchor, [...firstByPage].map(([page,index])=>({
+      label:app.tr('page')+' '+page, shortcut:text(result.matches[index]?.excerpt),
+      run:()=>app.act(async()=>{
+        if (signal?.aborted || serial!==searchTick) return;
+        await locatePdfMatch(result,index,++searchTick,signal);
+      }),
+    })), {caption:result.partial ? local(['查找结果 · 已跳过无法读取的页面','Find results · Unreadable pages skipped']) : local(['查找结果','Find results'])});
+  }
+  function clearPdfSearch(resetInput = false, invalidate = true): void {
+    if (invalidate) searchTick++;
+    if (resetInput) find.value='';
+    if (pdfMatchSelection && window.getSelection()?.rangeCount && window.getSelection()?.getRangeAt(0)===pdfMatchSelection) {
+      window.getSelection()?.removeAllRanges();
+    }
+    pdfMatchSelection=undefined;
+    pdfSearch=undefined;
+    pdfReader?.searchMatches([],-1);
+    pdfFindNavigation.hidden=pdfSearchSource.hidden=true;
+  }
+  async function readPdfMatches(query:string,serial:number,signal?:AbortSignal): Promise<typeof pdfSearch> {
+    if (pdfSearch?.query===query) return pdfSearch;
+    clearPdfSearch(false,false);
+    pdfFindNavigation.hidden=false;
+    pdfFindCount.textContent='…';
+    pdfNextMatch.disabled=pdfPreviousMatch.disabled=true;
+    const revision=document?.revision;
+    const result=await get({view:'search-matches',query},signal);
+    if (serial!==searchTick || signal?.aborted || result.document.revision!==revision) return;
+    const matches=list(result.content.matches);
+    const partial=Array.isArray(result.content.unreadable) && result.content.unreadable.length>0;
+    pdfSearch={query,matches,index:-1,partial,truncated:result.content.truncated===true};
+    pdfNextMatch.disabled=pdfPreviousMatch.disabled=matches.length<2;
+    pdfFindCount.textContent=String(matches.length)+(pdfSearch.truncated?'+':'');
+    if (!matches.length) app.alert(partial ? local(['可读页面中未匹配，部分页面无法搜索','No matches on readable pages. Some pages could not be searched.']) : app.tr('noMatch'));
+    else pdfReader?.searchMatches(matches,-1);
+    return pdfSearch;
+  }
+  async function stepPdfSearch(value: string, direction:number): Promise<void> {
+    const query=value.trim();
+    if (!query || document?.format!=='pdf') return;
+    const serial=++searchTick;
+    const signal=request?.signal;
+    const result=await readPdfMatches(query,serial,signal);
+    if (!result?.matches.length || serial!==searchTick || signal?.aborted) return;
+    const total=result.matches.length;
+    const index=result.index<0 ? direction<0 ? total-1 : 0 : (result.index+direction+total)%total;
+    await locatePdfMatch(result,index,serial,signal);
   }
   function startPdfFindReplace():void {
     if (document?.format!=='pdf' || document.mode!=='edit' || snapshot.pdfLegacyPageReorderOnly===true || window.document.querySelector('.pdf-find-replace[open]')) return;
@@ -4115,10 +4965,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (result.document.revision!==revision) throw new Error(local(['PDF 已变动，请重新预览','The PDF changed. Preview the replacements again.']));
           for(const run of list(list(result.content.pages)[0]?.textItems)) {
             const source=text(run.text), target=obj(run.editTarget);
-            if(!source || !Object.keys(target).length) continue;
+            if(!source) continue;
+            const limitation=pdfNativeEditNotice(run);
+            const notice=run.source==='ocr' || run.ocrBlock ? local(['识别文字 · 可在扫描与 OCR 中更正。',
+              'Recognized text · Edit it in Scan and OCR.']) : limitation ? local(limitation)
+              : Object.keys(target).length ? '' : local(['只读文字 · 可在阅读查找中定位。','Read-only text · Locate it using Find.']);
             for(const match of source.matchAll(pattern)) {
               if (matches.length===200) return {revision,matches,truncated:true};
-              matches.push({page,target,text:source,start:match.index,end:match.index+match[0].length});
+              matches.push({page,...(notice ? {notice} : {target}),text:source,start:match.index,end:match.index+match[0].length});
             }
           }
         }
@@ -4144,16 +4998,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  async function locatePdfMatch(hit: Fields, query: string, partial: boolean, serial: number, signal?: AbortSignal): Promise<void> {
-    const page = number(hit.page);
-    openPage?.(page);
+  function labelPdfMatch(result: NonNullable<typeof pdfSearch>, index:number): void {
+    const hit=result.matches[index]!;
+    pdfFindCount.textContent=(index+1)+' / '+result.matches.length+(result.truncated?'+':'');
     pdfSearchSource.hidden = false;
     pdfSearchSource.dataset.textSource = text(hit.source) || 'native';
     pdfSearchSource.textContent = local(hit.source === 'ocr' ? ['识别文字', 'Recognized text']
       : hit.source === 'mixed' ? ['识别及原生文字', 'Recognized and native text'] : ['原生文字', 'Native text']);
-    if (partial) pdfSearchSource.textContent += ' · ' + local(['已跳过无法读取的页面', 'Unreadable pages skipped']);
-    const range = await locateDocumentMatch(`.pdf-stage[data-page="${page}"] .pdf-text`, query, serial, signal);
-    if (range && searchTick === serial && !signal?.aborted) selectMatch(range);
+    if (result.partial) pdfSearchSource.textContent += ' · ' + local(['已跳过无法读取的页面', 'Unreadable pages skipped']);
+  }
+  async function locatePdfMatch(result: NonNullable<typeof pdfSearch>, index:number, serial:number, signal?:AbortSignal): Promise<void> {
+    const page = number(result.matches[index]?.page);
+    result.index=index;
+    lastFoundText=result.query;
+    labelPdfMatch(result,index);
+    pdfReader?.searchMatches(result.matches,index);
+    pdfReader?.jumpToSearch(page);
+    const range=await new Promise<Range|undefined>(resolve=>{
+      const end=performance.now()+2200;
+      function check():void {
+        if (signal?.aborted || serial!==searchTick || performance.now()>=end) { resolve(undefined); return }
+        const match=pdfReader?.searchRange(page);
+        if (match) resolve(match);
+        else requestAnimationFrame(check);
+      }
+      check();
+    });
+    if (range && searchTick===serial && !signal?.aborted) selectMatch(pdfMatchSelection=range);
   }
   function findWordPage(query: string, previous?: SearchCursor): Range | undefined {
     const stream = wordWindow;
@@ -4166,16 +5037,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   async function findText(value: string): Promise<void> {
     const query = value.trim();
     if (!query || !document) return;
+    if (document.format==='pdf') { await stepPdfSearch(query,1); return }
     const serial = ++searchTick;
     const signal = request?.signal;
-    if (document.format === 'xlsx' || document.format === 'pdf' || document.format === 'pptx') {
+    if (document.format === 'xlsx' || document.format === 'pptx') {
       const { content } = await get({ view: 'search', query }, signal);
       if (searchTick !== serial || signal?.aborted) return;
       const entries = list(content.matches);
-      const partialPdf = document.format === 'pdf' && Array.isArray(content.unreadable) && content.unreadable.length > 0;
       if (!entries.length) {
-        pdfSearchSource.hidden = true;
-        app.alert(partialPdf ? local(['可读页面中未匹配，部分页面无法搜索', 'No matches on readable pages. Some pages could not be searched.']) : app.tr('noMatch'));
+        app.alert(app.tr('noMatch'));
         return;
       }
       if (searchKey !== query) { searchIndex = -1; searchKey = query }
@@ -4183,7 +5053,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const hit = entries[searchIndex]!;
       lastFoundText = query;
       if (document.format === 'pptx') { locateSlideMatch(hit, query); return }
-      if (document.format === 'pdf') { await locatePdfMatch(hit, query, partialPdf, serial, signal); return }
       const ref = text(hit.ref);
       sheetView?.locate(text(hit.sheet), ref);
       const range = await locateDocumentMatch('td[data-cell="' + CSS.escape(ref) + '"]', query, serial, signal);
@@ -4204,19 +5073,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (wordSearchHighlight && CSS.highlights.get('echo-word-find') === wordSearchHighlight) CSS.highlights.delete('echo-word-find');
     wordSearchHighlight = undefined;
   }
+  function openPdfImageOutput(pages:number[],template='{name}-{page}') {
+    if (!request || !document) return;
+    const {revision,id}=document;
+    showPdfImageOutput(app,pages,number(snapshot.pageCount),request.signal,async (options,signal)=>{
+      const result=await get({view:'scan-export',mode:'page',template,...options},signal);
+      if (id!==document?.id || revision!==result.document.revision || revision!==document.revision) {
+        throw new Error(local(['PDF 已修改，请重新打开导出窗口。','The PDF changed. Reopen the export dialog.']));
+      }
+      return result.content as ScanExport;
+    },downloadOfficeAsset);
+  }
   async function exportPdf(kind: 'text' | 'page-image' | 'form-data' | 'annotation-data', options: Fields = {}): Promise<void> {
     if (!document) return;
     if (obj(snapshot.pdfAccess).copy === false) throw new Error(local(['当前 PDF 权限不允许导出内容。', 'The current PDF permissions restrict content export.']));
+    if (kind==='page-image') {
+      await pdfReader?.commitTextEdit();
+      return openPdfImageOutput([pdf]);
+    }
     const filename = document.name.replace(/\.pdf$/iu, '');
-    const xfdf = kind === 'form-data' || kind === 'annotation-data';
     const body = kind === 'text' ? new Blob([list((await get({ view: 'text', ...options })).content.pages).map(page => text(page.text)).join('\n\n')], { type: 'text/plain' })
-      : xfdf ? new Blob([text((await get({ view: kind, ...options })).content.xfdf)], { type: 'application/xfdf' }) : await pdfReader?.image(pdf);
+      : new Blob([text((await get({ view: kind, ...options })).content.xfdf)], { type: 'application/xfdf' });
     if (!body) return;
     const url = URL.createObjectURL(body);
     const link = element('a');
     link.href = url;
     link.download = filename + (kind === 'text' ? options.pageNumbers ? '-pages.txt' : '.txt'
-      : kind === 'annotation-data' ? '-annotations.xfdf' : xfdf ? '.xfdf' : '-' + pdf + '.png');
+      : kind === 'annotation-data' ? '-annotations.xfdf' : '.xfdf');
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
@@ -4227,9 +5110,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const original = await get({ view: 'clean-copy-options' }, signal);
     signal.throwIfAborted();
     const filename = safeFilename(original.document.name.replace(/\.pdf$/iu, ''), 'document') + '-clean.pdf';
-    showPdfCleanCopy(app, original.content as unknown as PdfCleanCopyOptions, signal, async selection => {
-      const result = await get({ view: 'clean-copy', ...selection }, signal);
-      signal.throwIfAborted();
+    showPdfCleanCopy(app, original.content as unknown as PdfCleanCopyOptions, signal, async (selection,cancel) => {
+      const result = await get({ view: 'clean-copy', ...selection }, cancel);
+      cancel.throwIfAborted();
       if (original.document.revision !== result.document.revision) throw new Error(local(['请重新选择 PDF 清理项目', 'Choose the PDF cleanup items again']));
       const bytes = Uint8Array.from(atob(text(result.content.base64)), char => char.charCodeAt(0));
       downloadOfficeAsset(new Blob([bytes], { type: 'application/pdf' }), filename);
@@ -4301,6 +5184,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     dialog.addEventListener('close', () => { if (printPreview === dialog) printPreview = undefined }, { once: true });
   }
 
+  function pdfPrintPaperSizes(content:Fields):PdfPrintSource['sizes'] {
+    const labels=new Map(list(content.pageLabels).map(label=>[number(label.pageNumber),text(label.label)]));
+    return list(content.pageSizes).map((size,index)=>({width:number(size.width),height:number(size.height),label:labels.get(index+1)}));
+  }
   function choosePdfPrintFiles(receive: (files: PdfPrintSource[]) => void, signal: AbortSignal): void {
     const files: PdfPrintSource[] = [];
     openPathPicker(app, {
@@ -4312,19 +5199,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const entry = await app.api<View>('document.open', { ...scope, path, editor: Boolean(tab.localFile) }, signal);
           if (entry.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
           const source = { ...scope, id: entry.id };
-          const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean) =>
+          const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean, printForms?:boolean) =>
             app.api<{ document: View; content: Fields }>('document.preview', { ...source, page,
-              ...(printComments === undefined ? {} : { print: true, printComments }) }, requestSignal);
+              ...(printComments === undefined ? {} : { print: true, printComments, printForms }) }, requestSignal);
           const initial = await getPage(1, signal);
           const access = obj(initial.content.pdfAccess);
           if (access.print === false)
             throw new Error(entry.name + ' · ' + local(['当前 PDF 权限不允许打印。', 'The current PDF permissions restrict printing.']));
-          const sizes = list(initial.content.pageSizes).map(size => ({ width: number(size.width), height: number(size.height) }));
+          const sizes = pdfPrintPaperSizes(initial.content);
           if (!sizes.length || sizes.some(size => size.width <= 0 || size.height <= 0)) throw new Error(app.tr('pdfPageUnavailable'));
           const revision = initial.document.revision;
           selected.push({ key: entry.id, name: entry.name, sizes,
-            async render(page, comments, cancellation) {
-              const projection = await getPage(page, cancellation, comments);
+            async render(page, comments, cancellation, forms) {
+              const projection = await getPage(page, cancellation, comments, forms);
               if (projection.document.revision !== revision)
                 throw new Error(entry.name + ' · ' + local(['文件已更改，请重新添加。', 'The file changed. Add it again.']));
               return renderPdfPrintPage(app, projection.content, sizes[page - 1]!, access.printHigh === true, async resource => {
@@ -4367,16 +5254,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const reader = pdfReader;
     const name = document.name;
-    const sizes = list(snapshot.pageSizes).map(size => ({ width: number(size.width), height: number(size.height) }));
+    const sizes = pdfPrintPaperSizes(snapshot);
     if (!sizes.length) return;
+    const selected=selectedPdfPages();
     preparingPrint = true;
     pdfPrintButton.disabled = true;
     const pages: PrintablePage[] = [];
     try {
       const preview = openPdfPrintPreview(name, pages, () => layout.print());
       const layout: ReturnType<typeof mountPdfPrintLayout> = mountPdfPrintLayout(app, preview, pages, name, sizes,
-        (page, comments, signal) => reader.image(page, true, signal, comments),
-        { key: document.id, choose: choosePdfPrintFiles });
+        (page, comments, signal, forms) => reader.image(page, true, signal, comments, forms),
+        { key: document.id, selectedPages:selected.length ? selected : [reader.location().page], choose: choosePdfPrintFiles });
       await preview.closed;
     } finally {
       preparingPrint = false;
@@ -4593,6 +5481,37 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     sheetPeerStatus.title=label+' · '+details;
     sheetPeerStatus.dataset.peerState=peer?.saved ? 'saved' : 'draft';
   }
+  function paintPdfCopyVerification():void {
+    const known=document?.format==='pdf' && !document.dirty && pdfRedactedCopyProof(app,document.name);
+    verifyPdfCopy.hidden=pdfCopyVerification.hidden=!known;
+    if (!known) return;
+    const state=copyVerification?.revision===document?.revision ? copyVerification?.state ?? 'pending' : 'pending';
+    pdfCopyVerification.dataset.pdfCopyVerification=state;
+    pdfCopyVerification.title=local(['重开后逐页核对实际渲染、可检索和复制的文字、OCR、隐藏图层、图像和路径。','Checks rendered pages, searchable and copyable text, OCR, hidden layers, images and paths after reopening.']);
+    pdfCopyVerification.textContent=state==='verified' ? local(['已核验实际副本','Reopened copy verified'])
+      : state==='partial' ? local(['有范围未通过内容核验','Some regions failed content verification'])
+      : state==='mismatch' ? local(['当前文件与导出的副本不一致','This file differs from the exported copy'])
+        : local(['待核验','Verification pending']);
+  }
+  async function checkPdfRedactedCopy():Promise<void> {
+    const state=document;
+    const known=state && pdfRedactedCopyProof(app,state.name);
+    if (!state || !known || state.dirty) return;
+    verifyPdfCopy.disabled=true;
+    try {
+      const {content,document:loaded}=await get({view:'redacted-copy-verification',digest:known.digest,checks:known.checks},request?.signal);
+      if (state.id!==loaded.id || state.id!==document?.id || state.revision!==loaded.revision || state.revision!==document.revision) return;
+      const matches=content.matches===true && content.revisions===1 && content.pages===known.pageCount && content.pendingMarks===known.pendingMarks;
+      copyVerification={revision:state.revision,state:matches ? content.contentMatches===true ? 'verified':'partial' : 'mismatch'};
+      paintPdfCopyVerification();
+    } catch (error) {
+      if (document?.id===state.id && document.revision===state.revision && !request?.signal.aborted) {
+        copyVerification={revision:state.revision,state:'partial'};
+        paintPdfCopyVerification();
+      }
+      throw error;
+    } finally { verifyPdfCopy.disabled=false }
+  }
   function controls(): void {
     if (!document) return;
     if (observedPath !== document.path) {
@@ -4636,9 +5555,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (signedPdf) mode.title = local(['已签名 PDF 以只读方式打开', 'Signed PDFs open read-only']);
     else if (pageOrderOnly) mode.title = local(['此加密 PDF 允许重新排列页面', 'This protected PDF allows page reordering']);
     else if (snapshot.pdfCertifiedAnnotationsOnly === true) mode.title = local(['认证签名仅允许编辑批注', 'The certification permits annotation editing']);
+    else if (document.format==='pdf' && mode.disabled) mode.title=local(['当前 PDF 凭据未授权编辑。','The current PDF credentials do not permit editing.']);
     else mode.removeAttribute('title');
     pdfPrintButton.disabled = preparingPrint || access.print === false;
     pdfCompareButton.disabled = access.copy === false;
+    paintPdfCopyVerification();
     reading.hidden = editable;
     ribbon.hidden = !editable;
     workspace.dataset.editable = String(editable);
@@ -4654,7 +5575,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ...(list(obj(snapshot.word).revisions).length ? [wordReview.modeButton()] : [])] : document.format === 'xlsx'
         ? [sheetFind, ...(hasSheetAnnotations() ? [sheetAnnotations] : []),
           ...(obj(snapshot.workbook).revisionHistory ? [sheetRevisionHistory] : [])] : document.format === 'pdf'
-        ? [pdfThumbnails, pdfPrintButton, ...(hasPdfProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
+        ? [pdfThumbnails, ...(list(snapshot.outline).length ? [pdfBookmarksButton] : []), pdfPrintButton,
+          ...(hasPdfProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
           ...(access.copy !== false && list(snapshot.attachments).length ? [pdfAttachmentButton] : []),
           ...(list(snapshot.annotationIndex).some(annotation => annotation.specialized) ? [pdfMediaButton] : []),
           ...(list(obj(snapshot.optionalContent).groups).length ? [pdfLayerButton] : [])] : [];
@@ -6180,9 +7102,116 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return true;
   }
 
+  function openPdfTextContext(event:MouseEvent,target:Element): boolean {
+    const page=target.closest('.pdf-stage');
+    if (!['general','content'].includes(documentRoot.dataset.pdfTool ?? 'general') || !page
+      || target.closest('input,textarea,[contenteditable],.pdf-page-widget,.pdf-popup-note') || documentRoot.hasAttribute('data-pdf-drawing')) return false;
+    const selected=pdfNativeTextSelection();
+    const drawn=window.getSelection();
+    const range=drawn?.rangeCount ? drawn.getRangeAt(0) : undefined;
+    if (!selected || !range || range.toString()!==selected.selected || !page.contains(range.startContainer)
+      || !page.contains(range.endContainer) || obj(snapshot.pdfAccess).copy===false) return false;
+    const keyboard=event.clientX===0 && event.clientY===0;
+    if (!keyboard && !Array.from(range.getClientRects()).some(rect=>event.clientX>=rect.left && event.clientX<=rect.right
+      && event.clientY>=rect.top && event.clientY<=rect.bottom)) return false;
+    const revision=document?.revision;
+    const editable=snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).modify!==false;
+    const current=()=>document?.mode==='edit' && document.revision===revision;
+    const apply=(edit:Fields)=>{ if (current()) return applyCommand({edit}) };
+    const actions:MenuAction[]=[
+      {label:local(['复制','Copy']),icon:'copy',run:()=>app.act(async()=>{
+        if (current()) await navigator.clipboard.writeText(selected.selected);
+      })},
+    ];
+    if (editable) actions.push(
+      {label:local(['剪切','Cut']),icon:'scissors',run:()=>app.act(async()=>{
+        if (!current()) return;
+        await navigator.clipboard.writeText(selected.selected);
+        await apply(replacePdfClipboard(selected,''));
+      })},
+      {label:local(['粘贴到选区','Paste into selection']),icon:'clipboard-paste',run:()=>app.act(async()=>{
+        if (!current()) return;
+        const plain=await navigator.clipboard.readText();
+        if (current()) await pastePdfClipboard(plain,selected);
+      })},
+      {label:local(['删除所选文字','Delete selected text']),icon:'eraser',run:()=>app.act(()=>apply(replacePdfClipboard(selected,'')))},
+    );
+    const reference=documentReferenceAt(target);
+    if (reference) actions.push({label:app.tr('addToConversation'),icon:'link',separated:true,
+      run:()=>app.act(()=>addDocumentReference(reference))});
+    let toolbar:HTMLElement|undefined;
+    if (editable && !pdfTarget.text?.ocrBlock) {
+      toolbar=element('div','pdf-quick-text-format');
+      toolbar.setAttribute('role','toolbar');
+      toolbar.setAttribute('aria-label',local(['所选文字格式','Selected text formatting']));
+      toolbar.addEventListener('mousedown',down=>down.preventDefault());
+      const {range,target,pageNumber}=selected;
+      const appearance=obj(pdfTarget.text?.editorAppearance);
+      const size=number(pdfTarget.text?.fontSize);
+      const style=(caption:Caption,glyph:string,value:Fields,pressed?:boolean)=>{
+        const control=button(local(caption),()=>app.act(async()=>{
+          app.popups.closeAll();
+          await apply({operation:'setTextStyle',pageNumber,target,...range,style:value});
+        }),glyph);
+        if (pressed!==undefined) control.setAttribute('aria-pressed',String(pressed));
+        return control;
+      };
+      toolbar.append(style(['粗体','Bold'],'bold',{bold:appearance.bold!==true},appearance.bold===true),
+        style(['斜体','Italic'],'italic',{italic:appearance.italic!==true},appearance.italic===true));
+      if (size>1 && size<200) toolbar.append(style(['减小字号','Decrease font size'],'minus',{size:size-1}),
+        element('span','muted',Number(size.toFixed(1))+' pt'),style(['增大字号','Increase font size'],'plus',{size:size+1}));
+    }
+    event.preventDefault();
+    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{toolbar});
+    return true;
+  }
+
   documentRoot.addEventListener('contextmenu', event => {
     if (!(event.target instanceof Element) || event.defaultPrevented || document?.mode !== 'edit') return;
     if (document.format === 'pptx' && openSlideContext(event, event.target)) return;
+    if (document.format==='pdf') {
+      if (openPdfTextContext(event,event.target)) return;
+      const target=pdfReader?.contextWidget(event.target,event.clientX,event.clientY);
+      if (target) {
+        event.preventDefault();
+        const {page,widget,field}=target;
+        const editable=pdfEditableAnnotation(widget) && obj(snapshot.pdfAccess).form!==false && field.terminal===true;
+        pdfTarget={page,field:{...field,widget},fieldWidgets:[{field,widget}]};
+        syncRibbon();
+        const origin=cursor(event);
+        const reason=editable ? text(field.alternateName ?? field.name) : local(['PDF 字段已锁定或文档限制编辑。',
+          'The PDF field is locked or document permissions restrict editing.']);
+        app.popups.menu(origin,[{
+          label:local(['字段属性','Field properties']),icon:'sliders-horizontal',run:()=>{
+            if (!show('properties')) toggle('properties');else renderInspector();
+          },
+        },{
+          label:local(['编辑字段说明','Edit field description']),icon:'square-pen',separated:true,disabled:!editable,
+          run:()=>app.form(origin,[{id:'description',label:local(['字段说明','Field description']),value:text(field.alternateName)}],values=>
+            applyCommand({edit:{operation:'updateFormField',pageNumber:page,fieldId:field.id,alternateName:values.description}})),
+        }],{caption:reason});
+        return;
+      }
+      const picked=pdfReader?.contextImage(event.target,event.clientX,event.clientY);
+      if (!picked) return;
+      const permitted=Boolean(Object.keys(obj(picked.image.editTarget)).length && obj(snapshot.pdfAccess).modify!==false
+        && snapshot.pdfCertifiedAnnotationsOnly!==true);
+      event.preventDefault();
+      const selected={page:picked.page,image:picked.image};
+      pdfTarget=selected;
+      syncRibbon();
+      app.popups.menu(cursor(event),[{
+        label:local(['替换图片','Replace image']),icon:'image-up',disabled:!permitted,
+        run:()=>replacePdfImage(documentRoot,picked.page,picked.image),
+      },{
+        label:local(['在页上裁剪图片','Crop image on page']),icon:'crop',disabled:!permitted || documentRoot.dataset.pdfTool!=='content',
+        run:()=>cropPdfImage(picked.page,picked.image),
+      },{
+        label:local(['属性窗格','Properties pane']),icon:'sliders-horizontal',separated:true,
+        run:()=>{if (!show('properties')) toggle('properties');else renderInspector()},
+      }],{caption:permitted ? undefined : local(['此图片的绘制方式或文档权限限制了编辑。','The image drawing or document permissions restrict editing.'])});
+      return;
+    }
     if (document.format === 'docx' && event.target.closest('input,select,button,textarea:not(.document-inline-input)')) return;
     const actions = document.format === 'docx' ? wordContextActions(event, event.target) : [];
     const reference = documentReferenceAt(event.target);
@@ -7368,16 +8397,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const off = new Set(ids(config.off));
     const radio = Array.isArray(config.radioButtonGroups) ? config.radioButtonGroups.map(ids) : [];
     const visible = (id: string) => editable ? on.has(id) || !off.has(id) && config.baseState !== 'OFF' : values[id] === true;
+    const notice=element('p','pdf-layer-purpose muted',local(editable
+      ? ['编辑文件中的默认图层状态。打印可见性由 PDF 设置。','Editing the saved default layer state. PDF settings determine print visibility.']
+      : ['仅影响当前视图。打印可见性由 PDF 设置。','Affects the current view. PDF settings determine print visibility.']));
+    if (groups.size) pdfLayers.append(notice);
     function addLayer(id: string, parent: HTMLElement): void {
       const group = groups.get(id);
       if (!group) return;
       groups.delete(id);
       const name = text(group.name) || id;
       const control = input(name, '', 'checkbox');
+      control.dataset.pdfLayerId=id;
       control.checked = visible(id);
-      control.disabled = locked.has(id) || !control.checked && radio.some(members =>
+      const blockedByPeer=!control.checked && radio.some(members =>
         members.includes(id) && members.some(other => other !== id && locked.has(other) && visible(other)));
+      control.disabled=locked.has(id) || blockedByPeer;
+      if (control.disabled) control.setAttribute('aria-description',local(locked.has(id)
+        ? ['此图层已在 PDF 中锁定。','This layer is locked in the PDF.']
+        : ['互斥组中的另一个图层已锁定为可见。','Another layer in this exclusive group is locked on.']));
       control.addEventListener('change', () => app.act(async () => {
+        const focus=window.document.activeElement===control;
+        const owner=document?.id;
         const next = control.checked;
         if (editable) {
           control.disabled = true;
@@ -7390,19 +8430,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           await load();
         }
+        if (focus && document?.id===owner && window.document.activeElement===window.document.body) {
+          pdfLayers.querySelector<HTMLInputElement>(`[data-pdf-layer-id="${CSS.escape(id)}"]:enabled`)?.focus({preventScroll:true});
+        }
       }));
       const row = element('label', 'pdf-layer');
-      row.append(control, element('span', '', name));
+      const eye=icon(control.checked?'eye':'eye-off');
+      eye.classList.add('pdf-layer-eye');
+      row.append(control,eye,element('span','',name));
       if (locked.has(id)) row.append(icon('lock'));
       parent.append(row);
     }
-    function addOrder(items: Fields[], parent: HTMLElement): void {
-      for (const item of items) {
+    function addOrder(items: Fields[], parent: HTMLElement, path=''): void {
+      for (const [index,item] of items.entries()) {
         if (item.kind === 'group') addLayer(text(item.groupId), parent);
         else if (item.kind === 'section') {
-          const section = element('div', 'pdf-layer-section');
-          if (item.label) section.append(element('div', 'pdf-layer-caption', text(item.label)));
-          addOrder(list(item.children), section);
+          const section=element('details','pdf-layer-section');
+          const group=path+'/'+index;
+          section.open=!collapsedPdfLayers.has(group);
+          const heading=element('summary','pdf-layer-caption',text(item.label) || local(['图层组','Layer group']));
+          heading.addEventListener('keydown',event=>{
+            if (event.isComposing || !['Enter',' '].includes(event.key)) return;
+            event.preventDefault();
+            if (!event.repeat) section.open=!section.open;
+          });
+          section.append(heading);
+          section.addEventListener('toggle',()=>{
+            if (section.open) collapsedPdfLayers.delete(group);
+            else collapsedPdfLayers.add(group);
+          });
+          addOrder(list(item.children),section,group);
           if (section.querySelector('input')) parent.append(section);
         }
       }
@@ -7420,6 +8477,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const wordViewport = document?.format === 'docx' ? wordViewportToRestore ?? wordViewportAnchor() : undefined;
     wordViewportToRestore = undefined;
     clearWordSearch();
+    if (pdfSearch || !pdfFindNavigation.hidden) clearPdfSearch();
     request?.abort();
     refreshWordRulers = undefined;
     updateSlideRulers = undefined;
@@ -7437,6 +8495,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideStatusTools.replaceChildren();
     navContent.replaceChildren();
     pdfAttachments.replaceChildren();
+    pdfBookmarkPane.replaceChildren();
     pdfLayers.replaceChildren();
     wordNodes.clear();
     wordPictures.clear();
@@ -7908,6 +8967,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         break;
       }
       case 'pdf': {
+        pdfViewLanguage = app.language;
         const viewerRevision = document.revision;
         const viewerAstRevision = obj(snapshot.astRevision);
         renderPdfLayers(editable);
@@ -7929,6 +8989,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             },
           });
         pdfReader = mountPdfReader(app, documentRoot, pageTools, {
+          drawingChanged:scheduleRibbon,
           readClassicModel: async (annotationId,assetRef,signal)=>
             (await get({view:'model-preview',annotationId,assetRef},signal)).content,
           openClassicModelWindow: openPdfSpecialAnnotations,
@@ -7963,6 +9024,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             pdfZoomStatus.textContent = zoom + '%';
           },
           readingQuality: quality=>{
+            if (obj(snapshot.pdfAccess).copy===false) {
+              pdfReadingQuality.hidden=false;
+              pdfReadingQuality.dataset.state='copy-restricted';
+              pdfReadingQuality.textContent=local(['复制受限','Copy restricted']);
+              pdfReadingQuality.title=local(['当前 PDF 限制选文复制。可继续浏览，并在 PDF 保护设置查看权限。',
+                'The PDF restricts text copying. Browse the pages and review permissions in PDF protection settings.']);
+              return;
+            }
+            pdfReadingQuality.removeAttribute('title');
             pdfReadingQuality.hidden=!quality;
             if (!quality) return;
             pdfReadingQuality.dataset.state=quality.state;
@@ -7970,40 +9040,105 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (pdfReadingQuality.textContent!==caption) pdfReadingQuality.textContent=caption;
           },
           editing: editable && snapshot.pdfLegacyPageReorderOnly !== true,
+          annotateReading: !editable && !tab.readOnly && !mode.disabled && snapshot.pdfReadOnly!=='signed' && obj(snapshot.pdfAccess).annotate!==false ? edits=>app.act(async()=>{
+            const source=document;
+            await switchDocumentMode();
+            if (!source || document?.mode!=='edit' || document.id!==source.id || document.version!==source.version || document.cursor!==source.cursor) {
+              throw new Error(local(['PDF 已变化，请重新选择要高亮的文字。','The PDF changed. Select the text to highlight again.']));
+            }
+            await applyCommand({edit:edits.length===1?edits[0]:{operation:'batch',edits}});
+          }) : undefined,
+          tool: () => {
+            if (!editable) return 'general';
+            return pdfToolForTab(ribbon.querySelector<HTMLElement>('[data-office-tab][aria-selected="true"]')?.dataset.officeTab);
+          },
           navigation: navContent,
+          openSignatures:()=>app.act(inspectPdfSignatures),
+          bookmarks:{pane:pdfBookmarkPane,expanded:pdfBookmarkExpansion,
+            ...(editable && snapshot.pdfCertifiedAnnotationsOnly!==true && snapshot.pdfLegacyPageReorderOnly!==true
+              && obj(snapshot.pdfAccess).modify!==false ? {edit:(edit:Fields)=>{
+                const location=pdfReader?.location();
+                return applyCommand({edit},location ? {page:location.page,group:selectedPdfPages(),location} : undefined);
+              }} : {})},
+          commentPopups:pdfCommentVisibility,
           ...(editable ? { selectThumbnail: selectPdfThumbnail } : {}),
           ...(editable && snapshot.pdfLegacyPageReorderOnly !== true ? {
             ready: (page,projection) => {
               if (page === pdf) { refreshPdfSelection(page,projection); scheduleRibbon() }
             },
-            picked: value => { pdfReselect = undefined; pdfTarget = value; syncRibbon() },
+            picked: value => { pdfReselect = undefined; pdfTarget = value; syncRibbon(); pdfReader?.updateObjectClipOutline() },
             resetFieldAction: (fieldName, widgetId) => command({ edit: { operation: 'executeFormAction', fieldName, widgetId } }),
+            fillField: (fieldName, value) => applyCommand({ edit: { operation: 'setFormFieldValue', fieldName, value } }),
+            formFocus: { get: () => pdfWidgetFocus, set: widget => { pdfWidgetFocus = widget } },
+            advanceFormFocus: (from,to) => { if (pdfWidgetFocus===from) pdfReader?.focusFormWidget(to) },
+            transformWidget: (field, widget, placement) => applyCommand({ edit: {
+              operation: 'updateFormField', fieldId: field.id, widgetId: widget.id,
+              x: placement.x, y: placement.y, width: placement.width, height: placement.height,
+            } }),
+            writeFreeText:obj(snapshot.pdfAccess).annotate!==false ? change=>change.operation==='addFreeTextAnnotation'
+              ? addPlacedPdfAnnotation(change) : applyCommand({edit:change}) : undefined,
+            moveAnnotation: (pageNumber,annotation,placement) => {
+              const geometry={x:placement.x,y:placement.y};
+              if (annotation.subtype==='FreeText' && Array.isArray(annotation.rect)) {
+                const [left,bottom,right,top]=annotation.rect as [number,number,number,number];
+                const width=number(placement.width),height=number(placement.height);
+                if (Math.abs(width-(right-left))>.001 || Math.abs(height-(top-bottom))>.001) {
+                  return applyCommand({edit:{operation:'updateFreeTextAnnotation',pageNumber,annotationId:annotation.id,...geometry,width,height}});
+                }
+              }
+              if (annotation.subtype==='Stamp') {
+                return applyCommand({edit:{operation:'moveAnnotation',pageNumber,annotationId:annotation.id,...geometry,
+                  width:placement.width,height:placement.height}});
+              }
+              if (annotation.subtype!=='Link' || !Array.isArray(annotation.rect)) {
+                return applyCommand({edit:{operation:'moveAnnotation',pageNumber,annotationId:annotation.id,...geometry}});
+              }
+              const [left,bottom,right,top]=annotation.rect as [number,number,number,number];
+              const width=number(placement.width),height=number(placement.height);
+              const quads=annotation.quadPoints;
+              const quadPoints=Array.isArray(quads) && quads.length ? quads.map((coordinate,index)=>index%2
+                ? number(placement.y)+(coordinate-bottom)*height/(top-bottom)
+                : number(placement.x)+(coordinate-left)*width/(right-left)) : undefined;
+              return applyCommand({edit:{operation:'updateLinkAnnotation',pageNumber,annotationId:annotation.id,...geometry,width,height,quadPoints}});
+            },
+            exitLinkMode:()=>setPdfLinkEditing(false),
             annotationSelection: () => pdfTarget.annotation ?? (pdfTarget.field ? obj(pdfTarget.field.widget) : undefined),
+            editAnnotationVertices:(pageNumber,annotation,geometry)=>command({edit:{
+              operation:'updateShapeAnnotation',pageNumber,annotationId:annotation.id,geometry,
+            }}),
+            annotationBatch:()=>pdfReviewVisible && show('properties') && snapshot.pdfCertifiedAnnotationsOnly!==true
+              && obj(snapshot.pdfAccess).annotate!==false ? selectedPdfAnnotations : undefined,
             objectSelection: () => pdfTarget,
-            editText: (pageNumber,run,replacement) => {
+            showObjectClips:()=>pdfObjectsVisible && pdfClipOutlines && show('properties'),
+            editText: edit => {
               if (document?.revision !== viewerRevision) return Promise.reject(new Error(local(
                 ['PDF 已修改，请重新选择文字','The PDF changed. Select the text again.'])));
-              return applyCommand({edit:{operation:'replaceText',pageNumber,target:run.editTarget,text:replacement}});
+              return applyCommand({edit});
             },
-            transformTextBlock: async (pageNumber,block,change) => {
-              try { await applyCommand({edit:{operation:'setTextBlockGeometry',pageNumber,target:block.target,...change}}); }
+            previewText: async (edit, signal) => {
+              const result = await get({ view: 'inline-text-draft', edit }, signal);
+              signal.throwIfAborted();
+              if (result.document.revision !== viewerRevision || document?.revision !== viewerRevision) {
+                throw new DOMException(local(['PDF 版本已变动', 'The PDF version changed']), 'AbortError');
+              }
+              return result.content;
+            },
+            transformTextBlock: async (pageNumber,blocks,change) => {
+              const edits=blocks.map(block=>({operation:'setTextBlockGeometry',pageNumber,target:block.target,...change}));
+              try { await applyCommand({edit:edits.length===1?edits[0]:{operation:'batch',edits}}); }
               catch (error) { app.act(() => { throw error }); throw error; }
             },
-            editTextBlock: (pageNumber,block,replacement) => applyCommand({
-              edit:{operation:'setTextBlockGeometry',pageNumber,target:block.target,text:replacement},
-            }),
-            transformImage: (pageNumber,image,placement) => {
-              command({edit:{operation:'setImagePlacement',pageNumber,imageName:image.name,target:image.editTarget,...placement}});
-            },
+            transformImage: (pageNumber,image,placement) => applyCommand({edit:{operation:'setImagePlacement',pageNumber,
+              imageName:image.name,target:image.editTarget,...placement}}),
           } : {}),
           select: page => {
             if (page !== pdfTarget.page) { pdfTarget = { page }; scheduleRibbon() }
             pdf = page;
             localStorage.setItem(savedPage, String(page));
           },
-          read: async (page, signal, print, layers, printComments) => {
+          read: async (page, signal, print, layers, printComments, printForms) => {
             const result = await get({
-              page, ...(print ? { print: true, ...(printComments === false ? { printComments } : {}) } : {}),
+              page, ...(print ? { print: true, ...(printComments === false ? { printComments } : {}), ...(printForms===false ? {printForms} : {}) } : {}),
               ...(layers ? { baseLayerConfig: false, layerVisibility: layers } : {}),
             }, signal);
             signal.throwIfAborted();
@@ -8088,6 +9223,40 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }, slidePreviewRetryDelay);
     slidePreviewRetryDelay = Math.min(2_000, slidePreviewRetryDelay * 2);
   }
+
+  function relabelPdfView(): void {
+    if (disposed || busy || document?.format !== 'pdf' || pdfViewLanguage === app.language || !pdfReader
+      || pdfReader.hasTextEdit() || documentRoot.matches('[data-pdf-drawing],[data-pdf-cropping],[data-pdf-markup]')
+      || documentRoot.querySelector('.pdf-note-placement,.pdf-widget-placement,.pdf-link-placement')) return;
+    const focused = window.document.activeElement;
+    if (focused instanceof HTMLElement && documentRoot.contains(focused) && focused.matches('input,textarea,select,[contenteditable]')) return;
+    const previousSearch = pdfSearch;
+    pdfRestoreLocation = pdfReader.location();
+    pdfReselect = pdfTarget;
+    delete mode.dataset.selected;
+    find.placeholder = app.tr('search');
+    find.setAttribute('aria-label',find.placeholder);
+    updateIconButton(quickSave,app.tr('save'),'save');
+    updateIconButton(undo,app.tr('undo'),'undo-2');
+    updateIconButton(redo,app.tr('redo'),'redo-2');
+    updateIconButton(pdfPreviousMatch,local(['上一处匹配','Previous match']),'chevron-left');
+    updateIconButton(pdfNextMatch,local(['下一处匹配','Next match']),'chevron-right');
+    updateIconButton(clearPdfFindButton,local(['清除 PDF 查找','Clear PDF search']),'x');
+    updateIconButton(pdfBookmarksButton,local(['书签导航','Bookmark navigation']),'book-open');
+    for (const {control,caption,glyph} of pdfNavigationButtons) updateIconButton(control,local(caption),glyph);
+    pdfNavigationGrip.setAttribute('aria-label',local(['调整 PDF 导航窗格宽度','Resize PDF navigation pane']));
+    controls();
+    content();
+    if (previousSearch) {
+      pdfSearch = previousSearch;
+      pdfFindNavigation.hidden = false;
+      pdfReader?.searchMatches(previousSearch.matches,previousSearch.index);
+      if (previousSearch.index >= 0) labelPdfMatch(previousSearch,previousSearch.index);
+    }
+  }
+  const pdfLanguageObserver = new MutationObserver(relabelPdfView);
+  pdfLanguageObserver.observe(window.document.documentElement,{attributes:true,attributeFilter:['lang']});
+  viewEvents.signal.addEventListener('abort',()=>pdfLanguageObserver.disconnect(),{once:true});
 
   async function load(preservePdfTextDraft = false): Promise<void> {
     if (disposed) return;
@@ -8201,6 +9370,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     } finally {
       if (generation === sequence) {
         busy = false;
+        relabelPdfView();
         if ((watchSlideAfterLoad || sourcePending) && !disposed) {
           watchSlideAfterLoad = false;
           app.act(watch);
@@ -8264,6 +9434,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   };
   host.addEventListener('focusout', () => {
+    if (document?.format==='pdf' && pdfViewLanguage!==app.language) queueMicrotask(relabelPdfView);
     if (sourceDeferred) {
       sourcePending = true;
       sourceDeferred = false;

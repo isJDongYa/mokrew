@@ -47,6 +47,8 @@ function vectorTools({ call, evaluate, hit, ui, until, waitForForm }) {
     await hit('fit the page for shape editing', 'button[aria-label="适应整页"]');
     await hit('enter the PDF editor', 'button.document-mode[aria-label="编辑"]');
     await hit('open the native edit ribbon', '[role=tab][aria-label="编辑"]');
+    await until(()=>evaluate(`Boolean(${ui('.pdf-document[data-pdf-tool="content"] '+canvas)}) &&
+      Boolean(${ui(stage+' .pdf-surface')}?.dataset.pdfRevision)`),'mount the actual editable native paint scene');
   }
 
   async function choose(x, y, selector, caption = '自由路径') {
@@ -54,7 +56,11 @@ function vectorTools({ call, evaluate, hit, ui, until, waitForForm }) {
     await call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...target });
     await call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...target });
     await until(() => evaluate(`${ui('.pdf-selection-status')}?.textContent === ${JSON.stringify(caption)} && Boolean(${ui(selector)})`),
-      'select the object and await its editing ribbon');
+      'select the object and await its editing ribbon').catch(async error=>{
+        throw new Error(error.message+' '+JSON.stringify(await evaluate(`({label:${ui('.pdf-selection-status')}?.textContent,
+          source:${ui('.pdf-selection-status')}?.dataset.pathSource,tool:${ui('.pdf-document')}?.dataset.pdfTool,
+          disabled:${ui(selector.split(':not')[0])}?.disabled,point:document.elementFromPoint(${target.x},${target.y})?.outerHTML.slice(0,130)})`)),{cause:error});
+      });
   }
 
   async function submit() {
@@ -62,6 +68,76 @@ function vectorTools({ call, evaluate, hit, ui, until, waitForForm }) {
     await waitForForm();
   }
   return { checkPixels, choose, enterEditor, point, submit };
+}
+
+export async function checkPdfArrangeDesktop(context) {
+  const {activeDocument,call,evaluate,hit,host,openOffice,project,reopenSavedOffice,resize,
+    saveDocument,savedChecklistSamples,shot,ui,until,valueOf}=context;
+  const {enterEditor,point,submit}=vectorTools(context);
+  const shapes=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1,textHitGeometry:true}))
+    .content.pages[0].pathHits.filter(path=>path.source.vectorLayer);
+  const state=async()=>(await shapes()).map(p=>[p.points[1],p.points[2],p.source.groupId ?? 0]);
+  const click=async (x,y,toggle=false)=>{
+    const {astRevision}= (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+    await until(()=>evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision==="'+astRevision.revision+'"'),'wait for the saved shape revision to reach the canvas');
+    const target=await point(x,y);
+    for(const type of ['mousePressed','mouseReleased']) await call('Input.dispatchMouseEvent',{type,...target,
+      button:'left',buttons:type==='mousePressed'?1:0,clickCount:1,modifiers:toggle?4:0});
+  };
+  const all=async()=>{
+    const positions=await state();
+    for(const [i,[x,y]] of positions.entries()) await click(x+12,y+10,i>0);
+    await selected();
+  };
+  const selected=()=>until(()=>evaluate(ui('.pdf-selection-status')+'?.textContent==="已选 3 个对象"'),'select the three independent shapes',3500).catch(async error=>{
+    await shot('pdf-arrange-selection-debug');
+    throw new Error(error.message+' '+JSON.stringify(await evaluate('({selection:'+ui('.pdf-selection-status')+'?.textContent,tool:'+ui('.pdf-document')+'?.dataset.pdfTool})')));
+  });
+  const arrange=async name=>{
+    await hit('inspect allowed arrangement actions','button[aria-label="排列对象"]:enabled');
+    await hit(name,'[role=menuitem][aria-label="'+name+'"]:enabled');
+  };
+  const history=async(label,expected)=>{
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await until(async()=> JSON.stringify(await state())===JSON.stringify(expected),'confirm '+label+' for graphic objects');
+  };
+  await resize(1620,1000);
+  await openOffice(vectorFixture,canvas);
+  await enterEditor();
+  for (const [index,x,y] of [[1,100,80],[2,162,136],[3,310,190]]) {
+    await hit('insert isolated native rectangle','button[aria-label="插入矢量形状"]:enabled');
+    await valueOf(field('形状','select'),'rectangle');
+    await valueOf(field('绘制方式','select'),'fill');
+    for (const [label,v] of [['左侧 X（pt）',x],['底部 Y（pt）',y],['宽度（pt）',40],['高度（pt）',30]]) await valueOf(field(label),String(v));
+    await submit();
+    await until(async()=> (await shapes()).length===index,'write graphic '+index);
+  }
+  const initial=await state();
+  assert.deepEqual(initial,[[100,80,0],[162,136,0],[310,190,0]]);
+  await all();
+  await arrange('底端对齐');
+  await until(async()=> (await state()).every(item=>item[1]===80),'align the bottom edges');
+  const aligned=await state();
+  await history('撤销',initial);await history('重做',aligned);
+  await all();await arrange('水平等间距');
+  await until(async()=> (await state())[1][0]===205,'distribute the horizontal gaps equally');
+  const spaced=await state();
+  await history('撤销',aligned);await history('重做',spaced);
+  await all();await arrange('组合图形');
+  await until(async()=> (await state()).every(item=>item[2]===1),'write native shape group');
+  const grouped=await state();
+  await click(112,90);await selected();
+  await shot('pdf-objects-aligned-and-grouped');
+  await arrange('取消组合');
+  await until(async()=> (await state()).every(item=>item[2]===0),'ungroup without moving the shapes');
+  await history('撤销',grouped);await history('重做',spaced);await history('撤销',grouped);
+  await saveDocument();
+  if(savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'pdf-053-grouped.pdf'),readFileSync(join(project,vectorFixture)));
+  await reopenSavedOffice(vectorFixture,canvas);
+  await enterEditor();
+  assert.deepEqual(await state(),grouped);
+  await click(220,90);await selected();
+  await shot('pdf-objects-reopened-single-click-group');
 }
 
 export async function checkPdfVectorDesktop(context) {
@@ -111,14 +187,16 @@ export async function checkPdfVectorDesktop(context) {
 }
 
 export async function checkPdfVectorAppearanceDesktop(context) {
-  const { activeDocument, hit, host, openOffice, passed, project, reopenSavedOffice, resize,
-    saveDocument, savedChecklistSamples, shot, valueOf } = context;
+  const { activeDocument, call, evaluate, hit, host, openOffice, passed, project, reopenSavedOffice, resize,
+    saveDocument, savedChecklistSamples, shot, ui, until, valueOf } = context;
   const { checkPixels, choose, enterEditor, submit } = vectorTools(context);
   const source = join(project, vectorAppearanceFixture);
   const original = readFileSync(source);
   const probes = vectorAppearanceProbes;
   const outline = 'button[aria-label="设置对象边框"]:not(:disabled)';
   const stacking = 'button[aria-label="对象层次"]:not(:disabled)';
+  const vertices = 'button[aria-label="编辑路径节点"]';
+  const selectedSource=()=>evaluate(ui('.pdf-selection-status')+'?.dataset.pathSource');
   const persist = async phase => {
     await saveDocument();
     const bytes = readFileSync(source);
@@ -150,6 +228,8 @@ export async function checkPdfVectorAppearanceDesktop(context) {
   await checkPixels(probes.original);
   await enterEditor();
   await choose(40, 89, outline);
+  assert.equal(await evaluate(ui(vertices)+'?.disabled'),true);
+  assert.match(await evaluate(ui(vertices)+'?.title'),/独立矢量路径/u);
   await hit('apply outline to the selected original path', outline);
   await valueOf(field('边框色'), '#ff00ff');
   await valueOf(field('边框宽度（pt）'), '6');
@@ -158,6 +238,15 @@ export async function checkPdfVectorAppearanceDesktop(context) {
   await shot('checklist-pdf-83-outline-preserves-hole');
   await place(vectorAppearanceSpecs[0], '#ff0000');
   await place(vectorAppearanceSpecs[1], '#0000ff');
+  await checkPixels(probes.inserted);
+  await choose(204,138,stacking);
+  const frontEllipse=await selectedSource();
+  await hit('open the stacking options on the front ellipse',stacking);
+  await hit('send the selected ellipse underneath the overlapping rectangle','[role=menuitem][aria-label="置于底层"]');
+  await checkPixels([[204,138,[255,0,0]]]);
+  await choose(204,138,stacking);
+  assert.notEqual(await selectedSource(),frontEllipse);
+  await hit('restore the authored ellipse order','.office-quick-actions button[aria-label="撤销"]:enabled');
   await checkPixels(probes.inserted);
   await order('置于底层');
   await checkPixels(probes.behind);
@@ -177,6 +266,50 @@ export async function checkPdfVectorAppearanceDesktop(context) {
   const snapshot = (await host.runtime.dispatch('document.preview', { id:await activeDocument(), page:1, textHitGeometry:true })).content;
   assert.equal(snapshot.pages[0].pathHits.filter(item => item.source.vectorLayer).length, 2);
   await shot('checklist-pdf-83-vector-brought-front-reopened');
+  const curve=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1,textHitGeometry:true})).content.pages[0]
+    .pathHits.find(item=>item.source.vectorLayer && item.points[3]===2);
+  await choose(253,147,vertices+':enabled');
+  const originalCurve=(await curve()).points;
+  await hit('enter isolated vector point editing',vertices+':enabled');
+  const handleAt=(selector)=>until(()=>evaluate(`(() => {
+    for(const handle of document.querySelectorAll(${JSON.stringify(selector)})) {
+      const b=handle.getBoundingClientRect(),x=b.left+b.width/2,y=b.top+b.height/2;
+      if(b.width && handle===document.elementFromPoint(x,y)) return {x,y,index:handle.dataset.pdfVectorPoint};
+    }
+  })()`),'reach the true vector handle '+selector).catch(async error=>{
+    await shot('pdf-vector-handle-diagnostic');
+    throw new Error(error.message+' '+JSON.stringify(await evaluate(`({mode:${ui('.pdf-document')}?.dataset.pdfTool,
+      handles:[...document.querySelectorAll('.pdf-vector-point')].map(h=>({index:h.dataset.pdfVectorPoint,control:h.hasAttribute('data-control'),
+        point:[h.offsetLeft,h.offsetTop],box:h.getBoundingClientRect().toJSON(),hit:document.elementFromPoint(h.getBoundingClientRect().x+4,h.getBoundingClientRect().y+4)?.className}))})`)),
+    {cause:error});
+  });
+  const start=await handleAt('.pdf-vector-point[data-control]');
+  const curveHandle='.pdf-vector-point[data-control][data-pdf-vector-point='+JSON.stringify(start.index)+']';
+  const pointer=(type,point)=>call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  const firstPath=await evaluate(ui('.pdf-vector-edit path:not(.pdf-vector-control-lines)')+'?.getAttribute("d")');
+  const to={x:start.x+13,y:start.y-32};
+  await pointer('mousePressed',start);await pointer('mouseMoved',to);
+  await until(()=>evaluate(`${ui('.pdf-vector-edit path:not(.pdf-vector-control-lines)')}?.getAttribute('d')!==${JSON.stringify(firstPath)}`),
+    'redraw the live curve and its tangent after moving only a control point');
+  assert.deepEqual((await curve()).points,originalCurve);
+  await shot('pdf-native-vector-curve-control-and-tangents');
+  for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await pointer('mouseReleased',to);
+  assert.deepEqual((await curve()).points,originalCurve);
+  const retry=await handleAt(curveHandle);
+  await pointer('mousePressed',retry);await pointer('mouseMoved',to);await pointer('mouseReleased',to);
+  const changed=await until(async()=>{const next=(await curve()).points;return next.some((value,index)=>Math.abs(value-originalCurve[index])>1) && next},
+    'write the adjusted cubic control into the local PDF path');
+  assert.equal(changed.length,originalCurve.length);
+  assert.equal(changed.filter((value,index)=>value!==originalCurve[index]).length,2);
+  await hit('undo the local path adjustment','.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async()=>JSON.stringify((await curve()).points)===JSON.stringify(originalCurve),'restore the prior cubic path exactly');
+  await hit('redo the same local path adjustment','.office-quick-actions button[aria-label="重做"]:enabled');
+  await until(async()=>JSON.stringify((await curve()).points)===JSON.stringify(changed),'restore the changed control and all unchanged vertices');
+  await persist('local-curve-adjustment');
+  await reopenSavedOffice(vectorAppearanceFixture,canvas);
+  assert.deepEqual((await curve()).points,changed);
+  await shot('pdf-native-vector-curves-reopened');
   passed('PDF-E090', 'PDF-E091');
 }
 
@@ -248,6 +381,14 @@ export async function checkPdfFormObjectsDesktop(context) {
   assert.equal(created.formObjectNumber, repeatedPlacement.formObjectNumber);
   assert.equal(created.reusableShape, 'triangle');
   await choose(195, 58, place, '复用图形');
+  await hit('open the object hierarchy on the current physical page','button[aria-label="页面对象"]:enabled');
+  const forms='.pdf-object-panel [data-pdf-object-kind="form"]';
+  await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(forms)}).length>=4
+    && Array.from(document.querySelectorAll(${JSON.stringify(forms)})).filter(row=>row.textContent.includes('共用 Form 资源 · 2 个实例')).length===2`),
+    'separate the two shared native Form occurrences from the independently editable appearance');
+  assert.ok(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(forms)})).some(row=>row.dataset.pdfObjectAccess==='editable')`));
+  await shot('pdf-native-object-list-form-hierarchy-and-shared-resource');
+  await hit('return to canvas editing','button[aria-label="关闭对象列表"]');
   await shot('checklist-pdf-84-shared-form-reopened');
   passed('PDF-E093', 'PDF-E094', 'PDF-V135');
 

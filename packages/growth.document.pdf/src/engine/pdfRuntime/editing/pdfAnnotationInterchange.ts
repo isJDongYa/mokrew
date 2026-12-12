@@ -140,13 +140,40 @@ function appearanceFor(data, entries, source) {
   return undefined;
 }
 
-export function buildPdfAnnotationImport(model, command) {
+function readAnnotationImport(command) {
   const base64 = command.dataBase64;
   if (typeof base64 !== 'string' || !base64 || base64.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(base64)) {
     throw new TypeError('A supported XFDF annotation file is required');
   }
   const items = parsePdfXfdfAnnotations(Buffer.from(base64, 'base64'));
   if (!items.length) throw new TypeError('XFDF contains no annotations');
+  return items;
+}
+
+export function previewPdfAnnotationImport(model, command) {
+  const items=readAnnotationImport(command);
+  const pages=model.getPages();
+  const existing=pageAnnotations(model,pages);
+  const rows=items.map(item=>{
+    const matches=item.name ? (existing.get(item.pageNumber) ?? []).filter(entry=>entry.name===item.name) : [];
+    const current=matches[0];
+    const unavailable=!pages[item.pageNumber-1] || matches.length>1 || current && (current.subtype!==item.subtype
+      || !current.ref || current.get('F') & (64 | 128 | 512));
+    return {page:item.pageNumber,name:item.name,author:item.title,subtype:item.subtype,
+      reply:item.inReplyTo,result:unavailable?'conflict':current?'update':'add'};
+  });
+  try { buildPdfAnnotationImport(model,command);return {rows,ready:true} }
+  catch (error) { return {rows,ready:false,error:error instanceof Error?error.message:String(error)} }
+}
+
+export function buildPdfAnnotationImport(model, command) {
+  const items=readAnnotationImport(command);
+  const scope=command.pageNumbers;
+  if (scope!==undefined && (!Array.isArray(scope) || !scope.length || !scope.every(page=>Number.isSafeInteger(page) && page>0))) {
+    throw new RangeError('Choose the XFDF annotation pages to import');
+  }
+  const selected=scope ? items.filter(item=>scope.includes(item.pageNumber)) : items;
+  if (!selected.length) throw new RangeError('No XFDF annotations match the selected pages');
   const pages = model.getPages();
   const byPage = pageAnnotations(model, pages);
   const existing = new Map();
@@ -187,7 +214,7 @@ export function buildPdfAnnotationImport(model, command) {
     }
     return target;
   }
-  items.forEach(item => bind(item));
+  selected.forEach(item => bind(item));
   for (const entry of planned.values()) {
     const { item, current } = entry;
     if (item.inReplyTo) {

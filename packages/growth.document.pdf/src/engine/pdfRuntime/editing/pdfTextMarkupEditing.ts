@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfTextMarkupEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
+import { pdfTextMarkupLine } from '@mokrew/document/canvas/pdfMarkupGeometry';
 export const PDF_TEXT_MARKUP_TYPES = Object.freeze(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 
 export function validatePdfTextMarkupType(value) {
@@ -85,46 +86,13 @@ function appendHighlightPaths(commands, quadPoints, left, bottom) {
 
 function appendLineMarkupPaths(commands, markupType, quadPoints, left, bottom) {
     for (let index = 0; index < quadPoints.length; index += 8) {
-        const [x1, y1, x2, y2, x3, y3, x4, y4] = quadPoints.slice(index, index + 8);
-        const height = Math.max(Math.hypot(x1 - x3, y1 - y3), Math.hypot(x2 - x4, y2 - y4));
-        commands.push(`${formatNumber(Math.min(height * .25, Math.max(0.5, height * 0.08)))} w`);
-        if (markupType === 'Underline') {
-            appendLine(commands, [x3 + .09 * (x1 - x3), y3 + .09 * (y1 - y3)], [x4 + .09 * (x2 - x4), y4 + .09 * (y2 - y4)], left, bottom);
+        const { points, width } = pdfTextMarkupLine(markupType, quadPoints.slice(index, index + 8));
+        commands.push(`${formatNumber(width)} w`);
+        for (const [position, [x, y]] of points.entries()) {
+            commands.push(`${formatNumber(x - left)} ${formatNumber(y - bottom)} ${position===0 ? 'm' : 'l'}`);
         }
-        else if (markupType === 'StrikeOut') {
-            appendLine(commands, [(x1 + x3) / 2, (y1 + y3) / 2], [(x2 + x4) / 2, (y2 + y4) / 2], left, bottom);
-        }
-        else {
-            appendSquiggle(commands, [x3 + .22 * (x1 - x3), y3 + .22 * (y1 - y3)], [x4 + .22 * (x2 - x4), y4 + .22 * (y2 - y4)], height, left, bottom);
-        }
+        commands.push('S');
     }
-}
-
-function appendLine(commands, start, end, left, bottom) {
-    commands.push(
-        `${formatNumber(start[0] - left)} ${formatNumber(start[1] - bottom)} m`,
-        `${formatNumber(end[0] - left)} ${formatNumber(end[1] - bottom)} l`,
-        'S',
-    );
-}
-
-function appendSquiggle(commands, start, end, height, left, bottom) {
-    const dx = end[0] - start[0];
-    const dy = end[1] - start[1];
-    const length = Math.hypot(dx, dy);
-    const segmentCount = Math.max(2, Math.ceil(length / Math.max(2, height * 0.35)));
-    const normalX = length > 0 ? -dy / length : 0;
-    const normalY = length > 0 ? dx / length : 1;
-    const amplitude = Math.min(height * .15, Math.max(0.75, height * 0.12));
-    commands.push(`${formatNumber(start[0] - left)} ${formatNumber(start[1] - bottom)} m`);
-    for (let index = 1; index <= segmentCount; index += 1) {
-        const progress = index / segmentCount;
-        const offset = index === segmentCount ? 0 : (index % 2 === 0 ? -amplitude : amplitude);
-        const x = start[0] + dx * progress + normalX * offset;
-        const y = start[1] + dy * progress + normalY * offset;
-        commands.push(`${formatNumber(x - left)} ${formatNumber(y - bottom)} l`);
-    }
-    commands.push('S');
 }
 
 function name(value) {

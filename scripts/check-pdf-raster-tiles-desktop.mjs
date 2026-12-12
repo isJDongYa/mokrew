@@ -76,7 +76,24 @@ export async function checkPdfRasterTilesDesktop(context) {
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
   }
   await resize(1440,1000);
-  await openOffice(tilesFixture,canvas);
+  await evaluate(`(() => {
+    const original=window.fetch;
+    const state={pending:[],ready:0};
+    window.pdfRasterLoadingTest=state;
+    window.fetch=(url,options)=>{
+      if(url!=='/api/action' || typeof options?.body!=='string' || JSON.parse(options.body).action!=='document.resource') return original(url,options);
+      const requested=original(url,options).then(response=>{state.ready++;return response});
+      return new Promise((resolve,reject)=>state.pending.push(()=>requested.then(resolve,reject)));
+    };
+    state.release=()=>{window.fetch=original;state.pending.forEach(deliver=>deliver());};
+  })()`);
+  try {
+    await openOffice(tilesFixture,stage+' .pdf-page-loading');
+    await until(()=>evaluate(`window.pdfRasterLoadingTest.ready>0 && ${ui(stage+'[aria-busy="true"] .pdf-page-loading')}?.textContent.includes('第 1 页')
+      && Boolean(${ui(reader+' button[aria-label="适应整页"]:enabled')})`),'report the loading real raster page while reader tools remain available');
+    await shot('pdf-large-page-loading-while-resource-is-pending');
+  } finally { await evaluate('window.pdfRasterLoadingTest.release()'); }
+  await until(()=>evaluate(`Boolean(${ui(canvas)}?.width) && !${ui(stage+' .pdf-page-loading')}`),'display the actual large page after delivery');
   await magnify();
   const early=await look(probes[0]);
   const far=await look(probes[2]);

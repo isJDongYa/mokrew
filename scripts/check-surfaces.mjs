@@ -1180,6 +1180,9 @@ try {
     } else {
       await openRibbon('页面');
       await evaluate(docView('button[aria-label="插入空白页"]') + '.click()');
+      const confirm='document.querySelector(\'.pdf-page-import-preview[open] button[aria-label="确认页面变更"]:enabled\')';
+      await until(()=>evaluate('Boolean('+confirm+')'),'preview the new native PDF page');
+      await evaluate(confirm+'.click()');
     }
     await until(() => editedProjection(activeId), 'editor changes the native projection in ' + name);
     const resource = await runtime.dispatch('document.download', { id: activeId });

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile,spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { existsSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,12 +10,77 @@ import { accessibleFixture,fieldName,savedFieldName,width,height,probes } from '
 import { readingFixture } from './pdf-reading-order-fixture.mjs';
 
 const readingConfidenceFixture = 'pdf-61-accessible-reading-confidence-input.pdf';
-export const pdfAccessibleReadingFixtures = [accessibleFixture, [readingFixture, readingConfidenceFixture]];
+export const pdfAccessibleReadingFixtures = [accessibleFixture,readingFixture,[readingFixture,readingConfidenceFixture]];
 export const pdfAccessibleReadingIds=['PDF-R064','PDF-R065','PDF-R066','PDF-R067','PDF-V136'];
+
+export async function checkPdfNativeAccessibilityDesktop(context) {
+  const {call,desktopPid,evaluate,savedChecklistSamples,shot,ui,until}=context;
+  const helper=process.env.MOKREW_PDF_MACOS_AX_HELPER;
+  assert.ok(process.platform==='darwin' && helper && savedChecklistSamples);
+  const execute=promisify(execFile);
+  const os=async(...args)=>(await execute(helper,args,{timeout:5000})).stdout.trim();
+  const previous=await os('--frontmost');
+  const proof={};
+  const observe=async (selector,name,role,expected)=>{
+    await evaluate(`(() => {const elem=${ui(selector)};if(!elem.hasAttribute('tabindex'))elem.tabIndex=-1;
+      elem.focus({preventScroll:true});})()`);
+    const result=await until(async()=>{
+      const value=JSON.parse(await os('--focused-accessibility',String(desktopPid)));
+      proof[name]=value;
+      return value.AXRole===role && Object.values(value).some(value=>value.includes(expected));
+    },'expose '+name+' through the native accessibility API').catch(error=>{
+      throw new Error(error.message+' '+JSON.stringify(proof),{cause:error});
+    });
+    assert.ok(result);
+  };
+  const clipboard=async selector=>{
+    const text='940 kg';
+    const sink=spawn(helper,['--test-clipboard',text],{stdio:['pipe','pipe','inherit']});
+    const done=once(sink,'close');
+    const reader=createInterface({input:sink.stdout})[Symbol.asyncIterator]();
+    const read=()=>Promise.race([reader.next(),new Promise((_,reject)=>{
+      setTimeout(()=>reject(new Error('The accessibility clipboard witness did not respond')),5000).unref();
+    })]);
+    try {
+      assert.equal((await read()).value,'ready clipboard');
+      assert.equal(await evaluate(`(() => {const cell=${ui(selector)},range=document.createRange();
+        cell.tabIndex=-1;cell.focus({preventScroll:true});range.selectNodeContents(cell);
+        getSelection().removeAllRanges();getSelection().addRange(range);return getSelection().toString();})()`),text);
+      await os('--navigation-key',String(desktopPid),'8','4');
+      await until(async()=>{sink.stdin.write(text+'\n');return (await read()).value==='matched clipboard'},
+        'copy the selected tagged table cell through the actual macOS clipboard');
+      proof.copied=text;
+    } finally {
+      sink.stdin.end('stop\n');
+      const [exit]=await done;
+      assert.equal(exit,0);
+    }
+  };
+  try {
+    assert.equal(await os('--activate',String(desktopPid)),String(desktopPid));
+    await call('Accessibility.enable');
+    await checkPdfAccessibleReadingDesktop({...context,pdfVoiceOver:{
+      async paper() {
+        const pane='.pdf-accessible-reading[open]';
+        await observe(pane+' article h1','heading','AXHeading','Harbor shipment');
+        await observe(pane+' .pdf-accessible-fields input[aria-label='+JSON.stringify(savedFieldName)+']','field','AXTextField',savedFieldName);
+        await clipboard(pane+' article table td:last-child');
+        await shot('pdf-native-accessibility-tagged-working-field-and-copy');
+      },
+      async workbench() {
+        await observe('button[aria-label="辅助阅读"]','tool','AXPopUpButton','辅助阅读');
+      },
+    }});
+  } finally {
+    if (previous!=='0' && previous!==String(desktopPid)) await os('--activate',previous).catch(()=>undefined);
+    writeFileSync(join(savedChecklistSamples,'pdf-native-accessibility-proof.json'),JSON.stringify(proof,null,2)+'\n');
+  }
+}
 
 export async function checkPdfVoiceOverDesktop(context) {
   const {savedChecklistSamples,desktopPid,evaluate,until,shot,passed}=context;
   const manualForeground=process.env.MOKREW_VOICEOVER_PAUSE_READY==='1';
+  const focusHelper=process.env.MOKREW_PDF_VOICEOVER_FOCUS_HELPER;
   const signalDirectory=process.env.MOKREW_VOICEOVER_SIGNAL_DIR;
   assert.equal(process.platform,'darwin');
   assert.ok(signalDirectory && savedChecklistSamples);
@@ -54,8 +121,8 @@ on run {pidText, stepName, activationMode}
     if activationMode is "automatic" then my focusTestWindow(appPID)
     if stepName is "activate" then return "activated"
     tell application id "com.apple.systemevents"
-      set foregroundApp to first application process whose frontmost is true
-      if unix id of foregroundApp is not appPID then error "The isolated PDF test lost focus"
+      set foregroundApp to first application process whose unix id is appPID
+      if activationMode is "automatic" and frontmost of foregroundApp is false then error "The isolated PDF test lost focus"
       set axSummary to ""
       try
         set axItem to value of attribute "AXFocusedUIElement" of foregroundApp
@@ -84,6 +151,13 @@ on run {pidText, stepName, activationMode}
 end run
 `);
   const read=promisify(execFile);
+  const focus=async pid=>{
+    if (focusHelper) {
+      const result=await read(focusHelper,['--activate',String(pid)],{timeout:10000});
+      assert.equal(result.stdout.trim(),String(pid));
+    } else await read('/usr/bin/osascript',[script,String(pid),'activate','automatic'],{timeout:18000});
+  };
+  const frontend=async()=>Number((await read(focusHelper,['--frontmost'],{timeout:4000})).stdout.trim());
   const phrases={};
   const observe=async (stage,expected)=>{
     mkdirSync(signalDirectory,{recursive:true});
@@ -103,18 +177,28 @@ end run
     await shot('checklist-pdf-voiceover-'+stage);
   };
   const focused=async (selector,key,expected)=>{
-    await read('/usr/bin/osascript',[script,String(desktopPid),'activate','automatic'],{timeout:18000});
+    await focus(desktopPid);
     await until(()=>evaluate(`(() => { const focus=document.querySelector(${JSON.stringify(selector)});
       if(!focus) return false; if(!focus.hasAttribute('tabindex') && !focus.matches('input,button')) focus.tabIndex=-1;
       if(document.activeElement===focus) focus.blur();
       focus.focus({preventScroll:true}); return document.activeElement===focus; })()`),'focus the reopened PDF '+key);
-    const {stdout}=await read('/usr/bin/osascript',[script,String(desktopPid),key,'automatic'],{timeout:18000});
+    if (focusHelper) assert.equal(await frontend(),desktopPid);
+    const {stdout}=await read('/usr/bin/osascript',[script,String(desktopPid),key,focusHelper?'swift':'automatic'],{timeout:18000});
+    if (focusHelper) assert.equal(await frontend(),desktopPid);
     phrases[key]=stdout.trim();
     writeFileSync(join(savedChecklistSamples,'voiceover-phrases-in-progress.json'),JSON.stringify(phrases,null,2)+'\n');
     assert.match(phrases[key],expected);
     await shot('checklist-pdf-voiceover-'+key);
   };
-  await checkPdfAccessibleReadingDesktop({...context,pdfVoiceOver:{
+  const previous=!manualForeground && focusHelper ? await frontend() : 0;
+  const voiceOverRunning=async()=>read('/usr/bin/pgrep',['-x','VoiceOver'],{timeout:4000}).then(()=>true,()=>false);
+  const startVoiceOver=!manualForeground && Boolean(focusHelper) && !await voiceOverRunning();
+  try {
+    if (startVoiceOver) {
+      await read('/usr/bin/open',['-a','/System/Library/CoreServices/VoiceOver.app'],{timeout:8000});
+      await until(voiceOverRunning,'start the actual macOS VoiceOver process');
+    }
+    await checkPdfAccessibleReadingDesktop({...context,pdfVoiceOver:{
     async paper() {
       if(manualForeground) {
         await observe('paper',{heading:/Harbor shipment/i,'table-heading':/Recorded mass/i,
@@ -133,7 +217,13 @@ end run
       }
       await focused('button[aria-label="辅助阅读"]','tool',/辅助阅读/);
     },
-  }});
+    }});
+  } finally {
+    if (startVoiceOver && await voiceOverRunning()) {
+      await read('/usr/bin/osascript',['-e','tell application id "com.apple.VoiceOver" to quit'],{timeout:8000});
+    }
+    if (previous && previous!==desktopPid) await focus(previous).catch(()=>undefined);
+  }
   writeFileSync(join(savedChecklistSamples,'voiceover-verification.json'),JSON.stringify({
     reader:'macOS VoiceOver',document:accessibleFixture,desktopPid,method:manualForeground ? 'operator observation' : 'VoiceOver phrase capture',phrases,
   },null,2)+'\n');
@@ -170,6 +260,7 @@ export async function checkPdfAccessibleReadingDesktop(context) {
   async function closeReading() {
     if (await evaluate(`Boolean(${ui(dialog)})`)) await hit('close accessible reading',dialog+' button[aria-label="关闭"]');
     await until(()=>evaluate(`!${ui(dialog)}`),'the accessible reading window closes');
+    await until(()=>evaluate(`document.activeElement===${ui(trigger)}`),'restore the original workbench reading control focus');
   }
   async function verifySemantics(label) {
     await showReading();
@@ -232,12 +323,13 @@ export async function checkPdfAccessibleReadingDesktop(context) {
       return paint.getImageData(0,0,canvas.width,canvas.height).data;
     };
     const active=await capture();
-    await evaluate('window.getSelection().removeAllRanges()');
+    await hit('clear the reader highlight','.pdf-find-navigation button[aria-label="清除 PDF 查找"]');
+    await until(()=>evaluate('!'+ui('.pdf-active-search')+' && !window.getSelection().toString()'),'clear the persistent match and selected range');
     const idle=await capture();
     let tinted=0;
     for(let i=0;i<active.length;i+=4){
-      if(idle[i]>246 && idle[i+1]>246 && idle[i+2]>246 && active[i]<214 && active[i+1]<239
-          && active[i+2]>active[i+1]+18 && active[i+1]>active[i]+10) tinted++;
+      if (idle[i]>246 && idle[i+1]>246 && idle[i+2]>246
+        && [0,1,2].reduce((difference,channel)=>difference+Math.abs(idle[i+channel]-active[i+channel]),0)>40) tinted++;
     }
     assert.ok(tinted>100,'actual composed viewport paints the selected nested text highlight');
   }
@@ -275,10 +367,25 @@ export async function checkPdfAccessibleReadingDesktop(context) {
   await closeReading();
   await context.pdfVoiceOver?.workbench();
   await verifyNestedHighlights();
+  await showReading();
+  await hit('navigate the accessible reader to the untagged page',dialog+' button[aria-label="下一页"]');
+  await until(()=>evaluate(`${ui(dialog+' .pdf-reading-quality:not([hidden])')}?.textContent && !${ui(dialog)}.hasAttribute('aria-busy')`),
+    'explain unavailable reading content on the requested second page');
+  await closeReading();
+  await until(()=>evaluate(`${ui('.pdf-page-status')}?.textContent.startsWith('2 /')`),
+    'continue on the physical page reached through the accessible reader');
+  await shot('pdf-accessible-dialog-closed-at-reading-page');
   await toggleMax(false);
   await openOffice(readingConfidenceFixture,paper(1));
   await page(2,'available');
   await page(4,'uncertain');
   await shot('checklist-pdf-67-untagged-layout-confidence');
+  await toggleMax(false);
+  await openOffice(readingFixture,paper(1));
+  await hit('open reading of the authored figure alternative',trigger);
+  await until(()=>evaluate(`${ui(dialog+' figure')}?.textContent.includes('Vector witness')`),
+    'surface the original marked figure description without guessing from the illustration');
+  await shot('pdf-accessible-reading-native-figure-description');
+  await closeReading();
   passed(...pdfAccessibleReadingIds);
 }

@@ -100,7 +100,8 @@ export function planPdfEditableFont(base64: string, text: string, nextRef: () =>
     DescendantFonts: [descendant], ToUnicode: add(pdfStream(Buffer.from(unicode, 'ascii'))),
   }));
   return {
-    objects, fontRef, encoded: Buffer.from([...text].flatMap(char => {
+    objects, fontRef, advance:[...text].reduce((sum,char)=>sum+widths[cids.get(char)!-1]!,0),
+    encoded: Buffer.from([...text].flatMap(char => {
       const cid = cids.get(char)!;
       return [cid >>> 8, cid & 255];
     })).toString('latin1'),

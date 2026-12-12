@@ -6,6 +6,10 @@ static void writeJson(id value) {
     [[NSFileHandle fileHandleWithStandardOutput] writeData:json];
 }
 
+static NSArray<NSNumber *> *rectValues(CGRect box) {
+    return @[@(CGRectGetMinX(box)), @(CGRectGetMinY(box)), @(CGRectGetMaxX(box)), @(CGRectGetMaxY(box))];
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc < 2) return 2;
@@ -22,8 +26,9 @@ int main(int argc, const char *argv[]) {
             return 0;
         }
         if (strcmp(argv[1], "recognize") != 0) return 2;
+        BOOL wordGeometry = argc > 2 && strcmp(argv[2], "--word-geometry") == 0;
         NSMutableArray<NSString *> *languages = [NSMutableArray array];
-        for (int index = 2; index < argc; index++) {
+        for (int index = wordGeometry ? 3 : 2; index < argc; index++) {
             NSString *language = [NSString stringWithUTF8String:argv[index]];
             if (!language || ![available containsObject:language]) {
                 fprintf(stderr, "Unsupported recognition language\n");
@@ -48,9 +53,20 @@ int main(int argc, const char *argv[]) {
         for (VNRecognizedTextObservation *observation in request.results) {
             VNRecognizedText *candidate = [observation topCandidates:1].firstObject;
             if (!candidate.string.length) continue;
-            CGRect box = observation.boundingBox;
-            [lines addObject:@{ @"text": candidate.string, @"confidence": @(candidate.confidence),
-                @"rect": @[@(CGRectGetMinX(box)), @(CGRectGetMinY(box)), @(CGRectGetMaxX(box)), @(CGRectGetMaxY(box))] }];
+            NSMutableDictionary *line = [@{ @"text": candidate.string, @"confidence": @(candidate.confidence),
+                @"rect": rectValues(observation.boundingBox) } mutableCopy];
+            if (wordGeometry) {
+                NSMutableArray *words = [NSMutableArray array];
+                [candidate.string enumerateSubstringsInRange:NSMakeRange(0, candidate.string.length)
+                    options:NSStringEnumerationByWords | NSStringEnumerationSubstringNotRequired
+                    usingBlock:^(NSString *substring, NSRange range, NSRange enclosing, BOOL *stop) {
+                    VNRectangleObservation *word = [candidate boundingBoxForRange:range error:NULL];
+                    if (word) [words addObject:@{ @"start": @(range.location), @"end": @(NSMaxRange(range)),
+                        @"rect": rectValues(word.boundingBox) }];
+                }];
+                line[@"words"] = words;
+            }
+            [lines addObject:line];
         }
         writeJson(lines);
         return 0;

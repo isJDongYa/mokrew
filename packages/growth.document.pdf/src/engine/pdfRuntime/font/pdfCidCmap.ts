@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readFileSync } from 'node:fs';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfNumericValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfName, isPdfStream } from '../syntax/pdfValues.js';
@@ -57,17 +58,44 @@ function inlineCmap(text) {
     }
     return mappings;
 }
+const namedCidCmaps = new Map();
+function predefinedCidCmap(name) {
+    if (name!=='UniGB-UCS2-H' && name!=='UniGB-UCS2-V') return;
+    if (namedCidCmaps.has(name)) return namedCidCmaps.get(name);
+    const asset = new URL('../../../../assets/adobe-pdf-cid/'+name,import.meta.url);
+    const content = readFileSync(asset,'latin1').replace(/%[^\r\n]*/gu,'');
+    const parent = name.endsWith('-V') ? predefinedCidCmap('UniGB-UCS2-H') : undefined;
+    const codes = new Int32Array(65536).fill(-1);
+    const mappings = inlineCmap(content);
+    for (const {bytes,min,max,cid,increment,notdef} of mappings) {
+        if (bytes!==2 || notdef) continue;
+        for (let code=min;code<=max;code++) codes[code]=cid+(increment ? code-min : 0);
+    }
+    const spaces = parent?.spaces ?? pdfCmapCodeSpaces(content);
+    const fallback = mappings.filter(entry=>entry.notdef).reverse();
+    const cmap = {
+        name, spaces, writingMode:parent ? 1 : 0,
+        map(code,length) {
+            if (length!==2 || code<0 || code>=codes.length) return;
+            if (codes[code]>=0) return codes[code];
+            return parent?.map(code,length) ?? fallback.find(range=>code>=range.min && code<=range.max)?.cid;
+        },
+    };
+    namedCidCmaps.set(name,cmap);
+    return cmap;
+}
 export function parsePdfCidCmap(objects,value,active=new Set()){
     const stream=resolvePdfValue(objects,value);
+    if (isPdfName(stream)) return predefinedCidCmap(stream.value) ?? null;
     if(!isPdfStream(stream) || active.has(stream) || active.size>=12) return null;
     active.add(stream);
     try{
         const content=decodePdfEmbeddedStreamData(objects,stream).toString('latin1').replace(/%[^\r\n]*/gu,'');
         const inheritedValue=stream.dict.entries.UseCMap;
         const inherited=resolvePdfValue(objects,inheritedValue);
-        const parent=parsePdfCidCmap(objects,inherited,active);
         const baseName=isPdfName(inherited) ? inherited.value
             : content.match(/\/([^\s]+)\s+usecmap\b/u)?.[1];
+        const parent=parsePdfCidCmap(objects,inherited,active) ?? predefinedCidCmap(baseName);
         const declared=pdfNumericValue(resolvePdfValue(objects,stream.dict.entries.WMode))
             ?? Number(content.match(/\/WMode\s+([01])\s+def\b/u)?.[1]);
         const writingMode=declared===0 || declared===1 ? declared

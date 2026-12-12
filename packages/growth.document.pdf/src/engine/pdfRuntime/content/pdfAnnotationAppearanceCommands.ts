@@ -84,7 +84,7 @@ export function appendPdfAnnotationAppearanceCommands(context) {
         if (!annotation || !subtype) continue;
         index += 1;
         const id='annot:'+(isPdfRef(value) ? pdfStructureRefKey(value) : index);
-        if (context.comments === false && subtype !== 'Widget'
+        if (context.comments === false && subtype !== 'Widget' || context.forms === false && subtype === 'Widget'
             || !pdfAnnotationIsVisible(annotation, context.usage, document.objects)
             || annotation.entries.ExData && !pdfModelMarkupIsVisible(document,annotation.entries.ExData,page)
             || !context.optionalContent.isOptionalContentVisible(annotation.entries.OC, context.currentResources())) {

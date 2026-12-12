@@ -1,12 +1,14 @@
 import { element } from './dom.js';
-import { stringValue } from './office-ribbon.js';
+import { records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
-export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number) {
+export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number,
+  copyFields?: (fieldIds:string[])=>Promise<void>) {
   const { tools } = view;
   const fields = kind === 'fields';
-  const title = tools.label(fields ? ['展平字段', 'Flatten fields'] : ['展平批注', 'Flatten annotations']);
+  const title = tools.label(copyFields ? ['导出字段扁平化副本','Export flattened form copy']
+    : fields ? ['展平字段', 'Flatten fields'] : ['展平批注', 'Flatten annotations']);
   return tools.action([title, title], 'layers', anchor => {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
@@ -15,14 +17,18 @@ export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fi
     const inputs = targets.map((target, index) => {
       const caption = stringValue(fields ? target.name : target.contents ?? target.title ?? target.subtype) || String(index + 1);
       const label = element('label', 'office-flatten-option');
+      label.dataset.flattenTarget=caption;
       const input = element('input');
       input.type = 'checkbox';
       input.value = stringValue(target.id);
-      label.append(input, element('span', '', caption));
+      const pages=fields ? [...new Set(records(target.widgets).map(widget=>Number(widget.pageNumber)).filter(page=>Number.isSafeInteger(page)&&page>0))]
+        .sort((left,right)=>left-right) : [];
+      const range=pages.length ? ' · '+tools.label(['页 ','Pages '])+pages.join(', ') : '';
+      label.append(input, element('span', '', caption+range));
       choices.append(label);
       return input;
     });
-    const submit = element('button', 'primary-button', tools.label(['展平', 'Flatten']));
+    const submit = element('button', 'primary-button', tools.label(copyFields ? ['导出副本','Export copy'] : ['展平', 'Flatten']));
     submit.type = 'submit';
     submit.disabled = true;
     form.append(choices, submit);
@@ -34,7 +40,8 @@ export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fi
       submit.disabled = true;
       tools.app.act(async () => {
         try {
-          await tools.dispatch(fields ? { operation: 'flattenFields', fieldIds: picked }
+          if (copyFields) await copyFields(picked);
+          else await tools.dispatch(fields ? { operation: 'flattenFields', fieldIds: picked }
             : { operation: 'flattenAnnotations', pageNumber, annotationIds: picked });
           if (panel.isConnected) tools.app.popups.close();
         } finally { submit.disabled = false }

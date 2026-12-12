@@ -17,6 +17,7 @@ type Service = {
   preview(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPreview>;
   prepare(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPrepared>;
   apply(edits: Record<string, unknown>[], revision: number): Promise<void>;
+  pageOutput(pages:number[],template:string):void;
   export(pages: number[], mode: 'original' | 'page', template: string, signal: AbortSignal): Promise<ScanExport>;
 };
 
@@ -109,7 +110,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     status.textContent = local('已应用到 ', 'Applied to ') + chosen.length + local(' 页', ' pages');
   });
   const extract = taskButton(local('提取原图', 'Extract embedded images'), 'image', signal => download('original', signal));
-  const render = taskButton(local('导出页面图像', 'Export page images'), 'download', signal => download('page', signal));
+  const render = taskButton(local('导出页面图像', 'Export page images'), 'download', async () => service.pageOutput(readPages(service.selection()),template.value));
 
   const filters = element('div', 'pdf-scan-fields');
   filters.append(rotationField, field(deskewLabel, deskew), field(sharpenLabel, sharpen), inkField, field(qualityLabel, quality));

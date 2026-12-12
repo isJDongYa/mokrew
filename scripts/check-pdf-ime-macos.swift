@@ -32,7 +32,7 @@ func foreground(_ app: NSRunningApplication) -> Bool {
         && (value as? Bool) == true
 }
 
-func postKey(_ key: CGKeyCode, target: NSRunningApplication) throws {
+func postKey(_ key: CGKeyCode, target: NSRunningApplication, modifiers: CGEventFlags = []) throws {
     guard foreground(target) else {
         throw InputTestError.focus
     }
@@ -40,8 +40,8 @@ func postKey(_ key: CGKeyCode, target: NSRunningApplication) throws {
           let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
         throw InputTestError.creation
     }
-    down.flags = []
-    up.flags = []
+    down.flags = modifiers
+    up.flags = modifiers
     down.post(tap: .cghidEventTap)
     usleep(20_000)
     up.post(tap: .cghidEventTap)
@@ -53,7 +53,220 @@ func output(_ line: String) {
     fflush(stdout)
 }
 
+func dragScrollbar(_ app: NSRunningApplication, start: CGPoint, end: CGPoint) throws {
+    let previous = NSWorkspace.shared.frontmostApplication
+    let pointer = CGEvent(source: nil)?.location
+    defer {
+        if let pointer { CGWarpMouseCursorPosition(pointer) }
+        if let previous, previous.processIdentifier != app.processIdentifier { _ = previous.activate(options: []) }
+    }
+    try focus(app)
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? []
+    guard let window = windows.first(where: {
+        $0[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier && $0[kCGWindowLayer as String] as? Int == 0
+    }), let dictionary = window[kCGWindowBounds as String] as? NSDictionary,
+        let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
+        bounds.width > 500 && bounds.height > 400 else { throw InputTestError.unavailable }
+    let start = CGPoint(x: bounds.minX + start.x, y: bounds.minY + start.y)
+    let end = CGPoint(x: bounds.minX + end.x, y: bounds.minY + end.y)
+    guard bounds.contains(start), bounds.contains(end) else { throw InputTestError.unavailable }
+    func post(_ type: CGEventType, at point: CGPoint) throws {
+        guard foreground(app), CGDisplayBounds(CGMainDisplayID()).contains(point),
+              let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        else { throw InputTestError.focus }
+        event.flags = []
+        event.setIntegerValueField(.mouseEventClickState, value: 1)
+        event.post(tap: .cghidEventTap)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.045))
+    }
+    try post(.mouseMoved, at: start)
+    try post(.leftMouseDown, at: start)
+    if start != end {
+        for index in 1...12 {
+            let fraction = CGFloat(index) / 12
+            try post(.leftMouseDragged, at: CGPoint(x: start.x + (end.x - start.x) * fraction,
+                                                    y: start.y + (end.y - start.y) * fraction))
+        }
+    }
+    try post(.leftMouseUp, at: end)
+    output("done scrollbar")
+}
+
+func withClipboard(_ testValues: Set<String>) throws {
+    let clipboard = NSPasteboard.general
+    let count = clipboard.changeCount
+    let items = try (clipboard.pasteboardItems ?? []).map { item in
+        let snapshot = NSPasteboardItem()
+        for type in item.types {
+            guard let bytes = item.data(forType: type), snapshot.setData(bytes, forType: type) else {
+                throw InputTestError.unavailable
+            }
+        }
+        return snapshot
+    }
+    guard clipboard.changeCount == count else { throw InputTestError.unavailable }
+    defer {
+        if clipboard.changeCount != count, let text = clipboard.string(forType: .string), testValues.contains(text) {
+            clipboard.clearContents()
+            if !items.isEmpty { clipboard.writeObjects(items) }
+        }
+    }
+    output("ready clipboard")
+    while let command = readLine(), command != "stop" {
+        guard testValues.contains(command) else { throw InputTestError.unavailable }
+        output(clipboard.string(forType: .string) == command ? "matched clipboard" : "different clipboard")
+    }
+}
+
+func geometry(_ app: NSRunningApplication) -> String {
+    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    func rectangle(_ bounds: CGRect) -> [String: CGFloat] {
+        ["x": bounds.minX, "y": bounds.minY, "width": bounds.width, "height": bounds.height]
+    }
+    let windowInfo = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        as? [[String: Any]] ?? []
+    let candidates = windowInfo.compactMap { window -> [String: Any]? in
+        guard let owner = window[kCGWindowOwnerName as String] as? String,
+              ["SCIM", "CursorUIViewService", "InputMethodKit", "TextInput"].contains(where: { owner.contains($0) }),
+              let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
+        return ["owner": owner, "number": window[kCGWindowNumber as String] ?? 0,
+                "layer": window[kCGWindowLayer as String] ?? 0, "bounds": rectangle(rect)]
+    }
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    var result: [String: Any] = ["candidates": candidates]
+    for window in windowInfo {
+        guard window[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier,
+              (window[kCGWindowLayer as String] as? Int) == 0,
+              let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+              rect.width > 500, rect.height > 400 else { continue }
+        result["window"] = rectangle(rect)
+        break
+    }
+    if let focused = attribute(element, kAXFocusedUIElementAttribute), CFGetTypeID(focused) == AXUIElementGetTypeID() {
+        let input = unsafeBitCast(focused, to: AXUIElement.self)
+        result["role"] = attribute(input, kAXRoleAttribute) as? String
+        if let selection = attribute(input, kAXSelectedTextRangeAttribute), CFGetTypeID(selection) == AXValueGetTypeID() {
+            let axRange = unsafeBitCast(selection, to: AXValue.self)
+            var range = CFRange()
+            if AXValueGetValue(axRange, .cfRange, &range) {
+                result["offset"] = range.location
+                range.length = 0
+                if let caretRange = AXValueCreate(.cfRange, &range) {
+                    var value: CFTypeRef?
+                    let status = AXUIElementCopyParameterizedAttributeValue(input,
+                        kAXBoundsForRangeParameterizedAttribute as CFString, caretRange, &value)
+                    result["boundsStatus"] = status.rawValue
+                    if status == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() {
+                        var rect = CGRect.zero
+                        if AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cgRect, &rect) {
+                            result["caret"] = rectangle(rect)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+          let json = String(data: data, encoding: .utf8) else { return "{}" }
+    return json
+}
+
 func run() throws {
+    if CommandLine.arguments == [CommandLine.arguments[0], "--frontmost"] {
+        output(String(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0))
+        return
+    }
+    if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--activate",
+       let pid = Int32(CommandLine.arguments[2]), let app = NSRunningApplication(processIdentifier: pid),
+       AXIsProcessTrusted() {
+        try focus(app)
+        output(String(pid))
+        return
+    }
+    if CommandLine.arguments.count == 4, CommandLine.arguments[1] == "--move-screen",
+       let pid = Int32(CommandLine.arguments[2]), let app = NSRunningApplication(processIdentifier: pid),
+       let index = Int(CommandLine.arguments[3]), AXIsProcessTrusted() {
+        try focus(app)
+        let screens = NSScreen.screens
+        guard screens.indices.contains(index), let main = screens.first else { throw InputTestError.unavailable }
+        let bounds = screens[index].visibleFrame
+        let application = AXUIElementCreateApplication(pid)
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { throw InputTestError.unavailable }
+        let window = unsafeBitCast(focused, to: AXUIElement.self)
+        var size = CGSize(width:min(1280, bounds.width-48),height:min(860,bounds.height-70))
+        var origin = CGPoint(x:bounds.minX+24,y:main.frame.height-bounds.maxY+24)
+        guard let shape = AXValueCreate(.cgSize,&size), let position = AXValueCreate(.cgPoint,&origin),
+              AXUIElementSetAttributeValue(window,kAXSizeAttribute as CFString,shape) == .success,
+              AXUIElementSetAttributeValue(window,kAXPositionAttribute as CFString,position) == .success else {
+            throw InputTestError.unavailable
+        }
+        let report:[String:Any] = ["screen":screens[index].localizedName, "left":bounds.minX,
+            "right":bounds.maxX, "scale":screens[index].backingScaleFactor]
+        output(String(decoding:try JSONSerialization.data(withJSONObject:report),as:UTF8.self))
+        return
+    }
+    if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--focused-accessibility",
+       let pid = Int32(CommandLine.arguments[2]), let app = NSRunningApplication(processIdentifier: pid),
+       AXIsProcessTrusted(), foreground(app) {
+        let application = AXUIElementCreateApplication(pid)
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { throw InputTestError.unavailable }
+        let element = unsafeBitCast(focused, to: AXUIElement.self)
+        var focusedPid: pid_t = 0
+        guard AXUIElementGetPid(element, &focusedPid) == .success, focusedPid == pid else { throw InputTestError.focus }
+        var settings: [String: String] = [:]
+        for name in [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                     kAXValueAttribute, kAXHelpAttribute, "AXDOMIdentifier"] {
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success, let string = value as? String {
+                settings[name] = string
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys])
+        guard let json = String(data: data, encoding: .utf8) else { throw InputTestError.unavailable }
+        output(json)
+        return
+    }
+    if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--test-clipboard" {
+        try withClipboard(Set(CommandLine.arguments.dropFirst(2)))
+        return
+    }
+    if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--navigation-key",
+       let pid = Int32(CommandLine.arguments[2]), let app = NSRunningApplication(processIdentifier: pid),
+       let key = UInt16(CommandLine.arguments[3]), [8,36,53,115,119,123,124,125,126].contains(key),
+       let mask = UInt8(CommandLine.arguments[4]), mask <= 15,
+       AXIsProcessTrusted(), CGPreflightPostEventAccess() {
+        let previous = NSWorkspace.shared.frontmostApplication
+        defer {
+            if let previous, previous.processIdentifier != app.processIdentifier { _ = previous.activate(options: []) }
+        }
+        var flags: CGEventFlags = []
+        if mask & 1 != 0 { flags.insert(.maskAlternate) }
+        if mask & 2 != 0 { flags.insert(.maskControl) }
+        if mask & 4 != 0 { flags.insert(.maskCommand) }
+        if mask & 8 != 0 { flags.insert(.maskShift) }
+        try focus(app)
+        try postKey(key, target: app, modifiers: flags)
+        output("done navigation key")
+        return
+    }
+    if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--scrollbar",
+       let pid = Int32(CommandLine.arguments[2]), let app = NSRunningApplication(processIdentifier: pid),
+       let x = Double(CommandLine.arguments[3]), let y = Double(CommandLine.arguments[4]),
+       let endX = Double(CommandLine.arguments[5]), let endY = Double(CommandLine.arguments[6]),
+       AXIsProcessTrusted(), CGPreflightPostEventAccess() {
+        try dragScrollbar(app, start: CGPoint(x: x, y: y), end: CGPoint(x: endX, y: endY))
+        return
+    }
     guard CommandLine.arguments.count == 2, let pid = Int32(CommandLine.arguments[1]),
           let app = NSRunningApplication(processIdentifier: pid),
           AXIsProcessTrusted(), CGPreflightPostEventAccess() else { throw InputTestError.unavailable }
@@ -92,6 +305,9 @@ func run() throws {
             try postKey(49, target: app)
         case "cancel":
             try postKey(53, target: app)
+        case "geometry":
+            output("done geometry " + geometry(app))
+            continue
         case "stop":
             return
         default:

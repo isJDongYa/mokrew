@@ -1,15 +1,25 @@
 // @ts-nocheck
 import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
-import { existingPdfAnnotationContext } from './pdfAnnotationEditingContext.js';
+import { writablePdfAnnotationContext } from './pdfAnnotationEditingContext.js';
 import { pdfFixedPrintWatermark } from '../geometry/pdfAnnotationGeometry.js';
 
 export function planPdfAnnotationMove(model, page, command) {
-    const annotation = existingPdfAnnotationContext(model, page, command.annotationId);
+    const annotation = writablePdfAnnotationContext(model, page, command);
     if (!Number.isFinite(command.x) || !Number.isFinite(command.y)) throw new TypeError('PDF annotation position must contain two finite coordinates');
     const entries = { ...annotation.object.value.entries };
     const rect = pdfNumberArray(model.resolve(entries.Rect));
     if (rect?.length !== 4) throw new Error('The PDF annotation has no editable rectangle');
+    const subtype = pdfNameValue(model.resolve(entries.Subtype));
+    if (command.width !== undefined || command.height !== undefined) {
+        if (subtype !== 'Stamp' || ![command.width, command.height].every(size => Number.isFinite(size) && size > 0)) {
+            throw new TypeError('PDF stamp resizing requires a positive width and height');
+        }
+        const resized = [command.x, command.y, command.x + command.width, command.y + command.height];
+        if (!resized.every(Number.isFinite)) throw new RangeError('PDF stamp bounds are outside representable page coordinates');
+        entries.Rect = resized;
+        return { ref: annotation.ref, entries };
+    }
     const watermark = pdfFixedPrintWatermark(rect,annotation.object.value,page,value=>model.resolve(value));
     const location = watermark?.pageRect ?? rect;
     const dx = command.x - Math.min(location[0], location[2]);
@@ -34,7 +44,6 @@ export function planPdfAnnotationMove(model, page, command) {
         if (!Array.isArray(paths)) throw new TypeError('The PDF annotation has an invalid ink path');
         entries.InkList = paths.map(translate);
     }
-    const subtype = pdfNameValue(model.resolve(entries.Subtype));
     if (entries.Path !== undefined && supportsPdfAnnotationPath(model,subtype)) {
         const path = readPdfAnnotationPath(entries.Path,value => model.resolve(value));
         if (!path) throw new TypeError('The PDF annotation has a malformed Path');

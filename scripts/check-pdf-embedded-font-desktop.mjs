@@ -58,6 +58,19 @@ export async function checkPdfEmbeddedFontDesktop(context) {
   }
   await choose(fonts[0]);
   assert.match(await evaluate(ui(dialog+' [role=status]')+'.textContent'),/允许可编辑嵌入/);
+  assert.match(await evaluate(ui(dialog)+'.textContent'),/原字体.*仅替换所选原生文字/u);
+  const measurements=dialog+' .pdf-replacement-font-width';
+  const setReplacement=async text=>{
+    await valueOf(dialog+' textarea',text);
+    await evaluate(ui(dialog+' textarea')+'.dispatchEvent(new InputEvent("input",{bubbles:true}))');
+  };
+  await setReplacement('☃');
+  await until(()=>evaluate(ui(measurements)+'?.textContent.includes("U+2603")'),'identify the actual glyph missing from the replacement font');
+  assert.equal(await evaluate(ui(dialog+' '+button('应用替换字体'))+'.disabled'),true);
+  await setReplacement('中文'.repeat(16));
+  await until(()=>evaluate(ui(measurements)+'?.textContent.includes("超出原选区宽度")'),'measure the actual embedded face against the original width');
+  assert.equal(await evaluate(ui(dialog+' '+button('应用替换字体'))+'.disabled'),true);
+  await shot('pdf-replacement-font-native-width-overflow');
   await valueOf(dialog+' textarea','中文');
   await evaluate(ui(dialog+' textarea')+'.dispatchEvent(new InputEvent("input",{bubbles:true}))');
   await until(()=>evaluate(`(() => {

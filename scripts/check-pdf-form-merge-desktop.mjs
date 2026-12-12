@@ -25,6 +25,13 @@ export async function checkPdfFormMergeDesktop(context) {
   await hit('merge a second original form PDF',document+' '+button('合并 PDF 文件'));
   await hit('choose the other PDF with colliding field names', picker+' .path-picker-row[data-path='+JSON.stringify(join(project,source))+']');
   await hit('merge that complete PDF',picker+' '+button('确认')+':not(:disabled)');
+  const preview='dialog.pdf-page-import-preview[open]';
+  const proposed=preview+' .pdf-page-import-field-rename';
+  await until(()=>evaluate(ui(proposed)+'?.textContent.includes("Intake → Intake (3)") && Boolean('+ui(preview+' [data-destination="2"] img')+')'),
+    'show the exact conflicting field rename alongside the real source thumbnail');
+  assert.equal((await state(1)).pageCount,1);
+  await shot('pdf-native-merge-preview-field-rename-and-page');
+  await hit('confirm the actual proposed merge',preview+' '+button('确认页面变更')+':enabled');
   await until(async()=> (await state(2)).pageCount===2,'the real second native page is included');
   const originalState=[['Intake.Code','ORIGINAL-CODE'],['Intake (2).Code','RESERVED-CODE'],[imported,'IMPORT-CODE']];
   assert.deepEqual(await namesAndValues(),originalState);

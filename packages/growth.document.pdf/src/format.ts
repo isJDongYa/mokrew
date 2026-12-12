@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { record } from '@mokrew/contracts/schema';
 import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { replacePdfImageUrls } from '@mokrew/document/canvas/images';
@@ -7,13 +8,17 @@ import type { NativeSession } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { pdfPageUserSpaceTransform, pdfPageViewportSize } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { createPdfCleanCopy, pdfCleanCopyOptions } from './engine/pdfRuntime/editing/pdfCleanCopy.js';
-import { createPdfContentRedactedCopy, createPdfTextRedactedCopy, pdfTextRedactionOptions } from './engine/pdfRuntime/editing/pdfRedactedCopy.js';
+import { materializePdfDocumentAst } from './engine/pdfRuntime/document/pdfDocumentCompiler.js';
+import { rewritePdfDocument } from './engine/pdfRuntime/document/pdfFullRewrite.js';
+import { planPdfContentRedaction, verifyRedactedPage, pdfTextRedactionOptions } from './engine/pdfRuntime/editing/pdfRedactedCopy.js';
+import { previewPdfFormImport } from './engine/pdfRuntime/editing/pdfFormInterchange.js';
 import { paintRedactionLabel } from './redaction-preview.js';
 import { planPdfRedactionAppearancePreview } from './engine/pdfRuntime/editing/pdfRedactionAppearancePreview.js';
 import { editableOcrColors, editableOcrGlyphs } from './ocr-editable.js';
+import { pdfOcrCoverage, removeRecognizedNativeText } from './ocr-native-text.js';
 import { planPdfOcrBlockEdit, planPdfOcrLayers, transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 import { scanFilter } from './scan-filters.js';
-import { exportScanImages, scanCommands } from './scan-pages.js';
+import { exportScanImages, scanCommands, pdfPngDensity } from './scan-pages.js';
 import { comparePdfPages, tokenizePdfComparison } from './compare.js';
 import type { CapturedPdfPage } from './compare.js';
 import { pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
@@ -229,7 +234,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (declaredAppearance && !annotationAppearance) throw new TypeError('请选择 PDF 批注及外观状态。');
       const optionsForRead = { ...engineOptions, documentId:source.id, layers: { usage, visibility,
         ...(annotationAppearance ? {annotationAppearance} : {}),
-        ...(request.print === true && request.printComments === false ? { comments: false } : {}) } };
+        ...((request.print === true || request.view==='scan-export') && request.printComments === false ? { comments: false } : {}),
+        ...((request.print === true || request.view==='scan-export') && request.printForms === false ? { forms:false } : {}) } };
       const readingModel = model ?? signedPdf ?? protectedPdf;
       if (request.view==='alternate-presentation-preview') {
         if (access?.copy===false) throw new Error('当前 PDF 的用户权限不允许导出嵌入媒体。');
@@ -377,6 +383,57 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       const document = ast ? pdf.createPdfPreviewDocumentSourceFromAst(source.name, ast, optionsForRead)
         : readingModel ? pdf.createPdfPreviewDocumentSourceFromModel(source.name, readingModel, optionsForRead)
           : pdf.createPdfPreviewDocumentSource(source.name, source.bytes, optionsForRead);
+      if (request.view==='page-import-preview') {
+        if (!ast || protectedPdf || access?.assemble===false) throw new Error('请打开可编辑的未加密 PDF 以预览插页。');
+        if (!Array.isArray(request.sources) || !request.sources.length) throw new Error('请选择来源 PDF。');
+        const [{readPdfPageImportSource},{previewPdfDocumentAstCommand},{prepareImportedAcroForm},{extractPdfDocumentStructure}]=await Promise.all([
+          import('./engine/pdfRuntime/editing/pdfPageImport.js'),import('./engine/pdfRuntime/editing/pdfDocumentSession.js'),
+          import('./engine/pdfRuntime/editing/pdfPageImportForm.js'),import('./engine/pdfRuntime/document/pdfDocumentStructure.js'),
+        ]);
+        const cancel=signal ?? new AbortController().signal;
+        let candidate=ast;
+        const summaries=[];
+        const positions:{source:number;label:string;destination:number;file:string}[]=[];
+        for (const entry of request.sources) {
+          cancel.throwIfAborted();
+          const item=record(entry,'PDF 来源'), edit=record(item.edit,'PDF 插页操作');
+          if (typeof item.name!=='string' || !['importPages','insertBlankPage'].includes(String(edit.operation))) {
+            throw new TypeError('请选择有效的 PDF 插页操作。');
+          }
+          if (edit.operation==='insertBlankPage') {
+            candidate=previewPdfDocumentAstCommand(candidate,edit);
+            positions.push({source:0,label:'',destination:Number(edit.position),file:item.name});
+            continue;
+          }
+          const imported=readPdfPageImportSource(edit.dataBase64);
+          const structure=extractPdfDocumentStructure(imported);
+          const count=imported.getPages().length;
+          const numbers=Array.isArray(edit.pageNumbers) ? edit.pageNumbers as number[] : Array.from({length:count},(_,index)=>index+1);
+          const at=Number(edit.replacePage ?? edit.position ?? (candidate.model as PdfDocumentModel).getPages().length+1);
+          const renamed=edit.replacePage===undefined && numbers.length===count
+            ? prepareImportedAcroForm(candidate.model,imported)?.renamedNames ?? [] : [];
+          candidate=previewPdfDocumentAstCommand(candidate,edit);
+          const labels=new Map<number,string>(structure.pageLabels.map((label:{pageNumber:number;label:string})=>[label.pageNumber,label.label]));
+          const links=numbers.reduce((sum,page)=>sum+(structure.pageAnnotations.get(page) ?? []).filter((item:{subtype?:string;destination?:unknown})=>
+            item.subtype==='Link' && item.destination).length,0);
+          for (const [index,page] of numbers.entries()) positions.push({source:page,label:labels.get(page) ?? String(page),destination:at+index,file:item.name});
+          summaries.push({file:item.name,links,bookmarks:structure.outline.length,tagged:Boolean(structure.logicalStructure?.elements?.length),renamed});
+        }
+        const staged=pdf.createPdfPreviewDocumentSourceFromAst(source.name,candidate,engineOptions);
+        const {pageSizes}=await staged.createPreviewSnapshot(resourceUrl,{pageLimit:0},0);
+        const offset=Number.isSafeInteger(request.offset) && Number(request.offset)>=0 ? Number(request.offset) : 0;
+        const pages=positions.map(row=>({...row,...pageSizes[row.destination-1]}));
+        const thumbnails=await Promise.all(pages.slice(offset,offset+8).map(async ({destination})=>{
+          cancel.throwIfAborted();
+          const preview=await staged.createPreviewSnapshot(resourceUrl,{pageOffset:destination-1,pageLimit:1},0);
+          const {canvas}=await raster(preview,async id=>{
+            const asset=await staged.readImageResourceBuffer(id);
+            return {bytes:asset.buffer,mimeType:asset.mimeType};
+          },cancel,116,1,true);
+          return {destination,image:canvas.toBuffer('image/png').toString('base64')};
+        }));
+        return {pages,summaries,thumbnails,more:offset+thumbnails.length<pages.length};
+      }
       if (request.view === 'page-copy') {
         if (access?.assemble === false || access?.copy === false) throw new Error('当前 PDF 权限不允许抽取页面。');
         if (!ast || protectedPdf) throw new Error('Open an unsigned and unencrypted PDF to extract its native pages');
@@ -421,16 +478,171 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const { bytes, ...report } = createPdfCleanCopy(original, request);
         return { ...report, size: bytes.length, base64: bytes.toString('base64') };
       }
+      if (request.view==='form-data-import-preview') {
+        if (!ast || certifiedAnnotationsOnly || access?.form===false) throw new Error('当前 PDF 不允许导入表单数据。');
+        signal?.throwIfAborted();
+        return previewPdfFormImport(ast.model,request);
+      }
+      if (request.view==='form-fields-copy') {
+        if (!ast || certifiedAnnotationsOnly || protectedPdf || access?.form===false) throw new Error('当前 PDF 不允许生成字段扁平化副本。');
+        const selected=request.fieldIds;
+        if (!Array.isArray(selected) || !selected.length || selected.length>1000 || !selected.every(item=>typeof item==='string')) {
+          throw new TypeError('请选择要在副本中扁平化的字段。');
+        }
+        signal?.throwIfAborted();
+        const [{previewPdfDocumentAstCommand},{compilePdfDocumentAst}]=await Promise.all([
+          import('./engine/pdfRuntime/editing/pdfDocumentSession.js'),import('./engine/pdfRuntime/document/pdfDocumentAst.js'),
+        ]);
+        const draft=previewPdfDocumentAstCommand(ast,{operation:'flattenFields',fieldIds:selected});
+        const bytes=compilePdfDocumentAst(draft,{mode:'full'});
+        signal?.throwIfAborted();
+        return {base64:bytes.toString('base64')};
+      }
+      // Compare the planned, already sanitized model to a fresh parse of the downloaded file.
+      // Only digests and page coordinates leave this process. Object references change on full rewrite.
+      async function redactionChecks(model:PdfDocumentModel,ranges:{page:number;polygons:unknown[]}[]) {
+        const reader=pdf.createPdfPreviewDocumentSourceFromModel('redaction.pdf',model,engineOptions);
+        const digest=(data:unknown)=>createHash('sha256').update(JSON.stringify(data,(_,value)=>
+          typeof value==='number' ? Math.round(value*1e5)/1e5 : value)).digest('hex');
+        const checks=[];
+        for (const page of new Set(ranges.map(item=>item.page))) {
+          signal?.throwIfAborted();
+          const regions=ranges.filter(item=>item.page===page);
+          const {remaining,glyphs}=verifyRedactedPage(model,page,regions,engineOptions.environmentBonds);
+          const preview=await reader.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1,textHitGeometry:true},0);
+          const assets:string[]=[];
+          const {canvas}=await raster(preview,async id=>{
+            const asset=await reader.readImageResourceBuffer(id);
+            assets.push(createHash('sha256').update(asset.buffer).digest('hex'));
+            return {mimeType:asset.mimeType,bytes:asset.buffer};
+          },signal ?? new AbortController().signal,3200,3,true);
+          const rendered=createHash('sha256').update(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data).digest('hex');
+          const entry=preview.pages[0];
+          const copy=entry.textItems.map((item:Record<string,unknown>)=>[item.text,item.source,item.x,item.y,item.width,item.height]);
+          const paths=entry.renderOps.filter((op:Record<string,unknown>)=>
+            /path|moveTo|lineTo|curveTo|fill|stroke|clip|rect/iu.test(String(op.type)))
+            .map((op:Record<string,unknown>)=>[op.type,op.x,op.y,op.args,op.path,op.points,op.width,op.height]);
+          checks.push({page,regions,remaining,rendered,glyphs:digest(glyphs),copy:digest(copy),
+            search:digest(reader.readTextPages(undefined,[page])),images:digest(assets.sort()),paths:digest(paths)});
+        }
+        return checks;
+      }
+      if (request.view==='redacted-copy-verification') {
+        const digest=request.digest;
+        if (typeof digest!=='string' || !/^[0-9a-f]{64}$/u.test(digest)) throw new TypeError('Expected the fingerprint of a generated redacted PDF');
+        signal?.throwIfAborted();
+        const matches=createHash('sha256').update(source.bytes).digest('hex')===digest;
+        if (!matches) return {matches:false};
+        const {parsePdfDocumentModel}=await import('./engine/pdfRuntime/document/pdfDocumentModel.js');
+        const parsed=parsePdfDocumentModel(Buffer.from(source.bytes));
+        const pending=pdfTextRedactionOptions(parsed).marks;
+        const result={matches:true,revisions:parsed.xref.revisions.length,pages:parsed.getPages().length,pendingMarks:pending.length};
+        const expected=request.checks;
+        if (!Array.isArray(expected) || !expected.length || expected.length>250) return {...result,contentMatches:false};
+        const ranges=expected.flatMap(entry=>entry.regions);
+        if (ranges.length>250 || ranges.some(range=>!Number.isSafeInteger(range.page) || !Array.isArray(range.polygons)
+          || !range.polygons.length || range.polygons.some((polygon:unknown)=>!Array.isArray(polygon) || polygon.length!==4
+            || polygon.some(point=>!Array.isArray(point) || point.length!==2 || !point.every(Number.isFinite))))) {
+          throw new Error('请选择有效的脱敏核验范围。');
+        }
+        const actual=await redactionChecks(parsed,ranges);
+        signal?.throwIfAborted();
+        const failed=actual.filter((check,i)=>check.remaining || check.page!==expected[i]?.page
+          || (['rendered','glyphs','copy','search','images','paths'] as const).some(key=>check[key]!==expected[i]?.[key]));
+        return {...result,contentMatches:actual.length===expected.length && !failed.length,failedPages:failed.map(check=>check.page)};
+      }
       if (request.view === 'text-redaction-options' || request.view === 'text-redacted-copy' || request.view === 'content-redacted-copy') {
         if (!ast) throw new Error('Open an unsigned and unencrypted PDF to redact text');
         if (request.view === 'text-redaction-options') return pdfTextRedactionOptions(ast.model);
         signal?.throwIfAborted();
         const canvas = request.view === 'content-redacted-copy' ? await drawing.context() : undefined;
         signal?.throwIfAborted();
-        const { bytes, ...report } = canvas ? createPdfContentRedactedCopy(ast, request, engineOptions.environmentBonds, canvas)
-          : createPdfTextRedactedCopy(ast, request, engineOptions.environmentBonds);
+        const plan=planPdfContentRedaction(ast,request,engineOptions.environmentBonds,canvas);
+        const planned=materializePdfDocumentAst(plan.ast);
+        const checks=await redactionChecks(planned,plan.ranges);
+        if (checks.some(check=>check.remaining)) throw new Error('部分范围仍有可提取内容，未生成副本。');
+        const {bytes}=rewritePdfDocument(planned,plan.filter);
+        const report={...plan.report,checks};
         signal?.throwIfAborted();
-        return { ...report, size: bytes.length, base64: bytes.toString('base64') };
+        return { ...report, digest:createHash('sha256').update(bytes).digest('hex'), size: bytes.length, base64: bytes.toString('base64') };
+      }
+      if (request.view==='page-decoration-draft' || request.view==='image-replacement-preview') {
+        const replacing=request.view==='image-replacement-preview';
+        if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false) {
+          throw new Error(replacing ? '当前 PDF 不允许替换图片。' : '当前 PDF 不允许预览页面装饰。');
+        }
+        const edit=record(request.edit,replacing ? 'PDF 图片替换' : 'PDF 页面装饰');
+        const page=request.page;
+        const allowed=replacing ? ['replaceImageOccurrence'] : ['appendText','setPageBackground','addImageWatermark'];
+        if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || page>document.document.pages.length
+          || !allowed.includes(String(edit.operation))) {
+          throw new RangeError(replacing ? 'PDF 图片替换范围无效。' : 'PDF 页面装饰预览范围无效。');
+        }
+        const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
+        const cancel=signal ?? new AbortController().signal;
+        cancel.throwIfAborted();
+        const staged=previewPdfDocumentAstCommand(ast,{...edit,pageNumber:page,lastPage:page});
+        const projected=pdf.createPdfPreviewDocumentSourceFromAst(source.name,staged,optionsForRead);
+        const projection=await projected.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
+        const rendered=await raster(projection,async id=>{
+          const asset=await projected.readImageResourceBuffer(id);
+          return {mimeType:asset.mimeType,bytes:asset.buffer};
+        },cancel,1280,1.7,true);
+        return { image:rendered.canvas.toBuffer('image/png').toString('base64'),width:rendered.width,height:rendered.height,page };
+      }
+      if (request.view === 'inline-text-draft' || request.view==='text-format-preview') {
+        const formatPreview=request.view==='text-format-preview';
+        if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify === false || access?.copy === false) {
+          throw new Error('当前 PDF 不允许预览正文编辑。');
+        }
+        const edit = request.edit as Record<string, unknown> | undefined;
+        const page = edit?.pageNumber;
+        if (!edit || typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || page > document.document.pages.length) {
+          throw new Error('请在当前 PDF 修订中重新选择可编辑的原生文字。');
+        }
+        const batch = edit.operation === 'batch';
+        const ranges = batch ? edit.edits : [edit];
+        if (!Array.isArray(ranges) || !ranges.length || ranges.length > 1000) throw new RangeError('PDF 文字预览的范围无效。');
+        const edits = ranges.map((range: Record<string, unknown> | undefined) => {
+          const target = range?.target as Record<string, unknown> | undefined;
+          const operation = range?.operation;
+          if (formatPreview) {
+            if (operation!=='setTextStyle' || range?.pageNumber!==page || typeof target?.nodeId!=='string'
+              || target.documentId!==ast.documentId || target.revision!==ast.revision || !Number.isSafeInteger(range.start)
+              || !Number.isSafeInteger(range.end)) throw new Error('请重新选择要预览样式的正文范围。');
+            return {operation,pageNumber:page,target,start:range.start,end:range.end,style:record(range.style,'PDF 文字格式')};
+          }
+          if (!batch && operation === 'appendText' && range && typeof range.text === 'string'
+            && range.documentId === ast.documentId && range.revision === ast.revision
+            && [range.x, range.y, range.fontSize].every(value => typeof value === 'number' && Number.isFinite(value))) {
+            return { operation, pageNumber: page, documentId: range.documentId, revision: range.revision,
+              x: range.x, y: range.y, fontSize: range.fontSize, text: range.text, boxWidth:range.boxWidth, boxHeight:range.boxHeight };
+          }
+          if (!range || (operation !== 'replaceText' && (batch || operation !== 'setTextBlockGeometry'))
+            || typeof range.text !== 'string' || range.pageNumber !== page || typeof target?.nodeId !== 'string'
+            || target.documentId !== ast.documentId || target.revision !== ast.revision) {
+            throw new Error('请在当前 PDF 修订中重新选择可编辑的原生文字。');
+          }
+          return { operation, pageNumber: page, target, text: range.text, runTexts:range.runTexts };
+        });
+        const { previewPdfDocumentAstCommand } = await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
+        signal?.throwIfAborted();
+        const staged = previewPdfDocumentAstCommand(ast, batch ? { operation: 'batch', edits } : edits[0]);
+        const projection = pdf.createPdfPreviewDocumentSourceFromAst(source.name, staged, optionsForRead);
+        const url = (filePath: string, resource: string) =>
+          resourceUrl(filePath, 'pdf-revision:' + ast.revision + ':' + resource);
+        const draft = await projection.createPreviewSnapshot(formatPreview ? resourceUrl : url,
+          { pageOffset: page - 1, pageLimit: 1, textGeometry:'layout' }, 0);
+        signal?.throwIfAborted();
+        if (formatPreview) {
+          const cancel=signal ?? new AbortController().signal;
+          const {canvas}=await raster(draft,async id=>{
+            const asset=await projection.readImageResourceBuffer(id);
+            return {bytes:asset.buffer,mimeType:asset.mimeType};
+          },cancel,1600,2,true);
+          return {page,image:canvas.toBuffer('image/png').toString('base64')};
+        }
+        return draft;
       }
       if (request.view === 'redaction-preview') {
         if (!ast || typeof request.annotationId !== 'string' || typeof request.page !== 'number') throw new Error('Choose a PDF redaction mark');
@@ -471,20 +683,61 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         return { before:before.canvas.toBuffer('image/png').toString('base64'), after:after.canvas.toBuffer('image/png').toString('base64'),
           beforeSize:[before.canvas.width,before.canvas.height],afterSize:[after.canvas.width,after.canvas.height],originalBytes,outputBytes,removed };
       }
-      if (request.view === 'scan-export') return exportScanImages(document,request,raster,signal??new AbortController().signal);
-      if (request.view === 'search') {
+      if (request.view === 'scan-export') {
+        const cancel=signal??new AbortController().signal;
+        const {dpi,turn=0,crop=[0,0,0,0]}=request;
+        if (request.mode!=='page' || dpi===undefined) return exportScanImages(document,request,raster,cancel);
+        if (typeof dpi!=='number' || !Number.isSafeInteger(dpi) || dpi<36 || dpi>600 || typeof turn!=='number'
+          || ![0,90,180,270].includes(turn) || !Array.isArray(crop) || crop.length!==4
+          || crop.some(value=>!Number.isFinite(value) || value<0 || value>14400)) throw new RangeError('请检查分辨率、裁剪范围和旋转角度。');
+        const scale=dpi/72;
+        return exportScanImages(document,request,raster,cancel,async page=>{
+          const preview=await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
+          const selected=preview.pages[0];
+          const w=Math.ceil(selected.width*scale),h=Math.ceil(selected.height*scale);
+          if (w*h>48_000_000 || Math.max(w,h)>16000) throw new RangeError('页面像素过多，请降低导出分辨率。');
+          const [left=0,top=0,right=0,bottom=0]=crop.map(value=>Math.round(value*scale));
+          const width=w-left-right,height=h-top-bottom;
+          if (width<1 || height<1) throw new RangeError('裁剪超出了页面边界。');
+          const {canvas,createCanvas}=await raster(preview,async id=>{
+            const image=await document.readImageResourceBuffer(id);
+            return {mimeType:image.mimeType,bytes:image.buffer};
+          },cancel,16000,scale,true);
+          const output=createCanvas(turn%180 ? height : width,turn%180 ? width : height);
+          const ctx=output.getContext('2d');
+          ctx.fillStyle='#fff';
+          ctx.fillRect(0,0,output.width,output.height);
+          ctx.translate(output.width/2,output.height/2);
+          ctx.rotate(turn*Math.PI/180);
+          ctx.drawImage(canvas,left,top,width,height,-width/2,-height/2,width,height);
+          cancel.throwIfAborted();
+          return pdfPngDensity(output.toBuffer('image/png'),dpi);
+        });
+      }
+      if (request.view === 'search' || request.view === 'search-matches') {
         const unreadable: number[] = [];
+        const search = request.view === 'search-matches' ? { truncated:false, signal } : undefined;
         const matches = typeof request.query === 'string' && request.query.trim()
-          ? document.readTextPages(request.query, undefined, unreadable) : [];
-        return { matches: access && !access.copy ? matches.map((match: { page: number; source?: string }) => ({ page: match.page, source: match.source })) : matches,
+          ? document.readTextPages(request.query, undefined, unreadable,search) : [];
+        return { matches: access && !access.copy ? matches.map((match: { page:number; source?:string; range?:number[] }) =>
+            ({ page:match.page,source:match.source,...(search ? { range:match.range } : {}) })) : matches,
+          ...(search?.truncated ? { truncated:true } : {}),
           ...(unreadable.length ? { unreadable } : {}) };
       }
-      if (request.view === 'text-block-layout' || request.view === 'text-style-source') {
+      if (request.view === 'text-block-layout' || request.view === 'text-style-source' || request.view==='text-font-replacement') {
         const {PdfDocumentModel}=await import('./engine/pdfRuntime/document/pdfDocumentModel.js');
         const {planPdfTextStyle}=await import('./engine/pdfRuntime/editing/pdfTextStyleEditing.js');
         if (!(model instanceof PdfDocumentModel)) throw new Error('请以编辑模式打开 PDF 以预览文字排版。');
         signal?.throwIfAborted();
         const command = (request.edit ?? request.command) as Parameters<typeof planPdfTextStyle>[1];
+        if (request.view==='text-font-replacement') {
+          if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false || access?.copy===false) {
+            throw new Error('当前 PDF 不允许预览替代字体。');
+          }
+          const { resolvePdfEditorSelection }=await import('./engine/pdfRuntime/editing/pdfDocumentEditor.js');
+          const resolved=resolvePdfEditorSelection(ast,{...command,operation:'replaceTextWithFont'});
+          return planPdfTextStyle(model,resolved,'replacement').replacement;
+        }
         return request.view === 'text-block-layout'
           ? planPdfTextStyle(model,{...command,kind:'pdf.reflowTextBlock'},'layout').layout
           : planPdfTextStyle(model,{...command,kind:'pdf.setTextStyle'},'style').captured;
@@ -494,6 +747,12 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view === 'annotation-data') return { xfdf: document.readAnnotationData({
         pageNumbers: request.pageNumbers, annotationIds: request.annotationIds,
       }) };
+      if (request.view==='annotation-import-preview') {
+        if (!ast || access?.annotate===false) throw new Error('当前 PDF 不允许导入批注。');
+        const {previewPdfAnnotationImport}=await import('./engine/pdfRuntime/editing/pdfAnnotationInterchange.js');
+        signal?.throwIfAborted();
+        return previewPdfAnnotationImport(ast.model,request);
+      }
       const page = request.page;
       const options = typeof page === 'number' ? {
         pageOffset: Math.max(0, page - 1), pageLimit: 1,
@@ -530,12 +789,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           throw new RangeError('Select a valid PDF page for local text recognition');
         }
         const cancel = signal ?? new AbortController().signal;
-        const content = await document.createPreviewSnapshot(resourceUrl, options, 0);
+        const content = await document.createPreviewSnapshot(resourceUrl, {...options,textGeometry:true}, 0);
         const rendered = await raster(content, async id => {
           const image = await document.readImageResourceBuffer(id);
           return image ? { bytes: image.buffer, mimeType: image.mimeType } : undefined;
-        }, cancel, 2600, 3);
+        }, cancel, 2600, 3, true);
         const { canvas, width, height, createCanvas } = rendered;
+        const {native,existing,images}=pdfOcrCoverage(rendered.page);
         let crop = canvas;
         let region: [number, number, number, number] = [0, 0, width, height];
         if (request.region !== undefined) {
@@ -552,8 +812,10 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           region = [x / canvas.width * width, height - bottom / canvas.height * height,
             right / canvas.width * width, height - y / canvas.height * height];
         }
-        return { pageNumber: page, ...(request.region === undefined ? {} : { region }),
-          runs: await ocr.recognize(crop.toBuffer('image/png'), request.languages ?? [], region, cancel) };
+        const recognized=await ocr.recognize(crop.toBuffer('image/png'),request.languages ?? [],region,cancel,native.length>0);
+        const {runs,skippedNative}=removeRecognizedNativeText(recognized,native);
+        return {pageNumber:page,...(request.region===undefined ? {} : {region}),runs,
+          coverage:{native:native.length,existing,images,skippedNative}};
       }
       try {
         return await snapshot(options);

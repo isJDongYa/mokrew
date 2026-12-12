@@ -107,7 +107,7 @@ export class Popups {
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing) return;
       if (this.layers.length) {
         event.preventDefault(); event.stopPropagation(); this.close(true);
       }
@@ -239,7 +239,7 @@ export class Popups {
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
-    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
+    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement; onClose?:()=>void; initialFocus?:number;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     panel.setAttribute('role', 'menu');
@@ -268,6 +268,13 @@ export class Popups {
       panel.append(entry);
     }
     panel.addEventListener('keydown', event => {
+      if (options.initialFocus!==undefined && (event.key==='Enter' || event.key===' ')) {
+        event.preventDefault();
+        event.stopPropagation();
+        const target=document.activeElement;
+        if (target instanceof HTMLButtonElement && panel.contains(target)) target.click();
+        return;
+      }
       if (event.key === 'ArrowRight' && (document.activeElement as HTMLElement)?.getAttribute('aria-haspopup') === 'menu') {
         event.preventDefault();
         (document.activeElement as HTMLElement).click();
@@ -285,8 +292,11 @@ export class Popups {
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
-    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
+    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom',options.onClose);
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    if (options.initialFocus!==undefined) {
+      panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')[options.initialFocus]?.focus({preventScroll:true});
+    }
   }
 }
 

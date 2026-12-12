@@ -18,8 +18,19 @@ export function existingPdfAnnotationContext(model, page, annotationId) {
     return { key, ref: annotationRef, object };
 }
 
-export function validateExistingPdfAnnotationUpdate(model, page, command, subtype, validate) {
+export function writablePdfAnnotationContext(model, page, command) {
     const annotation = existingPdfAnnotationContext(model, page, command.annotationId);
+    const flags = model.resolve(annotation.object.value.entries.F);
+    if (flags & 64) throw new Error('此 PDF 批注为只读。');
+    if (flags & 128) throw new Error('此 PDF 批注已锁定。');
+    if (flags & 512 && ['text','overlayText','richText'].some(key=>command[key]!==undefined)) {
+        throw new Error('此 PDF 批注的内容已锁定。');
+    }
+    return annotation;
+}
+
+export function validateExistingPdfAnnotationUpdate(model, page, command, subtype, validate) {
+    const annotation = writablePdfAnnotationContext(model, page, command);
     if (!isPdfName(annotation.object.value.entries.Subtype)
         || annotation.object.value.entries.Subtype.value !== subtype) {
         throw new Error(`PDF ${subtype} update requires a ${subtype} annotation`);

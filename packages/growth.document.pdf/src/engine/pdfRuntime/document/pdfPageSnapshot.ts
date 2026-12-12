@@ -9,10 +9,10 @@ export function classifyPdfPage(hasText, imageCount) {
         return 'image-heavy';
     return 'empty';
 }
-export function composePdfPageText(textItems) {
+export function composePdfPageText(textItems, visit) {
     let output = '';
     let previous = null;
-    for (const item of textItems) {
+    for (const [index, item] of textItems.entries()) {
         if (!item.text) {
             continue;
         }
@@ -22,10 +22,39 @@ export function composePdfPageText(textItems) {
                 ? previous.readingLine!==item.readingLine : Math.abs(item.y-previous.y)>lineThreshold;
             if (differentLine) {
                 output += '\n';
-            }
+            } else if (item.spaceBefore) output += ' ';
         }
+        visit?.(item,index,output.length);
         output += item.text;
         previous = item;
     }
-    return output.trim();
+    return visit ? output : output.trim();
+}
+
+export function searchPdfPageText(textItems, pattern, limit) {
+    const segments = [];
+    const text = composePdfPageText(textItems,(item,index,start)=>{
+        segments.push({ index,start,end:start+item.text.length,source:item.source==='ocr' ? 'ocr' : 'native' });
+    });
+    const hits = [];
+    let first = 0;
+    for (const match of text.matchAll(pattern)) {
+        if (hits.length>=limit) return { hits,truncated:true };
+        const start = match.index, end = start+match[0].length;
+        while (segments[first]?.end<=start) first++;
+        const from = segments[first];
+        if (!from || from.start>start) continue;
+        let last = first;
+        let ocr = from.source==='ocr', native = from.source==='native';
+        while (segments[last].end<end && last+1<segments.length) {
+            const segment=segments[++last];
+            ocr ||= segment.source==='ocr';
+            native ||= segment.source==='native';
+        }
+        const to=segments[last];
+        if (to.end<end || to.start>=end) continue;
+        hits.push({ range:[from.index,start-from.start,to.index,end-to.start], source:ocr ? native ? 'mixed' : 'ocr' : 'native',
+            excerpt:text.slice(Math.max(0,start-24),end+40).replace(/\s+/gu,' ') });
+    }
+    return { hits,truncated:false };
 }

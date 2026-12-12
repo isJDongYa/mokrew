@@ -208,9 +208,9 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
 
 const vectorStateOperators = new Set(['q', 'Q', 'rg', 'RG', 'w', 'd', 'BMC', 'BDC', 'EMC']);
 
-export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
-    if (!['front', 'back'].includes(command.order)) throw new TypeError('Unknown PDF vector stacking order');
-    const { page, contents, stream, reference, nodes } = selectedVectorPath(model, command);
+function independentVectorPath(model:PdfDocument,command:VectorSelection) {
+    const path=selectedVectorPath(model,command);
+    const {stream,nodes}=path;
     const operators: string[] = nodes.map((node: { operator: string }) => node.operator);
     if (!streamMarker(stream, pdfVectorShapeKey) || operators[0] !== 'q' || operators.at(-1) !== 'Q'
         || operators.filter(operator => paintOperators.has(operator)).length !== 1
@@ -224,6 +224,74 @@ export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
         if (depth < 1 && index !== operators.length - 1) throw new Error('PDF vector stacking requires a balanced shape stream');
     }
     if (depth !== 0) throw new Error('PDF vector stacking requires a balanced shape stream');
+    return path;
+}
+
+export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection & {points:number[]}) {
+    const path=independentVectorPath(model,command);
+    const {geometry,nodes,first,last}=path;
+    if (!geometry.every((node:{operator:string})=>['m','l','c','h'].includes(node.operator)) || geometry.length>96) {
+        throw new TypeError('Only simple isolated PDF paths can edit vertices');
+    }
+    const {points}=command;
+    if (!Array.isArray(points) || !points.every(point=>Number.isFinite(point) && Math.abs(point)<1e10)
+        || points.length!==geometry.reduce((total,node)=>total+node.operands.length,0)) {
+        throw new TypeError('PDF path edits must preserve the number and type of vertices and control points');
+    }
+    let offset=0;
+    const replacement=geometry.map(node=>{
+        const start=offset;
+        offset+=node.operands.length;
+        return {...node,operands:points.slice(start,offset).map(value=>Number(value.toFixed(6)))};
+    });
+    return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(last)]);
+}
+
+export function planPdfVectorMove(model:PdfDocument,command:VectorSelection & {dx:number;dy:number}) {
+    const {dx,dy}=command;
+    if (![dx,dy].every(n=>Number.isFinite(n) && Math.abs(n)<=14400)) throw new RangeError('PDF 图形位移无效。');
+    const path=independentVectorPath(model,command);
+    const {geometry,nodes,first,last}=path;
+    const replacement=geometry.map(node=>({...node,operands:node.operands.map((value,index)=>{
+        if (typeof value!=='number') throw new TypeError('PDF 路径包含无效坐标。');
+        if (node.operator==='re' && index>=2) return value;
+        return Number((value+(index%2 ? dy : dx)).toFixed(6));
+    })}));
+    return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(last)]);
+}
+
+// Keep page-local groups as references so full rewrites and page copies can remap members.
+export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNumber:number;targets:VectorTarget[]}) {
+    if (!Array.isArray(command.targets) || command.targets.length<2 || command.targets.length>1000) {
+        throw new RangeError('请在同一页选择至少两个独立图形。');
+    }
+    const paths=command.targets.map(target=>independentVectorPath(model,{pageNumber:command.pageNumber,target}));
+    const {page}=paths[0]!;
+    const members=paths.map(path=>path.reference);
+    const keys=new Set(members.map(ref=>objectKey(ref.objectNumber,ref.generationNumber)));
+    if (keys.size!==members.length) throw new RangeError('不能重复组合相同的路径。');
+    const existing=page.dict.entries.MokrewShapeGroups ?? [];
+    if (!Array.isArray(existing) || !existing.every(group=>Array.isArray(group) && group.every(isPdfRef))) {
+        throw new Error('此页的组合结构无法编辑。');
+    }
+    const included=(entry:StreamRef)=>keys.has(objectKey(entry.objectNumber,entry.generationNumber));
+    const affected=existing.filter(group=>group.some(included));
+    const groups=existing.filter(group=>!group.some(included));
+    if (command.kind==='pdf.groupVectorShapes') {
+        if (affected.length) throw new Error('请先取消已有组合。');
+        groups.push(members);
+    } else if (affected.length!==1 || affected[0].length!==members.length || !affected[0].every(included)) {
+        throw new Error('请选择完整的图形组合。');
+    }
+    const entries={...page.dict.entries};
+    if (groups.length) entries.MokrewShapeGroups=groups;
+    else delete entries.MokrewShapeGroups;
+    return {objects:[{ref:page.pageRef,value:pdfDict(entries)}]};
+}
+
+export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
+    if (!['front', 'back'].includes(command.order)) throw new TypeError('Unknown PDF vector stacking order');
+    const {page,contents,reference}=independentVectorPath(model,command);
     const ordered = contents.filter(entry => !samePdfRef(entry, reference));
     const objects: { ref: StreamRef; value: ReturnType<typeof pdfStream> | ReturnType<typeof pdfDict> }[] = [];
     const contentStreams: { ref: StreamRef; ast: ContentAst }[] = [];

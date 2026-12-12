@@ -4,7 +4,7 @@ import {basename} from 'node:path';
 export const pdfPopupFixtures=['arlington-popup/pdf-popup-review-window-v20.pdf'];
 
 export async function checkPdfPopupDesktop(context) {
-  const {activeDocument,evaluate,hit,host,openOffice,reopenSavedOffice,resize,shot,ui,until}=context;
+  const {activeDocument,call,evaluate,hit,host,openOffice,reopenSavedOffice,resize,shot,ui,until,valueOf}=context;
   const file=basename(pdfPopupFixtures[0]);
   const page='.pdf-stage[data-page="1"]:not([hidden])';
   const canvas=page+' canvas.pdf-page';
@@ -50,15 +50,60 @@ export async function checkPdfPopupDesktop(context) {
   await hit('close the visible PDF annotation popup',main+' button[aria-label="关闭批注"]');
   await until(async()=>!(await visible(main)),'close the annotation popup in the viewer');
   assert.equal(await evaluate(`${ui(mainTrigger)}.getAttribute('aria-expanded')`),'false');
+  const actualPoint=selector=>until(()=>evaluate(`(() => {
+    const target=${ui(selector)}, box=target?.getBoundingClientRect();
+    if(!box?.width) return;
+    const x=box.left+box.width/2,y=box.top+box.height/2;
+    if(target.contains(document.elementFromPoint(x,y))) return {x,y};
+  })()`),'reach the actual painted PDF annotation icon');
+  const triggerAt=await actualPoint(otherTrigger);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...triggerAt});
+  assert.equal(await visible(other),false);
+  await until(()=>visible(other),'show the actual native Popup after a sustained hover');
+  assert.equal(await evaluate(ui(other)+'?.hasAttribute("data-pinned")'),false);
   await hit('open the other annotation via its painted note icon',otherTrigger);
-  await until(()=>visible(other),'draw the second Popup with its own color and language');
+  await until(()=>evaluate(ui(other)+'?.hasAttribute("data-pinned")'),'pin the second Popup with its own color and language');
   const secondary=await projection(other);
   assert.equal(secondary.title,'Contrôle est');
   assert.equal(secondary.contents,'Vérifier la seconde rampe.');
   assert.equal(secondary.language,'fr-FR');
   assert.match(secondary.color,/rgb\(51 /u);
   assert.notDeepEqual((await style(other))[2],mainHeader,'Different annotation colors paint different Popup headers');
+  const connector=page+' [data-pdf-popup-connector="annot:10:0"] line';
+  const separation=()=>evaluate(`(() => {
+    const stage=${ui(page)}, marker=${ui(otherTrigger)}, note=${ui(other)}, line=${ui(connector)};
+    if(!stage || !marker || !note || !line) return;
+    const b=stage.getBoundingClientRect(),m=marker.getBoundingClientRect(),n=note.getBoundingClientRect();
+    const v=${ui('.document-body.pdf-document')}.getBoundingClientRect();
+    const x=b.left+b.width*Number(line.getAttribute('x1'))/1000,y=b.top+b.height*Number(line.getAttribute('y1'))/1000;
+    const inside=n.left>=v.left+4 && n.right<=v.right-4 && n.top>=v.top+4 && n.bottom<=v.bottom-4;
+    return {error:Math.hypot(x-m.left-m.width/2,y-m.top-m.height/2),inside,moved:note.style.translate!=='0px 0px'};
+  })()`);
+  await until(async()=>{
+    const state=await separation(); return state?.inside && state.error<1;
+  },'connect the actual note center to its bubble within the visible PDF viewport');
   await shot('popup-secondary-open');
+  await valueOf('.document-reading-controls input[data-zoom]','245');
+  await until(async()=>{
+    const state=await separation(); return state?.inside && state.error<1 && state.moved;
+  },'flip the actual popup inward as the original rectangle exceeds the viewport');
+  await call('Input.dispatchMouseEvent',{type:'mouseWheel',x:triggerAt.x,y:triggerAt.y,deltaX:55,deltaY:95});
+  await until(async()=>{
+    const state=await separation(); return state?.inside && state.error<1;
+  },'track the scrolled and zoomed native annotation center');
+  await shot('pdf-popup-edge-flip-and-native-connector');
+  const blank=await until(()=>evaluate(`(() => {
+    const p=${ui(page)}?.getBoundingClientRect(),v=${ui('.document-body.pdf-document')}.getBoundingClientRect();
+    if(!p) return;
+    for(const i of [.2,.45,.7]) for(const j of [.2,.45,.7]) {
+      const x=Math.max(v.left+5,Math.min(v.right-5,p.left+p.width*i)),y=Math.max(v.top+5,Math.min(v.bottom-5,p.top+p.height*j));
+      const hit=document.elementFromPoint(x,y);
+      if (hit?.closest('.pdf-stage')===${ui(page)} && !hit.closest('.pdf-popup-note,button,[data-pdf-search-run]')) return {x,y};
+    }
+  })()`),'find an actual unmarked paper position outside the pinned note');
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...blank,button:'left',buttons:1,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...blank,button:'left',clickCount:1});
+  await until(async()=>!(await visible(other)),'dismiss the pinned popup by clicking actual blank paper');
   await hit('switch to native PDF editing','button.document-mode[aria-label="编辑"]');
   await until(()=>evaluate(`Boolean(${ui('.document-ribbon:not([hidden])')})`),'open the native editing ribbon');
   const id=await activeDocument();

@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
-import { isPdfRef } from '../syntax/pdfValues.js';
+import { isPdfRef, objectKey } from '../syntax/pdfValues.js';
 import { pdfPartialFieldName } from './pdfFormDefinitionEditing.js';
+import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfDict as dict, pdfName as name, resolvePdfArray, resolvedPdfDict } from './pdfSessionMutationValues.js';
 import { createFormTextAppearanceStream, encodeFormValue } from './pdfTextAppearanceEditing.js';
@@ -98,11 +99,75 @@ export function writePdfFormFieldCreation({ model, page, command, addObject, nex
         widgets = [fieldRef];
     }
     addObject(fieldRef, dict(field));
-    const acroFormRef = isPdfRef(currentForm) ? currentForm : nextRef();
-    addObject(acroFormRef, dict({ ...form, Fields: [...resolvePdfArray(model, form.Fields), fieldRef],
-        ...(font ? { DR: dict({ ...resources, Font: dict(fonts) }) } : {}) }));
-    if (!isPdfRef(currentForm)) addObject(model.trailer.entries.Root, dict({ ...model.catalog.entries, AcroForm: acroFormRef }));
+    appendFormField(model, page, currentForm, form, fieldRef, widgets, addObject, nextRef,
+        font ? { DR: dict({ ...resources, Font: dict(fonts) }) } : {});
+}
+
+function appendFormField(model, page, original, form, field, widgets, addObject, nextRef, extra = {}) {
+    const acroFormRef = isPdfRef(original) ? original : nextRef();
+    addObject(acroFormRef, dict({ ...form, ...extra, Fields: [...resolvePdfArray(model, form.Fields), field] }));
+    if (!isPdfRef(original)) addObject(model.trailer.entries.Root, dict({ ...model.catalog.entries, AcroForm: acroFormRef }));
     addObject(page.pageRef, dict({ ...page.dict.entries, Annots: [...resolvePdfArray(model, page.dict.entries.Annots), ...widgets] }));
+}
+
+const independentFieldKeys = ['V','DV','Ff','DA','Q','MaxLen','Opt','I','TI','RV','DS'];
+const widgetAppearanceKeys = ['F','AP','AS','MK','BS','Border','C','CA','OC','H'];
+
+function duplicateFieldPlan(model, page, command) {
+    if (!isPdfRef(page?.pageRef) || !isPdfRef(model.trailer.entries.Root)) throw new Error('PDF field duplication requires an indirect Catalog and page');
+    const fields=extractPdfAcroFormFields(model);
+    const source=fields.find(field=>field.id===command.fieldId && field.terminal && field.ref);
+    const selected=source?.widgets?.find(widget=>widget.id===command.widgetId && widget.pageNumber===page.pageNumber);
+    if (!source || !selected?.ref || selected.screenVisible===false || selected.flags & (2|32|64|128)
+        || !['Tx','Ch','Btn'].includes(source.type) || source.type==='Btn' && (source.flags & ((1<<15)|(1<<16)))) {
+        throw new TypeError('Select an editable text, choice, or checkbox widget to make an independent copy');
+    }
+    const title=pdfPartialFieldName(command.name);
+    if (fields.some(field=>field.name===title || field.name?.startsWith(title+'.'))) {
+        throw new RangeError(`PDF form field already exists: ${title}`);
+    }
+    const ref=parseRefSnapshot(selected.ref);
+    const widget=ref && resolvedPdfDict(model,ref)?.entries;
+    const sourceRef=parseRefSnapshot(source.ref);
+    if (!widget || !sourceRef || !Array.isArray(selected.rect) || selected.rect.length!==4) {
+        throw new TypeError('The original PDF field has no editable widget rectangle');
+    }
+    const [left,bottom,right,top]=selected.rect;
+    const {x,y}=command;
+    const rect=[x,y,x+right-left,y+top-bottom];
+    if (!rect.every(Number.isFinite) || rect[0]>=rect[2] || rect[1]>=rect[3]
+        || rect[0]<page.cropBox[0] || rect[1]<page.cropBox[1] || rect[2]>page.cropBox[2] || rect[3]>page.cropBox[3]) {
+        throw new RangeError('Place the copied PDF field completely inside the visible page');
+    }
+    const field={FT:name(source.type),T:encodeFormValue(title), Type:name('Annot'),Subtype:name('Widget'),P:page.pageRef,Rect:rect};
+    if (source.alternateName) field.TU=encodeFormValue(source.alternateName+' ('+title+')');
+    const visited=new Set();
+    for (let cursor=sourceRef; isPdfRef(cursor) && visited.size<40;) {
+        const key=objectKey(cursor.objectNumber,cursor.generationNumber);
+        if (visited.has(key)) break;
+        visited.add(key);
+        const entry=resolvedPdfDict(model,cursor)?.entries;
+        if (!entry) break;
+        for (const key of independentFieldKeys) {
+            if (field[key]===undefined && entry[key]!==undefined) field[key]=entry[key];
+        }
+        cursor=entry.Parent;
+    }
+    for (const key of widgetAppearanceKeys) if (widget[key]!==undefined) field[key]=widget[key];
+    return field;
+}
+
+export function validatePdfFormFieldDuplicate(model, page, command) {
+    duplicateFieldPlan(model,page,command);
+}
+
+export function writePdfFormFieldDuplicate({ model, page, command, addObject, nextRef }) {
+    const field=duplicateFieldPlan(model,page,command);
+    const fieldRef=nextRef();
+    const currentForm=model.catalog.entries.AcroForm;
+    const form=resolvedPdfDict(model,currentForm)?.entries ?? {};
+    addObject(fieldRef,dict(field));
+    appendFormField(model,page,currentForm,form,fieldRef,[fieldRef],addObject,nextRef);
 }
 
 function markAppearance(width, height, selected, label) {

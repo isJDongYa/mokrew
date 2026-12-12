@@ -75,13 +75,13 @@ export class OfficeTools {
   }
 
   form(caption: Caption, glyph: string, fields: OfficeField[], run: ((values: Record<string, string>) => Fields | Promise<Fields>) | undefined,
-    anchorMode: 'element' | 'position' = 'element'): HTMLButtonElement {
+    anchorMode: 'element' | 'position' = 'element', preserveSelection?: () => (() => void) | undefined): HTMLButtonElement {
     return this.action(caption, glyph, anchor => {
       if (!run) return;
       this.app.form(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
-      })), async values => this.dispatch(await run(values)));
+      })), async values => this.dispatch(await run(values)), undefined, preserveSelection?.());
     }, { disabled: !run });
   }
 
@@ -161,7 +161,10 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 }
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
-  pinFormat?: () => string | undefined) {
+  pinFormat?: () => string | undefined, tabTransition?: {
+    commit: (id:string)=>Promise<void>|undefined;
+    refresh: ()=>void;
+  }) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
   const pinnedActions = element('div', 'office-pinned-actions');
@@ -241,13 +244,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       if (!target) return [];
       const { tab, groupIndex, control } = target;
       const label = control.dataset.officeCommand!;
-      const action = button(label, () => {
-        activate(tab.id);
+      const action = button(label, () => activate(tab.id,false,()=>{
         const group = groupViews[groupIndex];
+        const currentGroup=available.find(entry=>entry.id===tab.id)?.groups[groupIndex];
+        const command=currentGroup && groupCommands(currentGroup).find(item=>pinId(tab,item)===id);
+        if (!(command instanceof HTMLButtonElement) || command.disabled) return;
         if (group?.slot.inert) openGroup(group, overflow);
         else if (group?.slot.dataset.officeGroup === 'compact') openGroup(group, group.trigger);
-        control.click();
-      }, 'pin');
+        command.click();
+      }), 'pin');
       action.dataset.officePinned = id;
       const art = control.querySelector('svg');
       if (art) action.replaceChildren(art.cloneNode(true));
@@ -275,16 +280,17 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       results.replaceChildren(...matches.map(({ tab, candidate, group, index }) => {
         const command = candidate.dataset.officeCommand!;
         const item = button(command, () => {
-          const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
-          const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
-          if (!target || target.matches(':disabled')) return;
           app.popups.closeAll();
-          activate(tab.id);
-          const view = groupViews[index];
-          if (view?.slot.inert) openGroup(view, overflow);
-          else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
-          target.focus({ preventScroll: true });
-          if (target instanceof HTMLButtonElement) target.click();
+          activate(tab.id,false,()=>{
+            const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
+            const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
+            if (!target || target.matches(':disabled')) return;
+            const view = groupViews[index];
+            if (view?.slot.inert) openGroup(view, overflow);
+            else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
+            target.focus({ preventScroll: true });
+            if (target instanceof HTMLButtonElement) target.click();
+          });
         }, undefined, 'office-command-result');
         item.append(element('small', '', tab.caption + ' · ' + group.caption));
         item.disabled = candidate.matches(':disabled');
@@ -373,15 +379,27 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     fit();
   }
 
-  function activate(id: string, focus = false): void {
-    const changed = current !== id;
-    current = id;
-    const selected = activeTab();
-    if (!selected) return;
-    localStorage.setItem(storage + ':tab', selected.contextual ? 'home' : current);
-    setFolded(false);
-    if (changed) paint();
-    if (focus) tabButtons.get(id)?.focus({ preventScroll: true });
+  let activation=0;
+  function activate(id: string, focus = false, run?:()=>void): void {
+    const requested=++activation;
+    const show=()=>{
+      const changed=current!==id;
+      current=id;
+      const selected=activeTab();
+      if (!selected) return;
+      localStorage.setItem(storage + ':tab', selected.contextual ? 'home' : current);
+      setFolded(false);
+      if (changed) paint();
+      if (focus) tabButtons.get(id)?.focus({preventScroll:true});
+      tabTransition?.refresh();
+      run?.();
+    };
+    const pending=id!==current ? tabTransition?.commit(id) : undefined;
+    if (!pending) show();
+    else app.act(async()=>{
+      await pending;
+      if (activation===requested && available.some(tab=>tab.id===id)) show();
+    });
   }
 
   tabs.addEventListener('keydown', event => {
@@ -454,6 +472,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     },
     activate,
     dispose: () => {
+      activation++;
       observer.disconnect();
       if (groupPopup?.panel.isConnected) app.popups.close();
     },

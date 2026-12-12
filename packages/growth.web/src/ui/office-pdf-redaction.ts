@@ -8,7 +8,21 @@ import type { Workbench } from './web.js';
 type Box = [number, number, number, number];
 type Point = { x: number; y: number };
 type Appearance = { before: string; preview: string; page: number };
-export type PdfRedactionMark = { id: string; annotationId: string; page: number; index: number };
+export type PdfRedactionMark = { id: string; annotationId: string; page: number; index: number; rect?: number[] };
+export type PdfRedactedCopyProof = { digest:string; pendingMarks:number; pageCount:number; checks:unknown };
+const redactedCopies=new WeakMap<Workbench,Map<string,PdfRedactedCopyProof>>();
+
+export function rememberPdfRedactedCopy(app:Workbench,filename:string,proof:PdfRedactedCopyProof):void {
+  let outputs=redactedCopies.get(app);
+  if (!outputs) { outputs=new Map(); redactedCopies.set(app,outputs) }
+  outputs.delete(filename);
+  outputs.set(filename,proof);
+  if (outputs.size>16) outputs.delete(outputs.keys().next().value!);
+}
+
+export function pdfRedactedCopyProof(app:Workbench,filename:string):PdfRedactedCopyProof|undefined {
+  return redactedCopies.get(app)?.get(filename);
+}
 
 function bounds(points: Point[]) {
   const x = Math.min(...points.map(point => point.x));
@@ -100,14 +114,20 @@ export function showPdfRedactionPreview(app: Workbench, result: Appearance, sign
 }
 
 export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], selected: Pick<PdfRedactionMark, 'page' | 'annotationId'>,
-  signal: AbortSignal, download: (markIds: string[]) => Promise<void>) {
+  source: {name:string;revision:number;filename:string;hasLayers?:boolean}, signal: AbortSignal,
+  download: (markIds: string[], signal:AbortSignal) => Promise<void>) {
   const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
   const title = local('导出脱敏副本', 'Export redacted copy');
   const dialog = element('dialog', 'pdf-scan-preview pdf-clean-copy pdf-text-redaction');
   dialog.setAttribute('aria-label', title);
+  const controller=new AbortController();
   const header = element('header');
-  header.append(element('strong', '', title), button(local('关闭', 'Close'), () => dialog.close(), 'x'));
+  header.append(element('strong', '', title), button(local('关闭', 'Close'), () => {
+    controller.abort();
+    dialog.close();
+  }, 'x'));
   const fields = element('fieldset');
+  const operation=AbortSignal.any([signal,controller.signal]);
   fields.append(element('legend', '', local('要应用的标记', 'Marks to apply')));
   const options = marks.map(mark => {
     const label = element('label', 'pdf-clean-copy-option');
@@ -115,13 +135,24 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
     input.type = 'checkbox';
     input.value = mark.id;
     input.checked = mark.page === selected.page && mark.annotationId === selected.annotationId;
+    if (mark.rect?.length===4) label.title=mark.rect.map(value=>Number(value.toFixed(2))).join(' / ')+' pt';
     label.append(input, element('span', '', local('第 ' + mark.page + ' 页 · 标记 ' + mark.index, 'Page ' + mark.page + ' · Mark ' + mark.index)));
     fields.append(label);
     return input;
   });
   const content = element('div', 'pdf-clean-copy-options');
-  content.append(element('p', 'muted', local('在副本中移除所选文字和路径，并按图像的实际像素改写命中区域。请先核对标记范围。',
-    'Remove selected text and paths, and rewrite affected image regions at their native pixel resolution. Review the marked regions first.')));
+  const files=element('dl','pdf-redaction-transfer');
+  files.append(element('dt','',local('来源修订','Source revision')),
+    element('dd','',source.name+' · '+source.revision),
+    element('dt','',local('输出文件','Output file')),
+    element('dd','',source.filename));
+  content.append(files);
+  const scope = source.hasLayers
+    ? local('同时检查可见与隐藏图层。无法安全分离的共享对象会阻止导出。附件、元数据和未选批注保留，另可生成清理副本。',
+      'Check visible and hidden layers. Unsafe shared content stops export. Attachments, metadata and unselected annotations are retained unless cleaned separately.')
+    : local('在副本中移除所选文字和路径，并按图像的实际像素改写命中区域。请先核对标记范围。',
+      'Remove selected text and paths, and rewrite affected image regions at their native pixel resolution. Review the marked regions first.');
+  content.append(element('p', 'muted', scope));
   if (marks.length) content.append(fields);
   else content.append(element('p', 'muted', local('请先在 PDF 中标记要删除的范围。', 'Mark the regions you want to remove first.')));
   const error = element('p', 'muted');
@@ -135,9 +166,10 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
     fields.disabled = true;
     clearError();
     try {
-      await download(options.filter(option => option.checked).map(option => option.value));
-      if (!signal.aborted) dialog.close();
+      await download(options.filter(option => option.checked).map(option => option.value),operation);
+      if (!operation.aborted) dialog.close();
     } catch (cause) {
+      if (operation.aborted) return;
       const message = cause instanceof Error ? cause.message : String(cause);
       const knownMessages = [
         ['intersects a graphic or image', '标记碰到了无法直接处理的图形或图像，请调整范围。'],
@@ -156,10 +188,14 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
     }
   }, 'download', 'primary-button');
   save.disabled = !options.some(option => option.checked);
-  fields.addEventListener('change', () => { clearError(); save.disabled = !options.some(option => option.checked); });
+  fields.addEventListener('change', () => {
+    clearError();
+    save.disabled = !options.some(option => option.checked);
+  });
   footer.append(save);
   dialog.append(header, content, footer);
-  const close = () => dialog.remove();
+  const close = () => { controller.abort(); dialog.remove() };
+  dialog.addEventListener('cancel', () => controller.abort(), { once:true });
   dialog.addEventListener('close', () => { signal.removeEventListener('abort', close); close(); }, { once: true });
   signal.addEventListener('abort', close, { once: true });
   document.body.append(dialog);

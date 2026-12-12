@@ -6,6 +6,9 @@ import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pd
 
 export function validatePdfInkCommand(command, { update = false } = {}) {
     if (!update || command.inkList !== undefined) validateInkList(command.inkList);
+    if (command.pressure!==undefined && !validPressure(command.pressure,command.inkList)) {
+        throw new TypeError('PDF ink pressure must match each native InkList point and be within 0 through 1');
+    }
     if (command.width !== undefined && (!Number.isFinite(command.width) || command.width <= 0)) {
         throw new RangeError('PDF Ink width must be positive');
     }
@@ -33,16 +36,21 @@ export function pdfInkStyle(command, entries = {}, resolve = value=>value, allow
     const inkList = path ? undefined : command.inkList ?? (Array.isArray(legacy) ? legacy.map(resolve) : legacy);
     if (!path) validateInkList(inkList);
     const width = command.width ?? (Number.isFinite(borderStyle.W) && borderStyle.W > 0 ? borderStyle.W : 1);
+    const savedPressure=resolve(entries.MokrewInkPressure);
+    const previous=Array.isArray(legacy) ? legacy.map(resolve) : undefined;
+    const pressure=!path ? command.pressure ?? (validPressure(savedPressure,previous)
+        ? command.inkList ? interpolatePressure(previous,savedPressure,inkList) : savedPressure : undefined) : undefined;
     const color = command.color ?? rgb(resolve(entries.C), [0.15, 0.35, 0.8]);
     const opacity = command.opacity ?? (typeof resolve(entries.CA) === 'number' ? resolve(entries.CA) : 1);
     const contents = resolve(entries.Contents);
     return Object.freeze({
         path,
         inkList: inkList?.map((stroke) => [...stroke]),
+        pressure,
         width,
         color,
         opacity,
-        rect: pdfInkRect(path ?? inkList, width),
+        rect: pdfInkRect(path ?? inkList, pressure ? width*1.4 : width),
         text: command.text ?? (typeof contents === 'string' ? contents : ''),
     });
 }
@@ -65,7 +73,17 @@ export function createPdfInkAppearanceStream(style) {
         for (const command of pdfAnnotationPathCommands(style.path,left,bottom,formatNumber)) commands.push(command);
         commands.push('S');
     }
-    for (const path of style.inkList ?? []) {
+    for (const [stroke,path] of (style.inkList ?? []).entries()) {
+        const profile=style.pressure?.[stroke];
+        if (profile) {
+            for (let index=2;index<path.length;index+=2) {
+                const level=Math.round((profile[index/2-1]+profile[index/2])*3);
+                commands.push(`${formatNumber(style.width*(.4+level/6))} w`,
+                    `${formatNumber(path[index-2]-left)} ${formatNumber(path[index-1]-bottom)} m`,
+                    `${formatNumber(path[index]-left)} ${formatNumber(path[index+1]-bottom)} l S`);
+            }
+            continue;
+        }
         commands.push(`${formatNumber(path[0] - left)} ${formatNumber(path[1] - bottom)} m`);
         for (let index = 2; index < path.length; index += 2) {
             commands.push(`${formatNumber(path[index] - left)} ${formatNumber(path[index + 1] - bottom)} l`);
@@ -78,6 +96,32 @@ export function createPdfInkAppearanceStream(style) {
         BBox: [0, 0, right - left, top - bottom],
         Resources: dict({ ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.opacity }) }) }),
     });
+}
+
+function validPressure(value,paths) {
+    return Array.isArray(value) && Array.isArray(paths) && value.length===paths.length
+        && value.every((row,index)=>Array.isArray(row) && Array.isArray(paths[index]) && row.length*2===paths[index].length
+            && row.every(sample=>Number.isFinite(sample) && sample>=0 && sample<=1));
+}
+
+function interpolatePressure(oldPaths,oldPressure,paths) {
+    const segments=oldPaths.flatMap((path,stroke)=>path.slice(2).flatMap((x,at)=>at%2 ? [] : [{
+        x:path[at],y:path[at+1],dx:x-path[at],dy:path[at+3]-path[at+1],
+        start:oldPressure[stroke][at/2],end:oldPressure[stroke][at/2+1],
+    }]));
+    const sample=(x,y)=>{
+        let distance=Infinity,pressure=.6;
+        for (const segment of segments) {
+            const {dx,dy}=segment, xs=x-segment.x,ys=y-segment.y;
+            const square=dx*dx+dy*dy;
+            const along=square ? Math.max(0,Math.min(1,(xs*dx+ys*dy)/square)) : 0;
+            const separation=(xs-along*dx)**2+(ys-along*dy)**2;
+            if (separation>=distance) continue;
+            distance=separation;pressure=segment.start+(segment.end-segment.start)*along;
+        }
+        return pressure;
+    };
+    return paths.map(path=>path.flatMap((x,index)=>index%2 ? [] : [sample(x,path[index+1])]));
 }
 
 function validateInkList(value) {

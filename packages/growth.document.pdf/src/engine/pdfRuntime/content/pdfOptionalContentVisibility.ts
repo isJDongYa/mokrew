@@ -135,7 +135,7 @@ function optionalContentVisible(objects, state, resources, value, depth = 0) {
     }
     return optionalContentVisible(objects, state, resources, dict.entries.OC, depth + 1);
 }
-export function createPdfOptionalContentVisibilityContext(document, options) {
+export function createPdfOptionalContentVisibilityContext(document, options, includeHidden = false) {
     const state = createOptionalContentState(document, options);
     const stack = [];
     return {
@@ -148,10 +148,10 @@ export function createPdfOptionalContentVisibilityContext(document, options) {
             stack.pop();
         },
         isVisible() {
-            return stack.every(Boolean);
+            return includeHidden || stack.every(Boolean);
         },
         isOptionalContentVisible(value, resources) {
-            return optionalContentVisible(document.objects, state, resources, value);
+            return includeHidden || optionalContentVisible(document.objects, state, resources, value);
         },
         groupVisibility() {
             return Object.fromEntries(state.groupStates);

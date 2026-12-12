@@ -22,6 +22,7 @@ export async function checkPdfStationeryDesktop(context) {
     hit, valueOf, resize, project, savedChecklistSamples, ui, waitForForm } = context;
   const source = join(project, fixture);
   const original = readFileSync(source);
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const projected = async page => {
     const { content } = await host.runtime.dispatch('document.preview', { id: await activeDocument(), page });
     return content.pages[0];
@@ -41,7 +42,8 @@ export async function checkPdfStationeryDesktop(context) {
       const color = ${JSON.stringify(color)};
       let exact = 0;
       for (let i=0; i<pixels.length; i+=4) {
-        if (color.every((x,o) => Math.abs(pixels[i+o]-x) < 14)) ++exact;
+        const alpha=pixels[i+3]/255;
+        if (color.every((x,o) => Math.abs(pixels[i+o]*alpha+255*(1-alpha)-x)<14)) ++exact;
       }
       return exact;
     })()`);
@@ -53,9 +55,19 @@ export async function checkPdfStationeryDesktop(context) {
   const property = async (row, index) => {
     await openTool(row[0]);
     for (const [name, value] of [['起始页', row[1][0]], ['结束页', row[1][1]], [row[5] !== undefined ? '前缀' : '文字', row[2]],
-      ['颜色', row[3]], ...(row[5] !== undefined ? [['从此编号开始', row[5]]] : []), ...(row[6] !== undefined ? [['最少位数', row[6]]] : [])]) {
+      ['颜色', row[3]], ...(row[5] !== undefined ? [['从此编号开始', row[5]]] : []), ...(row[6] !== undefined ? [['最少位数', row[6]]] : []),
+      ...(index===4 ? [['水平偏移（pt）',10],['垂直偏移（pt）',-7],['旋转角度',-32],['不透明度（%）',65]] : [])]) {
       await valueOf(field(name), String(value));
     }
+    const before=(await status()).cursor;
+    await valueOf(field('预览页'),String(row[1][1]));
+    await hit('preview the exact target page without committing','.pdf-decoration-form '+button('预览实际页面'));
+    const draft='.pdf-decoration-form .pdf-decoration-draft:not([hidden])';
+    await until(()=>evaluate(`${ui(draft)}?.naturalWidth>0 && ${ui(draft)}?.alt.startsWith(${JSON.stringify('第 '+row[1][1]+' 页')})`),
+      'show the projected native page at its own aspect ratio');
+    assert.equal((await status()).cursor,before);
+    assert.equal(await present(row[1][1],row[4][row[1][1]-1]),false);
+    if (index===4) await shot('pdf-native-watermark-layout-preview');
     await evaluate(ui('.form-popover form') + '.requestSubmit()');
     await waitForForm();
     await until(() => present(row[1][0], row[5] !== undefined ? row[4][row[1][0] - 1] : row[2]), 'apply native range transaction ' + index);
@@ -78,7 +90,8 @@ export async function checkPdfStationeryDesktop(context) {
   assert.ok(saved.length > original.length);
   assert.deepEqual(saved.subarray(0, original.length), original);
   const edits = saved.subarray(original.length).toString('latin1');
-  assert.match(edits, /\/MokrewHelvetica 10 0 R/);
+  const existingAlias=original.toString('latin1').match(/\/EchoInkHelvetica \d+ 0 R/u)?.[0];
+  assert.ok(existingAlias && edits.includes(existingAlias),'preserve the actual native alias and its indirect font');
   assert.match(edits, /\/MokrewHelvetica2 \d+ 0 R/);
   await reopenSavedOffice(fixture, 'canvas.pdf-page');
   for (const number of [1, 2, 3]) {
@@ -93,10 +106,10 @@ export async function checkPdfStationeryDesktop(context) {
       const witness = item(underlying, spelling);
       assert.ok(witness, spelling + ' on page ' + number);
       const region = index === 0 ? [0,0,.9,.17] : index === 4 ? [.1,.24,.8,.55] : [0,.84,1,.16];
-      await until(() => sampleColor(number, row[3], region).then(pixels => pixels > 6), 'paint ' + spelling + ' on saved page ' + number);
+      await until(() => sampleColor(number,index===4?'#648dc6':row[3],region).then(pixels=>pixels>6),'paint '+spelling+' on saved page '+number);
       await until(() => evaluate(ui(textLayer(number)) + '?.textContent.includes(' + JSON.stringify(spelling) + ')'), 'expose authored native text ' + spelling);
-      if (index === 4) assert.ok(Math.abs(witness.transform[1]) > .3 && Math.abs(witness.transform[0]) > .3,
-        'diagonal watermark maintains a nonzero native text rotation');
+      if (index === 4) assert.ok(witness.transform[1] < -.3 && Math.abs(witness.transform[0]) > .3,
+        'watermark keeps the selected native rotation');
     }
   }
   const after = item(await projected(1), alias);

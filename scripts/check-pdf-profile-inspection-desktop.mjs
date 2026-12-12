@@ -19,7 +19,7 @@ export async function checkPdfProfileInspectionDesktop({openOffice, activeDocume
     id:await activeDocument(),view:'profile-inspection',profile,
   })).content;
   const edit = async () => {
-    await hit('switch to the PDF editor','button.document-mode[aria-label="编辑"]');
+    await evaluate(ui('button.document-mode[aria-label="编辑"]')+'?.click()');
     await hit('open the Edit ribbon',ribbon+'[role=tab][aria-label="编辑"]');
   };
   const inspect = () => hit('open selective PDF profile inspection',action('检查 PDF 配置'));

@@ -19,14 +19,15 @@ type Font = ReturnType<typeof createPdfFontDefinition>;
 type OperationDraft = Parameters<typeof replacePdfContentStreamAstNodes>[1][number];
 type NativeRun = {
   textMatrix: number[];
+  textLineMatrix: number[];
   textState: { fontName:string; fontSize:number; charSpacing:number; wordSpacing:number; horizontalScale:number; textRise:number; renderingMode:number; leading:number };
   font: Font;
-  decoded: { text:string; vertical:boolean; glyphs:{ text:string; codeBytes:number[]; advance:number }[] };
+  decoded: { text:string; vertical:boolean; advance:number; glyphs:{ text:string; codeBytes:number[]; advance:number }[] };
 };
 type Style = { family?:string; size?:number; color?:number[]; opacity?:number; bold?:boolean; italic?:boolean;
   underline?:boolean; strike?:boolean; rise?:'super'|'sub'|'normal'; spacing?:number; risePoints?:number };
 type StyleCommand = { kind:string; pageNumber:number; target:{ streamObjectNumber:number;streamGenerationNumber:number;operatorIndex:number;textOperandIndex:number };
-  start:number; end:number; style?:Style; replacement?:{text:string; fontBase64:string}; layout?:PdfTextBlockOptions };
+  start:number; end:number; style?:Style; replacement?:{text:string; fontBase64:string; fitOriginal?:boolean}; layout?:PdfTextBlockOptions };
 
 const allowedTextSetup = new Set(['Tf','Tc','Tw','Tz','TL','Tr','Ts','Td','TD','T*','Tm']);
 const trailingTextPositions = new Set(['Td','T*','Tm']);
@@ -41,7 +42,7 @@ const distinctName=(entries:Record<string,unknown>,hint:string)=>{
   return name;
 };
 
-export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layout'|'style') {
+export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layout'|'style'|'replacement') {
   validatePdfReplaceTextCommand({...command,text:''});
   const replacing=command.kind==='pdf.replaceTextWithFont';
   const reflowing=command.kind==='pdf.reflowTextBlock';
@@ -77,14 +78,18 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     : showing?.operator==='Tj' || showing?.operator==="'" || showing?.operator==='"';
   let end=operation+1;
   while (end<ast.nodes.length && trailingTextPositions.has(ast.nodes[end]!.operator) && !ast.nodes[end]!.operandError) end++;
-  if (start<0 || command.target.textOperandIndex!==0 || !single || showing?.operandError
-    || ast.nodes[end]?.operator!=='ET' || !ast.nodes.slice(start+1,operation).every(({operator})=>allowedTextSetup.has(operator))) {
+  const independent=ast.nodes[end]?.operator==='ET' && ast.nodes.slice(start+1,operation).every(({operator})=>allowedTextSetup.has(operator));
+  const groupEnd=independent ? end : ast.nodes.findIndex(({operator:indexed},index)=>index>operation && (indexed==='BT' || indexed==='ET'));
+  const canSplit=command.kind==='pdf.setTextStyle' && showing?.operator==='Tj' && ast.nodes[groupEnd]?.operator==='ET'
+    && !ast.nodes.slice(start+1,operation).some(({operator})=>operator==='ET');
+  if (start<0 || command.target.textOperandIndex!==0 || !single || showing?.operandError || !independent && !canSplit) {
     throw new Error('这个选区跨越了共享文字格式块。请选择一个可独立设置格式的文字对象。');
   }
 
   const document=createParsedPdfDocumentFromModel(model);
   let run:NativeRun|undefined;
   let pathOpen=false;
+  let hasTextClip=false;
   let appearance:{color:number[];opacity:number}|undefined;
   interpretPdfPage('text-style.pdf',document,page,undefined,undefined,undefined,undefined,{
     operator(_value:unknown,ref:Ref|undefined,index:number,_resources:unknown,graphics:{fillColor:number[];fillAlpha:number},path: {pathOpen:boolean}) {
@@ -95,11 +100,13 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     },
     text(candidate:NativeRun & {stream?:Ref;operatorIndex:number;textOperandIndex:number}) {
       const ref=candidate.stream;
-      if (ref && objectKey(ref.objectNumber,ref.generationNumber)===key && candidate.operatorIndex===operation
-        && candidate.textOperandIndex===0) run=candidate;
+      if (!ref || objectKey(ref.objectNumber,ref.generationNumber)!==key) return;
+      if (candidate.operatorIndex>start && candidate.operatorIndex<groupEnd && candidate.textState.renderingMode>=4) hasTextClip=true;
+      if (candidate.operatorIndex===operation && candidate.textOperandIndex===0) run=candidate;
     },
   });
-  if (!run || run.decoded.vertical || run.textState.renderingMode!==0 || pathOpen && (style.underline || style.strike)) {
+  if (!run || run.decoded.vertical || run.textState.renderingMode!==0 || !independent && hasTextClip
+    || pathOpen && (style.underline || style.strike)) {
     throw new Error('这个文字对象的绘制状态无法安全改写。');
   }
   const {decoded,textMatrix,textState}=run;
@@ -172,6 +179,12 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     const fonts={...pdfDictFromValue(model.resolve(resources.Font))?.entries};
     name=distinctName(fonts,'MokrewEmbedded');
     const embedded=planPdfEditableFont(command.replacement!.fontBase64,command.replacement!.text,()=>pdfRef(nextObject++));
+    const {fontSize,charSpacing,horizontalScale}=textState;
+    const width=(embedded.advance*fontSize/1000+embedded.encoded.length/2*charSpacing)*horizontalScale/100;
+    const available=parts[1]!.advance;
+    const fits=width<=available+.01;
+    if (inspect==='replacement') return {objects:[],replacement:{width,available,fits,fontSize}};
+    if (command.replacement!.fitOriginal && !fits) throw new RangeError('替代字形超出了所选原生文字的宽度。请缩短替换文字或扩大选区。');
     selected=embedded.encoded;
     objects.push(...embedded.objects);
     resources.Font=pdfDict({...fonts,[name]:embedded.fontRef});
@@ -242,8 +255,19 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
   }
   replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));
   if (!reuseWrapper) replacement.push(...(parts[2]!.codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));
-  const firstNode=reuseWrapper ? markerIndex-1 : start;
-  const lastNode=reuseWrapper ? markerEnd+2 : end+1;
+  const firstNode=!independent ? operation : reuseWrapper ? markerIndex-1 : start;
+  const lastNode=!independent ? operation+1 : reuseWrapper ? markerEnd+2 : end+1;
+  if (!independent) {
+    const [a,b,,,x,y]=run.textLineMatrix;
+    const magnitude=a!*a!+b!*b!;
+    const advanceUnit=textState.fontSize*textState.horizontalScale/100;
+    if (!(magnitude>0) || !advanceUnit) throw new Error('无法恢复原生文字行的后续位置。');
+    const priorAdvance=((textMatrix[4]!-x!)*a!+(textMatrix[5]!-y!)*b!)/magnitude;
+    // A positioning-only TJ advances the text matrix without changing the line matrix used by Td and T*.
+    replacement.unshift(node('ET'));
+    replacement.push(node('BT'),...oldSet,node('Tm',run.textLineMatrix),
+      node('TJ',[[-1000*(priorAdvance+decoded.advance)/advanceUnit]]));
+  }
   const nodes:OperationDraft[]=[...ast.nodes];
   nodes.splice(firstNode,lastNode-firstNode,...replacement);
   if (resources.Font!==page.resources.entries.Font || resources.ExtGState!==page.resources.entries.ExtGState) {

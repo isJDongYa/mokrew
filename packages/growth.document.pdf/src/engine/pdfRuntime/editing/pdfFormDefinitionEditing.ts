@@ -73,16 +73,18 @@ function definitionChanges(model, command) {
         if (value === undefined) delete current.entries.DV;
         else current.entries.DV = value;
     }
-    if (command.widgetId !== undefined || command.width !== undefined || command.height !== undefined) {
+    if ([command.widgetId, command.x, command.y, command.width, command.height].some(value => value !== undefined)) {
         const selected = field.widgets?.find(item => item.id === command.widgetId);
         if (!selected?.ref || !selected.rect) throw new RangeError('PDF widget does not belong to the selected field');
         const [left, , , top] = selected.rect;
-        if (![command.width, command.height].every(value => Number.isFinite(value) && value > 0)
-            || !Number.isFinite(left + command.width) || !Number.isFinite(top - command.height)) {
+        const x = command.x === undefined ? left : command.x;
+        const y = command.y === undefined ? top - command.height : command.y;
+        if (![command.width, command.height].every(value => Number.isFinite(value) && value > 0))
             throw new RangeError('PDF widget dimensions must be positive finite values');
-        }
+        if (![x, y, x + command.width, y + command.height].every(Number.isFinite))
+            throw new RangeError('PDF widget bounds must be finite');
         widget = field.ref === selected.ref ? current : fieldObject(model, selected.ref);
-        widget.entries.Rect = [left, top - command.height, left + command.width, top];
+        widget.entries.Rect = [x, y, x + command.width, y + command.height];
     }
     if (command.partialName === undefined && command.alternateName === undefined && command.defaultValue === undefined && !widget) {
         throw new TypeError('PDF field edit must change a name, description, default value or widget size');

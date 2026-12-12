@@ -128,6 +128,10 @@ export function pdfEditorIntent(command) {
     return { ...details, operation: kind.slice(4) };
 }
 
+export function resolvePdfEditorSelection(ast, edit) {
+    return normalizeAstTarget(ast, ast, editorReplayInput(edit));
+}
+
 function editorReplayInput(edit, nested = false) {
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) || typeof edit.operation !== 'string'
         || !editorOperationName.test(edit.operation) || Object.hasOwn(edit, 'kind')) {

@@ -5,6 +5,7 @@ import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { appendPdfPageContent, pdfDict, pdfName, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
 import { decodePdfImportedPng } from './pdfPngImport.js';
+import { pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 
 const MAX_PDF_REPLACEMENT_IMAGE_BYTES = 50 * 1024 * 1024;
 const MAX_PDF_REPLACEMENT_IMAGE_PIXELS = 100_000_000;
@@ -127,14 +128,16 @@ export function pdfAddedImagePlan(command) {
     if (!Number.isFinite(height) || height <= 0 || height > 10_000_000) {
         throw new RangeError('PDF inserted image height must be positive and at most 10000000');
     }
-    return Object.freeze({ x, y, width, height, intrinsic });
+    const rotation=command.rotation ?? 0;
+    if (!Number.isFinite(rotation)) throw new RangeError('PDF image angle must be a finite number');
+    return Object.freeze({ x, y, width, height, rotation, intrinsic });
 }
 
 function pdfAddedImageOperations(command, imageName) {
-    const { x, y, width, height } = pdfAddedImagePlan(command);
+    const position = pdfAddedImagePlan(command);
     return [
         { operator: 'q', operands: [] },
-        { operator: 'cm', operands: [width, 0, 0, height, x, y].map(value => Number(value.toFixed(6))) },
+        { operator: 'cm', operands: pdfImagePlacementMatrix(position) },
         { operator: 'Do', operands: [pdfName(imageName)] },
         { operator: 'Q', operands: [] },
     ];

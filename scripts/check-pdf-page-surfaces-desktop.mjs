@@ -29,6 +29,9 @@ export async function checkPdfPageSurfacesDesktop(context) {
     await hitTool('背景颜色');
     await range(begin,end);
     await form('颜色',hex);
+    await form('预览页',end);
+    await hit('preview the native background before changing the file','.pdf-decoration-form '+button('预览实际页面'));
+    await until(()=>evaluate(`${ui('.pdf-decoration-draft:not([hidden])')}?.naturalWidth>0`),'paint the proposed page background at its own orientation');
     await apply();
   };
   const image = async (label, filename, first,last,opacity) => {
@@ -41,6 +44,9 @@ export async function checkPdfPageSurfacesDesktop(context) {
     await hit('选择' + filename,row);
     await hit('确认图片选择',picker + ' ' + button('确认') + ':not(:disabled)');
     await until(() => evaluate('!' + ui(picker)), '确认选择窗口已经关闭');
+    await until(()=>evaluate(`${ui('.pdf-decoration-draft:not([hidden])')}?.naturalWidth>0`),'compose the selected image on the actual source page before applying');
+    await shot(label==='图片水印'?'pdf-image-watermark-preview':'pdf-rotated-background-preview');
+    await apply();
   };
   const actual = (page,x,y) => evaluate(`(() => {
     const canvas = ${ui(paper(page))};
@@ -77,6 +83,7 @@ export async function checkPdfPageSurfacesDesktop(context) {
   await hit('组织页面','.pdf-organize-tools ' + button('组织页面'));
   await hit('选择第 3 页','.office-nav [data-office-pdf-page="3"]');
   await hit('删除选中的第 3 页','.pdf-organize-actions ' + button('删除选中页') + ':not(:disabled)');
+  await hit('confirm the reviewed selection','[role=menuitem][aria-label="删除 1 个选中页"]');
   await until(async () => (await projection(1)).pageCount === 2, 'the original third page is removed from the active page tree');
   await saveDocument();
   const saved = readFileSync(join(project,pdf));

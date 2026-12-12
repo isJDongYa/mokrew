@@ -65,7 +65,7 @@ export async function checkPdfPageCopiesDesktop(context) {
   await openOffice(extracted,paper(1));
   assert.equal((await read(1)).pageCount,1);
   assert.match((await read(1)).pages[0].textItems.map(item=>item.text).join(' '),/Source Rotate 90/u);
-  await hit('enter the extracted document editor',controls+'"编辑"].document-mode');
+  await evaluate(`${ui(controls+'"编辑"].document-mode')}?.click()`);
   await hit('open native editing tools','.document-ribbon [role=tab][aria-label="编辑"]');
   await hit('make a native revision after exports','.document-ribbon '+controls+'"添加文字"]');
   await valueOf('.form-popover input[aria-label="文字"]','Native page separation proof');

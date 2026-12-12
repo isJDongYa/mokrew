@@ -1,6 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFreeTextEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
+import { pdfHelveticaWinAnsiWidths } from '../font/pdfFontMetrics.js';
+import { pdfPredefinedEncodingNames } from '../font/pdfStandardEncodingTables.js';
+const helvetica=pdfHelveticaWinAnsiWidths(pdfPredefinedEncodingNames.WinAnsiEncoding);
 export function validatePdfFreeTextCommand(command, { update = false } = {}) {
     const geometry = ['x', 'y', 'width', 'height'];
     const hasGeometry = geometry.some((key) => command[key] !== undefined);
@@ -16,14 +19,21 @@ export function validatePdfFreeTextCommand(command, { update = false } = {}) {
     if (command.fontSize !== undefined && (!Number.isFinite(command.fontSize) || command.fontSize <= 0)) {
         throw new RangeError('PDF FreeText fontSize must be positive');
     }
-    if (command.color !== undefined) validateRgb(command.color, 'color');
-    if (command.fillColor !== undefined) validateRgb(command.fillColor, 'fillColor');
+    for (const key of ['color','textColor','borderColor','fillColor']) {
+        if (command[key] !== undefined) validateRgb(command[key],key);
+    }
+    if (command.borderWidth!==undefined && (!Number.isFinite(command.borderWidth) || command.borderWidth<0 || command.borderWidth>14400)) {
+        throw new RangeError('PDF FreeText border width must be a nonnegative page length');
+    }
+    if (command.borderStyle!==undefined && !['S','D'].includes(command.borderStyle)) {
+        throw new RangeError('PDF FreeText border style must be solid or dashed');
+    }
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
         throw new RangeError('PDF FreeText opacity must be a number from 0 through 1');
     }
-    if (update && !hasGeometry && command.text === undefined && command.fontSize === undefined
-        && command.color === undefined && command.fillColor === undefined && command.opacity === undefined) {
-        throw new TypeError('PDF FreeText update must change geometry, text, fontSize, color, fillColor, or opacity');
+    if (update && !hasGeometry && ['text','fontSize','color','textColor','borderColor','fillColor','borderWidth','borderStyle','opacity']
+        .every(key=>command[key]===undefined)) {
+        throw new TypeError('PDF FreeText update requires a geometry, content, or appearance change');
     }
 }
 
@@ -35,11 +45,19 @@ export function pdfFreeTextRect(command, fallback) {
 
 export function pdfFreeTextStyle(command, entries = {}) {
     const rect = pdfFreeTextRect(command, entries.Rect);
+    const border=entries.BS?.entries ?? {};
+    const color=command.textColor ?? command.color ?? parseDefaultAppearanceColor(entries.DA) ?? rgb(entries.C,[0,0,0]);
+    const borderWidth=command.borderWidth ?? (typeof border.W==='number' && border.W>=0 ? border.W : 1);
+    const borderStyle=command.borderStyle ?? (border.S?.value==='D' ? 'D' : 'S');
+    const dash=Array.isArray(border.D) && border.D.length && border.D.every(value=>typeof value==='number' && value>=0)
+        && border.D.some(value=>value>0) ? [...border.D] : [3,2];
     return Object.freeze({
         rect,
         text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
         fontSize: command.fontSize ?? parseDefaultAppearanceFontSize(entries.DA) ?? 12,
-        color: command.color ?? rgb(entries.C, [0, 0, 0]),
+        color,
+        borderColor: command.borderColor ?? command.color ?? rgb(entries.C,color),
+        borderWidth,borderStyle,dash,
         fillColor: command.fillColor ?? rgb(entries.IC, [1, 1, 1]),
         opacity: command.opacity ?? (typeof entries.CA === 'number' ? entries.CA : 1),
     });
@@ -48,6 +66,11 @@ export function pdfFreeTextStyle(command, entries = {}) {
 export function pdfFreeTextDefaultAppearance(style) {
     return `/Helv ${formatNumber(style.fontSize)} Tf ${style.color.map(formatNumber).join(' ')} rg`;
 }
+export function pdfFreeTextEntries(style) {
+    return {Rect:style.rect,Contents:style.text,DA:pdfFreeTextDefaultAppearance(style),C:[...style.borderColor],
+        IC:[...style.fillColor],CA:style.opacity,BS:dict({Type:name('Border'),W:style.borderWidth,S:name(style.borderStyle),
+            ...(style.borderStyle==='D' ? {D:[...style.dash]} : {})})};
+}
 
 export function createPdfFreeTextAppearanceStream(style) {
     const width = style.rect[2] - style.rect[0];
@@ -55,13 +78,18 @@ export function createPdfFreeTextAppearanceStream(style) {
     const commands = [
         'q', '/GS0 gs', `${style.fillColor.map(formatNumber).join(' ')} rg`,
         `0 0 ${formatNumber(width)} ${formatNumber(height)} re`, 'f',
-        `${style.color.map(formatNumber).join(' ')} RG`, '1 w',
-        `0.5 0.5 ${formatNumber(Math.max(0, width - 1))} ${formatNumber(Math.max(0, height - 1))} re`, 'S',
-        'BT', `/Helv ${formatNumber(style.fontSize)} Tf`, `${style.color.map(formatNumber).join(' ')} rg`,
     ];
-    const lines = style.text.split(/\r\n?|\n/u);
+    const borderWidth=Math.min(style.borderWidth,width,height);
+    if (borderWidth>0) {
+        const inset=formatNumber(borderWidth/2);
+        commands.push(`${style.borderColor.map(formatNumber).join(' ')} RG`,`${formatNumber(borderWidth)} w`);
+        if (style.borderStyle==='D') commands.push(`[${style.dash.map(formatNumber).join(' ')}] 0 d`);
+        commands.push(`${inset} ${inset} ${formatNumber(width-borderWidth)} ${formatNumber(height-borderWidth)} re`,'S');
+    }
+    commands.push('BT',`/Helv ${formatNumber(style.fontSize)} Tf`,`${style.color.map(formatNumber).join(' ')} rg`);
     const lineHeight = style.fontSize * 1.2;
     const startY = Math.max(style.fontSize * 0.25, height - style.fontSize * 1.15);
+    const lines = wrapAppearanceText(style.text,Math.max(1,width-8)*1000/style.fontSize,1+Math.floor(startY/lineHeight));
     for (const [index, line] of lines.entries()) {
         commands.push(`1 0 0 1 4 ${formatNumber(startY - index * lineHeight)} Tm`, `(${escapeLiteralString(line)}) Tj`);
     }
@@ -74,6 +102,32 @@ export function createPdfFreeTextAppearanceStream(style) {
             ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), ca: style.opacity, CA: style.opacity }) }),
         }),
     });
+}
+
+function wrapAppearanceText(source, max, rows) {
+    const lines=[];
+    for (const paragraph of source.replaceAll('\t','    ').split(/\r\n?|\n/u)) {
+        if (!paragraph) lines.push('');
+        let start=0;
+        while (start<paragraph.length && lines.length<rows) {
+            let end=start;
+            let width=0;
+            let space=-1;
+            while (end<paragraph.length) {
+                const char=paragraph[end];
+                width+=helvetica[char.charCodeAt(0)-32] ?? 556;
+                if (end>start && width>max) break;
+                if (char===' ') space=end;
+                end++;
+            }
+            if (end<paragraph.length && space>start) end=space;
+            lines.push(paragraph.slice(start,end));
+            start=end;
+            while (paragraph[start]===' ') start++;
+        }
+        if (lines.length>=rows) break;
+    }
+    return lines;
 }
 
 function validateFreeText(value) {
@@ -92,6 +146,16 @@ function parseDefaultAppearanceFontSize(value) {
     const match = /(?:^|\s)(?:\/[A-Za-z0-9#]+\s+)?([+-]?(?:\d+\.?\d*|\.\d+))\s+Tf(?:\s|$)/u.exec(value);
     const result = Number(match?.[1]);
     return Number.isFinite(result) && result > 0 ? result : undefined;
+}
+
+function parseDefaultAppearanceColor(value) {
+    if (typeof value!=='string') return;
+    const number='([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
+    const color=new RegExp(`(?:^|\\s)${number}(?:\\s+${number}\\s+${number})?\\s+(rg|g)(?=\\s|$)`,'gu');
+    const last=Array.from(value.matchAll(color)).at(-1);
+    if (!last || (last[4]==='rg')!==(last[2]!==undefined)) return;
+    const channels=last[4]==='rg' ? last.slice(1,4).map(Number) : Array(3).fill(Number(last[1]));
+    if (channels.every(channel=>Number.isFinite(channel) && channel>=0 && channel<=1)) return channels;
 }
 
 function rgb(value, fallback) {

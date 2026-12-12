@@ -1,5 +1,6 @@
 import type { Fields } from './office-ribbon.js';
-import type { PdfHitShape } from './pdf-path-hit.js';
+import { pdfHitClips } from './pdf-path-hit.js';
+import type { PdfHitClip, PdfHitShape } from './pdf-path-hit.js';
 
 export type PdfPickBox = readonly [left: number, bottom: number, right: number, top: number];
 type Matrix = readonly [number, number, number, number, number, number];
@@ -8,7 +9,10 @@ export type PdfObjectPick = {
   kind: 'path' | 'form' | 'image';
   value: Fields;
   bounds: PdfPickBox;
+  originalBounds: PdfPickBox;
+  clips: PdfHitClip[];
   order: number;
+  transparent?: boolean;
 };
 
 function record(value: unknown): Fields {
@@ -52,27 +56,31 @@ export function pdfObjectPicks(content: Fields, shapes: PdfHitShape[], width: nu
     if (!fill && !stroke) return [];
     const padding = stroke ? Math.max(.2, stroke.width / 2) : 0;
     const localBounds: PdfPickBox = [local.bounds[0]-padding, local.bounds[1]-padding, local.bounds[2]+padding, local.bounds[3]+padding];
-    let bounds = intersect(transformed(localBounds,local.transform),paper);
+    const originalBounds=transformed(localBounds,local.transform);
+    let bounds = intersect(originalBounds,paper);
     for (const clip of clips) {
       if (!bounds) break;
       bounds = intersect(bounds, transformed(clip.bounds,clip.transform));
     }
-    return bounds ? [{ key:sourceKey(kind,source), kind, value:source, bounds, order:number(source.paintOrder) }] : [];
+    return bounds ? [{key:sourceKey(kind,source),kind,value:source,bounds,originalBounds,clips,order:number(source.paintOrder)}] : [];
   });
   const images = list(content.images).flatMap((image): PdfObjectPick[] => {
     const key = pdfObjectKey('image',image);
     const matrix = transform(image.transform);
-    if (!key || !matrix || image.inPageResources === false) return [];
+    if (!key || !matrix || image.inPageResources===false || image.hitClips===null) return [];
+    const clips=pdfHitClips(image.hitClips) ?? [];
     const crop = record(image.editableCrop);
-    const local = transformed([number(crop.left),number(crop.bottom),1-number(crop.right),1-number(crop.top)],matrix);
-    const bounds = intersect(local,paper);
-    return bounds ? [{ key, kind:'image', value:image, bounds, order:number(image.paintOrder) }] : [];
+    const originalBounds=transformed([0,0,1,1],matrix);
+    const local=transformed([number(crop.left),number(crop.bottom),1-number(crop.right),1-number(crop.top)],matrix);
+    let bounds=intersect(local,paper);
+    for (const clip of clips) if (bounds) bounds=intersect(bounds,transformed(clip.bounds,clip.transform));
+    return bounds ? [{key,kind:'image',value:image,bounds,originalBounds,clips,order:number(image.paintOrder),transparent:image.opacity===0}] : [];
   });
   return [...shapesFound, ...images].sort((left,right)=>left.order-right.order);
 }
 
 export function containingPdfObjects(objects: readonly PdfObjectPick[], region: PdfPickBox): PdfObjectPick[] {
-  return objects.filter(({bounds}) => bounds[0] >= region[0] && bounds[1] >= region[1]
+  return objects.filter(({bounds,transparent}) => !transparent && bounds[0] >= region[0] && bounds[1] >= region[1]
     && bounds[2] <= region[2] && bounds[3] <= region[3]);
 }
 

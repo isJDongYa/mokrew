@@ -2,6 +2,17 @@
 import { isPdfRef } from '../syntax/pdfValues.js';
 import { substitutePdfTextItems } from '../content/pdfMarkedText.js';
 
+function ocrWordSpacing(items) {
+    return items.map((item,index)=>{
+        const prior=items[index-1];
+        if (!prior || prior.readingLine!==item.readingLine || prior.source!=='ocr' && item.source!=='ocr'
+            || !/[\p{L}\p{N}\p{M}]$/u.test(prior.text) || !/^[\p{L}\p{N}]/u.test(item.text)) return item;
+        const unspaced=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+        if (unspaced.test([...prior.text].at(-1)) && unspaced.test([...item.text][0])) return item;
+        return {...item,spaceBefore:true};
+    });
+}
+
 function inferLineOrder(items) {
     if(items.length<2) return { items:items.map(item=>({...item,readingLine:0})), confidence:'high' };
     const dirs=new Map();
@@ -100,10 +111,10 @@ export function orderPdfPageText(page, source, structure) {
         });
         const leftovers=inferLineOrder(unmatched).items.map(item=>({...item,readingLine:item.readingLine+line+1}));
         return {
-            items:tagged.concat(leftovers),
+            items:ocrWordSpacing(tagged.concat(leftovers)),
             readingOrder:{source:'structure',confidence:unmatched.length ? 'partial' : 'authored'},
         };
     }
     const inferred=inferLineOrder(text);
-    return {items:inferred.items,readingOrder:{source:'geometry',confidence:inferred.confidence}};
+    return {items:ocrWordSpacing(inferred.items),readingOrder:{source:'geometry',confidence:inferred.confidence}};
 }

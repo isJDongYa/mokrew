@@ -156,6 +156,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
   }
 
   return {
+    renamedNames:[...renamed],
     tracksWidget: (dict:Dictionary) => widgets.has(dict),
     formEntries,
     combine(copy:Copy) {

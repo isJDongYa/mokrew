@@ -176,8 +176,9 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
 }
 
 export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonElement, current: number, pageCount:number,
-  load: (page:number, signal:AbortSignal)=>Promise<Fields>, signal: AbortSignal) {
+  load: (page:number, signal:AbortSignal)=>Promise<Fields>, signal: AbortSignal, returnToPage:(page:number)=>void) {
   const local = (caption:Caption)=>officeLabel(app,caption);
+  const originalPage=current;
   const title=local(['辅助阅读','Accessible reading']);
   const dialog=element('dialog','pdf-accessible-reading');
   dialog.setAttribute('aria-modal','true');
@@ -249,7 +250,10 @@ export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonEleme
     pending?.abort();
     dialog.remove();
     signal.removeEventListener('abort',remove);
-    if (!signal.aborted) source.focus();
+    if (!signal.aborted) {
+      if (current!==originalPage) returnToPage(current);
+      source.focus({preventScroll:true});
+    }
   };
   dialog.addEventListener('close',remove,{once:true});
   signal.addEventListener('abort',remove,{once:true});

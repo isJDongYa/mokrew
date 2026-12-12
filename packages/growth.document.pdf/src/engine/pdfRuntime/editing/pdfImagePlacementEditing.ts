@@ -28,7 +28,12 @@ export function validatePdfImageOccurrenceCommand(model, page, command) {
     if (command.kind === 'pdf.setImageOpacity' && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
         throw new RangeError('PDF image opacity must be between 0 and 1');
     }
-    if (command.kind === 'pdf.replaceImageOccurrence') pdfImportedImage(command);
+    if (command.kind === 'pdf.replaceImageOccurrence') {
+        if (command.fit !== undefined && !['preserve','contain','cover'].includes(command.fit)) {
+            throw new TypeError('Choose a supported PDF image replacement fit');
+        }
+        pdfImportedImage(command);
+    }
     const source = pageContentSources(model, page.dict.entries.Contents, (value) => model.resolve(value))
         .find(({ key }) => key === targetKey(command.target));
     if (!source) throw new RangeError('PDF image edit target is stale or does not belong to the selected page');
@@ -97,17 +102,19 @@ export function writePdfImageOccurrenceCommands({
                 operator: 'gs', operands: [pdfName(name)] });
         }
         else if (command.kind === 'pdf.replaceImageOccurrence') {
+            const replacement = pdfImportedImage(command);
             const resources = resolveDictionary(entries.Resources) ?? page.resources;
             const previous = resolveDictionary(resources.entries.XObject);
             const entriesByName = { ...previous?.entries };
             let suffix = 1;
             while (Object.hasOwn(entriesByName, `MokrewImage${suffix}`)) suffix += 1;
             const name = `MokrewImage${suffix}`;
-            entriesByName[name] = addPdfImageObjects(pdfImportedImage(command), nextRef, addObject);
+            entriesByName[name] = addPdfImageObjects(replacement, nextRef, addObject);
             entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(entriesByName) });
             const index = command.target.operatorIndex;
             const { inlineImage, ...draw } = nodes[index];
             nodes[index] = { ...draw, operator:'Do', operands: [pdfName(name)] };
+            if (command.fit === 'contain' || command.fit === 'cover') fitReplacement(nodes, command, replacement);
             if (!inlineImage) deletedNames.add(command.imageName);
         }
         else {
@@ -136,6 +143,27 @@ export function writePdfImageOccurrenceCommands({
         entries.Contents = Array.isArray(resolvedContents) ? contents : contents[0];
     }
     removeUnusedImageResources(entries, page, [...sources.values()], deletedNames, resolveDictionary);
+}
+
+function fitReplacement(nodes, {target,fit}, image) {
+    const transformIndex = target.transformOperatorIndex;
+    const transform = nodes[transformIndex];
+    const [a,b,c,d,e,f] = transform.operands;
+    const width = Math.hypot(a,b), height = Math.hypot(c,d);
+    if (!(width > 0 && height > 0)) throw new RangeError('PDF image has no visible dimensions');
+    const first = nodes[transformIndex+1];
+    const [left,bottom,visibleWidth,visibleHeight] = first?.operator === 're' ? first.operands : [0,0,1,1];
+    if (!(visibleWidth > 0 && visibleHeight > 0)) throw new RangeError('PDF image crop has no visible dimensions');
+    const widthRatio = width * visibleWidth / image.width;
+    const heightRatio = height * visibleHeight / image.height;
+    const scale = fit === 'contain' ? Math.min(widthRatio,heightRatio) : Math.max(widthRatio,heightRatio);
+    const u = image.width * scale / width, v = image.height * scale / height;
+    const x = left + (visibleWidth-u)/2, y = bottom + (visibleHeight-v)/2;
+    nodes[transformIndex] = { ...transform, operands:[a*u,b*u,c*v,d*v,e+a*x+c*y,f+b*x+d*y] };
+    const crop = fit === 'cover' ? pdfImageCropNodes({left:Math.max(0,(left-x)/u),right:Math.max(0,(left-x)/u),
+        bottom:Math.max(0,(bottom-y)/v),top:Math.max(0,(bottom-y)/v)}) : [];
+    const cropEnd = target.operatorIndex - Number(Boolean(pdfImageOpacityResource(nodes[target.operatorIndex-1])));
+    nodes.splice(transformIndex+1,cropEnd-transformIndex-1,...crop);
 }
 
 function isPageOwnedStream(model, pageRef, contents, resolved, key) {

@@ -20,12 +20,16 @@ const pdfRefKey = (value: unknown) => {
 };
 const nameOf = (value:unknown) => isPdfName(value) ? (value as {value:string}).value : undefined;
 
-export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel>, command: ImportCommand) {
-  const encoded = command.dataBase64;
+export function readPdfPageImportSource(encoded:unknown) {
   if (typeof encoded !== 'string' || !encoded.length || encoded.length > 4 * Math.ceil(maximumBytes / 3)
     || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) throw new RangeError('请选择不超过 20 MiB 的有效 PDF。');
   const source = parsePdfDocumentModel(Buffer.from(encoded,'base64'));
   if (source.security.encrypted || source.trailer.entries.Encrypt !== undefined) throw new Error('请先使用未加密的来源副本。');
+  return source;
+}
+
+export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel>, command: ImportCommand) {
+  const source=readPdfPageImportSource(command.dataBase64);
   const oldPages = model.getPages() as Page[];
   const tree = editablePageTreeContext(model,oldPages);
   const sourcePages = source.getPages() as Page[];

@@ -1299,7 +1299,7 @@ export class Workbench {
   }
 
   form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
-    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm')): void {
+    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'), onClose?: () => void): void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
     const inputs = fields.map(spec => {
@@ -1325,7 +1325,7 @@ export class Workbench {
         } finally { submit.disabled = false }
       });
     });
-    this.popups.open(anchor, panel);
+    this.popups.open(anchor, panel, true, false, 'bottom', onClose);
   }
   preferences(): Preferences {
     return { theme: this.theme, language: this.language };

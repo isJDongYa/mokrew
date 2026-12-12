@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPageInterpreter.mjs
 import { readPdfEditableOcrBlock } from '../editing/pdfOcrTextLayer.js';
 import { pdfFormOccurrenceProperties } from '../editing/pdfFormObjectEditing.js';
+import { assertPageOwnedContentStream, pageContentSources } from '../editing/pdfPageTextEditing.js';
 import { appendPdfContentDiagnostics } from './pdfContentDiagnostics.js';
 import { createPdfContentOperationSnapshot } from './pdfContentOperationSnapshot.js';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
@@ -24,7 +25,7 @@ import { appendPdfInlineImage, applyPdfXObjectOperator } from './pdfXobjectOpera
 import { pdfImageEditContext } from './pdfImageCommands.js';
 import { IDENTITY_PDF_MATRIX, isIdentityPdfMatrix as isIdentityMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform as pageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
-import { isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { createPdfMarkedTextState } from './pdfMarkedText.js';
 import { createPdfPathHitCollector, pdfVectorShapeKey } from './pdfPathHitGeometry.js';
@@ -39,6 +40,16 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     const markedText = createPdfMarkedTextState();
     const pathHit=textGeometry==='hit' ? createPdfPathHitCollector() : undefined;
     const formHits = [];
+    const sharedTextStreams=new Set();
+    if (document.canonicalEditTargets) {
+        const seen=new Set();
+        for (const source of pageContentSources(document,page)) {
+            if (seen.has(source.key)) sharedTextStreams.add(source.key);
+            seen.add(source.key);
+            try { assertPageOwnedContentStream(document,page,source); }
+            catch { sharedTextStreams.add(source.key); }
+        }
+    }
     let activeOcr;
     const graphicsStack = [];
     const activeType3Glyphs = new Set();
@@ -47,12 +58,18 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     const graphicsState = createInitialPdfGraphicsState(initialCtm);
     const textOperationState = initialPdfTextOperationState();
     const pathState = initialPdfPathState();
-    const optionalContent = createPdfOptionalContentVisibilityContext(document, layerOptions);
+    const optionalContent = createPdfOptionalContentVisibilityContext(document, layerOptions, analysis?.includeHidden === true);
     let activeContentSource;
     let activeContentNodes;
     let activeOperatorIndex = -1;
     let activeResourceScope = [];
     let activeVectorLayer = false;
+    const groups=page.dict.entries.MokrewShapeGroups;
+    const membership=new Map<string,number>();
+    if (Array.isArray(groups)) groups.forEach((group,index)=>{
+        if (!Array.isArray(group) || group.length<2 || group.length>1000) return;
+        for (const item of group) if (item?.kind==='ref') membership.set(objectKey(item.objectNumber,item.generationNumber),index+1);
+    });
     let activeStreamIndex = -1;
     let patternBaseCtm = initialCtm;
     let pageCompatibilityDepth = 0;
@@ -181,7 +198,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         const nextCommand = renderOps.length;
         if (applyPdfPathOperator(renderOps, pathState, operator, operands)) {
             if (pathHit && !activeResourceScope.length) pathHit.observe(renderOps.slice(nextCommand),graphicsState,
-                activeContentSource,activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,editSelection);
+                activeContentSource,activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,activeVectorLayer && activeContentSource ?
+                    {...editSelection,groupId:membership.get(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber))} : editSelection);
             if (analysis?.pathPaint) {
                 const paint = renderOps.slice(nextCommand).find(command => ['fill', 'stroke', 'fillStroke'].includes(command.type));
                 if (paint) analysis.pathPaint(paint);
@@ -193,6 +211,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             if (operator === 'ET') renderOps.push({ type: 'endText' });
             return;
         }
+        const sharedText=activeContentSource && sharedTextStreams.has(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber));
+        const textRestriction=activeResourceScope.some(scope=>scope.kind==='form') ? 'form-content' : sharedText ? 'shared-stream' : undefined;
         if (applyPdfTextShowingOperator({
             renderOps,
             textItems,
@@ -214,6 +234,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             textGeometry,
             semanticTag: markedText.tag(),
             editorTextStyle: markedText.editorStyle(),
+            textRestriction,
             ocr: activeOcr,
             textSource: {
                 span: operation.sourceSpan,
@@ -223,11 +244,11 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             },
             traceText: analysis && (run => analysis.text({ ...run, stream: activeContentSource,
                 operatorIndex: activeOperatorIndex, ctm: [...graphicsState.ctm], lineWidth: graphicsState.lineWidth,
-                miterLimit: graphicsState.miterLimit })),
+                miterLimit: graphicsState.miterLimit, textLineMatrix:textOperationState.textLineMatrix })),
             observeText: textBlockObserver && activeContentSource && !activeResourceScope.length && !activeOcr
                 && textOperationState.inTextObject ? (run => textBlockObserver({ ...run, stream: activeContentSource,
                     operatorIndex: activeOperatorIndex, ctm: graphicsState.ctm })) : undefined,
-            currentEditTarget: (textOperandIndex) => activeContentSource && !activeOcr ? {
+            currentEditTarget: (textOperandIndex) => activeContentSource && !activeOcr && !textRestriction ? {
                 streamObjectNumber: activeContentSource.objectNumber,
                 streamGenerationNumber: activeContentSource.generationNumber,
                 operatorIndex: activeOperatorIndex,
@@ -252,6 +273,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             environmentBonds,
             imagePaint: analysis?.imagePaint,
             currentPaintOrder: pathHit ? () => operations.length : undefined,
+            currentImageClips: pathHit && !activeResourceScope.length ? () => pathHit.reserveHit(4) ?? null : undefined,
             astSelection,
             formPaint: pathHit && !activeResourceScope.length && activeContentSource ? (reference, name, stream, bbox, matrix) => {
                 if (formHits.length >= 4000) return;
@@ -324,6 +346,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                         environmentBonds,
                         astSelection,
                         currentPaintOrder: pathHit ? () => operations.length : undefined,
+                        currentImageClips: pathHit && !activeResourceScope.length ? () => pathHit.reserveHit(4) ?? null : undefined,
                         currentImageEditContext: imageName => pdfImageEditContext(source, operatorIndex, ast.nodes, imageName,
                             document.canonicalEditTargets ? astSelection : undefined),
                     }, operation.inlineImage.dict, operation.inlineImage.data);
@@ -392,6 +415,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         optionalContent,
         usage: layerOptions?.usage,
         comments: layerOptions?.comments,
+        forms: layerOptions?.forms,
         annotationAppearance:layerOptions?.annotationAppearance,
         environmentBonds,
     });

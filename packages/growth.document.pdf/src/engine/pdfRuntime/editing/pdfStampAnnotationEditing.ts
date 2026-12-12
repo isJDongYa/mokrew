@@ -26,6 +26,13 @@ export function validatePdfStampAnnotationCommand(command, { update = false } = 
         throw new TypeError('PDF Stamp annotation text must be a string');
     }
     if (command.text !== undefined) validatePdfTextString(command.text);
+    if (!update && command.authorName !== undefined) {
+        if (typeof command.authorName !== 'string' || !command.authorName.trim()) throw new TypeError('PDF Stamp author must be a name');
+        validatePdfTextString(command.authorName);
+    }
+    if (!update && [command.createdAt,command.modifiedAt].some(value=>value!==undefined && (typeof value!=='string' || !/^D:\d{14}Z$/u.test(value)))) {
+        throw new TypeError('PDF Stamp timestamps must use a UTC PDF date');
+    }
     if (command.color !== undefined) validateRgb(command.color);
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
         throw new RangeError('PDF Stamp annotation opacity must be from 0 through 1');

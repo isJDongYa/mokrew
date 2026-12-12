@@ -16,7 +16,8 @@ export function pageNumber(value: number, count: number): number {
 }
 
 export function createPageControls(app: Workbench, count: number, navigate: (page: number) => void,
-  changeMode: (mode: PageMode) => void, label = app.tr('page'), turn = (page: number, step: number) => page + step) {
+  changeMode: (mode: PageMode) => void, label = app.tr('page'), turn = (page: number, step: number) => page + step,
+  options:{restoreInvalidPage?:boolean}={}) {
   let current = 1;
   const bar = element('div', 'page-controls');
   const field = input(label, '1', 'number');
@@ -32,7 +33,12 @@ export function createPageControls(app: Workbench, count: number, navigate: (pag
   modes.append(continuous, single);
   bar.append(previous, field, element('span', 'pdf-total', '/ ' + count), next, modes);
   field.addEventListener('change', () => {
-    const page = pageNumber(Number(field.value), count);
+    const parsed=Number(field.value);
+    if (options.restoreInvalidPage && (!Number.isSafeInteger(parsed) || parsed<1 || parsed>count)) {
+      field.value=String(current);
+      return;
+    }
+    const page = pageNumber(parsed, count);
     field.value = String(page);
     navigate(page);
   });

@@ -4,7 +4,9 @@ import {join} from 'node:path';
 
 const fixture='comparison-96-unprofiled-archive-source.pdf';
 const invalid='comparison-53-verapdf-a4-font-missing.pdf';
-export const pdfConformanceCopyFixtures=[fixture,invalid];
+const engineering='comparison-53-verapdf-4e-annotation-pass.pdf';
+const attachments='comparison-53-verapdf-4f-embedded-pass.pdf';
+export const pdfConformanceCopyFixtures=[fixture,engineering,attachments,invalid];
 
 export async function checkPdfConformanceCopyDesktop({openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,
   shot,toggleMax,resize,passed,savedChecklistSamples,workspace}) {
@@ -19,7 +21,7 @@ export async function checkPdfConformanceCopyDesktop({openOffice,activeDocument,
   const before=readFileSync(join(project,fixture));
   const open=async name=>{
     await openOffice(name,canvas);
-    await hit('switch the PDF to native editing','button.document-mode[aria-label="编辑"]');
+    await evaluate(ui('button.document-mode[aria-label="编辑"]')+'?.click()');
     await hit('select the conversion ribbon',ribbon+'[role=tab][aria-label="转换"]');
     await hit('open the bounded PDF/A copy dialog',ribbon+'button[aria-label="保存 PDF/A 副本"]');
     await until(()=>evaluate('Boolean('+ui(selected+':not(:disabled)')+')'),'detect the actual local veraPDF program');
@@ -45,7 +47,35 @@ export async function checkPdfConformanceCopyDesktop({openOffice,activeDocument,
   await openOffice(generated,canvas);
   const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
   assert.equal(content.profileDeclarations.find(profile=>profile.family==='PDF/A').label,'PDF/A-4');
+  if(savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(output,join(savedChecklistSamples,generated));
+  }
   await shot('pdf-96-validated-archive-copy-native-reopened');
+  for (const [profile,name] of [['4e',engineering],['4f',attachments]]) {
+    const input=join(project,name), original=readFileSync(input);
+    await toggleMax(false);
+    await open(name);
+    const revision=(await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision;
+    assert.equal(await evaluate(ui(modal+' .pdf-conformance-source')+'?.textContent'),`${name} · 修订 ${revision}`);
+    await valueOf(selected,profile);
+    await validate('valid');
+    assert.equal(await evaluate(ui(status)+'.textContent'),'验证通过 · PDF/A-'+profile);
+    const outputName=name.replace(/\.pdf$/u,'-PDF-A-'+profile+'.pdf');
+    const path=join(project,outputName);
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
+    await hit('download the independently selected PDF/A-'+profile+' copy',save+':enabled');
+    await until(()=>existsSync(path),'receive the actual PDF/A-'+profile+' file');
+    await call('Page.setDownloadBehavior',{behavior:'default'});
+    await close();
+    await toggleMax(false);
+    await openOffice(outputName,canvas);
+    const copy=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+    assert.equal(copy.profileDeclarations.find(item=>item.family==='PDF/A').label,'PDF/A-'+profile);
+    assert.deepEqual(readFileSync(input),original);
+    if(savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,outputName));
+    await shot('pdf-archive-'+profile+'-reopened');
+  }
   await toggleMax(false);
   await open(invalid);
   await validate('failed');
@@ -53,11 +83,10 @@ export async function checkPdfConformanceCopyDesktop({openOffice,activeDocument,
   assert.equal(await evaluate(ui(save)+'.disabled'),true);
   assert.ok(await evaluate(ui(modal+' .pdf-conformance-copy-rules')+'.textContent.includes("6.2.10.4.1")'));
   await shot('pdf-96-invalid-candidate-blocks-download');
+  await valueOf(selected,'4e');
+  assert.equal(await evaluate(ui(save)+'.disabled'),true);
+  await validate('failed');
   await close();
-  if(savedChecklistSamples) {
-    mkdirSync(savedChecklistSamples,{recursive:true});
-    copyFileSync(output,join(savedChecklistSamples,generated));
-  }
   await toggleMax(false);
   passed('PDF-E264');
 }

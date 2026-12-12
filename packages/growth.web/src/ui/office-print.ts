@@ -67,12 +67,12 @@ const wordPrintCss = `
   .word-print-output .office-slide-print-paper { margin: 0; box-shadow: none }
 `;
 
-function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean): string {
+function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], preserveSize: boolean): string {
   const paperSizes = new Map<string, string>();
   const doc = target.ownerDocument;
   for (const page of pages) {
-    const width = Math.max(72, word ? page.width : Math.round(page.width));
-    const height = Math.max(72, word ? page.height : Math.round(page.height));
+    const width = Math.max(72, preserveSize ? page.width : Math.round(page.width));
+    const height = Math.max(72, preserveSize ? page.height : Math.round(page.height));
     const size = `${width}px ${height}px`;
     const identifier = paperSizes.get(size) ?? `sheet${paperSizes.size + 1}`;
     paperSizes.set(size, identifier);
@@ -233,7 +233,7 @@ export async function exportWordPrintImages(name: string, pages: readonly (Print
 }
 
 export async function printOfficePages(name: string, pages: readonly PrintablePage[], fonts: readonly FontFace[] = [],
-  format?: 'word' | 'slide'): Promise<void> {
+  format?: 'word' | 'slide' | 'pdf'): Promise<void> {
   if (!pages.length) return;
   const frame = element('iframe', 'office-print-frame');
   frame.tabIndex = -1;
@@ -260,7 +260,8 @@ export async function printOfficePages(name: string, pages: readonly PrintablePa
   }
   for (const face of fonts) target.fonts.add(face);
   const stylesheet = target.createElement('style');
-  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word);
+  // A fractional PDF page rounded down here can overflow onto a blank sheet.
+  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word || format === 'pdf');
   target.head.append(stylesheet);
   const dispose = () => frame.remove();
   window.addEventListener('afterprint', dispose, { once: true });
