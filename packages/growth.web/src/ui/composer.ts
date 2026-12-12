@@ -43,22 +43,24 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   edge.setAttribute('aria-hidden', 'true');
   const writing = element('div', 'composer-writing');
   const editorText = element('textarea');
-  editorText.setAttribute('aria-label', app.tr('messageInput'));
-  editorText.placeholder = app.tr('messagePlaceholder');
   const editIndicator = element('div', 'edit-indicator');
   editIndicator.append(icon('pencil-line'), element('span', '', app.tr('replaceLast')),
     button(app.tr('cancel'), () => revise(draft.value.text, draft.value.references), 'x'));
   const chips = element('div', 'attachments');
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', app.tr('attach'));
-  const directive = element('div', 'composer-directive');
+  const directive = button(app.tr('cancelGoalMark'), () => {
+    app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
+    editorText.focus({ preventScroll: true });
+  }, undefined, 'composer-directive');
   directive.dataset.directive = 'goal';
-  directive.append(icon('target'), element('span', '', '^goal · ' + app.tr('goal')),
-    button(app.tr('removeAttachment', { name: '^goal' }), () => {
-      app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
-      editorText.focus();
-    }, 'x'));
-  writing.append(editIndicator, directive, chips, editorText);
+  directive.setAttribute('aria-description', app.tr('cancelGoalMarkHint'));
+  const mark = element('span');
+  mark.append(icon('target'), app.tr('goal'));
+  const cancelMark = element('span');
+  cancelMark.append(icon('x'), app.tr('cancelGoalMark'));
+  directive.replaceChildren(mark, cancelMark);
+  writing.append(directive, editIndicator, chips, editorText);
 
   const feedback = element('div', 'composer-feedback');
   const feedbackText = element('span');
@@ -507,7 +509,14 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (waiting && draft.longform) setLongForm(false, false);
     if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
     writing.inert = editorText.disabled = attach.disabled = long.disabled = waiting;
-    directive.hidden = !draft.value.directive;
+    const goalDraft = draft.value.directive === 'goal';
+    directive.hidden = !goalDraft;
+    directive.disabled = Boolean(draft.pending);
+    const placeholder = app.tr(goalDraft ? 'goalPlaceholder' : 'messagePlaceholder');
+    if (editorText.placeholder !== placeholder) {
+      editorText.placeholder = placeholder;
+      editorText.setAttribute('aria-label', app.tr(goalDraft ? 'goal' : 'messageInput'));
+    }
     goalBar.update(session);
     drawReferences();
     updateModels();
