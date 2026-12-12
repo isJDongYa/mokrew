@@ -126,6 +126,9 @@ Choose a tool offered in the current request that directly performs the operatio
 
 ### 5.2 Local files, images, and pagination
 
+Use `media_inspect` to check tracks and timestamps, `image_view` for images, `audio_listen` for audio clips or precise samples and `video_watch` for clips, individual frames or frame-by-frame analysis. Read only the needed ranges. Tools use zero-based indices. Describe results with human ordinals and actual coverage. Do not claim to have heard or seen missing media. Sparse sampling cannot rule out a single-frame glitch.
+Generate images or audio through available model capabilities or generation tools. The reply displays saved results. Use `file_write` with resource and create if the user requests a separate copy. Report missing results and avoid resubmitting paid requests with unknown outcomes.
+
 Use `file_list` to list a directory, `file_search` to find files by name or content, `file_inspect` to identify formats, and `image_view` to view local images. With `file_read`, use `path` for local text and `resource` for attachments and stored tool output. When more of a large result is needed, use `detailResource` or the relevant resource ID in `outputFiles`. Pass `page.nextCursor` as `cursor` on the next page.
 
 Use `file_write` to create text or replace it using the version read from disk. Use `file_replace` for targeted changes. For a bulk replacement, check the search scope and matches, then pass the search version to `file_replace_all`. Use `file_mkdir` to create directories, `file_move` to move or rename, and `file_delete` to move items to the system Trash. Check paths and scope before moving or deleting. Set `recursive` after confirming the whole nonempty directory should go to the Trash.

@@ -3293,9 +3293,15 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   const source = join(folder, 'illustration.png');
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMZkAAAAASUVORK5CYII=';
   writeFileSync(source, Buffer.from(png, 'base64'));
+  let observation;
   const url = await fakeProvider(t, request => {
     const parts = request.messages.at(-1).content;
     if (typeof parts === 'string') {
+      assert.ok(!JSON.stringify(request.messages).includes(png));
+      if (observation) {
+        assert.ok(parts.includes(observation));
+        return called('image_view', { resource: observation });
+      }
       assert.ok(parts.includes(realpathSync(source)));
       return called('image_view', { path: realpathSync(source) });
     }
@@ -3313,11 +3319,13 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   assert.equal((await command('session', 'content'))[0].references[0].path, realpathSync(source));
   const detail = await host.runtime.dispatch('session.show', { session: first.sessionId });
   const [{ id }] = detail.resources;
+  observation = id;
   const receipt = await host.runtime.dispatch('message.send', {
     text: 'look again', session: first.sessionId, references: [{ kind: 'resource', id }],
   });
   const result = await host.runtime.sessions.waitRequest(receipt.requestId, wait());
-  assert.equal(result.turn.steps[0].text, 'image attached');
+  assert.equal(result.turn.steps[0].tools[0].name, 'image_view');
+  assert.equal(result.turn.steps[1].text, 'image attached');
   assert.ok(readFileSync(detail.resources[0].path).equals(Buffer.from(png, 'base64')));
 });
 
@@ -3371,4 +3379,241 @@ test('start and stop manage one background service with a reusable Web address',
     try { await command('stop') }
     finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }) }
   }
+});
+
+const mediaPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+async function mediaFixture(t, respond, media) {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'media', path: folder });
+  const requests = [];
+  const url = await fakeProvider(t, (body, req) => {
+    requests.push(body);
+    return respond(body, requests.length, req);
+  });
+  await choose(runtime, url);
+  if (media) await runtime.dispatch('model.media', { providerId: 'local', modelId: 'fixture', media });
+  const { id } = await runtime.dispatch('session.new', { workspace: workspace.id, name: 'Media', permissionMode: 'full' });
+  const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, session: id, input });
+  async function send(text, references = []) {
+    const sent = await runtime.dispatch('message.send', { session: id, text, references });
+    await runtime.dispatch('message.wait', { requestId: sent.requestId });
+    const turn = (await runtime.dispatch('session.show', { id })).turns.at(-1);
+    assert.equal(turn.status, 'complete', JSON.stringify(turn).slice(-1300));
+    return turn;
+  }
+  const bytes = async id => readFileSync((await runtime.dispatch('resource.describe', { id })).path);
+  return { runtime, folder, invoke, send, bytes, requests, id };
+}
+
+test('media replies persist ordered blocks and require an explicit observation on reuse', async t => {
+  let resource;
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,' + mediaPng } };
+  const { folder, runtime, invoke, send, bytes, requests, id } = await mediaFixture(t, (_, n) => {
+    if (n === 1) return text([{ type: 'text', text: '前' }, image, { type: 'text', text: '后' }, image]);
+    if (n === 2) return called('image_view', { resource });
+    if (n === 3) return text('ok');
+    if (n === 4) return text([image]);
+    return [{ choices: [{ delta: { audio: { data: 'AQI=', transcript: '一' } } }] },
+      { choices: [{ delta: { audio: { data: 'AwQ=', transcript: '二' } }, finish_reason: 'stop' }] }];
+  });
+  const result = await send('image');
+  assert.deepEqual(result.steps[0].content.map(b => b.type), ['text', 'image', 'text', 'image']);
+  resource = result.steps[0].content[1].resource;
+  assert.equal((await bytes(resource)).toString('base64'), mediaPng);
+  assert.ok(!JSON.stringify(result).includes(mediaPng));
+  await send('read', [{ kind: 'resource', id: resource }]);
+  assert.ok(!JSON.stringify(requests[1]).includes(mediaPng));
+  assert.ok(JSON.stringify(requests[2]).includes(mediaPng));
+  const only = await send('image only');
+  assert.equal(only.steps[0].content[0].type, 'image');
+  const sound = (await send('audio only')).steps[0].content[0];
+  assert.equal(sound.transcript, '一二');
+  assert.deepEqual([...(await bytes(sound.resource)).subarray(44)], [1, 2, 3, 4]);
+  assert.ok(!JSON.stringify(requests[4]).includes(mediaPng));
+  await invoke('file_write', { mode: 'create', path: 'saved.png', resource });
+  assert.equal(readFileSync(join(folder, 'saved.png')).toString('base64'), mediaPng);
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const saved = await reopened.dispatch('session.show', { id });
+    assert.equal(saved.turns.at(-1).steps[0].content[0].resource, sound.resource);
+    assert.ok(saved.resources.some(item => item.id === sound.resource));
+  } finally { await reopened.close() }
+});
+
+test('media generation routes only explicit prompts, returns one resource and skips replay', async t => {
+  const { send, requests, bytes } = await mediaFixture(t, (body, n, req) => {
+    if (n === 1) return called('image_generate', { prompt: 'a tree' });
+    if (req.url === '/v1/images/generations') return response => response.end(JSON.stringify({ data: [{ b64_json: mediaPng }] }));
+    return text('done');
+  }, { imageOutput: true, imageApi: 'images' });
+  const turn = await send('private conversation');
+  assert.equal(requests[1].prompt, 'a tree');
+  assert.equal(requests[1].messages, undefined);
+  assert.ok(!JSON.stringify(requests[2]).includes(mediaPng));
+  const block = turn.steps[0].content[0];
+  assert.equal((await bytes(block.resource)).toString('base64'), mediaPng);
+  assert.deepEqual(turn.steps[0].tools[0].result.resources, [block.resource]);
+});
+
+test('media tools preserve sample boundaries, presentation frames and native clip scope', async t => {
+  try { await run('ffmpeg', ['-version']); await run('ffprobe', ['-version']) }
+  catch { t.skip('FFmpeg and ffprobe required'); return }
+  const { folder, invoke, send, requests, bytes } = await mediaFixture(t, (_, n) => n === 1 ?
+    called('audio_listen', { path: 'impulses.wav', unit: 'sample', start: 48000, end: 52800, channel: 0 }) : text('heard'),
+  { audioInput: true, videoInput: true, videoAudio: true });
+  for (const rate of [44100, 48000]) {
+    const raw = Buffer.alloc(rate * 2 * 4);
+    raw.writeInt16LE(16384, rate * 4);
+    raw.writeInt16LE(-8192, rate * 4 + 2);
+    writeFileSync(join(folder, 'pcm'), raw);
+    await run('ffmpeg', ['-v', 'error', '-y', '-ar', String(rate), '-ac', '2', '-f', 's16le', '-i', 'pcm', 'impulses.wav'], { cwd: folder });
+    const path = 'impulses.wav';
+    const single = await invoke('audio_listen', { path, sample: rate });
+    assert.deepEqual(single.value.data[0].values, [.5, -.25]);
+    const left = await invoke('audio_listen', { path, unit: 'sample', start: rate - 1, end: rate, channel: 0, mode: 'samples' });
+    const right = await invoke('audio_listen', { path, start: 1, duration: .01, channel: 0, mode: 'samples' });
+    assert.equal(left.value.end, right.value.start);
+    assert.equal(right.value.data.length, rate / 100);
+    assert.equal(right.value.data[0].values[0], .5);
+    const points = await invoke('audio_listen', { path, samples: [0, rate, 2 * rate - 1], channel: 1 });
+    assert.deepEqual(points.value.data.map(d => d.values), [[0], [-.25], [0]]);
+    const peaks = await invoke('audio_listen', { path, mode: 'analysis' });
+    assert.deepEqual(peaks.value.data[0].channels.map(c => c.peakSample), [rate, rate]);
+    const clips = await invoke('audio_listen', { path, every: 1, segment: .01 });
+    assert.equal(clips.value.segments[1].start, rate);
+    assert.equal((await bytes(clips.resources[1])).readInt16LE(44), 16384);
+  }
+  await send('listen', [{ kind: 'file', path: join(folder, 'impulses.wav') }]);
+  assert.ok(!JSON.stringify(requests[0].messages).includes('input_audio'));
+  const part = requests[1].messages.at(-1).content[1];
+  const wav = Buffer.from(part.input_audio.data, 'base64');
+  assert.equal(wav.length, 44 + 4800 * 2);
+  assert.equal(wav.readInt16LE(44), 16384);
+  const path = 'flash.mp4';
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=64x36:r=10:d=1', '-i', 'impulses.wav',
+    '-vf', "drawbox=color=white:t=fill:enable='eq(n,4)',setpts='if(gte(N,5),PTS+2,PTS)'", '-fps_mode', 'vfr',
+    '-c:v', 'libx264', '-bf', '2', '-c:a', 'aac', path], { cwd: folder });
+  const info = await invoke('media_inspect', { path, index: true });
+  assert.equal(info.value.index.variable, true);
+  assert.equal(info.value.index.count, 10);
+  const analysis = await invoke('video_watch', { path, mode: 'analysis' });
+  assert.equal(analysis.value.scanned, 10);
+  assert.equal(analysis.value.largestChanges[0].frame, 4);
+  const frames = await invoke('video_watch', { path, frames: [0, 4, 5, 9] });
+  assert.deepEqual(frames.value.frames.map(f => f.pts), [0, .4, .7, 1.1]);
+  const sound = await invoke('audio_listen', { path, videoFrame: 4, mode: 'analysis' });
+  assert.deepEqual([sound.value.start, sound.value.end], [19200, 33600]);
+  const still = await invoke('video_watch', { path, at: .6 });
+  assert.equal(still.value.frames[0].ordinal, 5);
+  assert.deepEqual(await bytes(still.resources[0]), await bytes(frames.resources[1]));
+  const thumb = await invoke('image_view', { resource: still.resources[0], width: 16 });
+  assert.equal((await bytes(thumb.resources[0])).readUInt32BE(16), 16);
+  const range = await invoke('video_watch', { path, start: 3, end: 6, unit: 'frame', mode: 'frames' });
+  assert.deepEqual(range.value.frames.map(f => f.frame), [3, 4, 5]);
+  const paced = await invoke('video_watch', { path, every: 3, unit: 'frame' });
+  assert.deepEqual(paced.value.frames.map(f => f.frame), [0, 3, 6, 9]);
+  for (const includeAudio of [false, true]) {
+    const clip = await invoke('video_watch', { path, start: 2, end: 6, unit: 'frame', includeAudio });
+    const decoded = await invoke('media_inspect', { resource: clip.resources[0], index: true });
+    assert.equal(decoded.value.index.count, 4);
+    assert.equal(decoded.value.index.lastPts, .5);
+    assert.equal(decoded.value.tracks.find(item => item.type === 'video').duration, .6);
+    assert.equal(decoded.value.tracks.some(item => item.type === 'audio'), includeAudio);
+  }
+});
+
+test('media interruption retains committed images, drops incomplete audio and does not rebill', async t => {
+  const { runtime, id, requests, bytes } = await mediaFixture(t, () => response => {
+    response.setHeader('content-type', 'text/event-stream');
+    const delta = { images: [{ id: 'one', image_url: { url: 'data:image/png;base64,' + mediaPng } }], audio: { data: 'AQA=' } };
+    response.end('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n');
+  });
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'image and audio' });
+  const { turn } = await runtime.dispatch('message.wait', { requestId });
+  assert.equal(turn.status, 'failed');
+  assert.equal(requests.length, 1);
+  assert.deepEqual(turn.steps.flatMap(step => step.content?.map(b => b.type) ?? []), ['image']);
+  assert.equal((await bytes(turn.steps[0].content[0].resource)).toString('base64'), mediaPng);
+  assert.doesNotMatch(JSON.stringify(turn), /base64|receivedMedia|pendingMedia/);
+});
+
+test('media dedicated selection only routes explicit generation, never a private conversation', async t => {
+  const received = [];
+  const url = await fakeProvider(t, (body, req) => {
+    received.push({ body, path: req.url });
+    return response => response.end(JSON.stringify({ data: [{ b64_json: mediaPng }] }));
+  });
+  const { runtime, send, requests } = await mediaFixture(t, (_, n) => n === 1 ? called('image_generate', { prompt: 'tree' }) : text('done'));
+  await runtime.dispatch('provider.set', { id: 'artist', name: 'Artist', url, protocol: 'openai-chat',
+    customModels: [{ id: 'draw', media: { tools: false, imageOutput: true, imageApi: 'images' } }] });
+  await runtime.dispatch('model.media', { providerId: 'artist', modelId: 'draw',
+    media: { tools: false, imageOutput: true, imageApi: 'images' }, imageDefault: true });
+  await runtime.dispatch('provider.use', { id: 'local' });
+  const turn = await send('private details');
+  assert.deepEqual(received, [{ path: '/v1/images/generations', body: { model: 'draw', prompt: 'tree', n: 1 } }]);
+  assert.equal(turn.steps[0].content[0].type, 'image');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].tools.some(t => t.function.name === 'audio_generate'), false);
+  assert.ok(!JSON.stringify(requests[1]).includes(mediaPng));
+});
+
+test('media input honors capability and byte limits, leaves numeric evidence and denies another session', async t => {
+  try { await run('ffmpeg', ['-version']); await run('ffprobe', ['-version']) }
+  catch { t.skip('FFmpeg and ffprobe required'); return }
+  const { requests, runtime, folder, send, invoke, id } = await mediaFixture(t, (_, n) =>
+    n % 2 === 1 ? called('audio_listen', { path: 'tone.wav', duration: .05 }) : text('ok'));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1500:sample_rate=48000:duration=1', 'tone.wav'], { cwd: folder });
+  const turn = await send('listen');
+  assert.match(requests[1].messages.at(-1).content, /未发送/);
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /input_audio/);
+  await runtime.dispatch('model.media', { providerId: 'local', modelId: 'fixture', media: { audioInput: true, maxInputBytes: 256 } });
+  await send('again');
+  assert.match(requests[3].messages.at(-1).content, /大小上限/);
+  assert.doesNotMatch(JSON.stringify(requests[3].messages), /input_audio/);
+  const spectrum = await invoke('audio_listen', { path: 'tone.wav', mode: 'spectrum', unit: 'sample', end: 2048 });
+  assert.equal(spectrum.value.data[0].channels[0].frequencies[0].hz, 1500);
+  const resource = turn.steps[0].tools[0].result.resources[0];
+  const other = await runtime.dispatch('session.new', { name: 'not shared' });
+  assert.notEqual(id, other.id);
+  await assert.rejects(runtime.dispatch('tool.invoke', { session: other.id, name: 'media_inspect', input: { resource } }), /访问范围/);
+});
+
+test('media restart resumes a pending provider job without submitting a second generation', async t => {
+  const calls = [];
+  const server = createServer((req, res) => {
+    calls.push([req.method, req.url]);
+    req.resume();
+    if (req.method === 'POST') {
+      res.writeHead(202, { location: '/v1/jobs/render-1', 'retry-after': '20' });
+      res.end();
+    } else {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ b64_json: mediaPng }] }));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections() });
+  const { runtime, folder, id } = await mediaFixture(t, (_, n) => n === 1 ? called('image_generate', { prompt: 'tree' }) : text('ready'));
+  await runtime.dispatch('provider.set', { id: 'artist', name: 'Artist', url: 'http://127.0.0.1:' + server.address().port + '/v1',
+    protocol: 'openai-chat', customModels: [{ id: 'draw' }] });
+  await runtime.dispatch('model.media', { providerId: 'artist', modelId: 'draw',
+    media: { tools: false, imageOutput: true, imageApi: 'images' }, imageDefault: true });
+  await runtime.dispatch('provider.use', { id: 'local' });
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'deliver image' });
+  const signal = AbortSignal.timeout(15000);
+  while (!runtime.store.read().sessions.find(s => s.id === id).turns[0]?.steps[0]?.tools[0]?.mediaJob) {
+    await delay(20, undefined, { signal });
+  }
+  await runtime.close();
+  const restarted = new RunningTree(join(folder, 'data'));
+  try {
+    await restarted.prepare();
+    const { turn } = await restarted.dispatch('message.wait', { requestId });
+    assert.equal(turn.status, 'complete');
+    assert.equal(turn.steps[0].content[0].type, 'image');
+    assert.equal(turn.steps[0].tools[0].mediaJob, undefined);
+    assert.deepEqual(calls, [['POST', '/v1/images/generations'], ['GET', '/v1/jobs/render-1']]);
+  } finally { await restarted.close() }
 });

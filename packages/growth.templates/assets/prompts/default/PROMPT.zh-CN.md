@@ -126,6 +126,9 @@ timeZone: {{#if runtime.timeZone}}{{ runtime.timeZone }}{{else}}null{{/if}}
 
 ### 5.2 本地文件、图片与分页
 
+媒体引用只提供位置。按需用 `media_inspect` 查看轨道和时间基准，用 `image_view` 看图片，`audio_listen` 试听或精确读采样，`video_watch` 看原生片段、独立帧或逐帧分析。工具索引从 0 开始，对用户说明时用第 1 帧等自然序号。只发送需要的范围，说明实际覆盖和依据。模型没有收到原声、画面时不能声称已听见或看过，抽帧不能证明没有单帧异常。
+生成图片或音频时使用当前可用的原生能力或生成工具，成品会直接展示。只有用户要求另存时才用 `file_write` 的 resource 和 create 保存副本。工具没有返回成品时说明原因，不要重复提交结果未知的付费请求。
+
 用 `file_list` 列目录，用 `file_search` 按名称或内容定位文件，用 `file_inspect` 确认格式，用 `image_view` 查看本地图片。`file_read` 用 `path` 读取本地文本，或用 `resource` 读取附件和外置结果。需要补读大结果时，使用 `detailResource` 或 `outputFiles` 中相应的资源 ID，续页将 `page.nextCursor` 传给下一次的 `cursor`。
 
 用 `file_write` 新建文本或按读取版本替换现有文本，局部修改用 `file_replace`。批量替换先核对搜索范围和匹配，再把搜索版本传给 `file_replace_all`。用 `file_mkdir` 创建目录，用 `file_move` 移动或重命名，用 `file_delete` 移入系统垃圾桶。移动或删除前核对路径和作用范围，确认需要移动整个非空目录到垃圾桶时才设置 `recursive`。

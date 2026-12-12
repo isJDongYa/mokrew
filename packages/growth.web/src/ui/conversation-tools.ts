@@ -153,6 +153,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     for (const id of resources) {
       const asset = app.state?.resources.find(resource => resource.id === id);
       const link = resourceTarget(display, id, asset?.name ?? app.tr('toolOutput'));
+      if (asset?.mediaOrigin === 'generated') { attachments.append(link); continue }
       if (asset?.mime.startsWith('image/')) {
         const figure = element('figure', 'tool-image');
         const image = element('img');
@@ -169,6 +170,18 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
         }).catch(() => {
           if (!signal.aborted) image.replaceWith(element('p', 'tool-output-note', app.tr('imageLoadFailed')));
         });
+      } else if (asset?.mediaOrigin === 'observation' && /^(audio|video)\//u.test(asset.mime)) {
+        const player = asset.mime.startsWith('audio/') ? element('audio') : element('video');
+        player.controls = true;
+        player.preload = 'metadata';
+        player.setAttribute('aria-label', asset.name);
+        attachments.append(player, link);
+        void app.resourceBlob(id, signal).then(blob => {
+          if (signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          imageUrls.add(url);
+          player.src = url;
+        }).catch(() => { if (!signal.aborted) player.remove() });
       } else attachments.append(link);
     }
     for (const view of result.views?.slice(1) ?? []) attachments.append(resultTarget(display, view));

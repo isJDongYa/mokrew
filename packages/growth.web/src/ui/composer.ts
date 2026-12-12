@@ -354,6 +354,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     }, 'x');
     const open = button(name, () => app.act(() => app.openConversationReference(item, currentSession())), undefined, 'composer-reference-open');
     open.replaceChildren(badge, filename);
+    const duration = item.kind === 'resource' && app.state?.resources.find(asset => asset.id === item.id)?.duration;
+    if (duration) open.append(element('small', '', Math.floor(duration / 60) + ':' + String(Math.floor(duration % 60)).padStart(2, '0')));
     chip.append(open, remove);
     return chip;
   }

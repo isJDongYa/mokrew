@@ -18,7 +18,7 @@ import { installDirectory } from './installation.js';
 import { openRuntimeChannel, RuntimeChannel } from './runtime-channel.js';
 
 const greeting = Buffer.from('MOKREW-SSH/1\n');
-const relayHeaders = ['content-type', 'content-disposition', 'content-length', 'cache-control', 'x-accel-buffering'];
+const relayHeaders = ['accept-ranges', 'content-range', 'content-type', 'content-disposition', 'content-length', 'cache-control', 'x-accel-buffering'];
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 function sshExecutable(): string | undefined {
@@ -245,11 +245,11 @@ export class SshRuntime implements RuntimeRelay {
     } finally { askpass.close() }
   }
 
-  request(...[entry, method, path, body, signal]: Parameters<RuntimeRelay['request']>): ReturnType<RuntimeRelay['request']> {
+  request(...[entry, method, path, body, signal, range]: Parameters<RuntimeRelay['request']>): ReturnType<RuntimeRelay['request']> {
     const session = this.session;
     if (!session || this.lifetime.signal.aborted) return Promise.reject(sshUnavailable(this.error ?? 'SSH 连接已断开'));
     return new Promise((resolve, reject) => {
-      const stream = session.request({ ':method': method, ':path': path, 'x-mokrew-entry': entry }, { signal });
+      const stream = session.request({ ':method': method, ':path': path, 'x-mokrew-entry': entry, ...(range ? { range } : {}) }, { signal });
       const response = new PassThrough();
       response.on('error', reject);
       response.once('close', () => { if (!stream.closed) stream.close() });
@@ -291,6 +291,7 @@ export async function serveSshRuntime(endpoint: ServerConnection, follow: (signa
       authorization: 'Bearer ' + endpoint.token,
       'x-mokrew-entry': entry === 'desktop' ? 'web' : entry,
       'x-mokrew-ssh-relay': '1',
+      ...(method === 'GET' && typeof headers.range === 'string' ? { range: headers.range } : {}),
       ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
     } }, response => {
       if (stream.destroyed) { response.destroy(); return }

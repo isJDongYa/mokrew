@@ -1,4 +1,4 @@
-import type { Input, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import type { Input, MediaBlock, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
 import { confirmSubmission, withoutSubmission } from '@mokrew/workbench/session-ui';
@@ -9,6 +9,7 @@ import { button, cursor, element, icon, syncChildren, updateIconButton } from '.
 import type { Anchor, MenuAction } from './dom.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+import { renderMedia, mediaStatus } from './conversation-media.js';
 import { createComposer } from './composer.js';
 import { goalFooter } from './session-goal.js';
 import { createApprovalCard } from './approval-card.js';
@@ -239,7 +240,7 @@ interface TurnView {
   stamp: string;
   group: HTMLElement;
   users: Map<string, { stamp: string; row: HTMLElement }>;
-  replies: Map<number, { text: string; view: RenderedMarkdown }>;
+  replies: Map<number | string, { text: string; view: RenderedMarkdown }>;
   thoughts: Map<number, ThoughtView>;
   tools: Map<string, { stamp: string; view: ToolExecution }>;
   toolLists: Map<number, HTMLElement>;
@@ -353,14 +354,17 @@ function renderReply(app: Workbench, text: string): RenderedMarkdown {
 function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
   resume?: HTMLButtonElement): HTMLElement | undefined {
   const copyable = ['complete', 'failed', 'stopped'].includes(turn.status)
-    && turn.steps.some(step => step.kind === 'assistant' && (step.text.trim() || step.tools.length));
+    && turn.steps.some(step => step.kind === 'assistant' && (step.text.trim() || step.content?.length || step.tools.length));
   if (!copyable && !resume && !diagnostics.length) return undefined;
 
   function copy(markdown: boolean): void {
     const parts: string[] = [];
     for (const step of turn.steps) {
       if (step.kind !== 'assistant') continue;
-      if (step.text.trim()) parts.push(markdown ? step.text.trim() : markdownPlainText(step.text));
+      for (const block of step.content ?? [{ type: 'text', text: step.text }]) {
+        if (block.type === 'text') parts.push(markdown ? block.text.trim() : markdownPlainText(block.text));
+        else parts.push('[' + block.name + '] ' + (block.transcript ?? ''));
+      }
       const tools = step.tools.map(tool => {
         const { title, target, statusText } = describeTool(app, session, tool);
         const firstLine = target.split('\n', 1)[0]?.trim() ?? '';
@@ -586,11 +590,19 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           }
           rows.push(origin);
         } else showUser(turn.input, edit);
-        const reply = (index: number, text: string, live: boolean) => {
+        const reply = (index: number | string, text: string, live: boolean) => {
           const old = last?.replies.get(index);
           const rendered = old?.text === text ? old : { text, view: renderReply(app, text) };
           current.replies.set(index, rendered);
           rendered.view.element.classList.toggle('stream', live);
+          rows.push(rendered.view.element);
+        };
+        const showMedia = (block: MediaBlock, prior: string) => {
+          const id = 'media/' + block.resource;
+          const text = JSON.stringify([app.language, block]);
+          const old = last?.replies.get(id);
+          const rendered = old?.text === text ? old : { text, view: renderMedia(app, session, block, prior) };
+          current.replies.set(id, rendered);
           rows.push(rendered.view.element);
         };
         const showThought = (index: number, reasoning: string, live: boolean) => {
@@ -605,7 +617,13 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
             continue;
           }
           if (step.reasoning?.trim()) showThought(index, step.reasoning, false);
-          if (step.text) reply(index, step.text, false);
+          if (step.content?.length) {
+            for (const [position, block] of step.content.entries()) {
+              const id = index + '/' + position;
+              if (block.type === 'text') { if (block.text) reply(id, block.text, false); continue }
+              showMedia(block, step.text);
+            }
+          } else if (step.text) reply(index, step.text, false);
           const toolRows: HTMLElement[] = [];
           for (const tool of step.tools) {
             const key = index + ':' + tool.id;
@@ -627,9 +645,19 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         for (const pending of turn.supplements) showUser(pending, false, app.tr('received'));
         for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false);
         if (turn.id === stream?.turnId && turn.stage === 'model' && (turn.status === 'running' || turn.status === 'stopping')
-          && (stream.text || stream.reasoning?.trim())) {
+          && (stream.text || stream.reasoning?.trim() || turn.receivedMedia?.length)) {
           if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning, turn.status === 'running');
-          if (stream.text) reply(turn.steps.length, stream.text, true);
+          let offset = 0;
+          for (const part of turn.receivedMedia ?? []) {
+            if (part.offset > offset) reply('live/' + offset, stream.text.slice(offset, part.offset), false);
+            showMedia(part.block, stream.text);
+            offset = part.offset;
+          }
+          if (stream.text.length > offset) reply(turn.steps.length, stream.text.slice(offset), true);
+        }
+        if (stream?.turnId === turn.id && stream.media && turn.status === 'running'
+          && (stream.media.type !== 'image' || !turn.receivedMedia?.length || stream.media.phase === 'generating')) {
+          rows.push(mediaStatus(app, stream.media));
         }
         const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);

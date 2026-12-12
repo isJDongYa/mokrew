@@ -20,6 +20,7 @@
         "model.add",
         "model.show",
         "model.use",
+        "model.media",
         "model.reviewText"
       ]
     },
@@ -92,6 +93,7 @@
     "model.add",
     "model.show",
     "model.use",
+    "model.media",
     "model.reviewText"
   ]
 }

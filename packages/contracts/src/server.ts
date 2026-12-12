@@ -39,7 +39,7 @@ export interface RuntimeConnection {
 }
 
 export interface RuntimeRelay {
-  request(entry: EntryName, method: 'GET' | 'POST', path: string, body: string | undefined, signal: AbortSignal):
+  request(entry: EntryName, method: 'GET' | 'POST', path: string, body: string | undefined, signal: AbortSignal, range?: string):
     Promise<{ status: number; headers: Record<string, string>; body: Readable }>;
 }
 

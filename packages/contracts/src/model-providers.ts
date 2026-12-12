@@ -5,7 +5,7 @@ import type { ContextOptions, Model, ModelReply, ModelSelection, Protocol, Provi
 export type ProviderEndpoint = Pick<Provider, 'url' | 'protocol'>;
 export type ProviderModels = ProviderEndpoint & Pick<Provider, 'models' | 'manualModels'>;
 
-export interface CustomModelConfig extends Pick<Model, 'contextWindow' | 'inputLimit' | 'outputLimit'> {
+export interface CustomModelConfig extends Pick<Model, 'contextWindow' | 'inputLimit' | 'outputLimit' | 'media' | 'vision'> {
   id: string;
   levels: string[];
 }

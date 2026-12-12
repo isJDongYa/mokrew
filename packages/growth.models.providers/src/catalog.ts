@@ -30,7 +30,7 @@ const gptLongLimits = { contextWindow: 1_050_000, inputLimit: 922_000, outputLim
 const gpt400KLimits = { contextWindow: 400_000, inputLimit: 272_000, outputLimit: 128_000 };
 const gpt41Limits = { contextWindow: 1_047_576, outputLimit: 32_768, vision: true };
 // GenerateContent uses the model's output_token_limit as the default.
-const geminiLimits = { inputLimit: 1_048_576, outputLimit: 65_536, defaultOutputTokens: 65_536, vision: true };
+const geminiLimits = { media: { audioInput: true, videoInput: true, videoAudio: true }, inputLimit: 1_048_576, outputLimit: 65_536, defaultOutputTokens: 65_536, vision: true };
 const deepseekLimits = { contextWindow: 1_048_576, outputLimit: 393_216, defaultOutputTokens: 65_536 };
 const deepseekThinking: ThinkingCapability = { reasoning: true, adjustable: true, levels: ['none', ...deepseekEffort],
   outputTokensByLevel: { none: 8_192, max: 131_072 } };

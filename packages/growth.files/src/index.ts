@@ -1,7 +1,8 @@
 import { FileTools } from './file-tools.js';
 import { FileChanges } from './file-changes.js';
 import { resources, workspace, documentState, toolkit } from '@mokrew/contracts/domain';
-import { file } from '@mokrew/contracts/environment-traits';
+import { file, processPipe } from '@mokrew/contracts/environment-traits';
+import { installMediaTools } from './media-tools.js';
 import type { Wiring } from '@mokrew/growth';
 import type { GrowthContext } from '@mokrew/growth/module';
 
@@ -10,7 +11,9 @@ export function start(wiring: Wiring, { store }: GrowthContext): FileChanges {
   const workspaces = wiring.use(workspace);
   const documents = wiring.use(documentState);
   const files = wiring.use({ ...file, operations: [...file.operations, 'atomicWriteNew', 'lstatSync', 'trashItem', 'watch'] });
-  new FileTools(store.directory, wiring.use(toolkit), files, attachments,
+  const tools = wiring.use(toolkit);
+  installMediaTools(tools, files, attachments, wiring.use(processPipe), store.directory);
+  new FileTools(store.directory, tools, files, attachments,
     (from, to, project) => store.write(next => {
       attachments.movedIn(next, from, to, project);
       workspaces.movePathsIn(next, project);

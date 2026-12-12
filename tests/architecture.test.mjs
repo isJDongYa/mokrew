@@ -612,6 +612,13 @@ test('workbench event snapshots and scoped bytes use the selected entry with the
     assert.equal(bound('mokrew.cli', 'mokrew.entry', 'mokrew.entry'), false);
     const file = await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli' } });
     assert.equal(await file.text(), 'scoped asset');
+    for (const [range, text, expected] of [['bytes=2-4', 'ope', '2-4'], ['bytes=-5', 'asset', '7-11'], ['bytes=7-', 'asset', '7-11']]) {
+      const part = await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli', range } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get('content-range'), 'bytes ' + expected + '/12');
+      assert.equal(await part.text(), text);
+    }
+    assert.equal((await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli', range: 'bytes=12-' } })).status, 416);
     assertEntry('cli');
     await read.cancel();
   } finally { stop.abort(); await host.close() }

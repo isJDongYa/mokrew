@@ -3,7 +3,7 @@ import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/c
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { integer, obj } from '@mokrew/contracts/json-values';
 import type { CustomModelConfig, ModelBudgetRequest, ModelProviders } from '@mokrew/contracts/model-providers';
-import type { ContextOptions, Model, ModelSelection, Provider, Thinking } from '@mokrew/contracts/schema';
+import type { ContextOptions, MediaCapabilities, Model, ModelSelection, Provider, Thinking } from '@mokrew/contracts/schema';
 import { named, optionalString, providerModels, record, selectedModel, selectedProviderId, string, withDefaultThinking } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -27,6 +27,37 @@ function thinkingFrom(value: unknown): Thinking | undefined {
   return Object.keys(result).length ? result : undefined;
 }
 
+function capabilities(value: unknown): MediaCapabilities {
+  const config = record(value, '媒体能力');
+  const result: MediaCapabilities = {};
+  for (const key of ['imageInput', 'audioInput', 'videoInput', 'videoAudio', 'imageOutput', 'audioOutput', 'tools'] as const) {
+    if (config[key] === undefined) continue;
+    if (typeof config[key] !== 'boolean') throw new Error('请检查模型能力 ' + key);
+    result[key] = config[key];
+  }
+  if (result.videoAudio && !result.videoInput) throw new Error('请先启用视频输入');
+  for (const key of ['maxInputBytes', 'maxDuration'] as const) {
+    if (config[key] === undefined) continue;
+    const number = integer(config[key]);
+    if (!number || number < 0) throw new Error('媒体大小和时长必须是正整数');
+    result[key] = number;
+  }
+  if (config.voice) result.voice = string(config.voice, '音色');
+  if (config.imageApi === 'model' || config.imageApi === 'images') result.imageApi = config.imageApi;
+  if (config.audioApi === 'model' || config.audioApi === 'speech') result.audioApi = config.audioApi;
+  return result;
+}
+
+function validateCapabilities(protocol: Provider['protocol'], media: MediaCapabilities) {
+  const openai = protocol === 'openai-chat' || protocol === 'openai-responses';
+  if ((media.videoInput || media.audioInput) && protocol !== 'gemini-generate' && protocol !== 'openai-chat') {
+    throw new Error('该协议暂不支持原生音频或视频输入');
+  }
+  if (!openai && (media.imageApi === 'images' || media.audioApi === 'speech')) throw new Error('专用接口需要 OpenAI 兼容协议');
+  if (protocol === 'anthropic-messages' && (media.imageOutput || media.audioOutput)) throw new Error('该协议暂不支持媒体输出');
+  if (protocol === 'openai-responses' && media.audioOutput && media.audioApi !== 'speech') throw new Error('Responses 请使用语音合成接口');
+}
+
 function customModelConfigs(value: unknown): CustomModelConfig[] {
   if (!Array.isArray(value) || !value.length) throw new Error('请填写至少一个模型 ID');
   const ids = new Set<string>();
@@ -44,6 +75,8 @@ function customModelConfigs(value: unknown): CustomModelConfig[] {
       if (!limit) throw new Error('模型 ' + id + ' 的' + label + '需要是正整数');
       config[field] = limit;
     }
+    if (model.media !== undefined) config.media = capabilities(model.media);
+    if (typeof model.vision === 'boolean') config.vision = model.vision;
     return config;
   });
 }
@@ -60,7 +93,12 @@ export class Models {
     const included = new Set(models.map(model => model.id));
     // Preserve model entries saved by earlier versions as local additions.
     const manualModels = providerModels(provider).filter(model => !included.has(model.id));
-    return { id, name, url, protocol, presetId, modelSource, secret, models, manualModels };
+    const configure = (model: Model) => {
+      const media = provider.mediaOverrides?.[model.id] ?? model.media;
+      return media ? { ...model, media, vision: media.imageInput ?? model.vision } : model;
+    };
+    return { id, name, url, protocol, presetId, modelSource, secret, mediaOverrides: provider.mediaOverrides,
+      models: models.map(configure), manualModels: manualModels.map(configure) };
   }
   publicProvider(provider: Provider): Omit<Provider, 'secret'> & { hasKey: boolean } {
     const { secret, ...publicFields } = this.withCatalog(provider);
@@ -91,16 +129,21 @@ export class Models {
       manualModels: defaults ? this.withCatalog(defaults).manualModels : [],
     };
     const endpointChanged = defaults && (defaults.url !== url || defaults.protocol !== protocol);
+    if (!endpointChanged && defaults?.mediaOverrides) provider.mediaOverrides = { ...defaults.mediaOverrides };
     const configs: CustomModelConfig[] | undefined = customModels ?? (provider.modelSource === 'custom' && endpointChanged
       ? provider.manualModels.map(model => ({ id: model.id, levels: model.thinking.levels ?? [] })) : undefined);
     if (configs) {
       const known = { ...provider, models: [...this.adapters.catalogModels(provider)],
         manualModels: endpointChanged ? [] : provider.manualModels };
-      provider.manualModels = configs.map(({ id: modelId, levels, contextWindow, inputLimit, outputLimit }) => {
+      provider.manualModels = configs.map(({ id: modelId, levels, contextWindow, inputLimit, outputLimit, media, vision }) => {
+        if (media) {
+          validateCapabilities(provider.protocol, media);
+          (provider.mediaOverrides ??= {})[modelId] = media;
+        }
         const model = this.adapters.resolveModel(known, { providerId: id, modelId });
         const saved = known.manualModels.find(item => item.id === modelId);
         return {
-          ...model,
+          ...model, vision: vision ?? saved?.vision ?? model.vision, media: media ?? saved?.media ?? model.media,
           contextWindow: contextWindow ?? saved?.contextWindow ?? model.contextWindow,
           inputLimit: inputLimit ?? saved?.inputLimit ?? model.inputLimit,
           outputLimit: outputLimit ?? saved?.outputLimit ?? model.outputLimit,
@@ -131,6 +174,11 @@ export class Models {
       const view = this.publicProvider(provider);
       this.store.write(next => {
         next.providers = [...next.providers.filter(entry => entry.id !== provider.id), provider];
+        for (const kind of ['image', 'audio'] as const) {
+          const route = next.mediaModels?.[kind];
+          if (route?.providerId === provider.id && (previous?.url !== provider.url || previous.protocol !== provider.protocol ||
+            !providerModels(provider).some(model => model.id === route.modelId) && provider.modelSource === 'custom')) delete next.mediaModels![kind];
+        }
         if (provider.modelSource === 'custom' && next.defaultModel?.providerId === provider.id) {
           next.defaultModel = selectedModel({ activeProviderId: provider.id, defaultModel: next.defaultModel, providers: [provider] });
         }
@@ -208,10 +256,29 @@ export class Models {
     return withDefaultThinking(selection, model);
   }
 
+  configureMedia(args: Record<string, unknown>) {
+    const provider = this.provider(string(args.providerId, '提供商'));
+    const id = string(args.modelId, '模型 ID');
+    if (!providerModels(this.withCatalog(provider)).some(m => m.id === id)) throw new Error('未找到该模型');
+    const media = capabilities(args.media);
+    validateCapabilities(provider.protocol, media);
+    return this.store.write(next => {
+      const saved = next.providers.find(entry => entry.id === provider.id)!;
+      saved.mediaOverrides = { ...saved.mediaOverrides, [id]: media };
+      for (const kind of ['image', 'audio'] as const) {
+        const selected = next.mediaModels?.[kind];
+        const enabled = kind === 'image' ? media.imageOutput : media.audioOutput;
+        const use = args[kind + 'Default'];
+        if (use === true && enabled) (next.mediaModels ??= {})[kind] = { providerId: saved.id, modelId: id };
+        else if ((!enabled || use === false) && selected?.providerId === saved.id && selected.modelId === id) delete next.mediaModels![kind];
+      }
+      return media;
+    });
+  }
   snapshot() {
     const state = this.store.read();
     return { providers: state.providers.map(provider => this.publicProvider(provider)),
-      activeProviderId: selectedProviderId(state), defaultModel: selectedModel(state) };
+      activeProviderId: selectedProviderId(state), mediaModels: state.mediaModels, defaultModel: selectedModel(state) };
   }
   list(provider?: string) {
     const entries = provider ? [this.provider(provider)] : this.store.read().providers;
@@ -326,5 +393,6 @@ export const modelOperations = {
   'model.add': (owner, args) => owner.addModel(args),
   'model.show': (owner, args) => owner.show(string(args.id, '模型 ID'), args.provider),
   'model.use': (owner, args) => owner.use(args),
+  'model.media': (owner, args) => owner.configureMedia(args),
   'model.reviewText': (owner, args, signal) => owner.reviewText(args, signal),
 } satisfies Operations<Models>;

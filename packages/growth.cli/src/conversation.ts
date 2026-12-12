@@ -66,7 +66,9 @@ export function approvalTarget(request: ToolAuthorization, target?: string): App
 
 export function replyText(turn?: Turn): string {
   const last = turn?.steps.findLast(step => step.kind === 'assistant' && !step.tools.length && step.text.trim());
-  return last?.kind === 'assistant' ? last.text : '';
+  const media = turn?.steps.flatMap(step => step.kind !== 'assistant' ? [] : step.content?.flatMap(part => part.type === 'text'
+    ? [] : [`[${part.name} · resource=${part.resource}]${part.transcript ? ' ' + part.transcript : ''}`]) ?? []) ?? [];
+  return [...media, last?.kind === 'assistant' ? last.text : ''].filter(Boolean).join('\n');
 }
 
 export const progressLabels: Record<string, string> = {

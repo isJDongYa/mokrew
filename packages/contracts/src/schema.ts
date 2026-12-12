@@ -33,6 +33,21 @@ export interface Thinking {
   mode?: 'on' | 'off' | 'auto';
   budget?: number;
 }
+export type MediaKind = 'image' | 'audio';
+export interface MediaCapabilities {
+  imageInput?: boolean;
+  audioInput?: boolean;
+  videoInput?: boolean;
+  videoAudio?: boolean;
+  imageOutput?: boolean;
+  audioOutput?: boolean;
+  tools?: boolean;
+  maxInputBytes?: number;
+  maxDuration?: number;
+  voice?: string;
+  imageApi?: 'model' | 'images';
+  audioApi?: 'model' | 'speech';
+}
 export interface Model {
   id: string;
   label: string;
@@ -42,9 +57,11 @@ export interface Model {
   defaultOutputTokens?: number;
   chatOutputLimitField?: 'max_completion_tokens' | 'max_tokens';
   vision?: boolean;
+  media?: MediaCapabilities;
   thinking: ThinkingCapability;
 }
 export interface Provider {
+  mediaOverrides?: Record<string, MediaCapabilities>;
   id: string;
   name: string;
   url: string;
@@ -93,6 +110,9 @@ export interface FileSearchReport {
 }
 export interface FileReplaceReport { paths: string[]; count: number }
 export interface Resource {
+  size?: number;
+  mediaOrigin?: 'generated' | 'observation' | 'reference';
+  duration?: number;
   sourcePath?: string;
   id: string;
   name: string;
@@ -192,7 +212,12 @@ export interface ToolAuthorization {
   targetKind?: ApprovalTarget['kind'];
   decidedAt?: string;
 }
+export interface GenerationJob {
+  target: string;
+  path: string;
+}
 export interface ToolCall {
+  mediaJob?: GenerationJob;
   id: string;
   name: string;
   input: Record<string, unknown>;
@@ -203,9 +228,22 @@ export interface ToolCall {
   authorization?: ToolAuthorization;
   result?: ToolResult;
 }
+export interface TextBlock { type: 'text'; text: string }
+export interface MediaBlock {
+  type: MediaKind;
+  resource: string;
+  name: string;
+  mime: string;
+  transcript?: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+}
+export type ReplyBlock = TextBlock | MediaBlock;
 export interface AssistantStep {
   kind: 'assistant';
   text: string;
+  content?: ReplyBlock[];
   reasoning?: string;
   tools: ToolCall[];
   continuation?: Record<string, unknown>;
@@ -254,6 +292,8 @@ export interface SessionGoal {
   reason?: string;
 }
 export interface Turn {
+  pendingMedia?: MediaKind;
+  receivedMedia?: { offset: number; block: MediaBlock }[];
   id: string;
   input: Input;
   status: 'running' | 'waiting' | 'stopping' | 'stopped' | 'failed' | 'complete';
@@ -365,6 +405,7 @@ export interface WorkbenchRecord {
 }
 
 export interface State {
+  mediaModels?: Partial<Record<MediaKind, ModelSelection>>;
   account?: import('./account.js').SavedAccount;
   conversationEvidenceVersion?: number;
   workbench?: WorkbenchRecord[];
@@ -434,12 +475,18 @@ export function workspaceByReference(state: Pick<State, 'workspaces' | 'workspac
 }
 
 export interface ImagePart { mime: string; data: string; dimensions?: { width: number; height: number } }
+export interface MediaInput { type: 'audio' | 'video'; mime: string; data: string; duration?: number }
+export interface MediaOutput { type: MediaKind; mime: string; data: string; transcript?: string }
+export type OutputBlock = TextBlock | MediaOutput;
+export interface MediaProgress { type: MediaKind; phase: 'generating' | 'receiving' | 'saving'; preview?: string; mime?: string }
+export interface Generation { type: MediaKind; voice?: string; size?: string }
 export type ModelMessage =
-  | { role: 'system' | 'user'; text: string; images?: ImagePart[] }
+  | { role: 'system' | 'user'; text: string; images?: ImagePart[]; media?: MediaInput[] }
   | { role: 'assistant'; text: string; calls?: ModelCall[]; continuation?: Record<string, unknown> }
   | { role: 'tool'; callId: string; name: string; result: ToolResult };
 export interface ModelCall { id: string; name: string; input: Record<string, unknown>; binding?: string }
 export interface ModelReply {
+  content?: OutputBlock[];
   text: string;
   reasoning?: string;
   calls: ModelCall[];
@@ -452,6 +499,12 @@ export interface ToolDescription {
   parameters: Record<string, unknown>;
 }
 export interface ContextOptions {
+  generate?: Generation;
+  mediaJob?: GenerationJob;
+  onMediaJob?: (job: GenerationJob) => void;
+  onMedia?: (progress: MediaProgress) => void;
+  onImage?: (image: MediaOutput) => void;
+  allowImageTool?: boolean;
   select: ModelSelection;
   system: string;
   messages: ModelMessage[];

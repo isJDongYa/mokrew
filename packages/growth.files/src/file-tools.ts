@@ -2,6 +2,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { createHash } from 'node:crypto';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import { decoded, encoded, positive, TextFileReader, versionOf } from '@mokrew/contracts/file-text';
+import { mimeOf } from '@mokrew/contracts/mime';
 import { fileKind } from '@mokrew/contracts/file-format';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { optionalString, string } from '@mokrew/contracts/schema';
@@ -23,10 +24,6 @@ function listOffset(cursor: unknown, version: string): number {
 }
 const listCursor = (version: string, offset: number, total: number) =>
   offset < total ? Buffer.from(version + ':' + offset).toString('base64url') : null;
-const videoMimes: Readonly<Record<string, string>> = {
-  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.ogv': 'video/ogg',
-};
-
 function referencePath(reference: string): string {
   const pathname = decodeURIComponent(reference.split(/[?#]/u, 1)[0] ?? '');
   if (!pathname || pathname.includes('\0') || /^(?:[/\\]|[a-z][a-z\d+.-]*:)/iu.test(pathname)) {
@@ -45,7 +42,7 @@ function readText(path: string, bytes: Buffer, encoding?: string): ReturnType<ty
 
 export class FileTools {
   constructor(directory: string, tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'prepare' | 'scope'>,
-    files: FileEnvironment, resources: Pick<Resources, 'create' | 'prepareRead'>,
+    files: FileEnvironment, resources: Pick<Resources, 'create' | 'prepareRead' | 'get' | 'bytes'>,
     moved: (from: string, to: string, project: (path?: string) => string | undefined) => void) {
     const reader = new TextFileReader(files, checkTextFormat);
     tools.register(tool('file_list', '按稳定顺序列出本地目录的直接子项。通过 nextCursor 续读。', {
@@ -79,7 +76,7 @@ export class FileTools {
         ? resolve(dirname(origin), referencePath(string(args.path, '资源链接')))
         : args.path;
       const path = tools.path(context, target, { mode: 'read', source: origin, workspaceOnly: args.workspaceOnly === true });
-      const preview = args.preview === true;
+      const preview = context.callId === undefined && args.preview === true;
       return tools.plan(context, true, async () => {
         const stat = files.statSync(path);
         const metadata = { path, name: basename(path), size: stat.size, modifiedAt: stat.mtime.toISOString(),
@@ -90,8 +87,10 @@ export class FileTools {
         for await (const chunk of files.createReadStream(path, { end: 8191, signal: context.signal })) chunks.push(chunk as Buffer);
         context.signal.throwIfAborted();
         const suffix = extname(path).toLowerCase();
-        const video = source ? videoMimes[suffix] : undefined;
-        const kind = video ? { kind: 'video' as const, mime: video }
+        const mime = mimeOf(path);
+        const av = (source || preview) && /^(audio|video)\//u.test(mime);
+        if (preview && av && stat.size > 64 * 1024 * 1024) throw new Error('此媒体超过本地预览上限，可在会话中按时间段读取');
+        const kind = av ? { kind: mime.startsWith('video/') ? 'video' : 'audio', mime }
           : source && suffix === '.svg' ? { kind: 'image' as const, mime: 'image/svg+xml' }
           : fileKind(path, Buffer.concat(chunks));
         const value: Record<string, unknown> = { ...kind, ...metadata };
@@ -107,20 +106,9 @@ export class FileTools {
           value.words = source.text.trim() ? source.text.trim().split(/\s+/u).length : 0;
         }
         return {
-          ok: true, text: metadata.name, value: preview && (kind.kind === 'image' || kind.kind === 'video')
+          ok: true, text: metadata.name, value: preview && (kind.kind === 'image' || av)
             ? { ...value, base64: files.readFileSync(path).toString('base64') } : value,
         };
-      });
-    }, true));
-    tools.register(tool('image_view', '按本地路径查看图片，返回图像观察和可在编辑器中打开的源路径。', { path: text }, ['path'], (args, context) => {
-      const path = tools.path(context, args.path, { mode: 'read' });
-      return tools.plan(context, true, () => {
-        const bytes = files.readFileSync(path);
-        const kind = fileKind(path, bytes.subarray(0, 8192));
-        if (kind.kind !== 'image') throw new Error('请选择图片文件');
-        const preview = resources.create(basename(path), bytes, tools.scope(context), kind.mime);
-        return { ok: true, text: path, value: { path, mime: kind.mime }, resources: [preview.id],
-          views: [{ type: 'file', resource: path, name: basename(path) }] };
       });
     }, true));
     tools.register(tool('file_read', '分页读取工作区文本文件、附件或工具的完整输出。提供 path 或 resource，续读使用返回的 page.nextCursor。', {
@@ -138,13 +126,24 @@ export class FileTools {
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       });
     }, true));
-    tools.register(tool('file_write', '以 create 新建本地文本，或以 replace 和读取版本替换现有文本。', {
-      path: text, content: text, version: text, encoding: text,
+    tools.register(tool('file_write', '用 create 新建文本或从 resource 保存已生成的图片、音频，用 replace 和版本替换原文本。', {
+      path: text, content: text, resource: text, version: text, encoding: text,
       mode: { type: 'string', enum: ['create', 'replace'] },
-    }, ['path', 'content', 'mode'], (args, context) => {
+    }, ['path', 'mode'], (args, context) => {
       const path = tools.path(context, args.path, { mode: 'write' });
       const mode = args.mode;
       if (mode !== 'create' && mode !== 'replace') throw new Error('请选择创建或替换文件');
+      if (args.resource !== undefined) {
+        if (mode !== 'create' || args.content !== undefined) throw new Error('请使用 create 单独保存资源');
+        const scope = tools.scope(context);
+        const asset = resources.get(string(args.resource, '资源 ID'), scope);
+        if (asset.mediaOrigin !== 'generated') throw new Error('请选择已生成的图片或音频');
+        if (files.existsSync(path)) throw new Error('目标文件已经存在');
+        return tools.plan(context, false, () => {
+          files.atomicWriteNew(path, resources.bytes(asset.id, scope), 0o644);
+          return { ok: true, text: path, value: { path }, views: [{ type: 'file', resource: path, name: basename(path) }] };
+        }, [{ kind: 'file', value: path }]);
+      }
       if (typeof args.content !== 'string') throw new Error('文件正文必须是文本');
       const content = args.content;
       const version = optionalString(args.version, '文件版本');

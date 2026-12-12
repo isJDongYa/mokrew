@@ -41,7 +41,7 @@ export interface Entry {
   cursor(): EventCursor;
   subscribe(listener: (cursor: EventCursor) => void): () => void;
   recover(): Promise<void>;
-  asset(id: string, signal: AbortSignal): ReturnType<Resources['stream']>;
+  asset(id: string, signal: AbortSignal, range?: string): ReturnType<Resources['stream']>;
   acceptPeer(identity: string, token: string, data: Record<string, unknown>, signal: AbortSignal): ReturnType<Peers['accept']>;
 }
 export type ClientEntry = Pick<Entry, 'dispatch' | 'cursor' | 'subscribe' | 'asset'>;
@@ -101,7 +101,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
       await owner.session.recover();
       void owner.mcp.warm();
     },
-    asset: (id, signal) => owner.resources.stream(id, signal),
+    asset: (id, signal, range) => owner.resources.stream(id, signal, range),
     acceptPeer: (identity, token, data, signal) => owner.peers.accept(identity, token, data, signal),
     release: () => {
       store.listeners.delete(publish);

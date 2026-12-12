@@ -1071,6 +1071,13 @@ export class Workbench {
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
     const localFile = file.path;
+    if (/\.(mp3|wav|ogg|aac|flac|m4a|opus|aiff|mp4|m4v|webm|ogv|mov|mkv|avi)$/iu.test(file.name)) {
+      const preview = output<{ mime: string; base64?: string }>(await invoke(this, 'file_inspect', { path: localFile, preview: true }, workspaceId));
+      if (!preview.base64 || tree !== this.state?.tree) return;
+      const bytes = Uint8Array.from(atob(preview.base64), c => c.charCodeAt(0));
+      this.previewMedia(file.name, preview.mime, URL.createObjectURL(new Blob([bytes], { type: preview.mime })));
+      return;
+    }
     const scoped = { path: localFile, localFile, workspaceId, readOnly: readOnly || file.readOnly, ...owner };
     const files = Object.values(this.content.editors).flatMap(editor => editor.files);
     const alreadyOpen = files.find(tab => tab.localFile === localFile);
@@ -1255,6 +1262,30 @@ export class Workbench {
       this.showReferenceExcerpt(value, true);
     }
   }
+  private previewMedia(name: string, mime: string, url: string) {
+    const dialog = element('dialog', 'provider-form media-preview');
+    const title = element('header');
+    title.append(element('strong', '', name), button(this.tr('close'), () => dialog.close(), 'x'));
+    const player = mime.startsWith('video/') ? element('video') : element('audio');
+    player.controls = true;
+    player.preload = 'metadata';
+    player.setAttribute('aria-label', name);
+    player.src = url;
+    const error = element('p', 'provider-feedback', this.tr('resourceUnavailable'));
+    error.hidden = true;
+    player.addEventListener('error', () => { error.hidden = false });
+    dialog.append(title, player, error);
+    dialog.setAttribute('closedby', 'any');
+    dialog.addEventListener('close', () => {
+      player.pause();
+      player.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      dialog.remove();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   async openResource(id: string, session?: Session): Promise<void> {
     const requestedOwner = session ? { sessionId: session.id } : this.toolOwner;
     const resource = await this.api<Resource>('resource.describe', { id });
@@ -1265,6 +1296,8 @@ export class Workbench {
       });
       if (!value) return;
       await this.openEditorTab({ type: 'document', name: value.name, resource: value.id, workspaceId: session?.workspaceId, ...owner });
+    } else if (/^(audio|video)\//u.test(resource.mime)) {
+      this.previewMedia(resource.name, resource.mime, await this.objectUrl(id));
     } else if (resource.mime.startsWith('image/')) {
       await this.openEditorTab({ type: 'image', name: resource.name, resource: id, mime: resource.mime, ...requestedOwner });
     } else {

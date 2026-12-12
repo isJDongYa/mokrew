@@ -93,7 +93,7 @@
       "trait": { "id": "mokrew.diagnostics", "version": 1, "interaction": "mixed", "operations": ["snapshot", "forRequest", "subscribe"] }
     },
     {
-      "trait": { "id": "mokrew.model", "version": 1, "interaction": "mixed", "operations": ["validateSelection"] }
+      "trait": { "id": "mokrew.model", "version": 1, "interaction": "mixed", "operations": ["validateSelection", "prepareRequest"] }
     },
     {
       "trait": {
@@ -232,6 +232,8 @@
   "tools": [
     "goal_read_parent_turns",
     "goal_check_result",
+    "image_generate",
+    "audio_generate",
     "session_tree",
     "session_read_turns",
     "session_create",

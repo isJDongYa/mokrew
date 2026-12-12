@@ -130,7 +130,7 @@ export function installGoalTools(owner: Sessions): void {
       input: { text: turn.input.text, references: turn.input.references, source: turn.input.source.kind },
       steps: turn.steps.map(step => step.kind === 'supplement'
         ? { text: step.input.text, references: step.input.references, source: step.input.source.kind }
-        : { text: step.text, tools: step.tools.map(call => ({ name: call.name, input: call.input, result: call.result })) }) };
+        : { text: step.text, media: step.content?.filter(b => b.type !== 'text'), tools: step.tools.map(call => ({ name: call.name, input: call.input, result: call.result })) }) };
     return { ok: true, text: JSON.stringify(summary, null, 2) };
   } }), true), enabled });
   owner.toolkit.register({ ...tool('goal_check_result', '逐项核验。仍有可做的事就 continue。全部完成用 complete，能做的已完成且有跳过项用 partial，整个目标都无法实现才用 blocked。', {

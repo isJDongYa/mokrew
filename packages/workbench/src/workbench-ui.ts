@@ -340,6 +340,8 @@ export const words = {
   toolTerminalOpenExternal: ['打开外部终端', 'Open external terminal'], toolTerminalInterrupt: ['中断终端命令', 'Interrupt terminal command'],
   toolTerminalClose: ['关闭终端', 'Close terminal'], toolTerminalConnect: ['连接外部终端', 'Connect external terminal'],
   toolTerminalReattach: ['重新打开终端窗口', 'Reopen terminal window'], toolTerminalControl: ['控制终端', 'Control terminal'],
+  mediaInspect: ['查看媒体信息', 'Inspect media'], audioListen: ['读取音频', 'Read audio'], videoWatch: ['读取视频', 'Read video'],
+  imageGenerate: ['生成图片', 'Generate image'], audioGenerate: ['生成音频', 'Generate audio'],
   toolWebSearch: ['搜索网页', 'Search the web'], toolFileSearch: ['搜索文件', 'Search files'], toolViewImage: ['查看图片', 'View image'],
   toolFileCreate: ['创建文件', 'Create file'], toolFileModify: ['修改文件', 'Modify file'], toolDocumentCreate: ['创建文档', 'Create document'],
   toolTabs: ['查看浏览器标签页', 'List browser tabs'], toolClosePage: ['关闭网页', 'Close webpage'],

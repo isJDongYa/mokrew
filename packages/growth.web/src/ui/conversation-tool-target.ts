@@ -22,6 +22,9 @@ export function toolOperation({ name, input, readOnly }: ToolCall): Operation {
   if (name === 'file_move') return { icon: 'arrow-right-left', color: 'move' };
   if (name === 'file_mkdir') return { icon: 'folder-plus', color: 'create' };
   if (name === 'file_list') return { icon: 'folder-open', color: 'read' };
+  if (name === 'video_watch') return { icon: 'film', color: 'read' };
+  if (name === 'audio_listen' || name === 'audio_generate') return { icon: 'audio-lines', color: name === 'audio_listen' ? 'read' : 'create' };
+  if (name === 'image_generate') return { icon: 'image', color: 'create' };
   if (name === 'image_view') return { icon: 'image', color: 'read' };
   if (name.startsWith('file_')) return { icon: name === 'file_search' ? 'search' : 'file-text', color: 'read' };
   if (name.startsWith('document_')) return { icon: 'file-text',

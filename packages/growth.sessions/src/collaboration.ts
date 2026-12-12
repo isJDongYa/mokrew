@@ -1,5 +1,5 @@
 import { positive } from '@mokrew/contracts/file-text';
-import type { Session, Source, ToolResult, Turn } from '@mokrew/contracts/schema';
+import type { AssistantStep, Session, Source, ToolResult, Turn } from '@mokrew/contracts/schema';
 import { optionalString, string, turnRequestId } from '@mokrew/contracts/schema';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { tool } from '@mokrew/contracts/tool';
@@ -26,6 +26,11 @@ function source(context: ToolContext): Source {
   return { kind: 'session', sessionId: context.session.id, turnId: context.turnId };
 }
 
+function renderAssistant(step: AssistantStep) {
+  return step.content?.map(block => block.type === 'text' ? block.text : '[' + block.name + ' · resource=' + block.resource + ']'
+    + (block.transcript ? ' ' + block.transcript : '')).join('\n') ?? step.text;
+}
+
 function transcript(target: Session, args: Args) {
   const exact = optionalString(args.turnId, '轮次 ID');
   const limit = Math.min(positive(args.limit, 5, '轮次数量'), 20);
@@ -37,14 +42,14 @@ function transcript(target: Session, args: Args) {
     id: turn.id, number: start + index + 1, status: turn.status,
     startedAt: turn.startedAt, endedAt: turn.endedAt, input: turn.input,
     steps: turn.steps.flatMap<{ role: string; text: string }>(step => step.kind === 'supplement' ? [{ role: 'input', ...step.input }]
-      : step.text ? [{ role: 'assistant', text: step.text }] : []),
+      : step.text || step.content?.length ? [{ role: 'assistant', text: renderAssistant(step) }] : []),
   }));
   return { sessionId: target.id, name: target.name, total: target.turns.length,
     nextStart: !exact && start + turns.length < target.turns.length ? start + turns.length + 1 : undefined, turns };
 }
 
 function replies(turn?: Turn) {
-  return turn?.steps.flatMap(step => step.kind === 'assistant' && step.text ? [step.text] : []) ?? [];
+  return turn?.steps.flatMap(step => step.kind === 'assistant' && (step.text || step.content?.length) ? [renderAssistant(step)] : []) ?? [];
 }
 
 export function installSessionTools(owner: Sessions): void {

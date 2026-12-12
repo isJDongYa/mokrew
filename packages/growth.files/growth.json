@@ -75,6 +75,7 @@
     }
   ],
   "environment": [
+    { "trait": { "id": "sand.process", "version": 1, "interaction": "mixed", "operations": ["openPipe"] } },
     {
       "trait": {
         "id": "sand.file",
@@ -110,6 +111,9 @@
     "file_list",
     "file_inspect",
     "image_view",
+    "media_inspect",
+    "audio_listen",
+    "video_watch",
     "file_read",
     "file_write",
     "file_replace",

@@ -1275,3 +1275,101 @@ test('the thinking picker reads model-specific catalog options and shows a sole 
   assert.deepEqual(options('gpt-4.1-mini'), ['default']);
   assert.deepEqual(thinkingChoices({}), [{ label: 'default' }]);
 });
+
+test('media inputs stay native on Gemini and compatible Chat, unsupported protocols fail explicitly', () => {
+  const capable = { ...model, media: { audioInput: true, videoInput: true, videoAudio: true } };
+  const media = [{ type: 'audio', mime: 'audio/wav', data: 'YWJj' }, { type: 'video', mime: 'video/mp4', data: 'ZGVm' }];
+  const options = { ...base, messages: [{ role: 'user', text: 'clip', media }] };
+  const chat = requestFor(provider('openai-chat'), capable, options).body;
+  assert.deepEqual(chat.messages.at(-1).content.slice(1), [
+    { type: 'input_audio', input_audio: { data: 'YWJj', format: 'wav' } },
+    { type: 'video_url', video_url: { url: 'data:video/mp4;base64,ZGVm' } },
+  ]);
+  assert.equal(chat.modalities, undefined);
+  const gemini = requestFor(provider('gemini-generate'), capable, options).body;
+  assert.deepEqual(gemini.contents.at(-1).parts.slice(1), media.map(p => ({ inlineData: { mimeType: p.mime, data: p.data } })));
+  assert.throws(() => requestFor(provider('anthropic-messages'), capable, options), /不支持/);
+  assert.throws(() => requestFor(provider('openai-chat'), model, options), /不支持/);
+});
+
+test('media output preserves Gemini order and WAV parameters, excludes inline bytes from continuation', async () => {
+  const candidate = (...parts) => ({ candidates: [{ content: { parts }, finishReason: 'STOP' }] });
+  const answer = await complete(provider('gemini-generate'), undefined, model, base, async () => events(candidate(
+    { text: 'A' }, { inlineData: { mimeType: 'image/png', data: 'YWJjZA==' } }, { text: 'B' },
+    { inlineData: { mimeType: 'image/jpeg', data: 'YWJjZQ==' } },
+    { inlineData: { mimeType: 'audio/L16;codec=pcm;rate=48000;channels=2', data: 'AQIDBA==' } },
+  )));
+  assert.deepEqual(answer.content.map(b => b.type), ['text', 'image', 'text', 'image', 'audio']);
+  assert.equal(answer.text, 'AB');
+  const wav = Buffer.from(answer.content.at(-1).data, 'base64');
+  assert.equal(wav.readUInt16LE(22), 2);
+  assert.equal(wav.readUInt32LE(24), 48000);
+  assert.deepEqual([...wav.subarray(44)], [1, 2, 3, 4]);
+  assert.doesNotMatch(JSON.stringify(answer.continuation), /inlineData|YWJjZA==/);
+  assert.deepEqual(requestFor(provider('gemini-generate'), model, { ...base, generate: { type: 'audio' } })
+    .body.generationConfig.responseModalities, ['AUDIO']);
+});
+
+test('media response previews are ephemeral and duplicate final images are delivered only once', async () => {
+  const updates = [];
+  const item = { type: 'image_generation_call', id: 'img_1', result: 'YWJjZA==' };
+  const answer = await complete(provider('openai-responses'), undefined, { ...model, media: { imageOutput: true } },
+    { ...base, onMedia: update => updates.push(update) }, async (url, init) => {
+      assert.equal(JSON.parse(init.body).tools.at(-1).type, 'image_generation');
+      return events({ type: 'response.image_generation_call.partial_image', partial_image_b64: 'dGVtcA==' },
+        { type: 'response.output_item.done', output_index: 0, item },
+        { type: 'response.completed', response: { output: [item, item, { type: 'message', content: [{ text: 'done' }] }] } });
+    });
+  assert.equal(updates[0].preview, 'dGVtcA==');
+  assert.deepEqual(answer.content.map(b => b.type), ['image', 'text']);
+  assert.doesNotMatch(JSON.stringify(answer.continuation), /YWJjZA==|dGVtcA==/);
+});
+
+test('media dedicated speech, linked results and partial failures do not resend a generation', async () => {
+  const config = provider('openai-chat');
+  const reply = await complete(config, undefined, { ...model, media: { audioOutput: true, audioApi: 'speech' } },
+    { ...base, generate: { type: 'audio', voice: 'fixture' } }, async (url, init) => {
+      assert.equal(url.pathname, '/v1/audio/speech');
+      assert.deepEqual(JSON.parse(init.body), { model: 'fixture', voice: 'fixture', response_format: 'mp3', input: 'hello' });
+      return new Response('ID3abc', { headers: { 'content-type': 'audio/mpeg' } });
+    });
+  assert.equal(reply.content[0].type, 'audio');
+  let posts = 0, reads = 0;
+  const result = await complete(config, 'key', { ...model, media: { imageOutput: true, imageApi: 'images' } },
+    { ...base, generate: { type: 'image' } }, async (url, init) => {
+      if (init.method === 'POST') {
+        posts++;
+        return Response.json({ data: [{ url: '/art/1' }, { url: 'https://unrelated.invalid/file?secret=foo' }] });
+      }
+      assert.equal(url.pathname, '/art/1');
+      assert.equal(init.headers, undefined);
+      if (!reads++) return new Response(null, { status: 503 });
+      return new Response('abc');
+    });
+  assert.equal(posts, 1);
+  assert.equal(reads, 2);
+  assert.deepEqual(result.content.map(b => b.type), ['image', 'text']);
+  assert.doesNotMatch(JSON.stringify(result), /secret=foo/);
+});
+
+test('media job restart polls the same accepted operation without another POST or persisted download credentials', async () => {
+  const config = provider('openai-chat');
+  const artist = { ...model, media: { imageOutput: true, imageApi: 'images' } };
+  const abort = new AbortController();
+  let saved;
+  const calls = [];
+  const request = async (url, init) => {
+    calls.push([init.method, url.pathname]);
+    if (init.method === 'POST') return new Response(null, { status: 202, headers: { location: '/v1/jobs/123' } });
+    return Response.json({ data: [{ b64_json: 'YWJjZA==' }] });
+  };
+  const options = { ...base, generate: { type: 'image' } };
+  await assert.rejects(complete(config, 'credential', artist, { ...options, signal: abort.signal,
+    onMediaJob(job) { saved = job; abort.abort() } }, request));
+  assert.equal(saved.path, '/v1/jobs/123');
+  assert.doesNotMatch(JSON.stringify(saved), /credential|https?:/);
+  await assert.rejects(complete({ ...config, url: 'https://another.invalid/' }, 'credential', artist, { ...options, mediaJob: saved }, request), /已变化/);
+  const answer = await complete(config, 'credential', artist, { ...options, mediaJob: saved }, request);
+  assert.equal(answer.content[0].type, 'image');
+  assert.deepEqual(calls, [['POST', '/v1/images/generations'], ['GET', '/v1/jobs/123']]);
+});

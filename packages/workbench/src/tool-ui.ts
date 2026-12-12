@@ -8,6 +8,8 @@ const toolLabels: Record<string, Label> = {
   file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'toolFileSearch',
   file_replace: 'toolFileModify', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'moveToTrash',
   file_inspect: 'inspectFile', file_move: 'moveFile', image_view: 'toolViewImage',
+  media_inspect: 'mediaInspect', audio_listen: 'audioListen', video_watch: 'videoWatch',
+  image_generate: 'imageGenerate', audio_generate: 'audioGenerate',
   terminal_run: 'runCommand', internal_terminal_run: 'toolTerminalRunInternal', external_terminal_run: 'toolTerminalRunExternal',
   internal_terminal_list: 'toolTerminalList', external_terminal_list: 'toolTerminalList',
   internal_terminal_open: 'toolTerminalOpen', external_terminal_open: 'toolTerminalOpenExternal',
@@ -111,6 +113,14 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
   const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
   if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
+  else if (['audio_listen', 'video_watch', 'media_inspect'].includes(tool.name)) {
+    const value = obj(result?.value ?? result?.summary);
+    const name = state?.resources.find(resource => resource.id === input.resource)?.name || target;
+    const count = typeof value.start === 'number' && typeof value.end === 'number' ? value.end - value.start : undefined;
+    const detail = Array.isArray(value.frames) ? '#' + value.frames.map(f => obj(f).ordinal).join(', ') :
+      typeof value.duration === 'number' ? Number(value.duration.toFixed(4)) + ' s' : count ? '#' + (Number(value.start) + 1) + '–' + value.end : '';
+    target = join(name, detail);
+  }
   else if (tool.name === 'file_move') target = [path, str(input.to)].filter(Boolean).join(' → ');
   else if (/^(?:internal|external)_browser_/u.test(tool.name)) {
     const page = state?.browser.find(page => page.id === input.id && page.sessionId === session.id);

@@ -9,7 +9,7 @@ import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Models } from '@mokrew/growth.models/models';
-import type { AssistantStep, GoalCheckResult, Input, ModelSelection, ModelUsageAttempt, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
+import type { AssistantStep, GoalCheckResult, Input, MediaProgress, ReplyBlock, ModelSelection, ModelUsageAttempt, PermissionMode, Receipt, Session, Source, State, ToolCall, ToolResult, Turn } from '@mokrew/contracts/schema';
 import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optionalString, record, resumableTurn, selectedModel, sessionPermissionMode, string,
   turnEntry, turnRequestId, workspaceByReference } from '@mokrew/contracts/schema';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
@@ -22,6 +22,7 @@ import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { StaleToolError, tool, ToolExecutionError, UncertainToolError } from '@mokrew/contracts/tool';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { approvalSelection, approvalTargets, approved, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
+import { installGenerationTools, mediaIds, saveBlocks } from './media.js';
 import { installSessionTools } from './collaboration.js';
 import { promptLanguage } from './tasker-prompt.js';
 import { resolveInputReferences } from './reference-input.js';
@@ -110,6 +111,7 @@ function completeCall(call: ToolCall, result: ToolResult): void {
   call.state = 'done';
   call.result = result;
   delete call.readOnly;
+  if (result.ok) delete call.mediaJob;
   if (!call.authorization?.decision) delete call.authorization;
   delete call.uncertainty;
 }
@@ -175,7 +177,7 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
 }
 
 interface Job { controller: AbortController; done: Promise<void> }
-interface ModelOutput { turnId: string; text: string; reasoning?: string }
+interface ModelOutput { turnId: string; text: string; reasoning?: string; media?: MediaProgress }
 type PendingStop = '停用' | '替换';
 
 function publicTurn(turn: Turn): Turn {
@@ -211,7 +213,7 @@ export class Sessions {
     readonly agent: Pick<Agent, 'request' | 'title' | 'tool'>,
     readonly files: Pick<FileEnvironment, 'statSync' | 'readFileSync'>,
     readonly documentSelection: () => Pick<Documents, 'readReferenceSelection'> | undefined,
-    private readonly models: Pick<Models, 'validateSelection'>,
+    private readonly models: Pick<Models, 'validateSelection' | 'prepareRequest'>,
     private readonly diagnostics: DiagnosticPublisher,
     private readonly diagnosticReader: Pick<DiagnosticReader, 'forRequest'>) {
     toolkit.setOutput((context, _channel, chunk) => {
@@ -220,6 +222,19 @@ export class Sessions {
       const text = (prior?.turnId === context.turnId && prior.callId === context.callId ? prior.text : '') + chunk.toString();
       this.toolStreams.set(id, { turnId: context.turnId, callId: context.callId, text: text.slice(-16_000) });
       this.emit();
+    });
+    installGenerationTools(this, models, (context, media) => {
+      const id = context.session.id;
+      if (current(this.live(id))?.id !== context.turnId) return;
+      if (!media) this.streams.delete(id);
+      else if (!context.signal.aborted) this.streams.set(id, { turnId: context.turnId, text: '', media });
+      this.emit();
+    }, (context, job) => {
+      if (!context.callId || context.signal.aborted) return;
+      this.change(context.session.id, context.turnId, (_next, _live, active) => {
+        const call = toolsIn(active)[context.callIndex!];
+        if (call && call.id === context.callId && call.state === 'running') call.mediaJob = job;
+      });
     });
     installSessionTools(this);
     installGoalTools(this);
@@ -277,7 +292,7 @@ export class Sessions {
     const value = this.view(this.get(id, archived));
     const references = new Set(value.turns.flatMap(turn => [
       ...resourceReferenceIds(turn.input.references),
-      ...turn.steps.flatMap(step => step.kind === 'supplement' ? resourceReferenceIds(step.input.references) : step.tools.flatMap(call => call.result?.resources ?? [])),
+      ...turn.steps.flatMap(step => step.kind === 'supplement' ? resourceReferenceIds(step.input.references) : [...mediaIds(step.content), ...step.tools.flatMap(outputResources)]),
       ...(turn.goalCheck?.steps ?? []).flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(outputResources) : []),
     ]));
     return { ...value, resources: [...references].map(reference => this.resources.describe(reference)) };
@@ -772,6 +787,13 @@ export class Sessions {
         stopping.push(this.stop(session.id, session.replacement ? '替换' : '停用'));
         continue;
       }
+      if (turn.pendingMedia && turn.stage === 'model') {
+        this.change(session.id, turn.id, (next, live, active) => {
+          active.steps.push({ kind: 'assistant', text: '媒体生成已中断，结果未知。为避免重复计费未自动重试。', tools: [] });
+          this.finish(next, live, active, 'failed');
+        });
+        continue;
+      }
       const calls = toolsIn(turn);
       if (turn.status !== 'waiting' && calls.every(call => call.state === 'done' || call.state === 'pending')) continue;
       this.change(session.id, turn.id, (next, live, active) => {
@@ -788,7 +810,7 @@ export class Sessions {
           } else if (call.state === 'uncertain') {
             unknown = unknownEffect(next, live, active, call, call.uncertainty ?? 'interrupted');
           } else if (call.state === 'running') {
-            if (call.readOnly) {
+            if (call.readOnly || (call.mediaJob && (call.name === 'image_generate' || call.name === 'audio_generate'))) {
               call.state = 'pending';
               delete call.readOnly;
             }
@@ -1090,6 +1112,20 @@ export class Sessions {
       });
       for (const warning of context.warnings) this.notify(session, turn, warning);
     }, {
+      onImage: image => {
+        if (signal.aborted || this.streams.get(session.id) !== stream) return;
+        const [block] = saveBlocks(this, { sessionId: session.id, workspaceId: session.workspaceId }, [image]);
+        if (!block || block.type !== 'image') return;
+        this.change(session.id, turn.id, (_next, _live, active) => {
+          (active.receivedMedia ??= []).push({ offset: stream.text.length, block });
+        });
+      },
+      onMedia: media => {
+        if (signal.aborted || this.streams.get(session.id) !== stream) return;
+        if (!stream.media) this.change(session.id, turn.id, (_next, _live, active) => { active.pendingMedia = media.type });
+        stream.media = { ...media, preview: media.preview ?? (media.type === stream.media?.type ? stream.media.preview : undefined) };
+        this.emit();
+      },
       onDelta: delta => {
         if (!signal.aborted) { stream.text += delta; this.emit() }
       },
@@ -1099,12 +1135,17 @@ export class Sessions {
     }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info', untilCleared: true }),
     attempt => this.recordUsage(session.id, turn.id, attempt));
     signal.throwIfAborted();
-    if (!reply.text && !reply.calls.length) throw new Error('模型未返回文本或工具调用');
+    if (!reply.text && !reply.content?.length && !reply.calls.length) throw new Error('模型未返回文本、媒体或工具调用');
+    const received = current(this.live(session.id))?.receivedMedia?.map(entry => entry.block) ?? [];
+    const content = reply.content && saveBlocks(this, { sessionId: session.id, workspaceId: session.workspaceId }, reply.content, received);
+    if (received.length) content?.push(...received);
     this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
     this.streams.delete(session.id);
     this.change(session.id, turn.id, (next, live, active) => {
+      delete active.pendingMedia;
+      delete active.receivedMedia;
       const step: AssistantStep = {
-        kind: 'assistant', text: reply.text, reasoning: reply.reasoning, continuation: reply.continuation,
+        kind: 'assistant', content, text: content?.flatMap(b => b.type === 'text' ? [b.text] : []).join('') ?? reply.text, reasoning: reply.reasoning, continuation: reply.continuation,
         continuationModel: reply.continuation ? selection : undefined,
         tools: reply.calls.map(call => ({ ...call, state: 'pending' })),
       };
@@ -1239,7 +1280,16 @@ export class Sessions {
   }
   private recordResult(sessionId: string, turnId: string, index: number, result: ToolResult): void {
     this.change(sessionId, turnId, (_next, _live, active) => {
-      completeCall(this.lastCall(active, index), result);
+      const call = this.lastCall(active, index);
+      completeCall(call, result);
+      if (call.name === 'image_generate' || call.name === 'audio_generate') {
+        const blocks = (result.value as { blocks?: ReplyBlock[] } | undefined)?.blocks;
+        const step = active.steps.findLast(s => s.kind === 'assistant');
+        if (step && blocks?.length && mediaIds(blocks).length) {
+          (step.content ??= step.text ? [{ type: 'text', text: step.text }] : []).push(...blocks);
+          step.text = step.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('');
+        }
+      }
     });
   }
 
@@ -1248,6 +1298,11 @@ export class Sessions {
     if (state === 'stopped' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
       turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, tools: [] });
     }
+    if (turn.receivedMedia?.length) {
+      turn.steps.push({ kind: 'assistant', text: '', tools: [], content: turn.receivedMedia.map(entry => entry.block) });
+      delete turn.receivedMedia;
+    }
+    delete turn.pendingMedia;
     turn.status = state;
     turn.endedAt = now();
     delete session.activeTurnId;
@@ -1408,7 +1463,8 @@ export class Sessions {
     const inputShared = (turn: Turn) => shares(turn.input)
         || turn.supplements.some(shares)
       || turn.steps.some(step => step.kind === 'supplement' && shares(step.input));
-    const outputShared = (turn: Turn) => toolsIn(turn).some(call => outputResources(call).includes(id));
+    const outputShared = (turn: Turn) => turn.steps.some(step => step.kind === 'assistant' && mediaIds(step.content).includes(id))
+      || toolsIn(turn).some(call => outputResources(call).includes(id));
     if (session.goalChecker) {
       const check = current(session);
       const parent = sessions.find(item => item.id === session.parentId);

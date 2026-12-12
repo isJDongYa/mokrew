@@ -923,3 +923,53 @@
   .tool-disclosure { --control-size: 36px; min-block-size: 36px }
   .attachments { max-block-size: 104px }
 }
+
+/* Generated media shares the reading column with Markdown. */
+.reply-media, .reply-media-status {
+  margin: 5px 0;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  justify-self: start;
+  align-self: start;
+  color: var(--secondary);
+  font-size: var(--ui-font-secondary);
+}
+.reply-image, .reply-media-status { inline-size: fit-content }
+.reply-media-zoom { display: block; max-inline-size: 100%; padding: 0; cursor: zoom-in; border-radius: 10px; overflow: hidden }
+.reply-media-zoom img, .reply-media-status img {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: min(68vh, 720px);
+  block-size: auto;
+  object-fit: contain;
+  border-radius: 10px;
+  background: var(--field);
+}
+.reply-media-status img { opacity: .78 }
+.reply-media figcaption, .reply-media-label, .reply-media-actions, .reply-media-status span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.reply-media figcaption { justify-content: space-between; flex-wrap: wrap; padding-block-start: 4px }
+.reply-media-label { font-variant-numeric: tabular-nums; padding-inline: 2px; font-size: var(--ui-font-secondary) }
+.reply-media-actions { gap: 1px; margin-inline-start: auto }
+.reply-media-actions .icon-button { inline-size: 30px; block-size: 30px; color: var(--secondary) }
+.reply-media-actions .icon-button:hover { background: var(--hover); color: var(--text) }
+.reply-media-actions .icon, .reply-media-label .icon { inline-size: 15px; block-size: 15px }
+.reply-media-status span { padding-block: 7px }
+.reply-audio {
+  inline-size: min(100%, 440px);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  border-radius: 12px;
+  padding: 9px 10px 5px;
+}
+.reply-audio audio { display: block; inline-size: 100%; min-inline-size: 0; block-size: 38px }
+.reply-audio details { border-block-start: 1px solid var(--line); margin-block-start: 3px; padding: 7px 3px 4px }
+.reply-audio summary { cursor: pointer }
+.reply-audio p { white-space: pre-wrap; line-height: 1.65; overflow-wrap: anywhere; color: var(--text) }
+.tool-attachments :is(video, audio) { max-inline-size: 100%; max-block-size: 48vh }
+@media (pointer: coarse) {
+  .reply-media-actions .icon-button { inline-size: 40px; block-size: 40px }
+}

@@ -34,7 +34,8 @@ export class Resources {
     const name = string(args.name, '文件名');
     if (typeof args.base64 !== 'string') throw new Error('附件需要字节内容');
     const workspace = optionalString(args.workspace, '工作区');
-    const asset = this.create(name, Buffer.from(args.base64, 'base64'), { workspaceId: workspace ? this.workspaces.workspace(workspace).id : undefined });
+    const asset = this.create(name, Buffer.from(args.base64, 'base64'), { workspaceId: workspace ? this.workspaces.workspace(workspace).id : undefined },
+      mimeOf(name), undefined, { mediaOrigin: 'reference' });
     return this.describe(asset.id);
   }
   importFile(args: Record<string, unknown>) {
@@ -46,16 +47,24 @@ export class Resources {
     const scope = { workspaceId: workspace ? this.workspaces.workspace(workspace).id : undefined };
     return this.describe(this.addPath(path, scope).id);
   }
-  stream(id: string, signal: AbortSignal) {
+  stream(id: string, signal: AbortSignal, range?: string) {
     const asset = this.get(id);
     const path = this.store.resourceFile(asset.file);
-    return { asset, size: this.files.statSync(path).size, body: this.files.createReadStream(path, { signal }) };
+    const size = this.files.statSync(path).size;
+    if (!range) return { asset, size, body: this.files.createReadStream(path, { signal }) };
+    const match = /^bytes=(\d*)-(\d*)$/iu.exec(range);
+    const start = match?.[1] ? Number(match[1]) : Math.max(0, size - Number(match?.[2]));
+    const end = match?.[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) return { asset, size };
+    return { asset, size, start, end, body: this.files.createReadStream(path, { start, end, signal }) };
   }
 
-  create(name: string, bytes: Uint8Array, scope: ResourceScope = {}, mime = mimeOf(name), sourcePath?: string): Resource {
+  create(name: string, bytes: Uint8Array, scope: ResourceScope = {}, mime = mimeOf(name), sourcePath?: string,
+    media?: Pick<Resource, 'mediaOrigin' | 'duration'>): Resource {
     const id = randomUUID();
     const key = createHash('sha256').update(bytes).digest('hex');
-    const asset: Resource = { id, name: basename(name), mime, file: key, sourcePath, ...scope };
+    const asset: Resource = { id, name: basename(name), mime, file: key, sourcePath, ...scope, ...media,
+      ...(media ? { size: bytes.byteLength } : {}) };
     const file = this.store.resourceFile(key);
     if (!this.files.existsSync(file)) {
       this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
@@ -117,7 +126,7 @@ export class Resources {
   }
   private addPath(path: string, scope: ResourceScope): Resource {
     if (!this.files.statSync(path).isFile()) throw new Error('附件必须为文件');
-    return this.create(basename(path), this.files.readFileSync(path), scope, mimeOf(path), path);
+    return this.create(basename(path), this.files.readFileSync(path), scope, mimeOf(path), path, { mediaOrigin: 'reference' });
   }
   movedIn(state: State, from: string, to: string, project: (path?: string) => string | undefined): void {
     for (const asset of state.resources) asset.sourcePath = project(asset.sourcePath);

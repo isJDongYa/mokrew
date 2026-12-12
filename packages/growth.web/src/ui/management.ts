@@ -9,6 +9,7 @@ import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, textButton } from './dom.js';
 import type { Anchor } from './dom.js';
+import { modelMediaEditor } from './model-media.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createLayoutSettings } from './layout-settings.js';
 import { createExternalBrowsersPanel } from './browser-connection.js';
@@ -636,7 +637,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       const value = app.state?.providers.find(item => item.id === providerId);
       const selected = app.state?.defaultModel;
       const active = app.state?.activeProviderId === providerId;
-      const next = JSON.stringify([value, selected, active]);
+      const next = JSON.stringify([value, selected, active, app.state?.mediaModels]);
       if (!value || next === stamp) return;
       stamp = next;
       title.textContent = value.name;
@@ -665,7 +666,14 @@ export function createManagement(app: Workbench, dismiss: () => void) {
             await app.api('model.use', { provider: value.id, modelId: model.id, currentProvider: true });
             await app.refresh();
           }), undefined, 'flat-button');
-        row.append(label);
+        const routes = app.state?.mediaModels;
+        const dedicated = (['image', 'audio'] as const).filter(k => routes?.[k]?.providerId === value.id && routes[k]?.modelId === model.id);
+        if (dedicated.length) label.append(element('small', 'provider-model-id', dedicated.map(k =>
+          app.tr(k === 'image' ? 'imageGenerate' : 'audioGenerate')).join(' · ')));
+        const edit = button(app.language === 'en-US' ? 'Media' : '多模态', event => {
+          modelMediaEditor(app, body, event.currentTarget as HTMLElement, value.id, value.protocol, model);
+        }, undefined, 'flat-button');
+        row.append(label, edit);
         if (action) row.append(action);
         return row;
       }));
