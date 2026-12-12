@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorTextTransition.mjs
 import * as path from 'node:path';
+import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -267,7 +268,8 @@ export function validateSafePptxHyperlinkTarget(target) {
 export function applyPptxShapeTransformEdit(entries, command, options = {}) {
   const context = slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
-  const bounds = validateBounds(command.bounds);
+  const preset = attribute(firstChild(firstChild(shape, 'spPr'), 'prstGeom'), 'prst');
+  const bounds = validateBounds(command.bounds, shape.name.localName === 'cxnSp' || isStraightDrawingLinePreset(preset));
   if (options.validateLocks !== false) assertShapeTransformUnlocked(shape, bounds, command.rotation);
   const transform = ensureTransform(shape, context.inspection.profile);
   const offset = ensureChild(transform, 'off', transform.name.prefix, transform.name.namespaceUri);

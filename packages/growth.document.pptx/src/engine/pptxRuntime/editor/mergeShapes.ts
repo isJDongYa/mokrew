@@ -145,7 +145,7 @@ function replaceShape(elements: readonly Shape[], shapeId: string, changes: Part
   return changed ? Object.freeze(next) : elements;
 }
 
-export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
+function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
   const ids = command.shapeIds;
   if (!Array.isArray(ids) || ids.length < 2 || new Set(ids).size !== ids.length
     || !['union', 'intersect', 'subtract'].includes(command.operation)) throw new TypeError('Invalid shape merge operation');
@@ -187,6 +187,18 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
   const source = geometryDefinition(bounds, skiaDrawingContours(svg));
   const geometry = resolveDrawingShapeGeometry({ kind: 'custom', source, adjustments: source.adjustments }, bounds.width, bounds.height);
   const shapeId = first.shape.id;
+  return { slide, shapeId, bounds, source, geometry };
+}
+
+export function previewPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
+  const { bounds, geometry } = planPptxShapeMerge(ast, command);
+  if (!('paths' in geometry)) throw new Error('The selected shapes have no drawable merge result');
+  return { bounds, view: geometry.view, paths: geometry.paths.map(path => path.d) };
+}
+
+export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
+  const { slide, shapeId, bounds, source, geometry } = planPptxShapeMerge(ast, command);
+  const ids = command.shapeIds;
   const writer: PptxShapeMergeWrite = Object.freeze({
     kind: 'mergeShapeGeometry', slideId: slide.id, shapeId, sourceIds: Object.freeze([...ids]), bounds, geometry: source,
   });

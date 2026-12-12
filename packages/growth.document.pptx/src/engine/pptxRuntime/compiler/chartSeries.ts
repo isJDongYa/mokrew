@@ -6,6 +6,7 @@ import { chartCacheElement, isolatedChart, replaceChartCache } from '../presenta
 import { CATEGORY_VALUE_CHARTS } from '../presentation/editorConstants.js';
 import { attribute, elementChildren, firstChild, setElementText } from '../presentation/editorXmlSupport.js';
 import { pptxSeriesCategories } from '../presentation/chartTypes.js';
+import { pptxChartSeriesNodes } from '../presentation/chartSeriesFilter.js';
 
 export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: PptxChartSourceEdit): void {
   const { part, document, plotArea } = isolatedChart(entries, edit);
@@ -16,7 +17,7 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
   }
   if (edit.kind === 'insertChartSeries') insertSeries(plot, edit);
   else {
-    const series = elementChildren(plot, 'ser').find((node, position) =>
+    const series = pptxChartSeriesNodes(plot).find((node, position) =>
       Number(attribute(firstChild(node, 'idx'), 'val') ?? position) === edit.seriesIndex);
     if (!series) throw new Error(`PPTX chart series was not found: ${edit.seriesIndex}`);
     const source = firstChild(firstChild(series, 'val'), 'numRef');
@@ -48,5 +49,5 @@ function insertSeries(plot, edit: Extract<PptxChartSourceEdit, { kind: 'insertCh
     link('tx', 'strRef', edit.nameFormula, 'strCache', [edit.name], 'string'),
     cloneOoxmlNode(category.categories), link('val', 'numRef', edit.valueFormula, 'numCache', edit.values, 'number'),
   ]);
-  plot.children.splice(plot.children.indexOf(category.source.at(-1)) + 1, 0, series);
+  plot.children.splice(plot.children.indexOf(elementChildren(plot, 'ser').at(-1)) + 1, 0, series);
 }

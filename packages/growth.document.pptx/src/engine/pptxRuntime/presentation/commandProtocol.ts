@@ -74,6 +74,7 @@ register('presentation.setShapeAltText', 'shape', applyPptxShapeMetadataEdit);
 register('presentation.setShapeDecorative', 'shape', applyPptxShapeMetadataEdit);
 register('presentation.setShapesHidden', 'shapes', applyPptxShapesMetadataEdit);
 register('presentation.setTableCellText', 'table-cell', applyPptxTableCellTextEdit);
+register('presentation.setTableCellCharacters', 'table-cell', applyPptxTableCellTextEdit);
 register('presentation.setTableCellStyle', 'table-cell-style', applyPptxTableCellStyleEdit);
 register('presentation.setTableCellPaint', 'table-cell-style', applyPptxTablePaintEdit);
 register('presentation.clearTableDirectStyle', 'table-style', applyPptxTablePaintEdit);
@@ -86,6 +87,7 @@ for (const kind of [
   'presentation.deleteTableColumn',
   'presentation.setTableRowHeight',
   'presentation.setTableColumnWidth',
+  'presentation.setTableTrackSizes',
   'presentation.mergeTableCells',
   'presentation.splitTableCell',
   'presentation.distributeTableRows',

@@ -72,7 +72,17 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
   await inspectSubstitution(widths[0]);
   await shot('checklist-pptx-46-font-substitution');
   await hit('enter editable presentation',caption('编辑') + '.document-mode');
-  await hit('replace title without touching font settings','.document-ribbon:not([hidden]) ' + caption('替换文字'));
+  await exists('.document-mode[aria-label="只读"]:not([aria-busy])', 'finish entering the editable presentation');
+  await hit('search the ribbon commands', '.document-ribbon:not([hidden]) ' + caption('查找命令'));
+  const search = '.office-command-search input[type=search]';
+  await exists(search, 'open the command finder');
+  await evaluate(`(() => {
+    const field = ${ui(search)};
+    field.value = '替换文字';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await hit('replace title without touching font settings', '.office-command-result[aria-label="替换文字"]:not(:disabled)');
+  await exists('.form-popover input[aria-label="替换为"]', 'mount the native text replacement fields');
   await evaluate(`(() => {
     const form = document.querySelector('.form-popover form') || document.querySelector('form.form-popover');
     form.querySelector('[aria-label="查找"]').value='Pressure gauge lettering';

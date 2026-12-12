@@ -15,10 +15,14 @@ export async function checkPptxPaperFieldsDesktop(context) {
   const paper = page => '.document-body .slide-surface[data-document-page="' + page + '"]:not([hidden])';
   const shape = paper(2) + ' [data-slide-text-object="slide:99"]';
   const action = label => '.document-ribbon:not([hidden]) button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
-  const tab = label => hit('open ribbon tab ' + label, '[role=tab][aria-label=' + JSON.stringify(label) + ']');
+  const tab = label => hit('open ribbon tab ' + label, '.document-ribbon:not([hidden]) [role=tab][aria-label=' + JSON.stringify(label) + ']');
   const deck = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const select = page => hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-  const editor = () => hit('enter presentation editor', 'button.document-mode[aria-label="编辑"]');
+  const editor = async () => {
+    await hit('enter presentation editor', 'button.document-mode[aria-label="编辑"]');
+    await until(() => evaluate(`Boolean(${ui('.slide-status-tools:not([hidden]) .slide-zoom-controls')})`),
+      'mount the editable presentation and its view controls');
+  };
   const size = selector => evaluate(`(() => {
     const node = ${ui(selector)};
     if (!node) return;
@@ -38,8 +42,8 @@ export async function checkPptxPaperFieldsDesktop(context) {
   await resize(1580, 990);
   await openOffice(name, paper(1));
   await editor();
-  await select(2);
   await tab('视图');
+  await select(2);
   const widthInput = '.slide-status-tools:not([hidden]) .slide-zoom-controls input[data-zoom]';
   const zoom = async value => {
     await until(() => evaluate('Boolean(' + ui(widthInput) + ')'), 'visible editor zoom field');
@@ -50,6 +54,14 @@ export async function checkPptxPaperFieldsDesktop(context) {
       control.blur();
     })()`);
   };
+  const viewportSnapshot = () => evaluate(`({
+    active: document.querySelector('.office-nav [aria-current=page]')?.dataset.slideNumber,
+    viewport: Object.fromEntries(Object.entries(localStorage).filter(([key]) =>
+      key.includes(':document-slide:') && (key.endsWith(':viewport') || key.endsWith(':slide-zoom')))),
+    master: document.querySelector('[data-master-canvas]')?.dataset.masterCanvas,
+    pages: [...document.querySelectorAll('.document-body [data-document-page]')].map(page =>
+      [page.dataset.documentPage, page.dataset.slideId, page.textContent.slice(0,120)])
+  })`);
   const geometry = (await deck()).slides[1].elements.find(item => item.name === 'Ink validation geometry').bounds;
   await zoom(75);
   const small = await until(() => size(shape), 'object bounds at the edit preview zoom');
@@ -64,6 +76,7 @@ export async function checkPptxPaperFieldsDesktop(context) {
   await hit('open notes paper', action('备注页'));
   await until(() => evaluate('Boolean(' + ui(noteInput) + ') && Boolean(' + ui(readyDialog + ' .slide-surface .slide-surface') + ')'),
     'notes page renders slide thumbnail alongside editable native note body');
+  await needsText(readyDialog + ' .office-slide-print-paper > .slide-shape [data-slide-field="slidenum"]', '8');
   assert.ok((await evaluate(`${ui(noteInput)}.value`)).trim());
   await evaluate(`${ui(noteInput)}.focus(); ${ui(noteInput)}.select()`);
   await call('Input.insertText', { text: revision });
@@ -107,7 +120,8 @@ export async function checkPptxPaperFieldsDesktop(context) {
   assert.match(Buffer.from(saved['ppt/notesSlides/notesSlide2.xml']).toString(), /Record A &amp; B before noon/u);
   if (savedChecklistSamples) copyFileSync(file, join(output, 'pptx-57-paper-fields-desktop-reopened.pptx'));
 
-  await reopenSavedOffice(name, paper(2));
+  await reopenSavedOffice(name, '.document-body .slide-surface:not([hidden])');
+  await select(2);
   await needsText(paper(2), footer);
   await needsText(paper(2) + ' [data-slide-field="slidenum"]', '8');
   const reopened = await deck();
@@ -116,16 +130,24 @@ export async function checkPptxPaperFieldsDesktop(context) {
   assert.equal(footerType(reopened.slides[0], 'ftr'), undefined);
   assert.equal(footerType(reopened.slides[0], 'sldNum'), undefined);
   await editor();
-  await select(2);
   await tab('视图');
+  await select(2);
+  await until(() => size(shape), 'the second slide is active in the reopened editor before switching views');
+  const origin = await viewportSnapshot();
+  assert.equal(origin.active, '2');
   await hit('reopen actual handout master', action('讲义母版'));
   await until(async () => {
     const bounds = await size(master);
     return bounds && Math.abs(bounds[0] / bounds[1] - 4 / 3) < .015 && await evaluate(`${ui(orientation)}?.value === 'landscape'`);
   }, 'saved slide file reopens the rendered landscape handout canvas');
   await shot('checklist-pptx-57-landscape-handout-reopened');
+  const masterView = await viewportSnapshot();
   await hit('close reopened handout master', action('关闭母版视图'));
-  await until(() => size(shape), 'the selected slide canvas is available for export');
+  try {
+    await until(() => size(shape), 'the selected slide canvas is restored after closing the handout master');
+  } catch (cause) {
+    throw new Error('The handout view went from ' + JSON.stringify({ origin, masterView, current: await viewportSnapshot() }), { cause });
+  }
   await tab('工具');
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: output });
   let png, docx;

@@ -44,11 +44,16 @@ function copyNamespaces(copy, ancestors) {
 }
 
 function pruneShapeLinks(node, ids) {
+  let detachedEndpoints = 0;
   for (const connection of allDescendants(node).filter(item => ['stCxn', 'endCxn'].includes(item.name.localName))) {
     const destination = ids.get(attribute(connection, 'id'));
     if (destination) setOoxmlAttribute(connection, localAttribute('id'), destination);
-    else removeNode(findParent(node, connection), connection);
+    else {
+      removeNode(findParent(node, connection), connection);
+      detachedEndpoints++;
+    }
   }
+  return detachedEndpoints;
 }
 
 function partTypes(model, part) {
@@ -104,7 +109,7 @@ function trackParts(entries, model, primary, reserve) {
   return queue;
 }
 
-export function capturePptxShapes(entries, ast, request) {
+export function capturePptxShapes(entries, ast, request, preserveParents = false) {
   const slide = ast.presentation.slides.find(item => item.id === request.slideId);
   const shapeIds = request.shapeIds;
   if (!slide || !Array.isArray(shapeIds) || !shapeIds.length || shapeIds.length > 500
@@ -148,7 +153,9 @@ export function capturePptxShapes(entries, ast, request) {
     if (ancestors.some(item => item.name.localName === 'grpSp' && requested.has(shapeIdentity(item)))) continue;
     const copy = cloneOoxmlNode(node);
     copyNamespaces(copy, [...ancestors, slideRoot]);
-    for (const group of ancestors.filter(item => item.name.localName === 'grpSp')) applyGroupTransformToChild(group, copy);
+    if (!preserveParents) {
+      for (const group of ancestors.filter(item => item.name.localName === 'grpSp')) applyGroupTransformToChild(group, copy);
+    }
     const placeholder = firstDescendant(firstChild(firstChild(copy, 'nvSpPr'), 'nvPr'), 'ph');
     if (placeholder) removeNode(findParent(copy, placeholder), placeholder);
     copied.push(copy);
@@ -157,7 +164,9 @@ export function capturePptxShapes(entries, ast, request) {
     const id = attribute(node, 'id');
     return [id, id];
   })));
-  for (const shape of copied) pruneShapeLinks(shape, retained);
+  const detachedEndpoints = copied.reduce((total, shape) => total + pruneShapeLinks(shape, retained), 0);
+  const omittedTriggers = request.includeTiming === false ? 0 : (slide.animations ?? []).filter(effect =>
+    retained.has(effect.targetShapeId) && effect.triggerShapeId && !retained.has(effect.triggerShapeId)).length;
   const timing = request.includeTiming === false ? undefined : captureSelectedTiming(firstChild(slideRoot, 'timing'), retained);
   if (timing) copyNamespaces(timing, [slideRoot]);
   const originalSlideParts = new Set(parts.slides.map(item => item.partPath));
@@ -189,7 +198,8 @@ export function capturePptxShapes(entries, ast, request) {
   }
   const bytes = writeOoxmlArchive(fragment);
   if (bytes.byteLength > maxArchiveBytes) throw new Error('PPTX copied object data is too large');
-  return { dataBase64: Buffer.from(bytes).toString('base64'), count: copied.length, hasTiming: !!timing };
+  return { dataBase64: Buffer.from(bytes).toString('base64'), count: copied.length, hasTiming: !!timing,
+    ...(detachedEndpoints || omittedTriggers ? { loss: { detachedEndpoints, omittedTriggers } } : {}) };
 }
 
 export { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey, pruneShapeLinks,

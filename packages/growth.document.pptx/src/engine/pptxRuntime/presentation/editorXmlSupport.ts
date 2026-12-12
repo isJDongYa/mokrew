@@ -71,21 +71,28 @@ function drawingLockContext(shape) {
 
 function setShapeLocks(shape, value, profile) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX locks must be an object');
-  const { definition, container } = drawingLockContext(shape);
+  const { definition, container, locks: authored } = drawingLockContext(shape);
   if (!definition || !container) throw new Error(`PPTX shape type does not expose DrawingML locks: ${shape?.name?.localName ?? 'unknown'}`);
   const names = Object.keys(value);
   if (names.length === 0) throw new TypeError('PPTX locks must contain at least one property');
-  for (const name of names) {
-    if (!definition.attributes.includes(name)) throw new TypeError(`PPTX ${shape.name.localName} lock is unsupported: ${name}`);
+  const updates = names.filter(name => {
     requiredBoolean(value[name], `locks.${name}`);
-  }
-  let locks = firstChild(container, definition.element);
+    // The projected model can carry compatibility attributes that the editor cannot author.
+    if (attribute(authored, name) !== undefined && shapeLockEnabled(shape, name) === value[name]) return false;
+    if (!definition.attributes.includes(name)) throw new TypeError(`PPTX ${shape.name.localName} lock is unsupported: ${name}`);
+    return true;
+  });
+  if (!updates.length) return;
+  let locks = authored;
   if (!locks) {
     locks = ooxmlElement(ooxmlName('a', definition.element, profile.drawingml));
     const extension = firstChild(container, 'extLst');
     container.children.splice(extension ? container.children.indexOf(extension) : container.children.length, 0, locks);
   }
-  for (const name of names) setOoxmlAttribute(locks, ooxmlName('', name, ''), value[name] ? '1' : undefined);
+  for (const name of updates) {
+    const pictureAspect = shape.name.localName === 'pic' && name === 'noChangeAspect';
+    setOoxmlAttribute(locks, ooxmlName('', name, ''), value[name] ? '1' : pictureAspect ? '0' : undefined);
+  }
   if (locks.attributes.length === 0 && elementChildren(locks).length === 0) removeNode(container, locks);
 }
 
@@ -377,6 +384,7 @@ function textCharacterPropertiesElement(localName, value, profile, { always = fa
 
 export function textPaintElement(fill, profile) {
   if (fill === undefined) return;
+  if (fill?.kind === 'inherit') return;
   if (fill?.kind === 'image') {
     const id = nonemptyString(fill.relationshipId, 'text fill image relationship');
     const dml = profile.drawingml;
@@ -390,12 +398,7 @@ export function textPaintElement(fill, profile) {
   }
   if (fill !== null && !['none', 'solid', 'gradient', 'pattern', 'group'].includes(fill?.kind)) throw new TypeError('Invalid PPTX text fill');
   if (fill?.kind === 'solid' && fill.scheme) {
-    const solid = solidFillElement('#000000', fill.transparency, profile);
-    const color = solid.children[0];
-    solid.children[0] = ooxmlElement(ooxmlName('a', 'schemeClr', profile.drawingml), [
-      { name: ooxmlName('', 'val', ''), value: nonemptyString(fill.scheme, 'text scheme color') },
-    ], color.children);
-    return solid;
+    return solidFillElement('#000000', fill.transparency, profile, fill.scheme);
   }
   if (fill?.kind === 'solid' && fill.color === undefined) return;
   const run = { children: [] };
@@ -467,7 +470,7 @@ function textSpacingElement(name, spacing, profile) {
     ]);
   }
   if (spacing.kind === 'percent') {
-    const value = positiveFinite(spacing.value, `${name}.value`);
+    const value = nonnegativeFinite(spacing.value, `${name}.value`);
     return ooxmlElement(ooxmlName('a', name, profile.drawingml), [], [
       ooxmlElement(ooxmlName('a', 'spcPct', profile.drawingml), [{ name: ooxmlName('', 'val', ''), value: String(Math.round(value * 1000)) }]),
     ]);
@@ -549,7 +552,7 @@ function ensureShapeProperties(shape, profile) {
 function setSolidFill(container, fill, profile) {
   const replacement = fill === null || fill.kind === 'none'
     ? ooxmlElement(ooxmlName('a', 'noFill', profile.drawingml))
-    : solidFillElement(validateColor(fill.color), fill.transparency, profile);
+    : solidFillElement(fill.scheme ? '#000000' : validateColor(fill.color), fill.transparency, profile, fill.scheme);
   setPaintElement(container, replacement);
 }
 
@@ -624,7 +627,10 @@ export function setShapePaint(container, fill, profile) {
   }
 }
 
-function solidFillElement(color, transparency, profile) {
+function solidFillElement(color, transparency, profile, scheme) {
+  if (scheme !== undefined && !/^(?:(?:bg|dk|lt|tx)[12]|accent[1-6]|hlink|folHlink|phClr)$/u.test(scheme)) {
+    throw new TypeError('Invalid DrawingML theme color');
+  }
   const srgbChildren = [];
   if (transparency !== undefined) {
     const value = 100 - percentageNumber(transparency, 'transparency');
@@ -635,7 +641,8 @@ function solidFillElement(color, transparency, profile) {
     ]));
   }
   return ooxmlElement(ooxmlName('a', 'solidFill', profile.drawingml), [], [
-    ooxmlElement(ooxmlName('a', 'srgbClr', profile.drawingml), [{ name: ooxmlName('', 'val', ''), value: color.slice(1) }], srgbChildren),
+    ooxmlElement(ooxmlName('a', scheme ? 'schemeClr' : 'srgbClr', profile.drawingml),
+      [{ name: ooxmlName('', 'val', ''), value: scheme ?? color.slice(1) }], srgbChildren),
   ]);
 }
 
@@ -770,12 +777,14 @@ function validateParagraphs(value) {
   });
 }
 
-function validateBounds(value) {
+function validateBounds(value, flatLine = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX bounds must be an object');
+  const extent = flatLine ? nonnegativeInteger : positiveSafeInteger;
   const bounds = {
     x: safeInteger(value.x, 'bounds.x'), y: safeInteger(value.y, 'bounds.y'),
-    width: positiveSafeInteger(value.width, 'bounds.width'), height: positiveSafeInteger(value.height, 'bounds.height'),
+    width: extent(value.width, 'bounds.width'), height: extent(value.height, 'bounds.height'),
   };
+  if (flatLine && !bounds.width && !bounds.height) throw new RangeError('A PPTX line must have a nonzero extent');
   return Object.freeze(bounds);
 }
 

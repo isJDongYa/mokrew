@@ -48,6 +48,7 @@ export async function checkPptxDependencyBundleDesktop(context) {
   await edit();
   await checkRendered();
   await selectBeacon();
+  const originalAlternative = await evaluate(ui(beacon + ' img') + '.alt');
   await hit('edit accessibility description',ribbon + 'button[aria-label="替代文字"]');
   await until(() => evaluate('Boolean(document.querySelector(".form-popover form textarea[aria-label=说明]"))'),'the alternate text form opens');
   await evaluate(`(() => {
@@ -56,6 +57,11 @@ export async function checkPptxDependencyBundleDesktop(context) {
     field.form.requestSubmit();
   })()`);
   await waitForForm();
+  await actualAlt('Harbor cue illustration');
+  await hit('undo the alternative text edit', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await actualAlt(originalAlternative);
+  await hit('redo the alternative text edit', '.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await actualAlt('Harbor cue illustration');
   await saveDocument();
   const nativeSaved = readFileSync(path);
   const changed = unzipSync(nativeSaved);

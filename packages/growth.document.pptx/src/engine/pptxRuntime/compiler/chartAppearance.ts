@@ -6,6 +6,7 @@ import type { PptxChartAppearanceEdit } from '../ast/chartAppearance.js';
 import { CHART_DATA_LABEL_XML_FIELDS, chartAxes, readChartTitle, supportedPlot } from '../presentation/chartAppearance.js';
 import { isolatedChart } from '../presentation/editorChart.js';
 import { editablePptxPlotType, PPTX_SHARED_PLOT_ELEMENTS } from '../presentation/chartTypes.js';
+import { pptxChartSeriesNodes, pptxFilteredSeriesIndices, writePptxChartSeriesFilter } from '../presentation/chartSeriesFilter.js';
 import { allDescendants, attribute, elementChildren, firstChild, insertBeforeNamedChildren, removeNode,
   setElementText } from '../presentation/editorXmlSupport.js';
 
@@ -17,9 +18,12 @@ const GRID_BEFORE = ['title', 'numFmt', 'majorTickMark', 'minorTickMark', 'tickL
   'crosses', 'crossesAt', 'crossBetween', 'majorUnit', 'minorUnit', 'dispUnits', 'extLst'];
 const AXIS_TITLE_BEFORE = ['numFmt', 'majorTickMark', 'minorTickMark', 'tickLblPos', 'spPr', 'txPr', 'crossAx', 'extLst'];
 const LEGEND_BEFORE = ['plotVisOnly', 'dispBlanksAs', 'showDLblsOverMax', 'extLst'];
+const TITLE_LAYOUT_BEFORE = ['overlay', 'spPr', 'txPr', 'extLst'];
+const MANUAL_ORDER = ['layoutTarget', 'xMode', 'yMode', 'wMode', 'hMode', 'x', 'y', 'w', 'h', 'extLst'];
 const LABEL_ORDER = ['dLbl', 'delete', 'numFmt', 'spPr', 'txPr', 'dLblPos', 'showLegendKey', 'showVal', 'showCatName',
   'showSerName', 'showPercent', 'showBubbleSize', 'separator', 'showLeaderLines', 'leaderLines', 'extLst'];
 const LABEL_BEFORE = ['gapWidth', 'overlap', 'dropLines', 'hiLowLines', 'upDownBars', 'marker', 'smooth', 'axId', 'extLst'];
+const SERIES_LABEL_BEFORE = ['trendline', 'errBars', 'cat', 'val', 'shape', 'smooth', 'extLst'];
 
 export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit: PptxChartAppearanceEdit): void {
   const { part, document, plotArea, chartSpace, context } = isolatedChart(entries, edit);
@@ -47,7 +51,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     return axis;
   };
   const selectedSeries = id => {
-    const matches = elementChildren(plot, 'ser').filter((node, position) =>
+    const matches = pptxChartSeriesNodes(plot).filter((node, position) =>
       Number(attribute(firstChild(node, 'idx'), 'val') ?? position) === id);
     if (matches.length !== 1) throw new Error('PPTX chart series changed before writeback');
     return matches[0];
@@ -69,11 +73,28 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
   const unhide = (owner, order) => {
     if (['1', 'true'].includes(attribute(firstChild(owner, 'delete'), 'val'))) upsert(owner, 'delete', '0', order);
   };
+  const pointLabel = (seriesIndex, pointIndex) => {
+    const series = selectedSeries(seriesIndex);
+    const labels = ensure(series, 'dLbls', SERIES_LABEL_BEFORE);
+    const found = elementChildren(labels, 'dLbl').find(node => Number(attribute(firstChild(node, 'idx'), 'val')) === pointIndex);
+    if (found) return found;
+    const point = chartElement('dLbl');
+    upsert(point, 'idx', pointIndex, ['idx', 'delete', 'layout', 'tx', ...LABEL_ORDER.slice(2)]);
+    insertBeforeNamedChildren(labels, point, LABEL_ORDER.slice(1));
+    return point;
+  };
+  const clearLayout = owner => {
+    const layout = firstChild(owner, 'layout');
+    const manual = firstChild(layout, 'manualLayout');
+    if (!manual) return;
+    removeNode(layout, manual);
+    if (!elementChildren(layout).length) removeNode(owner, layout);
+  };
 
   switch (edit.kind) {
     case 'chartPlotType': {
       const current = editablePptxPlotType(plotArea);
-      if (!current) throw new Error('This PPTX chart cannot be safely converted between column and line');
+      if (!current || pptxFilteredSeriesIndices(plot).length) throw new Error('This PPTX chart cannot be safely converted between column and line');
       const bar = edit.chartType === 'bar';
       const grouping = chartElement('grouping');
       setOoxmlAttribute(grouping, ooxmlName('', 'val', ''), bar ? 'clustered' : 'standard');
@@ -89,10 +110,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const current = firstChild(plotArea, 'layout');
       const manual = firstChild(current, 'manualLayout');
       if (edit.layout === null) {
-        if (manual) {
-          removeNode(current, manual);
-          if (!elementChildren(current).length) removeNode(plotArea, current);
-        }
+        clearLayout(plotArea);
         break;
       }
       const layout = current ?? ensure(plotArea, 'layout', elementChildren(plotArea).map(node => node.name.localName));
@@ -100,6 +118,39 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const { target: mode, width, height, ...settings } = edit.layout;
       const values = { layoutTarget: mode, ...settings, w: width, h: height };
       for (const [field, value] of Object.entries(values)) upsert(target, field, value, [...Object.keys(values), 'extLst']);
+      break;
+    }
+    case 'chartTitle': {
+      const title = firstChild(chart, 'title');
+      if (!edit.text) {
+        if (title) removeNode(chart, title);
+        break;
+      }
+      chartText(title ?? ensure(chart, 'title', elementChildren(chart).map(node => node.name.localName)),
+        edit.text, ['layout', ...TITLE_LAYOUT_BEFORE]);
+      break;
+    }
+    case 'chartSeriesFilter': {
+      writePptxChartSeriesFilter(plot, edit.hiddenSeries);
+      break;
+    }
+    case 'chartElementPosition': {
+      const { element, position } = edit;
+      let target;
+      let before = TITLE_LAYOUT_BEFORE;
+      switch (element.kind) {
+        case 'title': target = firstChild(chart, 'title'); break;
+        case 'legend': target = firstChild(chart, 'legend'); break;
+        case 'axis-title': target = firstChild(chartAxes(plotArea, plot)[element.axis], 'title'); break;
+        case 'label':
+          target = pointLabel(element.seriesIndex, element.pointIndex);
+          before = ['tx', ...LABEL_ORDER.slice(2)];
+          break;
+      }
+      if (!target) throw new Error('PPTX chart element changed before writeback');
+      const manual = ensure(ensure(target, 'layout', before), 'manualLayout', ['extLst']);
+      for (const [field, value] of Object.entries({ xMode: 'edge', yMode: 'edge', ...position }))
+        upsert(manual, field, value, MANUAL_ORDER);
       break;
     }
     case 'chartStyle': {
@@ -126,11 +177,13 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const legend = current ?? ensure(chart, 'legend', LEGEND_BEFORE);
       const order = ['legendPos', 'legendEntry', 'layout', 'overlay', 'spPr', 'txPr', 'extLst'];
       upsert(legend, 'legendPos', edit.position, order);
+      clearLayout(legend);
       if (!current) upsert(legend, 'overlay', '0', order);
       break;
     }
     case 'chartLabels': {
-      const labels = ensure(plot, 'dLbls', LABEL_BEFORE);
+      const labels = edit.seriesIndex === undefined ? ensure(plot, 'dLbls', LABEL_BEFORE)
+        : ensure(selectedSeries(edit.seriesIndex), 'dLbls', SERIES_LABEL_BEFORE);
       const { position, showValue, showSeries, showCategory, separator } = edit.labels;
       unhide(labels, LABEL_ORDER);
       upsert(labels, 'dLblPos', position, LABEL_ORDER);
@@ -141,14 +194,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       break;
     }
     case 'chartPointLabel': {
-      const series = selectedSeries(edit.seriesIndex);
-      const labels = ensure(series, 'dLbls', ['trendline', 'errBars', 'cat', 'val', 'shape', 'smooth', 'extLst']);
-      let point = elementChildren(labels, 'dLbl').find(node => Number(attribute(firstChild(node, 'idx'), 'val')) === edit.pointIndex);
-      if (!point) {
-        point = chartElement('dLbl');
-        upsert(point, 'idx', edit.pointIndex, ['idx', 'delete', 'layout', 'tx', ...LABEL_ORDER.slice(2)]);
-        insertBeforeNamedChildren(labels, point, LABEL_ORDER.slice(1));
-      }
+      const point = pointLabel(edit.seriesIndex, edit.pointIndex);
       const current = firstChild(point, 'tx');
       if (!current || readChartTitle(point) !== edit.text) {
         chartText(point, edit.text, LABEL_ORDER.slice(2));

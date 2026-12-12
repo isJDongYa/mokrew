@@ -2,19 +2,24 @@ import { pptxLiteralPattern } from '../presentation/search.js';
 
 type Run = { text: string; break?: boolean; fieldId?: string; fieldType?: string; math?: unknown };
 type Paragraph = { text: string; runs: readonly Run[] };
+type TextMatch = Readonly<{ paragraph: number; offset: number; length: number }>;
 
 export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | undefined, search: string,
-  replacement: string, matchCase: boolean, limit: number) {
+  replacement: string, matchCase: boolean, limit: number, match?: TextMatch) {
   const pattern = pptxLiteralPattern(search, matchCase);
   let count = 0;
   let changed = false;
-  const result = paragraphs?.map(paragraph => {
-    if (count >= limit) return paragraph;
+  const result = paragraphs?.map((paragraph, paragraphIndex) => {
+    if (count >= limit || match && paragraphIndex !== match.paragraph) return paragraph;
     const runs = paragraph.runs;
     const updated = [...runs];
     const isProtected = (run: Run) => run.math || run.break || run.fieldId !== undefined || run.fieldType !== undefined;
+    let paragraphOffset = 0;
     for (let start = 0; start < runs.length && count < limit;) {
-      if (isProtected(runs[start]!)) { start++; continue }
+      if (isProtected(runs[start]!)) {
+        paragraphOffset += runs[start++]!.text?.length ?? 0;
+        continue;
+      }
       let end = start;
       let plain = '';
       const offsets: number[] = [];
@@ -24,6 +29,7 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
       }
       const hits: { index: number; length: number }[] = [];
       for (const hit of plain.matchAll(pattern)) {
+        if (match && (paragraphOffset + hit.index !== match.offset || hit[0].length !== match.length)) continue;
         hits.push({ index: hit.index, length: hit[0].length });
         if (++count >= limit) break;
       }
@@ -41,6 +47,7 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
           if (text !== original.text) updated[start + runIndex] = Object.freeze({ ...original, text });
         }
       }
+      paragraphOffset += plain.length;
       start = end;
     }
     if (updated.every((run, index) => run === runs[index])) return paragraph;

@@ -24,6 +24,8 @@ import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
+import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
+
 export function applyPptxChartDataEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
@@ -53,7 +55,7 @@ export function applyPptxChartDataEdit(entries, command) {
   if (!chartNode || !CATEGORY_VALUE_CHARTS.has(chartNode.name.localName)) {
     throw new TypeError(`PPTX chart family does not use category/value series: ${chartNode?.name.localName ?? 'unknown'}`);
   }
-  const existingSeries = elementChildren(chartNode, 'ser');
+  const existingSeries = pptxChartSeriesNodes(chartNode);
   const series = validateChartSeries(command.series);
   if (series.length !== existingSeries.length) {
     throw new TypeError(`PPTX chart data must address every existing series (${existingSeries.length})`);

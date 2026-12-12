@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { readDiagramHierarchy } from '@mokrew/document/drawing/hierarchy-diagram';
-import { canInsertProcessNode } from '@mokrew/document/drawing/process-diagram';
+import { canDeleteProcessNode, canInsertProcessNode } from '@mokrew/document/drawing/process-diagram';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
@@ -113,12 +113,20 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
   const width = Number(attribute(extent, 'cx')) || Math.max(1, ...shapes.map(shape => shape.bounds.x + shape.bounds.width - x));
   const height = Number(attribute(extent, 'cy')) || Math.max(1, ...shapes.map(shape => shape.bounds.y + shape.bounds.height - y));
   const layout = parts.layout?.element;
-  const editableIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape, 'txBody'))
+  const drawingIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape, 'txBody'))
     .map(shape => attribute(shape, 'modelId')));
-  for (const item of records) if (item.association && editableIds.has(item.id)) editableIds.add(item.association);
-  const nodes = records.filter(item => item.id).map(({ point, ...item }) => Object.freeze({
-    ...item, editable: ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && editableIds.has(item.id),
-  }));
+  const matches = new Map();
+  for (const item of records) if (drawingIds.has(item.id)) {
+    const key = item.association ?? item.id;
+    const views = matches.get(key) ?? [];
+    views.push(item.id);
+    matches.set(key, views);
+  }
+  const nodes = records.filter(item => item.id).map(({ point, ...item }) => {
+    const views = matches.get(item.id);
+    const editable = ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && !!views;
+    return Object.freeze({ ...item, editable, ...(editable ? { drawingIds: Object.freeze(views) } : {}) });
+  });
   const connections = modelConnections(parts.data.element);
   const ordered = orderSemanticLabels(nodes, connections);
   const labels = ordered.map(item => item.text).filter(Boolean);
@@ -128,6 +136,7 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
     nodes: Object.freeze(nodes), connections: Object.freeze(connections),
     semanticOrder: Object.freeze(ordered.map(item => item.id)),
     canInsert: !!drawing && canInsertProcessNode(parts.data.element, drawing),
+    canDelete: !!drawing && canDeleteProcessNode(parts.data.element, drawing),
     canSplit: !!drawing && canSplitPptxDiagram(drawing),
     appearance: diagramAppearance(parts.data.element, drawing, layout, parts.colors?.element, parts.quickStyle?.element),
     ...(hierarchy ? { hierarchy: Object.freeze(hierarchy) } : {}),

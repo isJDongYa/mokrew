@@ -13,7 +13,12 @@ export const pptxNativeChartEditingFixtures = [insertionFixture, 'regressions/' 
 export async function checkPptxNativeChartEditingDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, mouseClick, openOffice, passed, project, reopenSavedOffice,
     resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf, waitForForm } = context;
-  const edit = () => hit('enter presentation editor', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    const action = '.document-mode[aria-label="编辑"]';
+    if (await evaluate(`Boolean(${ui(action)})`)) await hit('enter presentation editor', action);
+    await until(() => evaluate(`Boolean(${ui('.document-mode[aria-label="只读"]:not([aria-busy])')})`),
+      'finish opening native chart editing');
+  };
   const tab = label => hit(label, `[role=tab][aria-label="${label}"]`);
   const openSlide = async page => {
     const navigation = `.office-nav [data-slide-number="${page}"]`;

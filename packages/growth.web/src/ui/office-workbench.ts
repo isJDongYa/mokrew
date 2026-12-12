@@ -26,7 +26,7 @@ export type OfficeView = {
   };
   navigate: (page: number) => void;
   file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>) => void;
-  files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>) => void;
+  files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>, anchor?: HTMLElement) => void;
 };
 
 export type WordSelection = {
@@ -67,7 +67,10 @@ export type SheetSelection = {
   style?: Fields;
 };
 
-export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; sectionId?: string; textRange?: { start: number; end: number } };
+export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; cellEnd?: string; sectionId?: string;
+  chartElement?: import('./slide-chart-scene.js').ChartElement;
+  textRange?: { start: number; end: number }; textEditing?: boolean; insertionFormat?: Fields; selectedFormats?: Fields[];
+  inheritedTextFormat?: Fields; placedText?: Fields; editorParagraphs?: Fields[] };
 
 export type PdfSelection = {
   page: number;

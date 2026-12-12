@@ -6,7 +6,9 @@ import { unzipSync } from 'fflate';
 const originalFixture = 'pptx-18-canvas-geometry-and-groups.pptx';
 const shearFixture = 'regressions/group-transforms/pptx-18-non-uniform-group-shear.pptx';
 const tableShearFixture = 'regressions/group-transforms/pptx-07-table-group-shear.pptx';
-export const pptxGroupingFixtures = [originalFixture, shearFixture, tableShearFixture];
+const styledGroupFixture = 'regressions/table-styles/pptx-87-style-presence-colored-default.pptx';
+const actionGroupFixture = 'pptx-27-decorative-reading-order-and-group-layers.pptx';
+export const pptxGroupingFixtures = [originalFixture, shearFixture, tableShearFixture, styledGroupFixture, actionGroupFixture];
 
 export async function checkPptxGroupingDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, mouseClick, mousePoint, openOffice, passed, project, reopenSavedOffice,
@@ -17,7 +19,11 @@ export async function checkPptxGroupingDesktop(context) {
   const control = label => 'button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const deck = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.presentation;
   const read = name => readFileSync(join(project, name));
-  const edit = () => hit('enter native edit mode', control('编辑') + '.document-mode');
+  const edit = async () => {
+    const enter = control('编辑') + '.document-mode';
+    if (await evaluate(`Boolean(${ui(enter)})`)) await hit('enter native edit mode', enter);
+    await until(() => evaluate(`Boolean(${ui('.document-ribbon:not([hidden])')})`), 'open the native presentation editor');
+  };
   const tab = label => hit('show ' + label + ' ribbon', '.document-ribbon:not([hidden]) [role=tab][aria-label=' + JSON.stringify(label) + ']');
   const tool = label => hit(label, '.document-ribbon:not([hidden]) ' + control(label));
   const reachable = selector => evaluate(`(() => {
@@ -30,11 +36,24 @@ export async function checkPptxGroupingDesktop(context) {
     await mouseClick(selector);
   };
   const arrange = async label => {
+    await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
     const inline = '.document-ribbon:not([hidden]) ' + control(label);
     if (await reachable(inline)) return pointer(inline, 'click the actual ' + label + ' control');
     const trigger = 'button.office-group-trigger[aria-label="排列"]';
     await pointer(trigger, 'open the compact Arrange ribbon');
-    return pointer('.office-group-popup ' + control(label), 'click the actual ' + label + ' control');
+    await pointer('.office-group-popup ' + control(label), 'click the actual ' + label + ' control').catch(async cause => {
+      await shot('checklist-pptx-grouping-arrangement-diagnostic');
+      const current = await evaluate(`(() => {
+        const buttons = [...document.querySelectorAll('button[aria-label=' + ${JSON.stringify(JSON.stringify(label))} + ']')];
+        return {
+          selected: [...document.querySelectorAll('.slide-surface:not([hidden]) .office-active-object')].map(node => node.dataset.slideShape),
+          controls: buttons.map(node => ({
+            disabled: node.disabled, inPopup: Boolean(node.closest('.office-group-popup')), box: node.getBoundingClientRect().toJSON(),
+          })),
+        };
+      })()`);
+      throw new Error(`Group control ${label} was not reachable ${JSON.stringify(current)}`, { cause });
+    });
   };
   const select = async items => {
     await tab('视图');
@@ -87,7 +106,8 @@ export async function checkPptxGroupingDesktop(context) {
     assert.ok(Math.max(...deltas) <= .0025, 'a drawing corner moved on the actual page: ' + JSON.stringify(deltas));
     return Math.max(...deltas);
   };
-  const measureText = (page, ids) => until(() => evaluate(`(() => {
+  const measureText = (page, ids) => until(() => evaluate(`(async () => {
+    await document.fonts.ready;
     const surface = ${ui(paper(page))}?.getBoundingClientRect();
     const ids = ${JSON.stringify(ids)};
     const nodes = ${JSON.stringify(ids.map(id => drawing(page, id)))}.map(selector =>
@@ -106,6 +126,16 @@ export async function checkPptxGroupingDesktop(context) {
       .map(node => node.dataset.slideShape).sort();
     return showing.join(',') === ${JSON.stringify([...ids].sort().join(','))};
   })()`), 'focus all independent results of ungrouping');
+  const replayGroup = async (page, id, grouped) => {
+    for (const [label, expected] of [['撤销', !grouped], ['重做', grouped]]) {
+      await hit(label + ' the native group transaction', '.office-quick-actions ' + control(label));
+      await until(async () => {
+        const projected = (await deck()).slides[page - 1].elements.some(item => item.id === id && item.type === 'group');
+        const mounted = await evaluate(`Boolean(${ui(drawing(page, id))})`);
+        return projected === expected && mounted === expected;
+      }, 'restore the original group membership in the saved order');
+    }
+  };
   const partsChanged = (bytes, revised) => {
     const original = unzipSync(bytes), saved = unzipSync(revised);
     assert.deepEqual(Object.keys(saved).sort(), Object.keys(original).sort());
@@ -124,6 +154,8 @@ export async function checkPptxGroupingDesktop(context) {
   const grouped = await until(async () => (await deck()).slides[0].elements.find(item =>
     item.type === 'group' && item.children?.map(child => child.id).join(',') === '4,6'), 'publish the native group AST');
   await until(() => evaluate(`${ui(drawing(1, grouped.id))}?.querySelectorAll('[data-slide-text-object]').length === 2`), 'paint both children inside their new group');
+  await until(() => evaluate(`document.activeElement === ${ui(drawing(1, grouped.id))}`), 'focus the newly grouped drawing');
+  await replayGroup(1, grouped.id, true);
   const groupLive = await measure(1, ['4', '6']);
   const groupedDelta = unchanged(groupBefore, groupLive);
   await shot('checklist-pptx-grouping-live');
@@ -149,6 +181,9 @@ export async function checkPptxGroupingDesktop(context) {
   await arrange('取消组合');
   await until(async () => !(await deck()).slides[1].elements.some(item => item.id === sourceGroup.id), 'promote the same children in the native AST');
   await until(() => evaluate('!' + ui(drawing(2, sourceGroup.id))), 'remove the group container from the visible drawing tree');
+  await hasFocus(2, childIds);
+  await until(() => evaluate(`document.activeElement === ${ui(drawing(2, childIds[0]))}`), 'focus the first member after ungrouping');
+  await replayGroup(2, sourceGroup.id, false);
   const ungroupLive = await measure(2, childIds);
   const ungroupedDelta = unchanged(ungroupBefore, ungroupLive);
   await shot('checklist-pptx-ungrouping-live');
@@ -169,6 +204,7 @@ export async function checkPptxGroupingDesktop(context) {
   await openOffice(shear, paper(1));
   await edit();
   await showPage(2);
+  await hit('use a fixed editor zoom for both text measurements', '.slide-status-tools ' + control('原始大小'));
   const distortedGroup = (await deck()).slides[1].elements.find(item => item.id === '7');
   const shearBefore = await measure(2, childIds);
   const beforeText = await measureText(2, childIds);
@@ -186,13 +222,24 @@ export async function checkPptxGroupingDesktop(context) {
   const shearDelta = unchanged(shearBefore, shearLive);
   unchanged(beforeText, liveText);
   await shot('checklist-pptx-ungrouping-shear-live');
-  const frame = (await deck()).slides[1].elements.find(item => item.id === frameIds[0]);
+  const frame = (await deck()).slides[1].elements.find(item => frameIds.includes(item.id) && item.children[0].id === childIds[0]);
+  await select([frame]);
+  await hasFocus(2, [frame.id]);
+  await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
   const point = await mousePoint(drawing(2, childIds[0]));
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x + 31, y: point.y + 9, button: 'left', buttons: 1 });
+  for (const fraction of [.5, 1]) {
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x + 31 * fraction, y: point.y + 9 * fraction, button: 'left', buttons: 1 });
+  }
+  const previewOffset = await evaluate(ui(drawing(2, frame.id)) + '?.style.translate');
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x + 31, y: point.y + 9, button: 'left', buttons: 0, clickCount: 1 });
   await until(async () => (await deck()).slides[1].elements.find(item => item.id === frame.id).bounds.x > frame.bounds.x,
-    'drag the independent frame via its painted member');
+    'drag the independent frame via its painted member').catch(async cause => {
+    const after = (await deck()).slides[1].elements.filter(item => frameIds.includes(item.id));
+    const target = await evaluate(`document.elementFromPoint(${point.x},${point.y})?.outerHTML.slice(0, 250)`);
+    throw new Error(JSON.stringify({ frameId: frame.id, before: frame.bounds, after: after.map(({ id, bounds }) => ({ id, bounds })),
+      previewOffset, target }), { cause });
+  });
   const shearMoved = await until(async () => {
     const bounds = await measure(2, childIds);
     const delta = bounds[childIds[0]][0].map((value, index) => value - shearLive[childIds[0]][0][index]);
@@ -243,7 +290,79 @@ export async function checkPptxGroupingDesktop(context) {
   unchanged(tableBefore, tableCold);
   assert.deepEqual(await cells(), originalCells);
   await shot('checklist-pptx-ungrouping-table-cold');
+  await edit();
+  await tab('放映');
+  await tool('从头放映');
+  const stage = '.office-slideshow[open]';
+  const played = stage + ' .office-slideshow-viewport [data-presentation-shape="5"] td';
+  await until(async () => {
+    const text = await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(played)}), cell => cell.innerText)`);
+    return JSON.stringify(text) === JSON.stringify(originalCells);
+  }, 'play the original table cells from the reopened separated drawing');
+  await shot('checklist-pptx-ungrouping-table-slideshow');
+  await hit('leave the actual slideshow', stage + ' ' + control('关闭'));
   await toggleMax(false);
+
+  const groupGuards = [];
+  const documentStatus = async () => {
+    const { revision, cursor, dirty } = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+    return { revision, cursor, dirty };
+  };
+  const guardedGroup = async (page, id) => (await deck()).slides[page - 1].elements.find(item => item.id === id);
+  const feedback = () => evaluate(`${ui('#notice')}.textContent.match(/collective styling.*actions/i)?.input`);
+  for (const { file, page, id, property } of [
+    { file: styledGroupFixture, page: 3, id: '70', property: 'fill' },
+    { file: actionGroupFixture, page: 1, id: '22', property: 'clickAction' },
+  ]) {
+    const name = basename(file);
+    const source = read(name);
+    await openOffice(name, surface);
+    await edit();
+    await showPage(page);
+    const before = await guardedGroup(page, id);
+    assert.ok(before[property]);
+    const children = before.children.map(item => item.id);
+    const groupBounds = await measure(page, [id, ...children]);
+    const untouched = await documentStatus();
+    await select([before]);
+    await until(async () => !(await feedback()), 'clear feedback from any previous rejected edit');
+    await arrange('取消组合');
+    const message = await until(feedback, 'explain why the native group must stay intact');
+    assert.deepEqual(await documentStatus(), untouched);
+    assert.deepEqual(await guardedGroup(page, id), before);
+    await hasFocus(page, [id]);
+    unchanged(groupBounds, await measure(page, [id, ...children]));
+    assert.deepEqual(read(name), source);
+    await shot('pptx-031-ungroup-rejection-' + property);
+
+    await reopenSavedOffice(name, surface);
+    assert.deepEqual(await guardedGroup(page, id), before);
+    assert.deepEqual(read(name), source);
+    await edit();
+    await showPage(page);
+    await tab('放映');
+    await tool('从当前页放映');
+    const showing = stage + ' .office-slideshow-stage';
+    const native = showing + ' [data-presentation-shape="' + id + '"]';
+    await until(() => evaluate(`Boolean(${ui(native)})`), 'render the preserved group in the actual reopened slide show');
+    const paintedMembers = await evaluate(`[...${ui(native)}.querySelectorAll('[data-presentation-shape]')]
+      .map(node => node.dataset.presentationShape)`);
+    assert.ok(children.every(child => paintedMembers.includes(child)));
+    let destination;
+    if (property === 'clickAction') {
+      const link = before.clickAction;
+      assert.equal(link.kind, 'slide');
+      destination = (await deck()).slides.find(page => page.partPath === link.target)?.id;
+      assert.ok(destination);
+      await pointer(native + '[role=link]', 'activate the restored authored link on the group');
+      await until(() => evaluate(`${ui(showing)}?.dataset.slideId === ${JSON.stringify(destination)}`),
+        'follow the untouched native action to its authored destination');
+    }
+    await shot('pptx-031-ungroup-protected-playback-' + property);
+    await hit('leave the protected group slideshow', stage + ' ' + control('关闭'));
+    await toggleMax(false);
+    groupGuards.push({ name, page, id, property, message, children, untouched, groupBounds, paintedMembers, destination });
+  }
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     writeFileSync(join(savedChecklistSamples, 'pptx-18-grouped-desktop-cold.pptx'), groupedBytes);
@@ -256,7 +375,9 @@ export async function checkPptxGroupingDesktop(context) {
       tableBefore, tableLive, tableCold, tableFrameId: tableFrame.id, originalCells,
       groupId: grouped.id, childIds, authoredRotation: sourceGroup.rotation, mirror: sourceGroup.flipHorizontal,
     }, null, 2) + '\n');
+    writeFileSync(join(savedChecklistSamples, 'pptx-031-group-protection-proof.json'), JSON.stringify(groupGuards, null, 2) + '\n');
   }
   console.log('PPTX E109 position witness: exact native transform, independent affine frames, and cold text/table positions');
   passed('PPTX-E108', 'PPTX-E109', 'PPTX-V133');
+  passed('PPTX-031 native collective styling and action preserve the group, history, and reopened show');
 }

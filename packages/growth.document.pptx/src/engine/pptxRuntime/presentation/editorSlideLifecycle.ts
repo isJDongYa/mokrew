@@ -72,7 +72,7 @@ function duplicateSlide(entries, command) {
   const slideList = firstChild(mainRoot, 'sldIdLst') ?? ensureChild(mainRoot, 'sldIdLst', mainRoot.name.prefix, inspection.profile.presentationml);
   const declaration = slideDeclaration(slideList, inspection.profile.relationshipAttributes, slideId, relationshipId);
   insertElementAt(slideList, 'sldId', position, declaration);
-  insertSectionMembership(mainRoot, slideList, source.id, slideId);
+  if (command.sectionId === undefined) insertSectionMembership(mainRoot, slideList, source.id, slideId);
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
@@ -153,6 +153,22 @@ function moveSlide(entries, command) {
   removeNode(list, target);
   insertElementAt(list, 'sldId', position, target);
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(document));
+}
+
+export function writePptxSlideOrder(entries, presentationPart, slideIds) {
+  const document = parseOoxmlXml(readArchiveText(entries, presentationPart), presentationPart);
+  const list = firstChild(root(document), 'sldIdLst');
+  const declarations = elementChildren(list, 'sldId');
+  const byId = new Map(declarations.map(node => [attribute(node, 'id'), node]));
+  const ordered = slideIds.map(id => byId.get(id));
+  if (ordered.length !== declarations.length || ordered.some(node => !node) || new Set(ordered).size !== ordered.length) {
+    throw new Error('PPTX slide order does not match the presentation declarations');
+  }
+  if (ordered.every((node, index) => node === declarations[index])) return;
+  const replacing = new Set(declarations);
+  let index = 0;
+  list.children = list.children.map(child => replacing.has(child) ? ordered[index++] : child);
+  writeArchiveText(entries, presentationPart, serializeOoxmlXml(document));
 }
 
 function deleteSlide(entries, command) {

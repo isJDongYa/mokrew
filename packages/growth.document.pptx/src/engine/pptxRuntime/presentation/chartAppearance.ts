@@ -2,6 +2,7 @@
 import { allDescendants, attribute, elementChildren, elementText, firstChild } from './editorXmlSupport.js';
 
 import { pptxSeriesCategories } from './chartTypes.js';
+import { canFilterPptxChartSeries, pptxChartSeriesNodes, pptxFilteredSeriesIndices } from './chartSeriesFilter.js';
 
 export const CHART_DATA_LABEL_XML_FIELDS = { showValue:'showVal',showCategory:'showCatName',showSeries:'showSerName',showLegend:'showLegendKey',
   showPercent:'showPercent',showBubble:'showBubbleSize' };
@@ -42,6 +43,15 @@ export function editableChartText(node) {
   return !text || allDescendants(firstChild(text, 'rich')).filter(item => item.name.localName === 't').length === 1;
 }
 
+function readManualLayout(owner) {
+  const manual = firstChild(firstChild(owner,'layout'),'manualLayout');
+  return manual && compact({
+    target: valueOf(manual,'layoutTarget'), xMode:valueOf(manual,'xMode'), yMode:valueOf(manual,'yMode'),
+    wMode:valueOf(manual,'wMode'), hMode:valueOf(manual,'hMode'), x:number(valueOf(manual,'x')),
+    y:number(valueOf(manual,'y')), width:number(valueOf(manual,'w')), height:number(valueOf(manual,'h')),
+  });
+}
+
 function readLabels(node) {
   if (!node) return undefined;
   const value = Object.fromEntries(Object.entries(CHART_DATA_LABEL_XML_FIELDS).map(([field,local]) => [field,boolean(valueOf(node,local))]));
@@ -60,7 +70,7 @@ function supportsLogScale(axis, plot) {
   if (!axis) return false;
   const scaling = firstChild(axis,'scaling');
   const min = valueOf(scaling,'min'), max = valueOf(scaling,'max');
-  const points = elementChildren(plot,'ser').map(series => elementChildren(pointCache(series),'pt'));
+  const points = pptxChartSeriesNodes(plot).map(series => elementChildren(pointCache(series),'pt'));
   const positive = value => String(value).trim() !== '' && Number.isFinite(Number(value)) && Number(value) > 0;
   return points.length > 0 && [min,max].every(value => value === undefined || positive(value))
     && (min === undefined || max === undefined || Number(min) < Number(max))
@@ -70,14 +80,10 @@ function supportsLogScale(axis, plot) {
 export function readPptxChartAppearance(root, area) {
   const plot = supportedPlot(area), chart = firstChild(root,'chart');
   if (!plot || !chart) return undefined;
-  const manual = firstChild(firstChild(area,'layout'),'manualLayout'), axes = chartAxes(area,plot);
-  const layout = manual && compact({
-    target: valueOf(manual,'layoutTarget'), xMode:valueOf(manual,'xMode'), yMode:valueOf(manual,'yMode'),
-    wMode:valueOf(manual,'wMode'), hMode:valueOf(manual,'hMode'), x:number(valueOf(manual,'x')),
-    y:number(valueOf(manual,'y')), width:number(valueOf(manual,'w')), height:number(valueOf(manual,'h')),
-  });
+  const layout = readManualLayout(area), axes = chartAxes(area,plot);
+  const title = firstChild(chart,'title');
   const legend = firstChild(chart,'legend');
-  const series = elementChildren(plot,'ser').map((element,index) => {
+  const series = pptxChartSeriesNodes(plot).map((element,index) => {
     const labels = firstChild(element,'dLbls');
     const marker = firstChild(element,'marker');
     return compact({
@@ -88,7 +94,7 @@ export function readPptxChartAppearance(root, area) {
       marker: marker && compact({ symbol:valueOf(marker,'symbol'), size:number(valueOf(marker,'size')) }),
       points: elementChildren(labels,'dLbl').map(point => compact({
         index:number(valueOf(point,'idx')), ...readLabels(point), text:firstChild(point,'tx') && readChartTitle(point),
-        textEditable: editableChartText(point),
+        textEditable: editableChartText(point), layout: readManualLayout(point),
       })),
     });
   });
@@ -97,11 +103,14 @@ export function readPptxChartAppearance(root, area) {
   const line = firstChild(firstChild(gridlines,'spPr'),'ln');
   const lineColor = attribute(firstChild(firstChild(line,'solidFill'),'srgbClr'),'val');
   const table = firstChild(area,'dTable');
+  const hiddenSeries = pptxFilteredSeriesIndices(plot);
   return Object.freeze(compact({
     plot:plot.name.localName === 'barChart' ? 'column' : 'line',
     valueAxisId: valueOf(axes.value,'axId'),
     ...(axes.value ? { valueAxisHasScaling: Boolean(scaling) } : {}),
+    titlePresent: Boolean(title), titleEditable: editableChartText(title), titleLayout: readManualLayout(title),
     layout, style:number(valueOf(root,'style')), canAddSeries:Boolean(pptxSeriesCategories(plot)),
+    canFilterSeries: canFilterPptxChartSeries(plot), ...(hiddenSeries.length ? { hiddenSeries } : {}),
     canSetStyle: !elementChildren(root).some(child => child.name.localName === 'AlternateContent'
       && allDescendants(child).some(item => item.name.localName === 'style')),
     axisTitles: compact({ category: axes.category && readChartTitle(firstChild(axes.category,'title')),
@@ -110,13 +119,14 @@ export function readPptxChartAppearance(root, area) {
       const id = valueOf(axis,'axId');
       return id ? [[role, Object.freeze({ id, textEditable: editableChartText(firstChild(axis,'title')) })]] : [];
     }))),
+    axisTitleLayouts: compact({ category: readManualLayout(firstChild(axes.category,'title')), value: readManualLayout(firstChild(axes.value,'title')) }),
     scale: axes.value && compact({ min:number(valueOf(scaling,'min')), max:number(valueOf(scaling,'max')),
       step:number(valueOf(axes.value,'majorUnit')), logBase:number(valueOf(scaling,'logBase')), minorStep:number(valueOf(axes.value,'minorUnit')) }),
     logScaleAllowed:supportsLogScale(axes.value,plot),
     minorGridlines:gridlines && compact({ color:lineColor, dash:valueOf(line,'prstDash'), hidden:Boolean(firstChild(line,'noFill')) }),
     dataTable:table && Object.fromEntries(Object.entries(DATA_TABLE_FLAGS).map(([field,local]) =>
       [field,Boolean(firstChild(table,local) && (boolean(valueOf(table,local)) ?? true))])),
-    legend: legend && { position:valueOf(legend,'legendPos') ?? 'r', overlay:Boolean(boolean(valueOf(legend,'overlay'))) },
+    legend: legend && compact({ position:valueOf(legend,'legendPos') ?? 'r', overlay:Boolean(boolean(valueOf(legend,'overlay'))), layout: readManualLayout(legend) }),
     labels:readLabels(firstChild(plot,'dLbls')), series,
   }));
 }

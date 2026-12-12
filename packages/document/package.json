@@ -55,6 +55,22 @@
       "types": "./src/drawing/shape-geometry-core.ts",
       "default": "./dist/drawing/shape-geometry-core.js"
     },
+    "./drawing/pptx-drawing-presets": {
+      "types": "./src/drawing/pptx-drawing-presets.ts",
+      "default": "./dist/drawing/pptx-drawing-presets.js"
+    },
+    "./drawing/drawing-line": {
+      "types": "./src/drawing/drawing-line.ts",
+      "default": "./dist/drawing/drawing-line.js"
+    },
+    "./drawing/drawing-frame": {
+      "types": "./src/drawing/drawing-frame.ts",
+      "default": "./dist/drawing/drawing-frame.js"
+    },
+    "./drawing/pptx-placeholders": {
+      "types": "./src/drawing/pptx-placeholders.ts",
+      "default": "./dist/drawing/pptx-placeholders.js"
+    },
     "./drawing/shape-geometry": {
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"

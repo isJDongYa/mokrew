@@ -103,10 +103,18 @@ export function printWordPagesWithSettings(name: string, pages: readonly Printab
 }
 
 export function printPdfPagesWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string) {
+  return printWithDevice(name, pages, signal, deviceName, 'pdf');
+}
+
+export function printSlidePagesWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string) {
+  return printWithDevice(name, pages, signal, deviceName, 'slide');
+}
+
+function printWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string, format: 'pdf' | 'slide') {
   return withPrintPages(name, pages, signal, async () => {
     if (!window.mokrew?.wordPrint) throw new Error('Desktop printing is unavailable.');
-    return window.mokrew.wordPrint({ deviceName, copies: 1, collate: true, duplex: 'simplex', background: true }, 'pdf');
-  }, 'pdf');
+    return window.mokrew.wordPrint({ deviceName, copies: 1, collate: true, duplex: 'simplex', background: true }, format);
+  }, format);
 }
 
 async function withPrintPages<T>(name: string, pages: readonly PrintablePage[], signal: AbortSignal,

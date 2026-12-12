@@ -3,6 +3,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
+import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
@@ -12,6 +13,8 @@ import { compilePptxArchive } from './compiler/package.js';
 import { pptxPreviewResource, projectPptxPresentationAst } from './render/presentationProjection.js';
 import { searchPptxPresentation } from './render/searchProjection.js';
 import { applyPptxTransaction } from './editor/transaction.js';
+import { previewPptxShapeMerge } from './editor/mergeShapes.js';
+import { maxPptxSlideImportBytes, pptxSlideImportBytes } from './editor/importSlides.js';
 import { createPptxModificationGate } from './editor/modifyVerifier.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
@@ -27,12 +30,21 @@ import { inspectPptxSourceEntries, validatePptxSchema } from './presentation/pac
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
 const officeEntropy = { bytes: randomBytes };
 
+function embeddedSlideObject(shapes, id) {
+  for (const shape of shapes ?? []) {
+    if (shape.id === id && shape.type === 'embedded-object') return shape.embeddedObject;
+    const nested = shape.children && embeddedSlideObject(shape.children, id);
+    if (nested) return nested;
+  }
+}
+
 export function createPptxDocumentSession(filePath, input, options = {}) {
   if (!/\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(filePath)) throw new Error('PPTX document session requires a PowerPoint OOXML file');
   const { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries } = parsePptxDocument(input);
   const assertEditable = createPptxModificationGate(initialAst.modifyVerifier);
   let sourceEntries = initialEntries;
   let documentAst = initialAst;
+  const slideImportPreviews = new Map();
   let branchIdentityAst;
   let history = [];
   let cursor = 0;
@@ -114,6 +126,31 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
   };
   const preview = (previewOptions = {}) => {
     if (previewOptions.view === 'presentation-revision') return Object.freeze({ revision });
+    if (previewOptions.view === 'presentation-shape-merge') {
+      return { ...previewPptxShapeMerge(documentAst, previewOptions), revision };
+    }
+    if (previewOptions.view === 'presentation-import-source') {
+      const { sourceToken, resource, release } = previewOptions;
+      if (release === true) {
+        slideImportPreviews.delete(sourceToken);
+        return {};
+      }
+      if (typeof sourceToken === 'string') {
+        const source = slideImportPreviews.get(sourceToken);
+        if (!source) throw new Error('The PPTX import preview has expired.');
+        const descriptor = pptxPreviewResource(source.ast, resource);
+        const bytes = descriptor && readPptxResourceBytes(source.ast, source.entries, resource);
+        if (!descriptor || !bytes) throw new Error('The PPTX import preview resource is unavailable.');
+        return { mime: descriptor.mimeType, base64: Buffer.from(bytes).toString('base64') };
+      }
+      const input = pptxSlideImportBytes(previewOptions.dataBase64);
+      const { ast, entries } = parsePptxDocument(input);
+      const { presentation } = projectPptxPresentationAst({ ast, filePath: 'source.pptx' });
+      const token = nextDocumentGuid();
+      slideImportPreviews.set(token, { ast, entries });
+      if (slideImportPreviews.size > 3) slideImportPreviews.delete(slideImportPreviews.keys().next().value);
+      return { sourceToken: token, presentation };
+    }
     if (previewOptions.view === 'search') {
       const query = typeof previewOptions.query === 'string' ? previewOptions.query.trim() : '';
       const page = typeof previewOptions.page === 'number' ? previewOptions.page : undefined;
@@ -131,9 +168,29 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       return { ...inspectPptxTimingAst(slide, previewOptions), revision };
     }
     if (previewOptions.view === 'shape-clipboard') return capturePptxShapes(materializedEntries(), documentAst, previewOptions);
+    if (previewOptions.view === 'slide-clipboard') {
+      const requested = previewOptions.slideIds;
+      if (!Array.isArray(requested) || !requested.length || new Set(requested).size !== requested.length) {
+        throw new TypeError('Choose slides to copy');
+      }
+      const pages = documentAst.presentation.slides;
+      const slideNumbers = requested.map(id => pages.findIndex(slide => slide.id === id) + 1);
+      if (slideNumbers.some(page => !page)) throw new Error('One or more copied slides no longer exist');
+      const bytes = serializePackage();
+      return { slideNumbers, ...(bytes.byteLength <= maxPptxSlideImportBytes ? { dataBase64: bytes.toString('base64') } : {}) };
+    }
     if (previewOptions.view === 'svg-paint') return previewPptxSvgPaint(documentAst, sourceEntries, previewOptions);
     if (previewOptions.view === 'presentation-export-pictures') {
       return { ...exportPptxPictureSelection(documentAst, sourceEntries, previewOptions), revision };
+    }
+    if (previewOptions.view === 'presentation-attachment') {
+      const slide = documentAst.presentation.slides.find(({ id }) => id === previewOptions.slideId);
+      const embedded = embeddedSlideObject(slide?.directElements ?? slide?.elements, previewOptions.shapeId);
+      const part = embedded?.kind === 'embedded' && embedded.sourcePartPath;
+      const bytes = part && readPptxResourceBytes(documentAst, sourceEntries, part);
+      if (!bytes) throw new Error('The selected embedded attachment is unavailable.');
+      const file = embedded.programId === 'Package' ? readOfficeFileAttachment(bytes) : undefined;
+      return { name: file?.name ?? part.split('/').at(-1), base64: Buffer.from(file?.bytes ?? bytes).toString('base64') };
     }
     if (previewOptions.view === 'presentation-dependencies' || previewOptions.view === 'presentation-dependency-bundle') {
       return previewPptxDependencies(materializedEntries(),filePath,previewOptions);
@@ -225,6 +282,7 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     },
     entries: () => materializedEntries(),
     close() {
+      slideImportPreviews.clear();
       sourceEntries = new Map();
       documentAst = undefined;
       branchIdentityAst = undefined;

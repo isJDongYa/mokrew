@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
-import { cropDrawingFrame } from './drawingFrame.js';
+import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 import { editPptxPictureEffectMarkup, pptxPictureEffectCommands } from './pictureEffects.js';
@@ -31,13 +31,22 @@ export function editPptxAstImageProperties(ast, command) {
   }
 
   const property = command.kind === 'presentation.setImageCrop' ? 'crop' : 'fillMode';
-  const value = property === 'crop' ? validatedCrop(command.crop) : validatedFillMode(command.fillMode);
+  const value = property === 'crop' ? validatedDrawingCrop(command.crop) : validatedFillMode(command.fillMode);
   const previous = image[property];
-  if (JSON.stringify(previous) === JSON.stringify(value)) return noChange(ast);
-  const frame = property === 'crop' && command.resizeFrame === true && !image.locks?.noMove && !image.locks?.noResize
-    ? cropDrawingFrame(image, previous ?? { left: 0, right: 0, top: 0, bottom: 0 }, value) : undefined;
-  return updateImage(ast, slide, slideIndex, image, property, { [property]: value, ...(frame ? { bounds: frame, transformExplicit: true } : {}) },
-    { property, before: previous, after: value }, frame
+  const changedValue = JSON.stringify(previous) !== JSON.stringify(value);
+  const unlockedFrame = !image.locks?.noMove && !image.locks?.noResize;
+  let frame;
+  if (property === 'crop' && command.frame !== undefined) {
+    if (!unlockedFrame) throw new Error(`PPTX crop frame is locked for shape ${image.id}`);
+    frame = localDrawingBounds(image, command.frame);
+  } else if (property === 'crop' && changedValue && command.resizeFrame === true && unlockedFrame) {
+    frame = cropDrawingFrame(image, previous ?? { left: 0, right: 0, top: 0, bottom: 0 }, value);
+  }
+  if (frame && Object.entries(frame).every(([key, value]) => image.bounds[key] === value)) frame = undefined;
+  if (!changedValue && !frame) return noChange(ast);
+  return updateImage(ast, slide, slideIndex, image, changedValue ? property : 'transform',
+    { ...(changedValue ? { [property]: value } : {}), ...(frame ? { bounds: frame, transformExplicit: true } : {}) },
+    changedValue ? { property, before: previous, after: value } : undefined, frame
       ? { kind: 'pptx.internal.restore', commandKind: command.kind }
       : { kind: command.kind, slideId: slide.id, shapeId: image.id, [property]: previous }, frame);
 }
@@ -61,28 +70,11 @@ function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, 
     changed: true,
     changedParts: Object.freeze([slide.partPath]),
     changedNodeIds: Object.freeze([nodeId]),
-    structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, ...change }),
+    structuralChanges: Object.freeze([
+      ...(change ? [Object.freeze({ kind: 'property', nodeId, ...change })] : []),
       ...(frame ? [Object.freeze({ kind: 'property', nodeId, property: 'bounds', before: image.bounds, after: frame })] : [])]),
     inverse: Object.freeze(inverse),
   });
-}
-
-function validatedCrop(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError('PPTX image crop must be an object');
-  }
-  const crop = {};
-  for (const field of ['left', 'top', 'right', 'bottom']) {
-    const candidate = value[field];
-    if (!Number.isFinite(candidate) || candidate < 0 || candidate > 100) {
-      throw new TypeError(`PPTX crop.${field} must be between 0 and 100`);
-    }
-    crop[field] = candidate;
-  }
-  const remaining = (a, b) => 100_000 - Math.round(crop[a] * 1000) - Math.round(crop[b] * 1000);
-  if (remaining('left', 'right') <= 0) throw new RangeError('PPTX horizontal image crop must leave visible content');
-  if (remaining('top', 'bottom') <= 0) throw new RangeError('PPTX vertical image crop must leave visible content');
-  return Object.freeze(crop);
 }
 
 function validatedFillMode(value) {

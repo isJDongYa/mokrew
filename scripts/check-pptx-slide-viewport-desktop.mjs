@@ -113,8 +113,10 @@ export async function checkPptxSlideViewportDesktop(context) {
   await valueOf('select[aria-label="文件工作区"]', workspace.id);
   await openOffice(fixture, first);
   const id = await activeDocument();
-  const owner = host.runtime.snapshot().sessions.find(item => item.name === originalChat);
-  assert.equal((await state(id)).sessionId, owner.id);
+  const scope = await state(id);
+  assert.equal(scope.shared, true);
+  assert.equal(scope.path, file);
+  assert.equal(scope.sessionId, undefined);
   await toggleMax(false);
   await openOffice(neighbor, first);
   const otherId = await activeDocument();
@@ -161,16 +163,17 @@ export async function checkPptxSlideViewportDesktop(context) {
   await toggleMax(false);
   await settle();
   const beforeChat = await until(() => measure(), 'measure the current reader before a chat tab change');
-  await evaluate('window.mokrewPptxViewportNode=' + ui(frame));
   await switchChat('Desktop second session');
-  assert.equal(await evaluate('Boolean(' + ui(name(fixture)) + ')'), false);
+  if (await evaluate('Boolean(' + ui(name(fixture)) + ')')) {
+    await selectFile(fixture, id);
+    await restored(beforeChat, 'keep the workspace document viewport in the second chat');
+  }
   await switchChat(originalChat);
   if (!await evaluate('Boolean(' + ui(name(fixture)) + ')')) {
     await hit('show the original chat editor dock', '#activity [data-rail-view=editor]');
   }
   await selectFile(fixture, id);
-  const chatRestore = await restored(beforeChat, 'recover both normalized axes after the chat tab remount');
-  assert.equal(await evaluate('window.mokrewPptxViewportNode!==' + ui(frame)), true);
+  const chatRestore = await restored(beforeChat, 'keep both normalized axes after switching back to the original chat');
   assert.deepEqual(history(await state(id)), before);
   assert.deepEqual(await projection(id), source);
   assert.deepEqual(readFileSync(file), original);

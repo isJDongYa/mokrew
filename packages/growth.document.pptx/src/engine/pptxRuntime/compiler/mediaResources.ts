@@ -10,9 +10,10 @@ import { relationshipAttributeValue } from '../presentation/editorSlideLifecycle
 import { removeUnusedPptxResourceRelationship } from '../presentation/editorShapesMedia.js';
 import {
   attribute, deletePart, elementChildrenInNamespace, firstChild, firstChildInNamespace, firstDescendant, findParent,
-  insertBeforeNamedChildren, powerpoint2010Media, referencedPptxRelationshipIds, relativeTarget, requiredShape, slideEditContext,
+  powerpoint2010Media, referencedPptxRelationshipIds, relativeTarget, requiredShape, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from '../presentation/mediaMarkup.js';
+import { writePptxContentDrawing } from './placeholderContent.js';
 
 export function writePptxMediaInsertion(entries, ast, { slideId, shapeId }, transient) {
   const changes = ast.mediaResourceChanges?.[slideId]?.[shapeId];
@@ -67,7 +68,7 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
     const shapeTree = firstDescendant(context.slideRoot, 'spTree');
     if (!shapeTree) throw new Error('PPTX slide has no native shape tree');
     picture = createPptxMediaPicture(profile, element);
-    insertBeforeNamedChildren(shapeTree, picture, ['extLst']);
+    writePptxContentDrawing(shapeTree, picture, edit.placeholder);
     upsert.push(relationship(context, element.relationshipId, profile.documentRelationships + '/' + element.type, element.resourceId));
   } else {
     picture = requiredShape(context.slideRoot, element.id);

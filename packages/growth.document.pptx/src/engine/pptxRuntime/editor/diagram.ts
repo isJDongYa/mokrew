@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { changeDiagramHierarchy } from '@mokrew/document/drawing/hierarchy-diagram';
-import { insertProcessNode } from '@mokrew/document/drawing/process-diagram';
+import { changeDiagramHierarchy, deleteDiagramHierarchyNode, insertDiagramHierarchyNode } from '@mokrew/document/drawing/hierarchy-diagram';
+import { deleteProcessNode, insertProcessNode } from '@mokrew/document/drawing/process-diagram';
 import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -16,7 +16,7 @@ import { parsePptxShapeTree, projectPptxDiagramDrawingMarkup } from '../presenta
 import { allDescendants, firstChild, root, setElementText, textElement } from '../presentation/editorXmlSupport.js';
 
 export const diagramEditCommands = new Set([
-  'presentation.setDiagramNodeText', 'presentation.insertDiagramNode', 'presentation.changeDiagramNodeLevel',
+  'presentation.setDiagramNodeText', 'presentation.insertDiagramNode', 'presentation.deleteDiagramNode', 'presentation.changeDiagramNodeLevel',
   'presentation.setDiagramLayout', 'presentation.setDiagramPalette', 'presentation.resetDiagramStyle',
 ]);
 
@@ -34,8 +34,19 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
       edited = editText(data, drawing, command.nodeId, command.text, profile) ? ['data', 'drawing'] : [];
       break;
     case 'presentation.insertDiagramNode':
-      if (!['before', 'after'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
-      insertProcessNode(data, drawing, command.text, { id: command.nodeId, before: command.position === 'before' });
+      if (shape.diagram.hierarchy) {
+        if (!['before', 'after', 'child'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
+        const id = insertDiagramHierarchyNode(data, drawing, viewport, command);
+        editText(data, drawing, id, command.text, profile);
+      } else {
+        if (!['before', 'after'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
+        insertProcessNode(data, drawing, command.text, { id: command.nodeId, before: command.position === 'before' });
+      }
+      edited = ['data', 'drawing'];
+      break;
+    case 'presentation.deleteDiagramNode':
+      if (shape.diagram.hierarchy) deleteDiagramHierarchyNode(data, drawing, viewport, command.nodeId);
+      else deleteProcessNode(data, drawing, command.nodeId);
       edited = ['data', 'drawing'];
       break;
     case 'presentation.changeDiagramNodeLevel':

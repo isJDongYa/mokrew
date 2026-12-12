@@ -1,5 +1,5 @@
-import { drawingShapeHandleAxes, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
-import type { DrawingGeometrySource, Guide } from '@mokrew/document/drawing/shape-geometry';
+import { drawingShapeHandleAxes, editDrawingCustomPath, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
+import type { DrawingGeometrySource, DrawingPathEdit, Guide } from '@mokrew/document/drawing/shape-geometry-core';
 
 type Shape = {
   bounds: { width: number; height: number };
@@ -8,12 +8,13 @@ type Shape = {
 };
 type Adjustment = { kind: 'presentation.setShapeAdjustment'; handle: number; values: Record<string, number> };
 type PathPoint = { kind: 'presentation.setShapePathPoint'; path: number; step: number; point: number; x?: number; y?: number };
-type Change = Adjustment | PathPoint;
+type PathEdit = { kind: 'presentation.editShapePath' } & DrawingPathEdit;
+type Change = Adjustment | PathPoint | PathEdit;
 
 const editableSteps = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
 
 export function isPptxShapeGeometryEdit(kind: string): boolean {
-  return kind === 'presentation.setShapeAdjustment' || kind === 'presentation.setShapePathPoint';
+  return kind === 'presentation.setShapeAdjustment' || kind === 'presentation.setShapePathPoint' || kind === 'presentation.editShapePath';
 }
 
 /** Change the authored geometry definitions and resolve the same data for the canvas. */
@@ -27,8 +28,9 @@ export function editPptxShapeGeometry(shape: Shape, command: Change) {
     throw new Error('PPTX freeform path point was not found');
   }
   const { width, height } = shape.bounds;
-  const authored = adjustment ? adjustedGeometry(shape.geometry, width, height, command)
-    : movedGeometryPoint(shape.geometry, command);
+  const authored = command.kind === 'presentation.setShapeAdjustment' ? adjustedGeometry(shape.geometry, width, height, command)
+    : command.kind === 'presentation.setShapePathPoint' ? movedGeometryPoint(shape.geometry, command)
+      : editDrawingCustomPath(shape.geometry, width, height, command);
   if (!authored) return;
   return {
     field: adjustment ? 'geometryAdjustments' : 'geometryPathPoints',

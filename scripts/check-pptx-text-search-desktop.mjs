@@ -1,16 +1,187 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { pptxGuideDesktopDriver } from './check-pptx-slide-guides-desktop.mjs';
 
 export const pptxTextSearchFixtures = ['pptx-12-native-text-search.pptx', 'pptx-13-native-text-replacement.pptx'];
+export const pptxSingleReplacementFixtures = [pptxTextSearchFixtures[1]];
+
+export async function checkPptxSingleReplacementDesktop(context) {
+  const { evaluate, mouseClick, passed, project, reopenSavedOffice, resize, saveDocument, savedChecklistSamples,
+    shot, ui, until, waitForForm } = context;
+  const g = pptxGuideDesktopDriver(context);
+  const file = pptxSingleReplacementFixtures[0];
+  const paper = number => '.document-body .slide-surface[data-document-page="' + number + '"]:not([hidden])';
+  const stage = '.office-slideshow[open] .office-slideshow-viewport .slide-surface';
+  const ribbon = '.document-ribbon:not([hidden])';
+  const form = '.form-popover form';
+  const query = 'calibration';
+  const label = name => '[aria-label=' + JSON.stringify(name) + ']';
+  const status = async () => {
+    const {cursor,revision} = await g.status();
+    return {cursor,revision};
+  };
+  const source = unzipSync(readFileSync(join(project,file)));
+
+  await resize(1630,950);
+  await g.open(file);
+  const original = await g.deck();
+  const originalText = original.slides[0].elements.find(item => item.text?.includes('Before Calibration / Calibration after'));
+  assert.ok(originalText);
+  const originalTable = original.slides[2].elements.find(item=>item.type==='table');
+  const tableCell = originalTable.rows[1].cells[1];
+  const current = async () => (await g.deck()).slides[0].elements.find(item=>item.id===originalText.id);
+  const cell = async () => (await g.deck()).slides[2].elements.find(item=>item.id===originalTable.id).rows[1].cells[1];
+  const initial = await status();
+  const textIs = (model,value) => until(async () => (await model()).text === value,'project the exact native text ' + value);
+  const formatting = model => model.textBody.paragraphs[0].runs.map(({text,...style})=>style);
+  async function command(name) {
+    await g.tab('开始');
+    await mouseClick(ribbon + ' button[aria-label="查找命令"]');
+    const input = '.office-command-search input[type=search]';
+    await g.wait(input,'open the command finder');
+    await evaluate(`(() => {
+      const field = ${ui(input)};
+      field.value=${JSON.stringify(name)};
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await mouseClick('.office-command-result' + label(name) + ':not(:disabled)');
+    await g.wait(form,'open the requested native document form');
+  }
+  async function find(name, index, page, mode='all') {
+    const {revision} = await status();
+    await until(() => evaluate(ui('.document-body') + '?.dataset.currentDocumentRevision === ' + JSON.stringify(String(revision))),
+      'allow the latest editor projection to settle before searching again');
+    await command('查找');
+    await evaluate(`(() => {
+      const form = ${ui(form)};
+      form.querySelector('input').value=${JSON.stringify(query)};
+      form.querySelector('select').value=${JSON.stringify(mode)};
+      form.requestSubmit();
+    })()`);
+    const result = '#overlays [role=menuitem]' + label(name);
+    const at = await until(() => evaluate(`(() => {
+      const candidate = document.querySelectorAll(${JSON.stringify(result)})[${index}];
+      if (!candidate) return;
+      candidate.scrollIntoView({block:'nearest'});
+      const box = candidate.getBoundingClientRect();
+      const x=box.left+box.width/2,y=box.top+box.height/2;
+      if (candidate.contains(document.elementFromPoint(x,y))) return {x,y};
+    })()`),'select the intended instance of the same result label').catch(async error => {
+      const visible = await evaluate('Array.from(document.querySelectorAll("#overlays [role=menuitem]"),node => node.getAttribute("aria-label"))');
+      const notice = await evaluate('document.querySelector("#notice")?.textContent');
+      throw new Error(error.message + ' · ' + JSON.stringify({name,index,mode,page,visible,notice}),{cause:error});
+    });
+    await g.mouse('mousePressed',at);
+    await g.mouse('mouseReleased',at);
+    return until(() => evaluate(`(() => {
+      const active=document.activeElement, selection=window.getSelection();
+      if (!active.closest(${JSON.stringify(paper(page))}) || selection.toString().toLowerCase()!==${JSON.stringify(query)}) return;
+      return {id:active.dataset.slideShape,cell:active.dataset.slideCell,
+        start:selection.anchorNode.textContent,end:selection.focusNode.textContent};
+    })()`),'focus the current revision and exact text range for the result').catch(async error => {
+      const focus = await evaluate(`(() => {
+        const node = document.activeElement;
+        const selection=window.getSelection();
+        return {active:node?.outerHTML.slice(0,250),content:node?.textContent.slice(0,160),text:selection.toString(),
+          ranges:selection.rangeCount,userSelect:node && getComputedStyle(node).userSelect,
+          pages:Array.from(document.querySelectorAll('.slide-surface[data-document-page]:not([hidden])'),item=>item.dataset.documentPage)};
+      })()`);
+      throw new Error(error.message + ' · ' + JSON.stringify({name,index,page,focus}),{cause:error});
+    });
+  }
+  async function replace(value) {
+    await command('替换文字');
+    const scope = form + ' select' + label('替换范围');
+    await g.wait(scope,'show both current-match and all-matches choices');
+    const mode = await evaluate(ui(scope) + '.value');
+    assert.equal(mode,'current');
+    await evaluate(`(() => {
+      const form = ${ui(form)}, [query,replacement]=form.querySelectorAll('input');
+      if (query.value !== ${JSON.stringify(query)}) throw new Error('The current query was lost');
+      replacement.value = ${JSON.stringify(value)};
+      form.requestSubmit();
+    })()`);
+    await waitForForm();
+  }
+
+  const second = await find(originalText.name,1,1);
+  assert.equal(second.id,originalText.id);
+  assert.match(second.start,/^Calibration after/u);
+  await shot('pptx-121-second-match-in-same-line');
+  const secondText = originalText.text.replace('Calibration after','Spectral after');
+  await replace('Spectral');
+  await textIs(current,secondText);
+  assert.equal((await status()).cursor,initial.cursor+1);
+  assert.equal((await cell()).text,tableCell.text);
+  assert.deepEqual((await g.deck()).slides[1].elements,original.slides[1].elements);
+  assert.deepEqual(formatting(await current()),formatting(originalText));
+
+  await g.history('撤销');
+  await textIs(current,originalText.text);
+  const relocated = await find(originalText.name,0,1,'slide');
+  assert.deepEqual([relocated.start,relocated.end],['Cali','bration / ']);
+  assert.ok((await status()).revision>initial.revision);
+  await shot('pptx-121-relocated-after-undo');
+  await g.history('重做');
+  await textIs(current,secondText);
+  const first = await find(originalText.name,0,1,'slide');
+  assert.deepEqual([first.start,first.end],['Cali','bration / ']);
+  await replace('Inspection');
+  const combined = secondText.replace('Before Calibration','Before Inspection');
+  await textIs(current,combined);
+  assert.deepEqual(formatting(await current()),formatting(originalText));
+  await g.history('撤销');
+  await textIs(current,secondText);
+  await g.history('重做');
+  await textIs(current,combined);
+
+  const locatedCell = await find(originalTable.name,0,3);
+  assert.equal(locatedCell.cell,tableCell.id);
+  await replace('Acceptance');
+  await textIs(cell,'Acceptance accepted');
+  assert.deepEqual(formatting(await cell()),formatting(tableCell));
+  assert.equal((await status()).cursor,initial.cursor+3);
+  await g.history('撤销');
+  await textIs(cell,tableCell.text);
+  await g.history('重做');
+  await textIs(cell,'Acceptance accepted');
+
+  await saveDocument();
+  const path = join(project,file);
+  const edited = unzipSync(readFileSync(path));
+  const changed = Object.keys(source).filter(part=>!edited[part] || !Buffer.from(edited[part]).equals(source[part]));
+  assert.deepEqual(changed.sort(),[original.slides[0].partPath,original.slides[2].partPath].sort());
+  if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'pptx-121-exact-replacement-reopened.pptx'));
+  await reopenSavedOffice(file,paper(1));
+  await g.edit();
+  assert.equal((await current()).text,combined);
+  assert.equal((await cell()).text,'Acceptance accepted');
+  assert.deepEqual(formatting(await current()),formatting(originalText));
+  await g.present();
+  await until(() => evaluate(ui(stage) + '?.textContent.includes("Inspection / Spectral after")'),'show the saved exact replacements in actual playback');
+  await shot('pptx-121-reopened-replacement-in-show');
+  await g.cancel();
+  await g.wait(paper(1),'return to the first edited slide');
+  await mouseClick('.office-nav [data-slide-number="3"]');
+  await g.wait(paper(3),'activate the saved table slide');
+  await g.present();
+  await until(() => evaluate(ui(stage) + '?.textContent.includes("Acceptance accepted")'),'show the saved single-cell replacement in actual playback');
+  await shot('pptx-121-reopened-cell-replacement-in-show');
+  await g.cancel();
+  if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'pptx-121-exact-replace-proof.json'),JSON.stringify({
+    query,second,relocated,first,locatedCell,original:originalText.text,firstSlide:combined,table:'Acceptance accepted',changed,
+  },null,2)+'\n');
+  passed('PPTX-121 choose one repeated match, cross-run and cell replacements, undo re-location and actual playback');
+}
 
 export async function checkPptxTextSearchDesktop({ activeDocument, call, click, evaluate, hit, host, mouseClick, openOffice,
   passed, project, readable, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf, waitForForm }) {
   const searchDeck = 'pptx-12-native-text-search.pptx';
   const source = readFileSync(join(project, searchDeck));
   await call('Accessibility.enable');
-  const mounted = () => evaluate(`Array.from(document.querySelectorAll('.office-center > .document-body .document-pages > .slide-surface'),
+  const mounted = () => evaluate(`Array.from(document.querySelectorAll('.office-center > .document-body .document-pages .slide-surface[data-document-page]'),
     surface => Number(surface.dataset.documentPage))`);
   await resize(1530, 930);
   await openOffice(searchDeck, '[data-document-page="1"] [data-slide-text-object]');
@@ -82,7 +253,19 @@ export async function checkPptxTextSearchDesktop({ activeDocument, call, click, 
   await click(tableResult);
   assert.equal((await focusedSlideMatch()).page, '18');
   assert.ok(await evaluate('document.activeElement.getAttribute("aria-selected") === "true"'));
+  assert.ok(await evaluate('document.activeElement.classList.contains("slide-search-target")'));
+  const beforeEscape = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+  for (const type of ['keyDown', 'keyUp']) {
+    await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  }
+  const afterEscape = await focusedSlideMatch();
+  assert.equal(afterEscape.cell, locatedCell.cell, 'ending search retains the native table cell');
+  assert.equal(afterEscape.text, '', 'ending search clears the temporary text selection');
+  assert.ok(await evaluate('!document.querySelector(".slide-search-target") && document.activeElement.getAttribute("aria-selected") === "true"'));
+  assert.equal((await host.runtime.dispatch('document.status', { id: await activeDocument() })).revision, beforeEscape.revision);
+  await shot('pptx-ui-030-search-dismissed');
   passed('PPTX-E132');
+  passed('PPTX-UI-030 dismiss the temporary native search selection');
   assert.deepEqual(await mounted(), [18]);
   assert.deepEqual(readFileSync(join(project, searchDeck)), source);
   await readable('return from native slide search editing');
@@ -92,8 +275,19 @@ export async function checkPptxTextSearchDesktop({ activeDocument, call, click, 
   await openOffice(replacementDeck, '[data-document-page="1"] [data-slide-text-object]');
   const untouchedReplacements = unzipSync(readFileSync(join(project, replacementDeck)));
   await click('button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate(`Boolean(${ui('button.document-mode[aria-label="只读"]:not([aria-busy])')})`),
+    'finish entering the replacement document editor');
   await hit('show slide text editing', '[role=tab][aria-label="开始"]');
-  await hit('open the replace command', 'button[aria-label="替换文字"]');
+  await hit('open the visible command search', '.document-ribbon button[aria-label="查找命令"]');
+  const commands = '.office-command-search input[type=search]';
+  await until(() => evaluate(`Boolean(${ui(commands)})`), 'display the visible command search');
+  await evaluate(`(() => {
+    const input = ${ui(commands)};
+    input.value = '替换文字';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await hit('open the real replacement command from search', '.office-command-result[aria-label="替换文字"]:not(:disabled)');
+  await until(() => evaluate(`Boolean(${ui('.form-popover form')})`), 'display the replacement form before filling it');
   await evaluate(`(() => {
     const form = ${ui('.form-popover form')};
     const [search, replacement] = form.querySelectorAll('input');

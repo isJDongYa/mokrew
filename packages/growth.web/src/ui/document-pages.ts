@@ -1,10 +1,12 @@
 import { button, element, input } from './dom.js';
 import type { Workbench } from './web.js';
 import { officeLabel } from './office-ribbon.js';
+import { slideSurfaceDeactivated } from './slide-canvas-controls.js';
 
 export type PageMode = 'continuous' | 'single';
 
 const continuousPageInset = 20;
+const slideWorkspaceInset = 36;
 
 export function pageMode(key: string, initial: PageMode = 'continuous'): PageMode {
   const value = localStorage.getItem(key);
@@ -70,6 +72,7 @@ type PageListOptions = {
   initial: number;
   modeKey: string;
   signal: AbortSignal;
+  beforeSelect?: (previous: number) => void;
   select: (page: number) => void;
   label?: string;
   defaultMode?: PageMode;
@@ -78,9 +81,12 @@ type PageListOptions = {
   populate?: (index: number, signal: AbortSignal) => void | Promise<void>;
   cancelObsoletePages?: boolean;
   rememberSlideViewport?: boolean;
+  initialSlideViewport?: SlideViewport | null;
+  slideWorkspace?: boolean;
 };
 
-type SlideViewport = { slideId: string; x: number; y: number };
+export type SlideViewport = { slideId: string; x: number; y: number };
+type ZoomPoint = { x: number; y: number };
 
 function storedSlideViewport(key: string | undefined): SlideViewport | undefined {
   if (!key) return;
@@ -117,8 +123,8 @@ export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage:
 }
 
 function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement, storage: string,
-  dimensions: () => { width: number; height: number; gap?: number }, apply: (scale: number) => void,
-  signal: AbortSignal, paper = false) {
+  dimensions: () => { width: number; height: number; gap?: number; inset?: number },
+  apply: (scale: number, point?: ZoomPoint) => void, signal: AbortSignal, paper = false) {
   type Zoom = 'width' | 'page' | 'natural' | number;
   const saved = localStorage.getItem(storage);
   const savedNumber = Number(saved);
@@ -134,42 +140,101 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   const page = button(app.tr('fitPage'), () => change('page'), 'maximize-2');
   const actual = button(app.tr('actualSize'), () => change(100), 'ratio');
   tools.append(smaller, field, larger, width, page, actual);
+  const slider = paper ? undefined : input(officeLabel(app, ['幻灯片缩放滑杆', 'Slide zoom slider']), '', 'range');
+  if (slider) {
+    slider.min = '10';
+    slider.max = '400';
+    slider.step = '1';
+    slider.className = 'slide-zoom-slider';
+    slider.addEventListener('input', () => change(slider.valueAsNumber));
+    tools.append(slider);
+    viewport.addEventListener('wheel', event => {
+      if (event.defaultPrevented || !event.deltaY) return;
+      if (event.ctrlKey) {
+        event.preventDefault();
+        const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+        const next = scale * 100 * Math.exp(-delta / 300);
+        change(Math.max(10, Math.min(400, next)), { x: event.clientX, y: event.clientY });
+      } else if (event.shiftKey && !event.deltaX) {
+        event.preventDefault();
+        const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientWidth : 1);
+        viewport.scrollBy({ left: delta, behavior: 'instant' });
+      }
+    }, { signal, passive: false });
+    let pinch: { center: ZoomPoint; distance: number } | undefined;
+    const measure = (touches: TouchList) => {
+      if (touches.length !== 2) return;
+      const first = touches[0]!, second = touches[1]!;
+      return { center: { x: (first.clientX + second.clientX) / 2, y: (first.clientY + second.clientY) / 2 },
+        distance: Math.max(1, Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)) };
+    };
+    viewport.addEventListener('touchstart', event => {
+      pinch = undefined;
+      const touches = [...event.touches];
+      const target = touches[0]?.target;
+      const surface = target instanceof Element ? target.closest('.slide-surface') : undefined;
+      if (!surface || touches.some(touch => !(touch.target instanceof Element) || !surface.contains(touch.target)
+        || touch.target.closest('input, textarea, button, select, [contenteditable="true"]'))) return;
+      pinch = measure(event.touches);
+      if (!pinch) return;
+      event.preventDefault();
+      surface.dispatchEvent(new Event(slideSurfaceDeactivated));
+    }, { signal, passive: false });
+    viewport.addEventListener('touchmove', event => {
+      if (!pinch) return;
+      const next = measure(event.touches);
+      if (!next) return;
+      event.preventDefault();
+      change(scale * 100 * next.distance / pinch.distance, pinch.center);
+      viewport.scrollBy({ left: pinch.center.x - next.center.x, top: pinch.center.y - next.center.y, behavior: 'instant' });
+      pinch = next;
+    }, { signal, passive: false });
+    const endPinch = () => { pinch = undefined };
+    viewport.addEventListener('touchend', endPinch, { signal });
+    viewport.addEventListener('touchcancel', endPinch, { signal });
+  }
   toolbar.append(tools);
 
-  function resize(): void {
+  function resize(point?: ZoomPoint): void {
     if (!viewport.clientWidth || !viewport.clientHeight || signal.aborted) return;
     const style = getComputedStyle(viewport);
     const size = dimensions();
     const usable = (available: number, start: string, end: string) => Math.max(24, available - (parseFloat(start) || 0) - (parseFloat(end) || 0));
-    const fitWidth = Math.max(24, usable(viewport.clientWidth, style.paddingLeft, style.paddingRight) - (size.gap ?? 0)) / size.width;
-    const fitHeight = usable(viewport.clientHeight, style.paddingTop, style.paddingBottom) / size.height;
+    const inset = 2 * (size.inset ?? 0);
+    const fitWidth = Math.max(24, usable(viewport.clientWidth, style.paddingLeft, style.paddingRight) - (size.gap ?? 0) - inset) / size.width;
+    const fitHeight = Math.max(24, usable(viewport.clientHeight, style.paddingTop, style.paddingBottom) - inset) / size.height;
     scale = mode === 'width' ? fitWidth : mode === 'page' ? Math.min(fitWidth, fitHeight)
       : mode === 'natural' ? Math.min(1, fitWidth) : mode / 100;
-    apply(scale);
-    if (document.activeElement !== field) field.value = Math.round(scale * 100) + '%';
+    apply(scale, point);
+    const displayed = Math.round(scale * 100) + '%';
+    if (document.activeElement !== field) field.value = displayed;
+    if (slider) {
+      slider.value = String(Math.round(scale * 100));
+      slider.setAttribute('aria-valuetext', displayed);
+    }
     width.setAttribute('aria-pressed', String(mode === 'width'));
     page.setAttribute('aria-pressed', String(mode === 'page'));
     actual.setAttribute('aria-pressed', String(mode === 100));
     smaller.disabled = scale <= .1;
     larger.disabled = scale >= 4;
   }
-  function change(next: Zoom): void {
+  function change(next: Zoom, point?: ZoomPoint): void {
     if (typeof next !== 'number' || Number.isFinite(next) && next > 0) {
       mode = typeof next === 'number' ? Math.max(10, Math.min(400, next)) : next;
       localStorage.setItem(storage, String(mode));
     }
-    resize();
+    resize(point);
     field.value = Math.round(scale * 100) + '%';
   }
   field.addEventListener('change', () => change(Number(field.value.replace(/\s*%$/u, ''))));
   field.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
   });
-  const observer = new ResizeObserver(resize);
+  const observer = new ResizeObserver(() => resize());
   observer.observe(viewport);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   resize();
-  return resize;
+  return () => resize();
 }
 
 export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement,
@@ -179,20 +244,33 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   const viewportKey = options.rememberSlideViewport ? options.modeKey + ':viewport' : undefined;
   let storedViewport = storedSlideViewport(viewportKey);
   const restoredIndex = storedViewport ? pages.findIndex(page => page.dataset.slideId === storedViewport?.slideId) : -1;
-  let restoreViewport = restoredIndex >= 0 ? storedViewport : undefined;
+  const transferredViewport = options.initialSlideViewport;
+  let current = pageNumber(transferredViewport === undefined && restoredIndex >= 0 ? restoredIndex + 1 : options.initial, count);
+  let restoreViewport = restoredIndex === current - 1 ? storedViewport
+    : transferredViewport?.slideId === pages[current - 1]?.dataset.slideId ? transferredViewport ?? undefined : undefined;
   let positionedSlides = false;
-  let current = pageNumber(restoredIndex >= 0 ? restoredIndex + 1 : options.initial, count);
+  let previousSlideCenter: ZoomPoint | undefined;
   let mode: PageMode | 'spread' = options.papers && localStorage.getItem(options.modeKey) === 'spread'
     ? 'spread' : pageMode(options.modeKey, options.defaultMode);
   const coverKey = options.modeKey + ':cover';
   let cover = localStorage.getItem(coverKey) === 'true';
   let spreadRows: { node: HTMLElement; start: number; end: number; width: number; spacer?: HTMLElement; spacerWidth?: number }[] = [];
   let resizeZoom: (() => void) | undefined;
+  let resizeSlides: (() => void) | undefined;
   const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const detail = options.papers ? element('span', 'word-page-label') : undefined;
   let pendingScroll = 0;
   let scrollTarget: number | undefined;
   for (const [index, page] of pages.entries()) page.dataset.documentPage = String(index + 1);
+  const workspaces = new Map<HTMLElement, HTMLElement>();
+  const slideViews = options.slideWorkspace ? pages.map(page => {
+    const workspace = element('div', 'office-slide-workspace');
+    workspace.style.padding = slideWorkspaceInset + 'px';
+    page.style.inlineSize = options.slideSize!.width + 'px';
+    workspace.append(page);
+    workspaces.set(page, workspace);
+    return workspace;
+  }) : pages;
   if (options.papers) stack.dataset.wordPages = '';
   if (options.slideSize) stack.dataset.slidePages = '';
 
@@ -216,13 +294,51 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     const render = { controller, running: true };
     renders.set(page, render);
     const signal = AbortSignal.any([options.signal, controller.signal]);
+    const refreshWorkspace = () => {
+      if (workspaces.has(page)) {
+        const reference = pages[current - 1];
+        const before = reference?.getBoundingClientRect();
+        sizeWorkspace(page);
+        if (positionedSlides && before && reference) {
+          const after = reference.getBoundingClientRect();
+          viewport.scrollLeft += after.left - before.left;
+          viewport.scrollTop += after.top - before.top;
+          scrollTarget = viewport.scrollTop;
+          rememberViewport();
+        }
+      }
+    };
     const settled = () => {
       if (renders.get(page) !== render) return;
+      refreshWorkspace();
       render.running = false;
       if (!options.slideSize) renders.delete(page);
       observer?.unobserve(page);
     };
-    void Promise.resolve(options.populate(index, signal)).then(settled, settled);
+    const result = options.populate(index, signal);
+    refreshWorkspace();
+    void Promise.resolve(result).then(settled, settled);
+  }
+  function sizeWorkspace(page: HTMLElement): void {
+    const workspace = workspaces.get(page);
+    if (!workspace || !workspace.isConnected) return;
+    const paper = page.getBoundingClientRect();
+    const outside = { top: 0, right: 0, bottom: 0, left: 0 };
+    for (const shape of page.querySelectorAll<HTMLElement>('[data-slide-shape]')) {
+      const rect = shape.getBoundingClientRect();
+      if (!rect.width && !rect.height) continue;
+      const overflow = { top: paper.top - rect.top, right: rect.right - paper.right,
+        bottom: rect.bottom - paper.bottom, left: paper.left - rect.left };
+      if (!shape.parentElement?.closest('[data-slide-shape]')) {
+        shape.toggleAttribute('data-slide-outside-page', Object.values(overflow).some(distance => distance > .5));
+      }
+      outside.top = Math.max(outside.top, overflow.top);
+      outside.right = Math.max(outside.right, overflow.right);
+      outside.bottom = Math.max(outside.bottom, overflow.bottom);
+      outside.left = Math.max(outside.left, overflow.left);
+    }
+    workspace.style.padding = [outside.top, outside.right, outside.bottom, outside.left]
+      .map(value => Math.ceil(value + slideWorkspaceInset) + 'px').join(' ');
   }
   function cancel(page: HTMLElement, unmount = false): void {
     const render = renders.get(page);
@@ -234,6 +350,8 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       page.style.removeProperty('background');
       delete page.dataset.slideBackground;
       delete page.dataset.documentRevision;
+      const workspace = workspaces.get(page);
+      if (workspace) workspace.style.padding = slideWorkspaceInset + 'px';
     }
     pending.add(page);
   }
@@ -267,24 +385,27 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     for (const page of pending) if (stack.contains(page)) observer?.observe(page);
   }
   function arrangeSlides(): void {
+    stack.dataset.slidePageMode = mode;
     const active = pages[current - 1];
+    const view = slideViews[current - 1];
     if (mode === 'single') {
       for (const mounted of Array.from(stack.children)) {
-        if (mounted === active || !(mounted instanceof HTMLElement)) continue;
+        if (mounted === view || !(mounted instanceof HTMLElement)) continue;
         if (mounted.contains(viewport.ownerDocument.activeElement)) viewport.focus({ preventScroll: true });
-        observer?.unobserve(mounted);
-        cancel(mounted, true);
+        const page = options.slideWorkspace ? mounted.firstElementChild as HTMLElement : mounted;
+        observer?.unobserve(page);
+        cancel(page, true);
         mounted.remove();
       }
-      if (active && active.parentElement !== stack) stack.append(active);
+      if (view && view.parentElement !== stack) stack.append(view);
       if (active && pending.has(active)) observer?.observe(active);
       return;
     }
     if (stack.childElementCount !== count) {
-      if (active?.parentElement === stack) {
-        stack.prepend(...pages.slice(0, current - 1));
-        stack.append(...pages.slice(current));
-      } else stack.replaceChildren(...pages);
+      if (view?.parentElement === stack) {
+        stack.prepend(...slideViews.slice(0, current - 1));
+        stack.append(...slideViews.slice(current));
+      } else stack.replaceChildren(...slideViews);
     }
     observeMountedPages();
   }
@@ -350,29 +471,47 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     scrollTarget = viewport.scrollTop;
     update();
   }
-  function viewportPoint(): { x: number; y: number } {
-    const frame = viewport.getBoundingClientRect();
+  function viewportCenter(): ZoomPoint {
     return {
-      x: frame.left + viewport.clientLeft + viewport.clientWidth / 2,
-      y: viewportKey && mode === 'continuous' ? frame.top + continuousPageInset
-        : frame.top + viewport.clientTop + viewport.clientHeight / 2,
+      x: viewport.clientLeft + viewport.clientWidth / 2,
+      y: viewportKey && mode === 'continuous' ? continuousPageInset
+        : viewport.clientTop + viewport.clientHeight / 2,
     };
   }
-  function rememberViewport(): void {
+  function viewportPoint(offset = viewportCenter()): ZoomPoint {
+    const frame = viewport.getBoundingClientRect();
+    return { x: frame.left + offset.x, y: frame.top + offset.y };
+  }
+  function measureViewport(center?: ZoomPoint): SlideViewport | undefined {
     if (!viewportKey || !positionedSlides || !viewport.clientWidth || !viewport.clientHeight) return;
     const page = pages[current - 1];
     const slideId = page?.dataset.slideId;
     const bounds = page?.getBoundingClientRect();
     if (!slideId || !bounds?.width || !bounds.height) return;
-    const point = viewportPoint();
-    const anchor = { slideId, x: (point.x - bounds.left) / bounds.width, y: (point.y - bounds.top) / bounds.height };
+    const point = viewportPoint(center);
+    return { slideId, x: (point.x - bounds.left) / bounds.width, y: (point.y - bounds.top) / bounds.height };
+  }
+  function rememberViewport(): void {
+    const anchor = measureViewport();
+    if (!anchor || !viewportKey) return;
     if (anchor.slideId === storedViewport?.slideId && anchor.x === storedViewport.x && anchor.y === storedViewport.y) return;
     storedViewport = anchor;
     localStorage.setItem(viewportKey, JSON.stringify(anchor));
   }
-  function resizeSlide(scale: number): void {
-    const slide = pages[current - 1];
-    const beforePoint = viewportPoint();
+  function preserveViewport(): (() => void) | undefined {
+    if (!options.slideWorkspace) return;
+    const anchor = measureViewport(previousSlideCenter) ?? storedViewport;
+    if (!anchor) return;
+    return () => {
+      if (options.signal.aborted || anchor.slideId !== pages[current - 1]?.dataset.slideId) return;
+      restoreViewport = anchor;
+      resizeSlides?.();
+    };
+  }
+  function resizeSlide(scale: number, point?: ZoomPoint): void {
+    const underPointer = point && viewport.ownerDocument.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('.slide-surface[data-document-page]');
+    const slide = underPointer && stack.contains(underPointer) ? underPointer : pages[current - 1];
+    const beforePoint = point ?? viewportPoint(previousSlideCenter);
     const before = slide?.getBoundingClientRect();
     const fraction = (offset: number, size: number) => {
       const ratio = offset / Math.max(size, 1);
@@ -380,24 +519,31 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       return viewportKey && positionedSlides ? ratio : Math.min(1, Math.max(0, ratio));
     };
     for (const page of pages) page.style.inlineSize = options.slideSize!.width * scale + 'px';
+    if (workspaces.size) for (const page of renders.keys()) sizeWorkspace(page);
     if (slide && before) {
       const after = slide.getBoundingClientRect();
-      const afterPoint = viewportPoint();
+      const afterPoint = point ?? viewportPoint();
       const saved = restoreViewport?.slideId === slide.dataset.slideId ? restoreViewport : undefined;
       const x = saved?.x ?? fraction(beforePoint.x - before.left, before.width);
       const y = saved?.y ?? fraction(beforePoint.y - before.top, before.height);
       viewport.scrollLeft += after.left + x * after.width - afterPoint.x;
       if (saved || positionedSlides) viewport.scrollTop += after.top + y * after.height - afterPoint.y;
-      else viewport.scrollTop = mode === 'continuous' ? position(slide) - 8 : 0;
+      else viewport.scrollTop = mode === 'continuous' ? position(slide) - 8
+        : workspaces.has(slide) ? position(slide) - slideWorkspaceInset : 0;
     }
     positionedSlides = true;
+    if (workspaces.size) previousSlideCenter = viewportCenter();
     restoreViewport = undefined;
     scrollTarget = viewport.scrollTop;
     update();
     rememberViewport();
   }
+  function choosePage(page: number): void {
+    if (page !== current) options.beforeSelect?.(current);
+    current = page;
+  }
   function jump(page: number, offset = 0): void {
-    current = pageNumber(page, count);
+    choosePage(pageNumber(page, count));
     if (options.slideSize && mode === 'single') arrangeSlides();
     else if (mode === 'spread') for (const row of spreadRows) {
       const shown = current >= row.start && current <= row.end;
@@ -407,8 +553,11 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       for (const [index, page] of pages.entries()) page.hidden = mode === 'single' && index + 1 !== current;
     }
     const target = pages[current - 1];
-    if (target) viewport.scrollTop = offset || mode === 'continuous'
-      ? position(target) - 8 + target.getBoundingClientRect().height * offset : 0;
+    if (target) {
+      viewport.scrollTop = offset || mode === 'continuous'
+        ? position(target) - 8 + target.getBoundingClientRect().height * offset
+        : workspaces.has(target) ? position(target) - slideWorkspaceInset : 0;
+    }
     scrollTarget = viewport.scrollTop;
     update();
     rememberViewport();
@@ -424,6 +573,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       / Math.max(1, selected.getBoundingClientRect().height)) : 0;
     const index = current;
     mode = next;
+    previousSlideCenter = undefined;
     cover = nextCover;
     localStorage.setItem(options.modeKey, mode);
     localStorage.setItem(coverKey, String(cover));
@@ -444,7 +594,8 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   jump(current);
   const zoomKey = options.modeKey.replace(/:edit-mode$/u, ':mode');
   if (options.slideSize) {
-    mountPageZoom(app, viewport, toolbar, zoomKey + ':slide-zoom', () => options.slideSize!, resizeSlide, options.signal);
+    resizeSlides = mountPageZoom(app, viewport, toolbar, zoomKey + ':slide-zoom',
+      () => ({ ...options.slideSize!, inset: options.slideWorkspace ? slideWorkspaceInset : 0 }), resizeSlide, options.signal);
   } else if (options.papers) {
     const papers = options.papers;
     const widest = papers.reduce((maximum, paper) => Math.max(maximum, paper.width), 1);
@@ -471,7 +622,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
         const atTarget = scrollTarget !== undefined && Math.abs(viewport.scrollTop - scrollTarget) < 1;
         scrollTarget = undefined;
         if (!atTarget) {
-          current = pageAtViewport();
+          choosePage(pageAtViewport());
           update();
         }
       }
@@ -480,5 +631,5 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   }, { signal: options.signal, passive: true });
   options.signal.addEventListener('abort', () => cancelAnimationFrame(pendingScroll), { once: true });
   bindPageKeys(viewport, () => current, count, jump, options.signal, turn, !!options.slideSize);
-  return { jump, relayout, rememberViewport };
+  return { jump, relayout, rememberViewport, preserveViewport, measureViewport };
 }

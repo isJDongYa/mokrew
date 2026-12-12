@@ -40,7 +40,12 @@ export async function checkPptxPresentationGraphDesktop({ activeDocument, call, 
     })()`), 'paint visible title ' + content);
     await shot(name);
   };
-  const edit = () => hit('enter native presentation editing', 'button.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    const enter = 'button.document-mode[aria-label="编辑"]';
+    if (await evaluate(`Boolean(${ui(enter)})`)) await hit('enter native presentation editing', enter);
+    await until(() => evaluate(`Boolean(${ui('button.document-mode[aria-label="只读"]:not([aria-busy])')})`),
+      'finish entering native presentation editing');
+  };
   const write = (fixture, artifact) => {
     if (savedChecklistSamples) copyFileSync(join(project, fixture), join(savedChecklistSamples, artifact));
   };

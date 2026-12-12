@@ -30,7 +30,7 @@ export const pptxLifecycleFixtures = [source, external];
 
 export async function checkPptxLifecycleDesktop(context) {
   const { host, project, activeDocument, openOffice, reopenSavedOffice, saveDocument, evaluate, valueOf, ui, click, hit,
-    toggleMax, resize, waitForForm, until, shot, readable, passed, savedChecklistSamples } = context;
+    toggleMax, resize, waitForForm, until, shot, readable, passed, savedChecklistSamples, mouseClick } = context;
   const wait = (selector, description) => until(() => evaluate('Boolean(' + ui(selector) + ')'), description);
   const gone = (selector, description) => until(() => evaluate('!' + ui(selector)), description);
   const seen = (selector, text) => until(() => evaluate(ui(selector) + '?.textContent.includes(' + JSON.stringify(text) + ')'), 'render ' + text);
@@ -262,11 +262,13 @@ export async function checkPptxLifecycleDesktop(context) {
   assert.deepEqual(readFileSync(path), winningDisk);
   passed('PPTX-E022');
 
-  await hit('attempt to save the local draft over another session’s completed save', saveButton);
+  await mouseClick(saveButton);
   await wait(conflict, 'open the native PPTX disk conflict dialog');
   await seen(first, initialDraft);
   assert.deepEqual(readFileSync(path), winningDisk);
-  await hit('continue editing the saved draft', conflict + ' button[aria-label="取消"]');
+  await mouseClick(conflict + ' button[aria-label="取消"]');
+  await until(() => evaluate(`document.activeElement === ${ui(saveButton)}`), 'return to the native Save command after dismissing the conflict');
+  assert.deepEqual(readFileSync(path), winningDisk);
   await replace(initialDraft, revisedDraft);
   assert.equal((await status(id)).dirty, true);
   await hit('choose a safe destination for the updated draft', saveButton);
@@ -297,10 +299,14 @@ export async function checkPptxLifecycleDesktop(context) {
   await openOffice(copyName, first);
   await seen(first, revisedDraft);
   await edit();
-  const savedId = await activeDocument();
+  const sharedId = await activeDocument();
+  const agentScope = { session: originalSession, workspace: workspace.id };
+  const scopedDocument = await host.runtime.dispatch('document.open', { ...agentScope, path: target });
+  assert.notEqual(scopedDocument.id, sharedId);
+  await host.runtime.dispatch('document.mode', { ...agentScope, id: scopedDocument.id, edit: true });
   const read = async pptx => {
     let result = await host.runtime.dispatch('tool.invoke', {
-      session: originalSession, workspace: workspace.id, name: 'document_read', input: { id: savedId, pptx },
+      ...agentScope, name: 'document_read', input: { id: scopedDocument.id, pptx },
     });
     if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
     assert.equal(result.ok, true);
@@ -309,28 +315,42 @@ export async function checkPptxLifecycleDesktop(context) {
     return reply;
   };
   const [model, page] = await Promise.all([read({ scope: 'slides' }), read({ scope: 'slide', page: 1 })]);
-  assert.equal(model.document.id, savedId);
+  assert.equal(model.document.id, scopedDocument.id);
   assert.equal(page.document.revision, model.document.revision);
   assert.ok(page.content.pptx.shapes.items.some(element => element.text === revisedDraft));
   const { items: slides, total } = model.content.pptx.slides;
   const newSlide = String(Math.max(...slides.map(slide => Number(slide.slideId))) + 1);
-  const input = { id: savedId, revision: model.document.revision, command: { kind: 'document.batch', commands: [
+  const input = { id: scopedDocument.id, revision: model.document.revision, command: { kind: 'document.batch', commands: [
     { kind: 'presentation.addSlide', position: total, name: 'Dispatch native sign-off' },
-    { kind: 'presentation.setSlideBackground', slideId: newSlide, background: { color: '#B9D4E3' } },
+    { kind: 'presentation.setSlideBackground', slideId: newSlide, background: { color: '#CADCE8' } },
   ] } };
   const written = await host.runtime.dispatch('tool.invoke', {
-    session: originalSession, workspace: workspace.id, name: 'document_edit', input,
+    ...agentScope, name: 'document_edit', input,
   });
   assert.equal(written.ok, true, JSON.stringify(written));
   assert.equal(written.value.revision, model.document.revision + 1);
+  assert.deepEqual(readFileSync(target), savedDraft);
+  assert.equal((await status(sharedId)).dirty, false);
+  await host.runtime.dispatch('document.save', { ...agentScope, id: scopedDocument.id });
+  const agentSaved = readFileSync(target);
+  await reopenSavedOffice(copyName, first);
+  await seen(first, revisedDraft);
+  await edit();
+  const savedId = await activeDocument();
   const last = total + 1;
   await hit('select the new native page from the Agent’s typed transaction', '.office-nav [data-slide-number=' + JSON.stringify(String(last)) + ']');
-  const verifyColor = () => until(() =>
-    evaluate(`Boolean(${ui(surface(last))} && getComputedStyle(${ui(surface(last))}).backgroundColor === "rgb(185, 212, 227)")`),
+  const verifyColor = (color = 'rgb(185, 212, 227)') => until(() =>
+    evaluate(`Boolean(${ui(surface(last))} && getComputedStyle(${ui(surface(last))}).backgroundColor === ${JSON.stringify(color)})`),
     'the GUI paints the exact native slide authored by the typed Agent tools');
-  await verifyColor();
+  await verifyColor('rgb(202, 220, 232)');
   assert.equal(await activeDocument(), savedId);
   passed('PPTX-E025', 'PPTX-E027');
+  const activeRevision = await status(savedId);
+  const editedPreview = await host.runtime.dispatch('document.preview', { id: savedId, view: 'workbench' });
+  const activeSlide = editedPreview.content.presentation.slides[last - 1];
+  await host.runtime.dispatch('document.command', { ...agentScope, id: savedId, revision: activeRevision.revision,
+    command: { kind: 'presentation.setSlideBackground', slideId: activeSlide.id, background: { color: '#B9D4E3' } } });
+  await verifyColor();
   const originalDescriptor = openSync(target, 'r');
   const before = statSync(target);
   const checkPermission = process.platform !== 'win32' && process.getuid?.() !== 0;
@@ -342,7 +362,7 @@ export async function checkPptxLifecycleDesktop(context) {
         await hit('try to write without permission to replace the destination', saveButton);
         await until(() => evaluate('/EACCES|EPERM|permission denied|operation not permitted/iu.test(document.querySelector("#notice").textContent)'),
           'the editor reports the actual operating system write failure');
-        assert.deepEqual(readFileSync(target), savedDraft);
+        assert.deepEqual(readFileSync(target), agentSaved);
         assert.equal(statSync(target).ino, before.ino);
         assert.equal((await status(savedId)).dirty, true);
         await verifyColor();
@@ -352,7 +372,7 @@ export async function checkPptxLifecycleDesktop(context) {
     await saveDocument();
     if (process.platform !== 'win32') {
       assert.notEqual(statSync(target).ino, before.ino);
-      assert.deepEqual(readFileSync(originalDescriptor), savedDraft);
+      assert.deepEqual(readFileSync(originalDescriptor), agentSaved);
     }
   } finally { closeSync(originalDescriptor); }
   await reopenSavedOffice(copyName, first);
@@ -364,5 +384,6 @@ export async function checkPptxLifecycleDesktop(context) {
   saveEvidence('pptx-36-atomically-reopened-lifecycle.pptx');
   if (checkPermission) passed('PPTX-E020', 'PPTX-V127');
   if (process.platform !== 'win32') passed('PPTX-E029');
+  passed('PPTX-UI-039 draft isolation, disk conflict recovery and native save after reopening');
   await toggleMax(false);
 }

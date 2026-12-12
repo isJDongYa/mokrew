@@ -166,3 +166,24 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
   }
   return vector;
 }
+
+export function mountSlideStrokeHitArea(vector: SVGSVGElement, signal: AbortSignal): void {
+  const area = svg('g');
+  area.classList.add('office-slide-stroke-hit');
+  const paths = [...vector.querySelectorAll<SVGPathElement>(':scope > path')].flatMap(path => {
+    if (!path.style.stroke || path.style.stroke === 'none') return [];
+    const hit = svg('path', {
+      d: path.getAttribute('d') ?? '', stroke: 'transparent', 'stroke-width': 8,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke', fill: 'none',
+    });
+    area.append(hit);
+    return [{ path, hit }];
+  });
+  if (!paths.length) return;
+  vector.append(area);
+  const geometry = new MutationObserver(() => {
+    for (const { path, hit } of paths) hit.setAttribute('d', path.getAttribute('d') ?? '');
+  });
+  for (const { path } of paths) geometry.observe(path, { attributes: true, attributeFilter: ['d'] });
+  signal.addEventListener('abort', () => { geometry.disconnect(); area.remove() }, { once: true });
+}

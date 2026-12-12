@@ -35,8 +35,9 @@ test('PPTX-E030 and E031 create a valid blank deck, write native content and sav
       assert.equal(original.ast().presentation.slides.length, 1);
       assert.equal(original.ast().presentation.slides[0].elements.length, 0);
       assert.equal(original.ast().presentation.layouts[0].type, 'blank');
+      assert.deepEqual(original.ast().presentation.layouts[1].elements.map(shape => shape.placeholder.type), ['title', 'obj']);
       const schema = await original.validateSchema({});
-      assert.deepEqual([schema.family, schema.checkedParts, schema.invalidParts], ['transitional', 5, 0]);
+      assert.deepEqual([schema.family, schema.checkedParts, schema.invalidParts], ['transitional', 6, 0]);
       assert.deepEqual(original.save(), blank);
     } finally { original.close(); }
     await assert.rejects(async () => {

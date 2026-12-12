@@ -35,6 +35,7 @@ import {
 } from './partWriters.js';
 import { applyPptxViewPropertiesEdit } from '../presentation/viewProperties.js';
 import { applyPptxShapeTextCharacters } from '../presentation/editorTextTransition.js';
+import { writePptxSlideOrder } from '../presentation/editorSlideLifecycle.js';
 import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffects.js';
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 import { writePptxTiming } from './timing.js';
@@ -102,11 +103,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
     }
   }
   if (ast.slideOrderDirty) {
-    for (const [position, slide] of ast.presentation.slides.entries()) {
-      applyPptxSlideStructureEdit(entries, {
-        kind: 'presentation.moveSlide', slideId: slide.id, position,
-      });
-    }
+    writePptxSlideOrder(entries, ast.presentation.partPath, ast.presentation.slides.map(slide => slide.id));
   }
   if (dirtyNodeIds.has('pptx:presentation:sections')) applyPptxShowOrganizationEdit(entries, {
     kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
@@ -325,7 +322,8 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
 function materializeTableEdit(entries, edit) {
   if (edit.kind === 'writeTableGrid') writePptxTableGrid(entries, edit);
   else if (edit.kind === 'writeTableCellPaint') writePptxTableCellPaint(entries, edit);
-  else if (edit.kind === 'presentation.setTableCellText' || edit.kind === 'presentation.setTableCellCharacters') applyPptxTableCellTextEdit(entries, edit);
+  else if (edit.kind === 'presentation.setTableCellText' || edit.kind === 'presentation.setTableCellCharacters'
+    || edit.kind === 'writeTableCellTextRange') applyPptxTableCellTextEdit(entries, edit);
   else if (edit.kind === 'writeTableCellStyle') applyPptxTableCellStyleEdit(entries, edit);
   else if (edit.kind === 'presentation.pasteTableRange') applyPptxTableRangeEdit(entries, edit);
   else if (edit.kind === 'writeTableStyle') applyPptxTableStyleEdit(entries, edit);
@@ -353,9 +351,10 @@ function materializePresentationProperties(entries, ast, dirtyNodeIds) {
       ...(ast.dirtyFields?.[showPropertiesId]?.includes('penColor') ? { penColor } : {}),
     });
   }
-  if (dirtyNodeIds.has('pptx:presentation:view-properties')) applyPptxViewPropertiesEdit(entries, {
+  const viewPropertiesId = 'pptx:presentation:view-properties';
+  if (dirtyNodeIds.has(viewPropertiesId)) applyPptxViewPropertiesEdit(entries, {
     kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
-  });
+  }, { writeGuides: ast.dirtyFields?.[viewPropertiesId]?.includes('guides') ?? true, enforceGuideLocks: false });
   if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
     writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE]);
   }

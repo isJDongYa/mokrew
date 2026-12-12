@@ -16,6 +16,7 @@ import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { pptxShapeNudges } from './nudgeShapes.js';
+import { duplicatePptxAstShapes } from './clipboardPaste.js';
 import { planPptxPictureBatch } from './pictureBatch.js';
 import { editPptxTransitionSound } from './transitionSound.js';
 import { applyPptxCommand } from '../presentation/commandProtocol.js';
@@ -66,6 +67,14 @@ function applyOne(working, command, options) {
       changes.push(current.result);
     }
     return { ...current, result: mergeChangeResults(command, changes) };
+  }
+  if (command.kind === 'presentation.duplicateShapes') {
+    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
+    const copied = duplicatePptxAstShapes(working.ast, command, working.sourceEntries, before);
+    if (!copied) return { ...working, result: mergeChangeResults(command, []) };
+    const entries = materializePptxPresentationAst(copied.ast, working.sourceEntries);
+    validatePptxPackageForSave(entries);
+    return { ...working, ast: copied.ast, result: { ...copied, changedParts: changedArchiveParts(before, entries) } };
   }
   if (isPptxMediaResourceEdit(command.kind)) {
     const edited = editPptxMediaResource(working.ast, command);

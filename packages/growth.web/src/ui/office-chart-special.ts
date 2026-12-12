@@ -1,4 +1,6 @@
 import { object, records, stringValue } from './office-ribbon.js';
+import { addChartSeriesRegion } from './slide-chart-scene.js';
+import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 
 type Fields = Record<string, unknown>;
 type Trendline = { type: string; displayEquation: boolean; equationLabel?: string; intercept?: number };
@@ -93,12 +95,14 @@ export function chartDateAxis(chart: Fields, series: ChartSeries[]) {
   return { ratio(value: unknown) { const day = serial(value); return day === undefined ? undefined : (day - min) / (max - min) }, label: dateLabel };
 }
 
-export function paintRadarChart(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], palette: string[]) {
+export function paintRadarChart(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+  palette: string[], scene?: ChartScene) {
   const first = series[0];
   if (!first || first.values.length < 3) return;
   const count = first.values.length;
   const labels = first.labels;
   const centerX = width / 2, centerY = (height + 24) / 2, radius = Math.min(width * .3, height * .35);
+  scene?.push({ target: { kind: 'plot' }, box: { x: centerX - radius, y: centerY - radius, width: 2 * radius, height: 2 * radius } });
   const max = Math.max(1, ...series.flatMap(item => item.values));
   const point = (index: number, fraction: number) => {
     const angle = index / count * 2 * Math.PI - Math.PI / 2;
@@ -125,14 +129,27 @@ export function paintRadarChart(context: CanvasRenderingContext2D, width: number
     const points = item.values.map((value, index) => point(index, Math.max(0, value) / max));
     context.strokeStyle = context.fillStyle = palette[index % palette.length]!;
     polygon(points);
-    for (const [x, y] of points) { context.beginPath(); context.arc(x, y, 3.5, 0, 2 * Math.PI); context.fill() }
+    const boxes: ChartBox[] = [];
+    for (const [pointIndex, [x, y]] of points.entries()) {
+      context.beginPath(); context.arc(x, y, 3.5, 0, 2 * Math.PI); context.fill();
+      if (scene) {
+        const box = { x: x - 3.5, y: y - 3.5, width: 7, height: 7 };
+        boxes.push(box);
+        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, label: item.labels[pointIndex] });
+      }
+    }
+    if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
   }
 }
 
-export function paintStockChart(context: CanvasRenderingContext2D, width: number, height: number, chart: Fields, series: ChartSeries[]) {
+export function paintStockChart(context: CanvasRenderingContext2D, width: number, height: number, chart: Fields,
+  series: ChartSeries[], scene?: ChartScene) {
   if (series.length < 3) return;
   const high = series.at(-3)!, low = series.at(-2)!, close = series.at(-1)!;
   const left = 58, right = width - 29, top = 51, bottom = height - 44;
+  scene?.push({ target: { kind: 'plot' }, box: { x: left, y: top, width: right - left, height: bottom - top } });
+  scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: 18, y: top, width: 40, height: bottom - top } });
+  scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: left, y: bottom, width: right - left, height: 20 } });
   const dates = chartDateAxis(chart, series);
   const length = Math.min(high.values.length, low.values.length, close.values.length);
   const min = Math.min(...low.values), max = Math.max(...high.values);
@@ -146,6 +163,7 @@ export function paintStockChart(context: CanvasRenderingContext2D, width: number
     context.fillText(String(Number(value.toPrecision(4))), left - 6, y(value) + 4);
   }
   context.strokeStyle = '#4279b5'; context.lineWidth = 2;
+  const boxes = [[], [], []] as ChartBox[][];
   for (let index = 0; index < length; index++) {
     const label = high.labels[index];
     const x = left + 20 + (right - left - 40) * (dates?.ratio(label) ?? (index + .5) / length);
@@ -154,9 +172,16 @@ export function paintStockChart(context: CanvasRenderingContext2D, width: number
     context.moveTo(x, closeAt); context.lineTo(x + 9, closeAt); context.stroke();
     context.fillStyle = '#5a6878'; context.textAlign = 'center';
     context.fillText(dates?.label(label) || label || '', x, bottom + 17, 100);
+    if (scene) for (const [position, item] of [high, low, close].entries()) {
+      const box = { x:x - 3, y:y(item.values[index]!) - 3, width:position === 2 ? 12 : 6, height:6 };
+      boxes[position]!.push(box);
+      scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
+    }
   }
+  if (scene) for (const [position, item] of [high, low, close].entries()) addChartSeriesRegion(scene, item.index, item.label, boxes[position]!);
   const legend = object(chart.legend);
   if (chart.seriesLegend !== true || !Object.keys(legend).length) return;
   context.fillStyle = '#334052'; context.textAlign = 'left';
   context.fillText(series.map(item => item.label).filter(Boolean).join(' · '), left, height - 8, width - left - 20);
+  scene?.push({ target: { kind: 'legend' }, box: { x: left, y: height - 22, width: width - left - 20, height: 17 } });
 }

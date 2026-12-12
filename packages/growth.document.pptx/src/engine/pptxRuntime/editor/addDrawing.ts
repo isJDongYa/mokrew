@@ -2,12 +2,13 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import {
-  createPptxConnectorMarkup, createPptxPresetShapeMarkup, createPptxTextShapeMarkup, pptxDrawingMarkupProfile,
+  createPptxConnectorMarkup, createPptxPresetShapeMarkup, createPptxSlidePlaceholderMarkup, createPptxTextShapeMarkup, pptxDrawingMarkupProfile,
 } from '../ast/drawingCreation.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { createPptxMathDrawingMarkup } from '../ast/mathDrawing.js';
 import { activePptxMathDrawing, createPptxMathFallbackIndex } from '../parser/mathMarkup.js';
 import { parsePptxShapeTree } from '../presentation/drawingModel.js';
+import { pptxSlideTextInheritance, resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
 import { nonnegativeInteger, validatedId } from '../presentation/editorXmlSupport.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
 
@@ -38,6 +39,10 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
   const fallbacks = math ? createPptxMathFallbackIndex(syntax, profile) : undefined;
   const authored = ast.textBodiesBySlide[slide.id];
   const sourcePart = authored?.sourcePart ?? slide.partPath;
+  const isPlaceholder = makeMarkup === createPptxSlidePlaceholderMarkup;
+  const layout = isPlaceholder && ast.presentation.layouts.find(item => item.partPath === slide.layout?.partPath);
+  const master = isPlaceholder && ast.presentation.masters.find(item => item.partPath === slide.master?.partPath);
+  const inheritance = isPlaceholder && pptxSlideTextInheritance(command.placeholder, layout, master, ast.textInheritance);
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
@@ -45,6 +50,7 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
   const [drawing] = parsePptxShapeTree({
     entries, shapeTree: { children: [math?.shape ?? syntax] }, relationships: [...relationshipMap.values()],
     packageModel: { contentTypes }, theme: slide.theme,
+    ...(inheritance ? { inheritedTextStyles: () => inheritance.styles } : {}),
     addResource(path, mime) {
       resources.add(path);
       if (mime) mimeTypes[path] = mime;
@@ -55,7 +61,7 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
       const mathFallback = fallbacks?.get(source);
       textBody = Object.freeze({ syntax: source,
         ...(mathFallback ? { mathFallback } : {}),
-        inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}),
+        inheritedListStyles: inheritance?.styles ?? Object.freeze([]), inheritedBoxProperties: inheritance?.properties ?? Object.freeze({}),
       });
     },
   });
@@ -63,9 +69,12 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${id}`;
   const shape = Object.freeze({ ...drawing, meta: createNodeMeta({ nodeId, dirtyState: 'created' }) });
+  const projected = isPlaceholder ? resolvePptxSlidePlaceholders([shape], layout?.elements ?? [], master?.elements ?? [], {
+    directPartPath: slide.partPath, layoutPartPath: layout?.partPath, masterPartPath: master?.partPath,
+  })[0] : shape;
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
-    ...slide, elements: Object.freeze([...slide.elements, shape]),
+    ...slide, elements: Object.freeze([...slide.elements, projected]),
     directElements: Object.freeze([...(slide.directElements ?? slide.elements), shape]),
     meta: createNodeMeta({ ...slide.meta, dirtyState: 'modified' }),
   });

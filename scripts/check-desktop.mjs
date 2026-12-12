@@ -22,7 +22,7 @@ const program = process.env.MOKREW_ELECTRON ?? (bundled ? join(app, 'Contents/Ma
   process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : process.platform === 'win32' ? 'electron.exe' : 'electron'));
 assert.ok(existsSync(program), 'Electron executable unavailable');
 const { Host } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/transport.js')).href);
-const directory = mkdtempSync(join(tmpdir(), 'mokrew-desktop-'));
+const directory = mkdtempSync(join(process.env.MOKREW_TEST_DESKTOP_TEMP_DIR ?? tmpdir(), 'mokrew-desktop-'));
 const profile = join(directory, 'profile');
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(directory, 'mokrew');
 const host = await Host.open(join(directory, 'state'));
@@ -328,6 +328,7 @@ try {
       package: ['./check-pptx-package-desktop.mjs', 'pptxPackageFixtures', 'checkPptxPackageDesktop'],
       masters: ['./check-pptx-masters-desktop.mjs', 'pptxMastersFixtures', 'checkPptxMastersDesktop'],
       masterDesign: ['./check-pptx-master-design-desktop.mjs', 'pptxMasterDesignFixtures', 'checkPptxMasterDesignDesktop'],
+      layoutReferences: ['./check-pptx-master-design-desktop.mjs', 'pptxLayoutReferenceFixtures', 'checkPptxLayoutReferencesDesktop'],
       objects: ['./check-pptx-objects-desktop.mjs', 'pptxObjectsFixtures', 'checkPptxObjectsDesktop'],
       transitions: ['./check-pptx-transitions-desktop.mjs', 'pptxTransitionFixtures', 'checkPptxTransitionsDesktop'],
       transitionCompatibility: ['./check-pptx-transition-compatibility-desktop.mjs',
@@ -337,24 +338,67 @@ try {
       strictTiming: ['./check-pptx-strict-timing-desktop.mjs', 'pptxStrictTimingFixtures', 'checkPptxStrictTimingDesktop'],
       modifyVerifierLifecycle: ['./check-pptx-modify-verifier-lifecycle-desktop.mjs',
         'pptxModifyVerifierLifecycleFixtures', 'checkPptxModifyVerifierLifecycleDesktop'],
+      lockScope: ['./check-pptx-permissions-desktop.mjs', 'pptxLockScopeFixtures', 'checkPptxLockScopeDesktop'],
+      selectionPane: ['./check-pptx-selection-pane-desktop.mjs', 'pptxSelectionPaneFixtures', 'checkPptxSelectionPaneDesktop'],
+      smallObjects: ['./check-pptx-selection-pane-desktop.mjs', 'pptxSmallObjectsFixtures', 'checkPptxSmallObjectsDesktop'],
+      selectionRename: ['./check-pptx-selection-pane-desktop.mjs', 'pptxSelectionRenameFixtures', 'checkPptxSelectionRenameDesktop'],
+      selectionReorder: ['./check-pptx-selection-pane-desktop.mjs', 'pptxSelectionReorderFixtures', 'checkPptxSelectionReorderDesktop'],
+      canvasMarquee: ['./check-pptx-selection-pane-desktop.mjs', 'pptxMarqueeFixtures', 'checkPptxMarqueeDesktop'],
+      smartGuides: ['./check-pptx-slide-guides-desktop.mjs', 'pptxSmartGuideFixtures', 'checkPptxSmartGuidesDesktop'],
+      guideSettings: ['./check-pptx-slide-guides-desktop.mjs', 'pptxGuideSettingsFixtures', 'checkPptxGuideSettingsDesktop'],
+      guideAppearance: ['./check-pptx-guide-appearance-desktop.mjs', 'pptxGuideAppearanceFixtures', 'checkPptxGuideAppearanceDesktop'],
+      slideSize: ['./check-pptx-slide-size-desktop.mjs', 'pptxSlideSizeFixtures', 'checkPptxSlideSizeDesktop'],
+      geometryProperties: ['./check-pptx-geometry-properties-desktop.mjs', 'pptxGeometryPropertiesFixtures', 'checkPptxGeometryPropertiesDesktop'],
+      drawingConstraints: ['./check-pptx-drawing-constraints-desktop.mjs', 'pptxDrawingConstraintsFixtures', 'checkPptxDrawingConstraintsDesktop'],
+      shapeGallery: ['./check-pptx-shape-gallery-desktop.mjs', 'pptxShapeGalleryFixtures', 'checkPptxShapeGalleryDesktop'],
+      lineEndpoints: ['./check-pptx-line-endpoints-desktop.mjs', 'pptxLineEndpointsFixtures', 'checkPptxLineEndpointsDesktop'],
+      adjustmentControls: ['./check-pptx-adjustment-controls-desktop.mjs', 'pptxAdjustmentControlsFixtures', 'checkPptxAdjustmentControlsDesktop'],
+      drawingRestrictions: ['./check-pptx-permissions-desktop.mjs', 'pptxDrawingRestrictionsFixtures', 'checkPptxDrawingRestrictionsDesktop'],
+      permissionChange: ['./check-pptx-permissions-desktop.mjs', 'pptxPermissionChangeFixtures', 'checkPptxPermissionChangeDesktop'],
       auxiliaryMasters: ['./check-pptx-auxiliary-masters-desktop.mjs', 'pptxAuxiliaryMastersFixtures', 'checkPptxAuxiliaryMastersDesktop'],
       packageEditing: ['./check-pptx-package-editing-desktop.mjs', 'pptxPackageEditingFixtures', 'checkPptxPackageEditingDesktop'],
       textFlow: ['./check-pptx-text-flow-desktop.mjs', 'pptxTextFlowFixtures', 'checkPptxTextFlowDesktop'],
       slideTabs: ['./check-pptx-slide-tabs-desktop.mjs', 'pptxSlideTabFixtures', 'checkPptxSlideTabsDesktop'],
       textRanges: ['./check-pptx-text-ranges-desktop.mjs', 'pptxTextRangeFixtures', 'checkPptxTextRanges'],
+      formatControls: ['./check-pptx-format-controls-desktop.mjs', 'pptxFormatControlFixtures', 'checkPptxFormatControlsDesktop'],
+      toggleControls: ['./check-pptx-format-controls-desktop.mjs', 'pptxToggleFixtures', 'checkPptxTogglesDesktop'],
+      inlineLayout: ['./check-pptx-inline-layout-desktop.mjs', 'pptxInlineLayoutFixtures', 'checkPptxInlineLayout'],
+      cellTextFormat: ['./check-pptx-cell-text-format-desktop.mjs', 'pptxCellTextFormatFixtures', 'checkPptxCellTextFormatDesktop'],
+      tableDimensions: ['./check-pptx-table-canvas-desktop.mjs', 'pptxTableCanvasFixtures', 'checkPptxTableDimensionsDesktop'],
+      tableRange: ['./check-pptx-table-canvas-desktop.mjs', 'pptxTableCanvasFixtures', 'checkPptxTableRangeDesktop'],
+      tableTools: ['./check-pptx-table-canvas-desktop.mjs', 'pptxTableCanvasFixtures', 'checkPptxTableToolsDesktop'],
+      editRecovery: ['./check-pptx-edit-recovery-desktop.mjs', 'pptxEditRecoveryFixtures', 'checkPptxEditRecoveryDesktop'],
+      protectedInline: ['./check-pptx-protected-inline-desktop.mjs', 'pptxProtectedInlineFixtures', 'checkPptxProtectedInline'],
+      protectedContexts: ['./check-pptx-protected-inline-desktop.mjs', 'pptxProtectedContextFixtures', 'checkPptxProtectedContexts'],
+      placeholderText: ['./check-pptx-placeholder-text-desktop.mjs', 'pptxPlaceholderTextFixtures', 'checkPptxPlaceholderText'],
+      contentPlaceholder: ['./check-pptx-content-placeholder-desktop.mjs', 'pptxContentPlaceholderFixtures', 'checkPptxContentPlaceholderDesktop'],
       textSearch: ['./check-pptx-text-search-desktop.mjs', 'pptxTextSearchFixtures', 'checkPptxTextSearchDesktop'],
+      replaceSearchMatch: ['./check-pptx-text-search-desktop.mjs', 'pptxSingleReplacementFixtures', 'checkPptxSingleReplacementDesktop'],
       media: ['./check-pptx-media-desktop.mjs', 'pptxMediaFixtures', 'checkPptxMediaDesktop'],
+      mediaEditing: ['./check-pptx-media-desktop.mjs', 'pptxMediaEditingFixtures', 'checkPptxMediaEditingDesktop'],
       mediaFidelity: ['./check-pptx-media-fidelity-desktop.mjs', 'pptxMediaFidelityFixtures', 'checkPptxMediaFidelityDesktop'],
       mediaReplacement: ['./check-pptx-media-replacement-desktop.mjs', 'pptxMediaReplacementFixtures', 'checkPptxMediaReplacementDesktop'],
       mediaTrim: ['./check-pptx-media-trim-desktop.mjs', 'pptxMediaTrimFixtures', 'checkPptxMediaTrimDesktop'],
       metadata: ['./check-pptx-metadata-desktop.mjs', 'pptxMetadataFixtures', 'checkPptxMetadataDesktop'],
       print: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintDesktop'],
+      printOptions: ['./check-pptx-print-desktop.mjs', 'pptxPrintOptionFixtures', 'checkPptxPrintOptionsDesktop'],
+      printNative: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxNativePrintDesktop'],
+      printDevice: ['./check-pptx-printer-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintDeviceDesktop'],
+      printTheme: ['./check-pptx-print-desktop.mjs', 'pptxPrintFixtures', 'checkPptxPrintThemeDesktop'],
       themes: ['./check-pptx-themes-desktop.mjs', 'pptxThemeFixtures', 'checkPptxThemesDesktop'],
+      colorPicker: ['./check-pptx-themes-desktop.mjs', 'pptxThemeFixtures', 'checkPptxColorPickerDesktop'],
       comments: ['./check-pptx-comments-desktop.mjs', 'pptxCommentsFixtures', 'checkPptxCommentsDesktop'],
       commentMonikers: ['./check-pptx-comment-monikers-desktop.mjs', 'pptxCommentMonikersFixtures', 'checkPptxCommentMonikersDesktop'],
       catalog: ['./check-pptx-catalog-desktop.mjs', 'pptxCatalogFixtures', 'checkPptxCatalogDesktop'],
       relationshipCoverage: ['./check-pptx-relationships-desktop.mjs', 'pptxRelationshipFixtures', 'checkPptxRelationshipsDesktop'],
       embeddedFonts: ['./check-pptx-embedded-fonts-desktop.mjs', 'pptxEmbeddedFontFixtures', 'checkPptxEmbeddedFontsDesktop'],
+      localization: ['./check-pptx-localization-desktop.mjs', 'pptxLocalizationFixtures', 'checkPptxLocalizationDesktop'],
+      slideTouch: ['./check-pptx-touch-desktop.mjs', 'pptxTouchFixtures', 'checkPptxTouchDesktop'],
+      styleGallery: ['./check-pptx-style-gallery-desktop.mjs', 'pptxStyleGalleryFixtures', 'checkPptxStyleGalleryDesktop'],
+      layoutGallery: ['./check-pptx-style-gallery-desktop.mjs', 'pptxLayoutGalleryFixtures', 'checkPptxLayoutStyleGalleryDesktop'],
+      nativeDisplays: ['./check-pptx-native-displays-desktop.mjs', 'pptxNativeDisplayFixtures', 'checkPptxNativeDisplaysDesktop'],
+      nativeAudience: ['./check-pptx-native-displays-desktop.mjs', 'pptxNativeDisplayFixtures', 'checkPptxNativeAudienceDesktop'],
+      focusShortcuts: ['./check-pptx-focus-shortcuts-desktop.mjs', 'pptxFocusShortcutFixtures', 'checkPptxFocusShortcutsDesktop'],
       fontMtx: ['./check-pptx-font-mtx-desktop.mjs', 'pptxFontMtxFixtures', 'checkPptxFontMtxDesktop'],
       officeMath: ['./check-pptx-office-math-desktop.mjs', 'pptxOfficeMathFixtures', 'checkPptxOfficeMathDesktop'],
       backgrounds: ['./check-pptx-backgrounds-desktop.mjs', 'pptxBackgroundFixtures', 'checkPptxBackgroundsDesktop'],
@@ -371,7 +415,14 @@ try {
       tableStyleLayers: ['./check-pptx-table-style-layers-desktop.mjs', 'pptxTableStyleLayersFixtures', 'checkPptxTableStyleLayersDesktop'],
       tableStylePresence: ['./check-pptx-table-style-presence-desktop.mjs', 'pptxTableStylePresenceFixtures', 'checkPptxTableStylePresenceDesktop'],
       drawingInsertions: ['./check-pptx-drawing-insertions-desktop.mjs', 'pptxDrawingInsertionFixtures', 'checkPptxDrawingInsertionsDesktop'],
+      freeform: ['./check-pptx-freeform-desktop.mjs', 'pptxFreeformFixtures', 'checkPptxFreeformDesktop'],
+      groupedText: ['./check-pptx-grouped-text-desktop.mjs', 'pptxGroupedTextFixtures', 'checkPptxGroupedTextDesktop'],
+      slideCoordinates: ['./check-pptx-grouped-text-desktop.mjs', 'pptxGroupedTextFixtures', 'checkPptxSlideCoordinatesDesktop'],
+      canvasKeyboard: ['./check-pptx-grouped-text-desktop.mjs', 'pptxGroupedTextFixtures', 'checkPptxCanvasKeyboardDesktop'],
       directEditing: ['./check-pptx-direct-editing-desktop.mjs', 'pptxDirectEditingFixtures', 'checkPptxDirectEditingDesktop'],
+      canvasInteraction: ['./check-pptx-canvas-interaction-desktop.mjs', 'pptxCanvasInteractionFixtures', 'checkPptxCanvasInteractionDesktop'],
+      contextMenu: ['./check-pptx-context-menu-desktop.mjs', 'pptxContextMenuFixtures', 'checkPptxContextMenuDesktop'],
+      tooltips: ['./check-pptx-tooltips-desktop.mjs', 'pptxTooltipFixtures', 'checkPptxTooltipsDesktop'],
       drawingOrder: ['./check-pptx-drawing-order-desktop.mjs', 'pptxDrawingOrderFixtures', 'checkPptxDrawingOrderDesktop'],
       oleFallback: ['./check-pptx-ole-fallback-desktop.mjs', 'pptxOleFallbackFixtures', 'checkPptxOleFallbackDesktop'],
       oleAttachments: ['./check-pptx-attachments-desktop.mjs', 'pptxAttachmentsFixtures', 'checkPptxAttachmentsDesktop'],
@@ -379,17 +430,31 @@ try {
       slideNotes: ['./check-pptx-slide-notes-desktop.mjs', 'pptxSlideNotesFixtures', 'checkPptxSlideNotesDesktop'],
       diagrams: ['./check-pptx-diagrams-desktop.mjs', 'pptxDiagramFixtures', 'checkPptxDiagramsDesktop'],
       animationEdit: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationEditFixtures', 'checkPptxAnimationEditDesktop'],
+      animationBookmark: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationBookmarkFixtures', 'checkPptxAnimationBookmarkDesktop'],
       deleteShapeTiming: ['./check-pptx-delete-shape-timing-desktop.mjs', 'pptxDeleteShapeTimingFixtures', 'checkPptxDeleteShapeTimingDesktop'],
       legacyVml: ['./check-pptx-vml-desktop.mjs', 'pptxVmlFixtures', 'checkPptxVmlDesktop'],
       editorControls: ['./check-pptx-editor-controls-desktop.mjs', 'pptxEditorControlFixtures', 'checkPptxEditorControlsDesktop'],
+      narrowHome: ['./check-pptx-editor-controls-desktop.mjs', 'pptxEditorControlFixtures', 'checkPptxNarrowHomeDesktop'],
+      visualTheme: ['./check-pptx-visual-theme-desktop.mjs', 'pptxVisualThemeFixtures', 'checkPptxVisualThemeDesktop'],
+      themeContinuity: ['./check-pptx-theme-continuity-desktop.mjs', 'pptxThemeContinuityFixtures', 'checkPptxThemeContinuityDesktop'],
       macIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacImeFixtures', 'checkPptxMacImeDesktop'],
+      macToolbarIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacImeFixtures', 'checkPptxMacToolbarImeDesktop'],
+      macModeIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacImeFixtures', 'checkPptxMacModeImeDesktop'],
+      macCoordinateIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacCoordinateImeFixtures', 'checkPptxMacCoordinateImeDesktop'],
+      macListIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacListImeFixtures', 'checkPptxMacListImeDesktop'],
+      macNoteIme: ['./check-pptx-macos-ime-desktop.mjs', 'pptxMacNoteImeFixtures', 'checkPptxMacNoteImeDesktop'],
       workbench: ['./check-pptx-workbench-desktop.mjs', 'pptxWorkbenchFixtures', 'checkPptxWorkbenchDesktop'],
       newAndView: ['./check-pptx-new-and-view-desktop.mjs', 'pptxNewViewFixtures', 'checkPptxNewAndViewDesktop'],
+      splitButton: ['./check-pptx-split-button-desktop.mjs', 'pptxSplitButtonFixtures', 'checkPptxSplitButtonDesktop'],
+      slideStatus: ['./check-pptx-status-desktop.mjs', 'pptxStatusFixtures', 'checkPptxStatusDesktop'],
       shapeAdjustments: ['./check-pptx-shape-adjustments-desktop.mjs', 'pptxShapeAdjustmentsFixtures', 'checkPptxShapeAdjustmentsDesktop'],
       mediaFallback: ['./check-pptx-media-fallback-desktop.mjs', 'pptxMediaFallbackFixtures', 'checkPptxMediaFallbackDesktop'],
       presenter: ['./check-pptx-presenter-desktop.mjs', 'pptxPresenterFixtures', 'checkPptxPresenterDesktop'],
+      presenterTheme: ['./check-pptx-presenter-desktop.mjs', 'pptxPresenterFixtures', 'checkPptxPresenterThemeDesktop'],
       diagramStructure: ['./check-pptx-diagram-structure-desktop.mjs', 'pptxDiagramStructureFixtures', 'checkPptxDiagramStructureDesktop'],
+      diagramNodePane: ['./check-pptx-diagram-structure-desktop.mjs', 'pptxDiagramStructureFixtures', 'checkPptxDiagramNodePaneDesktop'],
       shapePathPoints: ['./check-pptx-path-points-desktop.mjs', 'pptxPathPointsFixtures', 'checkPptxPathPointsDesktop'],
+      pathEditing: ['./check-pptx-path-editing-desktop.mjs', 'pptxPathPointsFixtures', 'checkPptxPathEditingDesktop'],
       shapeMerge: ['./check-pptx-shape-merge-desktop.mjs', 'pptxShapeMergeFixtures', 'checkPptxShapeMergeDesktop'],
       diagramSplit: ['./check-pptx-diagram-split-desktop.mjs', 'pptxDiagramSplitFixtures', 'checkPptxDiagramSplitDesktop'],
       diagramStyle: ['./check-pptx-diagram-style-desktop.mjs', 'pptxDiagramStyleFixtures', 'checkPptxDiagramStyleDesktop'],
@@ -397,10 +462,34 @@ try {
       sorterSections: ['./check-pptx-sorter-sections-desktop.mjs', 'pptxSorterSectionFixtures', 'checkPptxSorterSectionsDesktop'],
       slideViewing: ['./check-pptx-slide-viewing-desktop.mjs', 'pptxSlideViewingFixtures', 'checkPptxSlideViewingDesktop'],
       canvasPosition: ['./check-pptx-canvas-position-desktop.mjs', 'pptxCanvasPositionFixtures', 'checkPptxCanvasPositionDesktop'],
+      textClipboard: ['./check-pptx-clipboard-routes-desktop.mjs', 'pptxTextClipboardFixtures', 'checkPptxTextClipboardDesktop'],
+      pageClipboard: ['./check-pptx-clipboard-routes-desktop.mjs', 'pptxPageClipboardFixtures', 'checkPptxPageClipboardDesktop'],
       shapeEditing: ['./check-pptx-shape-editing-desktop.mjs', 'pptxShapeEditingFixtures', 'checkPptxShapeEditingDesktop'],
+      dragCopy: ['./check-pptx-object-gestures-desktop.mjs', 'pptxDragCopyFixtures', 'checkPptxDragCopyDesktop'],
+      keyboardNudge: ['./check-pptx-object-gestures-desktop.mjs', 'pptxKeyboardNudgeFixtures', 'checkPptxKeyboardNudgeDesktop'],
       slideViewport: ['./check-pptx-slide-viewport-desktop.mjs', 'pptxSlideViewportFixtures', 'checkPptxSlideViewportDesktop'],
+      slideScrollControls: ['./check-pptx-slide-scroll-gestures-desktop.mjs', 'pptxSlideScrollFixtures', 'checkPptxSlideScrollControlsDesktop'],
+      slideEdgeDrag: ['./check-pptx-slide-scroll-gestures-desktop.mjs', 'pptxSlideScrollFixtures', 'checkPptxSlideEdgeDragDesktop'],
+      slideWorkspace: ['./check-pptx-slide-workspace-desktop.mjs', 'pptxSlideWorkspaceFixtures', 'checkPptxSlideWorkspaceDesktop'],
+      frameScheduling: ['./check-pptx-frame-scheduling-desktop.mjs', 'pptxFrameSchedulingFixtures', 'checkPptxFrameSchedulingDesktop'],
+      slideSwitch: ['./check-pptx-slide-switch-desktop.mjs', 'pptxSlideSwitchFixtures', 'checkPptxSlideSwitchDesktop'],
+      slideSwitchCrop: ['./check-pptx-slide-switch-desktop.mjs', 'pptxSlideSwitchCropFixtures', 'checkPptxSlideSwitchCropDesktop'],
+      slideSwitchMedia: ['./check-pptx-slide-switch-desktop.mjs', 'pptxSlideSwitchMediaFixtures', 'checkPptxSlideSwitchMediaDesktop'],
+      slideSwitchMode: ['./check-pptx-slide-switch-desktop.mjs', 'pptxSlideSwitchFixtures', 'checkPptxModeSwitchDesktop'],
+      slideHandles: ['./check-pptx-slide-handles-desktop.mjs', 'pptxSlideHandlesFixtures', 'checkPptxSlideHandlesDesktop'],
+      selectionTransform: ['./check-pptx-selection-transform-desktop.mjs', 'pptxSelectionTransformFixtures', 'checkPptxSelectionTransformDesktop'],
+      slideResizePolicies: ['./check-pptx-slide-handles-desktop.mjs', 'pptxResizePolicyFixtures', 'checkPptxResizePolicyDesktop'],
+      textResizeFit: ['./check-pptx-resize-layout-desktop.mjs', 'pptxTextResizeFixtures', 'checkPptxTextResizeDesktop'],
+      chartResizeLimit: ['./check-pptx-resize-layout-desktop.mjs', 'pptxChartResizeFixtures', 'checkPptxChartResizeLimitDesktop'],
       slideRelationships: ['./check-pptx-slide-relationships-desktop.mjs', 'pptxSlideRelationshipFixtures', 'checkPptxSlideRelationshipsDesktop'],
       slideJumps: ['./check-pptx-slide-jumps-desktop.mjs', 'pptxSlideJumpFixtures', 'checkPptxSlideJumpsDesktop'],
+      thumbnailMove: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailMoveFixtures', 'checkPptxThumbnailMoveDesktop'],
+      thumbnailGridEdge: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailMoveFixtures', 'checkPptxThumbnailGridEdgeDesktop'],
+      thumbnailSections: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailSectionFixtures', 'checkPptxThumbnailSectionsDesktop'],
+      thumbnailSorter: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailSorterFixtures', 'checkPptxThumbnailSorterDesktop'],
+      thumbnailMarkers: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailMarkerFixtures', 'checkPptxThumbnailMarkersDesktop'],
+      thumbnailPane: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailMoveFixtures', 'checkPptxThumbnailPaneDesktop'],
+      thumbnailCurrent: ['./check-pptx-slide-thumbnails-desktop.mjs', 'pptxThumbnailMoveFixtures', 'checkPptxThumbnailCurrentDesktop'],
       shapeLink: ['./check-pptx-shape-link-desktop.mjs', 'pptxShapeLinkFixtures', 'checkPptxShapeLinkDesktop'],
       drawingActions: ['./check-pptx-drawing-actions-desktop.mjs', 'pptxDrawingActionFixtures', 'checkPptxDrawingActionsDesktop'],
       customShows: ['./check-pptx-custom-shows-desktop.mjs', 'pptxCustomShowFixtures', 'checkPptxCustomShowsDesktop'],
@@ -409,6 +498,7 @@ try {
       imageOnly: ['./check-pptx-image-only-desktop.mjs', 'pptxImageOnlyFixtures', 'checkPptxImageOnlyDesktop'],
       largeGeometry: ['./check-pptx-large-geometry-desktop.mjs', 'pptxLargeGeometryFixtures', 'checkPptxLargeGeometryDesktop'],
       ink: ['./check-pptx-ink-desktop.mjs', 'pptxInkFixtures', 'checkPptxInkDesktop'],
+      inkTools: ['./check-pptx-ink-tools-desktop.mjs', 'pptxInkFixtures', 'checkPptxInkToolsDesktop'],
       diagramCreate: ['./check-pptx-diagram-create-desktop.mjs', 'pptxDiagramCreateFixtures', 'checkPptxDiagramCreateDesktop'],
       capture: ['./check-pptx-capture-desktop.mjs', 'pptxCaptureFixtures', 'checkPptxCaptureDesktop'],
       connectorAnchors: ['./check-pptx-connector-anchors-desktop.mjs', 'pptxConnectorAnchorsFixtures', 'checkPptxConnectorAnchorsDesktop'],
@@ -417,6 +507,8 @@ try {
       wordArt: ['./check-pptx-wordart-desktop.mjs', 'pptxWordArtFixtures', 'checkPptxWordArtDesktop'],
       shapeAppearance: ['./check-pptx-shape-appearance-desktop.mjs', 'pptxShapeAppearanceFixtures', 'checkPptxShapeAppearanceDesktop'],
       pictureCrop: ['./check-pptx-picture-crop-desktop.mjs', 'pptxPictureCropFixtures', 'checkPptxPictureCropDesktop'],
+      visualCrop: ['./check-pptx-visual-crop-desktop.mjs', 'pptxVisualCropFixtures', 'checkPptxVisualCropDesktop'],
+      visualCropContrast: ['./check-pptx-visual-crop-desktop.mjs', 'pptxCropContrastFixtures', 'checkPptxCropContrastDesktop'],
       pictureAst: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureAstFixtures', 'checkPptxPicturesDesktop'],
       pictureResources: ['./check-pptx-picture-ast-desktop.mjs', 'pptxPictureResourcesFixtures', 'checkPptxPictureResourcesDesktop'],
       slideImport: ['./check-pptx-import-slides-desktop.mjs', 'pptxSlideImportFixtures', 'checkPptxImportSlidesDesktop'],
@@ -432,6 +524,10 @@ try {
       chartSeries: ['./check-pptx-native-chart-series-desktop.mjs', 'pptxNativeChartSeriesFixtures', 'checkPptxNativeChartSeriesDesktop'],
       chartAppearance: ['./check-pptx-native-chart-appearance-desktop.mjs', 'pptxNativeChartAppearanceFixtures', 'checkPptxNativeChartAppearanceDesktop'],
       chartEditing: ['./check-pptx-native-chart-editing-desktop.mjs', 'pptxNativeChartEditingFixtures', 'checkPptxNativeChartEditingDesktop'],
+      chartDataBoundary: ['./check-pptx-chart-data-boundary-desktop.mjs', 'pptxChartDataBoundaryFixtures', 'checkPptxChartDataBoundaryDesktop'],
+      chartCanvas: ['./check-pptx-chart-canvas-desktop.mjs', 'pptxChartCanvasFixtures', 'checkPptxChartCanvasDesktop'],
+      chartLocalTools: ['./check-pptx-chart-canvas-desktop.mjs', 'pptxChartCanvasFixtures', 'checkPptxChartLocalToolsDesktop'],
+      overlayBoundary: ['./check-pptx-overlay-boundary-desktop.mjs', 'pptxOverlayBoundaryFixtures', 'checkPptxOverlayBoundaryDesktop'],
       chartOwnership: ['./check-pptx-chart-ownership-desktop.mjs', 'pptxChartOwnershipFixtures', 'checkPptxChartOwnershipDesktop'],
       narrationVideo: ['./check-pptx-narration-video-desktop.mjs', 'pptxNarrationVideoFixtures', 'checkPptxNarrationVideoDesktop'],
       qrExport: ['./check-pptx-qr-export-desktop.mjs', 'pptxQrExportFixtures', 'checkPptxQrExportDesktop'],
@@ -440,6 +536,7 @@ try {
       characterEffects: ['./check-pptx-text-effects-desktop.mjs', 'pptxTextEffectsFixtures', 'checkPptxTextEffectsDesktop'],
       annexH: ['./check-pptx-annex-h-desktop.mjs', 'pptxAnnexHFixtures', 'checkPptxAnnexHDesktop'],
       voiceOver: ['./check-pptx-voiceover-desktop.mjs', 'pptxVoiceOverFixtures', 'checkPptxVoiceOverDesktop'],
+      accessibility: ['./check-pptx-accessibility-desktop.mjs', 'pptxAccessibilityFixtures', 'checkPptxAccessibilityDesktop'],
       vendorInterop: ['./check-pptx-vendor-interop-desktop.mjs', 'pptxVendorInteropFixtures', 'checkPptxVendorInteropDesktop'],
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
@@ -871,8 +968,11 @@ try {
       || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
-  const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
-  const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+  const nativePptxIme = ['macIme', 'macToolbarIme', 'macModeIme', 'macCoordinateIme', 'macListIme', 'macNoteIme'].includes(process.env.MOKREW_PPTX_SCENARIO);
+  const nativeThumbnailMove = process.env.MOKREW_PPTX_SCENARIO?.split(',').some(name => name === 'thumbnailMove' || name === 'thumbnailGridEdge');
+  const nativeSlideDialogs = ['overlayBoundary', 'printNative', 'nativeDisplays', 'nativeAudience'].includes(process.env.MOKREW_PPTX_SCENARIO);
+  const visibleDesktop = nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme || nativeThumbnailMove || nativeSlideDialogs;
+  const args = [...(visibleDesktop ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
@@ -950,8 +1050,19 @@ try {
     const capture = await call('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png'), Buffer.from(capture.data, 'base64'));
   };
-  await until(() => evaluate('Boolean(window.mokrew && document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Desktop fixture session"))'),
-    'Desktop workbench data and preload identity');
+  const focusedPptx = process.env.MOKREW_PPTX_SCENARIO_ONLY === '1' && pptxScenarios.length > 0;
+  try {
+    const readyLayout = focusedPptx ? `document.querySelector('#connection')?.hidden
+      && document.querySelector('#activity [data-rail-view="files"]')` : `document.querySelectorAll('.dock').length === 2`;
+    await until(() => evaluate(`Boolean(window.mokrew && (${readyLayout})
+      && document.body.innerText.includes('Desktop fixture session'))`), 'Desktop workbench data and preload identity');
+  } catch (error) {
+    const status = await evaluate(`({ preload: Boolean(window.mokrew), docks: document.querySelectorAll('.dock').length,
+      connection: document.querySelector('#connection')?.innerText, workbench: document.body.innerText.slice(0, 450) })`).catch(() => undefined);
+    await shot('startup-failure').catch(() => undefined);
+    if (!status) throw error;
+    throw new Error(error.message + ': ' + JSON.stringify(status), { cause: error });
+  }
   const ui = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
   const toggleMax = active => evaluate(`${ui('[data-window=editor] .dock-nav-menu')}.click();
     ${ui('[role=menuitem][aria-label="' + (active ? '最大化' : '取消最大化') + '"]')}.click()`);
@@ -1006,6 +1117,9 @@ try {
   const passed = (...ids) => console.log('Checklist UI ' + ids.join(' '));
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
   const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
+  const referenceDraft = async (anyDraft = false) => (await host.runtime.dispatch('workbench.list'))
+    .filter(item => item.kind === 'composer' && (anyDraft || item.workspaceId === workspace.id && !item.sessionId))
+    .flatMap(item => item.value.references ?? []);
   const saveDocument = async () => {
     const id = await activeDocument();
     const pending = ui('[data-view=document] .tab[data-active=true] .tab-dirty:not([hidden])');
@@ -1042,10 +1156,21 @@ try {
     await until(() => evaluate('!' + ui(title)), 'saved tab removed for ' + name);
     await host.runtime.dispatch('document.discard', { id });
     await openOffice(name, surface);
+    const pptxEditor = '.document-pane[data-office-format="pptx"] button.document-mode[aria-label="只读"]';
+    if (await evaluate(`Boolean(${ui(pptxEditor)})`)) {
+      await readable('switch the saved presentation to reader mode');
+    }
     await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'saved file reopened in the reader');
     assert.notEqual(await activeDocument(), id);
   };
 
+  const pathPicker = 'document.querySelector(".path-picker[open]")';
+  const pickerListing = pathPicker + '?.querySelector(".path-picker-list")';
+  const pickerAddress = pathPicker + '?.querySelector(".path-picker-toolbar input")';
+  const pickerRow = path => pathPicker + '?.querySelector(' + JSON.stringify('.path-picker-row[data-path=' + JSON.stringify(path) + ']') + ')';
+  const pickerButton = label => pathPicker + '?.querySelector(' + JSON.stringify('button[aria-label=' + JSON.stringify(label) + ']') + ')';
+  const waitForFolder = path => until(() => evaluate(`${pickerAddress}?.value === ${JSON.stringify(path)}
+    && ${pickerListing}?.getAttribute('aria-busy') === 'false'`), 'picker lists ' + path);
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
   const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
@@ -1054,13 +1179,15 @@ try {
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
     || process.env.MOKREW_PDF_SCENARIO_ONLY === '1' && pdfScenarios.length > 0;
   const nativePptxScenario = nativePptxIme || nativePptxVoiceOver || nativeAudience;
-  if (focusedDocx || directPdfEditor || nativeIme || nativePptxScenario || nativeXlsxVoiceOver
+  if (focusedDocx || directPdfEditor || nativeIme || nativePptxScenario || focusedPptx || nativeXlsxVoiceOver
     || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
+    const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios
+      : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
     for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
-      pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http });
+      pressEnter, mouseClick, mousePoint, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http,
+      pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder, cdpEvent, referenceDraft: () => referenceDraft(true) });
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
@@ -1099,15 +1226,8 @@ try {
   assert.equal(await evaluate('document.querySelector("[data-window=session] .window-title").textContent'), '会话首页');
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), host.runtime.snapshot().defaultWorkspaceId);
   await shot('chat-home');
-  const pathPicker = 'document.querySelector(".path-picker[open]")';
-  const pickerListing = pathPicker + '?.querySelector(".path-picker-list")';
   const pickerShortcuts = pathPicker + '?.querySelector(".path-picker-locations")';
   const pickerHeader = pathPicker + '?.querySelector(".path-picker-header")';
-  const pickerAddress = pathPicker + '?.querySelector(".path-picker-toolbar input")';
-  const pickerRow = path => pathPicker + '?.querySelector(' + JSON.stringify('.path-picker-row[data-path=' + JSON.stringify(path) + ']') + ')';
-  const pickerButton = label => pathPicker + '?.querySelector(' + JSON.stringify('button[aria-label=' + JSON.stringify(label) + ']') + ')';
-  const waitForFolder = path => until(() => evaluate(`${pickerAddress}?.value === ${JSON.stringify(path)}
-    && ${pickerListing}?.getAttribute('aria-busy') === 'false'`), 'picker lists ' + path);
   const pickerBounds = () => evaluate(`${pathPicker}.getBoundingClientRect().toJSON()`);
   const shortcutsVisible = () => evaluate(`Boolean(${pickerShortcuts}?.getClientRects().length)`);
   const visibleHeaderItems = () => evaluate(`[...${pickerHeader}.children]
@@ -1598,8 +1718,6 @@ try {
   }
 
   await resize(1280, 900);
-  const referenceDraft = async () => (await host.runtime.dispatch('workbench.list'))
-    .find(item => item.kind === 'composer' && item.workspaceId === workspace.id && !item.sessionId)?.value.references ?? [];
   const referenceMenuItem = '[role="menuitem"][aria-label="添加到会话"]';
   await evaluate(`(() => {
     const editor = monaco.editor.getEditors().find(item => item.getModel()?.getValue().includes('24. Video'));
@@ -5658,7 +5776,7 @@ try {
       await check(() => group('Review'), ['Record the handoff', 'Survey the gate', 'Release the station'], 'dropping a thumbnail moves the actual slide into its destination section');
       assert.equal(await evaluate(ui(slideRow('Survey the gate')) + '.getAttribute("aria-current")'), 'page');
       passed('PPTX-E047');
-      await hit('show the new slide layouts', 'button[aria-label="新建幻灯片"]');
+      await hit('show the new slide layouts', 'button[aria-label="新建幻灯片选项"]');
       await hit('insert the layout chosen from the source package', '[role=menuitem][aria-label="Title Only"]');
       const rowSix = '.office-nav .office-nav-item[data-slide-number="6"]';
       await hit('select the inserted blank slide', rowSix + ':not([aria-label="Release the station"])');
@@ -5684,21 +5802,19 @@ try {
       await openOffice(name, '.slide-surface[data-document-page="1"]');
       await click('button.document-mode[aria-label="编辑"]');
       await hit('open slide import tools', '[role=tab][aria-label="开始"]');
-      await hit('open the new slide menu', 'button[aria-label="新建幻灯片"]');
+      await hit('open the new slide menu', 'button[aria-label="新建幻灯片选项"]');
       await hit('choose slides from another native deck', '[role=menuitem][aria-label="从文稿插入幻灯片"]');
-      const themeControl = '.form-popover select[aria-label="主题"]';
-      await until(() => evaluate(`Boolean(${ui(themeControl)})`), 'slide import options are visible');
-      await evaluate(`(() => {
-        const choice = ${ui(themeControl)};
-        choice.value = ${JSON.stringify(theme)};
-        choice.form.querySelector('input').value = '1,2';
-        choice.form.requestSubmit();
-      })()`);
       await waitForFolder(project);
       const source = pickerRow(join(project, 'pptx-16-cross-file-slide-import.pptx'));
       await until(() => evaluate(`Boolean(${source})`), 'file picker lists the actual source presentation');
       await evaluate(`${source}.click(); ${pickerButton('确认')}.click()`);
       await until(() => evaluate(`!${pathPicker}`), 'import file dialog closes successfully');
+      const gallery = '.office-slide-import-dialog[open]';
+      const themeControl = gallery + ' select[aria-label="主题"]';
+      await until(() => evaluate(`Boolean(${ui(themeControl)})`), 'source thumbnail picker shows the theme choices');
+      await valueOf(themeControl, theme);
+      for (const page of [1, 2]) await hit('select source slide ' + page, gallery + ` [data-import-slide-number="${page}"]`);
+      await hit('insert two selected source slides', gallery + ' button[aria-label="插入"]:not(:disabled)');
       const selector = '.office-nav .office-nav-item[aria-label="Source control desk"][aria-current=page]';
       await until(() => evaluate(`Boolean(${ui(selector)}) && ${ui(canvas)}?.textContent.includes('Source control desk')`), 'the first copied slide is selected in the actual presentation');
       await until(() => evaluate(`Array.from(${ui(canvas)}?.querySelectorAll('.slide-shape, .office-slide-geometry > path') ?? [])

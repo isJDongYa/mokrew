@@ -18,15 +18,19 @@ import {
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parsePptxCoordinate } from './coordinates.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
+import { assignPptxSlideGuideIds, assertPptxSlideGuidesUnlocked, hasPptxExtendedSlideGuides, readPptxSlideGuides,
+  validatePptxSlideGuides, writePptxExtendedSlideGuides } from './slideGuides.js';
 
 const VIEW_PROPERTIES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml';
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const GUIDE_EMU_NUMERATOR = 12_700;
 const GUIDE_EMU_DENOMINATOR = 8;
-const MAX_GUIDES = 1_000;
 
-export function parsePptxViewProperties(entries, part, profile) {
-  if (!part) return defaultPptxViewProperties();
+export function parsePptxViewProperties(entries, part, profile, presentationRoot, theme) {
+  const defaults = defaultPptxViewProperties();
+  const extended = hasPptxExtendedSlideGuides(presentationRoot) ? { extendedGuides: true } : {};
+  if (!part) return Object.freeze({ ...defaults, ...extended,
+    guides: readPptxSlideGuides(presentationRoot, undefined, profile.presentationml, theme) });
   const source = readArchiveText(entries, part.partPath);
   const document = processMarkupCompatibility(
     parseOoxmlXml(source, part.partPath),
@@ -76,12 +80,8 @@ export function parsePptxViewProperties(entries, part, profile) {
       width: positiveInteger(attribute(grid, 'cx'), 'PPTX grid spacing width'),
       height: positiveInteger(attribute(grid, 'cy'), 'PPTX grid spacing height'),
     }) : defaultPptxViewProperties().gridSpacing,
-    guides: Object.freeze((guideList ? childOoxmlElements(guideList, profile.presentationml, 'guide') : [])
-      .slice(0, MAX_GUIDES)
-      .map((guide) => Object.freeze({
-        orientation: attribute(guide, 'orient') === 'horz' ? 'horizontal' : 'vertical',
-        position: guideCoordinateToEmu(coordinate32(attribute(guide, 'pos') ?? '0', 'PPTX guide position')),
-      }))),
+    ...extended,
+    guides: readPptxSlideGuides(presentationRoot, guideList, profile.presentationml, theme),
   });
 }
 
@@ -114,7 +114,7 @@ function parseViewArea(parent, profile) {
   });
 }
 
-export function applyPptxViewPropertiesEdit(entries, command) {
+export function applyPptxViewPropertiesEdit(entries, command, { writeGuides = true, enforceGuideLocks = true } = {}) {
   const inspection = inspectPptxPackage(entries);
   const value = validatePptxViewProperties(command);
   const existing = inspection.parts.viewProperties;
@@ -131,7 +131,19 @@ export function applyPptxViewPropertiesEdit(entries, command) {
   setOoxmlAttribute(common, ooxmlName('', 'showGuides', ''), value.showGuides ? '1' : '0');
   setOoxmlAttribute(common, ooxmlName('', 'snapToGrid', ''), value.snapToGrid ? '1' : '0');
   setOoxmlAttribute(common, ooxmlName('', 'snapToObjects', ''), value.snapToObjects ? '1' : '0');
-  replaceGuides(common, value.guides, profile);
+  if (writeGuides) {
+    const deckPart = inspection.parts.presentation;
+    const deck = parseOoxmlXml(readArchiveText(entries, deckPart), deckPart);
+    const root = deck.children.find((node) => node.kind === 'element');
+    const previous = readPptxSlideGuides(root, child(common, profile.presentationml, 'guideLst'), profile.presentationml);
+    const guides = assignPptxSlideGuideIds(value.guides, previous.flatMap(guide => guide.id === undefined ? [] : [guide.id]),
+      hasPptxExtendedSlideGuides(root));
+    if (enforceGuideLocks) assertPptxSlideGuidesUnlocked(previous, guides);
+    if (writePptxExtendedSlideGuides(root, guides, command.extendedGuides === true)) {
+      writeArchiveText(entries, deckPart, serializeOoxmlXml(deck));
+    }
+    replaceGuides(common, guides, profile);
+  }
   const grid = ensureChild(view, 'gridSpacing', profile.presentationml, ['extLst']);
   setOoxmlAttribute(grid, ooxmlName('', 'cx', ''), String(value.gridSpacing.width));
   setOoxmlAttribute(grid, ooxmlName('', 'cy', ''), String(value.gridSpacing.height));
@@ -144,8 +156,8 @@ function defaultPptxViewProperties() {
     lastView: 'sldView',
     showComments: true,
     showGuides: false,
-    snapToGrid: true,
-    snapToObjects: false,
+    snapToGrid: false,
+    snapToObjects: true,
     gridSpacing: Object.freeze({ width: 76_200, height: 76_200 }),
     guides: Object.freeze([]),
   });
@@ -154,8 +166,6 @@ function defaultPptxViewProperties() {
 export function validatePptxViewProperties(command) {
   const grid = command.gridSpacing;
   if (!grid || typeof grid !== 'object' || Array.isArray(grid)) throw new TypeError('PPTX gridSpacing must be an object');
-  if (!Array.isArray(command.guides)) throw new TypeError('PPTX guides must be an array');
-  if (command.guides.length > MAX_GUIDES) throw new RangeError(`PPTX guides cannot exceed ${MAX_GUIDES}`);
   return {
     showGuides: requiredBoolean(command.showGuides, 'showGuides'),
     snapToGrid: requiredBoolean(command.snapToGrid, 'snapToGrid'),
@@ -164,14 +174,7 @@ export function validatePptxViewProperties(command) {
       width: positiveSafeInteger(grid.width, 'gridSpacing.width'),
       height: positiveSafeInteger(grid.height, 'gridSpacing.height'),
     },
-    guides: command.guides.map((guide, index) => {
-      if (!guide || typeof guide !== 'object' || Array.isArray(guide)) throw new TypeError(`PPTX guide ${index} must be an object`);
-      if (!['horizontal', 'vertical'].includes(guide.orientation)) throw new TypeError(`PPTX guide orientation is invalid: ${guide.orientation}`);
-      if (!Number.isSafeInteger(guide.position * 2) || typeof guide.position !== 'number') {
-        throw new RangeError(`PPTX guides[${index}].position must be a whole or half EMU`);
-      }
-      return { orientation: guide.orientation, position: guideCoordinateToEmu(emuToGuideCoordinate(guide.position)) };
-    }),
+    guides: validatePptxSlideGuides(command.guides),
   };
 }
 
@@ -289,10 +292,6 @@ function coordinate32(value, label) {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < -2_147_483_648 || parsed > 2_147_483_647) throw new RangeError(`${label} is outside ST_Coordinate32`);
   return parsed;
-}
-
-function guideCoordinateToEmu(value) {
-  return value * GUIDE_EMU_NUMERATOR / GUIDE_EMU_DENOMINATOR;
 }
 
 function emuToGuideCoordinate(value) {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 
 export const pptxTextRangeFixtures = ['pptx-21-text-ranges-symbols-and-fields.pptx', 'pptx-22-paragraph-properties-and-lists.pptx'];
 
@@ -30,27 +31,28 @@ export async function checkPptxTextRanges(context) {
     const stamp = await source('Evidence stamp');
     await until(() => visible(node(note.id)), 'the native mixed-script working note loads');
     await tab('开始');
-    const runEditor = node(note.id) + ' textarea.document-inline-input';
-    const at = await mousePoint(node(note.id));
-    for (const clickCount of [1, 2]) {
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount });
-    }
+    const runEditor = node(note.id) + ' ' + slideTextEditor;
+    await evaluate(`(() => {
+      const shape = ${ui(node(note.id))};
+      shape.focus();
+      shape.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+    })()`);
     await until(() => visible(runEditor), 'the inline text is available for real pointer selection');
     const points = await evaluate(`(() => {
-      const input = ${ui(runEditor)};
-      const style = getComputedStyle(input);
-      const box = input.getBoundingClientRect();
-      const context = document.createElement('canvas').getContext('2d');
-      context.font = style.font;
-      const left = box.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
-      const y = box.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) + parseFloat(style.fontSize) / 2;
-      return [6, 8].map(index => ({ x: left + context.measureText(input.value.slice(0, index)).width, y }));
+      const runs = [...${ui(runEditor)}.querySelectorAll('[data-slide-text-offset]')];
+      return [6, 8].map(index => {
+        const span = runs.find(run => Number(run.dataset.slideTextOffset) + Number(run.dataset.slideTextLength) >= index);
+        const caret = document.createRange();
+        caret.setStart(span.firstChild, index - Number(span.dataset.slideTextOffset));
+        caret.collapse(true);
+        const box = caret.getBoundingClientRect();
+        return { x: box.x, y: box.y + box.height / 2 };
+      });
     })()`);
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', buttons: 1, clickCount: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], button: 'left', buttons: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', clickCount: 1 });
-    await until(() => evaluate(`${ui(runEditor)}?.selectionStart === 6 && ${ui(runEditor)}?.selectionEnd === 8`),
+    await until(() => evaluate("window.getSelection().toString() === 'AF'"),
       'a mouse drag selects only AF across the native run boundary');
     passed('PPTX-E131');
     await shot('checklist-pptx-inline-mouse-selection');
@@ -69,10 +71,11 @@ export async function checkPptxTextRanges(context) {
       }, 'the selected native characters render ' + field + ' while the neighboring letters keep their style');
       passed('PPTX-E' + id);
     };
-    await styled(135, 'fontFamily', 'Georgia', () => valueOf('select[aria-label="字体"]', 'Georgia'),
+    await styled(135, 'fontFamily', 'Georgia', () => enterSlideFormat(context, slideFormatInput('字体'), 'Georgia'),
       "$span.style.fontFamily.includes('Georgia')", true);
-    await until(() => evaluate("CSS.highlights.get('office-slide-selection')?.size === 2"), 'selection follows the exact offsets after reload');
-    await styled(136, 'fontSize', 32, () => valueOf('select[aria-label="字号"]', '32'),
+    await until(() => evaluate(`document.activeElement === ${ui(runEditor)} && window.getSelection().toString() === 'AF'`),
+      'focus and selection return to the exact offsets after native formatting');
+    await styled(136, 'fontSize', 32, () => enterSlideFormat(context, slideFormatInput('字号'), '32'),
       "parseFloat(getComputedStyle($span).fontSize) > parseFloat(getComputedStyle($span.previousElementSibling).fontSize) * 1.05", true);
     await styled(137, 'bold', true, () => action('加粗'), '$span.style.fontWeight', 'bold');
     await styled(138, 'italic', true, () => action('斜体'), '$span.style.fontStyle', 'italic');
@@ -169,12 +172,10 @@ export async function checkPptxTextRanges(context) {
       await evaluate(`(() => {
         const node = ${ui(node(id))}; node.focus({ preventScroll: true });
         node.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
-        const input = node.querySelector('textarea');
-        if (!input) throw new Error('No inline slide text editor');
-        input.setSelectionRange(${start}, ${end});
-        input.dispatchEvent(new Event('select', { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       })()`);
+      const input = ui(node(id) + ' :is(' + slideTextEditor + ', textarea.document-inline-input)');
+      await evaluate(selectSlideText(input, start, end));
+      await evaluate(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     };
     await mouseClick(node(note.id));

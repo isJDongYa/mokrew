@@ -9,6 +9,7 @@ import type {
 type ChartDrawing = Readonly<{
   type: string;
   chartType: string;
+  title?: string;
   canChangeChartType?: boolean;
   compatibility?: Readonly<{ values: readonly Readonly<{ path: string }>[]; legacyDrawing?: unknown }>;
   chartAppearance?: PptxChartAppearance;
@@ -31,7 +32,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
     case 'presentation.setChartType': {
       const { chartType } = command;
       if (chartType !== 'line' && chartType !== 'bar') throw new TypeError('Choose a column or line chart');
-      if (!drawing.canChangeChartType) throw new Error('This PPTX chart cannot be safely converted between column and line');
+      if (!drawing.canChangeChartType || appearance.hiddenSeries?.length) throw new Error('This PPTX chart cannot be safely converted between column and line');
       if (chartType === drawing.chartType) return undefined;
       const newPlot = chartType === 'bar' ? 'column' : 'line';
       const compatibility = convertedChartCompatibility(drawing, chartType);
@@ -51,6 +52,76 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       if (appearance.style === command.style) return undefined;
       return finish({ ...target, kind: 'chartStyle', style: command.style }, { ...appearance, style: command.style });
     }
+    case 'presentation.setChartTitle': {
+      const text = validateChartText(command.text);
+      if (text === drawing.title && Boolean(text) === appearance.titlePresent) return undefined;
+      if (appearance.titleEditable === false) throw new Error('PPTX chart title has complex or linked text');
+      const { titleLayout: originalLayout, ...other } = appearance;
+      const next = text ? { ...appearance, titlePresent: true }
+        : { ...other, titlePresent: false };
+      return finish({ ...target, kind: 'chartTitle', text }, next, { title: text });
+    }
+    case 'presentation.setChartSeriesFilter': {
+      if (!appearance.canFilterSeries || !Array.isArray(command.hiddenSeries)) throw new Error('PPTX chart does not support series filters');
+      const requested = new Set(command.hiddenSeries);
+      const hidden = appearance.series.filter(series => requested.has(series.index)).map(series => series.index).sort((first, second) => first - second);
+      if (requested.size !== command.hiddenSeries.length || hidden.length !== requested.size || hidden.length >= appearance.series.length) {
+        throw new Error('PPTX chart filter must leave at least one valid series visible');
+      }
+      const before = appearance.hiddenSeries ?? [];
+      if (hidden.length === before.length && hidden.every(index => before.includes(index))) return undefined;
+      const hiddenSeries = Object.freeze(hidden);
+      const { hiddenSeries: priorHidden, ...other } = appearance;
+      return finish({ ...target, kind: 'chartSeriesFilter', hiddenSeries }, hidden.length ? { ...other, hiddenSeries } : other);
+    }
+    case 'presentation.setChartElementPosition': {
+      const { element, position } = command;
+      if (!element || !position || ![position.x, position.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
+        throw new TypeError('PPTX chart coordinates must be inside the chart');
+      }
+      const coordinates = Object.freeze({ x: Math.round(position.x * 1e7) / 1e7, y: Math.round(position.y * 1e7) / 1e7 });
+      const layout = <T extends { xMode?: string; yMode?: string; x?: number; y?: number }>(before?: T) => {
+        if (before?.xMode === 'edge' && before.yMode === 'edge' && before.x === coordinates.x && before.y === coordinates.y) return undefined;
+        return Object.freeze({ ...before, xMode: 'edge', yMode: 'edge', ...coordinates });
+      };
+      const edit = { ...target, kind: 'chartElementPosition', element, position: coordinates } as const;
+      switch (element.kind) {
+        case 'title': {
+          if (!appearance.titlePresent) throw new Error('PPTX chart title was not found');
+          const changed = layout(appearance.titleLayout);
+          return changed && finish(edit, { ...appearance, titleLayout: changed });
+        }
+        case 'legend': {
+          if (!appearance.legend) throw new Error('PPTX chart legend was not found');
+          const changed = layout(appearance.legend.layout);
+          return changed && finish(edit, { ...appearance, legend: Object.freeze({ ...appearance.legend, layout: changed }) });
+        }
+        case 'axis-title': {
+          if (!['category', 'value'].includes(element.axis) || !appearance.axisTitles?.[element.axis])
+            throw new Error('PPTX chart axis title was not found');
+          const changed = layout(appearance.axisTitleLayouts?.[element.axis]);
+          return changed && finish(edit, { ...appearance,
+            axisTitleLayouts: Object.freeze({ ...appearance.axisTitleLayouts, [element.axis]: changed }) });
+        }
+        case 'label': {
+          const matches = appearance.series.filter(series => series.index === element.seriesIndex);
+          const current = matches[0];
+          if (matches.length !== 1 || !current?.indices.includes(element.pointIndex)) throw new Error('PPTX chart point was not found');
+          const point = current.points.find(label => label.index === element.pointIndex);
+          const flags = { ...appearance.labels, ...current.labels, ...point };
+          if (flags.hidden || !(flags.text || flags.showCategory || flags.showSeries || flags.showValue)) {
+            throw new Error('PPTX chart point label is not visible');
+          }
+          const changed = layout(point?.layout);
+          if (!changed) return undefined;
+          const next = Object.freeze({ textEditable: true, ...point, index: element.pointIndex, layout: changed });
+          const points = Object.freeze(point ? current.points.map(label => label === point ? next : label) : [...current.points, next]);
+          const series = Object.freeze(appearance.series.map(series => series === current ? Object.freeze({ ...current, points }) : series));
+          return finish(edit, { ...appearance, series });
+        }
+        default: throw new TypeError('Unsupported PPTX chart element');
+      }
+    }
     case 'presentation.setChartAxisTitle': {
       const { axis } = command;
       const axisTarget = appearance.axisTitleTargets?.[axis];
@@ -66,30 +137,34 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         axisTitles: Object.freeze({ ...appearance.axisTitles, [axis]: display }),
         ...(!display ? { axisTitleTargets: Object.freeze({
           ...appearance.axisTitleTargets, [axis]: Object.freeze({ ...axisTarget, textEditable: true }),
-        }) } : {}),
+        }), axisTitleLayouts: Object.freeze({ ...appearance.axisTitleLayouts, [axis]: undefined }) } : {}),
       });
     }
     case 'presentation.setChartLegend': {
       const { position } = command;
       if (position !== null && !PPTX_CHART_LEGEND_POSITIONS.includes(position)) throw new TypeError('Invalid PPTX chart legend position');
       const { legend, ...others } = appearance;
-      if (position === null && !legend || position === legend?.position) return undefined;
+      if (position === null && !legend || position === legend?.position && !legend.layout) return undefined;
       const next = position === null ? others : { ...others, legend: Object.freeze({ position, overlay: legend?.overlay ?? false }) };
       return finish({ ...target, kind: 'chartLegend', position }, next);
     }
     case 'presentation.setChartDataLabels': {
-      const { position, showValue, showSeries, showCategory, separator } = command;
+      const { position, showValue, showSeries, showCategory, separator, seriesIndex } = command;
       const positions = appearance.plot === 'column' ? ['ctr', 'inEnd', 'inBase', 'outEnd'] : ['ctr', 't', 'b', 'l', 'r'];
       if (!positions.includes(position) || ![showValue, showSeries, showCategory].every(value => typeof value === 'boolean')
         || typeof separator !== 'string' || separator.length > 32) throw new TypeError('Invalid PPTX data label settings');
       validateChartText(separator);
       const labels = Object.freeze({ position, showValue, showSeries, showCategory, separator });
-      const previous = appearance.labels;
+      const current = seriesIndex === undefined ? undefined : appearance.series.find(series => series.index === seriesIndex);
+      if (seriesIndex !== undefined && !current) throw new Error('PPTX chart series was not found');
+      const previous = current ? current.labels : appearance.labels;
       if (previous && !previous.hidden
         && Object.entries(labels).every(([field, value]) => previous[field as keyof typeof previous] === value)) return undefined;
-      return finish({ ...target, kind: 'chartLabels', labels }, {
-        ...appearance, labels: Object.freeze({ ...previous, ...labels, ...(previous?.hidden ? { hidden: false } : {}) }),
-      });
+      const settings = Object.freeze({ ...previous, ...labels, ...(previous?.hidden ? { hidden: false } : {}) });
+      const edit = { ...target, kind: 'chartLabels', labels, seriesIndex } as const;
+      if (!current) return finish(edit, { ...appearance, labels: settings });
+      return finish(edit, { ...appearance, series: Object.freeze(appearance.series.map(series =>
+        series === current ? Object.freeze({ ...series, labels: settings }) : series)) });
     }
     case 'presentation.setChartPointLabel': {
       const current = appearance.series.filter(item => item.index === command.seriesIndex);

@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorConstants.mjs
+import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/document/drawing/pptx-drawing-presets';
+
 export const SLIDE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 export const NOTES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml';
 export const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.comments+xml';
@@ -33,14 +35,8 @@ export const CATEGORY_VALUE_CHARTS = new Set([
   'line3DChart', 'ofPieChart', 'pieChart', 'pie3DChart', 'radarChart', 'stockChart',
   'surfaceChart', 'surface3DChart',
 ]);
-export const INSERTABLE_PRESET_SHAPES = new Set([
-  'rect', 'roundRect', 'ellipse', 'triangle', 'rtTriangle', 'diamond', 'hexagon',
-  'chevron', 'rightArrow', 'leftArrow', 'star5',
-]);
-export const INSERTABLE_CONNECTOR_PRESETS = new Set([
-  'straightConnector1', 'bentConnector2', 'bentConnector3', 'bentConnector4', 'bentConnector5',
-  'curvedConnector2', 'curvedConnector3', 'curvedConnector4', 'curvedConnector5',
-]);
+export const INSERTABLE_PRESET_SHAPES = new Set(pptxInsertableShapePresets);
+export const INSERTABLE_CONNECTOR_PRESETS = new Set(pptxInsertableConnectorPresets);
 export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze({
   appear: Object.freeze({ presetId: 1, presetClass: 'entr', effect: 'appear' }),
   fade: Object.freeze({ presetId: 10, presetClass: 'entr', effect: 'fade' }),

@@ -227,3 +227,61 @@ test('Native chart journal preserves the copy-time appearance while later chart 
   } finally { session.close() }
   assert.deepEqual(readFileSync(fixture), bytes);
 });
+
+test('PPTX-091 and PPTX-092 preserve native layouts and the workbook reference of a filtered series', async () => {
+  const session = open();
+  try {
+    const target = chart(deck(session), 2);
+    const seriesIndex = target.series[0].index;
+    const seriesIndexVisible = target.series[1].index;
+    const command = (kind, fields) => on(deck(session), 2, kind, fields);
+    const titlePosition = { x: .36, y: .12 };
+    const legendPosition = { x: .34, y: .64 };
+    const labelPosition = { x: .18, y: .31 };
+    const filter = fields => command('setChartSeriesFilter', fields);
+    assert.throws(() => session.apply(filter({ hiddenSeries: [seriesIndex, seriesIndexVisible] })), /one valid series/u);
+    session.apply(command('setChartElementPosition', { element: { kind: 'title' }, position: titlePosition }));
+    session.apply(command('setChartElementPosition', { element: { kind: 'legend' }, position: legendPosition }));
+    session.apply(command('setChartPointLabel', { seriesIndex, pointIndex: 0, text: 'Repositioned point' }));
+    session.apply(command('setChartElementPosition', { element: { kind: 'label', seriesIndex, pointIndex: 0 }, position: labelPosition }));
+    session.apply(filter({ hiddenSeries: [seriesIndex] }));
+    const saved = session.save();
+    assert.deepEqual(changedParts(bytes, saved), [target.partPath]);
+    const filtered = open(saved);
+    try {
+      const current = chart(deck(filtered), 2);
+      const layout = (pos) => ({ xMode: 'edge', yMode: 'edge', ...pos });
+      assert.deepEqual(current.chartAppearance.titleLayout, layout(titlePosition));
+      assert.deepEqual(current.chartAppearance.legend.layout, layout(legendPosition));
+      assert.deepEqual(current.chartAppearance.series[0].points[0].layout, layout(labelPosition));
+      assert.deepEqual(current.chartAppearance.hiddenSeries, [seriesIndex]);
+      assert.deepEqual(current.series, target.series);
+      const validation = await filtered.validateSchema({});
+      assert.equal(validation.invalidParts, 0, JSON.stringify(validation.issues));
+      const values = [...current.series[0].values];
+      values[0] += 1;
+      filtered.apply(on(deck(filtered), 2, 'setChartData', { series: [
+        { index: seriesIndex, values }, { index: seriesIndexVisible, values: current.series[1].values },
+      ] }));
+      const edited = open(filtered.save());
+      try {
+        const updated = chart(deck(edited), 2);
+        assert.deepEqual(updated.series[0].values, values);
+        assert.equal(updated.series[0].valueFormula, target.series[0].valueFormula);
+        edited.apply(on(deck(edited), 2, 'setChartSeriesFilter', { hiddenSeries: [] }));
+        const restored = edited.save();
+        assert.doesNotMatch(text(restored, target.partPath), /filteredBarSeries/u);
+        const final = open(restored);
+        try {
+          assert.deepEqual(chart(deck(final), 2).series[0].values, values);
+          const report = await final.validateSchema({});
+          assert.equal(report.invalidParts, 0, JSON.stringify(report.issues));
+          mkdirSync(output, { recursive: true });
+          writeFileSync(join(output, 'pptx-98-filtered-chart-reopened.pptx'), saved);
+          writeFileSync(join(output, 'pptx-98-restored-chart-and-workbook.pptx'), restored);
+          writeFileSync(join(output, 'chart-layout-filter-schema.json'), JSON.stringify({ filtered: validation, restored: report }, null, 2));
+        } finally { final.close() }
+      } finally { edited.close() }
+    } finally { filtered.close() }
+  } finally { session.close() }
+});

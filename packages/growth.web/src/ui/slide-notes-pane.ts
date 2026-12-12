@@ -2,6 +2,7 @@ import { button, element } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
+import { trackPointer } from './slide-canvas-controls.js';
 
 type NoteDraftText = { text: string; breaks: number[] };
 
@@ -14,17 +15,65 @@ type NoteDraft = NoteDraftText & {
 };
 
 export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
-  apply: (id: string, paragraphTexts: readonly string[], expectedParagraphTexts: readonly string[]) => Promise<void>) {
+  apply: (id: string, paragraphTexts: readonly string[], expectedParagraphTexts: readonly string[]) => Promise<void>,
+  signal: AbortSignal) {
   const label = officeLabel(app, ['讲者备注', 'Speaker notes']);
+  const divider = element('div', 'office-notes-divider');
+  divider.tabIndex = 0;
+  divider.setAttribute('role', 'separator');
+  divider.setAttribute('aria-orientation', 'horizontal');
+  divider.setAttribute('aria-label', officeLabel(app, ['调整备注窗格高度', 'Resize notes pane']));
   const list = element('div', 'office-notes-navigator');
   list.setAttribute('role', 'group');
   list.setAttribute('aria-label', officeLabel(app, ['备注段落', 'Notes paragraphs']));
   const editor = element('textarea');
   editor.placeholder = label;
   editor.setAttribute('aria-label', label);
-  pane.append(list, editor);
+  pane.append(divider, list, editor);
   const drafts = new Map<string, NoteDraft>();
+  const views = new Map<string, { start: number; end: number; scrollTop: number }>();
+  const heightKey = app.storage(':pptx-notes-height');
+  const minimumHeight = 44;
+  let height = Number(localStorage.getItem(heightKey)) || 56;
+  let resizeObserver: ResizeObserver | undefined;
   let active: NoteDraft | undefined;
+  let composition: { draft: NoteDraft; start: number; end: number; canceled: boolean } | undefined;
+  let history: NoteDraftText[] = [];
+  let historyIndex = 0;
+
+  function size(requested: number): number {
+    const maximum = Math.max(minimumHeight, Math.min(520, Math.floor((pane.parentElement?.clientHeight || 400) * .55)));
+    const clamped = Math.max(minimumHeight, Math.min(maximum, Math.round(requested)));
+    pane.style.blockSize = clamped + 'px';
+    divider.setAttribute('aria-valuemin', String(minimumHeight));
+    divider.setAttribute('aria-valuemax', String(maximum));
+    divider.setAttribute('aria-valuenow', String(clamped));
+    return clamped;
+  }
+  function storeSize(requested: number): void {
+    height = size(requested);
+    localStorage.setItem(heightKey, String(height));
+  }
+  divider.addEventListener('pointerdown', start => {
+    if (start.button !== 0) return;
+    start.preventDefault();
+    divider.focus({ preventScroll: true });
+    const origin = pane.offsetHeight;
+    trackPointer(start, signal, (event, preview) => {
+      preview(() => size(origin + start.clientY - event.clientY));
+    }, end => {
+      if (end) storeSize(origin + start.clientY - end.clientY);
+      else size(height);
+    });
+  }, { signal });
+  divider.addEventListener('keydown', event => {
+    const direction = Number(event.key === 'ArrowUp') - Number(event.key === 'ArrowDown');
+    if (!direction) return;
+    event.preventDefault();
+    event.stopPropagation();
+    storeSize(pane.offsetHeight + direction * (event.shiftKey ? 40 : 16));
+  }, { signal });
+  signal.addEventListener('abort', () => resizeObserver?.disconnect(), { once: true });
 
   function redraw(): void {
     if (!active) return;
@@ -43,21 +92,64 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     if (!active) return;
     const range = ranges(active)[index];
     if (!range) return;
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(range.start, range.end);
+    revealRange(editor, range.start);
+    syncPosition();
+  }
+
+  function syncPosition(): void {
+    if (!active || composition) return;
+    const index = Math.max(0, ranges(active).findIndex(({ end }) => editor.selectionEnd <= end));
+    if (active.selected === index) return;
     active.selected = index;
     for (const [position, child] of [...list.children].entries()) {
       if (position === index) child.setAttribute('aria-current', 'true');
       else child.removeAttribute('aria-current');
     }
-    editor.focus({ preventScroll: true });
-    editor.setSelectionRange(range.start, range.end);
-    revealRange(editor, range.start);
   }
 
-  function capture(): void {
-    if (!active?.editable || active.text === editor.value) return;
-    updateBreaks(active, editor.value);
+  function capture(event?: Event): void {
+    if (!active?.editable || composition?.draft === active || event instanceof InputEvent && event.isComposing) return;
+    const value = editor.value;
+    const inputType = event instanceof InputEvent ? event.inputType : '';
+    const direction = inputType === 'historyUndo' ? -1 : inputType === 'historyRedo' ? 1 : 0;
+    let restored = false;
+    if (direction) {
+      for (let index = historyIndex + direction; index >= 0 && index < history.length; index += direction) {
+        const snapshot = history[index]!;
+        if (snapshot.text !== value) continue;
+        // The textarea's history only restores characters. Restore hard paragraph breaks too.
+        active.text = snapshot.text;
+        active.breaks = snapshot.breaks;
+        historyIndex = index;
+        restored = true;
+        break;
+      }
+    }
+    if (!restored) {
+      if (active.text === value) return;
+      updateBreaks(active, value);
+      history.length = historyIndex + 1;
+      history.push({ text: active.text, breaks: active.breaks });
+      historyIndex += 1;
+    }
     drafts.set(active.id, active);
     active.selected = ranges(active).findIndex(({ end }) => editor.selectionEnd <= end);
+    redraw();
+  }
+
+  function showDraft(draft: NoteDraft): void {
+    if (active) views.set(active.id, { start: editor.selectionStart, end: editor.selectionEnd, scrollTop: editor.scrollTop });
+    composition = undefined;
+    active = draft;
+    editor.value = draft.text;
+    const view = views.get(draft.id);
+    editor.setSelectionRange(view?.start ?? 0, view?.end ?? 0);
+    editor.scrollTop = view?.scrollTop ?? 0;
+    active.selected = Math.max(0, ranges(draft).findIndex(({ end }) => editor.selectionEnd <= end));
+    history = [{ text: draft.text, breaks: draft.breaks }];
+    historyIndex = 0;
     redraw();
   }
 
@@ -79,28 +171,54 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     if (task) app.act(() => task);
   }
 
-  editor.addEventListener('input', capture);
+  editor.addEventListener('input', capture, { signal });
+  editor.addEventListener('compositionstart', () => {
+    capture();
+    composition = active?.editable ? { draft: active, start: editor.selectionStart, end: editor.selectionEnd, canceled: false } : undefined;
+  }, { signal });
+  editor.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && composition) {
+      composition.canceled = true;
+      event.stopPropagation();
+    }
+  }, { signal });
+  editor.addEventListener('compositionend', event => {
+    const finished = composition;
+    composition = undefined;
+    if (!finished || finished.draft !== active) return;
+    if (finished.canceled || !event.data) {
+      if (editor.value !== finished.draft.text) {
+        editor.value = finished.draft.text;
+        editor.setSelectionRange(finished.start, finished.end);
+      }
+      return;
+    }
+    capture();
+    if (!pane.contains(editor.ownerDocument.activeElement)) leave();
+  }, { signal });
+  for (const event of ['select', 'keyup', 'pointerup']) editor.addEventListener(event, syncPosition, { signal });
   pane.addEventListener('focusout', event => {
     if (!(event.relatedTarget instanceof Node) || !pane.contains(event.relatedTarget)) leave();
-  });
+  }, { signal });
 
   return {
     show(slide: Fields, editable: boolean) {
       const id = stringValue(slide.id);
       if (!id) return;
+      if (!resizeObserver && pane.parentElement) {
+        resizeObserver = new ResizeObserver(() => size(height));
+        resizeObserver.observe(pane.parentElement);
+        size(height);
+      }
       const paragraphs = slideNoteParagraphs(slide);
       if (active?.id !== id) {
         leave();
-        active = drafts.get(id) ?? newDraft(id, paragraphs, editable);
-        editor.value = active.text;
+        showDraft(drafts.get(id) ?? newDraft(id, paragraphs, editable));
         pane.dataset.slide = id;
-        redraw();
-      } else if (!drafts.has(id) && !sameNoteParagraphs(active.expected, paragraphs)) {
-        active = newDraft(id, paragraphs, editable);
-        editor.value = active.text;
-        redraw();
+      } else if (!composition && !drafts.has(id) && !sameNoteParagraphs(active.expected, paragraphs)) {
+        showDraft(newDraft(id, paragraphs, editable));
       }
-      active.editable = editable;
+      if (active) active.editable = editable;
       editor.readOnly = !editable;
     },
     flush,

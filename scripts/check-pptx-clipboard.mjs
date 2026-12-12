@@ -118,6 +118,30 @@ test('Repeated cross-file paste stages distinct dependency graphs, references an
   } finally { src.close(); dest.close(); }
 });
 
+test('Reports detached endpoints and omitted click triggers while keeping the surviving native attachment', async () => {
+  const source = open(sourceFile), target = open(destFile);
+  try {
+    const origin = source.ast().presentation.slides[0];
+    const selection = source.preview({ view: 'shape-clipboard', slideId: origin.id,
+      shapeIds: [named(origin, 'Transfer destination').id, named(origin, 'Transfer path').id] });
+    assert.deepEqual(selection.loss, { detachedEndpoints: 1, omittedTriggers: 1 });
+    assert.equal(selection.hasTiming, false);
+    const before = target.ast().presentation.slides[0];
+    assert.equal(target.apply(paste(selection.dataBase64, before.id)).changed, true);
+    const saved = target.serialize();
+    const reopened = open(destFile, saved);
+    try {
+      const page = reopened.ast().presentation.slides[0];
+      const [destination, connector] = page.elements.slice(before.elements.length);
+      assert.equal(connector.startConnection, undefined);
+      assert.deepEqual(connector.endConnection, { shapeId: destination.id, index: 3 });
+      assert.equal(page.animations.some(effect => effect.targetShapeId === destination.id), false);
+      assert.equal((await reopened.validateSchema({})).issueCount, 0);
+    } finally { reopened.close(); }
+    save('pptx-115-omitted-targets-reopened.pptx', saved);
+  } finally { source.close(); target.close(); }
+});
+
 test('A transplanted native editable chart keeps its complete workbook graph in a newly staged slide', async () => {
   const src = open(chartFile), dest = open(destFile);
   try {

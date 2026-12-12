@@ -8,9 +8,10 @@ import { cloneOoxmlNode, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xm
 import { removePptxPictureSources, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { relationshipAttributeValue } from '../presentation/editorSlideLifecycle.js';
 import { PPTX_SVG_EXTENSION_URI } from '../presentation/pictureResources.js';
-import { attribute, elementChildrenInNamespace, firstChildInNamespace, firstDescendant, insertBeforeNamedChildren,
+import { attribute, elementChildrenInNamespace, firstChildInNamespace, firstDescendant,
   relativeTarget, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
 import { activePptxPictureBlip } from './pictureMarkup.js';
+import { writePptxContentDrawing } from './placeholderContent.js';
 
 export function writePptxPictureSources(entries, edit) {
   const context = slideEditContext(entries, edit.slideId);
@@ -20,7 +21,7 @@ export function writePptxPictureSources(entries, edit) {
   if (edit.kind === 'insertPicture') {
     const tree = firstDescendant(context.slideRoot, 'spTree');
     if (!tree) throw new Error(`PPTX slide shape tree is missing: ${context.slide.partPath}`);
-    insertBeforeNamedChildren(tree, cloneOoxmlNode(edit.syntax), ['extLst']);
+    writePptxContentDrawing(tree, cloneOoxmlNode(edit.syntax), edit.placeholder);
   } else {
     const picture = requiredShape(context.slideRoot, edit.shapeId);
     const blip = activePptxPictureBlip(context.slideRoot, picture, profile.presentationml, profile.drawingml);

@@ -2,16 +2,30 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/viewProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { validatePptxViewProperties } from '../presentation/viewProperties.js';
+import { assignPptxSlideGuideIds, assertPptxSlideGuidesUnlocked } from '../presentation/slideGuides.js';
 
 export function setPptxAstViewProperties(ast, command) {
   const validated = validatePptxViewProperties(command);
   const previous = ast.presentation.viewProperties;
-  const value = Object.freeze({ ...previous, ...freezeViewProperties(validated) });
+  const byId = new Map(previous.guides.filter(guide => guide.id !== undefined).map(guide => [guide.id, guide]));
+  const edited = validated.guides.map(guide => {
+    const old = byId.get(guide.id);
+    if (!old || guide.colorSourceId === undefined || guide.colorSourceId !== old.colorSourceId
+      || guide.color === old.color && guide.transparency === old.transparency) return guide;
+    const { colorSourceId: _source, ...colorChange } = guide;
+    return colorChange;
+  });
+  const guides = assignPptxSlideGuideIds(edited, [...byId.keys()], previous.extendedGuides);
+  assertPptxSlideGuidesUnlocked(previous.guides, guides);
+  const value = Object.freeze({ ...previous, ...freezeViewProperties({ ...validated, guides }),
+    ...(guides.some(guide => guide.id !== undefined) ? { extendedGuides: true } : {}) });
   if (JSON.stringify(previous) === JSON.stringify(value)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
   const nodeId = 'pptx:presentation:view-properties';
   const rootMeta = dirtyNodeMeta(ast.meta);
+  const changes = ['showGuides', 'snapToGrid', 'snapToObjects', 'gridSpacing', 'guides']
+    .filter(field => JSON.stringify(previous[field]) !== JSON.stringify(value[field]));
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
@@ -24,7 +38,7 @@ export function setPptxAstViewProperties(ast, command) {
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
       dirtyFields: Object.freeze({
         ...ast.dirtyFields,
-        [nodeId]: Object.freeze(['showGuides', 'snapToGrid', 'snapToObjects', 'gridSpacing', 'guides']),
+        [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields?.[nodeId] ?? []), ...changes])]),
       }),
     }),
     changed: true,

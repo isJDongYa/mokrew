@@ -2,8 +2,9 @@ import { waitForSlideBackgrounds } from './slide-background.js';
 import { button, element, input } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
-import { exportSlidePrintPdf, printOfficePages, printableClone } from './office-print.js';
+import { exportSlidePrintPdf, printOfficePages, printSlidePagesWithDevice, printableClone } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
+import { slideComments } from './slide-comments.js';
 import { slideTitle } from './slide-navigation.js';
 import { createNoteDraftText, noteDraftParagraphs, sameNoteParagraphs, slideNoteParagraphs, updateBreaks } from './slide-notes-pane.js';
 import type { Workbench } from './web.js';
@@ -20,6 +21,8 @@ const colors: readonly [string, Caption][] = [
 ];
 
 type PrintSettings = { printWhat: string; colorMode: string; printHiddenSlides: boolean };
+type PrintSlide = { slide: Fields; index: number };
+type PaperSize = { width: number; height: number };
 type PrintOptions = {
   name: string;
   presentation: Fields;
@@ -42,11 +45,11 @@ function selectedPages(value: string, total: number): Set<number> | undefined {
   return indices;
 }
 
-function dimensions(size: Fields, fallback: [number, number]): { width: number; height: number } {
+function dimensions(size: Fields, fallback: [number, number]): PaperSize {
   return { width: numeric(size.width) || fallback[0], height: numeric(size.height) || fallback[1] };
 }
 
-function paintPage(paper: HTMLElement, index: number, color: string, size: { width: number; height: number }): PrintablePage {
+function paintPage(paper: HTMLElement, index: number, color: string, size: PaperSize): PrintablePage {
   const width = size.width / 9525, height = size.height / 9525;
   paper.classList.add('office-slide-print-paper');
   paper.dataset.slidePrintPaper = String(index + 1);
@@ -59,10 +62,10 @@ function paintPage(paper: HTMLElement, index: number, color: string, size: { wid
   return { node: paper, width, height };
 }
 
-function masterCanvas(master: Fields, size: { width: number; height: number }, render: PrintOptions['renderSlide']): HTMLElement {
+function masterCanvas(master: Fields, size: { width: number; height: number }, render: PrintOptions['renderSlide'], paperNumber: number): HTMLElement {
   const scheme = object(master.headerFooter);
   const elements = records(master.elements).filter(shape => scheme[stringValue(object(shape.placeholder).type)] !== false);
-  return render({ ...master, ...size, elements });
+  return render({ ...master, ...size, elements, paperNumber });
 }
 
 const placeholderRole = (shape: Fields) => stringValue(object(shape.placeholder).type);
@@ -75,7 +78,10 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   const active = object(master?.headerFooter);
   const elements = records(notes.elements).filter(element => active[placeholderRole(element)] !== false);
   const missing = new Set(fields.filter(role => active[role] !== false && !elements.some(element => placeholderRole(element) === role)));
-  const inherited = records(master?.elements).filter(element => missing.has(placeholderRole(element)));
+  const masterElements = records(master?.elements);
+  const inherited = masterElements.filter(element => missing.has(placeholderRole(element)));
+  const numberTemplate = masterElements.find(element => placeholderRole(element) === 'sldNum');
+  const numberParagraphs = records(object(numberTemplate?.textBody).paragraphs);
   const updatedParagraphs = records(notes.paragraphs);
   const editedBody = allowTextFallback && updatedParagraphs.length
     ? elements.find(shape => placeholderRole(shape) === 'body' && shape.textBody) ?? elements.find(shape => shape.textBody)
@@ -85,6 +91,10 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   const unplacedCount = elements.filter(needsBodyBounds).length;
   let fallbackSlot = 0;
   const projected = elements.map(element => {
+    if (placeholderRole(element) === 'sldNum' && numberParagraphs.length && !records(object(element.textBody).paragraphs).length) {
+      return { ...element, bounds: positioned(object(element.bounds)) ? element.bounds : numberTemplate?.bounds,
+        textBody: { ...object(element.textBody), paragraphs: numberParagraphs } };
+    }
     const shape = element === editedBody ? {
       ...element, text: notes.text,
       textBody: { ...object(element.textBody), text: notes.text, paragraphs: updatedParagraphs },
@@ -93,7 +103,7 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
     const height = size.height * .40 / unplacedCount;
     return { ...shape, bounds: { x: size.width * .12, y: size.height * .54 + fallbackSlot++ * height, width: size.width * .76, height } };
   });
-  const paper = render({ ...notes, ...size, elements: [...projected, ...inherited] });
+  const paper = render({ ...notes, ...size, notesForSlideId: slide.id, elements: [...projected, ...inherited] });
   paper.dataset.slidePrintLayout = 'notes';
   const picturePosition = object(elements.find(element => placeholderRole(element) === 'sldImg')?.bounds);
   const thumb = render({ ...slide, hidden: false, paperThumbnail: true });
@@ -130,13 +140,22 @@ export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields
   const editor = element('textarea', 'office-slide-notes-page-text');
   editor.setAttribute('aria-label', local(['讲者备注', 'Speaker notes']));
   editor.value = draft.text;
-  editor.addEventListener('input', () => updateBreaks(draft, editor.value));
+  let composing = false;
+  editor.addEventListener('compositionstart', () => { composing = true });
+  editor.addEventListener('compositionend', event => {
+    composing = false;
+    if (event.data) updateBreaks(draft, editor.value);
+    else if (editor.value !== draft.text) editor.value = draft.text;
+  });
+  editor.addEventListener('input', event => {
+    if (!composing && !(event instanceof InputEvent && event.isComposing)) updateBreaks(draft, editor.value);
+  });
   const hasBodyBounds = positioned(bounds);
   const percent = (key: string, extent: number, fallback: number) => (hasBodyBounds ? numeric(bounds[key]) / extent * 100 : fallback) + '%';
   editor.style.cssText = 'left:' + percent('x', size.width, 12) + ';top:' + percent('y', size.height, 54)
     + ';width:' + percent('width', size.width, 76) + ';height:' + percent('height', size.height, 38);
   const commit = button(local(['应用备注', 'Apply notes']), () => app.act(async () => {
-    updateBreaks(draft, editor.value);
+    if (!composing) updateBreaks(draft, editor.value);
     const paragraphs = noteDraftParagraphs(draft);
     if (sameNoteParagraphs(original, paragraphs)) { dialog.close(); return }
     editor.readOnly = true;
@@ -179,28 +198,35 @@ function outlineText(slide: Fields, index: number): HTMLElement {
   return panel;
 }
 
-function printPages(options: PrintOptions, settings: PrintSettings, range: string): PrintablePage[] {
-  const deck = options.presentation;
-  const format = settings.printWhat;
-  const size = format === 'slides' ? dimensions(object(deck.slideSize), [12_192_000, 6_858_000])
-    : dimensions(object(deck.notesSize), [6_858_000, 9_144_000]);
+function slidesInPrintRange(deck: Fields, range: string, printHiddenSlides: boolean): PrintSlide[] {
   const slides = records(deck.slides);
   const selected = selectedPages(range, slides.length);
-  const source = slides.map((slide, index) => ({ slide, index }))
-    .filter(({ slide, index }) => (!selected || selected.has(index + 1)) && (settings.printHiddenSlides || slide.hidden !== true));
+  return slides.map((slide, index) => ({ slide, index }))
+    .filter(({ slide, index }) => (!selected || selected.has(index + 1)) && (printHiddenSlides || slide.hidden !== true));
+}
+
+function printPages(options: PrintOptions, settings: PrintSettings, source: readonly PrintSlide[], size: PaperSize,
+  printBackground: boolean): PrintablePage[] {
+  const deck = options.presentation;
+  const format = settings.printWhat;
+  const render: PrintOptions['renderSlide'] = printBackground ? options.renderSlide : slide => {
+    const canvas = options.renderSlide({ ...slide, background: undefined });
+    canvas.style.background = 'white';
+    return canvas;
+  };
   const handout = /^handouts([1-9])$/u.exec(format);
   if (handout) {
     const master = records(deck.handoutMasters)[0] ?? {};
     const count = Number(handout[1]);
     const pages: PrintablePage[] = [];
     for (let start = 0; start < source.length; start += count) {
-      const paper = masterCanvas(master, size, options.renderSlide);
+      const paper = masterCanvas(master, size, render, pages.length + 1);
       paper.dataset.slidePrintLayout = 'handout';
       const grid = element('div', 'office-handout-master-layout');
       grid.dataset.handoutCount = String(count);
       grid.style.gridTemplateColumns = 'repeat(' + (count >= 9 ? 3 : count >= 4 ? 2 : 1) + ', minmax(0, 1fr))';
       for (const { slide, index } of source.slice(start, start + count)) {
-        const canvas = options.renderSlide({ ...slide, hidden: false, paperThumbnail: true });
+        const canvas = render({ ...slide, hidden: false, paperThumbnail: true });
         canvas.dataset.printSourceSlide = String(index + 1);
         grid.append(canvas);
       }
@@ -212,11 +238,52 @@ function printPages(options: PrintOptions, settings: PrintSettings, range: strin
   return source.map(({ slide, index }, page) => {
     const masterPart = object(object(slide.notes).master).partPath;
     const master = records(deck.notesMasters).find(part => part.partPath === masterPart);
-    const node = format === 'notes' ? notesCanvas(slide, master, size, options.renderSlide)
-      : format === 'outline' ? outlineText(slide, index) : options.renderSlide({ ...slide, hidden: false });
+    const node = format === 'notes' ? notesCanvas(slide, master, size, render)
+      : format === 'outline' ? outlineText(slide, index) : render({ ...slide, hidden: false });
     node.dataset.printSourceSlide = String(index + 1);
     return paintPage(node, page, settings.colorMode, size);
   });
+}
+
+function appendPrintComments(viewport: HTMLElement, pages: PrintablePage[], source: readonly PrintSlide[],
+  size: PaperSize, color: string, local: (caption: Caption) => string): void {
+  const author = (comment: Fields) => stringValue(comment.authorName) || local(['未知作者', 'Unknown author']);
+  for (const { slide, index } of source) {
+    const page = index + 1;
+    const threads = slideComments(slide, page);
+    if (!threads.length) continue;
+    const text = threads.map(({ comment, ordinal }) => [
+      `${ordinal}. ${author(comment)} · ${stringValue(comment.text)}`,
+      ...records(comment.replies).map(reply => `    ${author(reply)} · ${stringValue(reply.text)}`),
+    ].join('\n')).join('\n\n');
+    const characters = Array.from(text);
+    let start = 0;
+    while (start < characters.length) {
+      const node = element('section', 'office-slide-print-comments');
+      node.dataset.slidePrintLayout = 'comments';
+      node.dataset.printSourceSlide = String(page);
+      const heading = local([`幻灯片 ${page} · 批注`, `Slide ${page} · Comments`]);
+      const body = element('div', 'office-slide-print-comment-text');
+      node.append(element('h2', '', heading), body);
+      pages.push(paintPage(node, pages.length, color, size));
+      viewport.append(node);
+      const show = (end: number) => { body.textContent = characters.slice(start, end).join('') };
+      let end = characters.length;
+      show(end);
+      if (body.scrollHeight > body.clientHeight) {
+        // Measure the preview at the same paper width used for PDF and printing.
+        let low = start + 1;
+        while (low < end) {
+          const middle = Math.ceil((low + end) / 2);
+          show(middle);
+          if (body.scrollHeight <= body.clientHeight) low = middle;
+          else end = middle - 1;
+        }
+        show(end);
+      }
+      start = end;
+    }
+  }
 }
 
 export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HTMLDialogElement {
@@ -240,18 +307,33 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
   const color = select(['打印颜色', 'Print color'], colors, stringValue(stored.colorMode));
   const range = input(local(['选择要打印的幻灯片', 'Slide range']), '', 'text');
   range.placeholder = '1–3, 5';
-  const hidden = input(local(['打印隐藏幻灯片', 'Print hidden slides']), '', 'checkbox');
-  hidden.checked = stored.printHiddenSlides === true;
-  const hiddenControl = element('label', 'office-slide-print-hidden');
-  hiddenControl.append(hidden, local(['隐藏页', 'Hidden slides']));
+  const checkbox = (label: Caption, caption: Caption, checked: boolean) => {
+    const control = input(local(label), '', 'checkbox');
+    control.checked = checked;
+    const field = element('label', 'office-slide-print-checkbox');
+    field.append(control, local(caption));
+    return { control, field };
+  };
+  const hidden = checkbox(['打印隐藏幻灯片', 'Print hidden slides'], ['隐藏页', 'Hidden slides'], stored.printHiddenSlides === true);
+  const background = checkbox(['打印幻灯片背景', 'Print slide backgrounds'], ['背景', 'Backgrounds'], true);
+  const comments = checkbox(['打印批注', 'Print comments'], ['批注', 'Comments'], false);
   const view = select(['纸面查看方式', 'Page display'], [
     ['continuous', ['连续查看', 'Continuous']], ['single', ['单页查看', 'Single page']],
   ], 'continuous');
   const controller = new AbortController();
+  const printer = element('select', 'office-select');
+  printer.setAttribute('aria-label', local(['打印机', 'Printer']));
+  printer.add(new Option(local(['系统打印对话框', 'System print dialog']), ''));
+  printer.hidden = true;
+  void window.mokrew?.wordPrinters().then(devices => {
+    if (!devices.length || controller.signal.aborted) return;
+    for (const device of devices) printer.add(new Option(device.displayName || device.name, device.name));
+    printer.hidden = false;
+  }, () => { /* The system print dialog remains available. */ });
   let pages: PrintablePage[] = [];
   let current = 0;
   const settings = (): PrintSettings => ({
-    printWhat: layout.value, colorMode: color.value, printHiddenSlides: hidden.checked,
+    printWhat: layout.value, colorMode: color.value, printHiddenSlides: hidden.control.checked,
   });
   const pageRepaint = () => {
     pages.forEach(({ node }, index) => { node.hidden = view.value === 'single' && index !== current });
@@ -269,16 +351,27 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     controller.signal.throwIfAborted();
     return planned.map(page => ({ ...page, node: printableClone(page.node) }));
   };
-  const print = button(local(['打印', 'Print']), () => app.act(async () => printOfficePages(options.name, await readyPages(), [], 'slide')), 'printer');
+  const print = button(local(['打印', 'Print']), () => app.act(async () => {
+    const device = printer.value;
+    const output = await readyPages();
+    if (device) await printSlidePagesWithDevice(options.name, output, controller.signal, device);
+    else await printOfficePages(options.name, output, [], 'slide');
+  }), 'printer');
   const pdf = button(local(['导出 PDF', 'Export PDF']), () => app.act(async () =>
     exportSlidePrintPdf(options.name, await readyPages(), controller.signal)), 'download');
   const save = options.writeSettings && button(local(['保存打印设置', 'Save print settings']), () =>
     app.act(() => options.writeSettings!(settings())), 'save');
   const update = () => {
     try {
-      pages = printPages(options, settings(), range.value);
+      const plan = settings();
+      const deck = options.presentation;
+      const source = slidesInPrintRange(deck, range.value, plan.printHiddenSlides);
+      const size = plan.printWhat === 'slides' ? dimensions(object(deck.slideSize), [12_192_000, 6_858_000])
+        : dimensions(object(deck.notesSize), [6_858_000, 9_144_000]);
+      pages = printPages(options, plan, source, size, background.control.checked);
       current = 0;
       viewport.replaceChildren(...pages.map(({ node }) => node));
+      if (comments.control.checked) appendPrintComments(viewport, pages, source, size, plan.colorMode, local);
       range.setAttribute('aria-invalid', 'false');
       pageRepaint();
       if (!pages.length) status.textContent = local(['当前范围没有可打印页', 'No printable pages in this range']);
@@ -291,9 +384,11 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     }
     print.disabled = pdf.disabled = pages.length === 0;
   };
-  for (const control of [layout, color, range, hidden]) control.addEventListener('change', update, { signal: controller.signal });
+  for (const control of [layout, color, range, hidden.control, background.control, comments.control]) {
+    control.addEventListener('change', update, { signal: controller.signal });
+  }
   view.addEventListener('change', pageRepaint, { signal: controller.signal });
-  toolBar.append(layout, color, range, hiddenControl, view, previous, next, status,
+  toolBar.append(layout, color, range, hidden.field, background.field, comments.field, view, previous, next, status, printer,
     print, pdf, ...(save ? [save] : []), button(app.tr('close'), () => dialog.close(), 'x'));
   dialog.append(toolBar, viewport);
   dialog.addEventListener('close', () => { controller.abort(); dialog.remove() }, { once: true });

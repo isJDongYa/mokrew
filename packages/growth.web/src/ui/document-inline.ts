@@ -39,18 +39,19 @@ export function replaceRunText(runs: Run[], value: string): Run[] {
 
 export function inlineText(target: HTMLElement, label: string, value: string, commit: (value: string) => void,
   initial?: { start: number; end: number; insert?: string },
-  options?: { readOnly?: boolean; select?: (start: number, end: number) => void; close?: (cancelled: boolean) => void; beforeInput?: (start: number, end: number) => void; input?: (event: InputEvent, editor: HTMLTextAreaElement) => void; key?: (event: KeyboardEvent, editor: HTMLTextAreaElement, cancel: () => void) => boolean }): void {
+  options?: { textBox?: HTMLElement; readOnly?: boolean; select?: (start: number, end: number) => void; close?: (cancelled: boolean) => void; beforeInput?: (start: number, end: number) => void; input?: (event: InputEvent, editor: HTMLTextAreaElement) => void; key?: (event: KeyboardEvent, editor: HTMLTextAreaElement, cancel: () => void) => boolean }): HTMLTextAreaElement | undefined {
   if (target.querySelector('.document-inline-input')) return;
-  const old = [...target.childNodes];
+  const box = options?.textBox ?? target;
+  const old = [...box.childNodes];
   const editor = element('textarea', 'document-inline-input');
   editor.rows = Math.min(8, Math.max(1, value.split('\n').length));
   editor.value = initial?.insert === undefined ? value : value.slice(0, initial.start) + initial.insert + value.slice(initial.end);
   editor.setAttribute('aria-label', label);
   editor.readOnly = options?.readOnly === true;
-  editor.style.minHeight = Math.max(22, target.clientHeight) + 'px';
+  if (!options?.textBox) editor.style.minHeight = Math.max(22, target.clientHeight) + 'px';
   let finished = false;
   let composing = false;
-  target.replaceChildren(editor);
+  box.replaceChildren(editor);
   editor.focus({ preventScroll: true });
   const position = initial ? initial.start + (initial.insert?.length ?? 0) : value.length;
   editor.setSelectionRange(position, initial?.insert === undefined ? initial?.end ?? position : position);
@@ -72,7 +73,7 @@ export function inlineText(target: HTMLElement, label: string, value: string, co
     if (finished) return;
     if (!cancelled) selection();
     finished = true;
-    target.replaceChildren(...old);
+    box.replaceChildren(...old);
     if (!cancelled && !editor.readOnly && editor.value !== value && target.isConnected) commit(editor.value);
     options?.close?.(cancelled);
   }
@@ -91,4 +92,5 @@ export function inlineText(target: HTMLElement, label: string, value: string, co
     target.focus({ preventScroll: true });
   });
   editor.addEventListener('blur', () => finish(), { once: true });
+  return editor;
 }

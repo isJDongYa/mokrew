@@ -21,7 +21,11 @@ export async function checkPptxMediaTrimDesktop(context) {
   const file = join(project, fixture);
   const model = async item => (await host.runtime.dispatch('document.preview', { id: await activeDocument() }))
     .content.presentation.slides[0].elements.find(element => element.id === item.id);
-  const edit = () => hit('open native editing mode', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    await hit('open native editing mode', '.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui(first + ' [data-slide-shape="90"]') + ' && '
+      + ui('.document-mode[aria-label="只读"]:not([aria-busy])') + ')'), 'mount native media in the editable canvas');
+  };
   const select = async item => {
     await hit('select the native ' + item.element, `${first} [data-slide-shape="${item.id}"]`);
     await hit('open media playback ribbon', ribbon + ' [role=tab][aria-label="媒体播放"]');
@@ -66,7 +70,8 @@ export async function checkPptxMediaTrimDesktop(context) {
   const readings = item => evaluate(`(() => {
     const node = ${ui(media(item))};
     return node && { paused: node.paused, ended: node.ended, currentTime: node.currentTime, duration: node.duration,
-      seeking: node.seeking, decodedWidth: node.videoWidth, seeks: window.trimTrace.filter(entry => entry.name === ${JSON.stringify(item.name)}) };
+      seeking: node.seeking, decodedWidth: node.videoWidth,
+      seeks: window.trimTrace.filter(entry => entry.player === node).map(({before, after}) => ({before, after})) };
   })()`);
   const boundary = (item, reading, index) => {
     const point = reading.seeks[index];
@@ -87,7 +92,7 @@ export async function checkPptxMediaTrimDesktop(context) {
     const descriptor = Object.getOwnPropertyDescriptor(prototype, 'currentTime');
     window.trimTrace = [];
     Object.defineProperty(prototype, 'currentTime', { ...descriptor, set(value) {
-      window.trimTrace.push({ name: this.getAttribute('aria-label'), before: descriptor.get.call(this), after: value });
+      window.trimTrace.push({ player: this, before: descriptor.get.call(this), after: value });
       return descriptor.set.call(this, value);
     } });
   })()`);

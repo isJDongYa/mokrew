@@ -1,5 +1,12 @@
 import type { Fields } from './office-ribbon.js';
 import type { SlideTabLayout } from './slide-tabs.js';
+import { setSlideInlineSelection, slideInlineSelection } from './slide-inline-text.js';
+
+export const slideTextAutofits = [
+  ['none', ['不自动适应', 'Do not autofit']],
+  ['text-autofit', ['缩小文字以适应', 'Shrink text to fit']],
+  ['shape-autofit', ['调整形状大小以适应', 'Resize shape to fit text']],
+] as const;
 
 const textWritingModes: Record<string, [string, string]> = {
   horizontal: ['horizontal-tb','mixed'],
@@ -60,14 +67,13 @@ export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSiz
 }
 
 export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fields,
-  configured: ReturnType<typeof configureSlideTextBox>, indicator?: HTMLElement, signal?: AbortSignal,
+  configured: ReturnType<typeof configureSlideTextBox>, showClipping?: (clipped: boolean) => void, signal?: AbortSignal,
   paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map()): void {
   const horizontal = configured.direction === 'horizontal';
   const blockMinimum = horizontal ? 'minHeight' : 'minWidth';
   const sizing = layout.overflow === 'shape-autofit';
   const shrinking = layout.overflow === 'text-autofit';
   const initialScale = configured.scale;
-  const paragraphs = configured.verticalColumns ? [...box.children] : [];
   const columns = configured.verticalColumns ? Array.from({ length: configured.columns }, () => {
     const column = box.ownerDocument.createElement('div');
     column.className = 'slide-text-column';
@@ -80,6 +86,7 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
   let deferredColumns = columns.length > 0;
   function flowColumns() {
     if (!deferredColumns) return;
+    const paragraphs = [...box.querySelectorAll('.slide-text-paragraph')];
     // Unassigned paragraphs would create implicit grid rows and change the column sizes.
     if (columns[0]?.parentElement !== box) box.replaceChildren(...columns);
     let index = 0;
@@ -110,7 +117,9 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     deferredColumns = columns.length > 0;
   };
   const check = () => {
-    if (!box.clientWidth || !box.clientHeight) return;
+    if (!box.clientWidth || !box.clientHeight || columns.length > 0 && box.hasAttribute('data-slide-text-composing')
+      || box.querySelector(':scope > .document-inline-input')) return;
+    const selection = columns.length && box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
     deferredColumns = columns.length > 0;
     if (shrinking) {
       scale(initialScale);
@@ -141,8 +150,10 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     const clipped = x > 1 && layout.horizontalOverflow !== 'overflow'
       || y > 1 && layout.verticalOverflow !== 'overflow';
     box.toggleAttribute('data-slide-text-clipped', clipped);
-    if (indicator) indicator.hidden = !clipped;
+    showClipping?.(clipped);
+    if (selection) setSlideInlineSelection(box, selection);
   };
+  box.addEventListener('slide-text-layout', check, { signal });
   observeSlideTextLayout(box, check, signal, sizing ? shape.parentElement : undefined);
 }
 

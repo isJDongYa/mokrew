@@ -1,14 +1,16 @@
 import { button, element, field } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
+import type { MenuAction } from './dom.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 import { readWordFieldProfile } from './word-field-profile.js';
 
-type Review = { key: string; page: number; slideId: string; comment: Fields; modern: boolean };
-export type SlideCommentSelection = { author: string; active: string };
+type Review = { key: string; page: number; slideId: string; ordinal: number; comment: Fields; modern: boolean };
+export type SlideCommentSelection = { author: string; active: string; showResolved: boolean };
 export type SlideCommentTarget = { shapeId?: string; range?: { start: number; end: number } };
 type Actions = {
   filter: (author: string) => void;
+  showResolved: (visible: boolean) => void;
   locate: (key: string, page: number, target: SlideCommentTarget) => void;
   write: (command: Fields) => Promise<void>;
 };
@@ -25,11 +27,12 @@ function localAuthor(app: Workbench) {
   return { authorName: name, authorInitials: initials, authorUserId: id, authorProviderId: 'mokrew' };
 }
 
-export function composeSlideComment(app: Workbench, anchor: HTMLElement, slideId: string,
+export function composeSlideComment(app: Workbench, anchor: HTMLElement | DOMRect, slideId: string,
   target: { shapeId?: string; commentId?: string }, write: Actions['write']): void {
   const local = (caption: Caption) => officeLabel(app, caption);
   // The object and comment controls are rebuilt when the slide revision refreshes.
-  app.form(anchor.getBoundingClientRect(), [{ id: 'text', label: local(['批注内容', 'Comment text']), type: 'textarea' }], async values => {
+  app.form(anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor,
+    [{ id: 'text', label: local(['批注内容', 'Comment text']), type: 'textarea' }], async values => {
     const text = values.text?.trim();
     if (!text) throw new Error(local(['请输入批注内容。', 'Enter comment text.']));
     const common = { slideId, text, createdAt: new Date().toISOString(), ...localAuthor(app) };
@@ -37,6 +40,7 @@ export function composeSlideComment(app: Workbench, anchor: HTMLElement, slideId
       : { ...common, kind: 'presentation.addModernComment',
         anchor: target.shapeId ? { kind: 'drawing', shapeId: target.shapeId } : { kind: 'slide' } });
   }, local(target.commentId ? ['发送回复', 'Send reply'] : ['添加批注', 'Add comment']));
+  document.querySelector<HTMLTextAreaElement>('.form-popover textarea')?.focus({ preventScroll: true });
 }
 
 function commentTarget(anchor: Fields): SlideCommentTarget {
@@ -45,6 +49,65 @@ function commentTarget(anchor: Fields): SlideCommentTarget {
   const length = anchor.length;
   if (anchor.kind !== 'text' || !shapeId || typeof start !== 'number' || typeof length !== 'number') return { shapeId };
   return { shapeId, range: { start, end: start + length } };
+}
+
+export function slideComments(slide: Fields, page: number): Review[] {
+  const slideId = stringValue(slide.id);
+  return [
+    ...records(slide.comments).map(comment => ({ key: `${slideId}:legacy:${comment.authorId}:${comment.id}`, comment, modern: false })),
+    ...records(slide.modernComments).map(comment => ({ key: `${slideId}:modern:${comment.id}`, comment, modern: true })),
+  ].map((thread, index) => ({ ...thread, ordinal: index + 1, page, slideId }));
+}
+
+const author = (comment: Fields, modern: boolean) => (modern ? 'modern:' : 'legacy:') + stringValue(comment.authorId);
+const resolved = (thread: Review) => ['resolved', 'closed'].includes(stringValue(thread.comment.status));
+const targetsOf = (comment: Fields) => {
+  const anchor = object(comment.anchor);
+  return anchor.kind === 'multiple' ? records(anchor.targets) : [anchor];
+};
+
+function matches(thread: Review, selection: SlideCommentSelection): boolean {
+  return (selection.showResolved || !resolved(thread)) && (!selection.author
+    || [thread.comment, ...records(thread.comment.replies)].some(comment => author(comment, thread.modern) === selection.author));
+}
+
+function authorSwatch(thread: Review): number {
+  const id = stringValue(thread.comment.authorId);
+  if (/^\d+$/u.test(id)) return Number(id) % 5;
+  let hash = 0;
+  for (const character of id) hash = (hash * 31 + character.charCodeAt(0)) % 5;
+  return hash;
+}
+
+export function mountSlideCommentMarkers(app: Workbench, surface: HTMLElement, slide: Fields, page: number,
+  selection: SlideCommentSelection, locate: Actions['locate']): void {
+  for (const group of surface.querySelectorAll('.office-slide-comment-markers')) group.remove();
+  const groups = new Map<HTMLElement, HTMLElement>();
+  for (const thread of slideComments(slide, page).filter(thread => matches(thread, selection))) {
+    const targets = targetsOf(thread.comment).map(commentTarget);
+    if (!targets.length) targets.push({});
+    for (const target of targets) {
+      const shape = target.shapeId && surface.querySelector<HTMLElement>(
+        '[data-slide-text-object="slide:' + CSS.escape(target.shapeId) + '"]');
+      const anchor = shape || surface;
+      let group = groups.get(anchor);
+      if (!group) {
+        group = element('div', 'office-slide-comment-markers');
+        groups.set(anchor, group);
+        anchor.append(group);
+      }
+      const name = stringValue(thread.comment.authorName) || officeLabel(app, ['未知作者', 'Unknown author']);
+      const label = officeLabel(app, ['批注 ' + thread.ordinal, 'Comment ' + thread.ordinal]) + ' · ' + name;
+      const marker = button(label, event => { event.stopPropagation(); locate(thread.key, page, target) },
+        'message-square', 'office-slide-comment-marker');
+      marker.append(element('span', '', String(thread.ordinal)));
+      marker.dataset.slideCommentMarker = thread.key;
+      marker.dataset.authorSwatch = String(authorSwatch(thread));
+      marker.setAttribute('aria-pressed', String(thread.key === selection.active));
+      marker.addEventListener('pointerdown', event => event.stopPropagation());
+      group.append(marker);
+    }
+  }
 }
 
 function slideShapeName(shapes: readonly Fields[], id: string): string {
@@ -59,17 +122,8 @@ function slideShapeName(shapes: readonly Fields[], id: string): string {
 export function mountSlideComments(app: Workbench, root: HTMLElement, slides: readonly Fields[], selected: SlideCommentSelection,
   editable: boolean, actions: Actions): void {
   const local = (caption: Caption) => officeLabel(app, caption);
-  const list: Review[] = slides.flatMap((slide, index) => {
-    const slideId = stringValue(slide.id);
-    return [
-      ...records(slide.comments).map(comment => ({ key: `${slideId}:legacy:${comment.authorId}:${comment.id}`,
-        page: index + 1, slideId, comment, modern: false })),
-      ...records(slide.modernComments).map(comment => ({ key: `${slideId}:modern:${comment.id}`,
-        page: index + 1, slideId, comment, modern: true })),
-    ];
-  });
+  const list = slides.flatMap((slide, index) => slideComments(slide, index + 1));
   const name = (comment: Fields) => stringValue(comment.authorName) || local(['未知作者', 'Unknown author']);
-  const author = (comment: Fields, modern: boolean) => (modern ? 'modern:' : 'legacy:') + stringValue(comment.authorId);
   const authors = new Map<string, string>();
   for (const item of list) for (const comment of [item.comment, ...records(item.comment.replies)]) {
     authors.set(author(comment, item.modern), name(comment));
@@ -85,24 +139,43 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
     root.querySelector('select')?.focus({ preventScroll: true });
   });
   const filters = element('div', 'slide-comment-controls');
-  filters.append(field(caption, picker));
+  const showResolved = element('input');
+  showResolved.type = 'checkbox';
+  showResolved.checked = selected.showResolved;
+  const statusCaption = local(['显示已解决批注', 'Show resolved comments']);
+  showResolved.setAttribute('aria-label', statusCaption);
+  showResolved.addEventListener('change', () => {
+    showResolved.blur();
+    actions.showResolved(showResolved.checked);
+    root.querySelector<HTMLInputElement>('.slide-comment-controls input')?.focus({ preventScroll: true });
+  });
+  filters.append(field(caption, picker), field(statusCaption, showResolved));
   root.append(filters);
 
-  const scope = list.filter(({ comment, modern }) => !picker.value
-    || [comment, ...records(comment.replies)].some(item => author(item, modern) === picker.value));
+  const scope = list.filter(thread => matches(thread, { ...selected, author: picker.value }));
   if (!scope.length) root.append(element('p', 'muted slide-comment-empty', local(['没有匹配的批注。', 'No matching comments.'])));
-  for (const { key, page, slideId, comment, modern } of scope) {
+  for (const thread of scope) {
+    const { key, page, slideId, comment, modern } = thread;
     const commentId = stringValue(comment.id);
-    const anchor = object(comment.anchor);
     const status = stringValue(comment.status) || 'active';
-    const resolved = status === 'resolved' || status === 'closed';
-    const targets = anchor.kind === 'multiple' ? records(anchor.targets) : [anchor];
+    const closed = resolved(thread);
+    const targets = targetsOf(comment);
     const choose = (target: Fields) => actions.locate(key, page, commentTarget(target));
     const card = element('article', 'word-comment-card slide-comment-card');
     card.dataset.slideComment = key;
     card.dataset.slideCommentStatus = status;
     card.dataset.slideCommentKind = modern ? 'modern' : 'legacy';
     card.dataset.wordCommentActive = String(selected.active === key);
+    card.dataset.authorSwatch = String(authorSwatch(thread));
+    card.tabIndex = 0;
+    card.addEventListener('click', event => {
+      if (event.target instanceof Element && !event.target.closest('button, input, textarea, a')) choose(targets[0] ?? {});
+    });
+    card.addEventListener('keydown', event => {
+      if (event.target !== card || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      choose(targets[0] ?? {});
+    });
     const header = element('div', 'word-comment-card-heading');
     header.append(element('strong', '', name(comment)),
       element('span', 'muted', local(['第 ' + page + ' 页', 'Slide ' + page])));
@@ -130,7 +203,7 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
       }
       card.append(list);
     }
-    if (resolved) card.append(element('span', 'word-comment-resolved', local(['已解决', 'Resolved'])));
+    if (closed) card.append(element('span', 'word-comment-resolved', local(['已解决', 'Resolved'])));
     for (const reply of records(comment.replies)) {
       const row = element('div', 'word-comment-reply');
       row.dataset.slideCommentReply = stringValue(reply.id);
@@ -140,20 +213,21 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
       card.append(row);
     }
     if (editable) {
-      const buttons = element('div', 'word-comment-actions');
       const write = (kind: string, more: Fields = {}) => app.act(() => actions.write({ kind, slideId, commentId, ...more }));
-      if (modern) {
-        if (!resolved) buttons.append(button(local(['回复批注', 'Reply to comment']), event => {
-          composeSlideComment(app, event.currentTarget as HTMLElement, slideId, { commentId }, actions.write);
-        }, 'reply'));
-        buttons.append(button(local(resolved ? ['重新打开批注', 'Reopen comment'] : ['解决批注', 'Resolve comment']),
-          () => write('presentation.updateModernComment', { status: resolved ? 'active' : 'resolved' }), resolved ? 'rotate-ccw' : 'check'));
-      }
-      buttons.append(button(local(['删除批注', 'Delete comment']), () => {
-        if (modern) write('presentation.deleteModernComment');
-        else write('presentation.deleteComment', { authorId: comment.authorId });
-      }, 'trash-2'));
-      card.append(buttons);
+      const more = button(local(['更多批注操作', 'More comment actions']), event => {
+        const anchor = event.currentTarget as HTMLElement;
+        const position = anchor.getBoundingClientRect();
+        const items: MenuAction[] = [];
+        if (modern && !closed) items.push({ label: local(['回复批注', 'Reply to comment']), icon: 'reply',
+          run: () => composeSlideComment(app, position, slideId, { commentId }, actions.write) });
+        if (modern) items.push({ label: local(closed ? ['重新打开批注', 'Reopen comment'] : ['解决批注', 'Resolve comment']),
+          icon: closed ? 'rotate-ccw' : 'check', run: () => write('presentation.updateModernComment', { status: closed ? 'active' : 'resolved' }) });
+        items.push({ label: local(['删除批注', 'Delete comment']), icon: 'trash-2', danger: true,
+          run: () => modern ? write('presentation.deleteModernComment') : write('presentation.deleteComment', { authorId: comment.authorId }) });
+        app.popups.menu(anchor, items);
+      }, 'ellipsis', 'office-slide-comment-more');
+      more.setAttribute('aria-haspopup', 'menu');
+      header.append(more);
     }
     root.append(card);
   }

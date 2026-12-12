@@ -3,15 +3,15 @@ import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
-import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { createPptxPictureMarkup, preparePptxPictureInput, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
-import { allocatePart, nonemptyString, relativeTarget, string, validateBounds } from '../presentation/editorXmlSupport.js';
+import { allocatePart, nonemptyString, relativeTarget, string } from '../presentation/editorXmlSupport.js';
 import { parsePptxShapeTree } from '../presentation/drawingModel.js';
 import { fitPptxPicture, PPTX_SVG_MIME, pptxNaturalPictureSize } from '../presentation/pictureResources.js';
+import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
 export function editPptxAstPictureSources(ast, command, sourceEntries) {
   if (!['presentation.addImage', 'presentation.replaceImage'].includes(command.kind)) return undefined;
@@ -29,19 +29,21 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   const slide = ast.presentation.slides[slideIndex];
   const current = insertion ? undefined : findDrawing(slide.elements, command.shapeId);
   if (!insertion && !painted) validateReplacement(current, command, ast, sourceEntries);
-  const id = insertion ? allocatePptxSlideShapeId(ast, slide, command.shapeId) : current.id;
+  const placement = insertion ? pptxContentPlacement(ast, slide, command, 'picture') : undefined;
+  const id = placement?.id ?? current.id;
   const asset = painted ?? preparePptxPictureInput(command);
   const sources = prepareSources(ast, id, asset, command);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   let syntax;
   let picture;
   if (insertion) {
-    const slot = validateBounds(command.bounds);
-    const bounds = command.fitImage === true ? fitPptxPicture(slot, asset.dimensions) : slot;
+    const slot = placement.bounds;
+    const bounds = !placement.placeholder && command.fitImage === true ? fitPptxPicture(slot, asset.dimensions) : slot;
+    const crop = placement.placeholder ? cropPictureToSlot(slot, asset.dimensions) : undefined;
     const blip = ooxmlElement(ooxmlName('a', 'blip', profile.drawingml));
     writePptxPictureSourceMarkup(blip, profile, sources[0].relationshipId, sources[1]?.relationshipId);
     syntax = freezePptxTextMarkup(createPptxPictureMarkup(profile, {
-      id, bounds, name: nonemptyString(command.name, 'name'), description: command.alt ? string(command.alt, 'alt') : undefined,
+      id, bounds, crop, name: nonemptyString(command.name, 'name'), description: command.alt ? string(command.alt, 'alt') : undefined,
     }, blip));
     picture = projectInsertedPicture(syntax, slide, sources, profile);
   } else {
@@ -64,32 +66,45 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   picture = Object.freeze({ ...picture, meta: createNodeMeta({ ...current?.meta, nodeId,
     dirtyState: insertion || current.meta?.dirtyState === 'created' ? 'created' : 'modified' }) });
-  const put = elements => insertion ? Object.freeze([...elements, picture]) : replacePicture(elements, picture);
+  if (placement) picture = withPptxContentPlaceholder(picture, placement);
+  const put = elements => insertion ? putPptxContentDrawing(elements, picture, placement) : replacePicture(elements, picture);
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({ ...slide, elements: put(slide.elements), directElements: put(slide.directElements ?? slide.elements),
     meta: createNodeMeta({ ...slide.meta, dirtyState: 'modified' }) });
   const changedNodeIds = Object.freeze(insertion ? [parentNodeId, nodeId] : [nodeId]);
+  const placeholder = placement?.placeholder;
+  const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
+  const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
   const event = Object.freeze({ kind: insertion ? 'insertPicture' : painted ? 'paintPicture' : 'replacePicture',
-    slideId: slide.id, shapeId: id, syntax, sources });
+    slideId: slide.id, shapeId: id, syntax, sources, ...(placeholder ? { placeholder } : {}) });
   return Object.freeze({
-    ast: Object.freeze({ ...ast, meta, presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
+    ast: Object.freeze({ ...ast, ...preserved, meta, presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       pictureAssets: Object.freeze({ ...ast.pictureAssets, ...Object.fromEntries(sources.map(source => [source.partPath, source])) }),
       resourcePaths: Object.freeze([...new Set([...ast.resourcePaths, ...sources.map(source => source.partPath)])].sort()),
       resourceMimeTypes: Object.freeze({ ...ast.resourceMimeTypes, ...Object.fromEntries(sources.map(source => [source.partPath, source.mimeType])) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
-      dirtyFields: Object.freeze({ ...ast.dirtyFields,
-        [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'pictureSources'])]),
+      dirtyFields: Object.freeze({ ...dirtyFields,
+        [nodeId]: Object.freeze([...new Set([...(dirtyFields[nodeId] ?? []), 'pictureSources'])]),
       }),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, event]),
     }),
     changed: true, changedNodeIds, reportChangedParts: true,
-    structuralChanges: Object.freeze([Object.freeze(insertion
+    structuralChanges: Object.freeze([Object.freeze(placeholder
+      ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: 'image' }
+      : insertion
       ? { kind: 'insert', nodeId, parentNodeId, position: slide.elements.length }
       : painted ? { kind: 'property', nodeId, property: command.paint.channel, before: current.pictureSources, after: picture.pictureSources }
         : { kind: 'property', nodeId, property: 'resourceId', before: current.resourceId, after: picture.resourceId })]),
-    inverse: Object.freeze(insertion ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }
+    inverse: Object.freeze(insertion && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
+}
+
+function cropPictureToSlot(slot, image) {
+  const ratio = (slot.width / slot.height) / (image.width / image.height);
+  const horizontal = Math.max(0, Math.round(50_000 * (1 - ratio)));
+  const vertical = Math.max(0, Math.round(50_000 * (1 - 1 / ratio)));
+  return horizontal ? { l: horizontal, r: horizontal } : vertical ? { t: vertical, b: vertical } : undefined;
 }
 
 function validateReplacement(picture, command, ast, entries) {

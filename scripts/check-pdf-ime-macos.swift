@@ -53,6 +53,38 @@ func output(_ line: String) {
     fflush(stdout)
 }
 
+func inputWindows(for pid: pid_t) -> [[String: Any]] {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    return windows.compactMap { window in
+        guard let owner = window[kCGWindowOwnerPID as String] as? pid_t,
+              let bounds = window[kCGWindowBounds as String],
+              let number = window[kCGWindowNumber as String],
+              let layer = window[kCGWindowLayer as String] else { return nil }
+        let process = NSRunningApplication(processIdentifier: owner)?.bundleIdentifier ?? ""
+        let name = window[kCGWindowOwnerName as String] as? String ?? ""
+        let source = (process + " " + name).lowercased()
+        let inputProcess = ["scim", "textinputui", "cursoruiviewservice", "inputmethodkit", "candidate"]
+            .contains { source.contains($0) }
+        guard owner == pid || inputProcess else { return nil }
+        return ["id": number, "owner": owner == pid ? "editor" : "input", "process": process.isEmpty ? name : process,
+                "layer": layer, "bounds": bounds]
+    }
+}
+
+func movePointer(_ point: CGPoint, target: NSRunningApplication) throws {
+    guard foreground(target), inputWindows(for: target.processIdentifier).contains(where: { window in
+        guard window["owner"] as? String == "editor", let bounds = window["bounds"] as? [String: Double],
+              let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"]
+        else { return false }
+        return CGRect(x: x, y: y, width: width, height: height).contains(point)
+    }) else { throw InputTestError.focus }
+    guard let motion = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)
+    else { throw InputTestError.creation }
+    motion.post(tap: .cghidEventTap)
+    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.095))
+}
+
 func run() throws {
     guard CommandLine.arguments.count == 2, let pid = Int32(CommandLine.arguments[1]),
           let app = NSRunningApplication(processIdentifier: pid),
@@ -84,6 +116,7 @@ func run() throws {
     while let command = readLine() {
         switch command {
         case "compose":
+            if !foreground(app) { try focus(app) }
             guard identifier(TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == pinyinID else {
                 throw InputTestError.inputSource
             }
@@ -92,10 +125,16 @@ func run() throws {
             try postKey(49, target: app)
         case "cancel":
             try postKey(53, target: app)
+        case "windows":
+            let data = try JSONSerialization.data(withJSONObject: inputWindows(for: pid), options: [.sortedKeys])
+            output("windows " + String(decoding: data, as: UTF8.self))
         case "stop":
             return
         default:
-            throw InputTestError.unavailable
+            let words = command.split(separator: " ")
+            guard words.count == 3, words[0] == "move", let x = Double(words[1]), let y = Double(words[2]),
+                  x.isFinite, y.isFinite else { throw InputTestError.unavailable }
+            try movePointer(CGPoint(x: x, y: y), target: app)
         }
         output("done " + command)
     }

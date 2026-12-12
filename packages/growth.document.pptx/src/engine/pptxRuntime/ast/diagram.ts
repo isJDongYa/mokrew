@@ -5,6 +5,7 @@ export type PptxDiagramNode = Readonly<{
   association?: string;
   presentationName?: string;
   editable: boolean;
+  drawingIds?: readonly string[];
 }>;
 
 export type PptxDiagramConnection = Readonly<{
@@ -22,6 +23,9 @@ type PptxDiagramLevel = Readonly<{
   parentId?: string;
   canPromote: boolean;
   canDemote: boolean;
+  canDelete: boolean;
+  canInsertChild: boolean;
+  canInsertSibling: boolean;
 }>;
 
 export type PptxDiagramProjection = Readonly<{
@@ -35,5 +39,6 @@ export type PptxDiagramProjection = Readonly<{
   styleName?: string;
   colorName?: string;
   canInsert: boolean;
+  canDelete: boolean;
   canSplit: boolean;
 }>;

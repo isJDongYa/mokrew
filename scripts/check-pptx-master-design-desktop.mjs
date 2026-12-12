@@ -1,10 +1,158 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { pptxGuideDesktopDriver } from './check-pptx-slide-guides-desktop.mjs';
+import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const name = 'pptx-17-master-layout-design.pptx';
 export const pptxMasterDesignFixtures = [name];
+export const pptxLayoutReferenceFixtures = [name];
+
+export async function checkPptxLayoutReferencesDesktop(context) {
+  const { call, evaluate, hit, mouseClick, passed, project, reopenSavedOffice, resize, saveDocument, savedChecklistSamples,
+    shot, ui, until, valueOf } = context;
+  const g = pptxGuideDesktopDriver(context);
+  const file = join(project,name);
+  const bytes = unzipSync(readFileSync(file));
+  const normal = number => '.document-body .slide-surface[data-document-page="' + number + '"]:not([hidden])';
+  const ribbon = '.document-ribbon:not([hidden]) ';
+  const command = name => 'button[aria-label=' + JSON.stringify(name) + ']';
+  const row = number => '.office-nav [data-slide-number="' + number + '"]';
+  const choose = async number => {
+    await mouseClick(row(number));
+    await g.wait(normal(number),'show the selected native slide ' + number);
+  };
+  const key = async (name,code) => {
+    for (const type of ['rawKeyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:name,code:name,windowsVirtualKeyCode:code});
+  };
+  const references = [1,2,3,4,5,6];
+  const visibleReferences = '#overlays [role=menuitem][aria-label^="第 "]';
+  const referenceButton = '引用此版式的幻灯片';
+
+  await resize(1650,980);
+  await g.open(name);
+  const original = await g.deck();
+  const native = original.slides[0];
+  const current = async () => (await g.deck()).slides[0];
+  const title = slide => slide.elements.find(shape=>shape.id==='2');
+  const authoredTitle = title(native);
+  assert.match(authoredTitle.text,/Arrival checks/u);
+  const layout = native.layout.partPath;
+  assert.deepEqual(original.slides.flatMap(({layout:part},index)=>part.partPath===layout?[index+1]:[]),references);
+  const targetLayout = original.layouts.find(item=>item.name==='Title and Content' && item.master.partPath===native.master.partPath);
+  assert.ok(targetLayout && targetLayout.partPath!==layout);
+  const rootOrder = slide => slide.elements.filter(shape=>shape.id!=='2' && !shape.placeholder)
+    .map(({id,bounds,text})=>({id,bounds,text}));
+  const designRow = '.office-master-nav [data-master-part=' + JSON.stringify(layout) + ']';
+  async function openReferences(expected) {
+    await g.tab('视图');
+    await g.tool('幻灯片母版');
+    await g.wait(designRow,'show the layout under its design master');
+    await mouseClick(designRow);
+    const remove = ribbon+command('删除版式')+':disabled';
+    await g.wait(remove,'prevent deletion of a referenced layout');
+    assert.equal(await evaluate(ui(remove) + '.getAttribute("aria-description")'),'有 '+expected.length+' 页使用此版式');
+    await hit('review the pages using the selected layout',ribbon+command(referenceButton));
+    await g.wait(visibleReferences,'provide a destination for each layout reference');
+    const entries=await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(visibleReferences)}),item=>
+      Number(item.getAttribute('aria-label').match(/第 (\\d+) 页/)[1]))`);
+    assert.deepEqual(entries,expected);
+  }
+  await openReferences(references);
+  await shot('pptx-110-referenced-layout-guidance');
+  await mouseClick('#overlays [role=menuitem][aria-label^="第 6 页 · "]');
+  await g.wait(normal(6),'follow the actual reference back to the sixth ordinary slide');
+  assert.equal((await g.deck()).slides[5].layout.partPath,layout);
+  assert.equal(await evaluate('Boolean(' + ui('.office-master-paper') + ')'),false);
+
+  await choose(1);
+  await g.tab('开始');
+  const node = normal(1)+' [data-slide-shape="2"]';
+  await hit('select the first slide title for native direct formatting',node);
+  await evaluate(ui(node)+'.focus({preventScroll:true})');
+  await key('F2',113);
+  const editor = node + ' > ' + slideTextEditor;
+  await g.wait(editor,'edit part of the original native title');
+  await evaluate(selectSlideText(ui(editor),0,7));
+  await mouseClick(ribbon+command('斜体')+':not(:disabled)');
+  await choose(1);
+  const direct = await until(async () => {
+    const shape=title(await current());
+    return shape.textBody.paragraphs[0].runs.some(run=>run.text==='Arrival' && run.italic===true) && shape;
+  },'commit the explicit italic range before applying another layout');
+  const savedRuns = direct.textBody.paragraphs;
+  await g.history('撤销');
+  await until(async () => !title(await current()).textBody.paragraphs[0].runs.some(run=>run.italic===true),'undo the authored italic range');
+  await g.history('重做');
+  await until(async () => title(await current()).textBody.paragraphs[0].runs.some(run=>run.text==='Arrival' && run.italic===true),
+    'redo the native direct formatting');
+
+  await g.tool('版式');
+  const option = '.office-slide-layout-picker [data-layout-part=' + JSON.stringify(targetLayout.partPath) + ']';
+  await g.wait(option,'show the chosen layout and its actual placeholders');
+  await mouseClick(option);
+  const applied = await until(async () => {
+    const slide=await current();
+    return slide.layout.partPath===targetLayout.partPath && slide.elements.some(shape=>shape.placeholder?.type==='obj') && slide;
+  },'apply the new layout and create a native content placeholder');
+  assert.deepEqual(title(applied).textBody.paragraphs,savedRuns);
+  assert.deepEqual(rootOrder(applied),rootOrder(native));
+  await g.history('撤销');
+  await until(async () => (await current()).layout.partPath===layout,'undo the layout change');
+  await g.history('重做');
+  await until(async () => (await current()).layout.partPath===targetLayout.partPath,'redo the layout change');
+
+  await g.tab('视图');
+  await g.tool('属性窗格');
+  await hit('select the title in the new layout',node);
+  const x = '.office-properties:not([hidden]) input[aria-label="左（pt）"]:not(:disabled)';
+  await g.wait(x,'expose the direct title position for editing');
+  const directX = Math.round(title(await current()).bounds.x/12700)+75;
+  await valueOf(x,String(directX));
+  await until(async () => title(await current()).bounds.x===directX*12700,'give the title an explicit native position to reset');
+  await g.tab('开始');
+  await g.tool('重置占位符位置');
+  const reset = await until(async () => {
+    const page=await current();
+    const direct=page.directElements.find(shape=>shape.id===authoredTitle.id);
+    return direct.transformExplicit===false && title(page).bounds.x!==directX*12700 && page;
+  },'reset placeholder position through the newly applied layout');
+  assert.deepEqual(title(reset).textBody.paragraphs,savedRuns);
+  assert.deepEqual(rootOrder(reset),rootOrder(native));
+  const inheritedX = title(reset).bounds.x;
+  await g.history('撤销');
+  await until(async () => title(await current()).bounds.x===directX*12700,'undo the placeholder reset');
+  await g.history('重做');
+  await until(async () => title(await current()).bounds.x===inheritedX,'redo the placeholder reset');
+  await shot('pptx-110-applied-layout-with-direct-title-style');
+  await openReferences(references.slice(1));
+  await g.cancel();
+  await g.tool('关闭母版视图');
+
+  await saveDocument();
+  const saved = unzipSync(readFileSync(file));
+  const changed = Object.keys(bytes).filter(part=>!saved[part] || !Buffer.from(bytes[part]).equals(saved[part]));
+  assert.deepEqual(changed.sort(),['ppt/slides/_rels/slide1.xml.rels','ppt/slides/slide1.xml']);
+  if (savedChecklistSamples) copyFileSync(file,join(savedChecklistSamples,'pptx-110-layout-application-reopened.pptx'));
+  await reopenSavedOffice(name,normal(1));
+  await g.edit();
+  const reopened = await current();
+  assert.equal(reopened.layout.partPath,targetLayout.partPath);
+  assert.deepEqual(title(reopened).textBody.paragraphs,savedRuns);
+  assert.deepEqual(rootOrder(reopened),rootOrder(native));
+  for (const other of (await g.deck()).slides.slice(1)) assert.equal(other.layout.partPath,layout);
+  await g.present();
+  const stage = '.office-slideshow[open] .office-slideshow-viewport [data-presentation-shape="2"]';
+  await until(() => evaluate(`Array.from(${ui(stage)}?.querySelectorAll('.slide-text-box span')??[]).some(node=>
+    node.textContent==='Arrival' && getComputedStyle(node).fontStyle==='italic')`),'play the saved title with its direct italic range on the new layout');
+  await shot('pptx-110-native-formatted-title-in-show');
+  await g.cancel();
+  if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'pptx-110-layout-references-proof.json'),JSON.stringify({
+    references,remaining:references.slice(1),layout,changedTo:targetLayout.partPath,inheritedX,directX,runs:savedRuns,changed,
+  },null,2)+'\n');
+  passed('PPTX-110 reference guidance, new layout and reset preserve native direct formatting, other slides and playback');
+}
 const page = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
 const masterCanvas = '.office-master-paper[aria-label="母版画布"]';
 const layoutCanvas = '.office-master-paper[aria-label="版式画布"]';

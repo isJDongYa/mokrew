@@ -19,7 +19,8 @@ export interface Panel {
   header?: HTMLElement;
   headerAction?: HTMLButtonElement;
   update?: () => void;
-  flushEdits?: () => Promise<void>;
+  preserveViewport?: () => (() => void) | undefined;
+  flushEdits?: (reason?: 'close' | 'workspace') => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;

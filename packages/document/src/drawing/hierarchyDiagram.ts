@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '../opc/ooxml/index.js';
 
 const layoutId = 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1';
@@ -45,10 +46,95 @@ const role = (nodes: Element[], pattern: RegExp) => nodes.find(node => propertie
 export function readDiagramHierarchy(model: unknown, cache: unknown, size: Size | undefined) {
     const hierarchy = size && inspectHierarchy(model as Element, cache as Element, size);
     if (!hierarchy) return undefined;
+    const hasTemplate = hierarchy.ordered.length > 1 && hierarchy.ordered.length < 85;
     return hierarchy.ordered.map(node => ({
         id: node.id, title: node.title, depth: node.depth, parentId: node.parent?.id,
         canPromote: Boolean(moveTarget(node, 'promote')), canDemote: Boolean(moveTarget(node, 'demote')),
+        canDelete: Boolean(node.parent), canInsertChild: hasTemplate && node.depth < maxDepth,
+        canInsertSibling: hasTemplate && Boolean(node.parent),
     }));
+}
+
+export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size: Size,
+    command: { nodeId: string; position: 'before' | 'after' | 'child' }): string {
+    const data = model as Element;
+    const drawing = cache as Element;
+    const hierarchy = inspectHierarchy(data, drawing, size);
+    const selected = hierarchy?.ordered.find(node => node.id === command.nodeId);
+    const template = hierarchy?.ordered.find(node => node.connectors);
+    const parent = command.position === 'child' ? selected : selected?.parent;
+    if (!hierarchy || !selected || !parent || !template?.connectors || parent.depth >= maxDepth || hierarchy.ordered.length >= 85)
+        throw new Error('The selected position cannot accept a SmartArt node');
+    const points = child(data, 'ptLst')!;
+    const links = child(data, 'cxnLst')!;
+    const tree = child(drawing, 'spTree')!;
+    const layers = template.layers;
+    const connector = template.connectors;
+    const logical = [template.id, attr(template.input, 'parTransId'), attr(template.input, 'sibTransId')];
+    const visible = [layers.root, layers.composite, layers.background, layers.text, layers.branch, connector.point];
+    const known = new Set([...logical, ...visible.map(id)]);
+    const newPoints = children(points).filter(node => known.has(id(node)));
+    const newLinks = children(links).filter(node => known.has(attr(node, 'destId')));
+    const cached = [connector.shape, layers.backgroundShape, layers.textShape];
+    const freshId = () => '{' + randomUUID().toUpperCase() + '}';
+    const names = new Map([...newPoints, ...newLinks].map(node => [id(node), freshId()]));
+    const copies = new Map([...newPoints, ...newLinks, ...cached].map(node => {
+        const copy = structuredClone(node);
+        const remap = (target: Element, property: string) => {
+            const prior = attr(target, property);
+            const next = prior && names.get(prior);
+            if (next) set(target, property, next);
+        };
+        for (const property of ['modelId', 'srcId', 'destId', 'parTransId', 'sibTransId', 'cxnId'])
+            remap(copy, property);
+        const properties = prop(copy);
+        if (properties) remap(properties, 'presAssocID');
+        return [node, copy];
+    }));
+    const copy = (value: Element) => copies.get(value)!;
+    const inserted: HierarchyNode = {
+        id: names.get(template.id)!, title: template.title, children: [], parent, depth: parent.depth + 1,
+        input: copy(template.input), presentation: copy(template.presentation),
+        layers: { root: copy(layers.root), composite: copy(layers.composite), background: copy(layers.background),
+            text: copy(layers.text), branch: copy(layers.branch),
+            backgroundShape: copy(layers.backgroundShape), textShape: copy(layers.textShape) },
+        connectors: { point: copy(connector.point), shape: copy(connector.shape), presentation: copy(connector.presentation) },
+    };
+    points.children.push(...newPoints.map(copy));
+    links.children.push(...newLinks.map(copy));
+    tree.children.push(...cached.map(copy));
+    const index = command.position === 'child' ? parent.children.length
+        : parent.children.indexOf(selected) + Number(command.position === 'after');
+    parent.children.splice(index, 0, inserted);
+    const ordered = orderTree(hierarchy.root);
+    writeLinks(ordered);
+    paintCache(hierarchy, ordered);
+    return inserted.id;
+}
+
+export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size: Size, nodeId: string): void {
+    const data = model as Element;
+    const drawing = cache as Element;
+    const hierarchy = inspectHierarchy(data, drawing, size);
+    const selected = hierarchy?.ordered.find(node => node.id === nodeId);
+    if (!hierarchy || !selected?.parent || !selected.connectors) throw new Error('The root SmartArt node must remain in the hierarchy');
+    const { parent, layers, connectors } = selected;
+    parent.children.splice(parent.children.indexOf(selected), 1, ...selected.children);
+    for (const child of selected.children) child.parent = parent;
+    const ordered = orderTree(hierarchy.root);
+    writeLinks(ordered);
+    const removed = new Set([
+        nodeId, attr(selected.input, 'parTransId'), attr(selected.input, 'sibTransId'),
+        ...[layers.root, layers.composite, layers.background, layers.text, layers.branch, connectors.point].map(id),
+    ]);
+    const points = child(data, 'ptLst')!;
+    const links = child(data, 'cxnLst')!;
+    const tree = child(drawing, 'spTree')!;
+    points.children = points.children.filter(item => item.kind !== 'element' || !removed.has(id(item)));
+    links.children = links.children.filter(item => item.kind !== 'element'
+        || !removed.has(attr(item, 'srcId')) && !removed.has(attr(item, 'destId')));
+    tree.children = tree.children.filter(item => item.kind !== 'element' || !removed.has(id(item)));
+    paintCache(hierarchy, ordered);
 }
 
 export function changeDiagramHierarchy(model: unknown, cache: unknown, size: Size,

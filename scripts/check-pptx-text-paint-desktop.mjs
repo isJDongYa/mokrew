@@ -1,3 +1,4 @@
+import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,14 +77,10 @@ export async function checkPptxTextPaintDesktop(context) {
   await edit();
   await select(1);
   await evaluate(`${ui(node(1))}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-  const inline = ui(node(1) + ' .document-inline-input');
+  const inline = ui(node(1) + ' ' + slideTextEditor);
   await until(() => evaluate('Boolean(' + inline + ')'), 'the real inline editor is available for selecting one styling range');
-  await evaluate(`(() => {
-    const input = ${inline};
-    input.setSelectionRange(0, 10);
-    input.dispatchEvent(new Event('select', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  })()`);
+  await evaluate(selectSlideText(inline, 0, 10));
+  await evaluate(`${inline}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   const expectedRange = 'TERMINAL 7';
   await form('文字渐变', { '起始颜色': '#9f1d49', '结束颜色': '#174f9e', '角度（度）': '0' });

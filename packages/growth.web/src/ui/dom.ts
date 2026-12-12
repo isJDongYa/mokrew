@@ -85,20 +85,33 @@ export interface MenuAction {
   shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
+  disabledReason?: string;
   checked?: boolean;
+  checkedRole?: 'menuitemcheckbox' | 'menuitemradio';
   separated?: boolean;
   run: () => void;
   children?: MenuAction[];
 }
-interface Layer { element: HTMLElement; passive: boolean; restore?: HTMLElement; cleanup: () => void }
+interface Layer {
+  element: HTMLElement;
+  passive: boolean;
+  restore?: HTMLElement;
+  owner?: HTMLElement;
+  consumeOwnerEscape?: boolean;
+  busy: () => boolean;
+  cleanup: () => void;
+}
 type PopupOptions = {
   replace?: boolean;
   modal?: boolean;
+  manageDialogFocus?: boolean;
   side?: 'top' | 'bottom' | 'right';
   onClose?: () => void;
   passive?: boolean;
   preserveFocus?: boolean;
   owner?: HTMLElement;
+  consumeOwnerEscape?: boolean;
+  heightLimit?: number;
 };
 
 export class Popups {
@@ -107,11 +120,17 @@ export class Popups {
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
-      if (this.layers.length) {
-        event.preventDefault(); event.stopPropagation(); this.close(true);
-      }
+      if (event.key !== 'Escape' || event.isComposing
+        || event.target instanceof HTMLElement && event.target.hasAttribute('data-slide-format-input')) return;
       this.hideHint();
+      const layer = this.layers.at(-1);
+      if (!layer) return;
+      const inOwner = event.target instanceof Node && layer.owner?.contains(event.target);
+      if (!inOwner || layer.consumeOwnerEscape) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      if (!layer.busy()) this.remove(layer, !inOwner);
     }, { capture: true });
     document.addEventListener('pointerover', event => {
       if (event.pointerType === 'mouse') this.scheduleHint(event.target, 450);
@@ -158,28 +177,49 @@ export class Popups {
   private remove(layer: Layer, restore = false): void {
     const index = this.layers.indexOf(layer);
     if (index < 0) return;
+    for (const child of this.layers.slice(index + 1).reverse()) {
+      if (child.restore && layer.element.contains(child.restore)) this.remove(child);
+    }
     this.layers.splice(index, 1);
     layer.cleanup();
     layer.element.remove();
     if (restore && layer.restore?.isConnected) layer.restore.focus();
   }
   closeAll(): void { while (this.layers.length) this.close() }
+  returnsFocusTo(target: Node, origin: HTMLElement): boolean {
+    let focus = target;
+    for (const layer of this.layers.slice().reverse()) {
+      if (layer.element.contains(focus) && layer.restore) focus = layer.restore;
+    }
+    return origin.contains(focus);
+  }
   open(anchor: Anchor, body: HTMLElement, replace = true, modal = false,
     side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): () => void {
     return this.present(anchor, body, { replace, modal, side, onClose, passive });
   }
-  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement): () => void {
-    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner });
+  dialog(anchor: Anchor, body: HTMLElement, onClose: () => void): () => void {
+    body.setAttribute('role', 'dialog');
+    body.setAttribute('aria-modal', 'true');
+    return this.present(anchor, body, { modal: true, manageDialogFocus: true, onClose });
+  }
+  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement,
+    { consumeOwnerEscape }: Pick<PopupOptions, 'consumeOwnerEscape'> = {}): () => void {
+    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner, consumeOwnerEscape });
+  }
+  listbox(anchor: HTMLElement, body: HTMLElement, onClose: () => void): () => void {
+    return this.present(anchor, body, { replace: false, preserveFocus: true, onClose, owner: anchor, heightLimit: 210 });
   }
   private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
-    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner,
+    replace = true, modal = false, manageDialogFocus = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner, consumeOwnerEscape,
+    heightLimit = Infinity,
   }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
     const layer = element('div', 'overlay-layer');
+    const busy = () => manageDialogFocus && body.getAttribute('aria-busy') === 'true';
     if (!passive && !preserveFocus) {
       const frame = element('div', 'backdrop' + (modal ? ' modal' : ''));
-      frame.addEventListener('pointerdown', () => this.close(false));
+      frame.addEventListener('pointerdown', () => { if (!busy()) this.close(false) });
       layer.append(frame);
     }
     body.style.visibility = 'hidden';
@@ -200,7 +240,8 @@ export class Popups {
         if (this.layers.at(-1)?.element === layer) this.close();
         return;
       }
-      const area = menuRect(rect, { width: Math.max(passive || preserveFocus ? 0 : 140, body.scrollWidth + 2), height: body.scrollHeight + 2 },
+      const area = menuRect(rect, { width: Math.max(passive || preserveFocus ? 0 : 140, body.scrollWidth + 2),
+        height: Math.min(heightLimit, body.scrollHeight + 2) },
         viewport, { point: typeof anchor !== 'function' && !(anchor instanceof HTMLElement), gap: 4, padding: 6, side });
       body.style.left = area.x + 'px';
       body.style.top = area.y + 'px';
@@ -224,7 +265,7 @@ export class Popups {
       if (event.target instanceof Node && !body.contains(event.target) && !owner?.contains(event.target)) this.remove(entry);
     };
     const entry: Layer = {
-      element: layer, passive, restore, cleanup: () => {
+      element: layer, passive, restore, owner, consumeOwnerEscape, busy, cleanup: () => {
         observer.disconnect(); window.removeEventListener('resize', update); document.removeEventListener('scroll', update, true);
         window.visualViewport?.removeEventListener('resize', update);
         window.visualViewport?.removeEventListener('scroll', update);
@@ -235,12 +276,28 @@ export class Popups {
     this.layers.push(entry);
     if (preserveFocus) document.addEventListener('pointerdown', outside, true);
     update();
-    if (!passive && !preserveFocus) body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+    if (manageDialogFocus) {
+      const controls = () => [...body.querySelectorAll<HTMLElement>(
+        ':is(input:not([type="hidden"]), textarea, select, button, a[href], [tabindex]):not(:disabled):not([tabindex="-1"])',
+      )].filter(control => control.getClientRects().length);
+      body.addEventListener('keydown', event => {
+        if (event.key !== 'Tab') return;
+        const available = controls();
+        const edge = event.shiftKey ? available[0] : available.at(-1);
+        if (document.activeElement !== edge) return;
+        const next = event.shiftKey ? available.at(-1) : available[0];
+        event.preventDefault();
+        next?.focus();
+      });
+      controls()[0]?.focus({ preventScroll: true });
+    } else if (!passive && !preserveFocus) {
+      body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+    }
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
     caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
-  } = {}): void {
+  } = {}): () => void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     panel.setAttribute('role', 'menu');
     if (options.caption) panel.append(element('div', 'menu-label', options.caption));
@@ -256,10 +313,25 @@ export class Popups {
         });
         else { this.closeAll(); item.run?.() }
       }, undefined, item.danger ? 'danger' : '');
-      if (item.icon) entry.prepend(icon(item.icon));
       entry.disabled = item.disabled === true;
-      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
-      if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
+      if (entry.disabled && item.disabledReason) {
+        const detail = element('span', 'menu-disabled-label');
+        detail.append(element('span', '', item.label), element('small', '', item.disabledReason));
+        detail.setAttribute('aria-hidden', 'true');
+        entry.replaceChildren(detail);
+        entry.setAttribute('aria-description', item.disabledReason);
+      }
+      if (item.icon) entry.prepend(icon(item.icon));
+      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : item.checkedRole ?? 'menuitemradio');
+      if (item.checked !== undefined) {
+        entry.setAttribute('aria-checked', String(item.checked));
+        if (item.checkedRole) {
+          const indicator = element('span', 'menu-check-indicator');
+          indicator.setAttribute('aria-hidden', 'true');
+          if (item.checked) indicator.append(icon('check'));
+          entry.prepend(indicator);
+        }
+      }
       if (item.shortcut) entry.append(element('kbd', 'shortcut', item.shortcut));
       if (item.children?.length) {
         entry.setAttribute('aria-haspopup', 'menu');
@@ -285,8 +357,9 @@ export class Popups {
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
-    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
+    const dismiss = this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    return dismiss;
   }
 }
 

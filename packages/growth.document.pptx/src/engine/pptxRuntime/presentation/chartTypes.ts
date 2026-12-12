@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { attribute, elementChildren, elementText, firstChild, firstDescendant } from './editorXmlSupport.js';
+import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
 
 const SERIES_ELEMENTS = new Set(['idx', 'order', 'tx', 'spPr', 'dPt', 'dLbls', 'trendline', 'errBars', 'cat', 'val', 'extLst']);
 export const PPTX_SHARED_PLOT_ELEMENTS = ['varyColors', 'ser', 'dLbls', 'axId', 'extLst'];
@@ -16,7 +17,7 @@ export function editablePptxPlotType(plotArea) {
   if (column && attribute(firstChild(plot, 'barDir'), 'val') !== 'col') return undefined;
   const children = new Set([...PPTX_SHARED_PLOT_ELEMENTS, 'grouping', ...(column ? ['barDir','gapWidth','overlap'] : [])]);
   if (elementChildren(plot).some(({ name }) => !children.has(name.localName) || name.namespaceUri !== plot.name.namespaceUri)) return undefined;
-  if (elementChildren(plot, 'ser').some(series => elementChildren(series).some(({ name }) => !SERIES_ELEMENTS.has(name.localName)))) return undefined;
+  if (pptxChartSeriesNodes(plot).some(series => elementChildren(series).some(({ name }) => !SERIES_ELEMENTS.has(name.localName)))) return undefined;
   const axes = elementChildren(plot, 'axId').map(node => attribute(node, 'val'));
   if (axes.length !== 2 || new Set(axes).size !== 2
     || !axes.every(id => id && elementChildren(plotArea).some(item => /^(cat|date|val)Ax$/u.test(item.name.localName)
@@ -30,7 +31,7 @@ export function pptxSeriesCategories(plot) {
   if (!['barChart','lineChart'].includes(plotKind)
     || attribute(firstChild(plot,'grouping'),'val') !== (column ? 'clustered' : 'standard')
     || column && attribute(firstChild(plot,'barDir'),'val') !== 'col') return;
-  const source = elementChildren(plot,'ser');
+  const source = pptxChartSeriesNodes(plot);
   const categories = firstChild(source[0],'cat');
   const reference = firstChild(categories,'strRef') ?? firstChild(categories,'numRef');
   const formula = elementText(firstChild(reference,'f'));

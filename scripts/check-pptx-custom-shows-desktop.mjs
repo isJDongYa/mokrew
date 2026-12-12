@@ -157,7 +157,8 @@ export async function checkPptxCustomShowsDesktop(context) {
   await closeShow();
 
   const boundedPlayback = await play([4, 5]);
-  assert.equal(await evaluate(ui(next) + '.disabled'), true);
+  const end = button('结束放映', dialog);
+  await until(() => evaluate('Boolean(' + ui(end + ':not(:disabled)') + ')'), 'the final ranged slide exposes the actual end-of-show control');
   await hit('return to the first page in the range', previous + ':not(:disabled)');
   await observe(4, 0);
   assert.equal(await evaluate(ui(previous) + '.disabled'), true);

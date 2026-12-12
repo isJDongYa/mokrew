@@ -56,10 +56,10 @@ function readSource(owner: ChartNode | undefined): PptxChartSource | undefined {
   return Object.freeze({ kind, ...(formula ? { formula: text(formula) } : {}), ...(parsed ? { cache: parsed } : {}) });
 }
 
-export function readPptxChartSeriesSources(series: ChartNode): PptxChartSeriesSources {
+export function readPptxChartSeriesSources(series: ChartNode, chartNamespace = series.name.namespaceUri): PptxChartSeriesSources {
   const keys = { name: 'tx', categories: 'cat', values: 'val', xValues: 'xVal', yValues: 'yVal', bubbleSizes: 'bubbleSize' } as const;
   return Object.freeze(Object.fromEntries(Object.entries(keys).flatMap(([key, node]) => {
-    const source = readSource(child(series, node));
+    const source = readSource(childOoxmlElements(series, chartNamespace, node)[0]);
     return source ? [[key, source]] : [];
   })));
 }

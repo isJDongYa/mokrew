@@ -5,6 +5,8 @@ import { paintPptxChart } from './pptx-chart-rendering.js';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines } from './office-chart-special.js';
 import type { ChartSeries } from './office-chart-special.js';
 import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from './office-chart-presentation.js';
+import { addChartSeriesRegion, chartBoxUnion, chartSize, chartTextAtLayout } from './slide-chart-scene.js';
+import type { ChartBox, ChartRegion, ChartScene } from './slide-chart-scene.js';
 
 const standardColors = ['#4279b5', '#d27645', '#408370', '#8a63a1', '#b79c46', '#6890a1'];
 const dataPoints = (value: unknown): unknown[] => {
@@ -13,17 +15,21 @@ const dataPoints = (value: unknown): unknown[] => {
   return dataPoints(data.values ?? data.points ?? []);
 };
 
-export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvasElement {
-  const canvas = element('canvas', 'office-chart');
-  const width = 640, height = 320;
+export function renderOfficeChart(chart: Fields, theme: Fields = {}, scene?: ChartScene,
+  canvas = element('canvas', 'office-chart')): HTMLCanvasElement {
+  const { width, height } = chartSize;
   const appearance = object(chart.chartAppearance);
+  if (scene) {
+    scene.length = 0;
+    scene.push({ target: { kind: 'area' }, box: { x: 0, y: 0, width, height } });
+  }
   if (chart.format === 'chartex') canvas.dataset.chartFormat = 'chartex';
   const ratio = appearance.plot ? 2 : 1;
   canvas.width = width * ratio;
   canvas.height = height * ratio;
-  const title = stringValue(chart.title) || stringValue(chart.name);
+  const title = stringValue(chart.title) || (appearance.titlePresent === false ? '' : stringValue(chart.name));
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', title || 'Chart');
+  canvas.setAttribute('aria-label', title || stringValue(chart.name) || 'Chart');
   const context = canvas.getContext('2d');
   if (!context) return canvas;
   context.scale(ratio,ratio);
@@ -39,11 +45,13 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
     ...series, mode: plot.type, axisIds: plot.axisIds, dataLabels: chartDataLabelOptions(series, plot),
   }))) : records(chart.series);
   const blank = stringValue(chart.displayBlanksAs);
+  const hidden = new Set(Array.isArray(appearance.hiddenSeries) ? appearance.hiddenSeries : []);
   const preserveGaps = chart.format === 'classic' && (blank === 'gap' || blank === 'span');
   const series = source.map((item,index) => {
     const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
     return {
       index: typeof item.index === 'number' ? item.index : index,
+      paletteIndex: index,
       label: stringValue(item.name ?? item.title),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
@@ -58,25 +66,40 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
         return Number.isFinite(amount) ? amount : 0;
       }),
     };
-  }).filter(item => item.values.length);
+  }).filter(item => item.values.length && !hidden.has(item.index));
   context.fillStyle = '#fff';
   context.fillRect(0, 0, width, height);
   context.fillStyle = '#273443';
   context.textAlign = 'center';
   context.font = '18px sans-serif';
-  context.fillText(title, width / 2, 25, width - 24);
+  const paintTitle = () => {
+    context.save();
+    context.fillStyle = '#273443';
+    context.textAlign = 'center';
+    context.font = '18px sans-serif';
+    const box = chartTextAtLayout(context, title, width / 2, 25, width - 24, appearance.titleLayout, Boolean(scene));
+    context.restore();
+    if (box && (appearance.titlePresent === true || stringValue(chart.title)))
+      scene?.push({ target: { kind: 'title' }, box, label: title, movable: appearance.titlePresent === true });
+  };
+  if (title && !appearance.titleLayout) paintTitle();
   if (!series.length) return canvas;
   if (appearance.plot === 'column' || appearance.plot === 'line') {
-    paintPptxChart(context,width,height,series,appearance,theme,customColors);
+    paintPptxChart(context,width,height,series,appearance,theme,customColors,scene);
+    if (title && appearance.titleLayout) paintTitle();
     return canvas;
   }
   const kind = stringValue(chart.chartType ?? plots[0]?.type ?? chart.type).toLowerCase();
   const first = series[0]!;
-  if (kind === 'radar') { paintRadarChart(context, width, height, series, palette); return canvas }
-  if (kind === 'stock') { paintStockChart(context, width, height, chart, series); return canvas }
+  if (kind === 'radar') { paintRadarChart(context, width, height, series, palette, scene); return canvas }
+  if (kind === 'stock') { paintStockChart(context, width, height, chart, series, scene); return canvas }
   if (kind.includes('pie') || kind.includes('doughnut')) {
     const total = first.values.reduce((sum, value) => sum + Math.max(0, value), 0);
     if (!total) return canvas;
+    const center = { x: width * .42, y: 172 }, radius = 111;
+    const box = { x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2 };
+    scene?.push({ target: { kind: 'plot' }, box });
+    scene?.push({ target: { kind: 'series', seriesIndex: first.index }, box, label: first.label });
     let angle = -Math.PI / 2;
     for (const [index, value] of first.values.entries()) {
       const end = angle + Math.max(0, value) / total * Math.PI * 2;
@@ -85,6 +108,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
       context.moveTo(width * .42, 172);
       context.arc(width * .42, 172, 111, angle, end);
       context.fill();
+      if (end > angle) scene?.push({ target: { kind: 'point', seriesIndex: first.index, pointIndex: index }, box,
+        label: first.labels[index], shape: { center, radius, start: angle, end } });
       angle = end;
     }
     context.textAlign = 'left';
@@ -96,6 +121,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
       context.fillStyle = '#334052';
       context.fillText(label, width * .65 + 18, y, width * .33);
     });
+    if (first.labels.length) scene?.push({ target: { kind: 'legend' },
+      box: { x: width * .65, y: 49, width: width * .34, height: Math.min(12, first.labels.length) * 19 } });
     return canvas;
   }
   const legend = chart.seriesLegend === true && chart.legend && series.some(item => item.label);
@@ -106,9 +133,9 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
     canvas.setAttribute('aria-description', [canvas.getAttribute('aria-description'), ...titles].filter(Boolean).join(' · '));
   };
   if (plots[0]?.direction === 'bar' || kind.includes('scatter')) {
-    if (plots[0]?.direction === 'bar') horizontalBars(context, width, height, series, !!legend, palette);
-    else equations(scatterPlot(context, width, height, series, !!legend, palette));
-    if (legend) plainLegend(context, width, height, series, palette);
+    if (plots[0]?.direction === 'bar') horizontalBars(context, width, height, series, !!legend, palette, scene);
+    else equations(scatterPlot(context, width, height, series, !!legend, palette, scene));
+    if (legend) plainLegend(context, width, height, series, palette, 'bottom', scene);
     return canvas;
   }
   const legendPosition = stringValue(object(chart.legend).position) || 'bottom';
@@ -117,6 +144,10 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
   const bottom = height - (legend && legendPosition === 'bottom' ? 65 : 47);
   const scales = chartValueScales(chart, series, top, bottom);
   const right = width - (legend && legendPosition === 'right' ? 115 : 23) - (scales.second ? 36 : 0);
+  scene?.push({ target: { kind: 'plot' }, box: { x: left, y: top, width: right - left, height: bottom - top } });
+  scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: left - 37, y: top - 5, width: 37, height: bottom - top + 10 } });
+  scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: left, y: bottom, width: right - left, height: 21 } });
+  if (scales.second) scene?.push({ target: { kind: 'axis', axis: 'secondary' }, box: { x: right, y: top, width: 36, height: bottom - top } });
   const count = Math.max(...series.map(item => item.values.length));
   const step = (right - left) / Math.max(1, count);
   const dates = chartDateAxis(chart, series);
@@ -151,6 +182,10 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
     context.fillStyle = context.strokeStyle = palette[line % palette.length]!;
     const mode = plots.length > 1 ? item.mode : kind;
+    const points: ChartRegion[] = [];
+    const recordPoint = (index: number, box: ChartBox) => {
+      if (scene) points.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
+    };
     if (mode.includes('line') || mode.includes('area')) {
       const segments: { x: number; y: number }[][] = [];
       let segment: typeof segments[number] | undefined;
@@ -181,10 +216,23 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
           context.beginPath(); context.arc(point.x,point.y,3.5,0,Math.PI*2); context.fill();
         }
       }
+      if (scene) for (const [index, value] of item.values.entries()) {
+        if (item.missing.has(index)) continue;
+        const x = xAt(item, index), y = mapY(value);
+        recordPoint(index, { x: x - 3.5, y: y - 3.5, width: 7, height: 7 });
+      }
     } else {
       const bar = Math.min(30, step * .76 / series.length);
-      item.values.forEach((value, index) => context.fillRect(xAt(item, index) + (line - series.length / 2) * bar,
-        Math.min(mapY(baseline), mapY(value)), bar, Math.abs(mapY(value) - mapY(baseline))));
+      item.values.forEach((value, index) => {
+        const box = { x: xAt(item, index) + (line - series.length / 2) * bar,
+          y: Math.min(mapY(baseline), mapY(value)), width: bar, height: Math.abs(mapY(value) - mapY(baseline)) };
+        context.fillRect(box.x, box.y, box.width, box.height);
+        recordPoint(index, box);
+      });
+    }
+    if (scene) {
+      addChartSeriesRegion(scene, item.index, item.label, points.map(point => point.box));
+      scene.push(...points);
     }
     const shift = mode.includes('line') || mode.includes('area') ? 0 : (line - (series.length - 1) / 2) * Math.min(30, step * .76 / series.length);
     const x = (index: number) => xAt(item, index) + shift;
@@ -197,16 +245,18 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}): HTMLCanvas
   for (const [index, label] of first.labels.entries()) if (step >= 14 || index % Math.ceil(50 / step) === 0) {
     context.fillText(dates?.label(label) || label, xAt(first, index), bottom + 17, Math.max(25, step - 3));
   }
-  if (legend) plainLegend(context, width, height, series, palette, legendPosition);
+  if (legend) plainLegend(context, width, height, series, palette, legendPosition, scene);
   if (dataLabels.length) canvas.setAttribute('aria-description', [canvas.getAttribute('aria-description'), ...dataLabels].filter(Boolean).join(' · '));
   equations(series.flatMap(item => paintLinearTrendline(context, item, index => index + 1, index => xAt(item, index), scales.forSeries(item).number)));
   return canvas;
 }
 
-function plainLegend(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], palette: string[], position = 'bottom') {
+function plainLegend(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], palette: string[],
+  position = 'bottom', scene?: ChartScene) {
   const items = series.slice(0, 6), left = 58, slot = (width - 81) / items.length;
   context.textAlign = 'left';
   context.font = '12px sans-serif';
+  const boxes: ChartBox[] = [];
   for (const [index, item] of items.entries()) {
     const side = position === 'right' || position === 'left';
     const x = position === 'left' ? 14 : position === 'right' ? width - 104 : left + slot * index;
@@ -215,16 +265,23 @@ function plainLegend(context: CanvasRenderingContext2D, width: number, height: n
     context.fillRect(x, y, 11, 11);
     context.fillStyle = '#334052';
     context.fillText(item.label, x + 16, y + 9, side ? 84 : slot - 20);
+    if (scene) boxes.push({ x, y, width: (side ? 84 : slot - 20) + 16, height: 13 });
   }
+  const box = chartBoxUnion(boxes);
+  if (box) scene?.push({ target: { kind: 'legend' }, box });
 }
 
-function horizontalBars(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], legend: boolean, palette: string[]): void {
+function horizontalBars(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+  legend: boolean, palette: string[], scene?: ChartScene): void {
   const left = 110, right = width - 25, top = 46, bottom = height - (legend ? 65 : 43);
   const values = series.flatMap(series => series.values);
   const max = Math.max(1, ...values), min = Math.min(0, ...values);
   const x = (value: number) => left + (value - min) / (max - min) * (right - left);
   const count = Math.max(...series.map(item => item.values.length));
   const band = (bottom - top) / count, bar = Math.min(26, band * .82 / series.length);
+  scene?.push({ target: { kind: 'plot' }, box: { x: left, y: top, width: right - left, height: bottom - top } });
+  scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: 8, y: top, width: left - 8, height: bottom - top } });
+  scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: left, y: bottom, width: right - left, height: 21 } });
   context.font = '12px sans-serif';
   context.textAlign = 'center';
   for (let tick = 0; tick < 5; tick++) {
@@ -235,21 +292,31 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
   }
   for (const [number, item] of series.entries()) {
     context.fillStyle = palette[number % palette.length]!;
-    item.values.forEach((value, index) => context.fillRect(Math.min(x(0), x(value)),
-      top + band * (index + .5) + (number - series.length / 2) * bar, Math.abs(x(value) - x(0)), bar));
+    const boxes: ChartBox[] = [];
+    item.values.forEach((value, index) => {
+      const box = { x: Math.min(x(0), x(value)), y: top + band * (index + .5) + (number - series.length / 2) * bar,
+        width: Math.abs(x(value) - x(0)), height: bar };
+      context.fillRect(box.x, box.y, box.width, box.height);
+      if (scene) {
+        boxes.push(box);
+        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
+      }
+    });
+    if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
   }
   context.fillStyle = '#5a6878';
   context.textAlign = 'right';
   series[0]?.labels.forEach((title, index) => context.fillText(title, left - 7, top + band * (index + .5) + 4, left - 14));
 }
 
-function scatterPlot(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], legend: boolean, palette: string[]): string[] {
+function scatterPlot(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+  legend: boolean, palette: string[], scene?: ChartScene): string[] {
   const left = 58, top = 45, bottom = height - (legend ? 65 : 47), right = width - 23;
   const points = series.map(item => item.values.flatMap((value, index) => {
     const input = item.coordinates[index];
     if (typeof input !== 'number' && (typeof input !== 'string' || !input.trim())) return [];
     const x = Number(input);
-    return Number.isFinite(x) ? [{ x, y: value }] : [];
+    return Number.isFinite(x) ? [{ x, y: value, index }] : [];
   }));
   const coordinates = points.flat();
   if (!coordinates.length) return [];
@@ -261,6 +328,9 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
   const x = bounds('x'), y = bounds('y');
   const projectX = (value: number) => left + (value - x.min) / x.span * (right - left);
   const projectY = (value: number) => bottom - (value - y.min) / y.span * (bottom - top);
+  scene?.push({ target: { kind: 'plot' }, box: { x: left, y: top, width: right - left, height: bottom - top } });
+  scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: left, y: bottom, width: right - left, height: 22 } });
+  scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: left - 42, y: top, width: 42, height: bottom - top } });
   context.font = '12px sans-serif';
   for (let tick = 0; tick < 5; tick++) {
     const xValue = x.min + x.span * tick / 4, yValue = y.min + y.span * tick / 4;
@@ -274,11 +344,19 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
   }
   for (const [index, item] of points.entries()) {
     context.fillStyle = palette[index % palette.length]!;
+    const model = series[index]!, boxes: ChartBox[] = [];
     for (const point of item) {
+      const x = projectX(point.x), y = projectY(point.y);
       context.beginPath();
-      context.arc(projectX(point.x), projectY(point.y), 4.5, 0, Math.PI * 2);
+      context.arc(x, y, 4.5, 0, Math.PI * 2);
       context.fill();
+      if (scene) {
+        const box = { x: x - 4.5, y: y - 4.5, width: 9, height: 9 };
+        boxes.push(box);
+        scene.push({ target: { kind: 'point', seriesIndex: model.index, pointIndex: point.index }, box, label: model.labels[point.index] });
+      }
     }
+    if (scene) addChartSeriesRegion(scene, model.index, model.label, boxes);
   }
   return series.flatMap(item => {
     const number = (index: number) => Number(item.coordinates[index]);

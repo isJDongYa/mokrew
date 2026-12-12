@@ -3,7 +3,7 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { cloneOoxmlNode, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { firstChildInNamespace, insertBeforeNamedChildren, slideEditContext } from '../presentation/editorXmlSupport.js';
+import { firstChildInNamespace, insertBeforeNamedChildren, requiredShape, shapeIdentity, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 export function writePptxClipboardDrawings(entries, edit) {
   const context = slideEditContext(entries, edit.slideId);
@@ -12,7 +12,12 @@ export function writePptxClipboardDrawings(entries, edit) {
   const tree = firstChildInNamespace(common, 'spTree', presentationml);
   if (!tree) throw new Error('PPTX clipboard destination has no drawing tree');
   writePptxClipboardDependencies(entries, context, edit);
-  for (const shape of edit.drawings) insertBeforeNamedChildren(tree, cloneOoxmlNode(shape), ['extLst']);
+  for (const shape of edit.drawings) {
+    const parentId = edit.parents?.[shapeIdentity(shape)];
+    const parent = parentId ? requiredShape(context.slideRoot, parentId) : tree;
+    if (parentId && parent.name.localName !== 'grpSp') throw new Error('PPTX clipboard destination is not a group');
+    insertBeforeNamedChildren(parent, cloneOoxmlNode(shape), ['extLst']);
+  }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

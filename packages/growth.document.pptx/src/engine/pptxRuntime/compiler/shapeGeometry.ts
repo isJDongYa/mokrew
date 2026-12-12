@@ -2,7 +2,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry';
+import type { DrawingGeometrySource, DrawingPathCommand } from '@mokrew/document/drawing/shape-geometry-core';
 import { elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 type Syntax = ReturnType<typeof requiredShape>;
@@ -55,7 +55,13 @@ function writePoints(raw: WeakMap<Syntax, Syntax>, container: Syntax, namespace:
   const list = firstChildInNamespace(container, 'pathLst', namespace);
   const paths = elementChildrenInNamespace(list, 'path', namespace);
   for (const [pathIndex, path] of (geometry.source?.paths ?? []).entries()) {
-    const steps = elementChildrenInNamespace(paths[pathIndex], undefined, namespace);
+    const owner = paths[pathIndex];
+    if (!owner) throw new Error('The authored PPTX path is unavailable');
+    const steps = elementChildrenInNamespace(owner, undefined, namespace);
+    if (steps.length !== path.commands.length || path.commands.some((step, index) => step.kind !== steps[index]?.name.localName)) {
+      writePathStructure(raw, owner, namespace, steps, path.commands);
+      continue;
+    }
     for (const [stepIndex, step] of path.commands.entries()) {
       const active = steps[stepIndex];
       if (active?.name.localName !== step.kind) throw new Error('PPTX geometry command no longer matches the authored path');
@@ -70,4 +76,40 @@ function writePoints(raw: WeakMap<Syntax, Syntax>, container: Syntax, namespace:
       }
     }
   }
+}
+
+function writePathStructure(raw: WeakMap<Syntax, Syntax>, owner: Syntax, namespace: string, original: Syntax[],
+  updated: readonly DrawingPathCommand[]) {
+  const same = (element: Syntax | undefined, command: DrawingPathCommand | undefined) => {
+    if (!element || !command || element.name.localName !== command.kind) return false;
+    const points: Syntax[] = elementChildrenInNamespace(element, 'pt', namespace);
+    return points.length === command.points.length && points.every((point, index) =>
+      ['x', 'y'].every(axis => getOoxmlAttribute(point, '', axis) === command.points[index]![axis as 'x' | 'y']))
+      && (!command.arc || Object.entries(command.arc).every(([key, value]) => getOoxmlAttribute(element, '', key) === value));
+  };
+  let before = 0;
+  let after = 0;
+  const common = Math.min(original.length, updated.length);
+  while (before < common && same(original[before], updated[before])) before++;
+  while (before + after < common && same(original.at(-after - 1), updated.at(-after - 1))) after++;
+  const authored = raw.get(owner)!;
+  const removed = new Set(original.slice(before, original.length - after).map(node => raw.get(node)!));
+  const afterFirst = original[original.length - after];
+  const anchor = removed.values().next().value ?? (afterFirst && raw.get(afterFirst));
+  const at = anchor ? authored.children.indexOf(anchor) : authored.children.length;
+  if (at < 0 || [...removed].some(child => !authored.children.includes(child)))
+    throw new Error('This path has an alternate native representation that cannot be restructured');
+  const name = (part: string) => ooxmlName(authored.name.prefix, part, namespace);
+  const replacement = updated.slice(before, updated.length - after).map(step => {
+    const command: Syntax = ooxmlElement(name(step.kind));
+    for (const [key, value] of Object.entries(step.arc ?? {})) setOoxmlAttribute(command, attribute(key), value);
+    for (const point of step.points) {
+      const node = ooxmlElement(name('pt'));
+      for (const axis of ['x', 'y'] as const) setOoxmlAttribute(node, attribute(axis), point[axis]);
+      command.children.push(node);
+    }
+    return command;
+  });
+  authored.children.splice(at, 0, ...replacement);
+  authored.children = authored.children.filter((child: Syntax) => !removed.has(child));
 }

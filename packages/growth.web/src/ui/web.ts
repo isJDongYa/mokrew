@@ -40,6 +40,7 @@ import type { ManagementPage, Preferences, SettingsSection } from './management.
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
 import { openPathPicker } from './path-picker.js';
+import { failedSlideTexts, slideTextDraftsFor } from './slide-text-drafts.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
@@ -55,7 +56,7 @@ declare global {
     completeLocalFile?(path: string): Promise<void>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
-    wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
+    wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string): Promise<void>;
@@ -453,7 +454,7 @@ export class Workbench {
     entry.update?.();
   }
   async flushWorkbench(): Promise<void> {
-    await this.windows.get('editor')?.panel.flushEdits?.();
+    await this.windows.get('editor')?.panel.flushEdits?.('workspace');
     await Promise.allSettled([this.pendingFonts, this.pendingEditorModes, ...this.writes.values(),
       ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
   }
@@ -1299,7 +1300,8 @@ export class Workbench {
   }
 
   form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
-    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm')): void {
+    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'), accepted?: () => void,
+    dialog?: { label: string; restoreFocus?: () => void }): () => void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
     const inputs = fields.map(spec => {
@@ -1312,20 +1314,51 @@ export class Workbench {
     });
     const submit = element('button', 'primary-button', accept);
     submit.type = 'submit';
-    form.append(...inputs.map(item => item.view), submit);
+    const restoreDialogFocus = () => queueMicrotask(() => {
+      if (!dialog || document.activeElement !== document.body) return;
+      if (dialog.restoreFocus) dialog.restoreFocus();
+      else if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+    });
+    form.append(...inputs.map(item => item.view));
+    const cancel = dialog ? button(this.tr('cancel'), () => dismiss(), undefined, 'flat-button') : undefined;
+    const error = dialog ? element('p', 'form-popover-error') : undefined;
+    if (dialog && cancel && error) {
+      panel.setAttribute('aria-label', dialog.label);
+      const actions = element('div', 'actions form-popover-actions');
+      actions.append(cancel, submit);
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      form.append(error, actions);
+    } else form.append(submit);
     panel.append(form);
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
+      if (cancel) cancel.disabled = true;
+      if (error) error.hidden = true;
+      if (dialog) panel.setAttribute('aria-busy', 'true');
       this.act(async () => {
         try {
           await run(Object.fromEntries(inputs.map(item => [item.id, item.control.value])));
-          if (panel.isConnected) this.popups.close();
-        } finally { submit.disabled = false }
+          if (panel.isConnected) {
+            dismiss();
+            accepted?.();
+          } else if (dialog) restoreDialogFocus();
+        } catch (failure) {
+          if (!error || !panel.isConnected) throw failure;
+          error.textContent = failure instanceof Error ? failure.message : String(failure);
+          error.hidden = false;
+        } finally {
+          submit.disabled = false;
+          if (cancel) cancel.disabled = false;
+          if (dialog) panel.removeAttribute('aria-busy');
+        }
       });
     });
-    this.popups.open(anchor, panel);
+    const dismiss = dialog ? this.popups.dialog(anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor, panel, restoreDialogFocus)
+      : this.popups.open(anchor, panel);
+    return dismiss;
   }
   preferences(): Preferences {
     return { theme: this.theme, language: this.language };
@@ -1338,12 +1371,16 @@ export class Workbench {
     await this.refresh();
   }
   private showPreferences(preference: Preferences): boolean {
-    if (this.language === preference.language && this.theme === preference.theme) return false;
-    this.theme = preference.theme;
-    this.language = preference.language;
-    document.documentElement.dataset.theme = this.theme;
-    document.documentElement.lang = this.language;
-    return true;
+    if (this.theme !== preference.theme) {
+      this.theme = preference.theme;
+      document.documentElement.dataset.theme = this.theme;
+    }
+    const languageChanged = this.language !== preference.language;
+    if (languageChanged) {
+      this.language = preference.language;
+      document.documentElement.lang = this.language;
+    }
+    return languageChanged;
   }
   private async readLocalControls(signal?: AbortSignal): Promise<void> {
     const revision = ++this.fontRevision;
@@ -1540,14 +1577,15 @@ export class Workbench {
     if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { this.removeTabs(tabs, false); return }
     this.act(async () => {
       const panel = this.windows.get('editor')?.panel;
-      if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.();
+      if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.('close');
       const items = await Promise.all(tabs.map(async tab => {
         const scope = this.documentScope(tab);
         const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string; revision: number }>('document.status', scope) : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
-        return { tab, scope, document, draft };
+        const slideDrafts = tab.type === 'document' && tab.resource ? slideTextDraftsFor(this, tab.resource) : [];
+        return { tab, scope, document, draft, slideDrafts };
       }));
-      const dirty = items.filter(({ document, draft }) => document?.dirty || draft && draft.text !== draft.original);
+      const dirty = items.filter(({ document, draft, slideDrafts }) => document?.dirty || draft && draft.text !== draft.original || slideDrafts.length);
       if (!dirty.length) { this.removeTabs(tabs, false); return }
       if (document.querySelector('.editor-close-dialog[open]')) return;
       const dialog = element('dialog', 'editor-close-dialog');
@@ -1561,7 +1599,10 @@ export class Workbench {
       const discard = button(this.tr('discard'), () => {
         dismiss();
         this.act(async () => {
-          for (const item of dirty) if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
+          for (const item of dirty) {
+            if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
+            for (const draft of item.slideDrafts) failedSlideTexts.get(this)?.delete(draft.key);
+          }
           this.removeTabs(tabs, true);
         });
       }, undefined, 'flat-button');
@@ -1598,8 +1639,13 @@ export class Workbench {
         dismiss();
         this.act(() => saveNext(0));
       }, undefined, 'primary-button');
+      const retained = dirty.some(item => item.slideDrafts.length > 0);
+      save.disabled = retained;
       buttons.append(cancel, discard, save);
-      dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
+      dialog.append(element('strong', '', this.tr('unsavedChanges')), list);
+      if (retained) dialog.append(element('p', 'muted', this.language === 'zh'
+        ? '保存前，请在演示文稿状态栏恢复文字草稿。' : 'Recover the text drafts from the presentation status bar before saving.'));
+      dialog.append(buttons);
       dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
       document.body.append(dialog);
       dialog.showModal();
@@ -1875,11 +1921,13 @@ export class Workbench {
     }
     this.renderActivity(); this.renderStatus();
     const nodes = document.createDocumentFragment();
+    let restoreEditorViewport: (() => void) | undefined;
     if (!docks.length) nodes.append(element('p', 'empty-dock-actions muted', this.tr('showWorkbenchWindow')));
     for (const dock of docks) {
       const node = element('section', 'dock');
       const tab = this.windowContent(dock.window);
       const { body, panel } = this.mount(dock.window, tab);
+      if (dock.window === 'editor') restoreEditorViewport = panel.preserveViewport?.();
       node.dataset.dock = String(dock.id);
       node.dataset.focused = String(dock.id === this.layout.focus);
       node.dataset.window = dock.window;
@@ -1910,6 +1958,7 @@ export class Workbench {
       nodes.append(node);
     }
     board.replaceChildren(nodes);
+    restoreEditorViewport?.();
     this.scheduleFileObservation();
     for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();

@@ -1,14 +1,46 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxAuthoredElementsForLayout } from '../ast/slideLayout.js';
+import { addPptxAstSlide } from '../ast/slideLifecycle.js';
+import { createPptxSlidePlaceholderMarkup } from '../ast/drawingCreation.js';
 import {
   inheritedPptxSlideElements, pptxPartReference, pptxSlideTextInheritance, projectPptxSlideTheme,
   resolvePptxSlidePlaceholders,
 } from '../presentation/presentationModel.js';
 import { pptxTableStyleThemeKey, projectPptxSchemeColors } from '../presentation/drawingModel.js';
 import { copyPptxTextBodies, projectPptxLayoutMarkup } from './textRange.js';
+import { addPptxAstDrawing } from './addDrawing.js';
 
 const DEFAULT_BACKGROUND = Object.freeze({ kind: 'properties', fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }) });
+const templateOnlyPlaceholders = new Set(['dt', 'ftr', 'hdr', 'sldNum']);
+
+export function addPptxAstLayoutSlide(ast, command, sourceEntries) {
+  const added = addPptxAstSlide(ast, command);
+  const layout = ast.presentation.layouts.find(item => item.partPath === command.layoutPartPath);
+  return addMissingLayoutPlaceholders(added, added.inverse.slideId, layout, sourceEntries);
+}
+
+function addMissingLayoutPlaceholders(result, slideId, layout, sourceEntries) {
+  const slide = result.ast.presentation.slides.find(item => item.id === slideId);
+  const assigned = new Set((slide.directElements ?? slide.elements).flatMap(shape =>
+    shape.placeholder ? [shape.placeholder.index ?? 0] : []));
+  const slots = layout?.elements.filter(shape => shape.type === 'shape' && !shape.hidden && shape.placeholder
+    && shape.placeholder.index !== 0xffffffff && !assigned.has(shape.placeholder.index ?? 0)
+    && !templateOnlyPlaceholders.has(shape.placeholder.type)) ?? [];
+  if (!slots.length) return result;
+  let next = result.ast;
+  const changedNodeIds = [...result.changedNodeIds];
+  const structuralChanges = [...result.structuralChanges];
+  for (const slot of slots) {
+    const created = addPptxAstDrawing(next, { slideId, name: slot.name, placeholder: slot.placeholder },
+      sourceEntries, createPptxSlidePlaceholderMarkup);
+    next = created.ast;
+    changedNodeIds.push(...created.changedNodeIds);
+    structuralChanges.push(...created.structuralChanges);
+  }
+  return Object.freeze({ ...result, ast: next, changedNodeIds: Object.freeze([...new Set(changedNodeIds)]),
+    structuralChanges: Object.freeze(structuralChanges) });
+}
 
 export function setPptxAstSlideLayout(ast, command, sourceEntries) {
   if (typeof command.slideId !== 'string' || command.slideId.length === 0) throw new TypeError('slideId must be non-empty text');
@@ -29,7 +61,7 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
   const { nextSlide, text, resources } = projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries);
   const nodeId = `pptx:slide:${slide.id}`;
   const rootMeta = modified(ast.meta);
-  return Object.freeze({
+  const result = Object.freeze({
     ast: Object.freeze({
       ...ast,
       meta: rootMeta,
@@ -59,6 +91,9 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
     reportChangedParts: true,
     inverse: Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath }),
   });
+  const filled = addMissingLayoutPlaceholders(result, slide.id, layout, sourceEntries);
+  return filled === result ? result : Object.freeze({ ...filled,
+    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }) });
 }
 
 export function projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries) {

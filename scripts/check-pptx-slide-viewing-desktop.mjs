@@ -36,7 +36,7 @@ export async function checkPptxSlideViewingDesktop(context) {
   };
   const visible = scope => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(scope)}), page =>
     page.getClientRects().length ? Number(page.dataset.documentPage) : 0).filter(Boolean)`);
-  const mounted = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(viewport + ' .document-pages > .slide-surface')}),
+  const mounted = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(viewport + ' .document-pages .slide-surface[data-document-page]')}),
     surface => Number(surface.dataset.documentPage))`);
   const current = scope => evaluate(ui(pageField(scope)) + '?.value');
   const rendered = async (scope, number) => {
@@ -144,9 +144,10 @@ export async function checkPptxSlideViewingDesktop(context) {
   await wait(titleObject + '.office-active-object', 'focus the object on the mounted slide');
   await jump(footer, 4);
   assert.deepEqual(await mounted(), [4]);
+  assert.equal(await evaluate(`Boolean(${ui(page(4) + ' .office-active-object')})`), false);
   await jump(footer, 5);
   assert.deepEqual(await mounted(), [5]);
-  assert.equal(await evaluate('Boolean(' + ui(titleObject + '.office-active-object') + ')'), false);
+  await wait(titleObject + '.office-active-object', 'restore the still-visible native object selected on the original slide');
 
   const fit = async (name, axis) => {
     await activate(button(footer, name), 'measure the native slide using ' + name);
@@ -155,10 +156,15 @@ export async function checkPptxSlideViewingDesktop(context) {
       const sizes = await evaluate(`(() => {
         const view = ${ui(viewport)};
         const style = getComputedStyle(view);
-        const rect = ${target}.getBoundingClientRect();
+        const paper = ${target};
+        const rect = paper.getBoundingClientRect();
+        const workspace = paper.closest('.office-slide-workspace');
+        const padding = workspace && getComputedStyle(workspace);
         return { canvasWidth: rect.width, canvasHeight: rect.height,
-          availableWidth: view.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-          availableHeight: view.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+          availableWidth: view.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            - (padding ? parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight) : 0),
+          availableHeight: view.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+            - (padding ? parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) : 0),
           ratioLabel: ${ui(zoomField(footer))}.value };
       })()`);
       const widthFit = Math.abs(sizes.canvasWidth - sizes.availableWidth) <= 2;

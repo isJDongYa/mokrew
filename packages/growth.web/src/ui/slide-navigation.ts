@@ -1,11 +1,16 @@
 import { button, cursor, element, icon } from './dom.js';
-import { object, officeLabel, records, stringValue } from './office-ribbon.js';
+import { object, officeLabel, OfficeTools, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
 import type { Workbench } from './web.js';
+import { openSlideLayoutPicker } from './slide-insert-pickers.js';
+import { mountSlideThumbnailDrag } from './slide-thumbnail-drag.js';
+import type { SlideDropTarget, SlideInsertionPoint } from './slide-thumbnail-drag.js';
+
+const titlePlaceholders = new Set(['title', 'ctrTitle']);
 
 export function slideTitle(slide: Fields): string {
-  const title = records(slide.elements).find(shape => ['title', 'ctrTitle'].includes(stringValue(object(shape.placeholder).type))
+  const title = records(slide.elements).find(shape => titlePlaceholders.has(stringValue(object(shape.placeholder).type))
     && stringValue(shape.text).trim());
   return stringValue(title?.text).trim() || stringValue(slide.title ?? slide.name);
 }
@@ -39,6 +44,111 @@ export function slideSectionGroups(slideIds: readonly string[], sections: readon
 }
 
 export type SlidePageSelection = { ids: Set<string>; pivot?: string };
+export type SlideNavigationEdit =
+  | { kind: 'move'; active: string; slideIds: readonly string[] }
+  | { kind: 'copy'; active: string; slideIds: readonly string[] }
+  | { kind: 'insert' }
+  | { kind: 'delete'; active: string; position: number }
+  | { kind: 'retain'; active: string };
+
+export type SlideNavigation = { pageChanged: (index: number) => void; sync: (slide?: string, focus?: boolean) => void };
+
+export function mountSlideNavigationWidth(app: Workbench, workspace: HTMLElement, pane: HTMLElement, signal: AbortSignal) {
+  const key = app.storage(':slide-navigation-width');
+  const minWidth = 88;
+  const maxWidth = () => Math.max(minWidth, Math.min(324, Math.floor(workspace.clientWidth * .43)));
+  const separator = element('div', 'office-slide-navigation-grip');
+  let requested = Number(localStorage.getItem(key)) || undefined;
+  let drag: { pointer: number; start: number; from: number; previous?: number; direction: number } | undefined;
+  pane.id = 'slide-navigation-' + crypto.randomUUID();
+  separator.tabIndex = 0;
+  separator.hidden = true;
+  separator.setAttribute('role', 'separator');
+  separator.setAttribute('aria-label', officeLabel(app, ['调整幻灯片导航宽度', 'Resize slide navigation']));
+  separator.setAttribute('aria-orientation', 'vertical');
+  separator.setAttribute('aria-controls', pane.id);
+  separator.setAttribute('aria-valuemin', String(minWidth));
+  pane.after(separator);
+
+  function paint(): void {
+    const maximum = maxWidth();
+    pane.style.setProperty('--slide-navigation-limit', maximum + 'px');
+    if (requested) pane.style.setProperty('--slide-navigation-width', requested + 'px');
+    else pane.style.removeProperty('--slide-navigation-width');
+    separator.setAttribute('aria-valuemax', String(maximum));
+    separator.setAttribute('aria-valuenow', String(Math.round(pane.getBoundingClientRect().width)));
+  }
+
+  function resize(width: number): void {
+    requested = Math.round(Math.max(minWidth, Math.min(maxWidth(), width)));
+    paint();
+  }
+  function finish(cancel = false): void {
+    if (!drag) return;
+    const { pointer, previous } = drag;
+    drag = undefined;
+    if (cancel) {
+      requested = previous;
+      paint();
+    } else if (requested !== undefined) localStorage.setItem(key, String(requested));
+    if (separator.hasPointerCapture(pointer)) separator.releasePointerCapture(pointer);
+  }
+  const observer = new ResizeObserver(() => { if (!separator.hidden) paint() });
+  observer.observe(workspace);
+  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  separator.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || drag) return;
+    event.preventDefault();
+    separator.focus({ preventScroll: true });
+    separator.setPointerCapture(event.pointerId);
+    drag = { pointer: event.pointerId, start: event.clientX, from: pane.getBoundingClientRect().width, previous: requested,
+      direction: getComputedStyle(workspace).direction === 'rtl' ? -1 : 1 };
+  }, { signal });
+  separator.addEventListener('pointermove', event => {
+    if (drag?.pointer === event.pointerId) resize(drag.from + (event.clientX - drag.start) * drag.direction);
+  }, { signal });
+  separator.addEventListener('pointerup', event => { if (drag?.pointer === event.pointerId) finish() }, { signal });
+  separator.addEventListener('lostpointercapture', event => { if (drag?.pointer === event.pointerId) finish(true) }, { signal });
+  separator.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && drag) {
+      event.preventDefault();
+      finish(true);
+      return;
+    }
+    const direction = getComputedStyle(workspace).direction === 'rtl' ? -1 : 1;
+    const width = pane.getBoundingClientRect().width;
+    const sizes: Record<string, number> = { Home: minWidth, End: maxWidth(),
+      ArrowLeft: width - 16 * direction, ArrowRight: width + 16 * direction };
+    if (!(event.key in sizes) || drag) return;
+    event.preventDefault();
+    resize(sizes[event.key]!);
+    localStorage.setItem(key, String(requested));
+  }, { signal });
+  return (visible: boolean) => {
+    if (separator.hidden === !visible) return;
+    if (!visible) finish(true);
+    separator.hidden = !visible;
+    pane.toggleAttribute('data-slide-navigation-resizable', visible);
+    if (visible) paint();
+  };
+}
+
+export function slideRosterSignature(slideIds: readonly unknown[], sections: readonly Fields[]): string {
+  return JSON.stringify([slideIds, sections.map(section => [section.id, section.slideIds])]);
+}
+
+export function planSlideThumbnailDrop(target: SlideInsertionPoint, slideIds: readonly string[], active: string, copy: boolean):
+  { commands: Fields[]; intent: SlideNavigationEdit } {
+  if (copy) return {
+    commands: slideIds.map((slideId, index) => ({ kind: 'presentation.duplicateSlide', slideId,
+      position: target.position + index, sectionId: target.sectionId })),
+    intent: { kind: 'copy', slideIds, active },
+  };
+  return {
+    commands: [{ kind: 'presentation.moveSlides', slideIds: [...slideIds], position: target.position, sectionId: target.sectionId }],
+    intent: { kind: 'move', slideIds, active },
+  };
+}
 
 export function selectSlidePages(selection: SlidePageSelection, visible: readonly string[], id: string,
   event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): void {
@@ -60,13 +170,14 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   key: string;
   current: () => number;
   jump: (index: number) => void;
-  move?: (id: string, position: number) => void;
-  edit?: { selection: SlidePageSelection; apply: (commands: Fields[]) => Promise<void>; present: () => void };
+  edit?: { selection: SlidePageSelection; apply: (commands: Fields[], intent: SlideNavigationEdit) => Promise<void>; present: () => void;
+    copy: (ids: readonly string[], active: string) => Promise<void>; cut: (ids: readonly string[], active: string) => Promise<void>;
+    paste: (position: number) => Promise<void> };
   activeSection?: () => string | undefined;
   selectSection?: (id: string) => void;
   thumbnail: (slide: Fields) => { paper: HTMLElement; render: (signal: AbortSignal) => Promise<void> };
   signal: AbortSignal;
-}): (index: number) => void {
+}): SlideNavigation {
   const modeKey = options.key + ':navigator';
   const collapseKey = modeKey + ':collapsed';
   let mode = localStorage.getItem(modeKey) === 'outline' ? 'outline' : 'thumbnails';
@@ -86,62 +197,204 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   target.append(modes, rows);
   const slides = records(presentation.slides);
   const slideIds = slides.map(slide => stringValue(slide.id));
-  const selection = options.edit?.selection;
-  if (selection) for (const id of selection.ids) if (!slideIds.includes(id)) selection.ids.delete(id);
+  const edit = options.edit;
+  const selection = edit?.selection;
+  const layouts = records(presentation.layouts);
+  const layoutTools = edit && new OfficeTools(app, command => edit.apply([command], { kind: 'insert' }));
+  const sections = records(presentation.sections);
+  const groups = slideSectionGroups(slideIds, sections);
+  const sectionBySlide = new Map(sections.flatMap(section => Array.isArray(section.slideIds)
+    ? section.slideIds.map(id => [String(id), section] as const) : []));
+  const dropPoints = new Map<HTMLElement, SlideInsertionPoint>();
+  if (selection) {
+    for (const id of selection.ids) if (!slideIds.includes(id)) selection.ids.delete(id);
+    if (selection.pivot && !slideIds.includes(selection.pivot)) selection.pivot = undefined;
+  }
   let selecting = -1;
 
   function visibleRows(): HTMLButtonElement[] {
-    return [...rows.querySelectorAll<HTMLButtonElement>('[data-slide-number]')].filter(row => !row.closest('[hidden]'));
+    return [...rows.querySelectorAll<HTMLButtonElement>('button[data-slide-id]')].filter(row => !row.closest('[hidden]'));
   }
-  const rowId = (row: HTMLButtonElement) => slideIds[Number(row.dataset.slideNumber) - 1]!;
   function paintSelection() {
     for (const row of rows.querySelectorAll<HTMLButtonElement>('[data-slide-number]')) {
       if (selection && mode === 'thumbnails') row.setAttribute('aria-pressed',
-        String(selection.ids.size ? selection.ids.has(rowId(row)) : Number(row.dataset.slideNumber) === options.current() + 1));
+        String(selection.ids.size ? selection.ids.has(row.dataset.slideId!) : Number(row.dataset.slideNumber) === options.current() + 1));
     }
   }
   function pick(index: number, event: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>): void {
     if (selection && mode === 'thumbnails') {
       selection.pivot ??= slideIds[options.current()];
-      selectSlidePages(selection, visibleRows().map(rowId), slideIds[index]!, event);
+      selectSlidePages(selection, visibleRows().map(row => row.dataset.slideId!), slideIds[index]!, event);
     }
     selecting = index;
     options.jump(index + 1);
     selecting = -1;
     paintSelection();
   }
+  function run(commands: Fields[], intent: SlideNavigationEdit): void {
+    if (edit && commands.length) app.act(() => edit.apply(commands, intent));
+  }
+  function choosePages(id: string): string[] {
+    const ids = selection?.ids;
+    return ids?.has(id) ? slideIds.filter(candidate => ids.has(candidate)) : [id];
+  }
+  function insertionPoint(position: number, section: Fields | SlideSection | undefined): SlideInsertionPoint {
+    return { position, sectionId: stringValue(section?.id) || null, sectionName: stringValue(section?.name) || undefined };
+  }
+  function dropSlides(target: SlideInsertionPoint, ids: readonly string[], active: string, copy: boolean): void {
+    const { commands, intent } = planSlideThumbnailDrop(target, ids, active, copy);
+    run(commands, intent);
+  }
+  function insertSlide(anchor: HTMLElement, point: SlideInsertionPoint): void {
+    if (!layoutTools) return;
+    anchor.focus({ preventScroll: true });
+    const sameSection = (slide: Fields | undefined) => slide && (stringValue(sectionBySlide.get(stringValue(slide.id))?.id) || null) === point.sectionId;
+    const prior = slides[point.position - 1], next = slides[point.position];
+    const nearby = sameSection(prior) ? prior : sameSection(next) ? next : prior ?? next;
+    const master = object(nearby?.master).partPath;
+    const blank = layouts.find(layout => layout.type === 'blank' && object(layout.master).partPath === master)
+      ?? layouts.find(layout => layout.type === 'blank');
+    openSlideLayoutPicker(layoutTools, anchor, presentation, layouts.filter(layout => layout !== blank), path =>
+      run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId,
+        layoutPartPath: path || stringValue(blank?.partPath) || undefined }], { kind: 'insert' }),
+    { blank: blank ?? {} });
+  }
+  function duplicate(ids: readonly string[], active: string): void {
+    const last = ids.at(-1)!;
+    dropSlides(insertionPoint(slideIds.indexOf(last) + 1, sectionBySlide.get(last)), ids, active, true);
+  }
+  function deleteSlides(ids: readonly string[]): void {
+    if (ids.length >= slides.length) return;
+    const active = slideIds[options.current()]!;
+    const position = slideIds.slice(0, options.current()).filter(id => !ids.includes(id)).length;
+    run(ids.map(slideId => ({ kind: 'presentation.deleteSlide', slideId })), { kind: 'delete', active, position });
+  }
+  function setLayout(anchor: HTMLElement, ids: readonly string[]): void {
+    if (!layoutTools) return;
+    anchor.focus({ preventScroll: true });
+    const current = slides.filter(slide => ids.includes(stringValue(slide.id))).map(slide => stringValue(object(slide.layout).partPath));
+    openSlideLayoutPicker(layoutTools, anchor, presentation, layouts, layoutPartPath => run(
+      ids.map(slideId => ({ kind: 'presentation.setSlideLayout', slideId, layoutPartPath })),
+      { kind: 'retain', active: slideIds[options.current()]! }),
+    { current: current.every(path => path === current[0]) ? current[0] : undefined });
+  }
   function openMenu(index: number, row: HTMLElement, event?: MouseEvent) {
-    if (!selection || !options.edit) return;
+    if (!selection || !edit) return;
     event?.preventDefault();
     event?.stopPropagation();
     const id = slideIds[index]!;
     if (!selection.ids.has(id)) pick(index, { shiftKey: false, metaKey: false, ctrlKey: false });
-    const ids = selection.ids.size ? selection.ids : new Set([id]);
-    const picked = slides.flatMap((slide, at) => ids.has(slideIds[at]!) ? [{ id: slideIds[at]!, at, hidden: slide.hidden === true }] : []);
-    const run = (commands: Fields[]) => app.act(() => options.edit!.apply(commands));
-    const insertAt = picked.at(-1)!.at + 1;
-    const duplicate = () => run(picked.map((slide, offset) => ({ kind: 'presentation.duplicateSlide', slideId: slide.id, position: insertAt + offset })));
-    const changeVisibility = (hidden: boolean) => picked.filter(slide => slide.hidden !== hidden)
+    row.focus({ preventScroll: true });
+    const ids = choosePages(id);
+    const picked = slides.filter(slide => ids.includes(stringValue(slide.id)));
+    const mac = navigator.platform.startsWith('Mac');
+    const shortcut = mac ? '⌘' : 'Ctrl+';
+    const preserveSlide = local('演示文稿至少保留一页', 'A presentation must keep at least one slide');
+    const changeVisibility = (hidden: boolean) => picked.filter(slide => (slide.hidden === true) !== hidden)
       .map(slide => ({ kind: 'presentation.setSlideHidden', slideId: slide.id, hidden }));
     const menuItem = (caption: Caption, glyph: string, commands: Fields[]) => ({
-      label: officeLabel(app, caption), icon: glyph, disabled: !commands.length, run: () => run(commands),
+      label: officeLabel(app, caption), icon: glyph, disabled: !commands.length,
+      run: () => run(commands, { kind: 'retain', active: slideIds[options.current()]! }),
     });
     app.popups.menu(event && (event.clientX || event.clientY) ? cursor(event) : row, [
-      menuItem(['新建幻灯片', 'New slide'], 'plus', [{ kind: 'presentation.addSlide', position: index + 1 }]),
-      { label: picked.length === 1 ? local('复制幻灯片', 'Duplicate slide') : local('复制所选幻灯片', 'Duplicate selected slides'), icon: 'copy', run: duplicate },
+      { label: local('新建幻灯片', 'New slide'), icon: 'plus',
+        run: () => insertSlide(row, insertionPoint(index + 1, sectionBySlide.get(id))) },
+      { label: local('复制', 'Copy'), icon: 'copy', shortcut: shortcut + 'C', run: () => app.act(() => edit.copy(ids, id)) },
+      { label: local('剪切', 'Cut'), icon: 'scissors', disabled: ids.length >= slides.length, disabledReason: preserveSlide,
+        shortcut: shortcut + 'X', run: () => app.act(() => edit.cut(ids, id)) },
+      { label: local('粘贴', 'Paste'), icon: 'clipboard-paste', shortcut: shortcut + 'V', run: () => app.act(() => edit.paste(index + 1)) },
+      { label: picked.length === 1 ? local('复制幻灯片', 'Duplicate slide') : local('复制所选幻灯片', 'Duplicate selected slides'),
+        icon: 'copy', run: () => duplicate(ids, ids.includes(slideIds[options.current()]!) ? slideIds[options.current()]! : id) },
+      { label: local('版式', 'Layout'), icon: 'layout-template', disabled: !layouts.length, run: () => setLayout(row, ids) },
       menuItem(['隐藏幻灯片', 'Hide slides'], 'eye-off', changeVisibility(true)),
       menuItem(['取消隐藏幻灯片', 'Unhide slides'], 'eye', changeVisibility(false)),
       { label: local('从此页放映', 'Play from this slide'), icon: 'play', separated: true, run: () => {
         options.jump(index + 1);
-        options.edit?.present();
+        edit.present();
       } },
-      { ...menuItem(['删除幻灯片', 'Delete slides'], 'trash-2', picked.length === slides.length ? []
-        : picked.map(slide => ({ kind: 'presentation.deleteSlide', slideId: slide.id }))), danger: true },
+      { label: local('删除幻灯片', 'Delete slides'), icon: 'trash-2', disabled: ids.length >= slides.length,
+        disabledReason: preserveSlide, shortcut: mac ? '⌫' : 'Delete', danger: true, run: () => deleteSlides(ids) },
     ]);
   }
 
-  let dragging: { id: string; index: number } | undefined;
-  const groups = slideSectionGroups(slides.map(slide => stringValue(slide.id)), records(presentation.sections));
+  function targetAt(x: number, y: number): SlideDropTarget | undefined {
+    const bounds = rows.getBoundingClientRect();
+    if (y < bounds.top || y > bounds.bottom) return;
+    const aligned = Math.max(bounds.left + 1, Math.min(bounds.right - 1, x));
+    const marker = rows.ownerDocument.elementFromPoint(aligned, y)?.closest<HTMLElement>(
+      '[data-slide-insert-position], [data-slide-id], [data-slide-section]');
+    if (!marker || !rows.contains(marker)) return;
+    const point = dropPoints.get(marker);
+    if (!point) return;
+    if (!marker.dataset.slideId) return { ...point, marker, side: 'after' };
+    const rect = marker.getBoundingClientRect();
+    const after = y >= rect.top + rect.height / 2;
+    return { ...point, position: point.position + Number(after), marker, side: after ? 'after' : 'before' };
+  }
+
+  function syncSection(id: string): void {
+    const open = !collapsed.has(id);
+    for (const header of rows.querySelectorAll<HTMLButtonElement>('[data-slide-section]')) if (header.dataset.slideSection === id) {
+      header.setAttribute('aria-expanded', String(open));
+      (header.nextElementSibling as HTMLElement).hidden = !open;
+    }
+    localStorage.setItem(collapseKey, JSON.stringify([...collapsed]));
+  }
+
+  function addThumbnailStatus(row: HTMLElement, slide: Fields): void {
+    const markers = [
+      { kind: 'hidden', glyph: 'eye-off', present: slide.hidden === true, label: app.tr('slideHidden') },
+      { kind: 'animation', glyph: 'sparkles', present: records(slide.animations).length > 0, label: local('包含动画', 'Contains animations') },
+      { kind: 'transition', glyph: 'layers', present: Boolean(slide.transition), label: local('包含切换', 'Contains a transition') },
+      { kind: 'comments', glyph: 'message-square', present: records(slide.comments).length > 0
+        || records(slide.modernComments).length > 0, label: local('包含批注', 'Contains comments') },
+    ];
+    const shown = markers.filter(marker => marker.present);
+    if (!shown.length) return;
+    const strip = element('span', 'office-slide-thumbnail-status');
+    strip.setAttribute('aria-hidden', 'true');
+    for (const [index, marker] of markers.entries()) {
+      if (!marker.present) continue;
+      const badge = icon(marker.glyph);
+      badge.dataset.slideThumbnailStatus = marker.kind;
+      badge.style.gridColumn = String(index + 1);
+      strip.append(badge);
+    }
+    row.append(strip);
+    row.setAttribute('aria-description', shown.map(marker => marker.label).join(' · '));
+  }
+
+  function appendOutline(slide: Fields, title: HTMLButtonElement, index: number, signal: AbortSignal): void {
+    const group = element('section', 'office-slide-outline');
+    title.id = 'slide-outline-' + crypto.randomUUID();
+    group.setAttribute('aria-labelledby', title.id);
+    const content = element('div', 'office-slide-outline-text');
+    for (const shape of records(slide.elements)) {
+      const placeholder = stringValue(object(shape.placeholder).type);
+      if (shape.hidden || titlePlaceholders.has(placeholder) || ['dt', 'ftr', 'hdr', 'sldNum'].includes(placeholder)) continue;
+      for (const paragraph of records(shape.paragraphs ?? object(shape.textBody).paragraphs)) {
+        const plain = records(paragraph.runs).map(run => stringValue(run.text)).join('').trim();
+        if (!plain) continue;
+        const level = typeof paragraph.level === 'number' ? Math.min(8, Math.max(0, paragraph.level)) : 0;
+        const line = element('p', '', plain);
+        line.dataset.slideOutlineLevel = String(level);
+        line.style.setProperty('--outline-level', String(level));
+        content.append(line);
+      }
+    }
+    if (content.childElementCount) {
+      content.tabIndex = 0;
+      content.addEventListener('dblclick', () => options.jump(index + 1), { signal });
+      content.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        options.jump(index + 1);
+      }, { signal });
+      group.append(title, content);
+    } else group.append(title);
+    rows.append(group);
+  }
+
   const preview = new WeakMap<Element, () => void>();
   let thumbnailsRender: AbortController | undefined;
   const observer = new IntersectionObserver(entries => {
@@ -166,91 +419,130 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     thumbnailsRender = new AbortController();
     const signal = AbortSignal.any([options.signal, thumbnailsRender.signal]);
     rows.replaceChildren();
+    dropPoints.clear();
     thumbnails.setAttribute('aria-pressed', String(mode === 'thumbnails'));
     outline.setAttribute('aria-pressed', String(mode === 'outline'));
-    function appendSection(section: SlideSection, isEmpty: boolean): HTMLDivElement {
+    const registerDrag = edit && mode === 'thumbnails' ? mountSlideThumbnailDrag(app, pane, signal, {
+      slideIds, targetAt, drop: dropSlides,
+      pickUp: id => {
+        const ids = choosePages(id);
+        const active = slideIds[options.current()]!;
+        return { ids, active: ids.includes(active) ? active : id };
+      },
+    }) : undefined;
+    function appendInsertion(parent: HTMLElement, point: SlideInsertionPoint): void {
+      if (!edit || mode !== 'thumbnails') return;
+      const page = point.position + 1;
+      const label = local('插入到第 ' + page + ' 页位置', 'Insert at slide position ' + page);
+      const entry = button(label + (point.sectionName ? ' · ' + point.sectionName : ''), () => insertSlide(entry, point),
+        'plus', 'office-slide-insert-position');
+      entry.title = entry.getAttribute('aria-label')!;
+      entry.dataset.slideInsertPosition = String(point.position);
+      entry.dataset.slideInsertSection = point.sectionId ?? '';
+      entry.setAttribute('aria-haspopup', 'menu');
+      dropPoints.set(entry, point);
+      parent.append(entry);
+    }
+    function appendSection(section: SlideSection, indexes: number[], position: number): HTMLDivElement {
       const { id, name } = section;
       const header = button(name || local('未命名节', 'Untitled section'), () => {
         options.selectSection?.(id);
-        if (!isEmpty) {
+        if (indexes.length || edit) {
           if (!collapsed.delete(id)) collapsed.add(id);
-          localStorage.setItem(collapseKey, JSON.stringify([...collapsed]));
           syncSection(id);
         }
       }, undefined, 'office-slide-section-title');
-      header.prepend(icon(isEmpty ? 'folder' : 'chevron-right'));
+      header.prepend(icon(indexes.length ? 'chevron-right' : 'folder'));
       header.dataset.slideSection = id;
       if (options.activeSection?.() === id) header.setAttribute('aria-current', 'true');
       const body = element('div', 'office-slide-nav-rows');
+      body.id = 'slide-section-' + crypto.randomUUID();
+      header.setAttribute('aria-controls', body.id);
+      header.setAttribute('aria-expanded', String(!collapsed.has(id) && Boolean(indexes.length || edit)));
+      body.hidden = collapsed.has(id) || !indexes.length && !edit;
+      dropPoints.set(header, insertionPoint(position, section));
       rows.append(header, body);
-      if (isEmpty) body.hidden = true;
-      else syncSection(id);
       return body;
-    }
-    function syncSection(id: string): void {
-      const open = !collapsed.has(id);
-      for (const header of rows.querySelectorAll<HTMLButtonElement>('[data-slide-section]')) if (header.dataset.slideSection === id) {
-        header.setAttribute('aria-expanded', String(open));
-        (header.nextElementSibling as HTMLElement).hidden = !open;
-      }
     }
     function appendSlide(index: number, group: HTMLElement): void {
       const slide = slides[index]!;
+      const id = slideIds[index]!;
       const thumbnail = mode === 'thumbnails' ? options.thumbnail(slide) : undefined;
       const name = slideTitle(slide) || String(index + 1);
       const row = navigationItem(name, String(index + 1), event => pick(index, event), thumbnail?.paper);
       row.dataset.slideNumber = String(index + 1);
+      row.dataset.slideId = id;
+      dropPoints.set(row, insertionPoint(index, sectionBySlide.get(id)));
+      row.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          if (!event.repeat) pick(index, event);
+          return;
+        }
+        const delta = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+        if (!delta) return;
+        const visible = visibleRows();
+        const next = visible[visible.indexOf(row) + delta];
+        if (!next) return;
+        event.preventDefault();
+        if (selection && thumbnail && event.shiftKey) pick(Number(next.dataset.slideNumber) - 1, event);
+        next.focus();
+      }, { signal });
       if (selection && thumbnail) {
+        registerDrag?.(row, id, name, thumbnail.paper);
         row.addEventListener('contextmenu', event => openMenu(index, row, event), { signal });
         row.addEventListener('keydown', event => {
+          if (event.defaultPrevented || event.isComposing) return;
+          if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {
+            const key = event.key.toLowerCase();
+            if (key === 'c' || key === 'x' || key === 'v') {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.repeat) return;
+              if (key === 'v') app.act(() => edit.paste(index + 1));
+              else {
+                const ids = choosePages(id);
+                app.act(() => key === 'c' ? edit.copy(ids, id) : edit.cut(ids, id));
+              }
+              return;
+            }
+          }
           if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
             event.preventDefault();
             openMenu(index, row);
             return;
           }
-          const visible = visibleRows();
-          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+          if (event.key === 'Escape' && selection.ids.size > 1) {
             event.preventDefault();
-            for (const item of visible) selection.ids.add(rowId(item));
+            event.stopPropagation();
+            const current = slideIds[options.current()];
+            selection.ids.clear();
+            if (current) selection.ids.add(current);
+            selection.pivot = current;
             paintSelection();
             return;
           }
-          const delta = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-          if (!delta) return;
-          const next = visible[visible.indexOf(row) + delta];
-          if (!next) return;
-          event.preventDefault();
-          pick(Number(next.dataset.slideNumber) - 1, event);
-          next.focus();
-        }, { signal });
-      }
-      if (thumbnail && options.move && typeof slide.id === 'string') {
-        const id = slide.id;
-        row.draggable = true;
-        row.addEventListener('dragstart', event => {
-          dragging = { id, index };
-          if (event.dataTransfer) {
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData('text/plain', name);
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
+            event.preventDefault();
+            for (const item of visibleRows()) selection.ids.add(item.dataset.slideId!);
+            paintSelection();
+            return;
           }
-        });
-        row.addEventListener('dragend', () => { dragging = undefined; clearDrop() });
-        row.addEventListener('dragover', event => {
-          if (!dragging || dragging.id === id) return;
-          event.preventDefault();
-          if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-          clearDrop();
-          row.dataset.slideDrop = dragging.index < index ? 'after' : 'before';
-        });
-        row.addEventListener('dragleave', () => { delete row.dataset.slideDrop });
-        row.addEventListener('drop', event => {
-          if (!dragging || dragging.id === id) return;
-          event.preventDefault();
-          const source = dragging;
-          dragging = undefined;
-          clearDrop();
-          options.move?.(source.id, index);
-        });
+          if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) deleteSlides(choosePages(id));
+            return;
+          }
+          if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'd') {
+            event.preventDefault();
+            event.stopPropagation();
+            const ids = choosePages(id);
+            const active = slideIds[options.current()]!;
+            duplicate(ids, ids.includes(active) ? active : id);
+            return;
+          }
+        }, { signal });
       }
       if (index === options.current()) row.setAttribute('aria-current', 'page');
       if (slide.hidden) {
@@ -263,6 +555,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         }
       }
       if (thumbnail) {
+        addThumbnailStatus(row, slide);
         const entry = element('div', 'office-slide-thumbnail-entry');
         const retry = button(local('重试第 ' + (index + 1) + ' 页缩略图', 'Retry thumbnail ' + (index + 1)), paint,
           'rotate-cw', 'office-slide-thumbnail-retry');
@@ -284,28 +577,43 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         }
         preview.set(thumbnail.paper, paint);
         observer.observe(thumbnail.paper);
-      } else group.append(row);
+      } else appendOutline(slide, row, index, signal);
     }
     if (mode === 'outline') {
       for (const index of slides.keys()) appendSlide(index, rows);
       return;
     }
+    let prior = 0;
     for (const { section, indexes } of groups) {
-      const group = section ? appendSection(section, indexes.length === 0) : rows;
-      for (const index of indexes) appendSlide(index, group);
+      const start = indexes[0] ?? prior;
+      const group = section ? appendSection(section, indexes, start) : rows;
+      appendInsertion(group, insertionPoint(start, section));
+      for (const index of indexes) {
+        appendSlide(index, group);
+        appendInsertion(group, insertionPoint(index + 1, section));
+        prior = index + 1;
+      }
     }
     paintSelection();
-  }
-  function clearDrop(): void {
-    for (const row of rows.querySelectorAll<HTMLElement>('[data-slide-drop]')) delete row.dataset.slideDrop;
   }
   render();
-  return index => {
-    if (!selection) return;
-    if (selecting !== index - 1) {
-      selection.ids.clear();
-      selection.pivot = slideIds[index - 1];
-    }
-    paintSelection();
+  return {
+    pageChanged(index) {
+      if (selection && selecting !== index - 1) {
+        selection.ids.clear();
+        selection.pivot = slideIds[index - 1];
+      }
+      paintSelection();
+    },
+    sync(focused, focus = true) {
+      paintSelection();
+      if (!focused || pane.hidden) return;
+      const section = sectionBySlide.get(focused);
+      const id = stringValue(section?.id);
+      if (mode === 'thumbnails' && collapsed.delete(id)) syncSection(id);
+      const row = rows.querySelector<HTMLElement>('[data-slide-id="' + CSS.escape(focused) + '"]');
+      if (focus) row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    },
   };
 }

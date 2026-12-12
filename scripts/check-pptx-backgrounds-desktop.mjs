@@ -59,11 +59,14 @@ export async function checkPptxBackgroundsDesktop(context) {
   })()`), 'native texture is reflected in its painted repetition');
   const editDesign = async () => {
     await hit('edit presentation backgrounds', 'button.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]:not([aria-busy])') + ')'), 'finish restoring the editable backgrounds');
     await hit('open design tab', '[role=tab][aria-label="设计"]');
   };
   const select = async page => {
-    await hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-    await until(() => evaluate('Boolean(' + ui(paper(page)) + ')'), 'slide ' + page + ' is visible');
+    const thumbnail = '.office-nav [data-slide-number="' + page + '"]';
+    await hit('select slide ' + page, thumbnail);
+    await until(() => evaluate(ui(thumbnail) + '?.getAttribute("aria-current") === "page" && Boolean(' + ui(paper(page)) + ')'),
+      'slide ' + page + ' is visible and active');
   };
   const form = async (label, fields) => {
     await hit(label, action(label));

@@ -179,14 +179,14 @@ async function launch(): Promise<void> {
     return macCheckSpelling(words,language);
   });
   let printing = false;
-  const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'all') => owner.webContents.executeJavaScript(`
-    (() => Boolean((${scope !== 'pdf'} && document.querySelector('.word-print-preview[open]')
+  const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'slide' | 'all') => owner.webContents.executeJavaScript(`
+    (() => Boolean((${scope === 'word' || scope === 'all'} && document.querySelector('.word-print-preview[open]')
       && document.body.querySelector(':scope > .word-print-export > .print-page > .word-print-paper'))
       || (${scope === 'all'} && document.querySelector('.spreadsheet-print-preview[open]')
         && document.body.querySelector(':scope > .sheet-print-export > .print-page > .sheet-paper-surface'))
-      || (${scope === 'all'} && document.querySelector('.office-slide-print-preview[open]')
+      || (${scope === 'slide' || scope === 'all'} && document.querySelector('.office-slide-print-preview[open]')
         && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))
-      || (${scope !== 'word'} && document.querySelector('.pdf-print-preview[open]')
+      || (${scope === 'pdf' || scope === 'all'} && document.querySelector('.pdf-print-preview[open]')
         && document.body.querySelector(':scope > .pdf-print-export > .print-page > .pdf-print-surface'))))()
   `) as Promise<boolean> | undefined;
   ipcMain.handle('mokrew/word-printers', async event => {
@@ -195,12 +195,25 @@ async function launch(): Promise<void> {
   });
   ipcMain.handle('mokrew/word-print', async (event, value: unknown, format: unknown) => {
     const owner = authorize(event);
-    const scope = format === 'pdf' ? 'pdf' : 'word';
+    const scope = format === 'pdf' || format === 'slide' ? format : 'word';
     if (printing) throw new Error('A print operation is already in progress.');
     printing = true;
     try {
       if (!await preparedPrintOutput(owner, scope)) throw new Error('The document print preview is unavailable.');
       const opts = wordPrintOptions(value, await event.sender.getPrintersAsync());
+      if (scope === 'slide') {
+        const sizes = await event.sender.executeJavaScript(`
+          Array.from(document.querySelectorAll('body > .slide-print-export > .print-page'), sheet =>
+            [parseFloat(sheet.style.width), parseFloat(sheet.style.minHeight)])
+        `) as [number, number][];
+        const paper = sizes[0];
+        if (!paper || !paper.every(side => Number.isFinite(side) && side > 0)
+          || sizes.some(([width,height]) => width !== paper[0] || height !== paper[1])) {
+          throw new Error('The slide print preview has no consistent paper size.');
+        }
+        const micronsPerPixel = 25_400 / 96;
+        opts.pageSize = { width: Math.round(paper[0] * micronsPerPixel), height: Math.round(paper[1] * micronsPerPixel) };
+      }
       return await new Promise<boolean>((resolve, reject) => event.sender.print(opts, (success, reason) => {
         if (success || reason === 'Print job canceled') resolve(success);
         else reject(new Error(reason || 'Unable to print the selected pages.'));
@@ -233,6 +246,7 @@ async function launch(): Promise<void> {
   };
   const configureWorkbench = (owner: BrowserWindow): void => {
     const contents = owner.webContents;
+    let openingAudience: { frameName: string; displayId: number } | undefined;
     contents.on('did-start-navigation', (_event, _url, inPage, mainFrame) => {
       if (mainFrame && !inPage) fileReady.delete(owner);
     });
@@ -245,19 +259,34 @@ async function launch(): Promise<void> {
         openExternalLink(url);
         return { action: 'deny' };
       });
-      if (process.platform === 'darwin' && !headless && details.url === 'about:blank'
-        && details.frameName.startsWith('mokrew-presentation-')) child.setSimpleFullScreen(true);
+      if (details.frameName !== openingAudience?.frameName || details.url !== 'about:blank') return;
+      const { displayId } = openingAudience;
+      openingAudience = undefined;
+      const disconnect = (_event: Electron.Event, display: Electron.Display) => {
+        if (display.id === displayId && !child.isDestroyed()) child.close();
+      };
+      screen.on('display-removed', disconnect);
+      child.once('closed', () => screen.off('display-removed', disconnect));
+      const screenForAudience = screen.getAllDisplays().find(display => display.id === displayId);
+      if (!screenForAudience) child.close();
+      else if (!headless) {
+        child.setBounds(screenForAudience.bounds);
+        child.show();
+        if (process.platform === 'darwin') child.setSimpleFullScreen(true);
+      }
     });
     contents.setWindowOpenHandler(({ url, frameName }) => {
       if (url === 'about:blank' && presentationWindow?.owner === owner && presentationWindow.frameName === frameName) {
         const reservation = presentationWindow;
         presentationWindow = undefined;
         const display = screen.getAllDisplays().find(item => item.id === reservation.displayId);
-        if (display && Date.now() <= reservation.expires) return { action: 'allow', overrideBrowserWindowOptions: {
-          ...display.bounds, frame: false, backgroundColor: '#2f2f2f', show: !headless,
-          ...(process.platform === 'darwin' && !headless ? { simpleFullscreen: true } : {}),
-          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
-        } };
+        if (display && Date.now() <= reservation.expires) {
+          openingAudience = { frameName, displayId: display.id };
+          return { action: 'allow', overrideBrowserWindowOptions: {
+            ...display.bounds, frame: false, backgroundColor: '#2f2f2f', show: false,
+            webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+          } };
+        }
       }
       openExternalLink(url);
       return { action: 'deny' };

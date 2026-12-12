@@ -37,7 +37,7 @@ export async function readWordClipboard(mode: WordPasteMode): Promise<WordClipbo
   return result;
 }
 
-function allowedFormat(format: Fields): Fields {
+function allowedFormat(format: Fields, maxFontSize = 400): Fields {
   const clean: Fields = {};
   for (const key of clipboardStyle) {
     const value = format[key];
@@ -46,7 +46,7 @@ function allowedFormat(format: Fields): Fields {
     } else if (key === 'fontFamily') {
       if (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\u0000-\u001f]/u.test(value)) clean[key] = value.trim();
     } else if (key === 'fontSize' || key === 'characterSpacing') {
-      const bounds = key === 'fontSize' ? [1,400] : [-1584,1584];
+      const bounds = key === 'fontSize' ? [1,maxFontSize] : [-1584,1584];
       if (typeof value === 'number' && value >= bounds[0]! && value <= bounds[1]!) clean[key] = value;
     } else if (key === 'color') {
       if (typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value)) clean[key] = value.replace(/^#/u,'').toUpperCase();
@@ -66,7 +66,7 @@ function formatCss(color: string): string | undefined {
   if (/^#[\da-f]{6}$/iu.test(serialized)) return serialized.slice(1).toUpperCase();
 }
 
-function directClipboardFormat(node: HTMLElement): Fields {
+function directClipboardFormat(node: HTMLElement, maxFontSize?: number): Fields {
   const style = node.style;
   const tag = node.tagName;
   const format: Fields = {};
@@ -85,7 +85,7 @@ function directClipboardFormat(node: HTMLElement): Fields {
   if (family && !['inherit','initial','serif','sans-serif','monospace','unset'].includes(family)) format.fontFamily = family;
   const ink = formatCss(style.color || node.getAttribute('color') || '');
   if (ink) format.color = ink;
-  return allowedFormat(format);
+  return allowedFormat(format, maxFontSize);
 }
 
 function namedStyle(value: string | undefined): ClipboardRun['named'] {
@@ -99,7 +99,7 @@ function namedStyle(value: string | undefined): ClipboardRun['named'] {
   } catch { /* Clipboard markup may come from another application. */ }
 }
 
-function richRuns(html: string, mode: WordPasteMode): ClipboardRun[] {
+export function officeClipboardRuns(html: string, mode: WordPasteMode, maxFontSize?: number): ClipboardRun[] {
   if (!html || html.length > 3_000_000) return [];
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -126,7 +126,7 @@ function richRuns(html: string, mode: WordPasteMode): ClipboardRun[] {
     if (node.tagName === 'BR') { append('\n'); return }
     const block = blocks.has(node.tagName);
     if (block && output.length) separateBlock = true;
-    const style = { ...format, ...directClipboardFormat(node) };
+    const style = { ...format, ...directClipboardFormat(node, maxFontSize) };
     if (mode === 'destination') for (const key of ['fontFamily', 'fontSize', 'color', 'characterSpacing']) delete style[key];
     const inherited = mode === 'source' ? namedStyle(node.dataset.echoWordStyle) ?? named : undefined;
     for (const child of node.childNodes) walk(child, style, inherited, depth + 1);
@@ -288,7 +288,7 @@ export async function wordPasteCommands(clipboard: WordClipboardData, mode: Word
   const commands: Fields[] = [];
   let offset = selection.startOffset;
   let consumed = false;
-  const formatted = mode !== 'plain' && clipboard.html ? richRuns(clipboard.html, mode) : [];
+  const formatted = mode !== 'plain' && clipboard.html ? officeClipboardRuns(clipboard.html, mode) : [];
   const plain = normalizeNewlines(clipboard.plain);
   if (formatted.length) {
     const runs = importedRuns(formatted, styles, commands);

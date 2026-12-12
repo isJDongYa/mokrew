@@ -3,10 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { AUDIO_FORMATS, IMAGE_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
 import { audioBytes, imageBytes, videoBytes } from '../presentation/editorSlideLifecycle.js';
-import { nonemptyString, string, validateBounds } from '../presentation/editorXmlSupport.js';
+import { nonemptyString, string } from '../presentation/editorXmlSupport.js';
+import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
 const actions = Object.freeze({
   'presentation.addAudio': { mediaType: 'audio', type: 'insert' },
@@ -25,7 +25,10 @@ export function editPptxMediaResource(ast, command) {
   if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[index];
   const inserted = action.type === 'insert';
-  const current = inserted ? newMediaShape(ast, slide, command, action.mediaType) : findShape(slide.elements, command.shapeId);
+  const placement = inserted ? pptxContentPlacement(ast, slide, command, action.mediaType) : undefined;
+  const placeholder = placement?.placeholder;
+  const current = inserted ? withPptxContentPlaceholder(newMediaShape(command, action.mediaType, placement), placement)
+    : findShape(slide.elements, command.shapeId);
   if (!current) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (!['audio', 'video'].includes(current.type) || action.mediaType && current.type !== action.mediaType) {
     throw new TypeError(`PPTX shape is not ${action.mediaType ?? 'audio or video'}: ${current.id}`);
@@ -45,23 +48,28 @@ export function editPptxMediaResource(ast, command) {
   const targetMeta = createNodeMeta({
     nodeId, ...current.meta, dirtyState: inserted || current.meta?.dirtyState === 'created' ? 'created' : 'modified',
   });
-  const elements = editElementList(slide.elements, current.id, inserted, current, properties, targetMeta);
-  const direct = editElementList(slide.directElements ?? slide.elements, current.id, inserted, current, properties);
+  const elements = inserted ? putPptxContentDrawing(slide.elements, Object.freeze({ ...current, ...properties, meta: targetMeta }), placement)
+    : editElementList(slide.elements, current.id, properties, targetMeta);
+  const direct = inserted ? putPptxContentDrawing(slide.directElements ?? slide.elements, Object.freeze({ ...current, ...properties }), placement)
+    : editElementList(slide.directElements ?? slide.elements, current.id, properties);
   const slides = [...ast.presentation.slides];
   slides[index] = Object.freeze({ ...slide, elements, directElements: direct });
-  const changes = Object.freeze({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}) });
+  const changes = Object.freeze({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}),
+    ...(placeholder ? { placeholder } : {}) });
   const mediaResourceChanges = Object.freeze({
     ...ast.mediaResourceChanges,
     [slide.id]: Object.freeze({ ...ast.mediaResourceChanges?.[slide.id], [current.id]: changes }),
   });
   const changedNodeIds = Object.freeze(inserted ? [`pptx:slide:${slide.id}`, nodeId] : [nodeId]);
+  const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
+  const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
   return Object.freeze({
     ast: Object.freeze({
-      ...ast, meta,
+      ...ast, ...preserved, meta,
       presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
       dirtyFields: Object.freeze({
-        ...ast.dirtyFields, [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'mediaResources'])]),
+        ...dirtyFields, [nodeId]: Object.freeze([...new Set([...(dirtyFields[nodeId] ?? []), 'mediaResources'])]),
       }),
       mediaResourceChanges,
       ...(inserted ? { shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
@@ -75,21 +83,23 @@ export function editPptxMediaResource(ast, command) {
     }),
     changed: true,
     changedNodeIds,
-    structuralChanges: Object.freeze([Object.freeze(inserted
+    structuralChanges: Object.freeze([Object.freeze(placeholder
+      ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: current.type }
+      : inserted
       ? { kind: 'insert', nodeId, parentNodeId: changedNodeIds[0], position: slide.elements.length }
       : { kind: 'property', nodeId, property: field, before: current[field], after: properties[field] })]),
-    inverse: Object.freeze(inserted ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
+    inverse: Object.freeze(inserted && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
 }
 
-function newMediaShape(ast, slide, command, type) {
+function newMediaShape(command, type, { id, bounds }) {
   return Object.freeze({
-    id: allocatePptxSlideShapeId(ast, slide, command.shapeId),
+    id,
     type,
     name: nonemptyString(command.name, 'name'),
     ...(command.alt ? { description: string(command.alt, 'alt') } : {}),
-    bounds: validateBounds(command.bounds),
+    bounds,
     transformExplicit: true,
     locks: Object.freeze({ noChangeAspect: true }),
     crop,
@@ -250,8 +260,7 @@ function findShape(elements, id) {
   }
 }
 
-function editElementList(elements, id, inserted, current, properties, meta) {
-  if (inserted) return Object.freeze([...elements, Object.freeze({ ...current, ...properties, ...(meta ? { meta } : {}) })]);
+function editElementList(elements, id, properties, meta) {
   let changed = false;
   const next = elements.map(shape => {
     if (shape.id === id) {
@@ -259,7 +268,7 @@ function editElementList(elements, id, inserted, current, properties, meta) {
       return Object.freeze({ ...shape, ...properties, ...(meta ? { meta } : {}) });
     }
     if (!shape.children) return shape;
-    const children = editElementList(shape.children, id, false, current, properties, meta);
+    const children = editElementList(shape.children, id, properties, meta);
     if (children === shape.children) return shape;
     changed = true;
     return Object.freeze({ ...shape, children });

@@ -15,6 +15,7 @@ export type PptxNewChart = Readonly<{
 export type PptxChartInsertion = Readonly<{
   kind: 'insertChart'; slideId: string; shapeId: string;
   bounds: Readonly<{ x: number; y: number; width: number; height: number }>;
+  placeholder?: Readonly<{ id: string; rotation?: number; flipHorizontal?: boolean; flipVertical?: boolean }>;
   name: string; relationshipId: string; workbookRelationshipId: string;
   chartPart: string; workbookPart: string; seed: PptxNewChart;
 }>;
@@ -61,7 +62,8 @@ export function createPptxChartDrawing(insertion: PptxChartInsertion) {
   });
   const appearance = chartType === 'pie' ? undefined : Object.freeze({
     plot: chartType === 'bar' ? 'column' : 'line', valueAxisId: '100002', valueAxisHasScaling: true,
-    canAddSeries: seed.series.length === 1, canSetStyle: true,
+    titlePresent: true, titleEditable: true,
+    canAddSeries: seed.series.length === 1, canSetStyle: true, canFilterSeries: !seed.strict && seed.series.length > 1,
     axisTitles, axisTitleTargets, scale, logScaleAllowed: canUsePptxLogScale(series, scale),
     series: Object.freeze(series.map(item => Object.freeze({
       index: item.index, indices: Object.freeze(item.values.map((_, index) => index)), points: Object.freeze([]),

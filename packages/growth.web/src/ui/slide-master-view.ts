@@ -3,6 +3,7 @@ import { numeric, object, officeLabel, records, stringValue } from './office-rib
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
 import type { OfficeView } from './office-workbench.js';
+import { slideTitle } from './slide-navigation.js';
 import type { Workbench } from './web.js';
 
 const emuPerPoint = 12700;
@@ -54,18 +55,43 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
   const { masters, master, layout, part, kind } = designTarget(presentation, selection);
   const local = (caption: Caption) => officeLabel(app, caption);
   const items = element('div', 'office-master-nav');
+  items.setAttribute('role', 'tree');
   items.setAttribute('aria-label', local(['母版和版式', 'Masters and layouts']));
+  const rows: HTMLButtonElement[] = [];
+  const parents = new Map<HTMLButtonElement, HTMLButtonElement>();
   for (const [index, owner] of masters.entries()) {
-    const append = (item: Fields, prefix: string, nested = false) => {
+    const append = (item: Fields, prefix: string, parent?: HTMLButtonElement) => {
       const row = navigationItem(stringValue(item.name), prefix, () => navigate(stringValue(item.partPath)));
       row.dataset.masterPart = stringValue(item.partPath);
-      row.dataset.masterKind = nested ? 'layout' : kind === 'slide' ? 'master' : kind;
+      row.dataset.masterKind = parent ? 'layout' : kind === 'slide' ? 'master' : kind;
+      row.setAttribute('role', 'treeitem');
+      row.setAttribute('aria-level', parent ? '2' : '1');
       if (item.partPath === part?.partPath) row.setAttribute('aria-current', 'page');
+      row.tabIndex = item.partPath === part?.partPath ? 0 : -1;
+      if (parent) parents.set(row, parent);
+      rows.push(row);
       items.append(row);
+      return row;
     };
-    append(owner, String(index + 1));
-    for (const [order, child] of masterLayouts(presentation, owner).entries()) append(child, String(order + 1), true);
+    const parent = append(owner, String(index + 1));
+    for (const [order, child] of masterLayouts(presentation, owner).entries()) append(child, String(order + 1), parent);
   }
+  items.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || !(event.target instanceof HTMLButtonElement)) return;
+    const row = event.target;
+    const index = rows.indexOf(row);
+    if (index < 0) return;
+    const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+    const next = step ? rows[index + step] : event.key === 'Home' ? rows[0] : event.key === 'End' ? rows.at(-1)
+      : event.key === 'ArrowLeft' ? parents.get(row) : event.key === 'ArrowRight' && parents.get(rows[index + 1]!) === row ? rows[index + 1] : undefined;
+    if (!next) return;
+    event.preventDefault();
+    event.stopPropagation();
+    row.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  });
   nav.append(items);
   if (!part) return;
   const inheritedElements = layout && layout.showMasterShapes !== false ? records(master?.elements).filter(shape => !shape.placeholder) : [];
@@ -144,7 +170,6 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
   const layoutName = ['版式名称', 'Layout name'] as const;
   const slides = records(presentation.slides);
   const masterInUse = slides.some(slide => object(slide.master).partPath === masterPartPath);
-  const layoutInUse = slides.some(slide => object(slide.layout).partPath === layoutPartPath);
   const selectedBounds = object(placeholder?.bounds);
   const dimensions = object(masterKind === 'slide' ? presentation.slideSize : presentation.notesSize);
   const width = numeric(dimensions.width) || 12_192_000;
@@ -192,6 +217,23 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
   const renameMaster = !layout && masterPartPath;
   const theme = object(master?.theme);
   const fontScheme = object(theme.fonts);
+  const references = layoutPartPath ? slides.flatMap((slide, index) =>
+    object(slide.layout).partPath === layoutPartPath ? [{ slide, page: index + 1 }] : []) : [];
+  const deleteLayout = tools.command(['删除版式', 'Delete layout'], 'trash-2',
+    layoutPartPath && !references.length ? layoutCommand('deleteSlideLayout') : undefined, { compact: true });
+  const referenceCaption = ['引用此版式的幻灯片', 'Slides using this layout'] as const;
+  const showReferences = references.length ? tools.action(referenceCaption, 'link', anchor => {
+    tools.app.popups.menu(anchor, references.map(({ slide, page }) => ({
+      label: tools.label([`第 ${page} 页`, `Slide ${page}`]) + ' · ' + slideTitle(slide),
+      run: () => { close(); view.navigate(page) },
+    })), { caption: tools.label(referenceCaption) });
+  }, { compact: true }) : undefined;
+  if (showReferences) {
+    const reason = tools.label([`有 ${references.length} 页使用此版式`, `${references.length} slides use this layout`]);
+    deleteLayout.title = reason;
+    deleteLayout.setAttribute('aria-description', reason);
+    showReferences.setAttribute('aria-haspopup', 'menu');
+  }
   return [tools.tab('slide-master', ['幻灯片母版', 'Slide Master'],
     tools.group(['母版', 'Master'], tools.rows([
       tools.form(['新增母版', 'Add master'], 'plus', named(masterName), ({ name }) => masterCommand('addSlideMaster', { name })),
@@ -217,8 +259,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
       tools.command(['版式上移', 'Move layout earlier'], 'arrow-up', position > 0 ? layoutCommand('moveSlideLayout', { position: position - 1 }) : undefined, { compact: true }),
       tools.command(['版式下移', 'Move layout later'], 'arrow-down', position >= 0 && position + 1 < options.length
         ? layoutCommand('moveSlideLayout', { position: position + 1 }) : undefined, { compact: true }),
-      tools.command(['删除版式', 'Delete layout'], 'trash-2', layoutPartPath && !layoutInUse
-        ? layoutCommand('deleteSlideLayout') : undefined, { compact: true }),
+      deleteLayout, ...(showReferences ? [showReferences] : []),
     ])),
     tools.group(['占位符', 'Placeholder'], tools.rows([
       tools.form(['添加占位符', 'Add placeholder'], 'square-dashed', [typeField(), ...boundsFields(initialBounds)], layoutPartPath

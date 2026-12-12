@@ -18,7 +18,11 @@ export const pptxNativeChartSeriesFixtures = [readFixture, 'regressions/' + edit
 export async function checkPptxNativeChartSeriesDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, mouseClick, openOffice, passed, project, reopenSavedOffice, resize,
     saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, waitForForm } = context;
-  const initialize = () => hit('enter presentation edit mode', '.document-mode[aria-label="编辑"]');
+  const initialize = async () => {
+    const reader = '.document-mode[aria-label="编辑"]';
+    if (await evaluate(`Boolean(${ui(reader)})`)) await hit('enter presentation edit mode', reader);
+    await until(() => evaluate(`Boolean(${ui('.document-mode[aria-label="只读"]:not([aria-busy])')})`), 'the chart editor is ready');
+  };
   const openSlide = async (number = 2) => {
     const navigation = `.office-nav [data-slide-number="${number}"]`;
     await hit(`select slide ${number}`, navigation);

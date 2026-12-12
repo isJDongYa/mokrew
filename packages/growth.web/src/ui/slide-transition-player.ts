@@ -14,7 +14,7 @@ export function previewPullUsesPreviousSlide(authored: Fields, fallback: Fields)
 }
 
 export function playSlideTransition(surface: HTMLElement, authored: Fields, fallback: Fields = {},
-  previous?: { surface?: HTMLElement; preview?: boolean }): (() => void) | undefined {
+  previous?: { surface?: HTMLElement; preview?: boolean; finished?: () => void }): (() => void) | undefined {
   playing.get(surface)?.();
   const transition = activeTransition(authored, fallback);
   const type = stringValue(transition.type);
@@ -50,6 +50,7 @@ export function playSlideTransition(surface: HTMLElement, authored: Fields, fall
       surface.classList.remove('office-slide-transition-wheel');
       surface.style.removeProperty('--ooxml-slide-wheel-step');
     }
+    previous?.finished?.();
   };
   playing.set(surface, cleanup);
   animation.addEventListener('finish', cleanup, { once: true });

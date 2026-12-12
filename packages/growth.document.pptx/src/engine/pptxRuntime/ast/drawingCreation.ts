@@ -39,8 +39,21 @@ export function createPptxTextShapeMarkup(profile, shapeId, command) {
   return shapeMarkup(profile, shapeId, command.name ?? `TextBox ${shapeId}`, properties, body, true);
 }
 
+export function createPptxSlidePlaceholderMarkup(profile, shapeId, { name, placeholder }) {
+  const p = profile.presentationml;
+  const shape = shapeMarkup(profile, shapeId, name, ooxmlElement(ooxmlName('p', 'spPr', p)),
+    createTextBody([{ runs: [] }], profile), false);
+  const values = { type: placeholder.type === 'obj' ? undefined : placeholder.type, idx: placeholder.index,
+    sz: placeholder.size, orient: placeholder.orientation };
+  const ph = ooxmlElement(ooxmlName('p', 'ph', p), Object.entries(values).flatMap(([key, value]) =>
+    value === undefined ? [] : [{ name: plain(key), value: String(value) }]));
+  firstChild(firstChild(shape, 'nvSpPr'), 'nvPr').children.push(ph);
+  return shape;
+}
+
 export function createPptxPresetShapeMarkup(profile, shapeId, command) {
   const bounds = validateBounds(command.bounds);
+  if (command.path !== undefined) return createPptxFreeformMarkup(profile, shapeId, bounds, command);
   const preset = nonemptyString(command.preset, 'preset');
   if (!INSERTABLE_PRESET_SHAPES.has(preset)) throw new TypeError(`PPTX insertable preset shape is unsupported: ${preset}`);
   const properties = drawingProperties(profile, bounds, preset);
@@ -48,6 +61,43 @@ export function createPptxPresetShapeMarkup(profile, shapeId, command) {
   if (command.line !== undefined) setLine(properties, command.line, profile);
   const body = createTextBody([{ runs: [{ text: command.text ?? '' }] }], profile);
   return shapeMarkup(profile, shapeId, command.name ?? `${preset} ${shapeId}`, properties, body, false);
+}
+
+function createPptxFreeformMarkup(profile, shapeId, bounds, command) {
+  const { commands, closed } = command.path ?? {};
+  if (!Array.isArray(commands) || commands.length < (closed ? 3 : 2) || commands.length > 2048 || typeof closed !== 'boolean')
+    throw new TypeError('Specify a valid freeform path');
+  const a = (name, pairs = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),
+    pairs.map(([key, value]) => ({ name: plain(key), value: String(value) })), children);
+  const sizes = { moveTo: 1, lnTo: 1, quadBezTo: 2, cubicBezTo: 3 };
+  const endpoints = new Set();
+  const path = commands.map((part, index) => {
+    const kind = part?.kind;
+    if ((index === 0) !== (kind === 'moveTo') || !Object.hasOwn(sizes, kind) || !Array.isArray(part.points)
+      || part.points.length !== sizes[kind]) throw new TypeError('Invalid freeform path segment');
+    const points = part.points.map(point => {
+      if (!point || !Number.isSafeInteger(point.x) || !Number.isSafeInteger(point.y)
+        || point.x < 0 || point.y < 0 || point.x > bounds.width || point.y > bounds.height)
+        throw new RangeError('Freeform path coordinate is outside its drawing bounds');
+      return a('pt', [['x', point.x], ['y', point.y]]);
+    });
+    const end = part.points.at(-1);
+    endpoints.add(end.x + ':' + end.y);
+    return a(kind, [], points);
+  });
+  if (endpoints.size < (closed ? 3 : 2)) throw new TypeError('The freeform path has too few distinct points');
+  if (closed) path.push(a('close'));
+  const properties = drawingProperties(profile, bounds, 'rect');
+  properties.children.splice(1, 1, a('custGeom', [], [
+    a('avLst'), a('gdLst'), a('ahLst'), a('cxnLst'),
+    a('rect', [['l', 'l'], ['t', 't'], ['r', 'r'], ['b', 'b']]),
+    a('pathLst', [], [a('path', [['w', bounds.width], ['h', bounds.height]], path)]),
+  ]));
+  const fill = closed ? command.fill ?? { kind: 'solid', color: '#4472C4' } : { kind: 'none' };
+  setSolidFill(properties, fill, profile);
+  setLine(properties, command.line ?? { color: '#203864', width: 1.5 }, profile);
+  return shapeMarkup(profile, shapeId, command.name ?? `Freeform ${shapeId}`, properties,
+    createTextBody([{ runs: [{ text: command.text ?? '' }] }], profile), false);
 }
 
 export function createPptxConnectorMarkup(profile, shapeId, command, start, end) {

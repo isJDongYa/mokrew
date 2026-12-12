@@ -65,6 +65,14 @@ export function distributePptxTableTracks(sizes: readonly number[]): number[] {
   return sizes.map((_, index) => average + Number(index < remainder));
 }
 
+export function validatePptxTableTrackSizes(sizes: unknown, count: number): number[] {
+  if (!Array.isArray(sizes) || sizes.length !== count
+    || Array.from(sizes).some(size => !Number.isSafeInteger(size) || size <= 0)) {
+    throw new TypeError('PPTX table track sizes must provide a positive integer for each track');
+  }
+  return sizes;
+}
+
 export function pptxTableMarginInEmu(points: unknown, field: string): number {
   if (typeof points !== 'number' || !Number.isFinite(points) || points < 0) throw new TypeError(`PPTX ${field} must be nonnegative`);
   const emu = Math.round(points * 12_700);

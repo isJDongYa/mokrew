@@ -36,8 +36,8 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
   const frame = object(table.bounds ?? table.transform);
   const width = Math.max(1, numeric(frame.width) || cols.reduce((sum, column) => sum + numeric(column.width), 0));
   const height = Math.max(1, numeric(frame.height) || rows.reduce((sum, row) => sum + numeric(row.height), 0));
-  const xs = offsets(cols, 'width', width);
-  const ys = offsets(rows, 'height', height);
+  let xs = offsets(cols.map(column => numeric(column.width)), width);
+  let ys = offsets(rows.map(row => numeric(row.height)), height);
   const x = (column: number) => rtl ? width - xs[column]! : xs[column]!;
   const chooseFill = (paint: Fields) => paint.kind === 'group' ? inheritedFill : paint;
   const tableFill = chooseFill(object(table.tableFill ?? object(style.tblBg).fill));
@@ -112,7 +112,8 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
   svg.setAttribute('preserveAspectRatio', 'none');
   const defs = document.createElementNS(svgNamespace, 'defs');
   const paints = new Map<Fields, string>();
-  const stroke = (x1: number, y1: number, x2: number, y2: number, line: Fields | undefined, segment: string) => {
+  const segments: (() => void)[] = [];
+  const stroke = (position: () => [number, number, number, number], line: Fields | undefined, segment: string) => {
     if (!line || line.kind === 'none') return;
     const thickness = line.width === undefined ? .75 : numeric(line.width);
     if (thickness <= 0) return;
@@ -124,10 +125,15 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
     if (color === 'none') return;
     const path = document.createElementNS(svgNamespace, 'line');
     path.dataset.slideTableBorder = segment;
-    path.setAttribute('x1', String(x1));
-    path.setAttribute('x2', String(x2));
-    path.setAttribute('y1', String(y1));
-    path.setAttribute('y2', String(y2));
+    const place = () => {
+      const [x1, y1, x2, y2] = position();
+      path.setAttribute('x1', String(x1));
+      path.setAttribute('x2', String(x2));
+      path.setAttribute('y1', String(y1));
+      path.setAttribute('y2', String(y2));
+    };
+    place();
+    segments.push(place);
     path.setAttribute('stroke', color);
     path.setAttribute('vector-effect', 'non-scaling-stroke');
     path.setAttribute('stroke-linecap', line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt');
@@ -143,7 +149,7 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
       if (r > 0 && r < rows.length && owners[r - 1]?.[c] === owners[r]?.[c]) continue;
       const outer = r === 0 || r === rows.length;
       const line = preferBorder(border(r - 1, c, 'bottom', outer), border(r, c, 'top', outer));
-      stroke(x(c), ys[r]!, x(c + 1), ys[r]!, line, `h:${r}:${c}`);
+      stroke(() => [x(c), ys[r]!, x(c + 1), ys[r]!], line, `h:${r}:${c}`);
     }
   }
   for (let c = 0; c <= cols.length; c++) {
@@ -151,22 +157,26 @@ export function slideTableAppearance(base: Fields, slide: Fields, table: Fields,
       if (c > 0 && c < cols.length && owners[r]?.[c - 1] === owners[r]?.[c]) continue;
       const outer = c === 0 || c === cols.length;
       const line = preferBorder(border(r, c - 1, rtl ? 'left' : 'right', outer), border(r, c, rtl ? 'right' : 'left', outer));
-      stroke(x(c), ys[r]!, x(c), ys[r + 1]!, line, `v:${r}:${c}`);
+      stroke(() => [x(c), ys[r]!, x(c), ys[r + 1]!], line, `v:${r}:${c}`);
     }
   }
   for (const { row, col, lastRow, lastCol } of positions) {
-    const left = Math.min(x(col), x(lastCol + 1));
-    const right = Math.max(x(col), x(lastCol + 1));
-    stroke(left, ys[row]!, right, ys[lastRow + 1]!, border(row, col, 'diagonalDown', false)?.line, `diag-down:${row}:${col}`);
-    stroke(left, ys[lastRow + 1]!, right, ys[row]!, border(row, col, 'diagonalUp', false)?.line, `diag-up:${row}:${col}`);
+    const left = () => Math.min(x(col), x(lastCol + 1));
+    const right = () => Math.max(x(col), x(lastCol + 1));
+    stroke(() => [left(), ys[row]!, right(), ys[lastRow + 1]!], border(row, col, 'diagonalDown', false)?.line, `diag-down:${row}:${col}`);
+    stroke(() => [left(), ys[lastRow + 1]!, right(), ys[row]!], border(row, col, 'diagonalUp', false)?.line, `diag-up:${row}:${col}`);
   }
   if (defs.childElementCount) svg.prepend(defs);
   return { rtl, paintCell, borders: svg,
+    setTracks(widths: number[], heights: number[]) {
+      xs = offsets(widths, width);
+      ys = offsets(heights, height);
+      for (const place of segments) place();
+    },
     paintFrame: (node: HTMLElement) => paintDrawingBackground(node, tableFill, { width, height }, resource) };
 }
 
-function offsets(tracks: Fields[], field: 'height' | 'width', viewExtent: number): number[] {
-  const sizes = tracks.map(track => numeric(track[field]));
+function offsets(sizes: number[], viewExtent: number): number[] {
   const extent = sizes.reduce((sum, size) => sum + size, 0);
   if (!extent) return Array.from({ length: sizes.length + 1 }, (_, index) => index * viewExtent / (sizes.length || 1));
   let total = 0;

@@ -21,8 +21,17 @@ export function normalizePptxTablePaint(command, colors = {}) {
   return Object.freeze(paint);
 }
 
-export function pptxTablePaintRegion(matrix, row, column, borderTarget) {
+export function pptxTablePaintRegion(matrix, row, column, borderTarget, segment = false, rtl = false) {
   const origin = matrix[row]?.[column];
+  if (segment) {
+    if (!origin || !EDGE_TARGETS.slice(1).includes(borderTarget)) throw new Error('PPTX table border segment requires one cell side');
+    const before = borderTarget === (rtl ? 'right' : 'left');
+    const after = borderTarget === (rtl ? 'left' : 'right');
+    const covered = before ? origin.horizontalMerge : after ? matrix[row]?.[column + 1]?.horizontalMerge
+      : borderTarget === 'top' ? origin.verticalMerge : matrix[row + 1]?.[column]?.verticalMerge;
+    if (covered) throw new Error('PPTX table border segment crosses a merged cell');
+    return [{ row, column, sides: [borderTarget] }];
+  }
   if (!origin || origin.horizontalMerge || origin.verticalMerge) throw new Error('PPTX table paint needs a visible cell');
   const height = Math.max(1, origin.rowSpan ?? 1);
   const width = Math.max(1, origin.columnSpan ?? 1);

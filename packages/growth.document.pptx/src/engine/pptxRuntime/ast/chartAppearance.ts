@@ -23,7 +23,7 @@ type LegendPosition = (typeof PPTX_CHART_LEGEND_POSITIONS)[number];
 type ChartLabels = Readonly<Partial<Record<(typeof PPTX_CHART_LABEL_FLAGS)[number], boolean>> & {
   separator?: string; position?: string; hidden?: boolean;
 }>;
-type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean }>;
+type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean; layout?: ChartLayout }>;
 type ChartSeriesStyle = Readonly<{
   index: number; marker?: Readonly<{ symbol?: string; size?: number }>;
   labels?: ChartLabels; indices: readonly number[]; points: readonly ChartPointLabel[];
@@ -32,15 +32,25 @@ type ChartLayout = Readonly<{
   target?: string; xMode?: string; yMode?: string; wMode?: string; hMode?: string;
   x?: number; y?: number; width?: number; height?: number;
 }>;
+export type ChartLayoutElement = Readonly<{ kind: 'title' | 'legend' }>
+  | Readonly<{ kind: 'axis-title'; axis: PptxChartAxisRole }>
+  | Readonly<{ kind: 'label'; seriesIndex: number; pointIndex: number }>;
+type ChartElementPosition = Readonly<{ x: number; y: number }>;
 export type PptxChartAppearance = Readonly<{
   plot: 'column' | 'line';
   layout?: ChartLayout;
+  titlePresent?: boolean;
+  titleEditable?: boolean;
+  titleLayout?: ChartLayout;
   style?: number;
   canSetStyle?: boolean;
   canAddSeries?: boolean;
+  canFilterSeries?: boolean;
+  hiddenSeries?: readonly number[];
   axisTitles?: Readonly<Partial<Record<PptxChartAxisRole, string>>>;
   axisTitleTargets?: Readonly<Partial<Record<PptxChartAxisRole, Readonly<{ id: string; textEditable: boolean }>>>>;
-  legend?: Readonly<{ position: string; overlay: boolean }>;
+  axisTitleLayouts?: Readonly<Partial<Record<PptxChartAxisRole, ChartLayout>>>;
+  legend?: Readonly<{ position: string; overlay: boolean; layout?: ChartLayout }>;
   labels?: ChartLabels;
   valueAxisId?: string;
   valueAxisHasScaling?: boolean;
@@ -56,9 +66,12 @@ export type PptxChartAppearanceCommand = Target & (
   Readonly<{ kind: 'presentation.setChartType'; chartType: PptxChartType }> |
   Readonly<{ kind: 'presentation.setChartLayout'; mode: 'automatic' | 'compact' }> |
   Readonly<{ kind: 'presentation.setChartStyle'; style: number }> |
+  Readonly<{ kind: 'presentation.setChartTitle'; text: string }> |
+  Readonly<{ kind: 'presentation.setChartElementPosition'; element: ChartLayoutElement; position: ChartElementPosition }> |
+  Readonly<{ kind: 'presentation.setChartSeriesFilter'; hiddenSeries: readonly number[] }> |
   Readonly<{ kind: 'presentation.setChartAxisTitle'; axis: PptxChartAxisRole; axisId?: string; text: string }> |
   Readonly<{ kind: 'presentation.setChartLegend'; position: LegendPosition | null }> |
-  (Readonly<{ kind: 'presentation.setChartDataLabels' }> & LabelSettings) |
+  (Readonly<{ kind: 'presentation.setChartDataLabels'; seriesIndex?: number }> & LabelSettings) |
   Readonly<{ kind: 'presentation.setChartPointLabel'; seriesIndex: number; pointIndex: number; text: string }> |
   Readonly<{ kind: 'presentation.setChartMarker'; seriesIndex: number; symbol: PptxChartMarkerSymbol; size: number }> |
   Readonly<{ kind: 'presentation.setChartLogScale'; axisId?: string; base: number | null }> |
@@ -69,9 +82,12 @@ export type PptxChartAppearanceEdit = Target & (
   Readonly<{ kind: 'chartPlotType'; chartType: PptxChartType }> |
   Readonly<{ kind: 'chartLayout'; layout: typeof PPTX_COMPACT_CHART_LAYOUT | null }> |
   Readonly<{ kind: 'chartStyle'; style: number }> |
+  Readonly<{ kind: 'chartTitle'; text: string }> |
+  Readonly<{ kind: 'chartElementPosition'; element: ChartLayoutElement; position: ChartElementPosition }> |
+  Readonly<{ kind: 'chartSeriesFilter'; hiddenSeries: readonly number[] }> |
   Readonly<{ kind: 'chartAxisTitle'; axis: PptxChartAxisRole; axisId: string; text: string | null }> |
   Readonly<{ kind: 'chartLegend'; position: LegendPosition | null }> |
-  Readonly<{ kind: 'chartLabels'; labels: LabelSettings }> |
+  Readonly<{ kind: 'chartLabels'; seriesIndex?: number; labels: LabelSettings }> |
   Readonly<{ kind: 'chartPointLabel'; seriesIndex: number; pointIndex: number; text: string; position: 'outEnd' | 't' }> |
   Readonly<{ kind: 'chartSeriesMarker'; seriesIndex: number; marker: PptxChartMarker }> |
   Readonly<{ kind: 'chartValueScale'; axisId: string; base: number | null }> |
@@ -84,10 +100,12 @@ const commandKinds = new Set<string>([
   'presentation.setChartMarker', 'presentation.setChartLogScale', 'presentation.setChartMinorGridlines', 'presentation.setChartDataTable',
   'presentation.setChartType', 'presentation.setChartLayout', 'presentation.setChartStyle', 'presentation.setChartAxisTitle',
   'presentation.setChartLegend', 'presentation.setChartDataLabels', 'presentation.setChartPointLabel',
+  'presentation.setChartTitle', 'presentation.setChartElementPosition', 'presentation.setChartSeriesFilter',
 ]);
 const editKinds = new Set<string>([
   'chartSeriesMarker', 'chartValueScale', 'chartMinorGridlines', 'chartDataTable',
   'chartPlotType', 'chartLayout', 'chartStyle', 'chartAxisTitle', 'chartLegend', 'chartLabels', 'chartPointLabel',
+  'chartTitle', 'chartElementPosition', 'chartSeriesFilter',
 ]);
 
 export function isPptxChartAppearanceCommand(kind: string): kind is PptxChartAppearanceCommand['kind'] {

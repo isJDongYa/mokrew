@@ -25,7 +25,7 @@ export function preparePptxPictureInput(command) {
 }
 
 export function createPptxPictureMarkup(profile, shape, blip) {
-  const { id, name, bounds, description } = shape;
+  const { id, name, bounds, description, crop } = shape;
   const p = profile.presentationml;
   const a = profile.drawingml;
   return ooxmlElement(ooxmlName('p', 'pic', p), [
@@ -42,6 +42,8 @@ export function createPptxPictureMarkup(profile, shape, blip) {
     ]),
     ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
       blip,
+      ...(crop ? [ooxmlElement(ooxmlName('a', 'srcRect', a), Object.entries(crop).map(([key, value]) =>
+        ({ name: plain(key), value: String(value) })))] : []),
       ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
     ]),
     ooxmlElement(ooxmlName('p', 'spPr', p), [], [

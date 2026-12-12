@@ -96,18 +96,19 @@ export async function checkPptxSlideRosterDesktop(context) {
   const nativeLayout = source.layouts.find(layout => layout.name === 'Section Header');
   assert.ok(nativeLayout);
   await pick('256');
-  await hit('open the native slide layout menu', control('新建幻灯片'));
-  await hit('insert a blank slide bound to the Section Header layout', option('Section Header'));
+  await hit('open the native slide layout menu', control('新建幻灯片选项'));
+  await hit('insert a slide with the native Section Header placeholders', option('Section Header'));
   const created = await observed(async () => (await read()).slides.find(slide => !authoredIds.includes(slide.id)),
     'see the exact new slide in the current AST');
   assert.equal(created.layout.partPath, nativeLayout.partPath);
-  assert.equal(created.directElements.length, 0);
+  const placeholders = slide => slide.directElements.map(node => [node.placeholder?.type, node.placeholder?.index ?? 0]);
+  assert.deepEqual(placeholders(created), [['title', 0], ['body', 1]]);
   await pick(created.id);
   await shot('pptx-14-inserted-blank-native-layout');
   const laidOut = await snapshot('selected-layout', (deck, zip) => {
     const slide = deck.slides.find(slide => slide.id === created.id);
     assert.equal(slide.layout.partPath, nativeLayout.partPath);
-    assert.equal(slide.directElements.length, 0);
+    assert.deepEqual(placeholders(slide), placeholders(created));
     assert.ok(zip[slide.partPath]);
   });
   const physicalSlide = laidOut.slides.find(slide => slide.id === created.id).partPath;

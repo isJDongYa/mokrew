@@ -12,6 +12,7 @@ import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { readDrawingShapeGeometry, readDrawingTextWarpProperties } from '@mokrew/document/drawing/shape-geometry';
 import { editablePptxPlotType } from './chartTypes.js';
 import { readPptxChartAppearance } from './chartAppearance.js';
+import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
 import { readPptxChartSeriesSources } from '../parser/chartSources.js';
 import {
   chartExtensionNamespace, readPptxChartAxes, readPptxChartExtension, readPptxChartStyleParts, readPptxTransitionalChartProperties,
@@ -22,6 +23,7 @@ import { sourcePptxDrawing3dMarkup } from '../parser/markup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { pptxRelationshipsFor } from './package.js';
 import { parsePptxDiagram, projectPptxDiagramMarkup } from './diagramModel.js';
+import { drawingNamespace as diagramDrawingNamespace } from './diagramParts.js';
 import { readPptxDecorativeObject } from './decorativeObjects.js';
 import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrackId } from './tableTracks.js';
@@ -638,7 +640,9 @@ function parseGraphicFrame(node, context) {
   const graphic = childrenIn(node, 'graphic', drawingNamespace);
   const graphicData = childrenIn(graphic, 'graphicData', drawingNamespace);
   const uri = attribute(graphicData, 'uri') ?? '';
-  const common = { ...identity, locks: parseDrawingLocks(node), ...parseTransform(node), graphicUri: uri };
+  const placeholder = parsePlaceholder(node);
+  const common = { ...identity, locks: parseDrawingLocks(node), ...parseTransform(node), graphicUri: uri,
+    ...(placeholder ? { placeholder } : {}) };
   const ole = elementChildren(graphicData).find(child => child.name.localName === 'oleObj'
     && child.name.namespaceUri === node.name.namespaceUri);
   if (ole) {
@@ -789,6 +793,7 @@ function parseIdentity(node, context) {
   const drawing = node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   return compact({
     id: attribute(properties, 'id') ?? '',
+    diagramModelId: node.name.namespaceUri === diagramDrawingNamespace ? attribute(node, 'modelId') : undefined,
     name: attribute(properties, 'name') ?? '',
     title: attribute(properties, 'title'),
     description: attribute(properties, 'descr'),
@@ -826,7 +831,7 @@ function parsePlaceholder(node) {
   const placeholder = firstDescendant(firstDescendant(node, 'nvPr'), 'ph');
   if (!placeholder) return undefined;
   return Object.freeze(compact({
-    type: attribute(placeholder, 'type') ?? 'body',
+    type: attribute(placeholder, 'type') ?? 'obj',
     index: optionalInteger(attribute(placeholder, 'idx')),
     size: attribute(placeholder, 'sz'),
     orientation: attribute(placeholder, 'orient'),
@@ -1043,6 +1048,8 @@ function parseEffects(shapeProperties, theme) {
     ...parseColorNode(elementChildren(effect).find(isColorNode), theme),
   }))));
 }
+
+export { parseColorNode as parsePptxColorNode };
 
 function parseColorNode(node, theme) {
   if (!node) return {};
@@ -1394,8 +1401,8 @@ function parseChart(entries, partPath, packageModel) {
   const chartNode = plotsSource[0];
   const chartType = chartTypeName(chartNode?.name.localName);
   const workbook = chartWorkbook(root, packageModel ? pptxRelationshipsFor(packageModel, partPath) : []);
-  const seriesFor = (plot) => Object.freeze(elementChildren(plot, 'ser').map((seriesNode, index) => {
-    const sources = readPptxChartSeriesSources(seriesNode);
+  const seriesFor = (plot) => Object.freeze(pptxChartSeriesNodes(plot).map((seriesNode, index) => {
+    const sources = readPptxChartSeriesSources(seriesNode, plot.name.namespaceUri);
     return Object.freeze({
     index: integer(attribute(firstChild(seriesNode, 'idx'), 'val'), index),
     order: integer(attribute(firstChild(seriesNode, 'order'), 'val'), index),
@@ -1415,7 +1422,7 @@ function parseChart(entries, partPath, packageModel) {
     series: index === 0 ? series : seriesFor(plot),
   }));
   const axes = readPptxChartAxes(plotArea);
-  const titleNode = firstDescendant(firstDescendant(root, 'chart'), 'title');
+  const titleNode = firstChild(firstChild(root, 'chart'), 'title');
   const titleFormula = elementText(firstDescendant(firstChild(firstChild(titleNode, 'tx'), 'strRef'), 'f')).trim() || undefined;
   const compatibility = packageModel && readPptxTransitionalChartProperties(entries, packageModel, partPath, root);
   const editableWorkbook = workbook?.kind === 'embedded' && /\.xlsx$/iu.test(workbook.partPath) && entries.has(workbook.partPath)

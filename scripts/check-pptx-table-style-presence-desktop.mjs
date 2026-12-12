@@ -1,3 +1,4 @@
+import { replaceSlideTextInput, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -16,7 +17,7 @@ export const pptxTableStylePresenceFixtures = variants.map(variant =>
 
 export async function checkPptxTableStylePresenceDesktop(context) {
   const { openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, hit, valueOf, ui, shot,
-    resize, host, project, savedChecklistSamples, toggleMax, pressEnter, call } = context;
+    resize, host, project, savedChecklistSamples, toggleMax, call } = context;
 
   const current = async () => (await host.runtime.dispatch('document.preview', { id:await activeDocument() })).content.presentation;
   const firstTable = async () => (await current()).slides[0].elements.find(shape => shape.id === '6');
@@ -116,14 +117,14 @@ export async function checkPptxTableStylePresenceDesktop(context) {
     const identity = inline.meta.nodeId;
     await showPage(1);
     await hit('switch the table witness to native editing', 'button.document-mode[aria-label="编辑"]');
-    const editor = target + ' textarea.document-inline-input';
+    const editor = target + slideTextEditor;
     await until(() => evaluate(`(() => {
       const td = ${ui(target)};
       if (!td) return false;
-      if (!td.querySelector('textarea')) td.dispatchEvent(new KeyboardEvent('keydown', { key:'F2', bubbles:true }));
-      return Boolean(td.querySelector('textarea'));
+      if (!td.matches(${JSON.stringify(slideTextEditor)})) td.dispatchEvent(new KeyboardEvent('keydown', { key:'F2', bubbles:true }));
+      return Boolean(td.matches(${JSON.stringify(slideTextEditor)}));
     })()`), 'open native text editing after the table is mounted');
-    await pressEnter(editor, edited);
+    await replaceSlideTextInput(context, editor, edited);
     await until(async () => (await firstTable()).rows[1].cells[1].text === edited, 'the same cell changed in the current AST');
     assert.deepEqual(readFileSync(input), originalBytes);
     await saveDocument();

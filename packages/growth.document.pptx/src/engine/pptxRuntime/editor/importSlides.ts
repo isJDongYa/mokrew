@@ -19,20 +19,25 @@ import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js'
 import { freezePptxTiming } from '../ast/timingModel.js';
 import { writePptxImportedSlides } from '../compiler/importSlides.js';
 
-const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+export const maxPptxSlideImportBytes = 20 * 1024 * 1024;
 const MASTER_ID_START = 2_147_483_648;
 
-export function importPptxAstSlides(entries, previousAst, command) {
-  if (typeof command.dataBase64 !== 'string' || !command.dataBase64.length
-      || command.dataBase64.length > Math.ceil(MAX_SOURCE_BYTES / 3) * 4) {
+export function pptxSlideImportBytes(dataBase64) {
+  if (typeof dataBase64 !== 'string' || !dataBase64.length
+      || dataBase64.length > Math.ceil(maxPptxSlideImportBytes / 3) * 4) {
     throw new TypeError('PPTX source must be a Base64 presentation of at most 20 MiB');
   }
-  if (!['source', 'destination'].includes(command.theme)) throw new TypeError('PPTX import requires a theme choice');
-  const input = Buffer.from(command.dataBase64, 'base64');
-  if (input.toString('base64') !== command.dataBase64 || input.byteLength > MAX_SOURCE_BYTES) {
+  const input = Buffer.from(dataBase64, 'base64');
+  if (input.toString('base64') !== dataBase64 || input.byteLength > maxPptxSlideImportBytes) {
     throw new TypeError('Invalid PPTX import data');
   }
-  const source = readOoxmlArchive(input, { maxCompressedBytes: MAX_SOURCE_BYTES });
+  return input;
+}
+
+export function importPptxAstSlides(entries, previousAst, command) {
+  const input = pptxSlideImportBytes(command.dataBase64);
+  if (!['source', 'destination'].includes(command.theme)) throw new TypeError('PPTX import requires a theme choice');
+  const source = readOoxmlArchive(input, { maxCompressedBytes: maxPptxSlideImportBytes });
   validatePptxPackageForSave(source);
   const from = inspectPptxPackage(source);
   const into = inspectPptxPackage(entries);
@@ -107,6 +112,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
   function layoutFor(part) {
     const known = namedLayouts.get(part);
     if (known) return known;
+    if (command.preferExistingLayout === true && destinationLayouts.some(layout => layout.partPath === part)) return part;
     const sourceRoot = root(load(source, part));
     const name = attribute(firstChildInNamespace(sourceRoot, 'cSld', presentationml), 'name')?.toLocaleLowerCase();
     const type = attribute(sourceRoot, 'type') ?? 'cust';
@@ -132,6 +138,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
     const part = copyQueue[index];
     const copied = imported.get(part);
     const omittedLinks = new Set();
+    const omittedSlides = new Set();
     const relationships = [];
     for (const relationship of pptxRelationshipsFor(from.packageModel, part)) {
       if (relationship.targetMode === 'External') {
@@ -147,6 +154,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
       }
       if (unselected.has(target)) {
         omittedLinks.add(relationship.id);
+        omittedSlides.add(relationship.id);
         continue;
       }
       let destination;
@@ -164,7 +172,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
     const isLegacyComments = type?.endsWith('.comments+xml');
     if (omittedLinks.size || isLegacyComments || (useDestination && isSlide)) {
       const copiedDocument = load(source, part);
-      if (omittedLinks.size) removeImportedLinks(copiedDocument, omittedLinks, relationshipAttributes);
+      if (omittedLinks.size) removeImportedLinks(copiedDocument, omittedLinks, omittedSlides, relationshipAttributes);
       if (useDestination && isSlide) useDestinationColorMapping(copiedDocument, into.profile);
       if (isLegacyComments) {
         legacyAuthorIds ??= importLegacyAuthors();
@@ -334,14 +342,19 @@ function selectSlides(slides, numbers) {
   return numbers.map(page => slides[page - 1]);
 }
 
-function removeImportedLinks(document, ids, namespace) {
+function removeImportedLinks(document, ids, slideIds, namespace) {
   const remove = [];
   visitOoxmlElements(document, node => {
-    if (!node.attributes.some(({ name, value }) => name.namespaceUri === namespace && ids.has(value))) return;
-    if (['hlinkClick', 'hlinkHover', 'hlinkMouseOver'].includes(node.name.localName)) remove.push(node);
-    else for (const { name, value } of [...node.attributes]) {
-      if (name.namespaceUri === namespace && ids.has(value)) setOoxmlAttribute(node, name, undefined);
+    const omitted = node.attributes.filter(({ name, value }) => name.namespaceUri === namespace && ids.has(value));
+    if (!omitted.length) return;
+    if (['hlinkClick', 'hlinkHover', 'hlinkMouseOver'].includes(node.name.localName)) {
+      if (!omitted.some(({ value }) => slideIds.has(value))) {
+        remove.push(node);
+        return;
+      }
+      setOoxmlAttribute(node, ooxmlName('', 'action', ''), 'ppaction://hlinksldjump');
     }
+    for (const { name } of omitted) setOoxmlAttribute(node, name, undefined);
   });
   for (const node of remove) {
     const parent = findParent(document, node);

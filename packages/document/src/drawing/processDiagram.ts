@@ -76,6 +76,37 @@ export function canInsertProcessNode(root, cache) {
     return Boolean(model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId'))));
 }
 
+export function canDeleteProcessNode(root, cache) {
+    const model = processModel(root);
+    return Boolean(model && model.hierarchy.length > 2
+        && processCache(cache, model.orderedLabels.map(label => get(label, 'destId'))));
+}
+
+export function deleteProcessNode(root, cache, nodeId) {
+    const model = processModel(root);
+    const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
+    if (!model || !drawing || model.hierarchy.length <= 2) throw new Error('This process must retain at least two editable nodes');
+    const { points, connections, byId, hierarchy, orderedLabels, branch } = model;
+    const index = hierarchy.findIndex(edge => get(edge, 'destId') === nodeId);
+    if (index < 0) throw new Error('The selected process node is unavailable');
+    const edge = hierarchy[index];
+    const separatorIndex = Math.min(index, hierarchy.length - 2) * 2 + 1;
+    const separator = children(connections).find(item => get(item, 'type') === 'presParOf'
+        && get(item, 'srcId') === get(branch, 'srcId') && integer(item, 'srcOrd') === separatorIndex);
+    const separatorId = get(separator, 'destId');
+    if (!separatorId || get(find(byId.get(separatorId), 'prSet'), 'presName') !== 'sibTrans')
+        throw new Error('The selected process node has no compatible presentation separator');
+    const removed = new Set([nodeId, get(edge, 'parTransId'), get(edge, 'sibTransId'), get(orderedLabels[index], 'destId'), separatorId]);
+    points.children = points.children.filter(point => point.kind !== 'element' || !removed.has(modelId(point)));
+    connections.children = connections.children.filter(link => link.kind !== 'element'
+        || !removed.has(get(link, 'srcId')) && !removed.has(get(link, 'destId')));
+    const remaining = hierarchy.filter((_, position) => position !== index);
+    orderProcessNodes(points, connections, branch, remaining);
+    const drawingNode = drawing.geometry[index].shape;
+    drawing.tree.children = drawing.tree.children.filter(item => item !== drawingNode);
+    sizeProcessCache(drawing, drawing.geometry.filter(item => item.shape !== drawingNode).map(item => item.shape));
+}
+
 export function insertProcessNode(root, cache, text, placement) {
     const model = processModel(root);
     const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
@@ -115,11 +146,18 @@ export function insertProcessNode(root, cache, text, placement) {
     );
     const clone = revise(drawing.geometry.at(-1).shape, { modelId: newPresentation });
     writeSingleText(clone, text);
-    const size = drawing.geometry.length;
-    const scale = (drawing.stride * (size - 1) + drawing.width) / (drawing.stride * size + drawing.width);
     const all = drawing.geometry.map(item => item.shape);
     all.splice(at, 0, clone);
-    if (at < hierarchy.length) orderInsertedNode(points, connections, branch, newPoint, newPresentation, at);
+    if (at < hierarchy.length) orderInsertedNode(points, connections, branch, newPoint, at);
+    sizeProcessCache(drawing, all);
+    const before = at < drawing.geometry.length ? drawing.tree.children.indexOf(drawing.geometry[at].shape)
+        : drawing.tree.children.indexOf(drawing.geometry.at(-1).shape) + 1;
+    drawing.tree.children.splice(before, 0, clone);
+}
+
+function sizeProcessCache(drawing, all) {
+    const scale = (drawing.stride * (drawing.geometry.length - 1) + drawing.width)
+        / (drawing.stride * (all.length - 1) + drawing.width);
     for (const [index, shape] of all.entries()) {
         const transform = find(find(shape, 'spPr'), 'xfrm');
         const offset = find(transform, 'off');
@@ -136,17 +174,18 @@ export function insertProcessNode(root, cache, text, placement) {
             q(labelExtent, 'cx', Math.round(integer(labelExtent, 'cx') * scale));
         }
     }
-    const before = at < drawing.geometry.length ? drawing.tree.children.indexOf(drawing.geometry[at].shape)
-        : drawing.tree.children.indexOf(drawing.geometry.at(-1).shape) + 1;
-    drawing.tree.children.splice(before, 0, clone);
 }
 
-function orderInsertedNode(points, connections, branch, newPoint, newPresentation, at) {
+function orderInsertedNode(points, connections, branch, newPoint, at) {
     const hierarchy = children(connections).filter(edge => !get(edge, 'type') || get(edge, 'type') === 'parOf')
         .sort((a, b) => integer(a, 'srcOrd') - integer(b, 'srcOrd'));
     const inserted = hierarchy.pop();
     if (get(inserted, 'destId') !== newPoint) throw new Error('Native process insertion could not connect the new node');
     hierarchy.splice(at, 0, inserted);
+    orderProcessNodes(points, connections, branch, hierarchy);
+}
+
+function orderProcessNodes(points, connections, branch, hierarchy) {
     const presentation = get(branch, 'srcId');
     const display = children(connections).filter(edge => get(edge, 'type') === 'presParOf' && get(edge, 'srcId') === presentation)
         .sort((a, b) => integer(a, 'srcOrd') - integer(b, 'srcOrd'));
@@ -155,12 +194,13 @@ function orderInsertedNode(points, connections, branch, newPoint, newPresentatio
     const byDestination = new Map(display.map(edge => [get(edge, 'destId'), edge]));
     const displayIds = new Map(children(connections).filter(edge => get(edge, 'type') === 'presOf')
         .map(edge => [get(edge, 'srcId'), get(edge, 'destId')]));
-    displayIds.set(newPoint, newPresentation);
     for (const [index, edge] of hierarchy.entries()) {
         q(edge, 'srcOrd', index);
         const label = displayIds.get(get(edge, 'destId'));
         q(byDestination.get(label), 'srcOrd', index * 2);
-        q(find(byId.get(label), 'prSet'), 'presStyleIdx', index);
+        const properties = find(byId.get(label), 'prSet');
+        q(properties, 'presStyleIdx', index);
+        q(properties, 'presStyleCnt', hierarchy.length);
         const separator = separators[index];
         if (separator) {
             q(separator, 'srcOrd', index * 2 + 1);

@@ -75,14 +75,25 @@ export class OfficeTools {
   }
 
   form(caption: Caption, glyph: string, fields: OfficeField[], run: ((values: Record<string, string>) => Fields | Promise<Fields>) | undefined,
-    anchorMode: 'element' | 'position' = 'element'): HTMLButtonElement {
-    return this.action(caption, glyph, anchor => {
+    anchorMode: 'element' | 'position' = 'element',
+    binding?: { begin: () => void; valid: () => boolean; focus: () => void; track: (dismiss: () => void) => void },
+    dialogFocus?: (anchor: HTMLElement) => (() => void) | undefined): HTMLButtonElement {
+    const control = this.action(caption, glyph, anchor => {
       if (!run) return;
-      this.app.form(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
+      binding?.begin();
+      if (binding && !binding.valid()) return;
+      binding?.focus();
+      const dismiss = this.app.form(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
-      })), async values => this.dispatch(await run(values)));
+      })), async values => {
+        const command = await run(values);
+        if (!binding || binding.valid()) await this.dispatch(command);
+      }, undefined, binding?.focus, dialogFocus && { label: this.label(caption), restoreFocus: dialogFocus(anchor) });
+      binding?.track(dismiss);
     }, { disabled: !run });
+    if (binding) control.dataset.slideFormatForm = '';
+    return control;
   }
 
   menu(caption: Caption, glyph: string, items: MenuAction[], compact = false,
@@ -202,7 +213,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   let current = localStorage.getItem(storage + ':tab') ?? 'home';
   let folded = localStorage.getItem(storage + ':fold') === 'true';
   let groupViews: RibbonGroup[] = [];
-  let groupPopup: { panel: HTMLElement; anchor: HTMLButtonElement; view: RibbonGroup } | undefined;
+  let groupPopup: { panel: HTMLElement; anchor: HTMLButtonElement; view: RibbonGroup; dismiss: () => void } | undefined;
   const tabButtons = new Map<string, HTMLButtonElement>();
   const activeTab = () => available.find(entry => entry.id === current) ?? available[0];
 
@@ -339,7 +350,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       trigger.inert = mode !== 'compact';
     });
     if (groupPopup?.panel.isConnected && (groupPopup.anchor === overflow
-      ? overflow.hidden || !groupPopup.view.slot.inert : groupPopup.anchor.inert)) app.popups.close();
+      ? overflow.hidden || !groupPopup.view.slot.inert : groupPopup.anchor.inert)) groupPopup.dismiss();
   }
 
   function openGroup(view: RibbonGroup, anchor: HTMLButtonElement): void {
@@ -350,14 +361,14 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     popup.append(frame);
     frame.inert = false;
     popupAnchors.set(popup, anchor);
-    groupPopup = { panel: popup, anchor, view };
     anchor.setAttribute('aria-expanded', 'true');
-    app.popups.open(anchor, popup, true, false, 'bottom', () => {
+    const dismiss = app.popups.open(anchor, popup, true, false, 'bottom', () => {
       if (groupPopup?.panel === popup) groupPopup = undefined;
       slot.append(frame);
       frame.inert = slot.dataset.officeGroup !== 'inline';
       anchor.setAttribute('aria-expanded', 'false');
     });
+    groupPopup = { panel: popup, anchor, view, dismiss };
     popup.querySelector<HTMLElement>(':is(button, select, input):not(:disabled)')?.focus({ preventScroll: true });
   }
 
@@ -396,7 +407,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   });
 
   function paint(): void {
-    if (groupPopup?.panel.isConnected) app.popups.close();
+    groupPopup?.dismiss();
     const selected = activeTab();
     const active = document.activeElement;
     const refocus = tabs.contains(active);
@@ -455,7 +466,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     activate,
     dispose: () => {
       observer.disconnect();
-      if (groupPopup?.panel.isConnected) app.popups.close();
+      groupPopup?.dismiss();
     },
   };
 }

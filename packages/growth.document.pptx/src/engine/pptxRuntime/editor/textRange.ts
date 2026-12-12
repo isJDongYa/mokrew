@@ -19,7 +19,9 @@ import { editPptxMathSlot } from './math.js';
 
 const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
   'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties',
-  'presentation.setMathSlot']);
+  'presentation.setMathSlot', 'presentation.setShapeTextCharacters']);
+export const pptxCellTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.clearTextFormatting',
+  'presentation.setParagraphProperties']);
 
 const tokenNames = new Set(['r', 'fld', 'br']);
 const allowedStyles = new Set(['fontFamily', 'fontSize', 'bold', 'italic', 'underline', 'strike', 'baseline', 'spacing', 'highlight', 'color', 'textPaint', 'textOutline', 'textEffect']);
@@ -368,6 +370,27 @@ function textMarkupProfile(ast) {
   };
 }
 
+export function writePptxCellTextRange(body, command, profile) {
+  if (!pptxCellTextRangeCommands.has(command.kind) || command.style?.textPaint?.kind === 'image') {
+    throw new TypeError('Unsupported PPTX table-cell text format');
+  }
+  mutatePptxTextMarkup(body, { inspection: { profile } }, command, command.style);
+}
+
+export function projectPptxCellTextRange(ast, paragraphs, theme, command) {
+  const profile = textMarkupProfile(ast);
+  const body = createTextBody(paragraphs, profile);
+  const before = elementChildren(body, 'p').map(cloneOoxmlNode);
+  writePptxCellTextRange(body, command, profile);
+  const changed = elementChildren(body, 'p').map((paragraph, index) => !isDeepStrictEqual(paragraph, before[index]));
+  if (!changed.some(Boolean)) return undefined;
+  const formatted = parsePptxTextBody(body, theme).paragraphs;
+  return Object.freeze(paragraphs.map((paragraph, index) => !changed[index] ? paragraph
+    : Object.freeze(command.kind === 'presentation.setParagraphProperties'
+      ? { ...paragraph, ...formatted[index], runs: paragraph.runs }
+      : { ...paragraph, runs: formatted[index].runs })));
+}
+
 function editableTextMarkup(native, element, pending, profile) {
   if (!native?.syntax && !pending.has('textBody')) throw new Error('PPTX object has no text body');
   const body = native?.syntax ? cloneOoxmlNode(native.syntax) : createTextBody([], profile);
@@ -421,6 +444,8 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
     const sourceNodes = new WeakMap();
     const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
     mathFallback = editPptxMathSlot(effective, sourceNodes, native?.mathFallback, profile, command);
+  } else if (command.kind === 'presentation.setShapeTextCharacters') {
+    replaceEditableCharacters(body, nativeSlide, profile, command.replacements);
   } else if (updateSyntax) updateSyntax(body, profile);
   else mutatePptxTextMarkup(body, context, command, formatting);
   if (isDeepStrictEqual(body, beforeMarkup)) {
@@ -512,6 +537,31 @@ function projectTextBodyMarkup(body, nativeSlide, sourceNodes) {
   const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES,
     sourceNodes ? { onElement: (source, effective) => { sourceNodes.set(effective, source); } } : undefined);
   return firstOoxmlElement(projected.children[0], body.name.namespaceUri, 'txBody');
+}
+
+export function replaceEditableCharacters(body, nativeSlide, profile, replacements) {
+  if (!Array.isArray(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
+  const sourceNodes = new WeakMap();
+  const effective = projectTextBodyMarkup(body, nativeSlide, sourceNodes);
+  const map = textMap(effective, profile);
+  const updated = new Set();
+  for (const replacement of replacements) {
+    const { paragraphIndex, runIndex, expected, text } = replacement;
+    if (!Number.isSafeInteger(paragraphIndex) || paragraphIndex < 0 || !Number.isSafeInteger(runIndex) || runIndex < 0
+      || typeof expected !== 'string' || typeof text !== 'string' || /[\r\n]/u.test(text)) {
+      throw new TypeError('Invalid PPTX character replacement');
+    }
+    const projected = map.paragraphs[paragraphIndex]?.runs[runIndex]?.node;
+    const run = effective === body ? projected : sourceNodes.get(projected);
+    const properties = firstChild(run, 'rPr');
+    const value = firstChild(run, 't');
+    if (run?.name.localName !== 'r' || !value || firstChild(properties, 'hlinkClick') || firstChild(properties, 'hlinkMouseOver')) {
+      throw new Error('PPTX character replacement requires an editable text run');
+    }
+    if (updated.has(run) || elementText(value) !== expected) throw new Error('PPTX text run has changed');
+    updated.add(run);
+    if (expected !== text) setElementText(value, text);
+  }
 }
 
 function findTextShape(elements, id) {

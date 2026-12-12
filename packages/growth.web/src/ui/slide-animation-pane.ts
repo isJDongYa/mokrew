@@ -1,8 +1,9 @@
 import { button, element } from './dom.js';
-import { numeric, OfficeTools, officeLabel, records, stringValue } from './office-ribbon.js';
+import { numeric, object, OfficeTools, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption } from './office-ribbon.js';
 import { slideTargets, trackPointer } from './slide-canvas-controls.js';
-import { slideEffectDuration } from './slide-animation-playback.js';
+import { slideGestureReadout } from './slide-canvas-coordinates.js';
+import { slideAnimationMediaBookmark, slideAnimationTimeline, supportedSlideEffect } from './slide-animation-playback.js';
 import type { Workbench } from './web.js';
 
 export const animationPresets: readonly OfficeOption[] = [
@@ -15,26 +16,6 @@ export const animationStarts: readonly OfficeOption[] = [
 ];
 const defaultPath = 'M 0 0 L 0.25 0 E';
 const defaultColor = '#D97634';
-
-function timeline(effects: Fields[]) {
-  let previous = { start: 0, end: 0 };
-  const interactive = new Map<unknown, typeof previous>();
-  return effects.map(effect => {
-    const delay = Math.max(0, numeric(effect.delayMs));
-    const duration = Math.max(0, numeric(effect.durationMs ?? 500));
-    const byShape = effect.trigger === 'shapeClick';
-    const trigger = byShape ? effect.sequenceTrigger : effect.trigger;
-    if (!byShape && ['onClick', 'clickEffect'].includes(stringValue(trigger))) previous = { start: 0, end: 0 };
-    const last = byShape ? interactive.get(effect.triggerShapeId) ?? { start: 0, end: 0 } : previous;
-    const offset = trigger === 'afterPrevious' || trigger === 'afterEffect' ? last.end
-      : trigger === 'withPrevious' || trigger === 'withEffect' ? last.start : 0;
-    const start = (Number.isFinite(offset) ? offset : last.start) + delay;
-    const stop = start + slideEffectDuration(effect);
-    if (byShape) interactive.set(effect.triggerShapeId, { start, end: stop });
-    else if (effect.trigger !== 'mediaBookmark') previous = { start, end: stop };
-    return { start, delay, duration };
-  });
-}
 
 export function mountSlideAnimationMarkers(app: Workbench, node: HTMLElement, effects: readonly { id: string; order: number }[],
   activate: (id: string) => void): void {
@@ -53,8 +34,8 @@ export function mountSlideAnimationMarkers(app: Workbench, node: HTMLElement, ef
 }
 
 export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, slide: Fields,
-  preview: (effect: Fields) => void, dispatch: (command: Fields) => Promise<void>,
-  options: { signal: AbortSignal; active?: string; select: (effect: Fields) => void }): void {
+  preview: (effect?: Fields) => void, dispatch: (command: Fields) => Promise<void>,
+  options: { signal: AbortSignal; active?: string; select: (effect: Fields) => void; stopPreview: () => void }): void {
   const tools = new OfficeTools(app, dispatch);
   const effects = records(slide.animations);
   if (!effects.length) {
@@ -62,6 +43,18 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     return;
   }
   const shapes = slideTargets(records(slide.elements)).map(row => row.shape);
+  const byId = new Map(shapes.map(shape => [stringValue(shape.id), shape]));
+  const canPreview = (effect: Fields) => supportedSlideEffect(effect)
+    && (effect.trigger !== 'mediaBookmark' || Boolean(slideAnimationMediaBookmark(effect, byId)));
+  const playback = element('div', 'office-row office-slide-animation-preview-controls');
+  const playAll = button(tools.label(['预览本页动画', 'Preview slide animations']), () => preview(), 'play');
+  playAll.dataset.slideAnimationPreview = '';
+  playAll.disabled = !effects.some(canPreview);
+  const stop = button(tools.label(['停止动画预览', 'Stop animation preview']), options.stopPreview, 'square');
+  stop.dataset.slidePreviewStop = 'animation';
+  stop.disabled = true;
+  playback.append(playAll, stop);
+  parent.append(playback);
   const triggerOptions: OfficeOption[] = [['', ['使用开始方式', 'Use start setting']], ...shapes.map(shape => {
     const id = stringValue(shape.id);
     const name = stringValue(shape.name || shape.text || id);
@@ -69,35 +62,61 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
   })];
   const field = (id: string, label: Caption, value: unknown, type = 'text', options?: readonly OfficeOption[]): OfficeField =>
     ({ id, label, value: stringValue(value), type, options });
-  const timings = timeline(effects);
-  const scale = Math.max(1_000, Math.ceil(Math.max(...timings.map(item => item.start + item.duration)) * 1.2 / 500) * 500);
+  const timings = slideAnimationTimeline(effects);
+  const readout = slideGestureReadout(parent);
   const ruler = element('div', 'office-slide-animation-ruler');
   ruler.setAttribute('aria-hidden', 'true');
-  for (const time of [0, scale / 2, scale]) ruler.append(element('span', '', (time / 1000) + ' s'));
+  const ticks = Array.from({ length: 3 }, () => element('span'));
+  ruler.append(...ticks);
   parent.append(ruler);
-  const setFocus = (id: string) => {
-    for (const row of parent.querySelectorAll<HTMLElement>('[data-slide-animation]')) {
-      row.classList.toggle('slide-animation-current', row.dataset.slideAnimation === id);
+  const bars: { bar: HTMLElement; label: HTMLElement }[] = [];
+  let scale = 1000;
+  function paintTimeline(plan: ReturnType<typeof slideAnimationTimeline>): void {
+    const extent = plan.reduce((maximum, item) => Math.max(maximum, Number.isFinite(item.end) ? item.end : item.start + item.duration), 0);
+    scale = Math.max(1000, Math.ceil(extent * 1.25 / 500) * 500);
+    for (const [index, tick] of ticks.entries()) tick.textContent = (index * scale / 2000) + ' s';
+    for (const [index, { start, delay, duration }] of plan.entries()) {
+      const view = bars[index]!;
+      view.bar.style.insetInlineStart = (start / scale * 100) + '%';
+      view.bar.style.width = (duration / scale * 100) + '%';
+      const label = viewLabel({ delayMs: delay, durationMs: duration });
+      view.label.textContent = label;
+      view.bar.title = label;
     }
-  };
+  }
   for (const [index, effect] of effects.entries()) {
     const id = stringValue(effect.id);
     const name = animationPresets.find(([preset]) => preset === effect.preset)?.[1];
-    const target = shapes.find(shape => shape.id === effect.targetShapeId);
+    const target = byId.get(stringValue(effect.targetShapeId));
     const title = (index + 1) + ' · ' + (name ? tools.label(name) : stringValue(effect.preset)) + ' · '
       + stringValue(target?.name || target?.text || effect.targetShapeId);
     const row = element('section', 'office-property slide-animation-row');
     row.dataset.slideAnimation = id;
     row.classList.toggle('slide-animation-current', options.active === id);
     const heading = element('div', 'office-slide-animation-heading');
-    const select = button(title, () => { setFocus(id); options.select(effect) }, undefined, 'office-slide-animation-name');
+    const select = button(title, () => options.select(effect), undefined, 'office-slide-animation-name');
+    select.dataset.animationControl = 'select';
+    select.setAttribute('aria-pressed', String(options.active === id));
     const grip = button(tools.label(['拖动调整动画顺序', 'Drag to reorder animation']), () => {}, 'grip-vertical', 'office-slide-animation-grip');
+    grip.dataset.animationControl = 'order';
     grip.disabled = effects.length < 2;
     heading.append(grip, select);
+    const nativeTrigger = stringValue(effect.trigger);
+    const byBookmark = nativeTrigger === 'mediaBookmark';
+    const triggerShape = triggerOptions.find(([id]) => id && id === effect.triggerShapeId);
+    const startKey = ({ clickEffect: 'onClick', withEffect: 'withPrevious', afterEffect: 'afterPrevious' })[nativeTrigger] ?? nativeTrigger;
+    const startCaption = animationStarts.find(([id]) => id === startKey)?.[1];
+    const startText = nativeTrigger === 'shapeClick' ? tools.label(['单击对象', 'On object click']) + ' · '
+      + (triggerShape ? tools.label(triggerShape[1]) : stringValue(effect.triggerShapeId))
+      : byBookmark ? tools.label(['媒体书签', 'Media bookmark']) + ' · ' + stringValue(object(effect.mediaBookmarkTrigger).bookmarkName)
+      : startCaption ? tools.label(startCaption) : startKey;
+    const startLabel = element('span', 'office-slide-animation-start', startText);
     const toolbar = element('div', 'office-row');
     const fields = [
-      field('start', ['开始', 'Start'], effect.trigger === 'shapeClick' ? 'onClick' : effect.trigger, 'text', animationStarts),
-      field('target', ['单击对象触发', 'Trigger on object click'], effect.triggerShapeId, 'text', triggerOptions),
+      ...(byBookmark ? [] : [
+        field('start', ['开始', 'Start'], effect.trigger === 'shapeClick' ? 'onClick' : effect.trigger, 'text', animationStarts),
+        field('target', ['单击对象触发', 'Trigger on object click'], effect.triggerShapeId, 'text', triggerOptions),
+      ]),
       field('delay', ['延迟（毫秒）', 'Delay (ms)'], effect.delayMs ?? 0, 'number'),
       field('duration', ['持续（毫秒）', 'Duration (ms)'], effect.durationMs ?? 500, 'number'),
       field('repeat', ['重复次数', 'Repetitions'], effect.repeatTimes ?? 1, 'number'),
@@ -112,15 +131,38 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
       ]));
     }
     const command = (kind: string, values: Fields = {}): Fields => ({ kind, slideId: slide.id, animationId: id, ...values });
+    row.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || !(event.target instanceof Element)
+        || event.target.closest('input,textarea,select,[contenteditable=true]')) return;
+      const modifier = event.metaKey || event.ctrlKey;
+      if (modifier && ['a','c','x','v'].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (!modifier && !event.shiftKey && ['Delete','Backspace'].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) app.act(() => dispatch(command('presentation.removeAnimation')));
+      }
+    }, { signal: options.signal });
+    const play = tools.action(['预览动画', 'Preview animation'], 'play', () => preview(effect), {
+      compact: true, pressed: false, disabled: !canPreview(effect),
+    });
+    play.dataset.slideAnimationPreview = id;
+    play.dataset.animationControl = 'preview';
     toolbar.append(
-      tools.action(['预览动画', 'Preview animation'], 'play', () => preview(effect), { compact: true }),
-      tools.form(['动画选项', 'Animation options'], 'sliders-horizontal', fields, effect.trigger === 'mediaBookmark' ? undefined : values => {
+      play,
+      tools.form(['动画选项', 'Animation options'], 'sliders-horizontal', fields, values => {
         const trigger = values.target ? 'shapeClick' : values.start;
+        const repeatTimes = Number(values.repeat);
+        const accelerate = Number(values.accelerate);
+        const decelerate = Number(values.decelerate);
         const timing: Fields = {
-          ...(trigger === effect.trigger && (values.target || undefined) === effect.triggerShapeId ? {}
+          ...(byBookmark || trigger === effect.trigger && (values.target || undefined) === effect.triggerShapeId ? {}
             : { trigger, triggerShapeId: values.target || null }),
           delayMs: Number(values.delay), durationMs: Number(values.duration),
-          repeatTimes: Number(values.repeat), accelerate: Number(values.accelerate), decelerate: Number(values.decelerate),
+          ...(repeatTimes === (effect.repeatTimes ?? 1) ? {} : { repeatTimes }),
+          ...(accelerate === numeric(effect.accelerate) ? {} : { accelerate }),
+          ...(decelerate === numeric(effect.decelerate) ? {} : { decelerate }),
         };
         if (values.path) timing.motionPath = values.path;
         if (values.color) timing.color = values.color;
@@ -136,63 +178,81 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     const bar = element('div', 'office-slide-animation-bar');
     const timing = timings[index]!;
     const timeLabel = element('span', 'office-slide-animation-time');
-    const place = (delay: number, duration: number) => {
-      bar.style.left = Math.min(99, (timing.start - timing.delay + delay) / scale * 100) + '%';
-      bar.style.width = Math.min(100 - parseFloat(bar.style.left), duration / scale * 100) + '%';
-      timeLabel.textContent = (delay / 1000) + ' s · ' + (duration / 1000) + ' s';
-    };
-    place(timing.delay, timing.duration);
+    bars.push({ bar, label: timeLabel });
 
     if (effect.trigger !== 'mediaBookmark') {
-      const dragTiming = (duration: boolean) => {
-        const key = duration ? 'durationMs' : 'delayMs';
-        const label = tools.label(duration ? ['拖动调整持续时间', 'Drag to adjust duration']
-          : ['拖动调整延迟', 'Drag to adjust delay']);
+      const dragTiming = (mode: 'delay' | 'duration' | 'move', caption: Caption) => {
+        const label = tools.label(caption);
         const control = button(label, () => {}, undefined, 'icon-button office-slide-animation-time-handle');
         control.replaceChildren();
         control.title = label;
-        control.dataset.animationTiming = duration ? 'duration' : 'delay';
-        const value = duration ? timing.duration : timing.delay;
-        const apply = (next: number) => {
-          if (next === value || !row.isConnected) return;
-          app.act(() => dispatch(command('presentation.updateAnimation', { [key]: next })));
+        control.dataset.animationTiming = mode;
+        control.dataset.animationControl = mode;
+        const adjusted = (delta: number) => {
+          const clamp = (value: number, maximum = 2_147_483_647) => Math.round(Math.max(0, Math.min(maximum, value)));
+          const end = timing.delay + timing.duration;
+          if (mode === 'delay') {
+            const delayMs = Math.max(end - 2_147_483_647,
+              clamp(timing.delay + delta, Math.min(2_147_483_647, end - Math.min(1, timing.duration))));
+            return { delayMs, durationMs: end - delayMs };
+          }
+          return mode === 'move' ? { delayMs: clamp(timing.delay + delta), durationMs: timing.duration }
+            : { delayMs: timing.delay, durationMs: clamp(timing.duration + delta) };
+        };
+        const apply = (next: ReturnType<typeof adjusted>) => {
+          if (next.delayMs === timing.delay && next.durationMs === timing.duration || !row.isConnected) return;
+          app.act(() => dispatch(command('presentation.updateAnimation', {
+            ...(next.delayMs !== timing.delay ? { delayMs: next.delayMs } : {}),
+            ...(next.durationMs !== timing.duration ? { durationMs: next.durationMs } : {}),
+          })));
         };
         control.addEventListener('pointerdown', start => {
           if (start.button !== 0) return;
           start.preventDefault();
           const rect = rail.getBoundingClientRect();
           if (!rect.width) return;
-          const adjusted = (event: PointerEvent) => {
-            const delta = (event.clientX - start.clientX) * scale / rect.width;
-            return Math.round(Math.max(0, Math.min(2_147_483_647, value + delta)));
-          };
-          trackPointer(start, options.signal, event => {
-            const next = adjusted(event);
-            place(duration ? timing.delay : next, duration ? next : timing.duration);
+          const unit = scale / rect.width * (getComputedStyle(rail).direction === 'rtl' ? -1 : 1);
+          control.focus({ preventScroll: true });
+          if (start.isTrusted) control.setPointerCapture(start.pointerId);
+          let moved = false;
+          trackPointer(start, options.signal, (event, preview) => {
+            const distance = event.clientX - start.clientX;
+            if (!moved && Math.abs(distance) < 3) return;
+            moved = true;
+            preview(() => {
+              const next = adjusted(distance * unit);
+              paintTimeline(slideAnimationTimeline(effects.map(item => item === effect ? { ...item, ...next } : item)));
+              readout.show(viewLabel(next), event);
+            });
           }, event => {
-            place(timing.delay, timing.duration);
-            if (event) apply(adjusted(event));
+            readout.remove();
+            if (control.hasPointerCapture(start.pointerId)) control.releasePointerCapture(start.pointerId);
+            if (!row.isConnected) return;
+            paintTimeline(timings);
+            if (event && moved) apply(adjusted((event.clientX - start.clientX) * unit));
           });
         });
         control.addEventListener('keydown', event => {
           const step = Number(event.key === 'ArrowRight') - Number(event.key === 'ArrowLeft');
           if (!step) return;
           event.preventDefault();
-          apply(Math.max(0, value + step * (event.shiftKey ? 100 : 10)));
+          apply(adjusted(step * (event.shiftKey ? 100 : 10)));
         });
         return control;
       };
-      bar.append(dragTiming(false), dragTiming(true));
+      bar.append(dragTiming('move', ['拖动调整动画起点', 'Drag to move animation']),
+        dragTiming('delay', ['拖动调整延迟', 'Drag to adjust delay']),
+        dragTiming('duration', ['拖动调整持续时间', 'Drag to adjust duration']));
     }
     rail.append(bar);
-    row.append(heading, rail, timeLabel, toolbar);
+    row.append(heading, startLabel, rail, timeLabel, toolbar);
     parent.append(row);
 
     grip.addEventListener('pointerdown', start => {
       if (start.button !== 0) return;
       start.preventDefault();
+      grip.focus({ preventScroll: true });
       let moved = false;
-      let drop: number | undefined;
       const rows = [...parent.querySelectorAll<HTMLElement>('[data-slide-animation]')];
       const clear = () => {
         for (const candidate of rows) delete candidate.dataset.animationDrop;
@@ -209,13 +269,12 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         const before = at + Number(after);
         return before - Number(index < before);
       }
-      trackPointer(start, options.signal, event => {
+      trackPointer(start, options.signal, (event, preview) => {
         if (!moved && Math.abs(event.clientY - start.clientY) < 4) return;
         moved = true;
-        clear();
-        drop = destination(event);
+        preview(() => { clear(); destination(event) });
       }, event => {
-        if (event && moved) drop = destination(event);
+        const drop = event && moved ? destination(event) : undefined;
         clear();
         if (event && drop !== undefined && drop !== index && row.isConnected) {
           app.act(() => dispatch(command('presentation.moveAnimation', { position: drop })));
@@ -230,4 +289,8 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
       if (position >= 0 && position < effects.length) app.act(() => dispatch(command('presentation.moveAnimation', { position })));
     });
   }
+  paintTimeline(timings);
 }
+
+const viewLabel = ({ delayMs, durationMs }: { delayMs: number; durationMs: number }) =>
+  (delayMs / 1000) + ' s · ' + (durationMs / 1000) + ' s';

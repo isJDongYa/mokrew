@@ -2,6 +2,7 @@ import { readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/docume
 import type { ChartWorkbookCellValues } from '@mokrew/document/drawing/chart-workbook';
 import { stagedOfficeChartWorksheet } from '@mokrew/document/drawing/chart-creation';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { PptxChartSeriesSources, PptxChartSourceEdit } from '../ast/chartSources.js';
 import { withChartCache } from '../ast/chartSources.js';
 import { canUsePptxLogScale } from '../ast/chartAppearance.js';
@@ -26,6 +27,7 @@ type Appearance = Readonly<{
 }>;
 type ChartDrawing = Readonly<{
   type: string;
+  graphicUri?: string;
   chartType: string;
   sourceWorkbook?: Readonly<{ kind: string; partPath?: string }>;
   chartAppearance?: Appearance;
@@ -112,6 +114,7 @@ function withSeries(chart: ChartDrawing, series: readonly Series[], index: numbe
   const logScaleAllowed = canUsePptxLogScale(series, appearance.scale);
   return Object.freeze({ ...drawing, chartAppearance: Object.freeze({
     ...appearance, logScaleAllowed, series: Object.freeze(previous ? existing : [...existing, selected]),
+    canFilterSeries: chart.graphicUri === OOXML_NAMESPACE.chart && series.length > 1,
   }) });
 }
 

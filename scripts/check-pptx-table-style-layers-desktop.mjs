@@ -1,3 +1,4 @@
+import { replaceSlideTextInput, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -16,7 +17,7 @@ export const pptxTableStyleLayersFixtures = [fixture];
 
 export async function checkPptxTableStyleLayersDesktop(context) {
   const { openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, hit, valueOf, ui, shot,
-    resize, host, project, savedChecklistSamples, passed, pressEnter, call } = context;
+    resize, host, project, savedChecklistSamples, passed, call } = context;
   const input = join(project, name);
   const diskBefore = readFileSync(input);
   const observed = [];
@@ -150,14 +151,14 @@ export async function checkPptxTableStyleLayersDesktop(context) {
   await openPage(1);
   await hit('open native presentation editing for the table witness', 'button.document-mode[aria-label="编辑"]');
   const target = frame(1) + ' td[data-slide-cell="6:cell:1:1"][tabindex="-1"]';
-  const editor = target + ' textarea.document-inline-input';
+  const editor = target + slideTextEditor;
   await until(() => evaluate(`(() => {
     const td = ${ui(target)};
     if (!td) return false;
-    if (!td.querySelector('textarea')) td.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
-    return Boolean(td.querySelector('textarea'));
+    if (!td.matches(${JSON.stringify(slideTextEditor)})) td.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+    return Boolean(td.matches(${JSON.stringify(slideTextEditor)}));
   })()`), 'open the current AST cell after the edit surface is mounted');
-  await pressEnter(editor, edited);
+  await replaceSlideTextInput(context, editor, edited);
   await until(async () => tableModel(await state(), 1).rows[1].cells[1].text === edited, 'the current AST contains the cell text change');
   assert.deepEqual(readFileSync(input), diskBefore);
   await saveDocument();

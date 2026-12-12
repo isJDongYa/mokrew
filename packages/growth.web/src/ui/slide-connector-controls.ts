@@ -1,96 +1,250 @@
+import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
+import type { DrawingTransform } from '@mokrew/document/drawing/drawing-frame';
+import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
-import { slideShapeBounds, slideTargets, trackPointer } from './slide-canvas-controls.js';
+import { slideShapeBounds, slideTargets, suppressSlideGestureClick, trackPointer } from './slide-canvas-controls.js';
 import type { Workbench } from './web.js';
 
-type Point = { x:number; y:number };
-type Reference = { shapeId:string; index:number };
-type Candidate = Point & Reference;
-const svgNamespace = 'http://www.w3.org/2000/svg';
+type Point = { x: number; y: number };
+type Reference = { shapeId: string; index: number };
+type Endpoint = 'start' | 'end';
+type Site = { reference: Reference; shape: HTMLElement; vector: SVGSVGElement; position: DOMPoint };
+const namespace = 'http://www.w3.org/2000/svg';
+type ConnectorPreview = (moving?: ReadonlySet<HTMLElement>, drafts?: ReadonlyMap<HTMLElement, DrawingTransform>) => void;
+const followers = new WeakMap<HTMLElement, Set<ConnectorPreview>>();
 
-export function mountSlideConnectorHandles(app: Workbench, node: HTMLElement, canvas: HTMLElement, vector: SVGSVGElement,
-  shape: Fields, slide: Fields, signal: AbortSignal,
-  commit: (startConnection: Reference | null, endConnection: Reference | null) => void): void {
+export function isSlideLineShape(shape: Fields): boolean {
+  return shape.type === 'connector' || (shape.type === 'shape' && isStraightDrawingLinePreset(object(shape.geometry).preset));
+}
+
+export function previewFollowingSlideConnectors(canvas: HTMLElement, moving?: ReadonlySet<HTMLElement>,
+  drafts?: ReadonlyMap<HTMLElement, DrawingTransform>): void {
+  for (const update of followers.get(canvas) ?? []) update(moving, drafts);
+}
+
+export async function mountSlideConnectorHandles(app: Workbench, node: HTMLElement, canvas: HTMLElement, vector: SVGSVGElement,
+  shape: Fields, slide: Fields, size: { width: number; height: number }, signal: AbortSignal, commit: (command: Fields) => void): Promise<void> {
   const locks = object(shape.locks);
   if (locks.noMove || locks.noResize || locks.noRot || locks.noChangeAspect || locks.noEditPoints) return;
-  const handles = element('div','office-slide-connector-handles');
-  const own = stringValue(shape.id);
-  const target = slideTargets(records(slide.elements));
-  const eligible = target.filter(entry => entry.shape.id !== own && entry.shape.hidden !== true);
+  const { resolveDrawingShapeGeometry } = await import('@mokrew/document/drawing/shape-geometry-core');
+  if (signal.aborted) return;
+
+  const model = object(shape.geometry) as DrawingGeometrySource;
+  const bounds = slideShapeBounds(shape);
+  const inverted = model.preset === 'lineInv';
+  const connector = shape.type === 'connector';
+  const straight = !connector || model.preset === 'straightConnector1';
+  const localEndpoints = ({ bounds }: DrawingTransform) => ({
+    start: new DOMPoint(0, inverted ? bounds.height : 0), end: new DOMPoint(bounds.width, inverted ? 0 : bounds.height),
+  });
+  const authored: DrawingTransform = { bounds, rotation: numeric(shape.rotation),
+    flipHorizontal: Boolean(shape.flipHorizontal), flipVertical: Boolean(shape.flipVertical) };
+  const local = localEndpoints(authored);
   const connection = (data: unknown): Reference | null => {
     const link = object(data);
-    return typeof link.shapeId === 'string' && typeof link.index === 'number' ? { shapeId:link.shapeId,index:link.index } : null;
+    return typeof link.shapeId === 'string' && typeof link.index === 'number' ? { shapeId: link.shapeId, index: link.index } : null;
   };
-  const start = connection(shape.startConnection);
-  const end = connection(shape.endConnection);
-  const { width,height } = slideShapeBounds(shape);
-  for (const edge of ['start','end'] as const) {
-    const handle = element('button','office-slide-connector-handle');
+  const links = { start: connection(shape.startConnection), end: connection(shape.endConnection) };
+  const peers = new Map(slideTargets(records(slide.elements)).map(({ shape }) => [stringValue(shape.id), shape]));
+  const parentToLocal = ({ bounds, rotation, flipHorizontal, flipVertical }: DrawingTransform) =>
+    new DOMMatrix().translate(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+      .rotate(rotation ?? 0).scale(flipHorizontal ? -1 : 1, flipVertical ? -1 : 1)
+      .translate(-bounds.width / 2, -bounds.height / 2).inverse();
+  const originalParentToLocal = parentToLocal(authored);
+  const parentToScreen = (draft?: DrawingTransform) => {
+    const matrix = vector.getScreenCTM();
+    if (!matrix) return;
+    return new DOMMatrix([matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f])
+      .multiply(draft ? parentToLocal(draft) : originalParentToLocal);
+  };
+  const endpointAt = (edge: Endpoint, draft?: DrawingTransform) => {
+    const matrix = vector.getScreenCTM();
+    return matrix && (draft ? localEndpoints(draft) : local)[edge].matrixTransform(matrix);
+  };
+  function sites(target: Fields, only?: number, drafts?: ReadonlyMap<HTMLElement, DrawingTransform>): Site[] {
+    const id = stringValue(target.id);
+    if (!id || id === shape.id || target.hidden === true || (only === undefined && object(target.locks).noSelect)) return [];
+    const box = canvas.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(id) + '"]');
+    const geometry = box?.querySelector<SVGSVGElement>(':scope > .office-slide-geometry');
+    if (!box || !geometry || !geometry.getClientRects().length) return [];
+    const authored = object(target.geometry);
+    const draft = drafts?.get(box)?.bounds;
+    const before = draft && slideShapeBounds(target);
+    const geometrySources = draft && before && (draft.width !== before.width || draft.height !== before.height)
+      ? object(resolveDrawingShapeGeometry(authored as DrawingGeometrySource, draft.width, draft.height)) : authored;
+    return records(geometrySources.connections).flatMap((at, index) => only === undefined || only === index
+      ? [{ reference: { shapeId: id, index }, position: new DOMPoint(numeric(at.x), numeric(at.y)), shape: box, vector: geometry }] : []);
+  }
+  const attachedSite = (edge: Endpoint, drafts?: ReadonlyMap<HTMLElement, DrawingTransform>) => {
+    const link = links[edge];
+    const peer = link && peers.get(link.shapeId);
+    return peer && link ? sites(peer, link.index, drafts)[0] : undefined;
+  };
+  const screenSite = (site: Site) => {
+    const matrix = site.vector.getScreenCTM();
+    return matrix && site.position.matrixTransform(matrix);
+  };
+  const preview = document.createElementNS(namespace, 'svg');
+  preview.classList.add('office-slide-connector-preview');
+  preview.setAttribute('aria-hidden', 'true');
+  const group = document.createElementNS(namespace, 'g');
+  preview.append(group);
+  const visibility = vector.style.visibility;
+  function restore(): void {
+    if (!preview.isConnected) return;
+    preview.remove();
+    vector.style.visibility = visibility;
+  }
+  function paint(start: Point, end: Point, draft?: DrawingTransform): void {
+    const parent = parentToScreen(draft);
+    const paper = canvas.getBoundingClientRect();
+    if (!parent || !paper.width || !paper.height) return;
+    const inverse = parent.inverse();
+    const first = new DOMPoint(start.x, start.y).matrixTransform(inverse);
+    const last = new DOMPoint(end.x, end.y).matrixTransform(inverse);
+    if (![first.x, first.y, last.x, last.y].every(Number.isFinite)) return;
+    const fixed = fitDrawingLine(first, last, inverted);
+    const { x, y, width, height } = fixed.bounds;
+    const rotation = new DOMMatrix().translate(-paper.left, -paper.top).multiply(parent)
+      .translate(x + (fixed.flipHorizontal ? width : 0), y + (fixed.flipVertical ? height : 0))
+      .scale(fixed.flipHorizontal ? -1 : 1, fixed.flipVertical ? -1 : 1);
+    const outline = resolveDrawingShapeGeometry(model, width, height);
+    if (!('paths' in outline)) return;
+    preview.setAttribute('viewBox', `0 0 ${paper.width} ${paper.height}`);
+    group.setAttribute('transform', rotation.toString());
+    for (const [index, path] of outline.paths.entries()) {
+      let stroke = group.children[index];
+      if (!stroke) {
+        stroke = document.createElementNS(namespace, 'path');
+        stroke.setAttribute('vector-effect', 'non-scaling-stroke');
+        group.append(stroke);
+      }
+      stroke.setAttribute('d', path.d);
+    }
+    while (group.childElementCount > outline.paths.length) group.lastElementChild?.remove();
+    if (!preview.isConnected) canvas.append(preview);
+    vector.style.visibility = 'hidden';
+  }
+  if (connector && (links.start || links.end)) {
+    const update: ConnectorPreview = (moving, drafts) => {
+      if (!moving) { restore(); return }
+      const start = attachedSite('start', drafts), end = attachedSite('end', drafts);
+      const includes = (target: HTMLElement) => [...moving].some(owner => owner.contains(target));
+      const connectorMoves = includes(node);
+      const draft = drafts?.get(node);
+      if (!draft && ![start, end].some(site => site && includes(site.shape) !== connectorMoves)) { restore(); return }
+      const first = (start && screenSite(start)) ?? endpointAt('start', draft);
+      const last = (end && screenSite(end)) ?? endpointAt('end', draft);
+      if (first && last) paint(first, last, draft);
+    };
+    const set = followers.get(canvas) ?? new Set();
+    set.add(update);
+    followers.set(canvas, set);
+    signal.addEventListener('abort', () => { set.delete(update); restore() }, { once: true });
+  }
+
+  const handles = element('div', 'office-slide-connector-handles');
+  const extent = vector.viewBox.baseVal;
+  for (const edge of ['start', 'end'] as const) {
+    const handle = element('button', 'office-slide-connector-handle');
     handle.type = 'button';
     handle.dataset.connectorEnd = edge;
-    const label = edge === 'start' ? officeLabel(app,['连接线起点','Connector start']) : officeLabel(app,['连接线终点','Connector end']);
-    handle.setAttribute('aria-label',label);
+    handle.style.left = local[edge].x / extent.width * 100 + '%';
+    handle.style.top = local[edge].y / extent.height * 100 + '%';
+    const label = edge === 'start' ? officeLabel(app, ['连接线起点', 'Connector start']) : officeLabel(app, ['连接线终点', 'Connector end']);
+    handle.setAttribute('aria-label', label);
+    const link = links[edge];
+    if (link) {
+      const name = stringValue(peers.get(link.shapeId)?.name) || link.shapeId;
+      handle.dataset.connectorAttached = '';
+      handle.setAttribute('aria-description', officeLabel(app, [`已连接到 ${name}`, `Connected to ${name}`]));
+    }
     handle.title = label;
-    handle.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const matrix = vector.getScreenCTM();
-      if (!matrix || !node.parentElement) return;
-      const opposite = (edge === 'start' ? new DOMPoint(width,height) : new DOMPoint(0,0)).matrixTransform(matrix);
-      const frame = canvas.getBoundingClientRect();
-      const candidates: Candidate[] = eligible.flatMap(({ shape:peer }) => {
-        const id = stringValue(peer.id);
-        const targetSvg = canvas.querySelector<SVGSVGElement>(
-          '[data-slide-shape="' + CSS.escape(id) + '"] > .office-slide-geometry');
-        const transform = targetSvg?.getScreenCTM();
-        if (!transform) return [];
-        return records(object(peer.geometry).connections).map((point,index) => {
-          const at = new DOMPoint(numeric(point.x),numeric(point.y)).matrixTransform(transform);
-          return { x:at.x,y:at.y,shapeId:id,index };
-        });
-      });
-      if (!candidates.length) return;
-      const overlay = element('div','office-slide-connector-sites');
-      const guides = document.createElementNS(svgNamespace,'svg');
-      guides.setAttribute('viewBox','0 0 ' + frame.width + ' ' + frame.height);
-      const line = document.createElementNS(svgNamespace,'line');
-      line.setAttribute('x1',String(opposite.x-frame.x));
-      line.setAttribute('y1',String(opposite.y-frame.y));
-      guides.append(line);
-      overlay.append(guides);
-      const dots = candidates.map(candidate => {
-        const dot = element('span','office-slide-connection-site');
-        dot.dataset.connectionShape = candidate.shapeId;
-        dot.dataset.connectionSite = String(candidate.index);
-        dot.style.left = (candidate.x-frame.x)/frame.width*100 + '%';
-        dot.style.top = (candidate.y-frame.y)/frame.height*100 + '%';
+    handle.addEventListener('pointerdown', start => {
+      if (start.button !== 0) return;
+      start.preventDefault();
+      start.stopPropagation();
+      const fixed = edge === 'start' ? 'end' : 'start';
+      const original = endpointAt(edge), opposite = endpointAt(fixed);
+      if (!original || !opposite || !parentToScreen()) return;
+      const candidates = connector ? [...peers.values()].flatMap(peer => sites(peer)) : [];
+      const overlay = element('div', 'office-slide-connector-sites');
+      const dots = candidates.map(site => {
+        const dot = element('span', 'office-slide-connection-site');
+        const { shapeId, index } = site.reference;
+        dot.dataset.connectionShape = shapeId;
+        dot.dataset.connectionSite = String(index);
         overlay.append(dot);
         return dot;
       });
-      const nearest = (pointer: PointerEvent) => candidates.reduce<{ value:Candidate | undefined; distance:number }>((best,candidate) => {
-        const distance = Math.hypot(pointer.clientX-candidate.x,pointer.clientY-candidate.y);
-        return distance < best.distance ? { value:candidate,distance } : best;
-      },{ value:undefined,distance:16 }).value;
-      const paint = (pointer: PointerEvent) => {
-        const chosen = nearest(pointer);
-        const point = chosen ?? { x:pointer.clientX,y:pointer.clientY };
-        line.setAttribute('x2',String(point.x-frame.x));
-        line.setAttribute('y2',String(point.y-frame.y));
-        dots.forEach((dot,index) => dot.classList.toggle('office-active-connection-site',candidates[index] === chosen));
+      const paperPoint = (point: Point) => {
+        const paper = canvas.getBoundingClientRect();
+        return { x: (point.x - paper.left) * size.width / paper.width, y: (point.y - paper.top) * size.height / paper.height };
       };
-      paint(event);
-      canvas.append(overlay);
-      signal.addEventListener('abort',() => overlay.remove(),{ once:true });
-      trackPointer(event,signal,paint,finish => {
+      const screenPoint = (point: Point) => {
+        const paper = canvas.getBoundingClientRect();
+        return { x: paper.left + point.x * paper.width / size.width, y: paper.top + point.y * paper.height / size.height };
+      };
+      const measure = (pointer: PointerEvent, shift = pointer.shiftKey) => {
+        const free = { x: pointer.clientX - start.clientX + original.x, y: pointer.clientY - start.clientY + original.y };
+        let point = straight && shift ? screenPoint(snapDrawingLineEndpoint(paperPoint(opposite), paperPoint(free))) : free;
+        let reference: Reference | null = null;
+        let closest = 16;
+        let active = -1;
+        const paper = canvas.getBoundingClientRect();
+        candidates.forEach((site, index) => {
+          const at = screenSite(site);
+          if (!at) return;
+          const dot = dots[index]!;
+          dot.style.left = (at.x - paper.left) / paper.width * 100 + '%';
+          dot.style.top = (at.y - paper.top) / paper.height * 100 + '%';
+          const distance = Math.hypot(free.x - at.x, free.y - at.y);
+          if (distance >= closest) return;
+          closest = distance;
+          active = index;
+          point = at;
+          reference = site.reference;
+        });
+        dots.forEach((dot, index) => dot.classList.toggle('office-active-connection-site', index === active));
+        return { point, reference };
+      };
+      if (candidates.length) canvas.append(overlay);
+      measure(start);
+      let pointer = start, moved = false;
+      const paintPointer = (pointer: PointerEvent, shift = pointer.shiftKey) => {
+        const { point } = measure(pointer, shift);
+        paint(edge === 'start' ? point : opposite, edge === 'end' ? point : opposite);
+      };
+      trackPointer(start, signal, (event, preview) => {
+        pointer = event;
+        if (!moved && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 2) return;
+        moved = true;
+        preview(() => paintPointer(event));
+      }, finish => {
+        restore();
         overlay.remove();
-        const match = finish && nearest(finish);
-        if (!match) return;
-        const chosen = { shapeId:match.shapeId,index:match.index };
-        commit(edge === 'start' ? chosen : start,edge === 'end' ? chosen : end);
+        if (moved && start.isTrusted) suppressSlideGestureClick(start.pointerId);
+        if (!finish || !moved) return;
+        const { point, reference } = measure(finish);
+        if (connector) {
+          const { x, y } = paperPoint(point);
+          const free = reference ? {} : { [edge + 'Point']: { x: Math.round(x), y: Math.round(y) } };
+          commit({ kind: 'presentation.setConnectorConnections', startConnection: edge === 'start' ? reference : links.start,
+            endConnection: edge === 'end' ? reference : links.end, ...free });
+        } else {
+          const matrix = parentToScreen()?.inverse();
+          if (!matrix) return;
+          const first = edge === 'start' ? point : opposite, last = edge === 'end' ? point : opposite;
+          const next = fitDrawingLine(new DOMPoint(first.x, first.y).matrixTransform(matrix),
+            new DOMPoint(last.x, last.y).matrixTransform(matrix), inverted);
+          if (Object.values(next.bounds).every(Number.isSafeInteger)) commit({ kind: 'presentation.setShapeTransform', ...next });
+        }
+      }, undefined, (event, preview) => {
+        if (straight && moved && event.key === 'Shift') preview(() => paintPointer(pointer, event.shiftKey));
       });
-    },{ signal });
+    }, { signal });
     handles.append(handle);
   }
   node.append(handles);

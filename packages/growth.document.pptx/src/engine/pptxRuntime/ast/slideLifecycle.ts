@@ -17,6 +17,81 @@ const DEFAULT_BACKGROUND = Object.freeze({
   fill: Object.freeze({ kind: 'solid', color: '#FFFFFF' }),
 });
 
+const slideOrderNode = 'pptx:presentation:slides';
+const sectionRosterNode = 'pptx:presentation:sections';
+
+function destinationSection(sections, sectionId, neighboringSlideId) {
+  if (sectionId === undefined) return sections.find(section => section.slideIds.includes(neighboringSlideId));
+  if (sectionId === null) return undefined;
+  const target = sections.find(section => section.id === sectionId);
+  if (!target) throw new Error(`PPTX section was not found: ${sectionId}`);
+  return target;
+}
+
+function assignSlidesToSection(sections, orderedSlides, movedIds, destination) {
+  let changed = false;
+  const updated = sections.map(section => {
+    const original = new Set(section.slideIds);
+    const slideIds = orderedSlides.filter(slide => movedIds.has(slide.id) ? section === destination : original.has(slide.id))
+      .map(slide => slide.id);
+    if (slideIds.length === section.slideIds.length && slideIds.every((id, index) => id === section.slideIds[index])) return section;
+    changed = true;
+    return Object.freeze({ ...section, slideIds: Object.freeze(slideIds) });
+  });
+  return changed ? Object.freeze(updated) : sections;
+}
+
+export function movePptxAstSlides(ast, command) {
+  const { slides, sections } = ast.presentation;
+  const single = command.kind === 'presentation.moveSlide';
+  const ids = single ? [command.slideId] : command.slideIds;
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !id)) {
+    throw new TypeError('PPTX slide moves require at least one slide ID');
+  }
+  const moving = new Set(ids);
+  if (moving.size !== ids.length) throw new TypeError('PPTX slide moves require distinct slide IDs');
+  const positions = new Map(slides.map((slide, index) => [slide.id, index]));
+  for (const id of moving) if (!positions.has(id)) throw new Error(`PPTX slide was not found: ${id}`);
+  const limit = slides.length - Number(single);
+  if (!Number.isSafeInteger(command.position) || command.position < 0 || command.position > limit) {
+    throw new TypeError(`PPTX slide position must be between 0 and ${limit}`);
+  }
+  const previousPosition = positions.get(ids[0]);
+  if (single && previousPosition === command.position && command.sectionId === undefined) return { ast, changed: false };
+  // Single-slide callers use a final index. Dragging a selection supplies the gap in the original order.
+  const insertion = single ? command.position
+    : slides.slice(0, command.position).filter(slide => !moving.has(slide.id)).length;
+  const ordered = slides.filter(slide => !moving.has(slide.id));
+  ordered.splice(insertion, 0, ...slides.filter(slide => moving.has(slide.id)));
+  const destination = destinationSection(sections, command.sectionId, (slides[command.position] ?? slides.at(-1))?.id);
+  const orderChanged = ordered.some((slide, index) => slide !== slides[index]);
+  if (!orderChanged && ids.every(id => destinationSection(sections, undefined, id) === destination)) return { ast, changed: false };
+  const relocated = assignSlidesToSection(sections, ordered, moving, destination);
+  const changedNodes = [slideOrderNode, ...(relocated === sections ? [] : [sectionRosterNode])];
+  const rootMeta = dirtyNodeMeta(ast.meta);
+  return Object.freeze({
+    ast: Object.freeze({
+      ...ast,
+      meta: rootMeta,
+      presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(ordered), sections: relocated }),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodes])]),
+      dirtyFields: orderChanged ? addDirtyField(ast.dirtyFields, slideOrderNode, 'order') : ast.dirtyFields,
+      slideOrderDirty: orderChanged || ast.slideOrderDirty,
+    }),
+    changed: true,
+    changedNodeIds: Object.freeze(changedNodes),
+    structuralChanges: Object.freeze(ordered.flatMap((slide, index) => moving.has(slide.id) ? [Object.freeze({
+      kind: 'move', nodeId: `pptx:slide:${slide.id}`,
+      before: positions.get(slide.id), after: index,
+      beforeSectionId: sections.find(section => section.slideIds.includes(slide.id))?.id,
+      afterSectionId: destination?.id,
+    })] : [])),
+    inverse: Object.freeze(single && command.sectionId === undefined
+      ? { kind: command.kind, slideId: ids[0], position: previousPosition }
+      : { kind: 'pptx.internal.restore', commandKind: command.kind }),
+  });
+}
+
 export function addPptxAstSlide(ast, command) {
   const slides = ast.presentation.slides;
   const position = command.position ?? slides.length;
@@ -78,11 +153,10 @@ export function addPptxAstSlide(ast, command) {
   });
   const nextSlides = [...slides];
   nextSlides.splice(position, 0, slide);
-  const section = ast.presentation.sections.find(item => item.slideIds.includes(active?.id));
-  const sections = section ? Object.freeze(ast.presentation.sections.map(item => item === section
-    ? Object.freeze({ ...item, slideIds: Object.freeze(nextSlides.filter(candidate => candidate === slide || item.slideIds.includes(candidate.id)).map(candidate => candidate.id)) })
-    : item)) : ast.presentation.sections;
-  const sectionNodes = section ? ['pptx:presentation:sections'] : [];
+  const section = destinationSection(ast.presentation.sections, command.sectionId, active?.id);
+  const sections = section ? assignSlidesToSection(ast.presentation.sections, nextSlides, new Set([slideId]), section)
+    : ast.presentation.sections;
+  const sectionNodes = section ? [sectionRosterNode] : [];
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
   return Object.freeze({
@@ -198,7 +272,11 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   });
   const slides = [...ast.presentation.slides];
   slides.splice(position, 0, copy);
-  const sections = duplicateSectionMembership(ast.presentation.sections, source.id, slideId);
+  const explicitDestination = command.sectionId !== undefined;
+  const targetSection = explicitDestination ? destinationSection(ast.presentation.sections, command.sectionId) : undefined;
+  const sections = targetSection ? assignSlidesToSection(ast.presentation.sections, slides, new Set([slideId]), targetSection)
+    : explicitDestination ? ast.presentation.sections : duplicateSectionMembership(ast.presentation.sections, source.id, slideId);
+  const sectionNodes = explicitDestination && sections !== ast.presentation.sections ? [sectionRosterNode] : [];
   const nodeId = `pptx:slide:${slideId}`;
   const rootMeta = dirtyNodeMeta(ast.meta);
   const snapshot = captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts);
@@ -239,7 +317,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
         slideCount: slides.length,
         sections,
       }),
-      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId, 'pptx:presentation:slides'])]),
+      dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId, 'pptx:presentation:slides', ...sectionNodes])]),
       dirtyFields: addDirtyField(ast.dirtyFields, 'pptx:presentation:slides', 'children'),
       structuralEdits: Object.freeze([
         ...ast.structuralEdits,
@@ -249,12 +327,13 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
           slideId: source.id,
           position,
           name,
+          ...(explicitDestination ? { sectionId: command.sectionId } : {}),
           ...(snapshot ? { snapshot } : {}),
         }),
       ]),
     }),
     changed: true,
-    changedNodeIds: Object.freeze(['pptx:presentation:slides', nodeId]),
+    changedNodeIds: Object.freeze(['pptx:presentation:slides', nodeId, ...sectionNodes]),
     structuralChanges: Object.freeze([Object.freeze({
       kind: 'insert',
       nodeId,
