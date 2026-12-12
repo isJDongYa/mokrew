@@ -10,6 +10,43 @@ function tokensOf(formula: string): readonly Token[] | undefined {
   catch { return undefined }
 }
 
+/** Render storage-only markers without touching literals, quoted sheets or structured selectors. */
+export function editableXlsxFormula(source:string):string {
+  if (!/_(?:xl(?:fn|pm|eta)|wpsfn)\./iu.test(source)) return source;
+  const tokens = tokensOf(source);
+  if (!tokens) return source;
+  const edits: {start:number;end:number;value:string}[] = [];
+  const calls:string[]=[];
+  tokens.forEach((token,index)=>{
+    const previous = tokens[index-1];
+    if (token.type==='operator' && token.value==='(') {
+      calls.push(previous?.type==='identifier'?previous.value.toUpperCase().replace(/^_XLFN\./u,''):'');
+    } else if (token.type==='operator' && token.value===')') calls.pop();
+    if (token.type!=='identifier' || previous?.type==='sheet') return;
+    const name = token.value;
+    if (/^_xlpm\./iu.test(name) && calls.some(fn=>fn==='LET'||fn==='LAMBDA')
+        || /^_xleta\./iu.test(name) && calls.some(fn=>['GROUPBY','PIVOTBY','BYROW','BYCOL','MAP','REDUCE','SCAN'].includes(fn))) {
+      edits.push({...token,value:name.replace(/^_xl(?:pm|eta)\./iu,'')});
+      return;
+    }
+    const open=tokens[index+1];
+    if (open?.value!=='(' || !/^_(?:xlfn|wpsfn)\./iu.test(name)) return;
+    const logical=name.replace(/^_(?:xlfn|wpsfn)\.(?:_xlws\.)?/iu,'');
+    if (/^(?:ANCHORARRAY|SINGLE)$/iu.test(logical)) {
+      const ref=index+(tokens[index+2]?.type==='sheet'?3:2);
+      const close=tokens[ref+1];
+      if (tokens[ref]?.type==='reference' && close?.value===')') {
+        const spill=logical.toUpperCase()==='ANCHORARRAY';
+        edits.push({start:token.start,end:open.end,value:spill?'':'@'}, {...close,value:spill?'#':''});
+        return;
+      }
+    }
+    edits.push({...token,value:logical});
+  });
+  for (const edit of edits.reverse()) source=source.slice(0,edit.start)+edit.value+source.slice(edit.end);
+  return source;
+}
+
 function referencesIn(tokens: readonly Token[]): Reference[] {
   const references: Reference[] = [];
   for (let index = 0; index < tokens.length; index++) {

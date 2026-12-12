@@ -32,7 +32,7 @@ export type WorkbookUnreferencedPart = WorkbookPackagePart & { reason: 'unlinked
 export type WorkbookAuthoredExtension = { kind: 'function' | 'provenance' | 'person' | 'thread' | 'survey' | 'chart-access' | 'table-access';
   part: string; title: string; sheet?: string; reference?: string;
   description?: string; summary?: string; source?: string; license?: string;
-  details?: string[]; decorative?: boolean; functionSupport?: 'recalculate' | 'preserve-only'; functionVersion?: string };
+  details?: string[]; decorative?: boolean; functionSupport?: 'recalculate' | 'preserve-only' | 'unknown' | 'blocked'; functionVersion?: string; functionDependency?: string };
 export type WorkbookDataSourceRecord = {
   kind: 'query' | 'connection' | 'external-book' | 'external-cell' | 'dde' | 'dde-value' | 'ole-link' | 'volatile'
     | 'local-cube' | 'subtotal' | 'consolidation' | 'scenario' | 'power-query' | 'data-model' | 'xml-map' | 'xml-schema' | 'xml-binding';

@@ -71,7 +71,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   transformSelection: (edit: SheetSelectionEdit) => Promise<void>,
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
   painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
-  cropPicture: (() => void) | undefined,palette:SheetPalette): OfficeTab[] {
+  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{insert:()=>void;sum:()=>void}): OfficeTab[] {
   const tools = view.tools;
   const reviewAction = (caption: Caption, icon: string, mode: SheetReviewRequest, disabled = false) =>
     tools.action(caption, icon, anchor => annotations.open(anchor, mode), { disabled });
@@ -84,6 +84,12 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const structureLocked = workbookProtection.lockStructure === true;
   const sheetProtection = object(sheet.protection);
   const sheetProtected = sheetProtection.sheet === true;
+  const autoSum = () => tools.action(['自动求和','AutoSum'],'sigma',() => {
+    const current = selected();
+    if (!current || (current.ranges?.length ?? 1)>1) return;
+    if (current.range===current.cell || current.range===current.cell+':'+current.cell) formulaTools.sum();
+    else dispatch(command('autoSumSelection',{sheetId:current.sheet,range:current.range}));
+  },{disabled:!singleSortTarget || sheetProtected});
   const allowedRanges = records(sheet.protectedRanges).map(entry => ({ name: entry.name, ranges: entry.ranges,
     verifier: entry.verifier, securityDescriptors: entry.securityDescriptors }));
   const viewState = object(sheet.view);
@@ -416,7 +422,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.form(['复制工作表', 'Duplicate sheet'], 'copy-plus', [field('name', ['工作表名', 'Sheet name'], sheetName + ' (2)')], sheetId && !structureLocked ? values => sheetCommand('copySheet', { name: values.name })! : undefined),
         tools.command(['隐藏工作表', 'Hide sheet'], 'eye-off', canHideSheet && !structureLocked ? sheetCommand('setSheetState', { state: 'hidden' }) : undefined),
         tools.menu(['取消隐藏', 'Unhide'], 'eye', (structureLocked ? [] : hiddenSheets).map(entry => tools.item([stringValue(entry.name), stringValue(entry.name)], { kind: 'workbook.setSheetState', sheetId: entry.id, state: 'visible' })))),
-      tools.group(['编辑', 'Editing'], tools.action(['查找', 'Find'], 'search', () => view.search()), tools.action(['替换', 'Replace'], 'replace', () => view.search(true)),
+      tools.group(['编辑', 'Editing'], autoSum(), tools.action(['查找', 'Find'], 'search', () => view.search()), tools.action(['替换', 'Replace'], 'replace', () => view.search(true)),
       tools.action(['填充序列','Fill series'],'list-ordered',anchor=>tools.app.form(anchor,[
         {id:'mode',label:tools.label(['序列类型','Series type']),options:[
           {value:'linear',label:tools.label(['等差序列','Linear series'])},
@@ -619,14 +625,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.command(['打印行列标题', 'Print row and column headings'], 'table-properties', sheetId ? printCommand({ printOptions: { headings: !printOptions.headings } }) : undefined, { pressed: printOptions.headings === true, compact: true })),
       tools.group(['页眉与页脚', 'Header and footer'], areaFormat('Header', ['编辑页眉', 'Edit header']), areaFormat('Footer', ['编辑页脚', 'Edit footer']))),
     tools.tab('formulas', ['公式', 'Formulas'],
-      tools.group(['函数', 'Functions'], tools.form(['插入函数', 'Insert function'], 'function-square', [field('name', ['函数', 'Function'], 'SUM', 'text',
-        ['SUM', 'AVERAGE', 'COUNT', 'MIN', 'MAX', 'IF', 'IFERROR', 'SUMIF', 'COUNTIF', 'VLOOKUP', 'XLOOKUP', 'INDEX', 'MATCH', 'TEXT', 'ROUND', 'TODAY'].map(name => [name, [name, name]])),
-        field('args', ['参数', 'Arguments'], first.row > 1 ? `${sheetColumn(first.column)}1:${sheetColumn(first.column)}${first.row - 1}` : '')], sheetId
-        ? values => ({ kind: 'sheet.setCell', sheet: sheetId, cell, value: null, formula: { kind: 'normal', text: `${values.name}(${values.args})` } }) : undefined),
-      tools.action(['自动求和', 'AutoSum'],'sigma',() => {
-        const current = selected();
-        if (current) dispatch(command('autoSumSelection',{sheetId:current.sheet,range:current.range}));
-      },{disabled:!sheetId || sheetProtected})),
+      tools.group(['函数', 'Functions'], tools.action(['插入函数', 'Insert function'], 'function-square',formulaTools.insert,
+        {disabled:!sheetId}),autoSum()),
       tools.group(['名称与计算', 'Names and calculation'],
       tools.action(['名称管理器','Name manager'],'tags',anchor => {
         openSheetNames(tools.app,anchor,sheets,escaped+rangePair.map(abs).join(':'),definedNames,fields=>tools.dispatch(fields));

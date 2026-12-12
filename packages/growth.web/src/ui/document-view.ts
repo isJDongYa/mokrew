@@ -1548,6 +1548,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               if (sheet) command.sheetId = sheets().find(item=>item.name===sheet)?.id;
               return tools.dispatch(command);
             },
+          },(name,ref)=>{
+            const target=sheets().find(item=>item.name===name);
+            if (target) sheetView?.locate(text(target.id),ref);
           });
         }),
       }, {
@@ -2797,7 +2800,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           { mode:sheetPainter ? sheetPainter.persistent ? 'persistent' : 'once' : undefined,
             toggle:(selection,persistent=false)=>setSheetPainter(sheetPainter?.persistent===persistent ? undefined
               : {sheetId:selection.sheet,cell:selection.cell,range:selection.range,persistent}) },
-          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget))
+          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget),{insert:()=>sheetView?.insertFunction(),sum:()=>sheetView?.autoSum()})
       : document.format === 'pptx' ? slideMasterSelection ? slideMasterRibbon(view, obj(snapshot.presentation),
         slideMasterSelection, switchSlideMaster)
         : slidesRibbon(view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, sectionId: slideSection,
@@ -6583,7 +6586,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await pendingMutation;
       const revision = document?.revision;
       const { content } = await get({ view: 'formulaAudit', sheet: selected.sheet, cell: selected.cell, direction }, request?.signal);
-      if (document?.mode !== 'edit' || document.revision!==revision
+      if (!document || document.revision!==revision
         || selected.sheet!==sheetTarget?.sheet || selected.cell!==sheetTarget.cell) return;
       const targets = list(content.targets);
       if (direction !== 'errors') {
@@ -6603,12 +6606,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const start = text(target.start);
           const end = text(target.end);
           const address = start === end ? start : start + ':' + end;
-          return { label: text(target.name) + '!' + address + (target.error ? ' · ' + text(target.error) : ''),
+          const state = obj(target.calculationIssue).state;
+          const warning = state==='cached' ? local(['上次结果，未重算','Last result, not recalculated'])
+            : state ? local(['未计算，无缓存','Not calculated, no cache']) : '';
+          return { label: [text(target.name)+'!'+address, warning, text(target.error)].filter(Boolean).join(' · '),
             icon: target.sheetId === selected.sheet ? 'corner-down-right' : 'external-link', disabled: target.visible === false,
             run: follow(() => { sheetView?.locate(text(target.sheetId), start, end) }) };
         });
         if (offset > 0) items.unshift({ label: app.tr('previousPage'), icon: 'chevron-left', disabled: false, run: follow(() => openResults(offset - pageSize)) });
         if (offset + pageSize < targets.length) items.push({ label: app.tr('nextPage'), icon: 'chevron-right', disabled: false, run: follow(() => openResults(offset + pageSize)) });
+        const issue = obj(content.calculationIssue);
+        if (issue.state) {
+          const explanation = issue.state==='cached' ? local(['上次结果，未重算','Last result, not recalculated'])
+            : local(['未计算，无缓存','Not calculated, no cache']);
+          const source = text(issue.source);
+          const sheet = sheets().find(s=>s.name===source.slice(0,source.lastIndexOf('!')));
+          items.unshift({label:[explanation,issue.name,source].join(' · '),icon:'circle-alert',disabled:!sheet,
+            run:follow(()=>{if(sheet) sheetView?.locate(text(sheet.id),source.slice(source.lastIndexOf('!')+1))})});
+        }
         const offline = obj(content.offlineFormula);
         if (offline.state === 'cached' || offline.state === 'pending') {
           const sources = Array.isArray(offline.sources) ? offline.sources.map(String).join(', ') : '';
@@ -6619,7 +6634,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if (!items.length) items.push({ label: app.tr('noMatch'), icon: 'minus', disabled: true, run: () => {} });
         const visibleTrace = sheetTraces;
-        app.popups.menu(anchor.isConnected ? anchor : fallbackAnchor, items, { caption,onClose:()=>{
+        // Changing sheets can replace the ribbon while the dependency graph is being read.
+        const bounds=anchor.isConnected ? anchor.getBoundingClientRect() : fallbackAnchor;
+        app.popups.menu({x:bounds.x,y:bounds.bottom,width:bounds.width,height:0},items,{caption,restoreFocus:anchor,onClose:()=>{
           if (direction==='errors') return;
           queueMicrotask(()=>{ if (!navigate && sheetTraces===visibleTrace) clearSheetTracing() });
         } });
@@ -8109,6 +8126,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         sheetView = mountSheetView(app, documentRoot, pageTools, {
           ...source, retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), compareTo: own => companion?.compareTo(own),
           calculation: obj(obj(snapshot.workbook).calculation),
+          auditFormula,
           initial: savedIndex === null ? number(list(obj(snapshot.workbook).views)[0]?.activeTab) || 0 : Number(savedIndex),
           statusTools: sheetStatusTools, ...(editable ? { numberFormat: editSheetCellFormat } : {}),
           editable: document.mode === 'edit', signal: controller.signal,

@@ -8,7 +8,7 @@ import type { OfficeView } from './office-workbench.js';
 
 type DataSourceEdits = { file: OfficeView['file']; dispatch: (command:Fields,sheet?:string)=>Promise<void> };
 
-export function openWorkbookPackageInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal, edits?: DataSourceEdits): void {
+export function openWorkbookPackageInspection(app: Workbench, scope: Fields, name: string, signal: AbortSignal, edits?: DataSourceEdits, locate?: (sheet:string,cell:string)=>void): void {
   if (signal.aborted || document.querySelector('.workbook-package-dialog[open]')) return;
   const local = (caption: Caption) => officeLabel(app, caption);
   const title = local(['检查工作簿封装', 'Inspect workbook package']);
@@ -369,13 +369,21 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
     for (const [caption,value] of optional) if (value !== undefined) detail.push([caption,value]);
     for (const value of row.details ?? []) if (value) detail.push([['记录','Record'],value]);
     if (row.functionSupport) {
-      const support: Caption = row.functionSupport==='recalculate' ? ['可原生重算','Native recalculation'] : ['保留原公式与缓存','Preserves authored formula and cache'];
+      const support: Caption = row.functionSupport==='recalculate' ? ['可原生重算','Native recalculation']
+        : row.functionSupport==='blocked' ? ['依赖受阻','Blocked by dependency']
+        : row.functionSupport==='unknown' ? ['未识别','Unknown function'] : ['保留原公式与缓存','Preserves authored formula and cache'];
+      if (row.functionDependency) detail.push([['依赖','Dependency'],row.functionDependency]);
       detail.push([['原生处理','Native handling'],local(support)],
         [['Microsoft 版本标记','Microsoft version marker'],row.functionVersion || local(['未公开','Unpublished'])]);
     }
     const rendered = card(row.title,fields(detail));
     rendered.dataset.workbookExtension = row.kind;
-    if(row.functionSupport) rendered.dataset.functionSupport = row.functionSupport;
+    if (row.functionSupport) {
+      rendered.dataset.functionSupport = row.functionSupport;
+      const {sheet,reference} = row;
+      if (sheet && reference && locate) rendered.append(textButton(local(['定位单元格','Go to cell'])+' · '+sheet+'!'+reference,
+        () => { dialog.close(); locate(sheet,reference) },'locate'));
+    }
     return rendered;
   }
 

@@ -19,6 +19,7 @@ export type Cell = { ref: string; row: number; column: number; value?: unknown; 
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
   temporal?: { kind: string };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
+  calculationIssue?: {state:'cached'|'pending'; name:string; code:string; source:string; dependency?:string};
   offlineFormula?: {state:'cached'|'pending'; sources: string[] };
   hyperlink?: { ref?:string; kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
   cellImage?: { resourceId: string; alt?: string };

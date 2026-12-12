@@ -5,7 +5,7 @@ import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 
 const arrayNamespaces = new Set(['FILTER','SORT']);
-const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL']);
+const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL','SCAN']);
 
 export function prepareXlsxSpillCommand(ast, command) {
     const sheet = identifier => ast.workbook.sheets.find(({id,name}) => id === identifier || name === identifier);

@@ -12,7 +12,7 @@ const makeNumber = (value: number): TextResult => ({ kind: 'number', value });
 const invalid = (): TextResult => ({ kind: 'error', code: '#VALUE!' });
 const badNumber = (): TextResult => ({ kind: 'error', code: '#NUM!' });
 const asText = (value: Operand): string => typeof value === 'boolean' ? value ? 'TRUE' : 'FALSE' : String(value ?? '');
-const textFunctions = new Set(['CHAR', 'CODE', 'CLEAN', 'PROPER', 'REPT', 'FIXED', 'DOLLAR', 'USDOLLAR', 'VALUE', 'BAHTTEXT', 'ROMAN']);
+const textFunctions = new Set(['CHAR', 'CODE', 'CLEAN', 'PROPER', 'REPT', 'FIXED', 'DOLLAR', 'RMB', 'USDOLLAR', 'VALUE', 'BAHTTEXT', 'ROMAN']);
 const macRoman = new TextDecoder('macintosh');
 const characterSet = Array.from({ length: 256 }, (_, byte) => process.platform === 'darwin'
   ? macRoman.decode(Uint8Array.of(byte)) : String.fromCharCode(byte));
@@ -27,7 +27,7 @@ function asNumber(value: Operand): number | undefined {
   return Number.isFinite(number) ? number : undefined;
 }
 
-function formattedNumber(name: string, operands: Operand[]): TextResult {
+function formattedNumber(name: string, operands: Operand[], locale?: string): TextResult {
   const [value, decimals, suppressGrouping] = operands;
   const fixed = name === 'FIXED';
   if (!operands.length || operands.length > (fixed ? 3 : 2)) return invalid();
@@ -43,7 +43,9 @@ function formattedNumber(name: string, operands: Operand[]): TextResult {
   const rendered = new Intl.NumberFormat('en-US', { useGrouping: !fixed || group, minimumFractionDigits: boundedPrecision,
     maximumFractionDigits: boundedPrecision }).format(Math.abs(rounded));
   const magnitude = rendered + '0'.repeat(Math.max(0, places - boundedPrecision));
+  const yuan = name === 'RMB' || name === 'DOLLAR' && /^zh(?:-Hans)?(?:-CN)?$/iu.test(locale ?? Intl.NumberFormat().resolvedOptions().locale);
   const signed = fixed ? (rounded < 0 ? '-' + magnitude : magnitude)
+    : yuan ? (rounded < 0 ? '￥-' : '￥') + magnitude
     : rounded < 0 ? '($' + magnitude + ')' : '$' + magnitude;
   return signed.length <= maxCellText ? makeText(signed) : invalid();
 }
@@ -116,10 +118,10 @@ function baht(value: number): string {
 }
 
 export function evaluateAdditionalXlsxText(name: string, operands: Operand[], dateSystem: DateSystem,
-  currentYear: () => number): TextResult {
+  currentYear: () => number, locale?: string): TextResult {
   const [first, second] = operands;
   const source = asText(first);
-  if (name === 'FIXED' || name === 'DOLLAR' || name === 'USDOLLAR') return formattedNumber(name, operands);
+  if (name === 'FIXED' || name === 'DOLLAR' || name === 'USDOLLAR' || name === 'RMB') return formattedNumber(name, operands, locale);
   if (name === 'REPT') {
     const repeats = asNumber(second);
     if (operands.length !== 2 || repeats === undefined || repeats < 0) return invalid();

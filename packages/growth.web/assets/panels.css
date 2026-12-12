@@ -2342,7 +2342,41 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .worksheet-formula-resize:is(:hover, :focus-visible), .worksheet-formula[data-resizing] .worksheet-formula-resize {
   background: linear-gradient(transparent 3px, var(--focus) 3px 4px, transparent 4px);
 }
-.sheet-fx { color: var(--muted); text-align: center; font: italic 13px serif }
+.sheet-fx { color: var(--muted); text-align: center; font: italic bold 14px serif; padding: 2px 5px; min-inline-size: 25px }
+.worksheet-calculation-status[data-state="unavailable"], .sheet-calculation-issue, .sheet-function-result[data-state="warning"] { color: var(--focus) }
+.worksheet-formula-actions .icon-button.sheet-calculation-issue { inline-size: auto; max-inline-size: 25vw; gap: 4px; padding-inline: 5px; font-size: 12px }
+.worksheet-formula-actions .sheet-calculation-issue span:not(.icon) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.worksheet-formula-source-status.sheet-calculation-issue { inset: 0 auto auto 0; z-index: 1; color: #984900; font-size: 11px; font-weight: 500 }
+.worksheet-formula-source-status.sheet-calculation-issue::before { content: ''; position: absolute; inset: 0 auto auto 0; border: 4px solid transparent; border-left-color: #db7800; border-top-color: #db7800 }
+.worksheet-formula-source-status.sheet-calculation-issue[data-formula-cache-state="cached"] { width: 9px; height: 9px }
+.worksheet-formula-source-status.sheet-calculation-issue[data-caption]::after { content: attr(data-caption); display: block; padding-inline: 8px 3px; line-height: 17px; background: #fff4d9 }
+@media (max-width: 700px) {
+  .worksheet-formula-actions .sheet-calculation-issue span:not(.icon) { display: none }
+}
+.pdf-scan-preview.sheet-function-wizard { inline-size: min(640px, 94vw); box-shadow: 0 10px 38px #0003 }
+.sheet-function-wizard > header { min-block-size: 36px; flex: none }
+.sheet-function-body { display: grid; min-block-size: 0; padding: 14px; gap: 10px; overflow: auto }
+.sheet-function-search, .sheet-function-matches { inline-size: 100%; min-inline-size: 0 }
+.sheet-function-matches { height: 210px; padding: 4px }
+.sheet-function-matches option { padding: 4px 8px }
+.sheet-function-list { display: grid; gap: 6px; overflow: auto; max-block-size: 40vh; padding: 3px }
+.sheet-function-row { display: grid; grid-template-columns: minmax(0, 1.7fr) 26px minmax(0, 1fr); gap: 4px; align-items: center }
+.sheet-function-row label { display: grid; grid-template-columns: minmax(65px, 105px) minmax(0, 1fr); align-items: center; gap: 8px; text-align: end }
+.sheet-function-row input { inline-size: 100%; min-inline-size: 0; box-sizing: border-box }
+.sheet-function-row input[aria-invalid="true"] { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus) }
+.sheet-function-row output { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted) }
+.sheet-function-help { margin: 0; color: var(--muted); min-block-size: 1.5em; line-height: 1.5; font-size: 12px }
+.sheet-function-expression { padding: 9px; background: var(--paper); overflow-wrap: anywhere; max-block-size: 15vh; overflow: auto }
+.sheet-function-wizard footer { display: flex; align-items: center; gap: 8px; flex: none }
+.sheet-function-result { flex: 1; font-weight: 600; overflow-wrap: anywhere; overflow: auto; max-block-size: 12vh }
+.sheet-function-wizard.is-picking { position: fixed; inset: 6px 8px auto auto; margin: 0; z-index: 100; inline-size: min(400px, 94vw); border: 1px solid var(--line) }
+.sheet-function-wizard.is-picking :is(.sheet-function-row:not(.is-picking), footer, .sheet-function-help, .sheet-function-expression, output) { display: none }
+.sheet-function-row.is-picking { grid-template-columns: 1fr 26px }
+.sheet-function-wizard.is-picking .sheet-function-body { padding: 5px }
+@media (max-width:540px) {
+  .sheet-function-row { grid-template-columns: 1fr 26px }
+  .sheet-function-row output { grid-column: 1 / -1 }
+}
 .worksheet-formula-actions { display: flex; align-items: center; min-inline-size: 25px; min-block-size: 27px; justify-content: center; padding-inline: 3px; gap: 1px }
 .worksheet-formula-actions .icon-button { inline-size: 23px; min-block-size: 23px; border-radius: 0 }
 .worksheet-formula-actions .icon { inline-size: 13px; block-size: 13px }

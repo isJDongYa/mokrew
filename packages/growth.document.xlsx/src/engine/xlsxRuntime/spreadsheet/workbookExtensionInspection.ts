@@ -1,3 +1,4 @@
+import { formulaSnapshot, formulaIssue } from './formulaSnapshot.js';
 import { xlsxFutureFunctionCatalog } from './futureFunctionCatalog.js';
 import type { WorkbookAuthoredExtension, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -14,6 +15,7 @@ type RichValue = { index: number; type: string; entries: readonly RichField[] };
 type Catalog = { parts: { data: string }; values: readonly RichValue[] };
 export type WorkbookExtensionWorksheet = { name: string; partPath?: string; cells?: readonly { reference: string; formula?: { text: string } }[] };
 export type WorkbookExtensionAst = {
+  workbook?: unknown;
   worksheets: ReadonlyMap<string,WorkbookExtensionWorksheet>;
   metadataCatalog?: { richValues?: Catalog };
 };
@@ -25,7 +27,7 @@ const threadNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2018/
 const surveyNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2010/11/main';
 const chartNamespaces = new Set([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart, 'http://schemas.microsoft.com/office/drawing/2014/chartex']);
 const drawNamespaces = new Set([OOXML_NAMESPACE.spreadsheetDrawing, 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing']);
-const prefixedFunction = /^_xlfn\.(?:_xlws\.)?[\p{L}_][\p{L}\p{N}_.]*$/iu;
+const prefixedFunction = /^_(?:xlfn\.(?:_xlws\.)?|wpsfn\.)[\p{L}_][\p{L}\p{N}_.]*$/iu;
 
 const isElement = (node: XmlNode): node is XmlElement => node.kind === 'element';
 const attr = (node: XmlElement, local: string, namespace = ''): string | undefined => getOoxmlAttribute(node, namespace, local);
@@ -38,12 +40,20 @@ function text(node: XmlElement): string {
   return node.children.filter(child => child.kind === 'text' || child.kind === 'cdata').map(child => child.value ?? '').join('');
 }
 
-function authoredFunctions(formula: string): string[] {
-  if (!formula.includes('.')) return [];
+const capabilities = new Map([...xlsxFutureFunctionCatalog].map(([name,info])=>[name.replace(/^_XLFN\.(?:_XLWS\.)?/u,''),info]));
+function capability(token:string) {
+  const name=token.toUpperCase().replace(/^_XLFN\.(?:_XLWS\.)?/u,'');
+  if (['XMATCH','ANCHORARRAY','SINGLE'].includes(name)) return {support:'recalculate' as const,version:'2021'};
+  return capabilities.get(name);
+}
+function authoredFunctions(formula: string,issue?:{name:string;dependency?:string}): string[] {
   try {
     const tokens: readonly { type: string; value: string }[] = tokenizeXlsxFormula(formula);
-    return [...new Set(tokens.filter((token, index) => token.type === 'identifier' && (prefixedFunction.test(token.value) || xlsxFutureFunctionCatalog.has(token.value.toUpperCase()))
-      && tokens[index + 1]?.value === '(').map(token => token.value))];
+    const calls=tokens.filter((token,index)=>token.type==='identifier' && tokens[index+1]?.value==='(');
+    const titles=calls.map(token=>token.value).filter(name=>prefixedFunction.test(name) || capability(name)
+      || !issue?.dependency && name.toUpperCase()===issue?.name.toUpperCase());
+    if (!titles.length && issue?.dependency && calls[0]) titles.push(calls[0].value);
+    return [...new Set(titles)];
   } catch { return [] }
 }
 
@@ -92,14 +102,21 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
       ? [[link.resolved,sheet] as const] : [];
   }));
 
-  for (const sheet of ast.worksheets.values()) {
+  const calculation = ast.workbook ? formulaSnapshot(ast) : undefined;
+  for (const [sheetId,sheet] of ast.worksheets) {
     if (!sheet.partPath) continue;
     for (const cell of sheet.cells ?? []) {
       signal?.throwIfAborted();
-      for (const title of authoredFunctions(cell.formula?.text ?? '')) {
-        const known = xlsxFutureFunctionCatalog.get(title.toUpperCase());
+      if (!cell.formula) continue;
+      const issue = calculation && formulaIssue(calculation,sheetId+'!'+cell.reference,ast.worksheets);
+      const titles = authoredFunctions(cell.formula.text ?? '',issue);
+      if (issue && !titles.length && issue.code!=='#BLOCKED!') titles.push(issue.name);
+      for (const title of titles) {
+        const known = capability(title);
         rows.push({ kind:'function', part:sheet.partPath, title, sheet:sheet.name, reference:cell.reference,
-          ...(known ? {functionSupport:known.support,functionVersion:known.version}:{}),
+          functionSupport:issue?.dependency ? 'blocked' : known?.support ?? 'unknown',
+          ...(known ? {functionVersion:known.version}:{}),
+          ...(issue?.dependency ? {functionDependency:issue.dependency+' · '+issue.name}:{}),
         });
       }
     }

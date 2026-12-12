@@ -364,6 +364,7 @@ try {
       tableResize: ['./check-xlsx-structured-table-desktop.mjs', 'xlsxStructuredTableFixtures', 'checkXlsxTableResize'],
       specializedCharts: ['./check-xlsx-specialized-charts-desktop.mjs', 'specializedChartFixtures', 'checkXlsxSpecializedCharts'],
       xmlMaps: ['./check-xlsx-xml-maps-desktop.mjs', 'xlsxXmlMapFixtures', 'checkXlsxXmlMaps'],
+      formulaPriority: ['./check-xlsx-formula-priority-desktop.mjs', 'xlsxFormulaPriorityFixtures', 'checkXlsxFormulaPriority'],
       formulaWorkbench: ['./check-xlsx-formula-workbench-desktop.mjs', 'xlsxFormulaWorkbenchFixtures', 'checkXlsxFormulaWorkbench'],
       formulaTracing: ['./check-xlsx-formula-workbench-desktop.mjs', 'xlsxFormulaWorkbenchFixtures', 'checkXlsxFormulaTracing'],
     };

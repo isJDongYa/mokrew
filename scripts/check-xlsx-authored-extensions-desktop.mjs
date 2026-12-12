@@ -11,7 +11,7 @@ const grid = '.worksheet-grid';
 export const xlsxAuthoredExtensionFixtures = [filename];
 
 export async function checkXlsxAuthoredExtensions(context) {
-  const { openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,valueOf,toggleMax,project,savedChecklistSamples,
+  const { resize,openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,valueOf,toggleMax,project,savedChecklistSamples,
     ui,pressEnter,passed,gridValue } = context;
   const file = join(project,filename);
   const original = unzipSync(readFileSync(file));
@@ -28,6 +28,8 @@ export async function checkXlsxAuthoredExtensions(context) {
     await hit('filter authored extension records',dialog+' button[aria-label="查找"]');
   }
 
+  // Chart rendering is deferred while its anchor is outside the visible sheet.
+  await resize(1480,960);
   await openOffice(filename,grid);
   await gridValue('Intake Ledger','A1','SOUNDINGS EXTENSION REGISTER');
   await gridValue('Intake Ledger','C3','14');

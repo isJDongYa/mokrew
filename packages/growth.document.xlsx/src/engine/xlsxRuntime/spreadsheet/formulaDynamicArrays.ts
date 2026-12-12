@@ -10,7 +10,9 @@ type Values = {
   maximumCells: number;
 };
 
-const arities: Record<string, readonly [number,number]> = { FILTER:[2,3], SEQUENCE:[1,4], SORT:[1,4], UNIQUE:[1,3] };
+const arities: Record<string, readonly [number,number]> = { FILTER:[2,3], SEQUENCE:[1,4], SORT:[1,4], UNIQUE:[1,3],
+  SORTBY:[2,255], TAKE:[2,3], CHOOSECOLS:[2,255], VSTACK:[1,255], HSTACK:[1,255],
+  TOCOL:[1,3], TOROW:[1,3], WRAPROWS:[2,3], WRAPCOLS:[2,3], EXPAND:[2,4] };
 export const dynamicXlsxFunctions = new Set(Object.keys(arities));
 
 export function valueRows(value: Value): Scalar[][] {
@@ -43,6 +45,83 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   const rows = values.length;
   const cols = values[0]?.length ?? 0;
   if (!rows || !cols || rows * cols > api.maximumCells) return api.error('#CALC!');
+  if (name === 'TAKE') {
+    const r = Math.trunc(arg(1,rows) ?? NaN);
+    const c = Math.trunc(arg(2,cols) ?? NaN);
+    if (!Number.isFinite(r) || !Number.isFinite(c)) return api.error('#VALUE!');
+    if (!r || !c) return api.error('#CALC!');
+    const take = <T>(list:T[],n:number) => n < 0 ? list.slice(n) : list.slice(0,n);
+    return api.array(take(values,r).map(row=>take(row,c)));
+  }
+  if (name === 'CHOOSECOLS') {
+    const indices = args.slice(1).flatMap(v=>valueRows(v).flat()).map(v=>Math.trunc(api.numeric(v) ?? NaN));
+    if (indices.some(i=>!i || Math.abs(i)>cols)) return api.error('#VALUE!');
+    if (indices.length*rows>api.maximumCells) return api.error('#SPILL!');
+    return api.array(values.map(row=>indices.map(i=>row[i>0 ? i-1 : cols+i]!)));
+  }
+  if (name === 'HSTACK' || name === 'VSTACK') {
+    const vertical = name === 'VSTACK';
+    const blocks = args.map(valueRows);
+    const widths = blocks.map(block=>block[0]!.length);
+    const heights = blocks.map(block=>block.length);
+    const sum = (list:number[])=>list.reduce((n,v)=>n+v,0);
+    const width = vertical ? Math.max(...widths) : sum(widths);
+    const height = vertical ? sum(heights) : Math.max(...heights);
+    if (width*height>api.maximumCells) return api.error('#SPILL!');
+    const pad = api.error('#N/A');
+    return api.array(vertical ? blocks.flatMap(block=>block.map(row=>[...row,...Array(width-row.length).fill(pad)]))
+      : Array.from({length:height},(_,i)=>blocks.flatMap((block,j)=>block[i] ?? Array(widths[j]!).fill(pad))));
+  }
+  if (name === 'EXPAND') {
+    const height = Math.trunc(arg(1,rows) ?? NaN);
+    const width = Math.trunc(arg(2,cols) ?? NaN);
+    if (!(height>=rows && width>=cols)) return api.error('#VALUE!');
+    if (width*height>api.maximumCells) return api.error('#SPILL!');
+    const pad = optional(3) ?? api.error('#N/A');
+    return api.array(Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>values[i]?.[j] ?? pad)));
+  }
+  if (name === 'TOCOL' || name === 'TOROW') {
+    const ignore = arg(1,0);
+    if (ignore === undefined || !Number.isInteger(ignore) || ignore<0 || ignore>3) return api.error('#VALUE!');
+    const list = (optional(2) && api.boolean(optional(2)!) ? transpose(values) : values).flat()
+      .filter(item=>!(item.kind==='blank' && (ignore&1) || item.kind==='error' && (ignore&2)));
+    if (!list.length) return api.error('#CALC!');
+    return api.array(name==='TOCOL' ? list.map(v=>[v]) : [list]);
+  }
+  if (name === 'WRAPROWS' || name === 'WRAPCOLS') {
+    if (rows>1 && cols>1) return api.error('#VALUE!');
+    const count = Math.trunc(arg(1,0) ?? NaN);
+    if (!(count>0)) return api.error('#NUM!');
+    const list = values.flat();
+    const width = Math.min(count,list.length);
+    const height = Math.ceil(list.length/width);
+    if (width*height>api.maximumCells) return api.error('#SPILL!');
+    const pad = optional(2) ?? api.error('#N/A');
+    const result = Array.from({length:height},(_,i)=>Array.from({length:width},(_,j)=>list[i*width+j] ?? pad));
+    return api.array(name==='WRAPCOLS' ? transpose(result) : result);
+  }
+  if (name === 'SORTBY') {
+    let horizontal:boolean|undefined;
+    const levels:{keys:Scalar[]; order:number}[] = [];
+    for (let i=1; i<args.length; i+=2) {
+      const keys = valueRows(args[i]!);
+      const order = arg(i+1,1);
+      const byColumn = keys.length===1 && keys[0]!.length===cols;
+      if (!byColumn && (keys.length!==rows || keys[0]!.length!==1)
+          || horizontal!==undefined && horizontal!==byColumn || order!==1 && order!==-1) return api.error('#VALUE!');
+      horizontal = byColumn;
+      levels.push({keys:keys.flat(),order});
+    }
+    const source = horizontal ? transpose(values) : values;
+    const result = source.map((_,i)=>i).sort((a,b)=>{
+      for (const level of levels) {
+        const order = compareSort(level.keys[a]!,level.keys[b]!,level.order);
+        if (order) return order;
+      }
+      return a-b;
+    }).map(i=>source[i]!);
+    return api.array(horizontal ? transpose(result) : result);
+  }
   if (name === 'FILTER') {
     const include = valueRows(args[1]!);
     const vertical = include.length === rows && include[0]?.length === 1;

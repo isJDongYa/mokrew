@@ -82,8 +82,8 @@ test('XLSX V385 and V386 check all official future-function spellings and runtim
     const actual=evaluation.value(sheetId,'D'+(index+5));
     matchValue(hasNoResult(result)?actual.code:actual.value,result,token);
   }
-  assert.equal(cases.filter(row=>!hasNoResult(row[2])).length,78);
-  assert.equal(cases.filter(row=>hasNoResult(row[2])).length,81);
+  assert.equal(cases.filter(row=>!hasNoResult(row[2])).length,93);
+  assert.equal(cases.filter(row=>hasNoResult(row[2])).length,66);
   const direct=createXlsxDocumentSession(name,source);
   try {
     await inventory(request=>direct.inspectPackage(request));

@@ -183,8 +183,8 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const hyperlinkTargets = new Map();
     const context = {
         workbook, sharedStrings, formulas, results, state, order, diagnostics, sheetById, referenceContext,
-        clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
-        unavailable: new Set(), namesInProgress: new Set(),
+        snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace,
         random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
@@ -257,6 +257,16 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         order: Object.freeze([...order]),
         targets: Object.freeze(active),
         unavailable: Object.freeze([...context.unavailable]),
+        unavailableDetails: context.unavailableDetails,
+        previewAt(sheetId, reference, formula) {
+            const item = sheetById.get(sheetId);
+            if (!item) return {value:error('#REF!')};
+            const cell = { ...parseXlsxCellReference(reference), reference };
+            const pending = {};
+            const value = evaluateAst(parseXlsxFormula(formula), item, { ...context, cell, pending, previewing:true,
+                hyperlinkTargets:new Map(), diagnostics:[], formulaTrace:undefined });
+            return {value, pending:pending.reason};
+        },
         diagnostics: Object.freeze([...diagnostics]),
         evaluateAt(sheetId, reference, formula) {
             const item = sheetById.get(sheetId);
@@ -318,7 +328,19 @@ export function formulaText(cell) {
     return formula.text;
 }
 
+// Track reads on the branch actually taken. A saved value is for display only.
+// The caller must not consume it (even through a range, IFERROR or ISERROR).
 function evaluateCell(key, context) {
+    const result = readCalculatedCell(key, context);
+    const reason = context.unavailableDetails.get(key);
+    if (reason && context.pending) {
+        context.pending.reason ??= { ...reason, dependency:key };
+        return error(reason.code);
+    }
+    return result;
+}
+
+function readCalculatedCell(key, context) {
     const iterationValue = context.iterationGuesses?.get(key);
     if (iterationValue) return iterationValue;
     if (!context.formulas.has(key)) {
@@ -335,9 +357,12 @@ function evaluateCell(key, context) {
     context.state.set(key, 'visiting');
     const formula = context.formulas.get(key);
     let result;
-    if (formula.error)
-        result = formula.error;
-    else result = evaluateAst(formula.ast, formula.item, { ...context, cell: formula.cell, arrayMode: context.dynamicArrays.has(key) });
+    const pending = {};
+    const local = { ...context, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
+    if (formula.error) result = formula.error;
+    else result = evaluateAst(formula.ast, formula.item, local);
+    if (pending.volatile) result = context.results.get(key) ?? blank();
+    if (pending.reason) result = error(pending.reason.code);
     if (result.kind === 'lambda') result = evaluatedError('#CALC!');
     if (context.dynamicArrays.has(key) && !unavailableError(result)) result = stageDynamicSpill(key, formula, result, context);
     const members = context.legacyArrays.get(key);
@@ -354,7 +379,7 @@ function evaluateCell(key, context) {
         result = result.rows[0]?.[0] ?? error('#CALC!');
     if (result.kind === 'sparse') result = result.first;
     if (result.kind === 'reference')
-        result = evaluateCell(result.key, context);
+        result = evaluateCell(result.key, local);
     if (result.kind === 'blank' && formula.ast?.kind === 'reference')
         result = number(0);
     if (result.kind === 'error' && result.code === '#NUM!' && context.state.get(key) === 'visiting') {
@@ -367,10 +392,18 @@ function evaluateCell(key, context) {
     if (result.kind === 'error' && result.code === '#BLOCKED!') {
         context.diagnostics.push(Object.freeze({ kind: 'blocked', sheetId: formula.item.sheet.id, cell: formula.cell.reference, formula: formula.text }));
     }
-    if (context.preserveUnavailable && unavailableError(result)) {
+    if (unavailableError(result)) {
+        const reason = { ...(pending.reason ?? {code:result.code}), source:pending.reason?.source ?? key };
+        context.unavailableDetails.set(key,reason);
         context.unavailable.add(key);
-        result = contentValue(formula.cell.content, context.sharedStrings, context.workbook.properties.dateSystem);
-        context.unavailableCubeInputs?.add(result);
+        for (const member of context.dynamicArrays.get(key) ?? context.legacyArrays.get(key) ?? []) {
+            context.unavailableDetails.set(member.key,{ ...reason, dependency:key });
+            context.unavailable.add(member.key);
+        }
+        if (context.preserveUnavailable) {
+            result = contentValue(formula.cell.content, context.sharedStrings, context.workbook.properties.dateSystem);
+            context.unavailableCubeInputs?.add(result);
+        }
     }
     context.results.set(key, result);
     context.state.set(key, 'done');
@@ -499,6 +532,15 @@ function implicitIntersection(operand, current, context) {
 }
 
 function evaluateAst(ast,current,context) {
+    const value = traceAst(ast,current,context);
+    if (context.pending && (ast.kind === 'call' || ast.kind === 'name') && unavailableError(value)) {
+        const reason = context.pending.reason;
+        if (!reason || /^_xleta\./iu.test(reason.name ?? '')) context.pending.reason = {code:value.code, name:ast.name};
+    }
+    return value;
+}
+
+function traceAst(ast,current,context) {
     const capture=context.formulaTrace;
     if (!capture || capture.sheetId!==current?.sheet.id || capture.reference!==context.cell?.reference) {
         return evaluateAstNode(ast,current,context);
@@ -522,7 +564,7 @@ function evaluateAstNode(ast, current, context) {
     if (ast.kind === 'number') return number(ast.value);
     if (ast.kind === 'text' || ast.kind === 'cubeMember') return text(ast.value);
     if (ast.kind === 'boolean') return boolean(ast.value);
-    if (ast.kind === 'error') return error(ast.code);
+    if (ast.kind === 'error') return evaluatedError(ast.code);
     if (ast.kind === 'missing') return blank();
     if (ast.kind === 'group') return evaluateAst(ast.expression, current, context);
     if (ast.kind === 'array') return array(ast.rows.map((row) => row.map((value) => evaluateAst(value, current, context))));
@@ -593,8 +635,35 @@ function containsUnavailableCubeInput(value, unavailable) {
 }
 
 function evaluateCall(ast, current, context) {
+    if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RTD'].includes(ast.name)) {
+        context.pending.reason ??= {code:'#BLOCKED!', name:ast.name, volatile:true};
+        return error('#BLOCKED!');
+    }
+    // Reading a workbook or a wizard argument must not resample time or randomness.
+    // Still walk the other operands so unsupported dependencies remain visible.
+    if (context.snapshot && ['NOW','TODAY','RAND','RANDBETWEEN'].includes(ast.name)) {
+        for (const operand of ast.arguments) evaluateAst(operand,current,context);
+        if (context.pending) context.pending.volatile = true;
+        return number(0);
+    }
     if (ast.name === 'LET') return evaluateLet(ast.arguments,current,context);
     if (ast.name === 'LAMBDA') return createLambda(ast.arguments,current,context);
+    if (ast.name === 'REDUCE' || ast.name === 'SCAN') {
+        if (ast.arguments.length !== 3) return evaluatedError('#VALUE!');
+        const [start,source,lambda] = ast.arguments;
+        let last = start.kind === 'missing' ? undefined : evaluateAst(start,current,context);
+        const input = evaluateAst(source,current,{...context,arrayMode:true});
+        if (input.kind === 'sparse') return evaluatedError('#CALC!');
+        const closure = evaluateAst(lambda,current,context);
+        if (closure.kind !== 'lambda' || closure.params.length !== 2) return evaluatedError('#VALUE!');
+        const accumulate = value => {
+            last = last === undefined ? value : invokeLambda(closure,[last,value],context);
+            return last.kind === 'array' ? evaluatedError('#CALC!') : last;
+        };
+        if (ast.name === 'SCAN') return array(valueRows(input).map(row=>row.map(accumulate)));
+        for (const row of valueRows(input)) for (const value of row) accumulate(value);
+        return last ?? evaluatedError('#CALC!');
+    }
     if (['MAP','BYROW','BYCOL'].includes(ast.name)) return evaluateLambdaArray(ast,current,context);
     const local = context.lexical?.get(lexicalXlsxName(ast.name));
     if (local) return invokeLambda(local,ast.arguments.map(argument => evaluateAst(argument,current,context)),context);
@@ -614,7 +683,8 @@ function evaluateCall(ast, current, context) {
     if (['CELL', 'INFO', 'HYPERLINK'].includes(ast.name)) return evaluateMetadataFormula(ast, current, context);
     if (ast.name === 'GETPIVOTDATA') return evaluatePivotFormula(ast.arguments, current, context);
     if (ast.name === 'PHONETIC') return evaluatePhonetic(ast.arguments, current, context);
-    if (ast.name === 'SUBTOTAL') return evaluateSubtotal(ast.arguments, current, context);
+    if (ast.name === 'SUBTOTAL' || ast.name === 'AGGREGATE')
+        return evaluateSubtotal(ast.arguments, current, context, ast.name === 'AGGREGATE');
     if (ast.name === 'RTD' && context.formulaEnvironment?.rtd) {
         if (ast.arguments.length < 3 || ast.arguments.length > 255) return error('#VALUE!');
         const args = ast.arguments.map(argument => scalar(evaluateAst(argument, current, context)));
@@ -704,7 +774,7 @@ function evaluateCall(ast, current, context) {
         return ast.arguments.length === 0 ? error('#N/A') : error('#VALUE!');
     if (ast.name === 'TRUE' || ast.name === 'FALSE')
         return ast.arguments.length === 0 ? boolean(ast.name === 'TRUE') : error('#VALUE!');
-    if (['COUNTIF', 'SUMIF', 'AVERAGEIF', 'COUNTIFS', 'SUMIFS', 'AVERAGEIFS'].includes(ast.name)) {
+    if (['COUNTIF', 'SUMIF', 'AVERAGEIF', 'COUNTIFS', 'SUMIFS', 'AVERAGEIFS', 'MAXIFS', 'MINIFS'].includes(ast.name)) {
         return evaluateCriteriaFunction(ast, current, context);
     }
     if (databaseAggregates.has(ast.name) || ['DCOUNT', 'DCOUNTA', 'DGET'].includes(ast.name)) {
@@ -782,7 +852,8 @@ function evaluateCall(ast, current, context) {
         });
         return eastAsianTextFunctions.has(ast.name) ? evaluateXlsxEastAsianText(ast.name, scalars, wildcardSearchExpression)
             : evaluateAdditionalXlsxText(ast.name, scalars, context.workbook.properties.dateSystem,
-                () => (context.clock?.now?.() ?? new Date()).getFullYear());
+                () => (context.clock?.now?.() ?? new Date()).getFullYear(),
+                context.formulaEnvironment?.locale ?? (/^[（(\s-]*[￥¥]/u.test(context.cell?.content?.value ?? '') ? 'zh-CN' : undefined));
     }
     if (isProbabilityFunction(ast.name) || isFinanceFunction(ast.name) || isBondFunction(ast.name) || isSecurityFunction(ast.name)) {
         const parameters = numbers.map((value, index) => ast.arguments[index].kind === 'missing' ? undefined : value);
@@ -1061,44 +1132,79 @@ function evaluateAggregate(name, operands, args) {
 const subtotalOperations = [undefined, 'AVERAGE', 'COUNT', 'COUNTA', 'MAX', 'MIN', 'PRODUCT',
     'STDEV', 'STDEVP', 'SUM', 'VAR', 'VARP'];
 
-function evaluateSubtotal([selection, ...operands], current, context) {
+const aggregateOperations = [...subtotalOperations,'MEDIAN','MODE.SNGL','LARGE','SMALL',
+    'PERCENTILE.INC','QUARTILE.INC','PERCENTILE.EXC','QUARTILE.EXC'];
+
+function evaluateSubtotal([selection, ...operands], current, context, aggregate) {
     if (operands.length < 1 || operands.length > 254 || !selection) return error('#VALUE!');
     const argument = scalar(evaluateAst(selection, current, context));
     if (argument.kind === 'error') return argument;
     const code = toNumber(argument);
-    const excludeHidden = code > 100;
-    const operation = Number.isInteger(code) ? subtotalOperations[code - (excludeHidden ? 100 : 0)] : undefined;
+    const flag = aggregate ? scalar(evaluateAst(operands.shift(), current, context)) : number(code > 100 ? 1 : 0);
+    if (flag.kind === 'error') return flag;
+    const option = toNumber(flag);
+    if (!operands.length || !Number.isInteger(option) || option < 0 || option > 7) return error('#VALUE!');
+    const excludeHidden = (option & 1) !== 0;
+    const ignoreErrors = (option & 2) !== 0;
+    const ignoreNested = (option & 4) === 0;
+    const operations = aggregate ? aggregateOperations : subtotalOperations;
+    const operation = Number.isInteger(code) ? operations[code - (!aggregate && excludeHidden ? 100 : 0)] : undefined;
     if (!operation) return error(code === undefined ? '#VALUE!' : '#NUM!');
+    let rank;
+    if (aggregate && code >= 14) {
+        if (operands.length !== 2) return error('#VALUE!');
+        const parameter = scalar(evaluateAst(operands.pop(), current, context));
+        if (parameter.kind === 'error') return parameter;
+        rank = toNumber(parameter);
+        if (rank === undefined) return error('#VALUE!');
+    }
     const values = [];
     let nonblank = 0;
-    const hasSubtotal = node => !!node && (node.kind === 'call' && node.name === 'SUBTOTAL'
+    const collect = value => {
+        if (value.kind === 'error' && ignoreErrors) return;
+        if (value.kind !== 'blank') nonblank++;
+        if (value.kind === 'number') values.push(value.value);
+        if (value.kind === 'error' && operation !== 'COUNT' && operation !== 'COUNTA') return value;
+    };
+    const hasSubtotal = node => !!node && (node.kind === 'call' && (node.name === 'SUBTOTAL' || node.name === 'AGGREGATE')
         || Object.values(node).some(child => typeof child === 'object'
             && (Array.isArray(child) ? child.flat().some(hasSubtotal) : hasSubtotal(child))));
     const visibility = new Map();
     for (const operand of operands) {
         const areas = calculationReference(operand, current, context);
         if (typeof areas === 'string') return error(areas);
-        if (!areas?.length) return error('#VALUE!');
+        if (!areas?.length) {
+            if (!aggregate) return error('#VALUE!');
+            const value = evaluateAst(operand,current,{ ...context, arrayMode:true });
+            for (const item of flatten([value])) {
+                const failure = collect(item);
+                if (failure) return failure;
+            }
+            continue;
+        }
         for (const area of areas) {
             const model = context.sheetById.get(area.sheetId)?.model;
             if (!model) return error('#REF!');
             if (!visibility.has(area.sheetId)) {
-                const filtered = xlsxFilterEffectRows(model, context.sharedStrings,undefined,context.workbook.properties.dateSystem);
-                const hiddenRows = excludeHidden ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
+                // WPS AGGREGATE uses bit 0 for both filtered and manually hidden rows.
+                // SUBTOTAL always excludes filtered rows. On import, a sheet with filtering
+                // active may expose only a single hidden flag with no manual origin.
+                const filtered = aggregate ? [] : xlsxFilterEffectRows(model, context.sharedStrings,undefined,context.workbook.properties.dateSystem);
+                const importedFilter = !aggregate && !model.filterVisibility && model.autoFilter?.columns.some(column=>column.criteria);
+                const hiddenRows = excludeHidden || importedFilter ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
                 visibility.set(area.sheetId, new Set([...filtered, ...hiddenRows]));
             }
             const hidden = visibility.get(area.sheetId);
             for (const cell of model.cells) {
                 if (!xlsxAreaContains(area, cell.row, cell.column) || hidden.has(cell.row)) continue;
                 const key = cellKey(area.sheetId, cell.reference);
-                if (hasSubtotal(context.formulas.get(key)?.ast)) continue;
-                const value = evaluateCell(key, context);
-                if (value.kind !== 'blank') nonblank += 1;
-                if (value.kind === 'number') values.push(value.value);
-                if (value.kind === 'error' && operation !== 'COUNT' && operation !== 'COUNTA') return value;
+                if (ignoreNested && hasSubtotal(context.formulas.get(key)?.ast)) continue;
+                const failure = collect(evaluateCell(key, context));
+                if (failure) return failure;
             }
         }
     }
+    if (rank !== undefined) return numericStatistic(xlsxOrderStatistic(operation, values, rank));
     return operation === 'COUNTA' ? number(nonblank) : evaluateNumericAggregate(operation, values);
 }
 
@@ -1526,7 +1632,7 @@ function criterionPredicate(input, name, context) {
             const value = candidate.kind === 'number' || candidate.kind === 'text' ? criteriaNumber(candidate.value)
                 : name === 'AVERAGEIFS' && candidate.kind === 'boolean' ? Number(candidate.value)
                     : candidate.kind === 'blank' && (name === 'AVERAGEIFS' || name === 'COUNTIFS') ? 0 : undefined;
-            return value === undefined ? unequal : matchesComparison(operator, value - expectedNumber);
+            return value === undefined ? unequal : matchesComparison(operator, compareNumbers(value, expectedNumber));
         }
         if (expectedBoolean !== undefined) return candidate.kind === 'boolean'
             ? matchesComparison(operator, Number(candidate.value) - Number(expectedBoolean)) : unequal;
@@ -1715,15 +1821,19 @@ function evaluateCriteriaFunction({ name, arguments: args }, current, context) {
     const result = output && output.kind !== 'missing' ? formulaGrid(output, current, context, multiple ? undefined : size) : size;
     if (result.kind === 'error') return result;
     if (!sameGrid(size, result)) return error('#VALUE!');
+    const extremum = name === 'MAXIFS' ? Math.max : name === 'MINIFS' ? Math.min : undefined;
     let sum = 0;
     let count = 0;
     for (const [index, value] of result.values) {
         if (!matches(index)) continue;
         if (value.kind === 'error') return value;
-        if (value.kind === 'number') { sum += value.value; count++ }
+        if (value.kind === 'number') {
+            sum = extremum ? (count ? extremum(sum, value.value) : value.value) : sum + value.value;
+            count++;
+        }
         else if (value.kind === 'boolean' && name === 'SUMIFS') sum += Number(value.value);
     }
-    if (name.startsWith('SUM')) return finiteNumber(sum);
+    if (extremum || name.startsWith('SUM')) return finiteNumber(sum);
     return count ? finiteNumber(sum / count) : error('#DIV/0!');
 }
 
@@ -2099,10 +2209,16 @@ function toText(value) {
     if (value.kind === 'error') return value.code;
     return '';
 }
+// WPS treats 1+2E-15 as 1 and distinguishes 1+5E-15. No absolute floor:
+// a small nonzero value still differs from zero, regardless of its display format.
+function compareNumbers(a, b) {
+    const difference = a - b;
+    return Math.abs(difference) <= 2e-15 * Math.max(Math.abs(a), Math.abs(b)) ? 0 : difference;
+}
 function compareValues(left, right) {
     const leftNumber = toNumber(left);
     const rightNumber = toNumber(right);
-    if (leftNumber !== undefined && rightNumber !== undefined) return leftNumber - rightNumber;
+    if (leftNumber !== undefined && rightNumber !== undefined) return compareNumbers(leftNumber, rightNumber);
     return toText(left).localeCompare(toText(right), 'und', { sensitivity: 'base' });
 }
 function canonicalCell(reference) {

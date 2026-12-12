@@ -12,6 +12,7 @@ import { applySheetCell, scalar, sheetBorderWidth } from './sheet-cell.js';
 import type { SheetBorderSide } from './sheet-cell.js';
 import type { SheetCellSize } from './sheet-cell.js';
 import { createSheetOverflow, positionSheetOverflow } from './sheet-overflow.js';
+import { openSheetFunctionWizard } from './sheet-function-wizard.js';
 import { sheetFormulaAssist } from './sheet-formula-assist.js';
 import type { FormulaMark } from './sheet-formula-assist.js';
 import { createSheetFormulaCompletion } from './sheet-formula-completion.js';
@@ -136,6 +137,7 @@ export type SheetTrace = {
 type SheetOptions = {
   referenceMode?: 'A1' | 'R1C1';
   calculation?: Fields;
+  auditFormula?: (direction:'errors'|'precedents',anchor:HTMLElement)=>void;
   sheets: Sheet[];
   definedNames: readonly DefinedRange[];
   customViews: readonly SavedWorkbookView[];
@@ -295,7 +297,18 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     'triangle-alert');
   spillOwner.hidden = spillError.hidden = true;
   formulaActions.append(spillOwner, spillError);
-  formulaActions.append(element('span', 'sheet-fx', 'ƒx'));
+  const issueButton = button('',()=>options.auditFormula?.('precedents',issueButton),'circle-alert','sheet-calculation-issue');
+  const issueCaption = element('span');
+  issueButton.append(issueCaption);
+  issueButton.hidden = true;
+  const insertFx = button('ƒx',insertFunction,undefined,'sheet-fx');
+  insertFx.setAttribute('aria-label',label('插入函数','Insert function'));
+  insertFx.setAttribute('aria-keyshortcuts','Shift+F3');
+  insertFx.title = label('插入函数','Insert function')+' (Shift+F3)';
+  formulaActions.append(issueButton);
+  if (options.editable) formulaActions.append(insertFx);
+  let pickRange: ((range:string)=>void)|undefined;
+  let wizardSheet: string|undefined;
   formula.append(nameBox, formulaActions, formulaBar,nameList);
   const assistance = options.editable ? sheetFormulaAssist(formula,formulaBar,options.signal,useR1C1) : undefined;
   const completion = options.editable ? createSheetFormulaCompletion(app,options.signal,options.sheets,options.definedNames) : undefined;
@@ -507,6 +520,21 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   cellErrorStatus.setAttribute('role','status');
   cellErrorStatus.hidden = true;
   entryStatus.setAttribute('role', 'status');
+  function issueLabel(issue:NonNullable<Cell['calculationIssue']>) {
+    const state = issue.state==='cached' ? label('上次结果，未重算','Last result, not recalculated') : label('未计算，无缓存','Not calculated, no cache');
+    return [state,issue.name,issue.source].join(' · ');
+  }
+  const unavailable = Number(options.calculation?.unavailableCount);
+  if (unavailable && options.auditFormula) {
+    const status = button(label('未重算 '+unavailable,unavailable+' not calculated'),
+      ()=>options.auditFormula?.('errors',status),undefined,'worksheet-calculation-status');
+    status.dataset.state = 'unavailable';
+    status.title = [label('查看受影响的单元格','Show affected cells'),
+      options.calculation?.storedCalculationCompleted ? label('文件计算标记为已完成','Stored flag is complete')
+        : label('文件计算标记为未完成','Stored flag is incomplete')].join(' · ');
+    options.statusTools.prepend(status);
+    options.signal.addEventListener('abort',()=>status.remove(),{once:true});
+  }
   const manualCalculation = options.calculation?.mode === 'manual';
   const calculationPending = manualCalculation && options.calculation?.calculationCompleted === false;
   const calculationStatus = manualCalculation ? element('span','worksheet-calculation-status',calculationPending
@@ -1093,6 +1121,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const { start:from, end:to } = rectangles.length === 1 ? rectangles[0]! : primary;
     const range = formatRange(from, to);
     selectedRanges = rectangles.map(({ start, end }) => formatRange(start, end));
+    if (pickRange && current) {
+      const prefix = current.sheet.id===wizardSheet ? '' : "'"+current.sheet.name.replaceAll("'","''")+"'!";
+      pickRange(prefix+range);
+    }
     if (visibleSelection && !activeVisibleRange()) visibleSelection = undefined;
     if (document.activeElement !== nameBox) nameBox.value = entry && entry.sheetId !== current?.sheet.id
       ? showSourceAddress(entry) : useR1C1 ? rectangles.map(({start,end})=>{
@@ -1118,6 +1150,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         : pivotOwner(active) ? label('请通过透视表工具编辑此区域','Use the PivotTable tools to edit this area')
           : label('工作表受保护，当前格不可编辑', 'This cell is locked by worksheet protection') : options.editable ? newLineHint : '';
     confirm.disabled = cancel.disabled = !entry || writing;
+    insertFx.disabled = formulaBar.readOnly || !!entry || !!wizardSheet;
+    issueButton.hidden = !cell?.calculationIssue || !!entry;
+    if (cell?.calculationIssue && !entry) {
+      const hint=issueLabel(cell.calculationIssue);
+      issueButton.dataset.hint=issueButton.title=hint;
+      issueButton.setAttribute('aria-label',hint);
+      issueButton.dataset.state=cell.calculationIssue.state;
+      issueCaption.textContent=hint.slice(0,hint.lastIndexOf(' · '));
+    }
     cellInput.readOnly = formulaBar.readOnly;
     for (const control of [formulaBar,cellInput]) {
       if (entry?.formulaIssue) control.setAttribute('aria-invalid','true');
@@ -2036,10 +2077,52 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     control.focus({ preventScroll: true });
     updateFormula();
   }
+  function autoSum():void {
+    const target = currentEntry();
+    if (!target?.writable || writing || entry || wizardSheet || print) return;
+    app.act(async()=>{
+      const response=await options.read({view:'auto-sum-plan',sheet:target.sheetId,range:target.cell},options.signal);
+      const formula = (response.plan as {formula?:string}[])?.[0]?.formula;
+      if (!formula || options.signal.aborted || current?.sheet.id!==target.sheetId || address(active)!==target.cell || entry || wizardSheet) return;
+      const draft=showFormula('='+formula,active);
+      startEntry(formulaBar,draft);
+      formulaBar.setSelectionRange(Math.max(draft.indexOf('('),draft.indexOf(','))+1,draft.lastIndexOf(')'));
+      refreshFormulaAssistance();
+    });
+  }
+  function insertFunction():void {
+    const target=currentEntry(), source=selectionAnchor();
+    if (!target?.writable || !source || entry || writing || composing || wizardSheet || print) return;
+    wizardSheet=target.sheetId;
+    openSheetFunctionWizard({
+      label,signal:options.signal,formula:cells.get(target.cell)?.formula ? target.original : '',
+      preview:(formula,args,signal)=>options.read({view:'formula-preview',sheet:target.sheetId,cell:target.cell,formula,args},signal),
+      pick(callback) {
+        pickRange=callback;
+        if (!callback) restoreSelection(source);
+      },
+      done(formula) {
+        wizardSheet=undefined;
+        pickRange=undefined;
+        restoreSelection(source);
+        if (!formula) { focusGrid(); return }
+        startEntry(formulaBar,showFormula(formula,source.active));
+        submitEntry(true);
+      },
+    });
+  }
+  root.addEventListener('keydown',event=>{
+    if (event.shiftKey && event.key==='F3' && !event.ctrlKey && !event.metaKey && !event.altKey && !entry && options.editable) {
+      event.preventDefault();
+      event.stopPropagation();
+      insertFunction();
+    }
+  },{capture:true,signal:options.signal});
+
   function startEntry(control: HTMLTextAreaElement, seed?: string, caret?: number): void {
     const target = currentEntry();
     const selection = selectionAnchor();
-    if (!target?.writable || !selection || entry || writing) return;
+    if (!target?.writable || !selection || entry || writing || wizardSheet) return;
     entry = { ...target, selection, input: control, mode: seed === '' && control === cellInput ? 'input' : 'edit' };
     if (group.has(target.sheetId)) entry.groupedSheets = [...group].filter(id=>id!==target.sheetId);
     closeQuickFormat?.();
@@ -2371,6 +2454,16 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       marker.setAttribute('role','img');
       marker.setAttribute('aria-label',report);
       marker.title = report;
+      td.append(marker);
+    }
+    if (model?.calculationIssue && !model.offlineFormula) {
+      const issue = model.calculationIssue;
+      const marker = element('span','worksheet-formula-source-status sheet-calculation-issue');
+      marker.dataset.hint = marker.title = issueLabel(issue);
+      marker.dataset.formulaCacheState = issue.state;
+      if (issue.state==='pending') marker.dataset.caption=label('未算','Pending');
+      marker.setAttribute('role','img');
+      marker.setAttribute('aria-label',marker.title);
       td.append(marker);
     }
     if (model?.offlineFormula) {
@@ -4649,6 +4742,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         markFormatPreview(cell,{row:Number(cell.dataset.row),column:Number(cell.dataset.column)},cells.get(cell.dataset.cell ?? ''));
       }
     },
+    autoSum,insertFunction,
     print: () => setPrint(true),
     commitInput: () => finishEntry(true),
     hasDraft: () => Boolean(entry),

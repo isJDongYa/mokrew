@@ -9,6 +9,9 @@ import { previewCellStyle } from '../preview/spreadsheet.js';
 import { projectXlsxMerges } from '../ast/mergedRanges.js';
 import { describeXlsxMergeRange } from '../spreadsheet/mergedCellEditor.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
+import { editableXlsxFormula } from '@mokrew/document/xlsx/formula-entry';
+import { planAutoSum } from '../ast/autoSum.js';
+import { formulaSnapshot, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
 import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
 import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
@@ -36,7 +39,7 @@ import { xlsxPivotPresentation } from '../ast/pivotPresentation.js';
 import type { XlsxWorkbookRevisionHistory } from '../spreadsheet/revisionHistory.js';
 
 type FormulaCacheState = { state:'cached'|'pending'; sources: string[] };
-type FormulaProjection = {hyperlinks:Map<string,string>; offline:Map<string,FormulaCacheState>};
+type FormulaProjection = {hyperlinks:Map<string,string>; shared:Map<string,string>; offline:Map<string,FormulaCacheState>; issues:Map<string,FormulaIssue>};
 interface Cell { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; textKind?: string; formula?: string; formulaBarValue?: string;
   offlineFormula?: FormulaCacheState; style?: DocumentFields; styleId?: number | string; occupied?: boolean; hyperlink?: ReturnType<typeof formulaXlsxHyperlink> }
 interface NumberFormatRange {
@@ -84,9 +87,9 @@ interface WorkbookAst {
     calculation?: { mode?: string };
     definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean }[];
   };
-  worksheets: Map<string, { properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
+  worksheets: Map<string, { name?:string; properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
-    cells: { reference: string; row: number; column: number; formula?: { kind: string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
+    cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
     cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
     filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
@@ -189,7 +192,13 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
       const target = formula.hyperlinks.get(key);
       const hyperlink = !cell.hyperlink && target ? formulaXlsxHyperlink(target, sourcePath) : undefined;
       const offlineFormula = formula.offline.get(key);
-      return hyperlink || offlineFormula ? { ...cell, ...(hyperlink?{hyperlink}:{}), ...(offlineFormula?{offlineFormula}:{}) } : cell;
+      const issue = formula.issues.get(key);
+      const member = formula.shared.get(key);
+      const editable = member ? editableXlsxFormula('='+member)
+        : cell.formula && cell.formulaBarValue ? editableXlsxFormula(cell.formulaBarValue) : undefined;
+      return hyperlink || offlineFormula || issue || editable && editable!==cell.formulaBarValue
+        ? { ...cell, ...(hyperlink?{hyperlink}:{}), ...(offlineFormula?{offlineFormula}:{}),
+            ...(issue?{calculationIssue:issue}:{}), ...(member?{formula:member}:{}), ...(editable?{formulaBarValue:editable}:{}) } : cell;
     });
     return { ...row, cells };
   });
@@ -275,36 +284,53 @@ const formulaProjections = new WeakMap<WorkbookAst,FormulaProjection|undefined>(
 function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFormulaEnvironment): FormulaProjection|undefined {
   if (formulaProjections.has(ast)) return formulaProjections.get(ast);
   const offline = new Map<string,FormulaCacheState>();
-  const references: [string,string][] = [];
+  const shared = new Map<string,string>();
+  let hasFormulas=false;
   for (const [sheetId,worksheet] of ast.worksheets) {
     for (const cell of worksheet.cells) {
       if (!cell.formula) continue;
       const lexical = formulaText(cell) ?? '';
+      if (lexical && cell.formula.role==='follower') shared.set(sheetId+'!'+cell.reference,lexical);
       const sources = offlineFormulaSources(lexical);
       if (sources.length) {
         const state = cell.content && cell.content.kind!=='blank' ? 'cached':'pending';
         offline.set(sheetId+'!'+cell.reference,{state,sources});
       }
-      if (sources.length || /\bHYPERLINK\s*\(/iu.test(lexical)) references.push([sheetId,cell.reference]);
+      hasFormulas=true;
     }
   }
-  if (!references.length) {
+  if (!hasFormulas) {
     formulaProjections.set(ast,undefined);
     return;
   }
-  const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, {
-    references, skipDataTables: true, preserveUnavailable: true, formulaEnvironment,
-  });
+  const result = formulaSnapshot(ast,formulaEnvironment);
+  const issues = new Map<string,FormulaIssue>();
+  for (const key of result.unavailable) {
+    const issue = formulaIssue(result,String(key),ast.worksheets);
+    if (issue) issues.set(String(key),issue);
+  }
   const diagnostics = result.diagnostics as readonly {kind:string;sheetId:string;cell:string}[];
   const blocked = new Set(diagnostics.filter(item=>item.kind==='blocked').map(item=>item.sheetId+'!'+item.cell));
   for (const key of offline.keys()) if (!blocked.has(key)) offline.delete(key);
-  const projection = {hyperlinks:result.hyperlinkTargets as Map<string,string>,offline};
+  const projection = {hyperlinks:result.hyperlinkTargets as Map<string,string>,shared,offline,issues};
   formulaProjections.set(ast,projection);
   return projection;
 }
 
 export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metrics?: unknown,
   formulaEnvironment?: XlsxFormulaEnvironment): unknown {
+  if (request.view === 'auto-sum-plan' || request.view === 'formula-preview') {
+    const sheet=String(request.sheet);
+    const model=ast.worksheets.get(sheet);
+    if (!model || model.opaqueSource) throw new Error('找不到可编辑的工作表');
+    if (request.view==='auto-sum-plan') return {plan:planAutoSum(model,String(request.range))};
+    const cell=String(request.cell);
+    if (!sheetAddress(cell) || typeof request.formula!=='string' || request.formula.length>8193 ||
+        !Array.isArray(request.args) || request.args.length>255 || request.args.some(arg=>typeof arg!=='string'||arg.length>8192)) {
+      throw new Error('请检查参数与引用位置');
+    }
+    return previewFormula(formulaSnapshot(ast,formulaEnvironment),sheet,cell,request.formula,request.args);
+  }
   if (request.view === 'selection-spelling') return readXlsxSpelling(ast,request);
   if (request.view === 'formula-group') return readXlsxFormulaGroup(ast,request);
   if (request.view === 'solver') return readXlsxSolver(ast, request, formulaEnvironment);
@@ -325,10 +351,29 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   }
   if (request.view === 'formulaAudit') {
     const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment);
+    const projection=workbookFormulaProjection(ast,formulaEnvironment);
+    if (request.direction==='errors' && projection?.issues.size) {
+      // A cached error is also an uncalculated value. Keep one entry with both facts.
+      const targets=[...audit.targets].map(target=>{
+        const issue=projection.issues.get(target.sheetId+'!'+target.start);
+        return issue ? {...target,calculationIssue:issue,error:[target.error,issue.name,issue.source].join(' · ')} : target;
+      });
+      const seen=new Set(targets.map(t=>t.sheetId+'!'+t.start));
+      for (const [id,issue] of projection.issues) {
+        if (seen.has(id)) continue;
+        const [sheetId,ref]=id.split('!');
+        const owner=ast.workbook.sheets.find(s=>s.id===sheetId);
+        if (!owner) continue;
+        targets.push({sheetId,name:owner.name,start:ref,end:ref,visible:!owner.state||owner.state==='visible',
+          error:issue.name+' · '+issue.source,calculationIssue:issue});
+      }
+      return {targets};
+    }
     if (request.direction!=='precedents') return audit;
     const key = String(request.sheet)+'!'+String(request.cell).replaceAll('$','').toUpperCase();
-    const offlineFormula = workbookFormulaProjection(ast,formulaEnvironment)?.offline.get(key);
-    return offlineFormula ? {...audit,offlineFormula} : audit;
+    const offlineFormula = projection?.offline.get(key);
+    const calculationIssue = projection?.issues.get(key);
+    return {...audit,...(offlineFormula?{offlineFormula}:{}),...(calculationIssue?{calculationIssue}:{})};
   }
   if (request.view === 'spillBlockers') {
     const sheet = typeof request.sheet === 'string' ? request.sheet : '';
@@ -365,7 +410,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const definedNameEntries = (ast.workbook.definedNames ?? []).filter(name=>name.type==='name' && !name.name.toLowerCase().startsWith('_xlnm.'))
       .map(name=>({ name:name.name,formula:name.formula,scopeSheetId:name.scope.sheetId }));
     const theme = ast.textResources?.theme;
-    return { workbook: { sheets: [...views.values()].map(view => view.outline), definedNames, definedNameEntries, calculation: ast.workbook.calculation,
+    const issues=workbookFormulaProjection(ast,formulaEnvironment)?.issues;
+    const calculation = issues?.size ? { ...ast.workbook.calculation,
+      storedCalculationCompleted:(ast.workbook.calculation as DocumentFields)?.calculationCompleted,
+      calculationCompleted:false, unavailableCount:issues.size } : ast.workbook.calculation;
+    return { workbook: { sheets: [...views.values()].map(view => view.outline), definedNames, definedNameEntries, calculation,
       dateSystem: ast.workbook.properties.dateSystem,
       identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
       protection: ast.workbook.security?.protection,
