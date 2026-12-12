@@ -8,7 +8,7 @@ export type SheetPronunciation = { start: number; end: number; text: string; sty
 export type SheetRichText = { runs: SheetTextRun[]; pronunciations?: SheetPronunciation[] };
 export type SheetTextMeasure = (text: string, style: SheetTextStyle) => { width: number; height: number };
 type TextUnit = {
-  runs: SheetTextRun[]; width: number; height: number; baseHeight: number;
+  start: number; runs: SheetTextRun[]; width: number; height: number; baseHeight: number;
   pronunciation?: SheetPronunciation; space?: boolean;
 };
 export type SheetTextLayout = {
@@ -82,7 +82,7 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
       baseHeight = Math.max(baseHeight, size.height);
     }
     const reading = pronunciation ? measure(pronunciation.text, { ...style, ...pronunciation.style }) : undefined;
-    return { runs, width: Math.max(width, reading?.width ?? 0), height: baseHeight + (reading?.height ?? 0),
+    return { start, runs, width: Math.max(width, reading?.width ?? 0), height: baseHeight + (reading?.height ?? 0),
       baseHeight, pronunciation, space: !pronunciation && whiteSpace.test(text.slice(start, end)) };
   }
   for (const paragraph of paragraphs) {

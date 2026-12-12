@@ -36,6 +36,7 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
     if (edit.action === 'create') {
         const range = parseXlsxCellRangeReference(edit.range);
         validateGeometry(range);
+        assertUnmergedTable(model,range);
         const header = edit.header !== false;
         const names = tableNames(model,range,header,edit.columns);
         applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range:range.reference,name:edit.name,columns:names,
@@ -50,6 +51,7 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
         if (edit.action === 'resize') {
             const range = parseXlsxCellRangeReference(edit.range);
             validateGeometry(range);
+            assertUnmergedTable(model,range);
             if (range.startCell !== original.startCell) throw new Error('调整表格范围时，请保留原左上角单元格。');
             const names = tableNames(model,range,table.headerRowCount !== 0,undefined,table.columns);
             if (table.totalsRowShown && range.end.row !== original.end.row) {
@@ -90,6 +92,18 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
                     writes.push({cell:address(original.end.row,column),content:blank});
                 }
             }
+        } else if (edit.action==='total-function') {
+            const index=Number(edit.column),name=edit.function;
+            assertColumn(table,index);
+            if (table.totalsRowCount!==1 || !table.totalsRowShown || name!=='none' && !totalsFunctions.has(name)) {
+                throw new Error('请选择可用的汇总行函数。');
+            }
+            const columns=table.columns.map((item,current)=>current===index ? {...item,totalsRowFunction:name,
+                totalsRowLabel:null,totalsRowFormula:null} : item);
+            update({columns});
+            const result = totalsFunctions.get(name);
+            writes.push({cell:address(original.end.row,original.start.column+index),content:blank,...(result
+                ? {formula:formula('SUBTOTAL('+result+','+table.name+'['+escapeColumn(columns[index].name)+'])')} : {})});
         } else if (edit.action === 'rename-column') {
             const index = Number(edit.column);
             assertColumn(table,index);
@@ -155,6 +169,14 @@ function address(row,column) {
 function validateGeometry(range) {
     const cells=(range.end.row-range.start.row+1)*(range.end.column-range.start.column+1);
     if (cells>maximumTableCells) throw new Error('表格操作范围超过可编辑上限。');
+}
+function assertUnmergedTable(model,range) {
+    const merge = model.mergedRanges.find(({reference})=>{
+        const merged = parseXlsxCellRangeReference(reference);
+        return merged.start.row<=range.end.row && merged.end.row>=range.start.row
+            && merged.start.column<=range.end.column && merged.end.column>=range.start.column;
+    });
+    if (merge) throw new Error(`表格范围与合并单元格 ${merge.reference} 相交。`);
 }
 function tableNames(model,range,headers,provided,existing=[]) {
     const width=range.end.column-range.start.column+1;

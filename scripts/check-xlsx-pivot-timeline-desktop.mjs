@@ -1,3 +1,4 @@
+import { pivotPointer } from './check-xlsx-pivot-hierarchy-desktop.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -69,6 +70,33 @@ export async function checkXlsxPivotTimeline(context) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(target,join(savedChecklistSamples,'xlsx-121-desktop-timeline-reopened.xlsx'));
   }
+  await hit('edit the saved timeline report','.document-mode[aria-label="编辑"]');
+  const names='.worksheet-formula-editing > input:first-child';
+  await until(()=>evaluate('Boolean('+ui(names)+')'),'report editor ready');
+  await context.pressEnter(names,'A3');
+  await hit('show pivot commands','[role=tab][aria-label="插入"]');
+  await hit('filter dates from the field list','button[aria-label="透视字段筛选"]:not(:disabled)');
+  const pointer=pivotPointer(context);
+  const panel='.sheet-pivot-field-filter';
+  const option=day=>panel+' input[aria-label="'+day+'T00:00:00"]';
+  const commit=panel+' button[aria-label="应用筛选"]';
+  await until(()=>evaluate(ui(option('2026-01-20'))+'?.checked===false && '+ui(option('2026-02-02'))+'?.checked===true'),
+    'field choices reflect the current timeline');
+  await pointer(option('2026-03-02'));
+  await show(panel+' [role=status]','连续');
+  assert.equal(await evaluate(ui(commit)+'.disabled'),true);
+  await pointer(option('2026-03-02'));
+  await pointer(option('2026-02-02'));
+  await pointer(commit+':not(:disabled)');
+  await range('2026-02-20','2026-04-20');
+  await gridValue(sheet,'A4','2026-02-20T00:00:00');
+  await shot('xlsx-099-field-to-timeline');
+  await saveDocument();
+  await reopenSavedOffice(workbook,grid);
+  await range('2026-02-20','2026-04-20');
+  await gridValue(sheet,'A4','2026-02-20T00:00:00');
+  if(savedChecklistSamples)copyFileSync(target,join(savedChecklistSamples,'xlsx-099-timeline-field-reopened.xlsx'));
+  console.log('XLSX-099: date members mirror timeline bounds, reject gaps and save a narrower connected date range.');
   await toggleMax(false);
   passed('XLSX-E218');
 }

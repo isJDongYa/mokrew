@@ -18,11 +18,12 @@ const drawingPart='xl/drawings/drawing1.xml';
 const sheetPart='xl/worksheets/sheet1.xml';
 const preview='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-export function testLinkAttachmentPackage(original,saved,content) {
+export function testLinkAttachmentPackage(original,saved,content,expectedInternalTip=internalTip) {
   const before=unzipSync(original), after=unzipSync(saved);
   for (const name of ['xl/workbook.xml','xl/sharedStrings.xml','xl/styles.xml','xl/worksheets/sheet2.xml']) assert.deepEqual(after[name],before[name],name);
   const sheet=strFromU8(after[sheetPart]);
-  assert.match(sheet,/<(?:\w+:)?hyperlink\b(?=[^>]*ref="A2")(?=[^>]*location="'Operator''s record'!\$D\$4")(?=[^>]*tooltip="Go to the operator result")[^>]*\/>/u);
+  const internal=sheet.match(/<(?:\w+:)?hyperlink\b(?=[^>]*ref="A2")(?=[^>]*location="'Operator''s record'!\$D\$4")[^>]*\/>/u)?.[0];
+  assert.ok(internal?.includes('tooltip="'+expectedInternalTip+'"'));
   assert.match(sheet,/<(?:\w+:)?hyperlink\b(?=[^>]*ref="A3")(?=[^>]*[a-z]+:id="rIdHyperlink1")(?=[^>]*tooltip="Documentation only")[^>]*\/>/u);
   assert.match(sheet,/<(?:\w+:)?oleObject\b(?=[^>]*progId="Package")(?=[^>]*dvAspect="DVASPECT_ICON")(?=[^>]*autoLoad="0")(?=[^>]*shapeId="1")(?=[^>]*r:id="rIdAttachment1")/u);
   assert.match(sheet,/<(?:\w+:)?objectPr\b[^>]*altText="xlsx-111-校准记录.txt"[^>]*r:id="rIdImage"/u);

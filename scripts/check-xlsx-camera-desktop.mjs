@@ -16,7 +16,7 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
   const tab=label=>'.document-ribbon [role=tab][aria-label='+JSON.stringify(label)+']';
   const form=label=>'.form-popover [aria-label='+JSON.stringify(label)+']';
   const submit='.form-popover button[type=submit]';
-  const nameBox='.worksheet-formula-editing input:first-child', formula='.worksheet-formula-editing input:last-child';
+  const nameBox='.worksheet-formula-editing input:first-child', formula='.worksheet-formula-editing .worksheet-formula-input';
   const cell=ref=>grid+' td[data-cell='+JSON.stringify(ref)+']';
   const ref=address=>surface+' td[title='+JSON.stringify(address)+']';
   const ready=(selector,description)=>until(()=>evaluate('Boolean('+ui(selector)+')'),description);

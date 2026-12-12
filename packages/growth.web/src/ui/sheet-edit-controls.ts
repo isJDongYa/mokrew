@@ -1,34 +1,104 @@
-import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { element } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
-import { numeric, solidColor, stringValue } from './office-ribbon.js';
-import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
+import { numeric, stringValue } from './office-ribbon.js';
+import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { fontSizes, typefaces } from './office-workbench.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { createSheetClipboard, SheetPasteMode } from './sheet-clipboard.js';
+import type { Cell } from './sheet-cell.js';
+import { sheetColorPicker, sheetFormatPicker } from './sheet-format-pickers.js';
+import type { SheetPalette } from './sheet-format-pickers.js';
 
 type StyleCommand = (changes: Fields | null) => Fields | undefined;
 type Clipboard = ReturnType<typeof createSheetClipboard>;
 
 const sheetFontColor = (color: string) => ({ kind: 'rgb', rgb: 'FF' + color.slice(1).toUpperCase() });
 
-export function sheetFontControls(tools: OfficeTools, style: Fields, styleCommand: StyleCommand) {
+export function sheetFontFlags(style: Fields = {}) {
+  return {bold:Boolean(style.bold || numeric(style.fontWeight)>=600),italic:style.fontStyle==='italic',
+    underline:stringValue(style.textDecoration).includes('underline')};
+}
+
+type FontToggle = keyof ReturnType<typeof sheetFontFlags>;
+export function sheetFontToggle(style: Fields|undefined,mixed:SheetSelection['mixedStyles'],property:FontToggle) {
+  const uncertain = mixed?.includes(property) === true;
+  const pressed = sheetFontFlags(style)[property] && !uncertain;
+  const value = property==='underline' ? pressed ? 'none' : 'single' : !pressed;
+  return {pressed,uncertain,format:{font:{[property]:value}}};
+}
+
+export function sheetStyleSelect(tools:OfficeTools,caption:Caption,value:string,options:readonly OfficeOption[],mixed:boolean,
+  change?: (value:string)=>void): HTMLSelectElement {
+  const control = tools.select(caption,mixed?'':value,options,change);
+  if (mixed) {
+    const placeholder = [...control.options].find(option=>option.value==='');
+    if (placeholder) {
+      placeholder.text = tools.label(['混合','Mixed']);
+      placeholder.disabled = true;
+    }
+  }
+  return control;
+}
+
+export function sheetStyleButton(tools:OfficeTools,caption:Caption,glyph:string,styleCommand:StyleCommand,style:Fields,
+  options:{compact?:boolean;pressed?:boolean} = {}): HTMLButtonElement {
+  return tools.action(caption,glyph,()=>{
+    const command = styleCommand(style);
+    if (command) tools.app.act(()=>tools.dispatch(command));
+  },{...options,disabled:!styleCommand(style)});
+}
+
+export function sheetFontControls(tools: OfficeTools, style: Fields, styleCommand: StyleCommand, palette:SheetPalette,
+  mixed: SheetSelection['mixedStyles'] = []) {
   const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
+  const allowed = Boolean(styleCommand({}));
+  const toggle = (property: FontToggle, caption: Caption, icon: string) => {
+    const {pressed,uncertain,format} = sheetFontToggle(style,mixed,property);
+    const control = sheetStyleButton(tools,caption,icon,styleCommand,format,{pressed,compact:true});
+    if (uncertain) control.setAttribute('aria-pressed','mixed');
+    const key = property[0]!.toUpperCase();
+    const mac = /Mac/u.test(navigator.platform);
+    control.setAttribute('aria-keyshortcuts',(mac ? 'Meta+' : 'Control+')+key);
+    control.dataset.hint = tools.label(caption)+' · '+(mac?'⌘':'Ctrl+')+key;
+    return control;
+  };
+  const borders = sheetStyleButton(tools,['边框','Borders'],'grid-2x2',styleCommand,{ border: Object.fromEntries(['left','right','top','bottom']
+    .map(side=>[side,{style:'thin',color:sheetFontColor('#778496')}])) },{compact:true});
+  if (mixed.includes('border')) borders.setAttribute('aria-pressed','mixed');
+  const fill = sheetColorPicker(tools,'fill',style,mixed.includes('fill'),palette,allowed
+    ? color=>dispatch(styleCommand({fill:color ? {pattern:'solid',foreground:color} : {pattern:'none'}})) : undefined);
+  const fontColor = sheetColorPicker(tools,'font',style,mixed.includes('color'),palette,allowed
+    ? color=>dispatch(styleCommand({font:{color}})) : undefined);
+  const fontChoice = (value:string)=>({value,label:value,paint:{fontFamily:value}});
+  const sizeChoice = (value:string)=>({value,label:value,paint:{fontSize:Number(value)}});
+  const size = (raw:string)=>{
+    const value=raw.trim().replace(',','.');
+    if (!/^\d+(?:\.\d{1,2})?$/u.test(value) || Number(value)<1 || Number(value)>409) return;
+    return sizeChoice(String(Number(value)));
+  };
+  const names = typefaces.map(([value])=>fontChoice(value));
+  const family = stringValue(style.fontFamily), points = stringValue(style.fontSize);
+  if (family && !names.some(choice=>choice.value===family)) names.unshift(fontChoice(family));
   return [
-    tools.select(['字体', 'Font family'], stringValue(style.fontFamily), typefaces, styleCommand({}) ? value => dispatch(styleCommand({ font: { name: value, scheme: 'none' } })) : undefined),
-    tools.select(['字号', 'Font size'], stringValue(style.fontSize), fontSizes, styleCommand({}) ? value => dispatch(styleCommand({ font: { size: Number(value) } })) : undefined),
-    tools.command(['加粗', 'Bold'], 'bold', styleCommand({ font: { bold: !(style.bold || numeric(style.fontWeight) >= 600) } }), { pressed: Boolean(style.bold || numeric(style.fontWeight) >= 600), compact: true }),
-    tools.command(['斜体', 'Italic'], 'italic', styleCommand({ font: { italic: style.fontStyle !== 'italic' } }), { pressed: style.fontStyle === 'italic', compact: true }),
-    tools.command(['下划线', 'Underline'], 'underline', styleCommand({ font: { underline: stringValue(style.textDecoration).includes('underline') ? 'none' : 'single' } }), { pressed: stringValue(style.textDecoration).includes('underline'), compact: true }),
-    tools.command(['边框', 'Borders'], 'grid-2x2', styleCommand({ border: Object.fromEntries(['left', 'right', 'top', 'bottom'].map(side => [side, { style: 'thin', color: sheetFontColor('#778496') }])) }), { compact: true }),
-    tools.color(['填充颜色', 'Fill color'], solidColor(style.backgroundColor), styleCommand({}) ? value => dispatch(styleCommand({ fill: { pattern: 'solid', foreground: sheetFontColor(value) } })) : undefined),
-    tools.color(['字体颜色', 'Font color'], solidColor(style.color), styleCommand({}) ? value => dispatch(styleCommand({ font: { color: sheetFontColor(value) } })) : undefined, 'type'),
+    sheetFormatPicker(tools,{caption:['字体','Font family'],value:family,mixed:mixed.includes('fontFamily'),choices:names,
+      parse:raw=>raw.trim() && raw.trim().length<=255 ? fontChoice(raw.trim()) : undefined,preview:palette.preview,
+      apply:allowed ? value=>dispatch(styleCommand({font:{name:value,scheme:'none'}})) : undefined}),
+    sheetFormatPicker(tools,{caption:['字号','Font size'],value:points,mixed:mixed.includes('fontSize'),
+      choices:[...new Set([...fontSizes.map(([value])=>value),...(size(points) ? [points] : [])])].sort((a,b)=>Number(a)-Number(b)).map(sizeChoice),
+      parse:size,invalid:['字号必须介于 1 和 409 磅之间','Font size must be between 1 and 409 pt'],preview:palette.preview,
+      apply:allowed ? value=>dispatch(styleCommand({font:{size:Number(value)}})) : undefined}),
+    toggle('bold',['加粗','Bold'],'bold'),
+    toggle('italic',['斜体','Italic'],'italic'),
+    toggle('underline',['下划线','Underline'],'underline'),
+    borders,fill,fontColor,
   ] as const;
 }
 
 const pasteModes: readonly [SheetPasteMode, Caption, string][] = [
   ['all', ['全部', 'All'], 'clipboard-paste'],
   ['values', ['仅数值', 'Values only'], 'hash'],
+  ['visible-values', ['仅向可见格粘贴值', 'Paste values into visible cells'], 'eye'],
   ['formulas', ['仅公式', 'Formulas only'], 'function-square'],
   ['formats', ['仅格式', 'Formats only'], 'paintbrush'],
   ['validation', ['仅数据验证', 'Validation only'], 'list-checks'],
@@ -36,9 +106,49 @@ const pasteModes: readonly [SheetPasteMode, Caption, string][] = [
   ['transpose', ['转置', 'Transpose'], 'arrow-down-up'],
 ];
 export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard): MenuAction[] {
-  return pasteModes.map(([mode, caption, icon]) => ({
+  const items: MenuAction[] = pasteModes.map(([mode, caption, icon]) => ({
     label: tools.label(caption), icon, run: () => tools.app.act(() => clipboard.paste(mode)),
   }));
+  items.push({label:tools.label(['选择性粘贴设置…','Paste special settings…']),icon:'sliders-horizontal',
+    separated:true,run:()=>tools.app.act(clipboard.openSpecial)});
+  return items;
+}
+
+export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, selection: SheetSelection | undefined): HTMLElement {
+  const split = element('div','sheet-paste-split');
+  split.setAttribute('role','group');
+  split.setAttribute('aria-label',tools.label(['粘贴','Paste']));
+  const current = clipboard.ribbonMode();
+  const disjoint = (selection?.ranges?.length ?? 1)>1;
+  const source = clipboard.source();
+  const cutting = source?.cut === true;
+  const axis = source && sheetRangeAxis(source.range);
+  const permits = (mode: SheetPasteMode) => Boolean(selection)
+    && (!cutting || mode==='all')
+    && (!axis || mode!=='transpose' && mode!=='visible-values' && (axis==='column' || mode!=='column-widths'))
+    && (!disjoint || mode==='visible-values' && selection?.visibleRange);
+  const apply = (mode: SheetPasteMode) => tools.app.act(() => clipboard.pasteFromRibbon(mode));
+  const caption: Caption = current==='values' ? ['粘贴值','Paste values'] : pasteModes.find(([mode])=>mode===current)![1];
+  const primary = tools.action(caption,'clipboard-paste',()=>apply(current),{disabled:!permits(current)});
+  primary.dataset.officeCommandId = 'Paste values';
+  const options = tools.action(['选择性粘贴','Paste special'],'chevron-down',anchor=>{
+    const items = sheetPasteItems(tools,clipboard);
+    for (const [index,[mode]] of pasteModes.entries()) {
+      const item = items[index]!;
+      item.disabled = !permits(mode);
+      if (mode===current) item.icon = 'check';
+      item.run = () => apply(mode);
+    }
+    items.at(-1)!.disabled = disjoint;
+    options.setAttribute('aria-expanded','true');
+    tools.app.popups.menu(anchor,items,{
+      restoreFocus:anchor, onClose:()=>options.setAttribute('aria-expanded','false'),
+    });
+  },{disabled:!selection,compact:true});
+  options.setAttribute('aria-haspopup','menu');
+  options.setAttribute('aria-expanded','false');
+  split.append(primary,options);
+  return split;
 }
 
 export function sheetSelectionStyle(selection: SheetSelection | undefined, protection: Fields, changes: Fields | null): Fields | undefined {
@@ -63,13 +173,30 @@ export function clearSheetSelection(tools: OfficeTools, selection: SheetSelectio
   return tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
 }
 
-export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, protection: Fields): HTMLElement | undefined {
+export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:string,range:string,source?:Cell['hyperlink']): void {
+  tools.app.form(anchor,[
+    {id:'kind',label:tools.label(['链接类型','Link type']),value:source?.kind==='internal' ? 'internal' : 'external',options:[
+      {value:'external',label:tools.label(['网址','Web address'])},
+      {value:'internal',label:tools.label(['当前工作簿位置','Place in this workbook'])},
+    ]},
+    {id:'destination',label:tools.label(['链接目标','Link target']),value:source?.target ?? source?.location},
+    {id:'tooltip',label:tools.label(['提示文字','Screen tip']),value:source?.tooltip},
+  ],values=>tools.dispatch({kind:'sheet.setHyperlink',sheetId,range,
+    ...(values.kind==='internal' ? {location:values.destination?.trim().replace(/^#/u,'')} : {
+      target:values.destination?.trim(),...(source?.kind==='external' && source.location ? {location:source.location} : {}),
+    }),
+    ...(values.tooltip ? {tooltip:values.tooltip} : {}),
+    ...(source?.display===undefined ? {} : {display:source.display}),
+  }));
+}
+
+export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, protection: Fields, palette:SheetPalette): HTMLElement | undefined {
   const styleCommand = (style: Fields | null) => sheetSelectionStyle(selection, protection, style);
   if (!styleCommand({})) return;
   const panel = element('div', 'worksheet-quick-format');
   panel.setAttribute('role', 'toolbar');
   panel.setAttribute('aria-label', tools.label(['单元格快捷格式', 'Quick cell formatting']));
-  const [family, size, ...formatting] = sheetFontControls(tools, selection.style ?? {}, styleCommand);
+  const [family, size, ...formatting] = sheetFontControls(tools, selection.style ?? {}, styleCommand,palette,selection.mixedStyles);
   family.classList.add('office-font-family');
   size.classList.add('office-font-size');
   panel.append(family, size, ...formatting);
@@ -77,17 +204,21 @@ export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, 
 }
 
 export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: SheetSelection, protection: Fields,
-  clipboard: Clipboard, format: () => void, reference?: MenuAction): void {
+  clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction): void {
   const single = (selection.ranges?.length ?? 1) === 1;
   const structure = single && protection.sheet !== true;
   const {start, end} = sheetRange(selection.range)!;
   const command = (kind: string, properties: Fields) => structure ? { kind: 'sheet.' + kind, sheetId: selection.sheet, ...properties } : undefined;
   const cells = (kind: string, direction: string) => command(kind, { range: selection.range, direction });
   const label = (zh: string, en: string) => tools.label([zh, en]);
+  const scope = (selection.ranges ?? [selection.range]).join(', ');
+  const limit = protection.sheet === true ? label('工作表受保护','Worksheet is protected')
+    : !single ? label('插入和删除需要连续选区','Insert and delete require a contiguous selection') : '';
+  const shortcut = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+';
   tools.app.popups.menu(anchor, [
-    { label: label('剪切', 'Cut'), icon: 'scissors', disabled: !single, run: () => tools.app.act(clipboard.cut) },
-    { label: label('复制', 'Copy'), icon: 'copy', disabled: !single, run: () => tools.app.act(clipboard.copy) },
-    { label: label('粘贴', 'Paste'), icon: 'clipboard-paste', disabled: !single, run: () => tools.app.act(() => clipboard.paste('all')) },
+    { label: label('剪切', 'Cut'), icon: 'scissors', shortcut:shortcut+'X', disabled: !single, run: () => tools.app.act(clipboard.cut) },
+    { label: label('复制', 'Copy'), icon: 'copy', shortcut:shortcut+'C', disabled: !single, run: () => tools.app.act(clipboard.copy) },
+    { label: label('粘贴', 'Paste'), icon: 'clipboard-paste', shortcut:shortcut+'V', disabled: !single, run: () => tools.app.act(() => clipboard.paste('all')) },
     { label: label('选择性粘贴', 'Paste special'), icon: 'clipboard-list', disabled: !single,
       children: sheetPasteItems(tools,clipboard), run: () => {} },
     { label: label('插入', 'Insert'), icon: 'plus', disabled: !structure, separated: true, run: () => {}, children: [
@@ -105,7 +236,7 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
     { label: label('清除内容', 'Clear contents'), icon: 'eraser', run: () => tools.app.act(() => clearSheetSelection(tools,selection)) },
     tools.item(['清除格式', 'Clear formatting'], sheetSelectionStyle(selection,protection,null)),
     { label: label('设置单元格格式', 'Format cells'), icon: 'sliders-horizontal', separated: true,
-      disabled: !sheetSelectionStyle(selection,protection,{}), run:format },
+      shortcut:shortcut+'1', disabled: !sheetSelectionStyle(selection,protection,{}), run:format },
     ...(reference ? [{ ...reference, separated:true }] : []),
-  ], { toolbar: sheetQuickFormat(tools,selection,protection) });
+  ], { caption: [scope,limit].filter(Boolean).join(' · '), toolbar: sheetQuickFormat(tools,selection,protection,palette) });
 }

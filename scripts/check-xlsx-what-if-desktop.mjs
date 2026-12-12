@@ -122,7 +122,7 @@ export async function checkXlsxWhatIf({openOffice,reopenSavedOffice,saveDocument
   await close();
   await pressEnter('.worksheet-formula > input:first-child','C3');
   await present(grid+' td[data-cell="C3"].worksheet-active-cell','select the rate parameter');
-  await edit('recalculate saved native data table after editing its parameter',()=>pressEnter('.worksheet-formula > input:last-child','5'));
+  await edit('recalculate saved native data table after editing its parameter',()=>pressEnter('.worksheet-formula-input','5'));
   await value('F6',52);
   await value('F8',177);
   await value('I6',22);

@@ -6,7 +6,7 @@ const fixture = 'xlsx-47-retention-draft-journey.xlsx';
 export const xlsxCoreCommandFixtures = [fixture];
 const grid = '.worksheet-grid:not([hidden])';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
-const formulaBar = '.worksheet-formula:not([hidden]) > input:last-child';
+const formulaBar = '.worksheet-formula:not([hidden]) > .worksheet-formula-input';
 const editing = '.worksheet-formula-editing:not([hidden])';
 const currentTab = '[data-view=document] .tab[data-active=true]';
 const cell = address => grid + ' td[data-cell=' + JSON.stringify(address) + ']';
@@ -64,6 +64,8 @@ export async function checkXlsxCoreCommands({ openOffice, reopenSavedOffice, sav
   await select('C2');
   const beforeFormula = await status();
   await pressEnter(formulaBar, '=C3+C4');
+  await until(() => evaluate('Boolean('+ui(cell('C3')+'.worksheet-active-cell')+')'),'Enter commits the formula and advances to C3');
+  await select('C2');
   await showFormula();
   const afterFormula = await status();
   assert.equal(afterFormula.cursor, beforeFormula.cursor + 1);

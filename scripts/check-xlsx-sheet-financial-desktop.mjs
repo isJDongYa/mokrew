@@ -10,7 +10,7 @@ const primary='.document-body '+grid;
 const opposite='.worksheet-companion '+grid;
 const ribbon='.document-ribbon:not([hidden])';
 const dialog='.sheet-formula-freeze[role=dialog]';
-const input='.worksheet-formula-editing > input:last-child';
+const input='.worksheet-formula-editing > .worksheet-formula-input';
 const address='.worksheet-formula-editing > input:first-child';
 export const xlsxSheetFinancialFixtures=[workbook];
 

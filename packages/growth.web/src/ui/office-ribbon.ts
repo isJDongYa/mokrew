@@ -5,7 +5,8 @@ import type { Workbench } from './web.js';
 export type Fields = Record<string, unknown>;
 export type Caption = readonly [chinese: string, english: string];
 export type OfficeOption = readonly [value: string, caption: Caption];
-export type OfficeField = { id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[] };
+export type OfficeField = { id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[];
+  decorateInput?:(control:HTMLInputElement)=>HTMLElement };
 type OfficeGroup = { caption: string; controls: HTMLElement[] };
 export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
 

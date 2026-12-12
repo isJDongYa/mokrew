@@ -1,6 +1,7 @@
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';
 import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
@@ -25,10 +26,11 @@ export function xlsxRangeMoveBounds(command: Record<string, unknown>) {
   const start: Address = parseXlsxCellReference(destinationCell);
   const height = source.end.row - source.start.row + 1;
   const width = source.end.column - source.start.column + 1;
-  if (height * width > 1_000) throw new RangeError('原生剪切区域超过 1000 格。');
+  const axis = command.kind==='sheet.copyRange' ? sheetRangeAxis(source) : undefined;
+  if (!axis && height * width > 1_000) throw new RangeError('原生剪切和粘贴区域超过 1000 格。');
   const destination: Rectangle = { start, end: { row: start.row + height - 1, column: start.column + width - 1 } };
   formatXlsxCellReference(destination.end);
-  return { sourceSheetId, destinationSheetId, source, destination, height, width };
+  return { sourceSheetId, destinationSheetId, source, destination, height, width, axis };
 }
 
 function overlaps(left: Rectangle, right: Rectangle): boolean {
@@ -54,8 +56,9 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const spill = sheet.cells.find((cell: { formula?: { kind: string; range?: ReturnType<typeof parseXlsxCellRangeReference> } }) =>
       cell.formula?.kind === 'dynamicArray' && cell.formula.range && overlaps(bounds, cell.formula.range));
     if (spill) throw new Error('剪切选区不能与动态数组的溢出区域相交。');
-    for (const item of [...sheet.mergedRanges, ...sheet.tables]) {
-      if (overlaps(bounds, parseXlsxCellRangeReference(item.reference))) {
+    const ranges = [...sheet.mergedRanges.map(item => item.reference), ...sheet.tables.map((item: {range:string}) => item.range)];
+    for (const reference of ranges) {
+      if (overlaps(bounds, parseXlsxCellRangeReference(reference))) {
         throw new Error('剪切选区不能与合并单元格或表格相交。');
       }
     }

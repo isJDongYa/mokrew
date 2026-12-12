@@ -15,9 +15,10 @@ export type OfficeView = {
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
-  sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
+  sheetData: (kind:'shareRange'|'surveyIntake'|'selection-sort',request:Fields) => Promise<Fields>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
   sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
+  sheetMerge: (anchor:HTMLElement,selection:SheetSelection) => Promise<void>;
   sheetRtd: (anchor: HTMLElement) => void;
   xmlMap: {
     sources: () => Promise<WorkbookXmlMap[]>;
@@ -63,8 +64,10 @@ export type SheetSelection = {
   endRow: number;
   endColumn: number;
   ranges?: readonly string[];
+  visibleRange?: string;
   value: string;
   style?: Fields;
+  mixedStyles?: readonly string[];
 };
 
 export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; sectionId?: string; textRange?: { start: number; end: number } };

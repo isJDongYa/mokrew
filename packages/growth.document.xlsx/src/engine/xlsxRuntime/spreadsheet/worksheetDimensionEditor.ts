@@ -10,6 +10,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { resolveXlsxRows, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 const ADDITIONAL_CHARACTERISTICS_NAMESPACE = OOXML_NAMESPACE.spreadsheet2010AdditionalCharacteristics;
+export const xlsxOutlineVisibilityNamespace = 'urn:mokrew:xlsx:outline-visibility:1';
 export function applyXlsxWorksheetFormatPropertiesEdit(entries, edit) {
     validateFormatEdit(edit);
     const target = worksheetTarget(entries, edit.sheetId);
@@ -56,7 +57,7 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries, edits) {
             const column = effective[index]
                 ? cloneOoxmlNode(effective[index])
                 : ooxmlElement(ooxmlName(columns.name.prefix, 'col', target.namespaceUri));
-            applyColumnAttributes(column, edit);
+            applyColumnAttributes(root, column, edit);
             effective[index] = column;
         }
     }
@@ -97,6 +98,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries, edits) {
         setNullableBoolean(row, 'customFormat', inferredCustomFlag(edit.customFormat, edit.styleIndex));
         setNullableAttribute(row, 'ht', edit.height);
         setNullableBoolean(row, 'hidden', edit.hidden);
+        setOutlineManualHidden(root, row, edit);
         setNullableBoolean(row, 'customHeight', inferredCustomFlag(edit.customHeight, edit.height));
         setNullableAttribute(row, 'outlineLevel', edit.outlineLevel);
         setNullableBoolean(row, 'collapsed', edit.collapsed);
@@ -140,10 +142,11 @@ function validateRowEdit(edit) {
         'customFormat', 'hidden', 'customHeight', 'collapsed', 'thickTop', 'thickBottom', 'phonetic',
     ]);
 }
-function applyColumnAttributes(column, edit) {
+function applyColumnAttributes(root, column, edit) {
     setNullableAttribute(column, 'width', edit.width);
     setNullableAttribute(column, 'style', edit.styleIndex);
     setNullableBoolean(column, 'hidden', edit.hidden);
+    setOutlineManualHidden(root, column, edit);
     setNullableBoolean(column, 'bestFit', edit.bestFit);
     setNullableBoolean(column, 'customWidth', inferredCustomFlag(edit.customWidth, edit.width));
     setNullableBoolean(column, 'phonetic', edit.phonetic);
@@ -294,17 +297,30 @@ function setNamespacedNumber(root, element, localName, value) {
     const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root);
     setOoxmlAttribute(element, ooxmlName(prefix, localName, ADDITIONAL_CHARACTERISTICS_NAMESPACE), String(value));
 }
-function ensureExtensionNamespace(root) {
-    const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === ADDITIONAL_CHARACTERISTICS_NAMESPACE);
+function setOutlineManualHidden(root, dimension, edit) {
+    const explicit = edit.outlineManualHidden ?? (edit.hidden === false ? false : undefined);
+    if (explicit === undefined)
+        return;
+    const existing = dimension.attributes.find(({ name }) => name.namespaceUri === xlsxOutlineVisibilityNamespace && name.localName === 'manualHidden');
+    if (!explicit) {
+        if (existing)
+            dimension.attributes.splice(dimension.attributes.indexOf(existing), 1);
+        return;
+    }
+    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, xlsxOutlineVisibilityNamespace, 'mkOutline');
+    setOoxmlAttribute(dimension, ooxmlName(prefix, 'manualHidden', xlsxOutlineVisibilityNamespace), '1');
+}
+function ensureExtensionNamespace(root, namespace = ADDITIONAL_CHARACTERISTICS_NAMESPACE, preferred = 'x14ac') {
+    const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === namespace);
     if (existing)
         return existing.name.localName;
-    let prefix = 'x14ac';
+    let prefix = preferred;
     let suffix = 2;
     while (root.attributes.some(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === prefix)) {
-        prefix = `x14ac${suffix}`;
+        prefix = `${preferred}${suffix}`;
         suffix += 1;
     }
-    root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: ADDITIONAL_CHARACTERISTICS_NAMESPACE });
+    root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespace });
     const mcPrefix = ensureMarkupCompatibilityNamespace(root);
     const ignorableName = ooxmlName(mcPrefix, 'Ignorable', OOXML_NAMESPACE.markupCompatibility);
     const raw = getOoxmlAttribute(root, OOXML_NAMESPACE.markupCompatibility, 'Ignorable') ?? '';

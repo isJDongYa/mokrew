@@ -79,3 +79,58 @@ export function paintWorksheetPicture(source: Fields, image: HTMLElement): HTMLE
   viewport.append(image);
   return viewport;
 }
+
+export function installSheetPictureHitTest(node:HTMLElement,image:HTMLImageElement): void {
+  const addHitArea = () => {
+    if (!image.naturalWidth || !image.naturalHeight || !node.contains(image)) return;
+    const picture = image.parentElement!;
+    const {naturalWidth,naturalHeight} = image;
+    const scale = Math.min(1,128/Math.max(naturalWidth,naturalHeight));
+    const canvas = document.createElement('canvas');
+    const width = canvas.width = Math.max(1,Math.round(naturalWidth*scale));
+    const height = canvas.height = Math.max(1,Math.round(naturalHeight*scale));
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    let pixels:Uint8ClampedArray;
+    try {
+      context.drawImage(image,0,0,width,height);
+      pixels = context.getImageData(0,0,width,height).data;
+    } catch { return }
+    const rectangles:{left:number;right:number;top:number;bottom:number}[] = [];
+    let previous = new Map<string,typeof rectangles[number]>();
+    for (let y=0;y<height;y++) {
+      const runs = new Map<string,typeof rectangles[number]>();
+      const visible = (x:number) => pixels[(y*width+x)*4+3]!>8;
+      for (let x=0;x<width;) {
+        if (!visible(x)) { x++; continue }
+        const left = x++;
+        while (x<width && visible(x)) x++;
+        const key = left+':'+x;
+        const prior = previous.get(key);
+        const area = prior ?? {left,right:x,top:y,bottom:y+1};
+        if (prior) prior.bottom = y+1;
+        else rectangles.push(area);
+        runs.set(key,area);
+      }
+      previous = runs;
+    }
+    const ns = 'http://www.w3.org/2000/svg';
+    const hit = document.createElementNS(ns,'svg');
+    hit.classList.add('worksheet-picture-hit');
+    hit.setAttribute('aria-hidden','true');
+    hit.setAttribute('viewBox','0 0 '+naturalWidth+' '+naturalHeight);
+    if (picture!==node) {
+      hit.setAttribute('preserveAspectRatio','none');
+      const {left,top,width,height} = image.style;
+      Object.assign(hit.style,{left,top,width,height});
+    }
+    const path = document.createElementNS(ns,'path');
+    path.setAttribute('d',rectangles.map(({left,right,top,bottom})=>`M${left} ${top}H${right}V${bottom}H${left}Z`).join(' '));
+    path.setAttribute('transform',`scale(${naturalWidth/width} ${naturalHeight/height})`);
+    hit.append(path);
+    picture.append(hit);
+    node.dataset.pictureHit = '';
+  };
+  if (image.complete && image.naturalWidth) addHitArea();
+  else image.addEventListener('load',addHitArea,{once:true});
+}

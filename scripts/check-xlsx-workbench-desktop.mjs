@@ -10,7 +10,7 @@ export const xlsxWorkbenchFixtures = [sample, frozen, sparse];
 const grid = '.worksheet-grid:not([hidden])';
 const scroller = grid + ' .worksheet-scroll';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
-const formula = '.worksheet-formula-editing > input:last-child';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
 const reader = '.document-reading-controls:not([hidden])';
 const mode = value => '.document-mode[aria-label=' + JSON.stringify(value) + ']';
 const tab = name => '.document-ribbon [data-office-tab=' + JSON.stringify(name) + ']';
@@ -106,6 +106,17 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   })()`), false, 'the original native cell has left the visible region');
   await select('B2');
   assert.equal(await text(activeCell('B2')), initialCell);
+  const wheel = await xy(scroller);
+  await call('Input.dispatchMouseEvent',{type:'mouseWheel',...wheel,deltaX:0,deltaY:560});
+  await until(() => evaluate('!'+ui(cell('B2'))+' && '+ui(scroller)+'.scrollTop > 300'),
+    'the wheel moves the active cell outside the virtual window');
+  assert.equal(await value(nameBox),'B2');
+  assert.equal(await value('.worksheet-formula-input'),'10');
+  await focus(scroller);
+  await key('ArrowDown');
+  await wait(activeCell('B4'),'keyboard navigation brings the next visible row back into the viewport');
+  assert.equal(await value(nameBox),'B4');
+  await select('B2');
   passed('XLSX-R412');
   const logicalB = await evaluate(`[${ui(header)}.getBoundingClientRect(),${ui(cell('B2'))}.getBoundingClientRect()].map(rect => [rect.left,rect.width])`);
   assert.ok(Math.abs(logicalB[0][0]-logicalB[1][0])<2 && Math.abs(logicalB[0][1]-logicalB[1][1])<2,
@@ -157,6 +168,8 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.ok(readScroll > 200);
   await hit('enter native workbook edit mode',mode('编辑'));
   await wait(formula,'editing formula bar');
+  await wait(activeCell('D62'),'editing retains the preview selection');
+  assert.ok(Math.abs(await evaluate(ui(scroller) + '.scrollTop') - readScroll) < 2);
   await select('B4');
   await pressEnter(formula,'34');
   await until(async () => await text(cell('B4')) === '34', 'editing native B4 updates the grid');
@@ -181,10 +194,14 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await select('B4');
   passed('XLSX-U010');
 
+  await frame();
+  const selectedScroll = await evaluate(ui(scroller) + '.scrollTop');
   await hit('return to workbook preview',mode('只读'));
-  await wait(activeCell('D62'),'preview restores its original anchor');
-  assert.equal(await value(nameBox),'D62');
-  assert.ok(Math.abs(await evaluate(ui(scroller) + '.scrollTop') - readScroll) < 2);
+  await wait(activeCell('B4'),'preview retains the latest active cell from editing');
+  await frame();
+  assert.equal(await value(nameBox),'B4');
+  const restoredScroll = await evaluate(ui(scroller) + '.scrollTop');
+  assert.ok(Math.abs(restoredScroll - selectedScroll) < 2, 'expected scroll ' + selectedScroll + ', restored ' + restoredScroll);
   passed('XLSX-E002');
   await select('B4');
   assert.equal(await text(cell('B4')),'34');
@@ -230,6 +247,10 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait(tool('排序'),'Data tab exposes native sorting actions');
   assert.equal(await evaluate(ui(tab('data')) + '.getAttribute("aria-selected")'),'true');
   await mouseClick(tool('排序'));
+  const scope = menu('仅排序 B4');
+  await until(() => evaluate('Boolean('+ui(scope)+' || '+ui('.form-popover input[aria-label="区域"]')+')'),
+    'the wide Dock presents the applicable sort scope');
+  if (await evaluate('Boolean('+ui(scope)+')')) await mouseClick(scope);
   await wait('.form-popover input[aria-label="区域"]','wide Dock can invoke the native sort control directly');
   await key('Escape');
   await until(() => evaluate('!' + ui('.form-popover')), 'dismiss the sort form on the wide Dock');
@@ -324,7 +345,103 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await hit('run the native worksheet search',find + ' button[aria-label="查找匹配项"]');
   await wait(find + ' [data-sheet-find-cell="B5"]','the narrow overflow Find actually reads a native cell');
   await shot('xlsx-46-narrow-overflow-executed');
+  await mouseClick(find+' button[aria-label="关闭"]');
+  await until(()=>evaluate('!'+ui(find)),'the independent Find panel has closed');
+  await resize(1280,900);
+  await toggleMax(false);
+  const editorDock = '.dock[data-window="editor"]';
+  const editorWidth = () => evaluate(ui(editorDock)+'?.clientWidth');
+  await until(()=>evaluate('innerWidth===1280 && document.querySelectorAll(".dock").length>1'),'the real 1280-pixel multi-Dock layout');
+  const splitter = async () => evaluate(`(() => {
+    const left = ${ui(editorDock)}.getBoundingClientRect().left;
+    const boundary = [...document.querySelectorAll('.dock .handle.right')].find(node=>{
+      const rect=node.getBoundingClientRect();
+      return Math.abs((rect.left+rect.right)/2-left)<2;
+    });
+    if (!boundary) throw Error('The editor Dock has no adjacent split handle');
+    const box=boundary.getBoundingClientRect(),y=box.top+box.height/2;
+    const x=[box.left+1.5,box.left+box.width/2,box.right-1.5].find(x=>boundary.contains(document.elementFromPoint(x,y)));
+    if (x===undefined) throw Error('The editor split handle is covered at the tested point');
+    return {x,y};
+  })()`);
+  const width = await editorWidth();
+  if (Math.abs(width-416)>12) {
+    const start = await splitter();
+    await pointer(start,{x:start.x+width-416,y:start.y});
+  }
+  await until(async()=>Math.abs((await editorWidth())-416)<=12,'workbook editor measures approximately 416 pixels at 1280');
+  await select('B4');
+  await until(async()=>await text(cell('B4'))==='34.00' && await value(formula)==='34','the narrow editor has rendered the selected value');
+  await frame();
+  const reachable = (selector,caption) => until(()=>evaluate(`(() => {
+    const node = ${ui(selector)};
+    if (!node) return false;
+    const rect=node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+  })()`),caption+' has a reachable pointer target');
+  async function narrowControl(group,caption,node='button') {
+    const frame = '[role=group][aria-label='+JSON.stringify(group)+']';
+    const control = frame+' '+node+'[aria-label='+JSON.stringify(caption)+']:not(:disabled)';
+    const mode = await evaluate(ui('.document-ribbon '+frame)+'?.closest(".office-group-slot")?.dataset.officeGroup');
+    if (mode==='hidden') {
+      await mouseClick('.document-ribbon .office-group-overflow:not([hidden])');
+      try { await reachable(menu(group),'overflow group '+group) }
+      catch (error) {
+        await shot('xlsx-visual-ui-014-narrow-overflow-obscured');
+        throw new Error(error.message+' · '+await evaluate(`JSON.stringify(
+          [...document.querySelectorAll('#overlays .menu button')].map(node=>{
+            const box=node.getBoundingClientRect();
+            const hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+            return {label:node.getAttribute('aria-label'),box:box.toJSON(),hit:hit?.className};
+          }))`),{cause:error});
+      }
+      await mouseClick(menu(group));
+    } else if (mode==='compact') {
+      await mouseClick('.office-group-slot[data-office-group="compact"] button.office-group-trigger[aria-label='+JSON.stringify(group)+']');
+    }
+    await reachable(control,'narrow Dock '+caption);
+    return control;
+  }
+  await mouseClick(await narrowControl('剪贴板','复制活动格'));
+  try { await clipboardMatch('34') }
+  catch (error) { throw new Error(error.message+' · '+JSON.stringify({
+    narrowClipboard:await evaluate('navigator.clipboard.readText().catch(String)'),
+    address:await value(nameBox), value:await value(formula), notice:await text('#notice'),
+  }),{cause:error}) }
   await key('Escape');
+  await mouseClick(await narrowControl('数字与样式','自定义格式'));
+  await wait(format,'custom format opens from the narrow Dock');
+  assert.equal(await value(format),'0.00');
+  await key('Escape');
+  await narrowControl('字体','字体','select');
+  await key('Escape');
+  await narrowControl('对齐','居中');
+  await key('Escape');
+  assert.equal(await value(nameBox),'B4');
+  await shot('xlsx-visual-ui-014-editor-dock-416');
+  await select('B4');
+  await call('Input.insertText',{text:'='});
+  await until(async()=>await value(formula)==='=','the narrow Dock supports starting a formula in the grid');
+  await mouseClick('.worksheet-tab[aria-label="Audited shifts"]');
+  await wait('.worksheet-tab[aria-label="Audited shifts"][aria-selected="true"]','the worksheet tab changes while retaining the source formula');
+  await wait(cell('B4'),'the reference sheet is ready');
+  await mouseClick(cell('B4'));
+  await until(async()=>(await value(formula))?.includes('Audited shifts') && (await value(formula))?.includes('B4'),
+    'the narrow Dock supports worksheet-tab navigation and formula pointing');
+  const narrowReference = await value(formula);
+  const narrowRevision = (await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision;
+  const edge = await splitter();
+  await pointer(edge,{x:edge.x-35,y:edge.y});
+  assert.equal(await value(formula),narrowReference);
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision,narrowRevision);
+  await toggleMax(true);
+  await until(()=>evaluate('document.querySelectorAll(".dock").length===1'),'the editor Dock is maximized again');
+  assert.equal(await value(formula),narrowReference);
+  await until(()=>evaluate('document.activeElement === '+ui(formula)),'the maximized Dock returns focus to the source formula draft');
+  for (let press=0;press<2;press++) {
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  }
+  await until(()=>evaluate(ui(grid)+'?.dataset.entryMode === "ready"'),'cancel returns to the original source workbook cell');
   await resize(1480,960);
   await frame();
   passed('XLSX-E007','XLSX-V401');
@@ -403,7 +520,14 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
 
   await toggleMax(false);
   await openOffice(sparse, grid);
+  if (await evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')')) {
+    await hit('enter the reader for sparse viewport measurements', mode('只读'));
+    await wait(reader, 'the sparse native workbook is in read-only mode');
+  }
   const far = 'XFD1048576';
+  const headingWidth = () => evaluate(ui(grid+' .worksheet-row-heads')+'.getBoundingClientRect().width');
+  await wait(grid+' .worksheet-row-heads span','the first row headings are present');
+  const earlyHeading = await headingWidth();
   assert.equal(await evaluate('Boolean(' + ui(cell(far)) + ')'), false);
   await evaluate(`(() => {
     const viewport = ${ui(scroller)};
@@ -446,13 +570,15 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     assert.ok(Math.abs(geometry.rowOffset) < 2 && Math.abs(geometry.columnOffset) < 2,
       'the last headings remain aligned with their native cell: ' + JSON.stringify(geometry));
   }
-  const readFormula = '.worksheet-formula:not([hidden]) > input:last-child';
+  const readFormula = '.worksheet-formula:not([hidden]) > .worksheet-formula-input';
   assert.equal(await evaluate(ui(readFormula) + '.readOnly'), true);
   assert.equal(await value(readFormula), content.xlsx.cell.value);
   await shot('xlsx-02-sparse-last-cell-actual-window');
   await checkLastHeadings();
+  assert.ok(await headingWidth() > earlyHeading, 'the row heading widens for seven digits');
   await select('A1');
   await until(() => evaluate('!' + ui(cell(far))), 'the far sparse cell unmounts on return to the first row');
+  await until(async () => await headingWidth() === earlyHeading,'the first row heading restores its usual width');
   passed('XLSX-R003', 'XLSX-R008', 'XLSX-R082', 'XLSX-R411');
 
   await hit('edit at the sparse workbook edge', mode('编辑'));

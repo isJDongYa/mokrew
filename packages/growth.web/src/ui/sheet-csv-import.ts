@@ -1,10 +1,14 @@
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
+import { xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
 import { button, element, field, input, textButton } from './dom.js';
 import type { Caption } from './office-ribbon.js';
 import type { OfficeView, SheetSelection } from './office-workbench.js';
+import { parseSheetDateEntry } from './sheet-date-entry.js';
 
 type Cell = string | number | boolean | null;
-type ColumnType = 'auto' | 'text' | 'number' | 'boolean';
+type ColumnType = 'auto' | 'text' | 'number' | 'boolean' | 'date';
+type DateSystem = '1900' | '1904';
+const dateFormat = 'yyyy/mm/dd';
 const maxCells = 50_000;
 const encodings: readonly (readonly [string, Caption])[] = [
   ['auto',['自动识别 BOM / UTF-8','Detect BOM / UTF-8']], ['utf-8',['UTF-8','UTF-8']],
@@ -20,6 +24,7 @@ const quotes: readonly (readonly [string, Caption])[] = [
 ];
 const columnTypes: readonly (readonly [ColumnType, Caption])[] = [
   ['auto',['自动','Auto']], ['text',['文本','Text']], ['number',['数值','Number']], ['boolean',['逻辑值','Boolean']],
+  ['date',['日期（年/月/日）','Date (year/month/day)']],
 ];
 
 function readDelimited(source: string, delimiter: string, quote: string): string[][] {
@@ -69,9 +74,14 @@ function decode(bytes: Uint8Array, encoding: string) {
   return new TextDecoder(actual,{fatal:true}).decode(bytes);
 }
 
-function coerce(source: string, type: ColumnType): Cell {
+function coerce(source: string, type: ColumnType, dateSystem: DateSystem): Cell {
   if (source === '') return null;
   if (type === 'text') return source;
+  if (type === 'date') {
+    const date = parseSheetDateEntry(source,'year-month-day',dateSystem);
+    if (!date) throw new Error('Expected a valid year/month/day date');
+    return date.value;
+  }
   const normalized = source.trim();
   const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(normalized) && Number.isFinite(Number(normalized));
   if (type === 'number' && !numeric) throw new Error('The value is not a number');
@@ -85,15 +95,17 @@ function coerce(source: string, type: ColumnType): Cell {
   return source;
 }
 
-export function openSheetCsvImport(view: OfficeView, anchor: HTMLElement, selection: SheetSelection, sheetNames: string[], locked: boolean): void {
+export function openSheetCsvImport(view: OfficeView, anchor: HTMLElement, selection: SheetSelection, sheetNames: string[], locked: boolean,
+  workbookDateSystem: () => DateSystem): void {
   view.file(['选择 CSV 或 TSV 文件','Select a CSV or TSV file'],anchor,['csv','tsv'],async data => {
     if (data.base64.length > 7_000_000) throw new Error(view.tools.label(['CSV 文件不能超过 5 MiB','The CSV file must be at most 5 MiB']));
     const bytes = Uint8Array.from(atob(data.base64),value => value.charCodeAt(0));
-    showImport(view,bytes,data.name,selection,sheetNames,locked);
+    showImport(view,bytes,data.name,selection,sheetNames,locked,workbookDateSystem);
   });
 }
 
-function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selection: SheetSelection, sheetNames: string[], locked: boolean): void {
+function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selection: SheetSelection, sheetNames: string[], locked: boolean,
+  workbookDateSystem: () => DateSystem): void {
   const local = (caption: Caption) => view.tools.label(caption);
   const title = local(['导入文本或 CSV','Import text or CSV']);
   const dialog = element('dialog','pdf-scan-preview worksheet-csv-import');
@@ -134,6 +146,7 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   destination.addEventListener('change',() => {
     nameField.hidden = destination.value !== 'sheet';
     cellField.hidden = destination.value === 'sheet';
+    showExtent();
   });
   const target = element('div','worksheet-csv-controls');
   target.append(field(local(['导入位置','Import location']),destination),cellField,nameField);
@@ -141,11 +154,13 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   const body = element('div','pdf-signing-body');
   const status = element('p','muted worksheet-csv-status');
   status.setAttribute('role','status');
+  const extent = element('p','worksheet-csv-extent');
+  extent.hidden = true;
   const preview = element('div','worksheet-csv-table');
   const actions = element('footer','pdf-signing-actions');
   const accept = textButton(local(['导入','Import']),() => void apply(),'file-input');
   actions.append(accept);
-  body.append(controls,target,status,preview,actions);
+  body.append(controls,target,extent,status,preview,actions);
   dialog.append(header,body);
   dialog.addEventListener('close',() => dialog.remove(),{once:true});
   document.body.append(dialog);
@@ -153,14 +168,33 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   let rawRows: string[][] = [];
   let types: ColumnType[] = [];
   let matrix: Cell[][] = [];
+  let dateSystem = workbookDateSystem();
   let tableBody: HTMLTableSectionElement | undefined;
   let busy = false;
+  for (const control of [cell,name]) {
+    control.addEventListener('input',showExtent);
+    control.addEventListener('change',showExtent);
+  }
   for (const control of [encoding,delimiter,quote,headerRow]) control.addEventListener('change',refresh);
   refresh();
+
+  function showExtent(): void {
+    const newSheet = destination.value==='sheet';
+    const start = newSheet ? 'A1' : cell.value.trim().toUpperCase();
+    const position = sheetAddress(start);
+    const lastRow = position ? position.row+matrix.length-1 : 0;
+    const lastColumn = position ? position.column+types.length-1 : 0;
+    extent.hidden = !position || !matrix.length || lastRow>1_048_576 || lastColumn>16_384;
+    if (extent.hidden) return;
+    const end = sheetColumn(lastColumn)+lastRow;
+    const range = (newSheet && name.value.trim() ? name.value.trim()+'!' : '')+(start===end ? start : start+':'+end);
+    extent.textContent = local(['写入范围 '+range,'Destination '+range]);
+  }
 
   function refresh() {
     rawRows = [];
     matrix = [];
+    showExtent();
     preview.replaceChildren();
     accept.disabled = true;
     try { rawRows = readDelimited(decode(bytes,encoding.value),delimiter.value,quote.value) }
@@ -192,16 +226,26 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
 
   function renderRows() {
     if (!tableBody) return;
+    dateSystem = workbookDateSystem();
     let location = '';
     try {
       matrix = rawRows.map((row,rowIndex) => row.map((value,columnIndex) => {
         location = sheetColumn(columnIndex+1)+(rowIndex+1);
-        return coerce(value, headerRow.checked && rowIndex===0 ? 'text' : types[columnIndex]!);
+        return coerce(value, headerRow.checked && rowIndex===0 ? 'text' : types[columnIndex]!,dateSystem);
       }));
       const rows = matrix.slice(headerRow.checked?1:0,headerRow.checked?13:12);
       tableBody.replaceChildren(...rows.map(values => {
         const line = element('tr');
-        line.append(...values.map(value => element('td','',value===null ? '' : String(value))));
+        line.append(...values.map((value,index) => {
+          if (typeof value==='number' && types[index]==='date') {
+            const date = xlsxSerialToDateTime(value,dateSystem);
+            if (date.kind!=='timeOnly') {
+              const display = [String(date.year).padStart(4,'0'),String(date.month).padStart(2,'0'),String(date.day).padStart(2,'0')].join('/');
+              return element('td','',display);
+            }
+          }
+          return element('td','',value===null ? '' : String(value));
+        }));
         return line;
       }));
       status.textContent = local([matrix.length+' 行 × '+types.length+' 列',matrix.length+' rows × '+types.length+' columns']);
@@ -212,11 +256,13 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
       accept.disabled = true;
       status.textContent = local(['列数据类型无法转换','The value does not match the column type']) + ' · ' + location
         + ' · ' + (error instanceof Error ? error.message : String(error));
-    }
+    } finally { showExtent() }
   }
 
   async function apply() {
-    if (busy || !matrix.length) return;
+    if (busy) return;
+    if (dateSystem!==workbookDateSystem()) renderRows();
+    if (!matrix.length) return;
     const newSheet = destination.value === 'sheet';
     const nameValue = name.value.trim();
     const start = newSheet ? 'A1' : cell.value.trim().toUpperCase();
@@ -230,10 +276,23 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
       return;
     }
     const write = { kind:'sheet.setRange',sheet:newSheet?nameValue:selection.sheet,startCell:start,values:matrix };
+    const firstDataRow = point.row + Number(headerRow.checked);
+    const lastDataRow = point.row + matrix.length - 1;
+    const dateRanges = firstDataRow>lastDataRow ? [] : types.flatMap((type,index) => {
+      if (type!=='date') return [];
+      const column = sheetColumn(point.column+index);
+      return [column+firstDataRow+':'+column+lastDataRow];
+    });
+    const [range,...additionalRanges] = dateRanges;
+    const command = newSheet ? { kind:'workbook.importDelimitedSheet',name:nameValue,values:matrix,
+      ...(range ? {dateFormat:{ranges:dateRanges,numberFormat:dateFormat}} : {}) }
+      : range ? {kind:'document.batch',commands:[write,
+        {kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,additionalRanges,style:{numberFormat:dateFormat}},
+      ]} : write;
     busy = true;
     accept.disabled = true;
     try {
-      await view.tools.dispatch(newSheet ? { kind:'workbook.importDelimitedSheet',name:nameValue,values:matrix } : write);
+      await view.tools.dispatch(command);
       dialog.close();
     } catch (error) {
       status.textContent = error instanceof Error ? error.message : String(error);

@@ -16,15 +16,19 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   const panel=element('div','menu form-popover sheet-pivot-fields');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',title);
+  const content=element('div','sheet-pivot-panel-content');
   const source=element('div','sheet-pivot-field-list');
   const axes=element('div','sheet-pivot-axis-list');
   const status=element('p','muted sheet-data-status');
   status.setAttribute('role','status');
+  const required=element('p','muted sheet-data-status',local(['请保留行字段和值字段。','Choose a row field and a value field.']));
+  required.hidden=true;
   const tools=element('div','sheet-data-actions');
   const save=textButton(local(['应用透视字段','Apply pivot fields']),()=>void commit(false),'check');
   const refresh=textButton(local(['刷新共享缓存','Refresh shared cache']),()=>void commit(true),'refresh-cw');
   tools.append(button(app.tr('close'),()=>app.popups.close(true),'x'),refresh,save);
-  panel.append(element('strong','',title),status,source,axes,tools);
+  content.append(element('strong','',title),status,source,axes,required,tools);
+  panel.append(content);
   const controller=new AbortController();
   const context={view:'pivotRevision',sheetId:selection.sheet,cell:selection.cell};
   let value:Pivot|undefined;
@@ -69,9 +73,17 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       const zone=field(name,dropdown);
       zone.dataset.pivotAxis=axis;
       zone.addEventListener('dragover',event=>{
-        if(event.dataTransfer?.types.includes(transfer))event.preventDefault();
+        if(!busy && event.dataTransfer?.types.includes(transfer)){
+          event.preventDefault();
+          event.dataTransfer.dropEffect='move';
+          zone.setAttribute('data-drop-target','');
+        }
+      });
+      zone.addEventListener('dragleave',event=>{
+        if (!(event.relatedTarget instanceof Node) || !zone.contains(event.relatedTarget)) zone.removeAttribute('data-drop-target');
       });
       zone.addEventListener('drop',event=>{
+        zone.removeAttribute('data-drop-target');
         if(busy)return;
         const item=event.dataTransfer?.getData(transfer)??'';
         if(!fields.some(field=>String(field.index)===item))return;
@@ -84,6 +96,7 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     };
     choices={row:select('row',['行字段','Row field'],model.rows),column:select('column',['列字段','Column field'],model.columns),
       value:select('value',['值字段','Value field'],model.values)};
+    panel.addEventListener('dragend',()=>{ for(const zone of axes.children) zone.removeAttribute('data-drop-target') });
     subtotal=element('select');
     const summaryName=local(['值汇总方式','Summarize values by']);
     subtotal.setAttribute('aria-label',summaryName);
@@ -128,7 +141,9 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     activeDate=selectedDate;
   }
   function enable() {
-    save.disabled=busy||!value||Boolean(value.error)||!choices?.row.value||!choices.value.value;
+    const incomplete=Boolean(choices&&(!choices.row.value||!choices.value.value));
+    required.hidden=!incomplete;
+    save.disabled=busy||!value||Boolean(value.error)||incomplete;
     refresh.disabled=busy||!value||Boolean(value.error);
   }
   async function commit(rebuild:boolean) {

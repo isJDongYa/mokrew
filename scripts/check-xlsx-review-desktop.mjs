@@ -6,6 +6,146 @@ import { xlsxReviewFixture } from './check-xlsx-review.mjs';
 
 export const xlsxReviewFixtures = [xlsxReviewFixture];
 
+export async function checkXlsxNoteLayout({activeDocument,call,evaluate,hit,host,mouseClick,mousePoint,openOffice,pressEnter,project,
+  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}) {
+  const grid = '.worksheet-grid:not([hidden])';
+  const name = '.worksheet-formula-editing > input:first-child';
+  const cell = ref=>grid+' td[data-cell='+JSON.stringify(ref)+']';
+  const marker = ref=>cell(ref)+' .worksheet-review-marker';
+  const bubble = ref=>grid+' .worksheet-note-bubble:not([hidden])[data-note-cell='+JSON.stringify(ref)+']';
+  const selected = '.worksheet-tab[aria-label="Inventory"][aria-selected="true"]';
+  const filename = join(project,xlsxReviewFixture);
+  const original = unzipSync(readFileSync(filename));
+  const wait = (selector,detail)=>until(()=>evaluate('Boolean('+ui(selector)+')'),detail);
+  const status = async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const review = async()=>{
+    const {content} = await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'});
+    return content.workbook.sheets[0].review;
+  };
+  const note = async()=>(await review()).classicComments.find(note=>note.ref==='B4');
+  const readCells = async()=>{
+    const {content} = await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',sheet:'workbook:sheet:1',
+      rowStart:4,rowCount:5,columnStart:1,columnCount:5});
+    return content.rows.flatMap(row=>row.cells).map(({ref,value,rawValue,textKind,formula,styleId})=>[ref,value,rawValue,textKind,formula,styleId]);
+  };
+  const at = (type,point,buttons=0)=>call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons,clickCount:1});
+  const escape = async()=>{
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  };
+  const currentGrid = async()=>{
+    const revision = String((await status()).revision);
+    await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(revision)),'grid catches up with the native note state');
+  };
+  async function context(caption) {
+    await currentGrid();
+    const point = await mousePoint(marker('B4'));
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'right',buttons:2,clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'right',buttons:0,clickCount:1});
+    const item = '[role=menuitem][aria-label='+JSON.stringify(caption)+']:not(:disabled)';
+    await wait(item,caption+' is available from the native note context');
+    await mouseClick(item);
+  }
+  const geometry = ()=>evaluate(ui(bubble('B4'))+'?.getBoundingClientRect().toJSON()');
+  const selection = ()=>evaluate(ui(name)+'?.value');
+  async function drag(handle,dx,dy,cancel=false) {
+    const control = bubble('B4')+'[data-layout] [data-note-handle='+JSON.stringify(handle)+']';
+    await wait(control,'show the '+handle+' note layout control');
+    const start = await mousePoint(control),end = {x:start.x+dx,y:start.y+dy};
+    const previous = await geometry();
+    await at('mousePressed',start,1);
+    await at('mouseMoved',end,1);
+    await wait(bubble('B4')+'[data-dragging]','the real drag shows a note geometry preview');
+    const next = await geometry();
+    assert.ok(Math.abs(next.x-previous.x)+Math.abs(next.width-previous.width)>15);
+    if (cancel) await escape();
+    await at('mouseReleased',end);
+    return previous;
+  }
+
+  await resize(1600,980);
+  await openOffice(xlsxReviewFixture,grid);
+  await hit('edit the sample containing a classic note and a thread','.document-mode[aria-label="编辑"]');
+  await wait(name,'the native worksheet accepts cell selection');
+  await wait(selected,'the inventory worksheet is active');
+  await pressEnter(name,'B4');
+  await wait(cell('B4')+'.worksheet-active-cell','B4 is selected before previewing the note');
+  const base = await status(),scope = await readCells(),nativeOriginal = await note(),threads = (await review()).conversations;
+  assert.equal(nativeOriginal.visible,false);
+  await currentGrid();
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(cell('A3'))});
+  await evaluate(`document.addEventListener('pointerover',event=>{if (event.target.closest?.('.worksheet-review-marker')) window.lastNoteHover = [event.buttons,event.pointerType,event.target.outerHTML]},true)`);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(marker('B4'))});
+  try {
+    await wait(bubble('B4')+'[data-annotation="note"]','hover previews the authored classic note');
+  } catch(error) {
+    const info=await evaluate(`({hover:window.lastNoteHover,mode:${ui(grid)}?.dataset.entryMode,
+      marker:${ui(marker('B4'))}?.getBoundingClientRect().toJSON(),layer:${ui(grid+' .worksheet-note-layer')}?.outerHTML.slice(0,1400)})`);
+    throw new Error(error.message+' '+JSON.stringify(info),{cause:error});
+  }
+  assert.match(await evaluate(ui(bubble('B4'))+'?.innerText'),/Mira Lee.*Original supplier note/su);
+  assert.equal(await evaluate('Boolean('+ui('.sheet-review')+')'),false);
+  await mousePoint(grid+' .worksheet-fill-handle:not([hidden])');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(marker('B8'))});
+  await wait(bubble('B8')+'[data-annotation="thread"]','the other marker previews its own thread');
+  assert.match(await evaluate(ui(bubble('B8'))+'?.innerText'),/Confirm the opening order/u);
+  assert.equal(await selection(),'B4');
+  assert.equal((await status()).revision,base.revision);
+  await context('显示备注');
+  await until(async()=>(await note()).visible,'the native VML note remains visible when the pointer leaves');
+  await wait(bubble('B4'),'the pinned original note remains in the worksheet');
+  const line = grid+' .worksheet-note-line:not([hidden])';
+  const first = await geometry();
+  const wheelAt = await mousePoint(cell('A7'));
+  await call('Input.dispatchMouseEvent',{type:'mouseWheel',...wheelAt,deltaX:0,deltaY:28});
+  await until(async()=>{
+    const viewport=await geometry();
+    return viewport && viewport.y<first.y-10;
+  },'the pinned note follows its source at the next scroll position');
+  assert.ok(await evaluate('parseFloat('+ui(line)+'?.style.width)>2'));
+  await pressEnter(name,'B4');
+  assert.equal(await selection(),'B4');
+  await context('调整备注位置与大小');
+  const originalLayout = await drag('move',34,16,true);
+  await until(async()=>Math.abs((await geometry())?.x-originalLayout.x)<1,'Escape restores the original outline');
+  assert.deepEqual((await note()).anchor,nativeOriginal.anchor);
+  await drag('move',34,16);
+  await until(async()=>JSON.stringify((await note()).anchor)!==JSON.stringify(nativeOriginal.anchor),'releasing commits a new VML note position');
+  const moved = await note();
+  await context('调整备注位置与大小');
+  await drag('both',38,18);
+  await until(async()=>JSON.stringify((await note()).anchor.to)!==JSON.stringify(moved.anchor.to),'resizing alters the VML end point');
+  const enlarged = await note();
+  assert.deepEqual(enlarged.anchor.from,moved.anchor.from);
+  assert.equal(enlarged.text,nativeOriginal.text);
+  assert.equal(enlarged.author,nativeOriginal.author);
+  assert.equal(await selection(),'B4');
+  const history = caption=>hit(caption,'.office-quick-actions button[aria-label='+JSON.stringify(caption)+']:not(:disabled)');
+  await history('撤销');
+  await until(async()=>JSON.stringify((await note()).anchor)===JSON.stringify(moved.anchor),'undo restores the moved size');
+  await history('重做');
+  await until(async()=>JSON.stringify((await note()).anchor)===JSON.stringify(enlarged.anchor),'redo restores the enlarged layout');
+  await context('隐藏备注');
+  await until(async()=>!(await note()).visible,'hide the note without changing the text or its outline');
+  assert.equal((await note()).text,nativeOriginal.text);
+  assert.deepEqual((await note()).anchor,enlarged.anchor);
+  await history('撤销');
+  await until(async()=>(await note()).visible,'undo reveals the same note layout');
+  await currentGrid();
+  await shot('xlsx-visual-093-pinned-note-and-connector');
+  await saveDocument();
+  const saved = unzipSync(readFileSync(filename));
+  for (const part of Object.keys(original).filter(name=>/^xl\/(comments|threadedComments)\//u.test(name))) assert.deepEqual(saved[part],original[part],part);
+  await reopenSavedOffice(xlsxReviewFixture,grid);
+  await wait(bubble('B4'),'the saved native note reopens pinned to its cell');
+  assert.deepEqual(await note(),enlarged);
+  assert.deepEqual((await review()).conversations,threads);
+  assert.deepEqual(await readCells(),scope);
+  await mouseClick(marker('B4'));
+  await wait('.sheet-review .sheet-review-note','clicking the saved marker still opens the regular review');
+  if (savedChecklistSamples) copyFileSync(filename,join(savedChecklistSamples,'xlsx-visual-093-native-note-layout-reopened.xlsx'));
+  console.log('XLSX-092 XLSX-093: classic and threaded hover, source and fill hit regions, native note layout, history and saved reopen verified.');
+}
+
 export async function checkXlsxReview({ openOffice, reopenSavedOffice, saveDocument, evaluate, ui, until, shot, hit, click,
   resize, toggleMax, pressEnter, project, savedChecklistSamples, passed }) {
   const grid = '.worksheet-grid';

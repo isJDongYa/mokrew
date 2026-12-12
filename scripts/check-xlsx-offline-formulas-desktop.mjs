@@ -33,7 +33,7 @@ export async function checkXlsxOfflineFormulas(context) {
     for(const ref of ['F7','F8']) assert.equal(await evaluate('Boolean('+ui(cell(ref)+' [data-formula-cache-state]')+')'),false);
   }
   async function select(address) {
-    await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'enable the formula entry');
+    await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'enable the formula entry');
     await pressEnter('.worksheet-formula > input:first-child',address);
     await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(address)),'select '+address);
   }
@@ -51,7 +51,7 @@ export async function checkXlsxOfflineFormulas(context) {
   await shot('checklist-xlsx-94-native-formula-audit');
   await evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
   await select('B5');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue(sheet,'F8','36');
   await hit('recalculate while the sources remain unavailable',ribbon+' button[aria-label="重新计算"]');
   await check(36);

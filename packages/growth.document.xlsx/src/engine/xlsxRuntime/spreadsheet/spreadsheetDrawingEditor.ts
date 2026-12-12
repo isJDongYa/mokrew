@@ -9,7 +9,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { appendXlsxStandaloneChartSheet } from './workbookEditor.js';
+import { appendXlsxStandaloneChartSheet, cloneXlsxPartGraph } from './workbookEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
@@ -244,6 +244,69 @@ export function applyXlsxAddChartEdit(entries, edit, titleReference?: string) {
     return addChart(entries, edit, undefined, titleReference);
 }
 
+export function applyXlsxCopyChartEdit(entries, edit) {
+    validateAnchor(edit.anchor);
+    const before = snapshotXlsxPartState(entries);
+    const source = drawingContext(entries,edit.sourceSheetId);
+    const destination = drawingContext(entries,edit.sheetId);
+    const sourceModel = parseXlsxWorksheetModel(entries,source.sheet.id);
+    const target = sourceModel.drawings.find(item=>item.id===edit.drawingId);
+    if (!target?.chartPartPath) throw new Error('要复制的图表已不存在。');
+    const sourceDrawing = openDrawing(entries,source,target.drawingPartPath);
+    const anchor = drawingAnchorById(sourceDrawing.root,target.numericId);
+    const frame = worksheetDrawingObject(anchor);
+    if (frame?.name.localName!=='graphicFrame') throw new Error('此类型的图表不能作为可编辑对象复制。');
+    const object = cloneOoxmlNode(frame);
+    for (const owner of [anchor,sourceDrawing.root]) for (const attribute of owner.attributes) {
+        if (attribute.name.namespaceUri===OOXML_NAMESPACE.xmlns
+            && getOoxmlAttribute(object,OOXML_NAMESPACE.xmlns,attribute.name.localName)===undefined) {
+            setOoxmlAttribute(object,attribute.name,attribute.value);
+        }
+    }
+    const drawing = ensureDrawing(entries,destination);
+    const properties = drawingObjectProperties(object);
+    if (!properties) throw new Error('图表对象缺少绘图标识。');
+    const id = nextDrawingId(drawing.root);
+    const existing = new Set(findOoxmlElements(drawing.root,drawing.root.name.namespaceUri,'cNvPr')
+        .map(node=>getOoxmlAttribute(node,'','name')?.toLocaleLowerCase('und')));
+    let name = target.name;
+    for (let suffix=2;existing.has(name.toLocaleLowerCase('und'));suffix++) name = target.name+' ('+suffix+')';
+    setOoxmlAttribute(properties,ooxmlName('','id',''),String(id));
+    setOoxmlAttribute(properties,ooxmlName('','name',''),name);
+    const profile = source.inspection.profile;
+    const sourceRelations = new Map(relationshipsFor(entries,sourceDrawing.partPath).map(relation=>[relation.id,relation]));
+    const destinationRelations = [...relationshipsFor(entries,drawing.partPath)];
+    const sourcePart = target.chartPartPath;
+    const copiedPart = uniquePart(entries,path.posix.dirname(sourcePart),'chart-copy-','.xml');
+    cloneXlsxPartGraph(entries,readXlsxPackageGraph(entries),sourcePart,copiedPart,path.posix.basename(copiedPart,'.xml'));
+    qualifyStandaloneChartReferences(entries,copiedPart,source);
+    const replacements = new Map();
+    const upsert = [];
+    visitOoxmlElements({children:[object]},node=>{
+        for (const attribute of node.attributes) {
+            if (attribute.name.namespaceUri!==profile.relationshipAttributes) continue;
+            const relation = sourceRelations.get(attribute.value);
+            if (!relation) throw new Error('无法找到图表所需的部件关联。');
+            if (!replacements.has(relation.id)) {
+                const next = allocateRelationshipId(destinationRelations,'rIdChartCopy');
+                const part = relation.resolvedTarget===sourcePart ? copiedPart : relation.resolvedTarget;
+                const destination = relation.targetMode==='External' ? relation.target : relative(drawing.partPath,part);
+                const copy = {id:next,type:relation.type,target:destination,targetMode:relation.targetMode};
+                replacements.set(relation.id,next);
+                destinationRelations.push(copy);
+                upsert.push(copy);
+            }
+            attribute.value = replacements.get(relation.id);
+        }
+    });
+    if (!upsert.some(relation=>relation.target===relative(drawing.partPath,copiedPart)))
+        throw new Error('图表对象没有与图表部件建立关联。');
+    updateOoxmlRelationships(entries,drawing.partPath,{upsert},xlsxPartDrafts(entries));
+    appendDrawing(entries,drawing,edit.anchor,object);
+    parseXlsxWorksheetModel(entries,edit.sheetId);
+    return Object.freeze(diffXlsxPartState(before,entries));
+}
+
 function addChart(entries, edit, pivot, titleReference) {
     validateText(edit.name, 'chart name');
     validateText(edit.title ?? '', 'chart title');
@@ -362,7 +425,7 @@ export function applyXlsxRefreshWorksheetChartsEdit(entries, edit) {
     if (!refreshed) throw new Error('No local worksheet chart sources can be refreshed');
 }
 
-function refreshChartCaches(entries, { part, document, root, ns, prefix }, valuesOf) {
+export function refreshChartCaches(entries, { part, document, root, ns, prefix }, valuesOf) {
     const referenceType = new Map([['numRef','numCache'],['strRef','strCache']]);
     let refreshed = 0;
     for (const [type, cacheType] of referenceType) {
@@ -602,6 +665,38 @@ export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
+}
+
+export function applyXlsxSetDrawingRotationEdit(entries, edit) {
+    if (typeof edit.rotation!=='number' || !Number.isFinite(edit.rotation) || edit.rotation<0 || edit.rotation>=360) {
+        throw new RangeError('请输入 0° 至 360° 之间的对象旋转角度。');
+    }
+    const before = snapshotXlsxPartState(entries);
+    const context = drawingContext(entries,edit.sheetId);
+    const model = parseXlsxWorksheetModel(entries,edit.sheetId);
+    const target = model.drawings.find(drawing=>drawing.id===edit.drawingId);
+    if (!target || !['image','shape','group','chart'].includes(target.kind)) throw new Error('找不到可旋转的工作表对象。');
+    const drawing = openDrawing(entries,context,target.drawingPartPath);
+    const anchor = drawingAnchorById(drawing.root,target.numericId);
+    const object = worksheetDrawingObject(anchor);
+    const namespace = drawing.root.name.namespaceUri;
+    const art = namespace===strictSpreadsheetDrawing ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+    const chart = object?.name.localName==='graphicFrame';
+    const parent = chart ? object : firstOoxmlElement(object,namespace,object?.name.localName==='grpSp' ? 'grpSpPr' : 'spPr');
+    if (!object || !parent) throw new Error('工作表对象缺少旋转所需的原生属性。');
+    let transform = childOoxmlElements(parent,chart ? namespace : art,'xfrm')[0];
+    const rotation = Math.round(edit.rotation*60000)%21600000;
+    if (!transform && !rotation) return [];
+    if (!transform) {
+        if (chart) throw new Error('工作表图表缺少原生位置变换。');
+        const prefix = ensureNamespace(drawing.root,'a',art);
+        transform = ooxmlElement(ooxmlName(prefix,'xfrm',art));
+        parent.children.unshift(transform);
+    }
+    setOoxmlAttribute(transform,ooxmlName('','rot',''),rotation ? String(rotation) : undefined);
+    writeXlsxPartTree(entries,drawing.partPath,drawing.document);
+    parseXlsxWorksheetModel(entries,edit.sheetId);
+    return diffXlsxPartState(before,entries);
 }
 
 export function applyXlsxDeleteDrawingEdit(entries, edit) {

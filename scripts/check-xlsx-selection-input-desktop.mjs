@@ -7,7 +7,7 @@ const sample = 'xlsx-57-localized-selection-conversions.xlsx';
 export const xlsxSelectionInputFixtures = [sample];
 const grid = '.worksheet-grid:not([hidden])';
 const nameBox = '.worksheet-formula-editing > input:first-child';
-const formula = '.worksheet-formula-editing > input:last-child';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
 const cell = ref => grid + ' td[data-cell=' + JSON.stringify(ref) + ']';
 const tool = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']';
 const menu = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';
@@ -59,9 +59,9 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
 
   const status = async () => host.runtime.dispatch('document.status',{id:await activeDocument()});
   const before = (await status()).revision;
-  const inlineEditor = ref => cell(ref) + ' input';
+  const inlineEditor = ref => '.worksheet-editing .worksheet-cell-input[data-cell=' + JSON.stringify(ref) + ']';
   await key('F2');
-  await wait(inlineEditor('B2'),'F2 mounts the editor inside the active cell');
+  await wait(inlineEditor('B2'),'F2 anchors the editor at the active cell');
   assert.equal(await evaluate(ui(inlineEditor('B2')) + '.value'),'00125');
   await evaluate(ui(inlineEditor('B2')) + '.value = "Discard this draft"');
   await key('Escape');
@@ -118,9 +118,21 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   passed('XLSX-E054');
 
   await hit('activate worksheet editing commands',home);
-  const conversions = () => hit('open native selection conversion commands',tool('转换与批量填写'));
+  const conversions = async () => {
+    const label = '转换与批量填写';
+    const visible = selector => evaluate('Boolean('+ui(selector)+'?.getClientRects().length && !'+ui(selector)+'?.closest("[inert]"))');
+    if (await visible(tool(label))) return hit('open native selection conversion commands',tool(label));
+    const trigger = '.office-group-trigger[aria-label="编辑"]:not([hidden])';
+    if (await visible(trigger)) await hit('expand the compact Editing group',trigger);
+    else {
+      await hit('show remaining workbook action groups','.office-group-overflow:not([hidden])');
+      await hit('open the overflow Editing group',menu('编辑'));
+    }
+    await hit('open conversion commands from Editing', '.office-group-popup button[aria-label="转换与批量填写"]');
+  };
   await select('B2:B5');
   await conversions();
+  await shot('xlsx-57-native-conversion-menu');
   await hit('convert numeric text only',menu('文本转换成数值'));
   await shown('B2','125');
   await shown('B3','3456.75');

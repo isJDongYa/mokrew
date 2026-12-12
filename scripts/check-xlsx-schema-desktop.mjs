@@ -46,7 +46,7 @@ export async function checkXlsxSchema(context) {
     await gridValue('Survey Ledger','B6','23');
     await pressEnter('.worksheet-formula > input:first-child','B5');
     await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select unlocked B5 on the independent worksheet');
-    await pressEnter('.worksheet-formula > input:last-child','27');
+    await pressEnter('.worksheet-formula-input','27');
     await gridValue('Survey Ledger','B6','32');
     await saveDocument();
     const saved=unzipSync(readFileSync(join(project,filename)));

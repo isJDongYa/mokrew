@@ -9,8 +9,9 @@ import { applyXlsxDefinedNameEdit } from '../spreadsheet/definedNameEditor.js';
 import { editXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { editLinkedQueryRange, editLinkedWorkbook } from '../spreadsheet/linkedWorkbookEditor.js';
 import { applyXlsxPivotRevisionParts } from '../spreadsheet/pivotDefinitionEditor.js';
-import { applyXlsxPivotSlicerFilter, insertXlsxPivotSlicer } from '../spreadsheet/pivotSlicerEditor.js';
+import { applyXlsxPivotFieldFilter, applyXlsxPivotSlicerFilter, insertXlsxPivotSlicer } from '../spreadsheet/pivotSlicerEditor.js';
 import { applyXlsxPivotTimeline } from '../spreadsheet/pivotTimelineEditor.js';
+import { applyXlsxPivotGroup } from '../spreadsheet/pivotGroupEditor.js';
 import { nativeProtectionEdits } from '../spreadsheet/protection.js';
 import { applyXlsxStructuredTableCommand } from '../spreadsheet/structuredTableCommands.js';
 import { applyXlsxRangeStyleEdit } from '../spreadsheet/styleEditor.js';
@@ -19,6 +20,7 @@ import { applyXlsxWorksheetPrintSettingsEdit } from '../spreadsheet/worksheetPri
 
 const annotationEdits = new Map([
   ['sheet.setComment', 'note'], ['sheet.deleteComment', 'note'],
+  ['sheet.setCommentLayout', 'noteLayout'],
   ['sheet.addThreadedComment', 'thread'], ['sheet.deleteThreadedComment', 'thread'],
   ['sheet.setThreadedCommentDone', 'threadStatus'],
 ]);
@@ -66,8 +68,13 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   };
   if(command.kind==='sheet.filterPivotTimeline') return {nodeId:String(command.cachePart),property:'timelineSelection',
     apply:entries=>applyXlsxPivotTimeline(entries,workbook,command)};
+  if (command.kind==='sheet.setPivotGroupCollapsed') return {
+    nodeId:String(command.pivotId),property:'detailVisibility',apply:entries=>applyXlsxPivotGroup(entries,workbook,command),
+  };
   if(command.kind==='sheet.filterPivotSlicer') return {nodeId:String(command.cachePart),property:'slicerSelection',
     apply:entries=>applyXlsxPivotSlicerFilter(entries,workbook,command)};
+  if(command.kind==='sheet.filterPivotField') return {nodeId:String(command.pivotId),property:'pivotFieldFilter',
+    apply:entries=>applyXlsxPivotFieldFilter(entries,workbook,command)};
   if(command.kind==='sheet.insertPivotSlicer') return {nodeId:String(command.pivotId),property:'slicer',
     apply:entries=>insertXlsxPivotSlicer(entries,workbook,command)};
   if (command.kind==='sheet.revisePivotFields'||command.kind==='sheet.refreshPivotCache') return {
@@ -117,7 +124,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: 'xlsx:workbook:structure', property: 'worksheets',
     apply: entries => applyXlsxCommand(entries, command),
   };
-  if (['sheet.insertRows', 'sheet.deleteRows', 'sheet.insertColumns', 'sheet.deleteColumns'].includes(command.kind)) return {
+  if (['sheet.insertRows', 'sheet.deleteRows', 'sheet.insertColumns', 'sheet.deleteColumns', 'sheet.moveRows', 'sheet.moveColumns'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:grid`, property: command.kind.endsWith('Rows') ? 'rows' : 'columns',
     apply: entries => applyXlsxCommand(entries, command),
   };
@@ -160,7 +167,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   if (['sheet.setHyperlink','sheet.deleteHyperlink'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: entries=>applyXlsxCommand(entries,command),
   };
-  if (['sheet.addImage','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addCamera','sheet.addFileAttachment'].includes(command.kind)) return {
+  if (['sheet.addImage','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addCamera','sheet.addFileAttachment','sheet.copyChart'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'drawings',
     apply: entries => applyXlsxCommand(entries, command),
   };
@@ -169,6 +176,8 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
       : command.kind === 'sheet.setDrawingCrop' ? 'crop' : command.kind === 'sheet.replaceDrawingImage' ? 'media' : 'alternativeText',
     apply: entries => applyXlsxCommand(entries, command),
   };
+  if (command.kind==='sheet.setDrawingRotation') return {nodeId:`xlsx:${command.drawingId}`,property:'rotation',
+    apply:entries=>applyXlsxCommand(entries,command)};
   if (['sheet.insertSparkline','sheet.setSparklineGroup','sheet.deleteSparklineGroup','sheet.setSparklineType'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}${command.groupId ? ':' + command.groupId : ''}`,
     property: command.kind === 'sheet.setSparklineType' ? 'sparklineType' : 'sparklines',

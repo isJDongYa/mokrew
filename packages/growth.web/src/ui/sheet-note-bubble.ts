@@ -1,0 +1,159 @@
+import { button, element } from './dom.js';
+
+export type NotePoint = { row:number; column:number; rowOffset:number; columnOffset:number };
+export type SheetNoteAnchor = { from:NotePoint; to:NotePoint };
+export type SheetReviewHint = { kind:'note'|'thread'; id?:string; author:string; text:string; visible?:boolean; anchor?:SheetNoteAnchor };
+export type SheetNoteBox = { x:number; y:number; width:number; height:number };
+type Location = { box:SheetNoteBox; cell:{x:number;y:number}; bounds:{left:number;right:number;top:number;bottom:number}; scale:number };
+type Handle = 'move'|'width'|'height'|'both';
+
+export function mountSheetNoteBubbles(grid:HTMLElement,options:{
+  signal:AbortSignal; label(zh:string,en:string):string; locate(ref:string,note:SheetReviewHint):Location|undefined;
+  commit(ref:string,note:SheetReviewHint,box:SheetNoteBox):void;
+}) {
+  const layer = element('div','worksheet-note-layer');
+  grid.append(layer);
+  let notes:ReadonlyMap<string,SheetReviewHint> = new Map();
+  let pinned:readonly string[] = [];
+  let hovered:string|undefined,editing:string|undefined;
+  const mounted = new Map<string,ReturnType<typeof createBubble>>();
+
+  function createBubble(ref:string,note:SheetReviewHint,layout:boolean) {
+    const line = element('div','worksheet-note-line');
+    line.setAttribute('aria-hidden','true');
+    const bubble = element('div','worksheet-note-bubble');
+    bubble.dataset.noteCell = ref;
+    bubble.dataset.annotation = note.kind;
+    bubble.toggleAttribute('data-layout',layout);
+    bubble.setAttribute('role','note');
+    bubble.setAttribute('aria-label',options.label(note.kind==='note' ? '备注 ' : '批注 ',note.kind==='note' ? 'Note ' : 'Comment ')+ref);
+    let position:Location|undefined;
+    let drag:{ id:number;control:HTMLButtonElement;x:number;y:number;box:SheetNoteBox;next:SheetNoteBox;part:Handle }|undefined;
+
+    function draw(box:SheetNoteBox): void {
+      Object.assign(bubble.style,{left:box.x+'px',top:box.y+'px',width:box.width+'px',height:box.height+'px'});
+      if (!position) return;
+      const {x,y} = position.cell;
+      const dx = Math.min(box.x+box.width,Math.max(box.x,x))-x;
+      const dy = Math.min(box.y+box.height,Math.max(box.y,y))-y;
+      Object.assign(line.style,{left:x+'px',top:y+'px',width:Math.hypot(dx,dy)+'px',transform:`rotate(${Math.atan2(dy,dx)}rad)`});
+    }
+    function place(): void {
+      position = options.locate(ref,note);
+      line.hidden = bubble.hidden = !position;
+      if (position) draw(drag?.next ?? position.box);
+    }
+    function adjusted(box:SheetNoteBox,part:Handle,dx:number,dy:number):SheetNoteBox {
+      const {left,right,top,bottom} = position!.bounds;
+      if (part==='move') return {...box,x:clamp(box.x+dx,left,right-box.width),y:clamp(box.y+dy,top,bottom-box.height)};
+      return {...box,
+        width:part==='height' ? box.width : clamp(box.width+dx,Math.min(104,right-box.x),right-box.x),
+        height:part==='width' ? box.height : clamp(box.height+dy,Math.min(48,bottom-box.y),bottom-box.y)};
+    }
+    function finish(apply:boolean):void {
+      if (!drag) return;
+      const done = drag;
+      drag = undefined;
+      delete bubble.dataset.dragging;
+      if (done.control.hasPointerCapture(done.id)) done.control.releasePointerCapture(done.id);
+      if (apply && (done.next.x!==done.box.x || done.next.y!==done.box.y || done.next.width!==done.box.width || done.next.height!==done.box.height)) {
+        options.commit(ref,note,done.next);
+      } else if (position) draw(position.box);
+    }
+    function bind(caption:string,part:Handle,css:string,value?:string):HTMLButtonElement {
+      const control = button(caption,()=>{},undefined,css);
+      if (value) control.textContent = value;
+      control.dataset.noteHandle = part;
+      control.addEventListener('pointerdown',event=>{
+        if (event.button!==0 || !position || drag) return;
+        event.preventDefault();
+        event.stopPropagation();
+        control.focus({preventScroll:true});
+        drag = {id:event.pointerId,control,x:event.clientX,y:event.clientY,box:position.box,next:position.box,part};
+        control.setPointerCapture(event.pointerId);
+      });
+      control.addEventListener('pointermove',event=>{
+        if (!position || drag?.id!==event.pointerId) return;
+        drag.next = adjusted(drag.box,drag.part,(event.clientX-drag.x)/position.scale,(event.clientY-drag.y)/position.scale);
+        bubble.dataset.dragging = '';
+        draw(drag.next);
+      });
+      control.addEventListener('pointerup',event=>{ if (drag?.id===event.pointerId) finish(true) });
+      control.addEventListener('lostpointercapture',()=>finish(false));
+      control.addEventListener('pointercancel',()=>finish(false));
+      control.addEventListener('keydown',event=>{
+        const movements:Record<string,[number,number]> = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+        const next = movements[event.key];
+        if (event.key==='Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          if (drag) finish(false);
+          else closeLayout();
+        } else if (next && position && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          options.commit(ref,note,adjusted(position.box,part,next[0]*8,next[1]*8));
+        }
+      });
+      return control;
+    }
+    bubble.append(layout ? bind(options.label('移动备注','Move note'),'move','worksheet-note-heading',note.author)
+      : element('strong','worksheet-note-heading',note.author),element('p','worksheet-note-text',note.text));
+    if (layout) {
+      bubble.append(bind(options.label('调整备注宽度','Resize note width'),'width','worksheet-note-grip'),
+        bind(options.label('调整备注高度','Resize note height'),'height','worksheet-note-grip'),
+        bind(options.label('调整备注宽高','Resize note width and height'),'both','worksheet-note-grip'));
+    }
+    layer.append(line,bubble);
+    return {bubble,layout,place,remove:()=>{finish(false); line.remove(); bubble.remove()}};
+  }
+  function render():void {
+    const keys = new Set(pinned);
+    if (hovered) keys.add(hovered);
+    if (editing) keys.add(editing);
+    for (const [ref,preview] of mounted) {
+      if (keys.has(ref) && preview.layout===(ref===editing)) continue;
+      preview.remove();
+      mounted.delete(ref);
+    }
+    for (const ref of keys) {
+      const note = notes.get(ref);
+      if (!note) continue;
+      const preview = mounted.get(ref) ?? createBubble(ref,note,ref===editing);
+      mounted.set(ref,preview);
+      preview.place();
+    }
+  }
+  function closeLayout():void {
+    const ref = editing;
+    editing = undefined;
+    render();
+    if (ref) grid.querySelector<HTMLElement>('td[data-cell="'+ref+'"] .worksheet-review-marker')?.focus({preventScroll:true});
+  }
+  function clear():void {
+    for (const item of mounted.values()) item.remove();
+    mounted.clear();
+    editing = hovered = undefined;
+  }
+  options.signal.addEventListener('abort',clear,{once:true});
+  return {
+    reset(next:ReadonlyMap<string,SheetReviewHint>){
+      clear();
+      notes = next;
+      pinned = [...next].flatMap(([ref,note])=>note.visible ? [ref] : []);
+      render();
+    },
+    hover(ref?:string){ if (hovered!==ref) { hovered=ref; render() } },
+    layout(ref:string){
+      hovered = undefined;
+      editing = ref;
+      render();
+      mounted.get(ref)?.bubble.querySelector('button')?.focus({preventScroll:true});
+    },
+    render,
+  };
+}
+
+function clamp(value:number,minimum:number,maximum:number):number {
+  return Math.max(minimum,Math.min(maximum,value));
+}

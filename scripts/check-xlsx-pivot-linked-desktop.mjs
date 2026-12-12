@@ -89,7 +89,7 @@ export async function checkXlsxPivotLinked({ openOffice, reopenSavedOffice, save
   await click(pane + ' header button');
   await gridValue('Formula checks', 'E2');
   await select('E2');
-  await pressEnter(formula + ' > input:last-child', '1');
+  await pressEnter(formula + ' > .worksheet-formula-input', '1');
   await until(() => evaluate(ui(td('E2')) + '?.textContent === "1"'), 'paint the native worksheet cell edit');
   await saveDocument();
   assertPivotLinksPreserved(original, readFileSync(native));

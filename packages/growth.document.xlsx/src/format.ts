@@ -57,7 +57,9 @@ export function create(drawing?: CanvasEnvironment) {
     },
     projection(value, request, signal) {
       if (request.view === 'xlsx-agent-ast') return readXlsxAgentView(value.native?.ast?.(), request.selector);
-      if (request.view === 'selection-reference') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'selection-reference' || request.view === 'selection-locate' || request.view === 'print-break-preview') {
+        return value.native?.readWorkbookView?.(request);
+      }
       if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {
@@ -68,7 +70,7 @@ export function create(drawing?: CanvasEnvironment) {
         const sheet = value.native as (NativeSession & { inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): WorkbookPackageView | WorkbookSourceView }) | undefined;
         return sheet?.inspectPackage(request, signal);
       }
-      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotSlicerOptions'].includes(String(request.view))) {
+      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
         return value.native?.readWorkbookView?.(request);
       }
       const page = request.sheet ? value.native?.readWorkbookPage?.({

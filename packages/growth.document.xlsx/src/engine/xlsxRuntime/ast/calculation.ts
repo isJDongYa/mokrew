@@ -139,7 +139,8 @@ export function recalculateXlsxAst(ast, selection, options) {
       })),
     }));
   }
-  if (!changes.size) return { ast, changed: false, changedParts: [] };
+  const calculationFinished = unavailable.size === 0;
+  if (!changes.size) return { ast, changed: false, changedParts: [], calculationFinished };
   const dateSystem = ast.workbook.properties.dateSystem;
   const projectCell = (cell, result, model) => {
     let value = result.value ?? result.code ?? '';
@@ -196,6 +197,7 @@ export function recalculateXlsxAst(ast, selection, options) {
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
     }),
     changed: true,
+    calculationFinished,
     changedParts: Object.freeze(changedParts),
     changedNodeIds,
     structuralChanges: Object.freeze(structuralChanges),

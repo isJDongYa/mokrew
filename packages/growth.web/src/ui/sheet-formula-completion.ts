@@ -1,0 +1,207 @@
+import { XLSX_FORMULA_FUNCTION_CATALOG, tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { sheetRange } from '@mokrew/document/sheet-layout';
+import { element, icon } from './dom.js';
+import type { Workbench } from './web.js';
+
+export type FormulaTable = { displayName: string; range: string; columns: {name:string}[] };
+type FormulaSheet = { id:string; name:string; tables?: readonly FormulaTable[] };
+type FormulaName = { name:string; scope?:string; sheet?:string; start?:string; end?:string };
+type FormulaOrigin = { sheetId:string; row:number; column:number };
+type FormulaToken = ReturnType<typeof tokenizeXlsxFormula>[number] & {scope?:{sheet?:string;sheetEnd?:string;workbook?:string}};
+type Candidate = { name:string; summary:string; kind:'function'|'name'|'table'|'column'; insertion:string; icon:string };
+type Prefix = { name:string; start:number; end:number; caret:number; sheet?:string;
+  column?: {table?:string; currentRow:boolean} };
+const fold = (name:string) => name.toLocaleLowerCase('und');
+
+function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
+  const {value,selectionStart:caret,selectionEnd} = input;
+  if (caret !== selectionEnd || !value.startsWith('=') || caret <= 1) return;
+  try {
+    const open = value.lastIndexOf('[',caret-1);
+    const part = open<0 ? undefined : value.slice(open+1,caret);
+    if (part!==undefined && !/[\[\]\r\n()]/u.test(part)) {
+      const before: FormulaToken[] = open>1 ? tokenizeXlsxFormula(value.slice(0,open)).slice(0,-1) : [];
+      const table = before.at(-1)?.type==='identifier' && before.at(-1)?.end===open ? before.pop()?.value : undefined;
+      const qualifier = before.at(-1);
+      if (qualifier?.scope?.workbook || qualifier?.scope?.sheetEnd
+        || qualifier && !['operator','sheet'].includes(qualifier.type)) return;
+      const rest = /^[^\[\]()\r\n]*\]/u.exec(value.slice(caret))?.[0] ?? '';
+      const currentRow = part.startsWith('@');
+      return { name:fold(currentRow ? part.slice(1) : part),start:open,end:caret+rest.length,caret,
+        sheet:qualifier?.scope?.sheet,column:{table,currentRow} };
+    }
+    const words: readonly FormulaToken[] = tokenizeXlsxFormula(value.slice(0,caret));
+    const token = words.at(-2);
+    const before = words.at(-3);
+    if (token?.type !== 'identifier' || token.end !== caret || before && !['operator','sheet'].includes(before.type)
+      || before?.scope?.workbook || before?.scope?.sheetEnd) return;
+    const suffix = /^[\p{L}\p{M}\p{N}_.\\?]*/u.exec(value.slice(caret))?.[0] ?? '';
+    return {name:fold(token.value),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
+  } catch { return }
+}
+
+function caretBounds(input: HTMLTextAreaElement, caret: number): DOMRect | undefined {
+  const box = input.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+  const style = getComputedStyle(input);
+  const mirror = element('div');
+  const marker = element('span','','\u200b');
+  Object.assign(mirror.style,{position:'fixed',inset:'0 auto auto 0',visibility:'hidden',pointerEvents:'none',
+    boxSizing:'border-box',width:input.clientWidth+'px',padding:style.padding,font:style.font,lineHeight:style.lineHeight,
+    letterSpacing:style.letterSpacing,direction:style.direction,textAlign:style.textAlign,
+    whiteSpace:input.wrap==='off'?'pre':'pre-wrap',overflowWrap:'break-word'});
+  mirror.append(input.value.slice(0,caret),marker,input.value.slice(caret));
+  document.body.append(mirror);
+  const from = mirror.getBoundingClientRect();
+  const point = marker.getBoundingClientRect();
+  mirror.remove();
+  const sx = box.width/Math.max(1,input.offsetWidth), sy = box.height/Math.max(1,input.offsetHeight);
+  const x = Math.max(box.left,Math.min(box.right,box.left+(input.clientLeft+point.left-from.left-input.scrollLeft)*sx));
+  const y = Math.max(box.top,Math.min(box.bottom,box.top+(input.clientTop+point.top-from.top-input.scrollTop)*sy));
+  return new DOMRect(x,y,1,Math.min(point.height*sy,box.bottom-y));
+}
+
+export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal, sheets: readonly FormulaSheet[], names: readonly FormulaName[]) {
+  const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;
+  const panel = element('div','menu worksheet-function-candidates');
+  panel.id = 'worksheet-functions-'+crypto.randomUUID();
+  panel.setAttribute('role','listbox');
+  panel.setAttribute('aria-label',local('工作表公式候选','Worksheet formula suggestions'));
+  const tables = sheets.flatMap(sheet=>(sheet.tables ?? []).map(table=>({sheet,table})));
+  let input: HTMLTextAreaElement | undefined;
+  let prefix: Prefix | undefined;
+  let matches: readonly Candidate[] = [];
+  let index = 0;
+  let dismiss: (()=>void) | undefined;
+  let key = '';
+  let dismissed = '';
+
+  function candidates(word: Prefix, origin: FormulaOrigin): Candidate[] {
+    const originSheet = sheets.find(sheet=>sheet.id===origin.sheetId);
+    const qualifier = word.sheet;
+    const scope = qualifier===undefined ? originSheet : sheets.find(sheet=>fold(sheet.name)===fold(qualifier));
+    if (!scope) return [];
+    if (word.column) {
+      const selector = word.column;
+      const requestedTable = selector.table;
+      const found = requestedTable ? tables.find(({table})=>fold(table.displayName)===fold(requestedTable))
+        : tables.find(({sheet,table})=>{
+          const range = sheetRange(table.range);
+          return sheet.id===origin.sheetId && range && origin.row>=range.start.row && origin.row<=range.end.row
+            && origin.column>=range.start.column && origin.column<=range.end.column;
+        });
+      if (!found) return [];
+      const {sheet,table} = found;
+      return table.columns.filter(({name})=>fold(name).startsWith(word.name)).map(({name})=>({ name,
+        summary:table.displayName+' · '+sheet.name, kind:'column', icon:'columns-2',
+        insertion:'['+(selector.currentRow?'@':'')+name.replace(/(['\[\]#@])/gu,"'$1")+']',
+      }));
+    }
+    const scopedNames = new Map<string,FormulaName>();
+    for (const name of names) {
+      const identity = fold(name.name);
+      if (identity.startsWith(word.name) && (name.scope===scope.id || word.sheet===undefined && !name.scope && !scopedNames.has(identity))) {
+        scopedNames.set(identity,name);
+      }
+    }
+    const resolved: Candidate[] = [...scopedNames.values()].map(name=>{
+      const scopeLabel = name.scope ? local('工作表 ','Worksheet ')+scope.name : local('工作簿','Workbook');
+      const target = sheets.find(sheet=>sheet.id===name.sheet);
+      const address = target && name.start ? ' · '+target.name+'!'+name.start+(name.end && name.end!==name.start ? ':'+name.end : '') : '';
+      return {name:name.name,summary:scopeLabel+address,kind:'name',icon:'tag',insertion:name.name};
+    });
+    if (word.sheet!==undefined) return resolved;
+    for (const {sheet,table} of tables) {
+      if (fold(table.displayName).startsWith(word.name)) resolved.push({name:table.displayName,summary:sheet.name+'!'+table.range,
+        kind:'table',icon:'table-2',insertion:table.displayName+'['});
+    }
+    for (const candidate of XLSX_FORMULA_FUNCTION_CATALOG) {
+      if (fold(candidate.name).startsWith(word.name)) resolved.push({name:candidate.name,summary:candidate.summary,
+        kind:'function',icon:'function-square',insertion:candidate.name});
+    }
+    return resolved;
+  }
+
+  function choose(candidate: Candidate): void {
+    if (!input || !prefix || document.activeElement !== input) return;
+    const source = input;
+    const {start,end} = prefix;
+    const follower = candidate.kind==='function' ? '(' : candidate.kind==='table' ? '[' : '';
+    const existingFollower = Boolean(follower && source.value[end]===follower);
+    const replacement = candidate.kind==='table' && existingFollower ? candidate.name
+      : candidate.insertion+(candidate.kind==='function' && !existingFollower?'(':'');
+    dismiss?.();
+    source.setSelectionRange(start,end);
+    if (!source.ownerDocument.execCommand('insertText',false,replacement)) {
+      source.setRangeText(replacement,start,end,'end');
+      source.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:replacement}));
+    }
+    if (existingFollower) source.setSelectionRange(start+replacement.length+1,start+replacement.length+1);
+  }
+
+  function highlight(next: number): void {
+    index = (matches.length+next)%matches.length;
+    for (const [offset,option] of [...panel.children].entries()) option.setAttribute('aria-selected',String(offset===index));
+    const active = panel.children[index];
+    if (active) {
+      input?.setAttribute('aria-activedescendant',active.id);
+      active.scrollIntoView({block:'nearest'});
+    }
+  }
+
+  function update(control: HTMLTextAreaElement | undefined, origin: FormulaOrigin | undefined): void {
+    const word = control && document.activeElement === control ? formulaPrefix(control) : undefined;
+    const next = word && control && origin ? JSON.stringify([origin,control.classList.contains('worksheet-cell-input'),control.value,word.caret]) : '';
+    if (!word || !control || !origin) { dismiss?.(); dismissed = ''; return }
+    if (next===dismissed) { dismiss?.(); return }
+    if (dismiss && key===next) return;
+    dismiss?.();
+    input = control;
+    prefix = word;
+    key = next;
+    matches = candidates(word,origin).slice(0,8);
+    if (!matches.length) return;
+    panel.replaceChildren(...matches.map((candidate,offset) => {
+      const entry = element('button','worksheet-function-candidate');
+      entry.type = 'button';
+      entry.tabIndex = -1;
+      entry.id = panel.id+'-'+offset;
+      entry.setAttribute('role','option');
+      entry.dataset.suggestionKind = candidate.kind;
+      entry.setAttribute('aria-label',candidate.kind==='function' ? candidate.name : candidate.name+' · '+candidate.summary);
+      entry.append(icon(candidate.icon),element('strong','',candidate.name),element('span','',candidate.summary));
+      entry.addEventListener('pointerdown',event=>event.preventDefault());
+      entry.addEventListener('pointerenter',()=>highlight(offset));
+      entry.addEventListener('click',()=>choose(candidate));
+      return entry;
+    }));
+    control.setAttribute('aria-controls',panel.id);
+    control.setAttribute('aria-autocomplete','list');
+    dismiss = app.popups.toolbar(()=>caretBounds(control,word.caret),panel,()=>{
+      dismissed = key;
+      dismiss = undefined;
+      control.removeAttribute('aria-controls');
+      control.removeAttribute('aria-autocomplete');
+      control.removeAttribute('aria-activedescendant');
+    },control);
+    if (!panel.isConnected) { dismiss = undefined; return }
+    highlight(0);
+  }
+
+  function handleKey(event: KeyboardEvent): boolean {
+    if (!dismiss || !panel.isConnected || input !== event.target || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') highlight(index+(event.key==='ArrowDown'?1:-1));
+    else if (event.key === 'Enter' || event.key === 'Tab') {
+      const candidate = matches[index]!;
+      if (event.key==='Enter' && candidate.kind==='name' && prefix?.name===fold(candidate.name)) return false;
+      choose(candidate);
+    }
+    else return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  }
+
+  signal.addEventListener('abort',()=>dismiss?.(),{once:true});
+  return {update,handleKey};
+}

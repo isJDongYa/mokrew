@@ -11,7 +11,9 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement,
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import { inspectXlsxPackage } from './package.js';
 import { addNativeSlicerDrawing } from './spreadsheetDrawingEditor.js';
-import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
+import { applyXlsxPivotTimeline } from './pivotTimelineEditor.js';
+import { writePivotRows } from './pivotGroupEditor.js';
+import { planXlsxPivotFieldFilter } from '../ast/pivotRevision.js';
 import { applyXlsxPivotRevisionParts } from './pivotDefinitionEditor.js';
 import { setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE as x14 } from './worksheetExtension.js';
@@ -162,18 +164,13 @@ export function applyXlsxPivotSlicerFilter(entries,ast,command) {
   if(!selected?.size||selected.size!==command.items.length||selected.size>candidates.size
       ||[...selected].some(id=>!Number.isInteger(id)||!candidates.has(id)||id>=field.sharedItems.length))
     throw new Error('Select at least one available slicer item');
-  const accepted=[...selected].map(index=>field.sharedItems[index]);
   const pivot=reports[0];
   const destination=ast.workbook.sheets.find(item=>item.partPath===pivot.sourcePart);
-  const plan=planXlsxPivotRevision(ast,{...command,sheetId:destination.id,pivotId:pivot.id},{
-    cachePart:cache.partPath,controlPart:control.partPath,field:field.index,pivots:new Set(reports.map(item=>item.id)),
-    includes(row){
-      const item=row[field.index];
-      const raw=item.kind==='blank'?null:item.kind==='error'?item:item.value;
-      return accepted.some(value=>Object.is(value,raw)||value?.kind==='error'&&raw?.kind==='error'&&value.code===raw.code);
-    },
-  });
-  applyXlsxPivotRevisionParts(entries,plan);
+  applyXlsxPivotFieldFilter(entries,ast,{sheetId:destination.id,pivotId:pivot.id,controlPart:control.partPath,
+    filters:[{field:field.index,items:command.items}]});
+}
+
+function writeChoices(entries,control,selected) {
   updatePart(entries,control.partPath,root=>{
     const data=firstOoxmlElement(root,x14,'data');
     const tabular=firstOoxmlElement(data,x14,'tabular');
@@ -181,4 +178,45 @@ export function applyXlsxPivotSlicerFilter(entries,ast,command) {
     for(const item of childOoxmlElements(items,x14,'i')) setOoxmlAttribute(item,ooxmlName('','s',''),
       selected.has(Number(attrValue(item,'x')))?'1':'0');
   });
+}
+
+// Cell filters and slicer clicks share a transaction. Propagate the linked field only,
+// retaining any independent member filters in each connected report.
+export function applyXlsxPivotFieldFilter(entries,ast,command) {
+  const change=planXlsxPivotFieldFilter(ast,command);
+  if(!change) return;
+  if(change.timeline) return applyXlsxPivotTimeline(entries,ast,change.timeline);
+  const {table,scope,fields,controls}=change;
+  const changes=[change];
+  const linked=new Map();
+  const catalog=ast.workbook.advancedData;
+  for(const control of controls){
+    const field=fields.find(field=>field.name.toLowerCase()===control.field.toLowerCase());
+    const selected=scope.axisSelections.get(field.index);
+    if([...selected].some(index=>!control.items.some(item=>item.index===index)))
+      throw new Error('A selected member is unavailable in the linked slicer.');
+    for(const view of control.views){
+      const sheet=[...ast.worksheets.values()].find(sheet=>sheet.partPath===view.sheetPart);
+      if(!sheet||sheet.protection?.sheet) throw new Error('A connected slicer is on a protected sheet.');
+    }
+    for(const ref of control.references){
+      const owner=ast.workbook.sheets.find(sheet=>sheet.sheetId===ref.sheetId);
+      const report=catalog.pivotTables.find(pivot=>pivot.sourcePart===owner?.partPath && pivot.cacheId===table.cacheId
+        &&pivot.name.toLowerCase()===ref.name.toLowerCase());
+      if(!report) throw new Error('A linked report is unavailable.');
+      if(report.id===table.id) continue;
+      const update=linked.get(report.id)??{sheetId:owner.id,pivotId:report.id,filters:[],controlPart:control.partPath};
+      update.filters.push({field:field.index,items:[...selected]});
+      linked.set(report.id,update);
+    }
+  }
+  for(const update of linked.values()) changes.push(planXlsxPivotFieldFilter(ast,update));
+  for(const report of changes){
+    if(report.plan) applyXlsxPivotRevisionParts(entries,report.plan);
+    else writePivotRows(entries,ast,report.table,report.scope.axisSelections);
+  }
+  for(const control of controls){
+    const field=fields.find(field=>field.name.toLowerCase()===control.field.toLowerCase());
+    writeChoices(entries,control,scope.axisSelections.get(field.index));
+  }
 }

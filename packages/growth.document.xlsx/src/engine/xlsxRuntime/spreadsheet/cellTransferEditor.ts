@@ -314,7 +314,7 @@ function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, desti
         }
     }
 }
-function dataValidationEdit(model, sheetId, ranges, validationId = model.id, rowDelta = 0, columnDelta = 0) {
+export function dataValidationEdit(model, sheetId, ranges, validationId = model.id, rowDelta = 0, columnDelta = 0) {
     const translate = (formula) => formula === undefined
         ? undefined
         : translateXlsxFormulaA1References(formula, rowDelta, columnDelta);

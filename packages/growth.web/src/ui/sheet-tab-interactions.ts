@@ -1,15 +1,21 @@
-import { input } from './dom.js';
+import { element, input } from './dom.js';
 import type { Workbench } from './web.js';
 
 type SheetTab = { control: HTMLButtonElement; id: string; name: string; index: number };
 type Commands = {
   rename(id: string, name: string): Promise<void>;
   move(id: string, index: number): Promise<void>;
+  copy(id: string, index: number): Promise<void>;
 };
 
 export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs: readonly SheetTab[], commands: Commands, signal: AbortSignal) {
   let renaming: HTMLInputElement | undefined;
-  let drag: { pointer: number; start: number; sheet: SheetTab; target?: SheetTab; after?: boolean; moving?: boolean } | undefined;
+  let drag: { pointer:number; start:number; x:number; y:number; sheet:SheetTab; copy:boolean;
+    target?:SheetTab; after?:boolean; moving?:boolean } | undefined;
+  let frame = 0;
+  const feedback = element('output','worksheet-tab-drop-preview');
+  feedback.hidden = true;
+  bar.parentElement?.append(feedback);
   const clearMarker = () => {
     if (drag?.target) delete drag.target.control.dataset.dropSide;
   };
@@ -17,6 +23,9 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
     clearMarker();
     const completed = drag;
     drag = undefined;
+    cancelAnimationFrame(frame);
+    frame = 0;
+    feedback.hidden = true;
     delete bar.dataset.dragging;
     if (completed && bar.hasPointerCapture(completed.pointer)) bar.releasePointerCapture(completed.pointer);
     return completed;
@@ -27,7 +36,7 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
       event.preventDefault();
       const edit = input(app.tr('name'),sheet.name);
       edit.classList.add('worksheet-tab-name');
-      edit.style.width = Math.max(92,sheet.control.offsetWidth) + 'px';
+      edit.style.minInlineSize = Math.max(92,sheet.control.offsetWidth) + 'px';
       edit.maxLength = 31;
       renaming = edit;
       sheet.control.hidden = true;
@@ -65,11 +74,11 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
       });
       edit.addEventListener('blur', () => submit(false));
       edit.focus({ preventScroll: true });
-      edit.select();
+      queueMicrotask(()=>{ if (renaming===edit && document.activeElement===edit) edit.select() });
     });
     sheet.control.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || renaming || event.defaultPrevented) return;
-      drag = { pointer:event.pointerId, start:event.clientX, sheet };
+      if (event.button !== 0 || renaming || event.defaultPrevented || event.shiftKey || event.metaKey || event.ctrlKey) return;
+      drag = {pointer:event.pointerId,start:event.clientX,x:event.clientX,y:event.clientY,sheet,copy:event.altKey};
     });
   }
   bar.addEventListener('pointermove', event => {
@@ -77,31 +86,59 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
     if (!drag.moving && Math.abs(event.clientX - drag.start) < 6) return;
     if (!drag.moving) {
       bar.setPointerCapture(event.pointerId);
-      bar.dataset.dragging = '';
       drag.moving = true;
     }
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    drag.copy = event.altKey;
+    paint();
+    if (!frame && scrollSpeed()) frame = requestAnimationFrame(advance);
+  }, { signal });
+  function paint() {
+    if (!drag?.moving) return;
+    const {x,y,copy} = drag;
+    bar.dataset.dragging = copy ? 'copy' : 'move';
     clearMarker();
     const barBox = bar.getBoundingClientRect();
-    const inside = event.clientY >= barBox.top - 10 && event.clientY <= barBox.bottom + 10;
+    const inside = y >= barBox.top - 10 && y <= barBox.bottom + 10;
+    const at = Math.min(barBox.right-.5,Math.max(barBox.left+.5,x));
     const target = inside ? tabs.find(({control}) => {
       const box = control.getBoundingClientRect();
-      return event.clientX >= box.left && event.clientX <= box.right;
-    }) ?? (event.clientX < tabs[0]!.control.getBoundingClientRect().left ? tabs[0] : tabs.at(-1)) : undefined;
+      return at >= box.left && at <= box.right;
+    }) ?? (at < tabs[0]!.control.getBoundingClientRect().left ? tabs[0] : tabs.at(-1)) : undefined;
     drag.target = target;
+    feedback.hidden = !target;
     if (target) {
       const box = target.control.getBoundingClientRect();
-      drag.after = event.clientX > (box.left + box.right) / 2;
+      drag.after = at > (box.left + box.right) / 2;
       target.control.dataset.dropSide = drag.after ? 'after' : 'before';
+      feedback.textContent = app.language.startsWith('zh')
+        ? (copy?'复制到':'移动到')+'「'+target.name+'」'+(drag.after?'之后':'之前')
+        : (copy?'Copy ':'Move ')+(drag.after?'after ':'before ')+target.name;
     }
-    if (event.clientX > barBox.right - 22) bar.scrollLeft += 16;
-    if (event.clientX < barBox.left + 22) bar.scrollLeft -= 16;
-  }, { signal });
+  }
+  function scrollSpeed(): number {
+    if (!drag?.target) return 0;
+    const box = bar.getBoundingClientRect();
+    if (drag.x>box.right-22 && bar.scrollLeft+bar.clientWidth<bar.scrollWidth-1) return 10;
+    if (drag.x<box.left+22 && bar.scrollLeft>0) return -10;
+    return 0;
+  }
+  function advance() {
+    frame = 0;
+    const speed = scrollSpeed();
+    if (!speed) return;
+    bar.scrollLeft += speed;
+    paint();
+    if (scrollSpeed()) frame = requestAnimationFrame(advance);
+  }
   window.addEventListener('pointerup', event => {
     if (event.pointerId !== drag?.pointer) return;
     const finished = stop();
     if (!finished?.moving || !finished.target) return;
     const from = finished.sheet.index;
     const slot = finished.target.index + (finished.after ? 1 : 0);
+    if (finished.copy) { app.act(() => commands.copy(finished.sheet.id,slot)); return }
     const position = slot > from ? slot - 1 : slot;
     if (position !== from) app.act(() => commands.move(finished.sheet.id,position));
   }, { signal });
@@ -109,5 +146,10 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
   window.addEventListener('pointercancel', event => { if (drag?.pointer === event.pointerId) stop() }, { signal });
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && drag?.moving) stop();
+    else if (event.key==='Alt' && drag?.moving) { drag.copy=true; paint() }
   }, { signal });
+  window.addEventListener('keyup',event=>{
+    if (event.key==='Alt' && drag?.moving) { drag.copy=false; paint() }
+  },{signal});
+  signal.addEventListener('abort',stop,{once:true});
 }

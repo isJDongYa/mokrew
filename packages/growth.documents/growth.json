@@ -18,6 +18,7 @@
       "operations": [
         "document.open",
         "document.status",
+        "document.sheetPresence",
         "document.preview",
         "document.scanSources",
         "document.scanCreate",
@@ -327,6 +328,7 @@
   "actions": [
     "document.open",
     "document.status",
+    "document.sheetPresence",
     "document.preview",
     "document.scanSources",
     "document.scanCreate",

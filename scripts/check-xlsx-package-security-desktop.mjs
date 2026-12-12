@@ -51,8 +51,8 @@ export async function checkXlsxPackageSecurity(context) {
   async function setB5(value) {
     await pressEnter('.worksheet-formula > input:first-child','B5');
     await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B5"'),'select the B5 input reading');
-    await until(() => evaluate('Boolean(' + ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)') + ')'),'worksheet formula entry is writable');
-    await pressEnter('.worksheet-formula > input:last-child',String(value));
+    await until(() => evaluate('Boolean(' + ui('.worksheet-formula-input:not([readonly]):not(:disabled)') + ')'),'worksheet formula entry is writable');
+    await pressEnter('.worksheet-formula-input',String(value));
   }
   async function closeActive(filename) {
     const id = await activeDocument();
@@ -78,7 +78,7 @@ export async function checkXlsxPackageSecurity(context) {
     await setB5(39);
     try { await gridValue('Intake Ledger','B5','39'); }
     catch (error) {
-      console.log('formula edit state', await evaluate(`({ notice:${ui('#notice')}?.textContent, cell:${ui('td[data-cell="B5"]')}?.textContent, formula:${ui('.worksheet-formula > input:last-child')}?.value })`));
+      console.log('formula edit state', await evaluate(`({ notice:${ui('#notice')}?.textContent, cell:${ui('td[data-cell="B5"]')}?.textContent, formula:${ui('.worksheet-formula-input')}?.value })`));
       throw error;
     }
     await gridValue('Intake Ledger','D9','119');

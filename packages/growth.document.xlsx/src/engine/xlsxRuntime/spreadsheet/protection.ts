@@ -11,6 +11,8 @@ const permissionFields = new Map([
   ['sheet.setRangeStyle', 'formatCells'], ['sheet.setAutoFilterColumn', 'autoFilter'], ['sheet.setAutoFilter', 'autoFilter'],
   ['sheet.filterRange', 'autoFilter'], ['sheet.setSortState', 'sort'], ['sheet.sortRange', 'sort'],
   ['sheet.setColumnProperties', 'formatColumns'], ['sheet.setRowProperties', 'formatRows'],
+  ['sheet.autoFitColumns','formatColumns'], ['sheet.autoFitRows','formatRows'],
+  ['sheet.setCommentLayout','objects'],
 ]);
 export const nativeProtectionEdits = new Set(['workbook.setSecurity', 'sheet.setProtection', 'sheet.setProtectedRanges']);
 
@@ -37,15 +39,32 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
     return;
   }
   if (kind === 'sheet.moveRange' || kind === 'sheet.copyRange') {
-    const { sourceSheetId, destinationSheetId, source, destination, height, width } = xlsxRangeMoveBounds(command);
+    const { sourceSheetId, destinationSheetId, source, destination, height, width, axis } = xlsxRangeMoveBounds(command);
     const writes = kind === 'sheet.moveRange' ? [[sourceSheetId, source], [destinationSheetId, destination]] as const
       : [[destinationSheetId, destination]] as const;
     for (const [id, bounds] of writes) {
       const protection = ast.worksheets.get(id)?.protection;
       if (!protection?.sheet) continue;
+      if (axis) throw new Error(`工作表受保护，无法粘贴整${axis==='row' ? '行' : '列'}。请选择明确的单元格范围。`);
       if (protection.formatCells !== false) throw new Error('工作表受保护，无法剪切或粘贴单元格格式。');
       assertWorkbookProtection(ast, entries, { kind: 'sheet.setRange', sheetId: id,
         startCell: formatXlsxCellReference(bounds.start), values: Array.from({length:height}, () => Array(width).fill(null)) });
+    }
+    return;
+  }
+  if (kind === 'sheet.moveCell' || kind === 'sheet.copyCell') {
+    const paste = kind === 'sheet.moveCell' ? 'all' : command.paste ?? 'all';
+    const writes = [[command.destinationSheetId, command.destinationCell]];
+    if (kind === 'sheet.moveCell') writes.push([command.sourceSheetId,command.sourceCell]);
+    for (const [id, cell] of writes) {
+      if (typeof id !== 'string') continue;
+      const protection = ast.worksheets.get(id)?.protection;
+      if (!protection?.sheet) continue;
+      if (paste === 'validation') throw new Error('工作表受保护，无法粘贴数据验证规则。');
+      if ((paste === 'formats' || paste === 'all') && protection.formatCells !== false) {
+        throw new Error('工作表受保护，无法剪切或粘贴单元格格式。');
+      }
+      if (paste !== 'formats') assertWorkbookProtection(ast,entries,{kind:'sheet.setCell',sheetId:id,cell});
     }
     return;
   }

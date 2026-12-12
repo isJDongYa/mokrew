@@ -3,8 +3,9 @@
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseXlsxCellRangeReference } from './cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { readXlsxTableIdentity } from './objectIdentity.js';
+import { parseXlsxAutoFilter } from './filter.js';
 
 export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
     const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
@@ -93,8 +94,13 @@ function parseTablePart(entries, partPath, context) {
         throw new Error(`XLSX table row counts exceed its range: ${name}`);
     if (autoFilter && headerRowCount === 0)
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
+    const id = `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`;
+    const filter = autoFilter && parseXlsxAutoFilter(autoFilter, context.namespaceUri, `${id}:auto-filter`);
+    const filterReference = range.startCell + ':' + formatXlsxCellReference({
+        row: range.end.row - totalsRowCount, column: range.end.column,
+    });
     return Object.freeze({
-        id: `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`,
+        id,
         numericId,
         name,
         displayName,
@@ -103,6 +109,7 @@ function parseTablePart(entries, partPath, context) {
         totalsRowCount,
         totalsRowShown,
         autoFilter: Boolean(autoFilter),
+        ...(filter ? {filter: Object.freeze({...filter,reference:filter.reference ?? filterReference})} : {}),
         columns: Object.freeze(columns),
         ...(style ? { style: Object.freeze({
             name: getOoxmlAttribute(style, undefined, 'name') ?? '',

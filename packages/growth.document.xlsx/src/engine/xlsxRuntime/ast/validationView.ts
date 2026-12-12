@@ -1,8 +1,10 @@
 // @ts-nocheck
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
-import { parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
 import { evaluateXlsxDataValidation, rangeContains, validationList } from '../spreadsheet/dataSemantics.js';
+import { xlsxRangeMoveBounds } from '../spreadsheet/rangeMove.js';
+import { sparseXlsxRangeCopyCells } from '../spreadsheet/rangeCopy.js';
 
 const unavailable = new Set(['list-source-unavailable', 'formula-not-calculated', 'constraint-unavailable']);
 
@@ -42,9 +44,10 @@ function calculation(ast, options) {
 export function inspectXlsxDataValidationInputs(ast, mutations, options) {
   let values;
   const issues = [];
-  for (const { sheet: identifier, cell } of mutations) {
+  for (const { sheet: identifier, cell, originalRules } of mutations) {
     const sheet = ast.workbook.sheets.find(item => item.id === identifier || item.name === identifier);
-    const rules = applicable(ast.worksheets.get(sheet?.id), cell).filter(rule => rule.showErrorMessage);
+    if (!sheet) continue;
+    const rules = (originalRules ?? applicable(ast.worksheets.get(sheet.id), cell)).filter(rule => rule.showErrorMessage);
     if (!rules.length) continue;
     values ??= calculation(ast, options);
     const proposed = scalar(values.readAt(sheet.id, cell));
@@ -59,6 +62,34 @@ export function inspectXlsxDataValidationInputs(ast, mutations, options) {
     }
   }
   return Object.freeze(issues);
+}
+
+export function xlsxTransferValidationTargets(ast, command) {
+  if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind)
+      || ['formats','validation','column-widths'].includes(command.paste)) return [];
+  const sheet = ast.worksheets.get(command.destinationSheetId);
+  if (!sheet?.dataValidations.some(rule => rule.showErrorMessage)) return [];
+  const result = [];
+  const check = cell => {
+    const originalRules = applicable(sheet,cell).filter(rule => rule.showErrorMessage);
+    if (originalRules.length) result.push({ sheet:sheet.id, cell, originalRules });
+  };
+  if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell') check(command.destinationCell);
+  else {
+    const transfer = xlsxRangeMoveBounds(command);
+    const {source,destination,sourceSheetId,axis} = transfer;
+    if (axis) {
+      const origin = ast.worksheets.get(sourceSheetId);
+      for (const cell of sparseXlsxRangeCopyCells(origin,sheet,transfer,false)) check(formatXlsxCellReference({
+        row:cell.row+destination.start.row-source.start.row,column:cell.column+destination.start.column-source.start.column,
+      }));
+    } else {
+      for (let row = destination.start.row; row <= destination.end.row; row++) {
+        for (let column = destination.start.column; column <= destination.end.column; column++) check(formatXlsxCellReference({row,column}));
+      }
+    }
+  }
+  return result;
 }
 
 export function readXlsxValidationOptions(ast, request, options) {

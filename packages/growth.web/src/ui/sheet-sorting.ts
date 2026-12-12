@@ -1,23 +1,25 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button,element,field,input } from './dom.js';
+import type { Anchor } from './dom.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-export function openSheetSort(app: Workbench, anchor: HTMLElement, sheetId: string, selected: string,
-  current: Fields, dispatch: (command: Fields) => Promise<unknown>): void {
+export function openSheetSort(app: Workbench, anchor: Anchor, sheetId: string, selected: string,
+  current: Fields, dispatch: (command: Fields) => Promise<unknown>, activeColumn?: number): void {
   const local = (zh: string, en: string) => app.language.startsWith('zh') ? zh : en;
   const panel = element('div','menu form-popover sheet-multilevel-sort');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',local('多列排序','Multilevel sort'));
   const form = element('form');
-  const originalRange = typeof current.reference === 'string' ? current.reference : selected;
-  const rangeField = input(local('排序区域','Sort range'),originalRange);
+  const rangeField = input(local('排序区域','Sort range'),selected);
   rangeField.required = true;
   const header = element('input');
   header.type = 'checkbox';
   const stored = Array.isArray(current.conditions) ? current.conditions as Fields[] : [];
-  const first = sheetRange(originalRange)?.start;
-  header.checked = !stored.length || sheetRange(String(stored[0]?.reference))?.start.row === (first?.row ?? 0) + 1;
+  const bounds = sheetRange(selected);
+  header.checked = stored.length
+    ? sheetRange(String(stored[0]?.reference))?.start.row === (bounds?.start.row ?? 0) + 1
+    : Boolean(bounds && bounds.end.row > bounds.start.row);
   const priority = element('ol','sheet-sort-priority');
   const add = button(local('添加排序层级','Add sort level'),() => append(), 'plus','flat-button');
   const submit = element('button','primary-button',local('排序','Sort'));
@@ -64,7 +66,13 @@ export function openSheetSort(app: Workbench, anchor: HTMLElement, sheetId: stri
   }
 
   if (stored.length) for (const saved of stored) append(saved);
-  else append();
+  else {
+    append();
+    if (activeColumn !== undefined) {
+      const column = priority.querySelector('select')!;
+      if ([...column.options].some(option => option.value === String(activeColumn))) column.value = String(activeColumn);
+    }
+  }
   rangeField.addEventListener('input',update);
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -82,6 +90,6 @@ export function openSheetSort(app: Workbench, anchor: HTMLElement, sheetId: stri
       } finally { submit.disabled = false }
     });
   });
-  app.popups.open(anchor.getBoundingClientRect(),panel);
+  app.popups.open(anchor,panel);
   rangeField.focus();
 }

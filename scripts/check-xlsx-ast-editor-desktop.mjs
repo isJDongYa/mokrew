@@ -11,8 +11,8 @@ export const xlsxAstEditorFixtures = [ledger, formulas, chartAuthoringFixture, w
 const worksheet = 'workbook:sheet:1';
 const grid = '.worksheet-grid:not([hidden])';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
-const formulaField = '.worksheet-formula-editing > input:last-child';
-const inlineEditor = '.worksheet-editing .worksheet-active-cell input';
+const formulaField = '.worksheet-formula-editing > .worksheet-formula-input';
+const inlineEditor = '.worksheet-editing .worksheet-cell-input';
 const undo = '.office-quick-actions button[aria-label="撤销"]:not(:disabled)';
 
 export async function checkXlsxAstEditor(context) {
@@ -29,7 +29,7 @@ export async function checkXlsxAstEditor(context) {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
   const enableEditing = async () => {
-    await hit('enter native XLSX editing', '.document-mode[aria-label="编辑"]');
+    if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('enter native XLSX editing', '.document-mode[aria-label="编辑"]');
     await supports(formulaField, 'editable formula bar');
   };
   async function key(name, code) {

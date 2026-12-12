@@ -19,6 +19,8 @@ export interface Panel {
   header?: HTMLElement;
   headerAction?: HTMLButtonElement;
   update?: () => void;
+  restoreViewport?: () => void;
+  restoreLayoutFocus?: () => void;
   flushEdits?: () => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;

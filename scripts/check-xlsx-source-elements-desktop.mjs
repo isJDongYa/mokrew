@@ -23,7 +23,7 @@ const activePath=dataPath+'/mc:AlternateContent[1]/mc:Choice[2]/x:c[1]';
 const standardPath=dataPath+'/x:c[1]';
 const observation='/x:worksheet[1]/x:extLst[1]/x:ext[1]/survey:extension[1]/survey:observation[2]';
 const nameBox='.worksheet-formula-editing > input:first-child';
-const formulaBar='.worksheet-formula-editing > input:last-child';
+const formulaBar='.worksheet-formula-editing > .worksheet-formula-input';
 export const xlsxSourceElementFixtures=[transitional,strict];
 
 export async function checkXlsxSourceElements(context) {

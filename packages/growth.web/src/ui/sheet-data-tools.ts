@@ -5,7 +5,7 @@ import type { SheetAnalysisTool } from './sheet-analysis-tools.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 
 type Fields = Record<string, unknown>;
-export type SheetDataTool = 'split' | 'remove' | 'inspect' | 'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
+export type SheetDataTool = 'split' | 'remove' | 'inspect' | 'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
 type ToolOutput = {
   types?: string[]; outputIndexes?: number[]; rowCount?: number; collisionCount?: number; collisions?: string[];
   rows?: {ref:string;fields:{cell:string;token:string;type:string;value:unknown}[]}[];
@@ -13,7 +13,7 @@ type ToolOutput = {
   groups?: {value?:unknown;values?:unknown[];cells?:string[];rows?:number[];count?:number;kind?:string}[];
 };
 
-export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
+export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
   read: (query: Fields, signal: AbortSignal) => Promise<Fields>, apply: (command: Fields) => Promise<void>,
   locate: (cell:string) => void): void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;

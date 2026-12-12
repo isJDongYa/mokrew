@@ -18,7 +18,7 @@ const picker='.path-picker[open]';
 export const pdfImeFixtures=[file];
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 
-async function useMacInput(executable,pid,run) {
+export async function useMacInput(executable,pid,run) {
   const child=spawn(executable,[String(pid)],{stdio:['pipe','pipe','pipe']});
   const messages=[];
   let ended=false;

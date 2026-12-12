@@ -240,6 +240,7 @@ export class Popups {
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
     caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
+    onClose?: () => void; restoreFocus?: HTMLElement;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     panel.setAttribute('role', 'menu');
@@ -285,7 +286,8 @@ export class Popups {
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
-    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
+    options.restoreFocus?.focus({ preventScroll: true });
+    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom', options.onClose);
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }
 }

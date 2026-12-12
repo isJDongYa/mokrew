@@ -1,8 +1,9 @@
 import { openSheetRangeSharing, openSheetSurveyIntake } from './sheet-distribution.js';
 import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import type { createSheetClipboard } from './sheet-clipboard.js';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
+import { icon } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { alignments, officeViewTools } from './office-workbench.js';
@@ -16,7 +17,10 @@ import { numericFilterCriteria } from './sheet-filter-tools.js';
 import { openSheetSort } from './sheet-sorting.js';
 import { openSheetNames } from './sheet-names.js';
 import { attachmentThumbnail } from './word-embedded-object.js';
-import { clearSheetSelection, sheetFontControls, sheetPasteItems } from './sheet-edit-controls.js';
+import { clearSheetSelection, editSheetHyperlink, sheetFontControls, sheetPasteControl, sheetSelectionStyle, sheetStyleButton, sheetStyleSelect } from './sheet-edit-controls.js';
+import { sheetFormatPicker } from './sheet-format-pickers.js';
+import type { SheetPalette } from './sheet-format-pickers.js';
+import { sheetNumberField } from './sheet-number-field.js';
 
 const numberFormats: readonly OfficeOption[] = [
   ['General', ['常规', 'General']], ['0', ['整数', 'Integer']], ['0.00', ['数值', 'Number']],
@@ -56,7 +60,7 @@ const themePalettes: { name: Caption; accent: string[] }[] = [
 export type SheetAuditAction = 'precedents' | 'dependents' | 'errors' | 'clear';
 
 export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => SheetSelection | undefined, drawing: Fields | undefined, calculation: Fields,
-  namedStyles: Fields[], theme: Fields, workbookProtection: Fields, definedNames: () => Fields[],
+  namedStyles: Fields[], theme: Fields, workbookProtection: Fields, definedNames: () => Fields[], dateSystem: () => '1900' | '1904',
   audit: (action: SheetAuditAction, anchor: HTMLElement) => void, hasTrace: boolean,
   editNumberFormat: (anchor: HTMLElement, selection: SheetSelection) => void,
   editDataValidation: (anchor: HTMLElement, selection: SheetSelection) => void,
@@ -66,14 +70,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   annotations: { open(anchor: HTMLElement, mode: SheetReviewRequest): void; available: boolean },
   transformSelection: (edit: SheetSelectionEdit) => Promise<void>,
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
-  painter: { active: boolean; toggle(selection: SheetSelection): void }, cropPicture: (() => void) | undefined): OfficeTab[] {
+  painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
+  cropPicture: (() => void) | undefined,palette:SheetPalette): OfficeTab[] {
   const tools = view.tools;
   const reviewAction = (caption: Caption, icon: string, mode: SheetReviewRequest, disabled = false) =>
     tools.action(caption, icon, anchor => annotations.open(anchor, mode), { disabled });
   const target = selected();
   const sheetId = target?.sheet;
+  const singleSortTarget = Boolean(sheetId) && (target?.ranges?.length ?? 1) === 1;
   const sheet = sheets.find(entry => entry.id === sheetId) ?? {};
   const style = target?.style ?? {};
+  const mixedStyle = (field:string) => target?.mixedStyles?.includes(field) === true;
   const structureLocked = workbookProtection.lockStructure === true;
   const sheetProtection = object(sheet.protection);
   const sheetProtected = sheetProtection.sheet === true;
@@ -87,11 +94,55 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const last = sheetAddress(rangePair.at(-1)!) ?? first;
   const command = (kind: string, fields: Fields = {}) => ({ kind: 'sheet.' + kind, sheetId, ...fields });
   const rangeCommand = (kind: string, fields: Fields = {}) => command(kind, { range, ...fields });
-  const styleCommand = (changes: Fields | null) => sheetId && (!sheetProtected || sheetProtection.formatCells === false && !changes?.protection)
-    ? rangeCommand('setRangeStyle', { style: changes }) : undefined;
+  const styleCommand = (changes: Fields | null) => {
+    const selection = selected();
+    const protection = selection?.sheet===sheetId ? sheetProtection : object(sheets.find(item=>item.id===selection?.sheet)?.protection);
+    return sheetSelectionStyle(selection,protection,changes);
+  };
   const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
   const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
   const rangeField = field('range', ['区域', 'Range'], range);
+  function sort(anchor: HTMLElement, multiple: boolean): void {
+    const selection = selected();
+    if (!selection || (selection.ranges?.length ?? 1) !== 1) return;
+    const position = anchor.getBoundingClientRect();
+    tools.app.act(async () => {
+      const proposal = await view.sheetData('selection-sort', {
+        sheet: selection.sheet, ranges: [selection.range], cell: selection.cell,
+      });
+      const latest = selected();
+      if (latest?.sheet !== selection.sheet || latest.range !== selection.range || latest.cell !== selection.cell) return;
+      const saved = object(sheet.sortState ?? object(sheet.autoFilter).sortState);
+      const open = (sortingRange: string) => {
+        const bounds = sheetRange(sortingRange);
+        const active = sheetAddress(selection.cell);
+        const column = bounds && active && active.column >= bounds.start.column && active.column <= bounds.end.column ? active.column : undefined;
+        if (multiple) {
+          openSheetSort(tools.app, position, selection.sheet, sortingRange,
+            saved.reference === sortingRange ? saved : {}, fields => tools.dispatch(fields), column);
+          return;
+        }
+        const columnInRange = bounds && column !== undefined ? column - bounds.start.column + 1 : 1;
+        const fields = [
+          field('range', ['区域', 'Range'], sortingRange),
+          field('column', ['区域内列号', 'Column in range'], String(columnInRange), 'number'),
+          field('order', ['顺序', 'Order'], 'ascending', 'text', [['ascending', ['升序', 'Ascending']], ['descending', ['降序', 'Descending']]]),
+          field('header', ['首行为标题', 'Header row'], bounds && bounds.end.row > bounds.start.row ? 'yes' : 'no', 'text', yesNo),
+        ];
+        tools.app.form(position, fields.map(spec => ({ ...spec, label: tools.label(spec.label),
+          options: spec.options?.map(([value, caption]) => ({ value, label: tools.label(caption) })),
+        })), values => tools.dispatch({ kind: 'sheet.sortRange', sheetId: selection.sheet, range: values.range,
+          keys: [{ column: Number(values.column), order: values.order }], hasHeader: values.header === 'yes' }));
+      };
+      const expanded = stringValue(proposal.expanded);
+      const sortingRange = stringValue(proposal.range) || selection.range;
+      if (!expanded) { open(sortingRange); return }
+      tools.app.popups.menu(position, [
+        { label: tools.label(['扩展到 ' + expanded, 'Expand to ' + expanded]), icon: 'table-2', run: () => open(expanded) },
+        { label: tools.label(['仅排序 ' + sortingRange, 'Sort only ' + sortingRange]), icon: 'square-dashed', run: () => open(sortingRange) },
+      ], { caption: tools.label(['排序范围', 'Sort scope']) });
+    });
+  }
   const sparklineTypes: readonly OfficeOption[] = [
     ['line',['折线','Line']], ['column',['柱形','Column']], ['stacked',['盈亏','Win/loss']],
   ];
@@ -108,7 +159,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const launchTool = (mode: SheetDataTool, caption: Caption, icon: string) => tools.action(caption, icon, anchor => {
     const selection = selected();
     if (selection) dataTool(mode, anchor, selection);
-  }, { disabled: !sheetId || (mode === 'pivotDetails' || mode === 'pivotFields' || mode === 'pivotSlicer') && !inPivot || mode === 'spelling' && !window.mokrew?.checkSpelling });
+  }, { disabled: !sheetId || (mode === 'pivotDetails' || mode === 'pivotFields' || mode === 'pivotFieldFilter' || mode === 'pivotSlicer')
+    && !inPivot || mode === 'spelling' && !window.mokrew?.checkSpelling });
   const filterRange = stringValue(object(sheet.autoFilter).reference) || range;
   const filterScope = field('range', ['区域', 'Range'], filterRange);
   const filterColumn = field('column', ['区域内列号', 'Column in range'],
@@ -188,7 +240,15 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       })),values => tools.dispatch(command(kind,{...values,sheetId:selection.sheet,anchor:placement})));
     },{disabled:!sheetId || sheetProtected});
 
-  const font = tools.font(...sheetFontControls(tools, style, styleCommand));
+  const font = tools.font(...sheetFontControls(tools, style, styleCommand,palette,target?.mixedStyles));
+  const horizontalAlignment = alignments.slice(0,3).map(([id,caption,icon])=>{
+    const control = sheetStyleButton(tools,caption,icon,styleCommand,{alignment:{horizontal:id}},{compact:true,pressed:style.textAlign===id});
+    if (mixedStyle('alignment')) control.setAttribute('aria-pressed','mixed');
+    return control;
+  });
+  const wrapped = style.whiteSpace==='pre-wrap' && !mixedStyle('wrap');
+  const wrap = sheetStyleButton(tools,['自动换行','Wrap text'],'wrap-text',styleCommand,{alignment:{wrapText:!wrapped}},{pressed:wrapped});
+  if (mixedStyle('wrap')) wrap.setAttribute('aria-pressed','mixed');
   const typography = tools.menu(['更多字体格式', 'More font formatting'], 'type', [
     tools.item(['删除线', 'Strikethrough'], styleCommand({ font: { strike: !stringValue(style.textDecoration).includes('line-through') } }), 'strikethrough'),
     tools.item(['上标', 'Superscript'], styleCommand({ font: { verticalAlignment: style.fontVerticalAlign === 'superscript' ? 'baseline' : 'superscript' } })),
@@ -199,9 +259,9 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const vertical = [
     ['top', ['顶部对齐', 'Align top']], ['center', ['垂直居中', 'Align middle']], ['bottom', ['底部对齐', 'Align bottom']],
   ] as const;
-  const styleOptions: OfficeOption[] = namedStyles.filter(item => !item.hidden).map(item => {
+  const styleOptions = namedStyles.filter(item => !item.hidden).map(item => {
     const name = stringValue(item.name);
-    return [name, [name, name]];
+    return {value:name,label:name,paint:{backgroundColor:'',backgroundImage:'',...object(item.preview)}};
   });
   const sheetCommand = (kind: string, fields: Fields = {}) => sheetId ? { kind: 'workbook.' + kind, sheetId, ...fields } : undefined;
   const hiddenSheets = sheets.filter(entry => entry.state === 'hidden');
@@ -241,27 +301,23 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   } : undefined, 'position');
   const selectionMerges = (selection: SheetSelection | undefined) => {
     if (!selection) return [];
-    const [start, end = start] = selection.range.split(':').map(sheetAddress);
-    if (!start || !end) return [];
+    const ranges = (selection.ranges ?? [selection.range]).map(sheetRange);
     const worksheet = sheets.find(entry => entry.id === selection.sheet);
-    return records(worksheet?.merges).filter(merge => intersectsSheetMerge({
+    return records(worksheet?.merges).filter(merge => ranges.some(range => range && intersectsSheetMerge({
       startRow: numeric(merge.startRow), startColumn: numeric(merge.startColumn),
       endRow: numeric(merge.endRow), endColumn: numeric(merge.endColumn),
-    }, start.row, start.column, end.row, end.column));
+    }, range.start.row, range.start.column, range.end.row, range.end.column)));
   };
-  const canMerge = (selection: SheetSelection | undefined) => selection?.range.includes(':') && !selectionMerges(selection).length;
-  const mergeRule = (caption: Caption, discardCoveredContent: boolean) => ({
-    label: tools.label(caption),
-    run: () => {
-      const selection = selected();
-      if (!selection || !canMerge(selection)) return;
-      dispatch(command('mergeCells', { sheetId: selection.sheet, range: selection.range, discardCoveredContent }));
-    },
-  });
-  const mergeRules = canMerge(target) ? [
-    mergeRule(['其他单元格为空时合并', 'Merge only when other cells are empty'], false),
-    mergeRule(['保留左上格并清空其他内容', 'Keep top-left and clear other content'], true),
-  ] : [];
+  const canMerge = (selection: SheetSelection | undefined) => selection?.range.includes(':')
+    && (selection.ranges?.length ?? 1) === 1 && !selectionMerges(selection).length;
+  const mergeControl = tools.action(['合并单元格', 'Merge cells'], 'merge', anchor => {
+    const selection = selected();
+    if (selection && canMerge(selection)) tools.app.act(() => view.sheetMerge(anchor,selection));
+  }, { disabled: !canMerge(target) });
+  mergeControl.setAttribute('aria-haspopup','menu');
+  const mergeArrow = icon('chevron-down');
+  mergeArrow.classList.add('office-menu-arrow');
+  mergeControl.append(mergeArrow);
   const unmerge = () => {
     const selection = selected();
     if (!selection) return;
@@ -285,22 +341,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     { action, ...(table ? { tableId: table.id } : {}), ...properties });
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
-      tools.group(['剪贴板', 'Clipboard'], tools.action(['粘贴值', 'Paste values'], 'clipboard-paste',
-        () => tools.app.act(() => clipboard.paste('values')), { disabled: !sheetId }),
+      tools.group(['剪贴板', 'Clipboard'], sheetPasteControl(tools,clipboard,target),
         tools.action(['复制选区', 'Copy range'], 'copy', () => tools.app.act(clipboard.copy), { disabled: !sheetId }),
         tools.action(['剪切选区', 'Cut range'], 'scissors', () => tools.app.act(clipboard.cut), { disabled: !sheetId }),
-        tools.action(['选择性粘贴', 'Paste special'], 'clipboard-list', anchor => tools.app.popups.menu(anchor,
-          sheetPasteItems(tools, clipboard),
-        ), { disabled: !sheetId }),
         tools.action(['复制活动格', 'Copy active cell'], 'copy', () => tools.app.act(() => navigator.clipboard.writeText(target?.value ?? '')), { disabled: !sheetId }),
-        tools.action(['格式刷', 'Format painter'], 'paintbrush', () => { if (target) painter.toggle(target) },
-          { pressed: painter.active, disabled: !target || sheetProtected && sheetProtection.formatCells !== false })),
+        tools.action(['格式刷', 'Format painter'], 'paintbrush', () => { const active=selected(); if (active) painter.toggle(active) },
+          { pressed: painter.mode==='once', disabled: !target || sheetProtected && sheetProtection.formatCells !== false }),
+        tools.action(['持续格式刷','Continuous format painter'],'repeat-2',()=>{ const active=selected(); if (active) painter.toggle(active,true) },
+          { compact:true,pressed:painter.mode==='persistent',disabled:!target || sheetProtected && sheetProtection.formatCells!==false })),
       tools.group(['字体', 'Font'], font, typography),
-      tools.group(['对齐', 'Alignment'], tools.rows([
-        ...alignments.slice(0, 3).map(([id, caption, icon]) => tools.command(caption, icon, styleCommand({ alignment: { horizontal: id } }), { compact: true, pressed: style.textAlign === id })),
-        tools.command(['自动换行', 'Wrap text'], 'wrap-text', styleCommand({ alignment: { wrapText: style.whiteSpace !== 'pre-wrap' } }), { pressed: style.whiteSpace === 'pre-wrap' }),
-      ], [
-        tools.menu(['合并单元格', 'Merge cells'], 'merge', mergeRules, false, 'position'),
+      tools.group(['对齐', 'Alignment'], tools.rows([...horizontalAlignment,wrap], [
+        mergeControl,
         tools.action(['取消合并', 'Unmerge cells'], 'split', unmerge, { disabled: !selectionMerges(target).length }),
         tools.menu(['垂直对齐', 'Vertical alignment'], 'move-vertical', vertical.map(([id, caption]) => tools.item(caption, styleCommand({ alignment: { vertical: id } }))), true, 'position'),
         tools.menu(['文字方向', 'Text orientation'], 'rotate-ccw', rotations.map(([value, caption]) => tools.item(caption, styleCommand({ alignment: { textRotation: Number(value) } }))), true, 'position'),
@@ -308,10 +359,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.command(['减少缩进', 'Decrease indent'], 'indent-decrease', styleCommand({ alignment: { indent: Math.max(0, (numeric(style.indent) || 0) - 1) } }), { compact: true }),
       ])),
       tools.group(['数字与样式', 'Numbers and styles'], tools.rows([
-        tools.select(['数字格式', 'Number format'], stringValue(style.numberFormat) || 'General', numberFormats,
-          sheetId ? value => dispatch(styleCommand({ numberFormat: value })) : undefined),
-        tools.select(['单元格样式', 'Cell style'], stringValue(style.namedStyle), styleOptions,
-          sheetId && styleOptions.length ? value => dispatch(value ? styleCommand({ namedStyle: value }) : undefined) : undefined),
+        sheetStyleSelect(tools,['数字格式','Number format'],stringValue(style.numberFormat)||'General',numberFormats,mixedStyle('numberFormat'),
+          styleCommand({}) ? value=>dispatch(styleCommand({numberFormat:value})) : undefined),
+        sheetFormatPicker(tools,{caption:['单元格样式','Cell style'],value:stringValue(style.namedStyle),choices:styleOptions,
+          mixed:mixedStyle('namedStyle'),gallery:true,preview:palette.preview,
+          apply:styleCommand({}) && styleOptions.length ? value=>dispatch(styleCommand({namedStyle:value})) : undefined}),
       ], [
         tools.action(['自定义格式', 'Custom number format'], 'hash', anchor => {
           const selection = selected();
@@ -377,12 +429,12 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           {value:'day',label:tools.label(['日','Day'])},{value:'week',label:tools.label(['周','Week'])},
           {value:'month',label:tools.label(['月','Month'])},{value:'year',label:tools.label(['年','Year'])},
         ]},
-        {id:'visibility',label:tools.label(['填充范围','Fill scope']),options:[
-          {value:'all',label:tools.label(['所有单元格','All cells'])},
+        {id:'visibility',label:tools.label(['填充范围','Fill scope']),value:target?.visibleRange?'visible':'all',options:[
+          ...(!target?.visibleRange ? [{value:'all',label:tools.label(['所有单元格','All cells'])}] : []),
           {value:'visible',label:tools.label(['仅可见单元格','Visible cells only'])},
         ]},
       ], values=>fillSelection({mode:values.mode as SheetFillEdit['mode'],step:Number(values.step),unit:values.unit,
-        visibleOnly:values.visibility==='visible'})),{disabled:!target || (target.ranges?.length ?? 1)>1}),
+        visibleOnly:values.visibility==='visible'})),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange}),
       tools.action(['转换与批量填写','Convert and fill selection'],'table-2',anchor => {
         const act = (operation: 'to-number' | 'to-text') => tools.app.act(() => transformSelection({operation}));
         tools.app.popups.menu(anchor,[
@@ -411,6 +463,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         } : undefined), launchTool('pivot', ['数据透视表', 'PivotTable'], 'table-properties'),
         launchTool('pivotDetails', ['透视表详情', 'PivotTable details'], 'info'),
         launchTool('pivotFields', ['透视字段布局','Pivot fields and layout'], 'layout-list'),
+        launchTool('pivotFieldFilter', ['透视字段筛选','Pivot field filter'], 'filter'),
         launchTool('pivotSlicer', ['插入透视表切片器','Insert PivotTable slicer'], 'list-filter')),
       tools.group(['图表', 'Charts'], tools.form(['插入图表', 'Insert chart'], 'chart-column', [
         field('type', ['图表类型', 'Chart type'], 'bar', 'text', chartTypes), field('title', ['标题', 'Title']),
@@ -515,18 +568,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       },{disabled:!sheetId || sheetProtected}),
       tools.action(['链接','Link'],'link',control=>{
         const selection=selected();
-        if(!selection) return;
-        tools.app.form(control.getBoundingClientRect(),[
-          {id:'kind',label:tools.label(['链接类型','Link type']),value:'external',options:[
-            {value:'external',label:tools.label(['网址','Web address'])},
-            {value:'internal',label:tools.label(['当前工作簿位置','Place in this workbook'])},
-          ]},
-          {id:'destination',label:tools.label(['链接目标','Link target'])},
-          {id:'tooltip',label:tools.label(['提示文字','Screen tip'])},
-        ],values=>tools.dispatch(command('setHyperlink',{sheetId:selection.sheet,range:selection.cell,
-          ...(values.kind==='internal' ? {location:values.destination?.trim().replace(/^#/u,'')} : {target:values.destination?.trim()}),
-          ...(values.tooltip ? {tooltip:values.tooltip} : {}),
-        })));
+        if (selection) editSheetHyperlink(tools,control.getBoundingClientRect(),selection.sheet,selection.cell);
       },{disabled:!sheetId || sheetProtected}))),
     tools.tab('layout', ['页面布局', 'Page layout'],
       tools.group(['背景','Background'],tools.action(['工作表背景图','Sheet background image'],'image',
@@ -648,16 +690,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ])),
       tools.group(['导入', 'Import'], tools.action(['导入文本或 CSV','Import text or CSV'],'file-input',anchor => {
         const selection = selected();
-        if (selection) openSheetCsvImport(view,anchor,selection,sheets.map(item => stringValue(item.name)),structureLocked);
+        if (selection) openSheetCsvImport(view,anchor,selection,sheets.map(item => stringValue(item.name)),structureLocked,dateSystem);
       },{ disabled:!target })),
-      tools.group(['排序与筛选', 'Sort and filter'], tools.form(['排序', 'Sort'], 'arrow-down-up', [rangeField, field('column', ['区域内列号', 'Column in range'], '1', 'number'),
-        field('order', ['顺序', 'Order'], 'ascending', 'text', [['ascending', ['升序', 'Ascending']], ['descending', ['降序', 'Descending']]]), field('header', ['首行为标题', 'Header row'], 'yes', 'text', yesNo)],
-        sheetId ? values => rangeCommand('sortRange', { range: values.range, keys: [{ column: Number(values.column), order: values.order }], hasHeader: values.header === 'yes' }) : undefined),
-      tools.action(['多列排序','Multilevel sort'],'list-ordered',anchor => {
-        const selection = selected();
-        if (selection) openSheetSort(tools.app,anchor,selection.sheet,selection.range,
-          object(sheet.sortState ?? object(sheet.autoFilter).sortState),fields => tools.dispatch(fields));
-      }, { disabled:!sheetId }),
+      tools.group(['排序与筛选', 'Sort and filter'],
+      tools.action(['排序', 'Sort'], 'arrow-down-up', anchor => sort(anchor, false), { disabled: !singleSortTarget }),
+      tools.action(['多列排序','Multilevel sort'],'list-ordered', anchor => sort(anchor, true), { disabled: !singleSortTarget }),
       tools.form(['按颜色筛选','Filter by color'],'paint-bucket',[filterScope,filterColumn,
         field('color',['颜色','Color'],'#FFFF00','color'),
         field('source',['颜色类型','Color type'],'fill','text', [['fill',['填充色','Cell fill']],['font',['字体色','Font color']]])],
@@ -883,15 +920,20 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ...(markTools.length ? [tools.group(['图表元素', 'Chart elements'], ...markTools)] : []),
       ...(seriesTools.length ? [tools.group(['数据系列', 'Data series'], ...seriesTools)] : []),
       tools.group(['位置与尺寸', 'Position and size'], tools.form(['位置与尺寸', 'Position and size'], 'move', [
-        field('row', ['起始行', 'Start row'], String(numeric(from.row) || 1), 'number'),
-        field('column', ['起始列', 'Start column'], String(numeric(from.column) || 1), 'number'),
-        field('width', ['宽度（px）', 'Width (px)'], String(numeric(currentAnchor.width) || 310), 'number'),
-        field('height', ['高度（px）', 'Height (px)'], String(numeric(currentAnchor.height) || 190), 'number'),
+        sheetNumberField(tools.app,'row',['起始行','Start row'],numeric(from.row)||1,
+          {minimum:1,maximum:sheetLimits.rows,increment:1,integer:true}),
+        sheetNumberField(tools.app,'column',['起始列','Start column'],numeric(from.column)||1,
+          {minimum:1,maximum:sheetLimits.columns,increment:1,integer:true}),
+        sheetNumberField(tools.app,'width',['宽度（px）','Width (px)'],numeric(currentAnchor.width)||310,
+          {minimum:1/9525,increment:1,unit:['px','px']}),
+        sheetNumberField(tools.app,'height',['高度（px）','Height (px)'],numeric(currentAnchor.height)||190,
+          {minimum:1/9525,increment:1,unit:['px','px']}),
       ], sheetProtected ? undefined : values => command('setDrawingAnchor', { drawingId: id, anchor: { kind: 'oneCell',
         from: { row: Number(values.row), column: Number(values.column),
           rowOffset: numeric(from.rowOffset), columnOffset: numeric(from.columnOffset) },
         width: Number(values.width), height: Number(values.height) } })),
-      tools.command(['删除对象', 'Delete object'], 'trash-2', command('deleteDrawing', { drawingId: id })))), contextual: true });
+      tools.command(['删除对象', 'Delete object'], 'trash-2', drawing.slicer || drawing.timeline
+        ? undefined : command('deleteDrawing', { drawingId: id })))), contextual: true });
   }
   return tabs;
 }

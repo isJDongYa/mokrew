@@ -5,7 +5,6 @@ import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import { applyXlsxWorkbookAstCommand } from './editor/workbook.js';
 import { openXlsxPackage } from './parser/package.js';
 import { applyXlsxTransaction, validateDocumentBatch, validationFingerprint } from './editor/transaction.js';
 import { parseXlsxWorkbookAst } from './parser/workbook.js';
@@ -25,7 +24,7 @@ import { readXlsxDataTool } from './ast/dataToolsView.js';
 import { readXlsxRecordForm } from './ast/recordForm.js';
 import { readXlsxAnalysisTool } from './ast/analysisTools.js';
 import { readXlsxPivotTool } from './ast/pivotTool.js';
-import { readXlsxPivotRevision } from './ast/pivotRevision.js';
+import { readXlsxPivotFieldFilter, readXlsxPivotRevision } from './ast/pivotRevision.js';
 import { readXlsxPivotSlicerOptions } from './spreadsheet/pivotSlicerEditor.js';
 import { retainWorkbookCompatibilityLexicals } from './spreadsheet/compatibilitySource.js';
 import { validXlsxObjectSeed, xlsxObjectIdentityAllocation } from './spreadsheet/objectIdentity.js';
@@ -41,6 +40,10 @@ import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFil
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
 const officeEntropy = { bytes: randomBytes };
 const replayWithIdentities = 'xlsx.internal.replayWithSheetIdCeiling';
+const validationPreviewCommands = new Set([
+  'sheet.setCell','sheet.setRange','sheet.setTypedCell','sheet.setRangeStyle','sheet.autoSumSelection','sheet.copyCell',
+  'sheet.moveCell','sheet.copyRange','sheet.moveRange','sheet.appendRecord','sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable',
+]);
 
 export function createXlsxDocumentSession(filePath, input, options = {}) {
   if (documentFormat(filePath) !== 'xlsx') throw new Error('XLSX document session requires a SpreadsheetML package extension');
@@ -115,20 +118,43 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
     }
     cleanCursor = cursor;
   };
-  const mutate = (command, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed } = {}) => {
+  function replaceableInteraction(command) {
+    const interaction = command.xlsxInteraction;
+    if (interaction?.replace !== true) return;
+    const previous = history[cursor - 1];
+    if (!previous || cursor !== history.length || cursor === cleanCursor || typeof interaction.id !== 'string'
+        || previous.command.xlsxInteraction?.id !== interaction.id) {
+      throw new Error('工作簿已更改，请重新填充或粘贴。');
+    }
+    return previous;
+  }
+  const mutate = (command, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed, replaying = false } = {}) => {
     if (command.kind !== 'document.removeDigitalSignatures' && documentAst.source.signatureParts.length > 0) {
       throw new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed');
     }
-    const before = snapshot();
+    const replacement = derived || replaying ? undefined : replaceableInteraction(command);
+    const before = replacement?.before ?? snapshot();
+    const approval = command.validationApproval;
+    if (replaying && approval?.command === validationFingerprint(command)) {
+      command = { ...command,validationApproval:{...approval,generation:validationGeneration} };
+    }
     const historyBefore = derived ? [...history] : undefined;
     // Undo restores workbook content, while identities already exposed by the session stay reserved.
     const ceiling = Math.max(issuedSheetIdCeiling, savedSheetIdCeiling);
-    const baseAst = reserveXlsxWorkbookSheetIds(documentAst, ceiling);
+    const baseAst = reserveXlsxWorkbookSheetIds(before.ast, ceiling);
     const objectIdentities = xlsxObjectIdentityAllocation(savedObjectSeed);
     const { working, result: change } = applyXlsxTransaction({
-      ast: baseAst, sourceEntries, recentCell,
+      ...before, ast: baseAst,
     }, command, { filePath, options, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate });
     if (!change.changed) {
+      if (replacement) {
+        restore(before);
+        validationGeneration += 1;
+        cursor -= 1;
+        history = history.slice(0,cursor);
+        return Object.freeze({ changed:true, changedParts:replacement.result.changedParts,
+          revision:cursor,replacedLast:true,removedLast:true });
+      }
       return Object.freeze({ changed: false, changedParts: Object.freeze([]), revision: cursor,
         ...(derived ? { rollback: () => undefined } : {}) });
     }
@@ -142,15 +168,23 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
       changedParts: Object.freeze([...new Set([...change.changedParts, baseAst.source.workbookPart])].sort()),
     });
     if (!derived) {
-      if (cleanCursor > cursor) cleanCursor = -1;
-      history = history.slice(0, cursor);
-      history.push(Object.freeze({ before, after: snapshot(), command, result }));
-      cursor += 1;
+      let stored = command;
+      if (replacement) {
+        stored = {...command,xlsxInteraction:{id:command.xlsxInteraction.id}};
+        if (approval) stored.validationApproval = {...approval,command:validationFingerprint(stored)};
+        history[cursor - 1] = Object.freeze({ before,after:snapshot(),command:stored,result });
+      } else {
+        if (cleanCursor > cursor) cleanCursor = -1;
+        history = history.slice(0, cursor);
+        history.push(Object.freeze({ before, after: snapshot(), command, result }));
+        cursor += 1;
+      }
       // Persist the inputs needed to reproduce identities without replaying abandoned edits.
       const objectSeed = objectIdentities.usedSeed();
       const replayCommand = baseAst !== before.ast || objectSeed
-        ? { kind: replayWithIdentities, command, ceiling, ...(objectSeed ? { objectSeed } : {}) } : undefined;
+        ? { kind: replayWithIdentities, command:stored, ceiling, ...(objectSeed ? { objectSeed } : {}) } : replacement ? stored : undefined;
       return Object.freeze({ ...result, revision: cursor,
+        ...(replacement ? {replacedLast:true} : {}),
         ...(replayCommand ? { replayCommand } : {}) });
     }
     updateHistorySnapshot();
@@ -173,13 +207,13 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
     ast: () => documentAst,
     apply: (command) => mutate(command),
     replay(command) {
-      if (command.kind !== replayWithIdentities) return mutate(command);
+      if (command.kind !== replayWithIdentities) return mutate(command,{replaying:true});
       if (!Number.isInteger(command.ceiling) || command.ceiling < 0 || command.ceiling > maximumXlsxSheetId
           || typeof command.command?.kind !== 'string'
           || command.objectSeed !== undefined && !validXlsxObjectSeed(command.objectSeed)) {
         throw new Error('XLSX identity history is invalid');
       }
-      return mutate(command.command, { savedSheetIdCeiling: command.ceiling, savedObjectSeed: command.objectSeed });
+      return mutate(command.command, { savedSheetIdCeiling: command.ceiling, savedObjectSeed: command.objectSeed,replaying:true });
     },
     applyDerived: (command) => mutate(command, { derived: true }),
     undo() {
@@ -254,26 +288,24 @@ export function createXlsxDocumentSession(filePath, input, options = {}) {
       if (request.view === 'surveyIntake') return readXlsxSurveyIntake(materializedEntries(),documentAst,request);
       if (request.view === 'xmlMap') return readXlsxXmlMap(materializedEntries(),documentAst,request);
       if (request.view === 'foreign-clipboard') return { content: readForeignClipboardSource(documentAst,request) };
-      if (request.view === 'foreign-paste') return planForeignClipboardPaste(documentAst.workbook.properties.dateSystem,request);
+      if (request.view === 'foreign-paste') return planForeignClipboardPaste(documentAst.workbook.properties.dateSystem,request,
+        typeof request.sheet==='string' ? documentAst.worksheets.get(request.sheet) : undefined);
       if (['textToColumns', 'duplicateRows', 'duplicateCells'].includes(request.view)) return readXlsxDataTool(documentAst, request);
       if (['categorizedSubtotal', 'consolidateRanges', 'cleanupPreview'].includes(request.view)) return readXlsxAnalysisTool(documentAst,request);
       if (request.view === 'pivotSource' || request.view === 'pivotPlan') return readXlsxPivotTool(documentAst,request);
       if (request.view === 'pivotRevision') return readXlsxPivotRevision(documentAst,request);
+      if (request.view === 'pivotFieldFilter') return readXlsxPivotFieldFilter(documentAst,request);
       if (request.view === 'pivotSlicerOptions') return readXlsxPivotSlicerOptions(documentAst,request);
       if (request.view === 'recordForm') return readXlsxRecordForm(documentAst,request);
       if (request.view === 'validationOptions') return readXlsxValidationOptions(documentAst, request, options);
       if (request.view === 'validateInput') {
         const command = request.command;
+        const base = replaceableInteraction(command)?.before ?? snapshot();
         const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
-        let candidate = documentAst;
-        const issues = [];
-        for (const item of commands) {
-          if (!['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(item.kind)) continue;
-          const planned = applyXlsxWorkbookAstCommand(candidate, item, { ...options, collectValidation: true });
-          if (!planned) continue;
-          candidate = planned.ast;
-          issues.push(...(planned.validationIssues ?? []));
-        }
+        const preview = commands.filter(item => validationPreviewCommands.has(item.kind));
+        const issues = preview.length ? applyXlsxTransaction(base,{kind:'document.batch',commands:preview},{
+          filePath,options,validationGeneration,calculateFeed,collectValidation:true,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,
+        }).validationIssues : [];
         return { issues, approval: { generation: validationGeneration, command: validationFingerprint(command) } };
       }
       const live = liveWorkbook();

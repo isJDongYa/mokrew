@@ -12,14 +12,17 @@ const panel='.sheet-formula-group[role=dialog]';
 const sheet='Grouped formulas';
 const sel=(part,label)=>part+'[aria-label='+JSON.stringify(label)+']';
 export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveDocument,evaluate,until,activeDocument,host,
-  tree,project,gridValue,pressEnter,hit,ui,valueOf,resize,shot,passed,savedChecklistSamples,toggleMax,mouseClick}) {
+  tree,project,gridValue,pressEnter,hit,ui,valueOf,resize,shot,passed,savedChecklistSamples,toggleMax,mouseClick,call}) {
   const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
   const path=join(project,formulaGroupFixture);
   const select=(ref)=>pressEnter('.worksheet-formula > input:first-child',ref);
-  const edit=()=>hit('open spreadsheet edit mode','.document-mode[aria-label="编辑"]');
+  const edit=async()=>{
+    if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('open spreadsheet edit mode','.document-mode[aria-label="编辑"]');
+  };
   const formulas=()=>hit('select the formulas ribbon',sel(ribbon+' [role=tab]','公式'));
   const value=(ref,expected)=>gridValue(sheet,ref,expected);
   const revision=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision;
+  const history=label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
   const sourceFormula=sel(panel+' textarea','源公式');
   const resultRange=sel(panel+' input','原生结果区域');
   async function group(ref,kind) {
@@ -50,12 +53,39 @@ export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveD
   assert.equal(await evaluate(ui(resultRange)+'.readOnly'),true);
   await fill(sharedExpression);
   for(const [ref,data] of Object.entries(sharedResults)) await value(ref,data.toFixed(2));
+  await history('撤销');
+  await value('E5','10.00');
+  await history('重做');
+  for(const [ref,data] of Object.entries(sharedResults)) await value(ref,data.toFixed(2));
 
+  const arrayBefore=await value('I4');
+  const arrayRevision=await revision();
+  await select('I4');
+  await call('Input.insertText',{text:'99'});
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await until(()=>evaluate(ui('#notice')+'?.textContent.match(/array|数组|group|公式组/iu)'),'direct input into a traditional array member is rejected');
+  assert.equal(await revision(),arrayRevision);
+  await value('I4',arrayBefore);
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await group('I4','array');
   assert.equal(await evaluate(ui(sourceFormula)+'.value'),'=TRANSPOSE(A8:B9)');
+  await valueOf(sourceFormula,'='+arrayExpression);
+  await valueOf(resultRange,'H3:I6');
+  await hit('attempt to grow across an occupied cell',sel(panel+' button:not(:disabled)','保存公式组'));
+  await until(()=>evaluate(ui(panel+' [role=status]')+'?.textContent.includes("覆盖")'),'an occupied cell blocks a group resize');
+  assert.equal(await revision(),arrayRevision);
+  await hit('cancel the rejected plan',sel(panel+' button','关闭'));
+  await value('I4',arrayBefore);
+  await value('I6','911');
+  await group('I4','array');
   await fill(arrayExpression,'H3:I5');
   for(const [ref,data] of Object.entries(arrayResults)) await value(ref,String(data));
   await value('I6','911');
+  await history('撤销');
+  await value('I4',arrayBefore);
+  await value('I6','911');
+  await history('重做');
+  for(const [ref,data] of Object.entries(arrayResults)) await value(ref,String(data));
   await shot('xlsx-109-native-formula-groups-recalculated');
   await saveDocument();
   const bytes=readFileSync(path), native=open(path,bytes);
@@ -76,6 +106,7 @@ export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveD
   await hit('close formula editor',sel(panel+' button','关闭'));
   if(savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-109-desktop-groups-reopened.xlsx'));
   passed('XLSX-E166','XLSX-E167','XLSX-V017');
+  console.log('XLSX-053: direct partial edit rejection, blocked extent and cancellation, shared and classic array transactions, undo/redo and native reopen checked.');
 
   const auditPath = join(project, formulaAuditFixture);
   const auditName = 'Reference audit';
@@ -94,7 +125,7 @@ export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveD
   const mixed = 'IFERROR(INDEX({TRUE,"cargo";#N/A,-1.25E+1},2,1),"blocked")';
   await select('B25');
   await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B25"'), 'select the literal array sample cell');
-  await pressEnter('.worksheet-formula-editing > input:last-child', '=' + mixed);
+  await pressEnter('.worksheet-formula-editing > .worksheet-formula-input', '=' + mixed);
   await until(async () => (await audit('B25')).formula === mixed, 'commit the literal array source to the native AST');
   const recalculate = ribbon + ' button[aria-label="重新计算"]:not(:disabled)';
   await until(() => evaluate('Boolean(' + ui(recalculate) + ')'), 'the workbook recalculation button is ready');

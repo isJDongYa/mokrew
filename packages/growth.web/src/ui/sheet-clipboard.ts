@@ -1,48 +1,120 @@
-import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetAddress, sheetAxes, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
+import { button, element } from './dom.js';
 import type { Fields } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
+import { showPasteSpecial } from './sheet-paste-special.js';
+import type { PasteSpecialSettings, SpecialPasteMode } from './sheet-paste-special.js';
 import type { Workbench } from './web.js';
 
-export type SheetPasteMode = 'all' | 'values' | 'formulas' | 'formats' | 'validation' | 'column-widths' | 'transpose';
+export type SheetPasteMode = 'all' | 'values' | 'visible-values' | 'formulas' | 'formats' | 'validation' | 'column-widths' | 'transpose';
+type PasteChoiceMode = Extract<SheetPasteMode,'all'|'values'|'formulas'|'formats'|'transpose'>;
+export type SheetPasteChoice = { sheet: string; range: string; revision: number; mode: PasteChoiceMode;
+  modes: readonly PasteChoiceMode[]; choose(mode: PasteChoiceMode): Promise<void> };
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
-type Copy = { token: string; source: string; sheet: string; range: Range; revision: number; widths: readonly number[]; cut: boolean; portable?: unknown };
+type PasteArea = { sheet: string; active: Range['start']; start: Range['start']; end: Range['end']; additional?: Range[]; visibleRange?: string };
+export type SheetClipboardSource = { sheet: string; range: Range; cut: boolean };
+type ClipboardVersion = { revision: number; clipboardVersion?: string };
+type Copy = SheetClipboardSource & ClipboardVersion & { token?: string; source: string; widths: readonly number[];
+  axis?: NonNullable<ReturnType<typeof sheetRangeAxis>>; portable?: unknown };
+type PortableCell = { content: { kind: string }; formula?: string };
+type PreparedSpecial = PasteSpecialSettings & { height: number; width: number; copied?: Copy; plain?: string };
 const own = new WeakMap<Workbench, Copy>();
 const marker = 'web application/x-mokrew-sheet-selection';
+type CopiedChart = ClipboardVersion & { source:string;sheet:string;drawingId:string;width:number;height:number;token:string };
+const charts = new WeakMap<Workbench,CopiedChart>();
+const chartMarker = 'web application/x-mokrew-sheet-chart';
+
+function sameContents(first: ClipboardVersion, second: ClipboardVersion): boolean {
+  return first.clipboardVersion && second.clipboardVersion ? first.clipboardVersion===second.clipboardVersion : first.revision===second.revision;
+}
 
 type Model = {
-  current: () => { id: string; revision: number } | undefined;
+  current: () => (ClipboardVersion & { id: string; cursor: number }) | undefined;
   selection: () => SheetSelection | undefined;
   layout: (sheet: string) => SheetLayout | undefined;
-  read: (sheet: string, range: string) => Promise<string>;
+  sheetName: (sheet: string) => string | undefined;
+  signal: () => AbortSignal | undefined;
+  read: (sheet: string, range: string, trimAxisExtent?: boolean) => Promise<string>;
   exportSource: (sheet: string, range: string) => Promise<unknown>;
   foreignPaste: (request: Fields) => Promise<Fields[]>;
-  dispatch: (command: Fields) => Promise<void>;
+  dispatch: (command: Fields, area: PasteArea) => Promise<void>;
+  offerChoice: (choice: SheetPasteChoice) => void;
+  changed: () => void;
   message: (zh: string, en: string) => string;
 };
 
 export function createSheetClipboard(app: Workbench, model: Model) {
+  let ribbonMode: SheetPasteMode = 'values';
+  function replaceClipboard(copy?: Copy): void {
+    if (copy) { own.set(app, copy); charts.delete(app) }
+    else own.delete(app);
+    model.changed();
+  }
+  async function copyChart(sheet:string,drawingId:string,width:number,height:number): Promise<void> {
+    const source = model.current();
+    if (!source || !drawingId) return;
+    if (typeof ClipboardItem==='undefined' || !navigator.clipboard.write) throw new Error(model.message(
+      '图表复制需要应用的原生剪贴板','Copying a chart requires the native worksheet clipboard'));
+    const token = crypto.randomUUID();
+    await navigator.clipboard.write([new ClipboardItem({
+      [chartMarker]:new Blob([token],{type:'application/x-mokrew-sheet-chart'}),
+    })]);
+    charts.set(app,{source:source.id,revision:source.revision,clipboardVersion:source.clipboardVersion,sheet,drawingId,width,height,token});
+    replaceClipboard();
+  }
+  async function nativeChart(): Promise<CopiedChart | undefined> {
+    const chart = charts.get(app);
+    if (!chart || !navigator.clipboard.read) return;
+    try {
+      const items = await navigator.clipboard.read();
+      const item = items.find(item=>item.types.includes(chartMarker));
+      if (item && await (await item.getType(chartMarker)).text()===chart.token) return chart;
+      if (charts.get(app)===chart) charts.delete(app);
+    } catch { /* External text remains available through the ordinary sheet clipboard. */ }
+  }
+  function source(): SheetClipboardSource | undefined {
+    const copy = own.get(app);
+    const current = model.current();
+    if (copy && current?.id === copy.source && sameContents(copy,current)) return copy;
+  }
+  function clear(force = false): boolean {
+    const copy = own.get(app);
+    if (!copy || !force && copy.source !== model.current()?.id) return false;
+    replaceClipboard();
+    return true;
+  }
+  function finishPaste(copied: Copy, target: NonNullable<ReturnType<Model['current']>>): void {
+    const current = model.current();
+    if (own.get(app) === copied && current?.id === target.id && !sameContents(current,target)) replaceClipboard();
+  }
   async function copy(cut = false): Promise<void> {
     const selection = model.selection();
     const source = model.current();
     const range = selection && sheetRange(selection.range);
     if (!selection || !source || !range || (selection.ranges?.length ?? 1) !== 1) return;
+    const axis = sheetRangeAxis(range);
+    const native = typeof ClipboardItem!=='undefined' && Boolean(navigator.clipboard.write);
+    if (axis && (!native || cut)) throw new Error(model.message('整行列复制需要原生剪贴板。若要剪切，请选中实际单元格范围。',
+      'Copy whole rows or columns through the native clipboard. To cut, select the cell range.'));
     const [text,portable] = await Promise.all([
-      model.read(selection.sheet,selection.range),
-      cut ? undefined : model.exportSource(selection.sheet,selection.range).catch(()=>undefined),
+      model.read(selection.sheet,selection.range,Boolean(axis)),
+      cut || axis ? undefined : model.exportSource(selection.sheet,selection.range).catch(()=>undefined),
     ]);
     if (model.current()?.id !== source.id || model.current()?.revision !== source.revision) throw new Error(model.message(
       '工作簿已修改，请重新选取','The workbook changed. Select the range again.'));
-    own.delete(app);
     const layout = model.layout(selection.sheet);
-    const widths = Array.from({length: range.end.column - range.start.column + 1},(_, offset) => {
+    const widths = axis ? [] : Array.from({length: range.end.column - range.start.column + 1},(_, offset) => {
       const column = range.start.column + offset;
       const width = layout?.columns?.find(item=>column >= item.min && column <= item.max)?.width;
       return width ?? layout?.defaultColumnWidth ?? layout?.baseColumnWidth ?? 8.43;
     });
-    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard.write) {
+    const selectionCopy: Copy = { source:source.id,sheet:selection.sheet,range,revision:source.revision,
+      clipboardVersion:source.clipboardVersion,widths,cut,axis,portable };
+    if (!native) {
       if (cut) throw new Error(model.message('剪切需要应用的原生剪贴板','Cut requires the native worksheet clipboard'));
       await navigator.clipboard.writeText(text);
+      replaceClipboard(selectionCopy);
       return;
     }
     const token = crypto.randomUUID();
@@ -51,80 +123,299 @@ export function createSheetClipboard(app: Workbench, model: Model) {
         'text/plain': new Blob([text],{type:'text/plain'}),
         [marker]: new Blob([token],{type:'application/x-mokrew-sheet-selection'}),
       })]);
-      own.set(app,{token,source:source.id,sheet:selection.sheet,range,revision:source.revision,widths,cut,portable});
+      replaceClipboard({ ...selectionCopy, token });
     } catch (error) {
-      if (cut) throw error;
+      if (cut || axis) throw error;
       await navigator.clipboard.writeText(text);
+      replaceClipboard(selectionCopy);
     }
   }
 
   async function nativeSelection(): Promise<Copy | undefined> {
     const copy = own.get(app);
-    if (!copy || !navigator.clipboard.read) return;
+    if (!copy?.token || !navigator.clipboard.read) return;
     try {
       const items = await navigator.clipboard.read();
       const item = items.find(item=>item.types.includes(marker));
       if (item && await (await item.getType(marker)).text() === copy.token) return copy;
+      if (own.get(app)===copy) replaceClipboard();
     } catch { /* External or unavailable typed clipboard falls back to text. */ }
   }
 
-  async function paste(mode: SheetPasteMode): Promise<void> {
+  function pasteArea(selection: SheetSelection, selected: Range, mode: SheetPasteMode, height: number, width: number): PasteArea {
+    const {start} = selected;
+    const rows = selected.end.row-start.row+1;
+    const columns = selected.end.column-start.column+1;
+    const widthsOnly = mode==='column-widths';
+    if ((rows>1 || columns>1) && (columns!==width || !widthsOnly && rows!==height)) throw new RangeError(model.message(
+      '粘贴尺寸与选区不同。请选择左上目标格或同尺寸连续区域。','The paste dimensions differ from the selection. Select the top-left destination cell or a range of the same size.'));
+    const end = {row:widthsOnly ? sheetLimits.rows : start.row+height-1,column:start.column+width-1};
+    if (end.row>sheetLimits.rows || end.column>sheetLimits.columns) throw new RangeError(model.message(
+      '粘贴区域超出工作表边界','The paste area extends beyond the worksheet'));
+    return {sheet:selection.sheet,active:start,start:widthsOnly ? {row:1,column:start.column} : start,end};
+  }
+
+  function axisPasteArea(selection:SheetSelection,selected:Range,copied:Copy,mode:SheetPasteMode,transpose=false): PasteArea {
+    const {axis,range} = copied;
+    if (!axis || transpose || mode==='visible-values' || mode==='column-widths' && axis!=='column') throw new Error(model.message(
+      '请选择常规粘贴，或复制较小的单元格区域使用此选项。','Use normal paste, or copy a cell range to use this option.'));
+    const height = range.end.row-range.start.row+1, width = range.end.column-range.start.column+1;
+    if (selected.start.row!==selected.end.row || selected.start.column!==selected.end.column) {
+      if (sheetRangeAxis(selected)!==axis) throw new Error(model.message('请选择同方向的整行列或一个目标单元格。',
+        'Select matching whole rows or columns, or a single destination cell.'));
+      return pasteArea(selection,selected,mode,height,width);
+    }
+    const start = axis==='row' ? {row:selected.start.row,column:1} : {row:1,column:selected.start.column};
+    return pasteArea(selection,{...selected,start,end:start},mode,height,width);
+  }
+
+  async function openSpecial(): Promise<void> {
     const target = model.current();
     const selection = model.selection();
-    const address = selection && sheetAddress(selection.cell);
-    if (!target || !selection || !address) return;
+    const selected = selection && sheetRange(selection.range);
+    const signal = model.signal();
+    if (!target || !selection || !selected || signal?.aborted) return;
+    if (await nativeChart()) throw new Error(model.message(
+      '请选择常规粘贴以保留可编辑图表','Use normal paste to keep the chart editable'));
+    if ((selection.ranges?.length ?? 1)!==1) throw new Error(model.message(
+      '请选择一个单元格或一个连续区域后重试','Select one cell or a continuous range and try again'));
     const copied = await nativeSelection();
+    const sameBook = copied?.source===target.id;
+    if (copied?.axis && !sameBook) throw new Error(model.message('请在源工作簿内粘贴整行列，或复制实际单元格区域。',
+      'Paste whole rows or columns in the source workbook, or copy a cell range.'));
+    if (copied?.cut && !sameBook) throw new Error(model.message('请在同一工作簿内粘贴剪切的选区',
+      'Paste the cut selection in the same workbook'));
+    const plain = sameBook || copied?.portable ? undefined : await navigator.clipboard.readText();
+    if (!sameBook && !copied?.portable && !plain) throw new Error(model.message('剪贴板没有表格数据','The clipboard has no worksheet data'));
+    const matrix = plain ? readDelimited(plain) : undefined;
+    const height = matrix?.length ?? copied!.range.end.row-copied!.range.start.row+1;
+    const width = matrix?.[0]?.length ?? copied!.range.end.column-copied!.range.start.column+1;
+    const modes: SpecialPasteMode[] = copied?.cut ? ['all'] : sameBook
+      ? ['all','values','formulas','formats','validation','column-widths']
+      : copied?.portable ? ['all','values','formulas','formats','validation'] : ['values'];
+    if (copied?.axis==='row') modes.splice(modes.indexOf('column-widths'),1);
+    const stillSelected = () => {
+      const current = model.current(), active = model.selection();
+      return !signal?.aborted && current?.id===target.id && current.revision===target.revision
+        && active?.sheet===selection.sheet && active.range===selection.range && active.cell===selection.cell
+        && (active.ranges?.length ?? 1)===1;
+    };
+    if (!stillSelected()) return;
+    const sheet = model.sheetName(selection.sheet);
+    const settings = await showPasteSpecial(model.message,{
+      modes,signal,limitToMove:copied?.cut===true,canReadBlanks:Boolean(copied?.portable || matrix && height*width<=500),
+      size:model.message('源范围 '+height+' 行 × '+width+' 列','Source range '+height+' rows × '+width+' columns'),
+      destination: settings => {
+        const area = copied?.axis ? axisPasteArea(selection,selected,copied,settings.mode,settings.transpose)
+          : pasteArea(selection,selected,settings.mode,settings.transpose ? width : height,settings.transpose ? height : width);
+        const widths = settings.mode==='column-widths';
+        const first = sheetColumn(area.start.column)+(widths ? '' : area.start.row);
+        const last = sheetColumn(area.end.column)+(widths ? '' : area.end.row);
+        return model.message('目标 ','Destination ')+(sheet ? sheet+'!' : '')+(first===last && !widths ? first : first+':'+last);
+      },
+    });
+    if (!settings || !stillSelected()) return;
+    await paste(settings.mode,undefined,{...settings,height,width,copied,plain});
+  }
+
+  type PastPaste = { interaction: string; revision: number; range: string; targetCell:string; selection: SheetSelection; copied?: Copy; plain?: string };
+  async function paste(mode: SheetPasteMode, past?: PastPaste, special?: PreparedSpecial): Promise<void> {
+    const target = model.current();
+    const selection = past?.selection ?? model.selection();
+    const visibleRange = mode==='visible-values' ? selection?.visibleRange : undefined;
+    const selected = selection && sheetRange(visibleRange ?? selection.range);
+    if (!target || !selection || !selected) return;
+    if ((selection.ranges?.length ?? 1) !== 1 && !visibleRange) throw new Error(selection.visibleRange ? model.message(
+      '请使用“仅向可见格粘贴值”保留隐藏内容','Choose “Paste values into visible cells” to preserve hidden content') : model.message(
+      '请选择一个单元格或一个连续区域后重试','Select one cell or a continuous range and try again'));
+    const address = selected.start;
+    const reference = sheetColumn(address.column)+address.row;
+    const matchesSelection = () => {
+      const current = model.current();
+      const active = model.selection();
+      return current?.id === target.id && current.revision === target.revision && active?.sheet === selection.sheet
+        && active.cell === (past?.targetCell ?? selection.cell) && active.range === (past?.range ?? selection.range)
+        && (!past || current.revision===past.revision)
+        && (visibleRange ? active.visibleRange===visibleRange && active.ranges?.join(',')===selection.ranges?.join(',')
+          : (active.ranges?.length ?? 1) === 1);
+    };
+    const areaFor = (height: number,width: number) => pasteArea(selection,selected,mode,height,width);
+    const chart = !past && !special ? await nativeChart() : undefined;
+    if (chart) {
+      if (chart.source!==target.id) throw new Error(model.message(
+        '可在源工作簿内粘贴可编辑图表','Paste the editable chart within its source workbook'));
+      if (mode!=='all') throw new Error(model.message('请选择常规粘贴以保留可编辑图表','Use normal paste to keep the chart editable'));
+      if (!sameContents(chart,target)) throw new Error(model.message('工作簿已修改，请重新复制图表','The workbook changed. Copy the chart again.'));
+      if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
+      const from = sheetAddress(selection.cell) ?? address;
+      await model.dispatch({kind:'sheet.copyChart',sourceSheetId:chart.sheet,sheetId:selection.sheet,drawingId:chart.drawingId,
+        anchor:{kind:'oneCell',from,width:chart.width,height:chart.height}},
+      {sheet:selection.sheet,active:from,start:selected.start,end:selected.end});
+      const updated = model.current();
+      if (updated?.id===target.id && charts.get(app)===chart) {
+        charts.set(app,{...chart,revision:updated.revision,clipboardVersion:updated.clipboardVersion});
+      }
+      return;
+    }
+    const copied = past ? past.copied : special ? special.copied : await nativeSelection();
+    let plain = past?.plain ?? special?.plain;
+    const transpose = mode==='transpose' || special?.transpose===true;
+    const skipBlanks = special?.skipBlanks===true;
+    if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
+    const write = async (command: Fields, area: PasteArea) => {
+      if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
+      const hidden = sheetHiddenDimensions(model.layout(area.sheet),area.start,area.end);
+      const hiddenRows = mode === 'column-widths' ? 0 : hidden.rows;
+      const hiddenColumns = hidden.columns;
+      if (hiddenRows || hiddenColumns) {
+        const first = sheetColumn(area.start.column) + area.start.row;
+        const last = sheetColumn(area.end.column) + area.end.row;
+        const range = mode === 'column-widths' ? sheetColumn(area.start.column) + ':' + sheetColumn(area.end.column)
+          : first === last ? first : first+':'+last;
+        const approved = await confirmHiddenPaste(app, model.message('粘贴到 '+range,'Paste to '+range),model.message(
+          '目标包含 '+hiddenRows+' 个隐藏行、'+hiddenColumns+' 个隐藏列。继续会写入整个区域。',
+          'The destination includes '+hiddenRows+' hidden rows and '+hiddenColumns+' hidden columns. Continue to paste into the entire range.'));
+        if (!approved || !matchesSelection()) return;
+      }
+      const modes: PasteChoiceMode[] = copied && !copied.cut && (copied.source===target.id || copied.portable)
+        ? copied.axis ? ['all','values','formulas','formats'] : ['all','values','formulas','formats','transpose']
+        : plain ? ['values','transpose'] : [];
+      const rows = selected.end.row-selected.start.row+1, columns = selected.end.column-selected.start.column+1;
+      const transpose = modes.indexOf('transpose');
+      if (transpose>=0 && (rows>1 || columns>1) && rows!==columns) modes.splice(transpose,1);
+      if (special || modes.length<2 || !modes.includes(mode as PasteChoiceMode) && mode!=='all') {
+        await model.dispatch(command,area);
+        return;
+      }
+      const id = past?.interaction ?? crypto.randomUUID();
+      const commands = command.kind==='document.batch' ? command.commands : [command];
+      await model.dispatch({kind:'document.batch',commands,xlsxInteraction:{id,...(past ? {replace:true} : {})}},area);
+      const updated = model.current();
+      if (updated?.id!==target.id || updated.revision===target.revision || updated.cursor<target.cursor) return;
+      const first = sheetColumn(area.start.column)+area.start.row;
+      const last = sheetColumn(area.end.column)+area.end.row;
+      const range = first===last ? first : first+':'+last;
+      const receipt: PastPaste = {interaction:id,revision:updated.revision,range,targetCell:sheetColumn(area.active.column)+area.active.row,
+        selection,copied,plain};
+      model.offerChoice({sheet:area.sheet,range,revision:updated.revision,mode:mode==='all' && !modes.includes('all')?'values':mode as PasteChoiceMode,
+        modes,choose:next=>paste(next,receipt)});
+    };
     if (copied?.cut) {
       if (copied.source !== target.id || mode !== 'all') throw new Error(model.message(
         '请在同一工作簿内直接粘贴剪切的选区','Use normal paste in the same workbook to move the cut selection'));
       const current = model.current();
-      if (current?.id !== target.id || current.revision !== copied.revision) throw new Error(model.message(
+      if (current?.id !== target.id || !sameContents(current,copied)) throw new Error(model.message(
         '源选区可能已修改，请重新剪切','The source selection may have changed. Cut it again.'));
       const range = sheetColumn(copied.range.start.column)+copied.range.start.row
         +':'+sheetColumn(copied.range.end.column)+copied.range.end.row;
-      await model.dispatch({kind:'sheet.moveRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
-        range,destinationCell:selection.cell});
-      if (own.get(app) === copied) own.delete(app);
+      await write({kind:'sheet.moveRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
+        range,destinationCell:reference},areaFor(copied.range.end.row-copied.range.start.row+1,copied.range.end.column-copied.range.start.column+1));
+      finishPaste(copied, target);
+      return;
+    }
+    if (copied?.source===target.id && ((!past && !sameContents(copied,target)) || model.current()?.revision!==target.revision)) {
+      throw new Error(model.message('源选区可能已修改，请重新复制','The source selection may have changed. Copy it again.'));
+    }
+    if (copied?.axis) {
+      if (copied.source!==target.id) throw new Error(model.message('请在源工作簿内粘贴整行列，或复制实际单元格区域。',
+        'Paste whole rows or columns in the source workbook, or copy a cell range.'));
+      const area = axisPasteArea(selection,selected,copied,mode,transpose);
+      const range = sheetColumn(copied.range.start.column)+copied.range.start.row
+        +':'+sheetColumn(copied.range.end.column)+copied.range.end.row;
+      await write({kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,range,
+        destinationCell:sheetColumn(area.start.column)+area.start.row,paste:mode},area);
+      finishPaste(copied,target);
+      return;
+    }
+    if (special?.operation) {
+      const copiedValues = copied?.portable ?? portableText(readDelimited(plain!).map(row=>row.map(plainValue)));
+      const {height:rows,width:columns} = special;
+      const area = transpose ? areaFor(columns,rows) : areaFor(rows,columns);
+      const commands = await model.foreignPaste({mode:'values',sheet:selection.sheet,cell:reference,source:copiedValues,transpose,skipBlanks,
+        operation:special.operation});
+      if (!commands.length) throw new Error(model.message('目标范围没有可运算的数值','The destination has no values for this operation'));
+      await write({kind:'document.batch',commands},area);
+      if (copied) finishPaste(copied,target);
+      return;
+    }
+    if (mode === 'visible-values') {
+      const portable = copied?.portable;
+      const plain = portable ? undefined : await navigator.clipboard.readText();
+      if (!portable && !plain) return;
+      if (!portable && copied?.source === target.id) throw new RangeError(model.message(
+        '原生可见区域粘贴超出可复制的值范围。请缩小源区域。','The copied range is too large for a native visible-cell paste. Select a smaller source range.'));
+      const matrix = plain ? readDelimited(plain).map(row=>row.map(plainValue)) : undefined;
+      const height = matrix?.length ?? copied!.range.end.row-copied!.range.start.row+1;
+      const width = matrix?.[0]?.length ?? copied!.range.end.column-copied!.range.start.column+1;
+      const axes = sheetAxes(model.layout(selection.sheet));
+      const explicit = selected.start.row !== selected.end.row || selected.start.column !== selected.end.column;
+      const rows = visibleIndices(axes.rows,selected.start.row,explicit ? selected.end.row : sheetLimits.rows,height+Number(explicit));
+      const columns = visibleIndices(axes.columns,selected.start.column,explicit ? selected.end.column : sheetLimits.columns,width+Number(explicit));
+      if (rows.length !== height || columns.length !== width) throw new RangeError(model.message(
+        '可见格尺寸与剪贴板不符。请选择左上目标格或可见行列数量相同的区域。',
+        'The visible cells do not match the clipboard dimensions. Select the top-left cell or a range with matching visible rows and columns.'));
+      const blocks = contiguousOffsets(rows).flatMap(row => contiguousOffsets(columns).map(column => ({row,column,
+        start:{row:rows[row.first]!,column:columns[column.first]!},end:{row:rows[row.last]!,column:columns[column.last]!} })));
+      if (blocks.length > 64) throw new RangeError(model.message('可见粘贴含超过 64 个区域，请缩小范围。',
+        'The visible paste spans more than 64 areas. Select a smaller range.'));
+      const first = blocks[0]!;
+      const commands = matrix ? blocks.map(block => ({ kind:'sheet.setRange',sheet:selection.sheet,
+        startCell:sheetColumn(block.start.column)+block.start.row,values:matrix.slice(block.row.first,block.row.last+1)
+          .map(row=>row.slice(block.column.first,block.column.last+1)) }))
+        : await model.foreignPaste({mode:'values',sheet:selection.sheet,source:portable,rows,columns,
+          cell:sheetColumn(first.start.column)+first.start.row});
+      if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
+      if (!commands.length) return;
+      await model.dispatch(commands.length === 1 ? commands[0]! : {kind:'document.batch',commands},{
+        sheet:selection.sheet,active:first.start,start:first.start,end:first.end,
+        additional:blocks.slice(1).map(({start,end})=>({start,end,sheet:undefined})),
+        visibleRange,
+      });
+      if (copied) finishPaste(copied,target);
       return;
     }
     const foreign = copied && copied.source !== target.id && copied.portable
-      && (mode === 'all' || mode === 'values' || mode === 'formats' || mode === 'formulas' || mode === 'transpose');
+      && (mode === 'all' || mode === 'values' || mode === 'formats' || mode === 'formulas' || mode === 'transpose' || mode === 'validation');
     if (foreign) {
-      const commands = await model.foreignPaste({mode,sheet:selection.sheet,cell:selection.cell,source:copied.portable});
-      if (model.current()?.id !== target.id || model.current()?.revision !== target.revision) throw new Error(
-        model.message('工作簿已修改，请重新粘贴','The workbook changed. Paste again.'));
-      if (commands.length) await model.dispatch(commands.length===1 ? commands[0]! : {kind:'document.batch',commands});
+      const rows = copied.range.end.row-copied.range.start.row+1, columns = copied.range.end.column-copied.range.start.column+1;
+      const area = transpose ? areaFor(columns,rows) : areaFor(rows,columns);
+      const commands = await model.foreignPaste({mode,sheet:selection.sheet,cell:reference,source:copied.portable,transpose,skipBlanks});
+      if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
+      if (commands.length) await write(commands.length===1 ? commands[0]! : {kind:'document.batch',commands},area);
       return;
     }
     if (!copied || copied.source !== target.id) {
       if (mode !== 'all' && mode !== 'values' && mode !== 'transpose') {
         throw new Error(model.message('请先复制当前工作簿的选区','Copy a selection from this workbook first'));
       }
-      const source = await navigator.clipboard.readText();
-      if (!source) return;
-      const matrix = readDelimited(source);
+      plain ??= await navigator.clipboard.readText();
+      if (!plain) return;
+      const matrix = readDelimited(plain);
       let values = matrix.map(row=>row.map(plainValue));
-      if (mode === 'transpose') values = values[0]!.map((_, column)=>values.map(row=>row[column] ?? null));
-      if (model.current()?.revision !== target.revision) throw new Error(model.message('工作簿已修改，请重新粘贴','The workbook changed. Paste again.'));
-      await model.dispatch({kind:'sheet.setRange',sheet:selection.sheet,startCell:selection.cell,values});
+      if (skipBlanks) {
+        const source = portableText(values);
+        const area = transpose ? areaFor(source.width,source.height) : areaFor(source.height,source.width);
+        const commands = await model.foreignPaste({mode:'values',sheet:selection.sheet,cell:reference,source,skipBlanks,transpose});
+        if (commands.length) await write({kind:'document.batch',commands},area);
+        return;
+      }
+      if (transpose) values = values[0]!.map((_, column)=>values.map(row=>row[column] ?? null));
+      if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
+      await write({kind:'sheet.setRange',sheet:selection.sheet,startCell:reference,values},areaFor(values.length,values[0]!.length));
       return;
     }
-    if (copied.revision !== target.revision || model.current()?.revision !== target.revision) throw new Error(model.message(
-      '源选区可能已修改，请重新复制','The source selection may have changed. Copy it again.'));
     const { start, end } = copied.range;
-    if (mode === 'all') {
-      const range = sheetColumn(start.column)+start.row+':'+sheetColumn(end.column)+end.row;
-      await model.dispatch({kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
-        range,destinationCell:selection.cell});
-      if (own.get(app) === copied) own.delete(app);
-      return;
-    }
     const height = end.row-start.row+1;
     const width = end.column-start.column+1;
-    const transpose = mode === 'transpose';
-    const last = { row:address.row+(transpose?width:height)-1, column:address.column+(transpose?height:width)-1 };
-    if (last.column > sheetLimits.columns || (mode !== 'column-widths' && last.row > sheetLimits.rows)) throw new RangeError(
-      model.message('粘贴区域超出工作表边界','The paste area extends beyond the worksheet'));
+    const area = transpose ? areaFor(width,height) : areaFor(height,width);
+    if (mode === 'all' && !skipBlanks && !transpose) {
+      const range = sheetColumn(start.column)+start.row+':'+sheetColumn(end.column)+end.row;
+      await write({kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
+        range,destinationCell:reference},area);
+      finishPaste(copied, target);
+      return;
+    }
+    const last = area.end;
     const commands: Fields[] = [];
     if (mode === 'column-widths') {
       if (width > 1_000) throw new RangeError(model.message('粘贴列数过多','Too many columns to paste in one operation'));
@@ -140,19 +431,80 @@ export function createSheetClipboard(app: Workbench, model: Model) {
         '请在与原选区不相交的位置转置粘贴','Choose a nonoverlapping destination for transposed paste'));
       const order = Array.from({length:height*width},(_,index)=>index);
       if (sameSheet && (address.row>start.row || address.row===start.row && address.column>start.column)) order.reverse();
+      const sourceCells = skipBlanks ? (copied.portable as {cells: PortableCell[]}).cells : undefined;
       for (const index of order) {
+        const source = sourceCells?.[index];
+        if (source?.content.kind==='blank' && !source.formula) continue;
         const row = Math.floor(index/width);
         const column = index%width;
         commands.push({kind:'sheet.copyCell',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
           sourceCell:sheetColumn(start.column+column)+(start.row+row),
           destinationCell:sheetColumn(address.column+(transpose?row:column))+(address.row+(transpose?column:row)),
-          paste:transpose?'all':mode});
+          paste:mode==='transpose'?'all':mode});
       }
     }
-    await model.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
-    if (own.get(app) === copied) own.delete(app);
+    if (!commands.length) return;
+    await write(commands.length===1?commands[0]!:{kind:'document.batch',commands},area);
+    finishPaste(copied, target);
   }
-  return {copy: () => copy(),cut: () => copy(true),paste};
+  async function pasteFromRibbon(mode: SheetPasteMode): Promise<void> {
+    const before = model.current();
+    await paste(mode);
+    const after = model.current();
+    if (before && after?.id === before.id && after.revision !== before.revision && ribbonMode !== mode) {
+      ribbonMode = mode;
+      model.changed();
+    }
+  }
+
+  return {copy: () => copy(),cut: () => copy(true),copyChart,paste:(mode: SheetPasteMode)=>paste(mode),openSpecial,source,clear,
+    pasteFromRibbon, ribbonMode: () => ribbonMode};
+}
+
+function portableText(values: (string | number | boolean | null)[][]) {
+  return {start:{row:1,column:1},height:values.length,width:values[0]!.length,dateSystem:'1900',
+    cells:values.flatMap((row,r)=>row.map((value,c)=>({row:r+1,column:c+1,style:{},
+      content:value===null ? {kind:'blank'} : typeof value==='string'
+        ? {kind:'inlineString',value:{kind:'plain',text:value}} : {kind:typeof value,value},
+    })))};
+}
+
+function visibleIndices(axis: ReturnType<typeof sheetAxes>['rows'], start: number, end: number, count: number): number[] {
+  const result: number[] = [];
+  for (let index = axis.at(axis.offset(start)); index >= start && index <= end && result.length < count && axis.size(index)>0;) {
+    result.push(index);
+    const next = axis.at(axis.offset(index+1));
+    if (next <= index) break;
+    index = next;
+  }
+  return result;
+}
+
+function contiguousOffsets(indices: number[]): {first:number;last:number}[] {
+  const groups: {first:number;last:number}[] = [];
+  for (const [offset,index] of indices.entries()) {
+    const last = groups.at(-1);
+    if (last && index === indices[last.last]!+1) last.last = offset;
+    else groups.push({first:offset,last:offset});
+  }
+  return groups;
+}
+
+function confirmHiddenPaste(app: Workbench, title: string, detail: string): Promise<boolean> {
+  const panel = element('div','menu sheet-paste-extent');
+  panel.setAttribute('role','alertdialog');
+  panel.setAttribute('aria-modal','true');
+  panel.setAttribute('aria-label',title);
+  return new Promise(resolve => {
+    let approved = false;
+    const cancel = button(app.tr('cancel'),() => app.popups.close(true));
+    const confirm = button(app.tr('confirm'),() => { approved = true; app.popups.close(true) },undefined,'primary-button');
+    const actions = element('div','sheet-validation-actions');
+    actions.append(cancel,confirm);
+    panel.append(element('strong','',title),element('p','',detail),actions);
+    app.popups.open(new DOMRect(innerWidth/2-162,innerHeight/2-60,0,0),panel,true,true,'bottom',() => resolve(approved));
+    cancel.focus();
+  });
 }
 
 function readDelimited(source: string): string[][] {

@@ -6,7 +6,8 @@ import type { Cell } from './sheet-cell.js';
 
 type Axes = ReturnType<typeof sheetAxes>;
 type Point = { row: number; column: number };
-type Pane = { element: HTMLElement; top: number; left: number; bottom: number; right: number; fixedRows: boolean; fixedColumns: boolean };
+type Pane = { element: HTMLElement; top: number; left: number; bottom: number; right: number; fixedRows: boolean; fixedColumns: boolean;
+  pieces:{element:HTMLElement;left:number;top:number}[] };
 
 export function createSheetOverflow(document: Document, cells: Iterable<Cell>, merges: readonly SheetMerge[],
   axes: Axes, freeze: Point, rtl: boolean) {
@@ -19,9 +20,7 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
     if (fixedRows) node.dataset.fixedRows = '';
     if (fixedColumns) node.dataset.fixedColumns = '';
     const pane = { element: node, left: fixedColumns ? 0 : splitX, right: fixedColumns ? splitX : axes.columns.total,
-      top: fixedRows ? 0 : splitY, bottom: fixedRows ? splitY : axes.rows.total, fixedRows, fixedColumns };
-    node.style.width = pane.right - pane.left + 'px';
-    node.style.height = pane.bottom - pane.top + 'px';
+      top: fixedRows ? 0 : splitY, bottom: fixedRows ? splitY : axes.rows.total, fixedRows, fixedColumns,pieces:[] };
     panes.push(pane);
   }
   const rows = new Map<number, Cell[]>();
@@ -61,12 +60,11 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
         if (right <= left) return;
         const piece = element('div', 'worksheet-overflow-text');
         piece.dataset.sourceCell = cell.ref;
-        piece.style.insetInlineStart = left - pane.left + 'px';
-        piece.style.top = y - pane.top + 'px';
         piece.style.width = right - left + 'px';
         piece.style.height = height + 'px';
         paintSheetText(piece, cell, { width, height }, layout, rtl ? right - x - width : x - left);
         pane.element.append(piece);
+        pane.pieces.push({element:piece,left,top:y});
       }
     }
   }
@@ -74,11 +72,19 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
 }
 
 export function positionSheetOverflow(panes: ReturnType<typeof createSheetOverflow>, x: number, y: number,
-  scrollOffset: number, scrollTop: number, rtl: boolean) {
+  scrollOffset: number, scrollTop: number, shift: { x:number; y:number }, viewport: {width:number;height:number}) {
   for (const pane of panes) {
-    pane.element.style.insetInlineStart = x + pane.left + (pane.fixedColumns ? scrollOffset : 0) + 'px';
-    pane.element.style.top = y + pane.top + (pane.fixedRows ? scrollTop : 0) + 'px';
-    const clip = pane.fixedColumns ? 0 : scrollOffset;
-    pane.element.style.clipPath = `inset(${pane.fixedRows ? 0 : scrollTop}px ${rtl ? clip : 0}px 0 ${rtl ? 0 : clip}px)`;
+    const left = pane.left+(pane.fixedColumns?0:scrollOffset);
+    const top = pane.top+(pane.fixedRows?0:scrollTop);
+    const right = Math.min(pane.right,viewport.width-x+(pane.fixedColumns?0:scrollOffset));
+    const bottom = Math.min(pane.bottom,viewport.height-y+(pane.fixedRows?0:scrollTop));
+    pane.element.style.insetInlineStart = x+left+shift.x+(pane.fixedColumns?scrollOffset:0)+'px';
+    pane.element.style.top = y+top+shift.y+(pane.fixedRows?scrollTop:0)+'px';
+    pane.element.style.width = Math.max(0,right-left)+'px';
+    pane.element.style.height = Math.max(0,bottom-top)+'px';
+    for (const piece of pane.pieces) {
+      piece.element.style.insetInlineStart = piece.left-left+'px';
+      piece.element.style.top = piece.top-top+'px';
+    }
   }
 }

@@ -75,7 +75,7 @@ export async function checkXlsxCompatibility(context) {
 
   await pressEnter('.worksheet-formula > input:first-child','B5');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select a regular cell within the decorated worksheet');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue('Intake Ledger','D9','104');
   await saveDocument();
   const saved = lexical(path);
@@ -88,13 +88,13 @@ export async function checkXlsxCompatibility(context) {
   await gridValue('Intake Ledger','D9','104');
   await shot('checklist-xlsx-38-compatibility-reopened');
   await edit();
-  await until(()=>evaluate('Boolean('+ui('.document-ribbon:not([hidden])')+' && '+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'active branch formula bar is writable');
+  await until(()=>evaluate('Boolean('+ui('.document-ribbon:not([hidden])')+' && '+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'active branch formula bar is writable');
   await pressEnter('.worksheet-formula > input:first-child','A1');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "A1"'),'select the MCE active cell');
-  await pressEnter('.worksheet-formula > input:last-child','Active survey title updated');
+  await pressEnter('.worksheet-formula-input','Active survey title updated');
   try { await gridValue('Intake Ledger','A1','Active survey title updated'); }
   catch (error) {
-    console.log('active source grid', await evaluate(`({notice:${ui('#notice')}?.textContent, formula:${ui('.worksheet-formula > input:last-child')}?.value, cell:${ui('td[data-cell="A1"]')}?.textContent})`));
+    console.log('active source grid', await evaluate(`({notice:${ui('#notice')}?.textContent, formula:${ui('.worksheet-formula-input')}?.value, cell:${ui('td[data-cell="A1"]')}?.textContent})`));
     throw error;
   }
   await saveDocument();

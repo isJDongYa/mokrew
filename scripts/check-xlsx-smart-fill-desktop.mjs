@@ -15,6 +15,7 @@ export async function checkXlsxSmartFill({openOffice,reopenSavedOffice,saveDocum
   project,savedChecklistSamples,host,call,pressEnter,mouseClick,ui,passed}) {
   const wait=(selector,caption)=>until(()=>evaluate('Boolean('+ui(selector)+')'),caption);
   const present=(ref,value)=>until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(value)),ref+' renders '+value);
+  const history = label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
   const status=(value,count)=>until(()=>evaluate(`(() => {
     const part=${ui(pane+' .sheet-find-status')};
     return part?.dataset.smartFillStatus===${JSON.stringify(value)} && part.dataset.smartFillCount===${JSON.stringify(String(count))};
@@ -73,6 +74,12 @@ export async function checkXlsxSmartFill({openOffice,reopenSavedOffice,saveDocum
   await present('B4','Kiran');
   await present('B5','Riley');
   await present('B3','Morgan');
+  await history('撤销');
+  await present('B4','');
+  await present('B5','');
+  await history('重做');
+  await present('B4','Kiran');
+  await present('B5','Riley');
 
   await select('E2:E5');
   await mouseClick('.document-ribbon [role="tab"][aria-label="数据"]');
@@ -84,6 +91,12 @@ export async function checkXlsxSmartFill({openOffice,reopenSavedOffice,saveDocum
   assert.ok(!(await native()).E5.occupied);
   await shot('xlsx-75-joined-dispatch-labels-preview');
   await mouseClick(button('接受填充'));
+  await present('E4','West - E11');
+  await present('E5','East - F12');
+  await history('撤销');
+  await present('E4','');
+  await present('E5','');
+  await history('重做');
   await present('E4','West - E11');
   await present('E5','East - F12');
   await saveDocument();

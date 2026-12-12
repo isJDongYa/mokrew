@@ -17,7 +17,10 @@ import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
 const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
-export function applyXlsxSetCommentEdit(entries, edit, threadId) {
+export function applyXlsxSetCommentLayoutEdit(entries, edit) {
+    return applyXlsxSetCommentEdit(entries, edit, undefined, true);
+}
+export function applyXlsxSetCommentEdit(entries, edit, threadId, layoutOnly = false) {
     const before = snapshotXlsxPartState(entries);
     const context = resolveCommentContext(entries, edit.sheetId);
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
@@ -26,9 +29,14 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     if (existing && xlsxThreadPlaceholderId(existing.author.name) !== threadId) {
         throw new Error('This cell already contains a different type of worksheet annotation');
     }
-    if (xlsxThreadPlaceholderId(edit.author) !== threadId) throw new Error('Invalid worksheet note author');
-    validateAuthor(edit.author);
-    validateXlsxRichStringEdit(edit.text);
+    if (layoutOnly) {
+        if (!existing) throw new Error('找不到要调整的工作表备注。');
+        if (!edit.anchor && edit.visible === undefined) return Object.freeze([]);
+    } else {
+        if (xlsxThreadPlaceholderId(edit.author) !== threadId) throw new Error('Invalid worksheet note author');
+        validateAuthor(edit.author);
+        validateXlsxRichStringEdit(edit.text);
+    }
     if (edit.visible !== undefined && typeof edit.visible !== 'boolean') {
         throw new TypeError('XLSX comment visible must be a boolean');
     }
@@ -43,37 +51,11 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
         ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'comments'), 'comment', '.xml');
     const vmlPart = legacyDrawing
         ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'drawings'), 'vmlDrawing', '.vml');
-    const commentsDocument = entries.has(commentsPart)
-        ? readXlsxPartTree(entries, commentsPart)
-        : parseOoxmlXml(`<comments xmlns="${context.inspection.profile.spreadsheetml}"><authors/><commentList/></comments>`, commentsPart);
-    const commentsRoot = requiredRoot(commentsDocument, context.inspection.profile.spreadsheetml, 'comments', commentsPart);
-    const authors = firstOoxmlElement(commentsRoot, context.inspection.profile.spreadsheetml, 'authors');
-    const commentList = firstOoxmlElement(commentsRoot, context.inspection.profile.spreadsheetml, 'commentList');
-    const authorElements = childOoxmlElements(authors, context.inspection.profile.spreadsheetml, 'author');
-    let authorId = authorElements.findIndex((author) => elementText(author) === edit.author);
-    if (authorId < 0) {
-        authorId = authorElements.length;
-        authors.children.push(textElement(authors.name.prefix, 'author', context.inspection.profile.spreadsheetml, edit.author));
-    }
-    let comment = childOoxmlElements(commentList, context.inspection.profile.spreadsheetml, 'comment')
-        .find((candidate) => getOoxmlAttribute(candidate, undefined, 'ref') === cell);
-    if (!comment) {
-        comment = ooxmlElement(ooxmlName(commentList.name.prefix, 'comment', context.inspection.profile.spreadsheetml));
-        setOoxmlAttribute(comment, ooxmlName('', 'guid', ''), threadId ?? newXlsxObjectIdentity(entries));
-        commentList.children.push(comment);
-    }
-    setOoxmlAttribute(comment, ooxmlName('', 'ref', ''), cell);
-    setOoxmlAttribute(comment, ooxmlName('', 'authorId', ''), String(authorId));
-    if (threadId) setOoxmlAttribute(comment, ooxmlName('', 'guid', ''), threadId);
-    const oldText = childOoxmlElements(comment, context.inspection.profile.spreadsheetml, 'text')[0];
-    const newText = createXlsxRichStringElement(comment.name.prefix, context.inspection.profile.spreadsheetml, 'text', edit.text);
-    if (oldText)
-        comment.children.splice(comment.children.indexOf(oldText), 1, newText);
-    else
-        comment.children.unshift(newText);
-    sortComments(commentList, context.inspection.profile.spreadsheetml);
-    compactCommentAuthors(authors, commentList, context.inspection.profile.spreadsheetml);
-    writeXlsxPartTree(entries, commentsPart, commentsDocument);
+    if (!layoutOnly) writeNoteText(entries, commentsPart, context.inspection.profile.spreadsheetml, cell, edit, threadId);
+    const presentation = existing?.presentation;
+    const anchor = layoutOnly && edit.anchor && presentation?.kind === 'vml-note'
+        ? { ...edit.anchor, moveWithCells: edit.anchor.moveWithCells ?? presentation.moveWithCells,
+            sizeWithCells: edit.anchor.sizeWithCells ?? presentation.sizeWithCells } : edit.anchor;
     const vmlDocument = entries.has(vmlPart)
         ? readXlsxPartTree(entries, vmlPart)
         : createVmlDocument(vmlPart);
@@ -87,11 +69,11 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     }
     let shape = findVmlNoteShape(vmlRoot, cell);
     if (!shape) {
-        shape = createVmlNoteShape(vmlRoot, cell, edit.anchor ?? defaultAnchor(cell), edit.visible ?? false, edit.anchor?.moveWithCells ?? false, edit.anchor?.sizeWithCells ?? false);
+        shape = createVmlNoteShape(vmlRoot, cell, anchor ?? defaultAnchor(cell), edit.visible ?? false, anchor?.moveWithCells ?? false, anchor?.sizeWithCells ?? false);
         vmlRoot.children.push(shape);
     }
     else {
-        updateVmlNoteShape(shape, cell, edit.anchor, edit.visible);
+        updateVmlNoteShape(shape, cell, anchor, edit.visible);
     }
     writeXlsxPartTree(entries, vmlPart, vmlDocument);
     updateOoxmlContentTypes(entries, {
@@ -131,6 +113,35 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId) {
     }, xlsxPartDrafts(entries));
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
+}
+function writeNoteText(entries, part, namespace, cell, edit, threadId) {
+    const document = entries.has(part) ? readXlsxPartTree(entries, part)
+        : parseOoxmlXml(`<comments xmlns="${namespace}"><authors/><commentList/></comments>`, part);
+    const root = requiredRoot(document, namespace, 'comments', part);
+    const authors = firstOoxmlElement(root, namespace, 'authors');
+    const list = firstOoxmlElement(root, namespace, 'commentList');
+    const authorElements = childOoxmlElements(authors, namespace, 'author');
+    let authorId = authorElements.findIndex(author=>elementText(author)===edit.author);
+    if (authorId < 0) {
+        authorId = authorElements.length;
+        authors.children.push(textElement(authors.name.prefix, 'author', namespace, edit.author));
+    }
+    let comment = childOoxmlElements(list, namespace, 'comment').find(item=>getOoxmlAttribute(item, undefined, 'ref')===cell);
+    if (!comment) {
+        comment = ooxmlElement(ooxmlName(list.name.prefix, 'comment', namespace));
+        setOoxmlAttribute(comment, ooxmlName('', 'guid', ''), threadId ?? newXlsxObjectIdentity(entries));
+        list.children.push(comment);
+    }
+    setOoxmlAttribute(comment, ooxmlName('', 'ref', ''), cell);
+    setOoxmlAttribute(comment, ooxmlName('', 'authorId', ''), String(authorId));
+    if (threadId) setOoxmlAttribute(comment, ooxmlName('', 'guid', ''), threadId);
+    const oldText = childOoxmlElements(comment, namespace, 'text')[0];
+    const text = createXlsxRichStringElement(comment.name.prefix, namespace, 'text', edit.text);
+    if (oldText) comment.children.splice(comment.children.indexOf(oldText), 1, text);
+    else comment.children.unshift(text);
+    sortComments(list, namespace);
+    compactCommentAuthors(authors, list, namespace);
+    writeXlsxPartTree(entries, part, document);
 }
 export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
     const before = snapshotXlsxPartState(entries);

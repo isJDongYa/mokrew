@@ -1,3 +1,4 @@
+import { canRebuildPivotRows } from '../spreadsheet/pivotGroupEditor.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxPivotChartLink, XlsxSlicerLink, XlsxTimelineLink } from '../spreadsheet/pivotLinkedParts.js';
@@ -48,7 +49,7 @@ export function readXlsxSlicerDrawing(catalog: XlsxPivotMetadata | undefined, sh
     &&link.references.some(reference=>sameName(table.name,reference.name)));
   const selectable=field!==undefined&&references.length===link.references.length&&references.length>0
     &&references.every(table=>table.rowAxis?.fields.includes(field.index)||table.columnAxis?.fields.includes(field.index))
-    &&!cache.fields.some(item=>item.group||item.formula);
+    &&(!cache.fields.some(item=>item.group||item.formula) || references.every(table=>canRebuildPivotRows(table,cache)));
   return { ...view, cachePart:link.partPath, field: link.field, items: slicerItems(link, cache),selectable };
 }
 

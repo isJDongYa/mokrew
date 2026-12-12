@@ -1,10 +1,23 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
-import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetAddress, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
+import { previewCellStyle } from '../preview/spreadsheet.js';
+import { subtractXlsxRectangle } from '../spreadsheet/rangeMoveRules.js';
+import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
+type Rectangle = Pick<Range,'start'|'end'>;
 type Value = { row: number; column: number; occupied?: boolean; formula?: string; textKind?: string; value?: unknown; rawValue?: unknown };
 type Row = { index: number; cells: Value[] };
-type Axis = { size(index: number): number; at(distance: number): number; offset(index: number): number };
+type Axis = { size(index: number): number; at(distance: number): number; offset(index: number): number;
+  visibleSpans(first:number,last:number): {first:number;last:number}[] };
+type SheetAxes = { rows: Axis; columns: Axis };
+type StyleSheet = {
+  rows: readonly { index:number; styleIndex?:number; customFormat?:boolean }[];
+  columnRanges?: readonly { min:number; max:number; styleIndex?:number }[];
+  cells: readonly { reference:string; row:number; column:number }[];
+  cellPresentations?: ReadonlyMap<string,{ effectiveStyleIndex:number }>;
+};
+const inheritedColumnStyles = new WeakMap<StyleSheet,Int32Array>();
 
 export function selectionRanges(value: unknown): Range[] {
   if (!Array.isArray(value) || !value.length || value.length > 64) throw new RangeError('Invalid spreadsheet selection');
@@ -13,6 +26,110 @@ export function selectionRanges(value: unknown): Range[] {
     if (!range || range.sheet !== undefined) throw new RangeError('Invalid spreadsheet selection range');
     return range;
   });
+}
+
+function occupied(cell: Value): boolean {
+  return cell.occupied === true || cell.formula !== undefined || cell.value !== undefined && cell.value !== '';
+}
+
+export function suggestXlsxSelectionRange(rows: readonly Row[], request: DocumentFields, authoredRanges: readonly unknown[]): {
+  range?: string; expanded?: string;
+} {
+  const [selected, ...rest] = selectionRanges(request.ranges);
+  if (!selected || rest.length) return {};
+  const cell = typeof request.cell === 'string' ? sheetAddress(request.cell) : undefined;
+  if (!cell) return {};
+  const wholeColumn = selected.start.row === 1 && selected.end.row === sheetLimits.rows;
+  const serialize = (start: Range['start'], end: Range['end']) => {
+    const first = sheetColumn(start.column) + start.row;
+    const last = sheetColumn(end.column) + end.row;
+    return first === last ? first : first + ':' + last;
+  };
+  const result = (start: Range['start'], end: Range['end']) => {
+    const range = serialize({ ...selected.start, row: wholeColumn ? start.row : selected.start.row },
+      { ...selected.end, row: wholeColumn ? end.row : selected.end.row });
+    const expanded = serialize(start, end);
+    return { range, expanded: expanded === range ? undefined : expanded };
+  };
+  const authored = authoredRanges.flatMap(reference => {
+    const candidate = typeof reference === 'string' ? sheetRange(reference) : undefined;
+    return candidate && candidate.start.column <= selected.start.column && candidate.end.column >= selected.end.column ? [candidate] : [];
+  });
+  const region = authored.find(candidate => wholeColumn ? candidate.start.row <= cell.row && candidate.end.row >= cell.row
+    : candidate.start.row <= selected.start.row && candidate.end.row >= selected.end.row)
+    ?? (wholeColumn && authored.length === 1 ? authored[0] : undefined);
+  if (region) return result(region.start, region.end);
+
+  const columnsByRow = new Map<number, number[]>();
+  const rowsByColumn = new Map<number, number[]>();
+  for (const row of rows) for (const value of row.cells) {
+    if (!occupied(value)) continue;
+    const columns = columnsByRow.get(row.index) ?? [];
+    const rowsForColumn = rowsByColumn.get(value.column) ?? [];
+    columns.push(value.column);
+    rowsForColumn.push(row.index);
+    columnsByRow.set(row.index, columns);
+    rowsByColumn.set(value.column, rowsForColumn);
+  }
+  const intersects = (indices: number[] | undefined, first: number, last: number) => indices?.some(index => index >= first && index <= last);
+  const matchingRows = [...columnsByRow].filter(([, columns]) => intersects(columns, selected.start.column, selected.end.column))
+    .map(([row]) => row);
+  const nearest = wholeColumn ? matchingRows.reduce<number | undefined>((best, row) =>
+    best === undefined || Math.abs(cell.row - row) < Math.abs(cell.row - best) ? row : best, undefined) : undefined;
+  const start = { ...selected.start, row: nearest ?? selected.start.row };
+  const end = { ...selected.end, row: nearest ?? selected.end.row };
+  if (!matchingRows.some(row => row >= start.row && row <= end.row)) return {};
+  let moved: boolean;
+  do {
+    moved = false;
+    if (intersects(columnsByRow.get(start.row - 1), start.column, end.column)) { start.row--; moved = true }
+    if (intersects(columnsByRow.get(end.row + 1), start.column, end.column)) { end.row++; moved = true }
+    if (intersects(rowsByColumn.get(start.column - 1), start.row, end.row)) { start.column--; moved = true }
+    if (intersects(rowsByColumn.get(end.column + 1), start.row, end.row)) { end.column++; moved = true }
+  } while (moved);
+  return result(start, end);
+}
+
+export function xlsxSelectionDataEdge(rows: readonly Row[], axes: SheetAxes, request: DocumentFields): { cell?: string } {
+  const cell = typeof request.cell === 'string' ? sheetAddress(request.cell) : undefined;
+  const vertical = request.axis === 'row';
+  const direction = request.direction === -1 ? -1 : 1;
+  if (!cell || !vertical && request.axis !== 'column') return {};
+  const axis = vertical ? axes.rows : axes.columns;
+  const origin = vertical ? cell.row : cell.column;
+  const limit = vertical ? sheetLimits.rows : sheetLimits.columns;
+  const adjacent = (index: number) => direction > 0
+    ? axis.at(axis.offset(index + 1))
+    : axis.at(Math.max(0, axis.offset(index) - 0.001));
+  const indices = vertical
+    ? rows.filter(row => row.cells.some(value => value.column === cell.column && occupied(value))).map(row => row.index)
+    : (rows.find(row => row.index === cell.row)?.cells ?? []).filter(occupied).map(value => value.column);
+  const candidates = indices.filter(index => direction * (index - origin) > 0 && axis.size(index) > 0)
+    .sort((left, right) => direction * (left - right));
+  let destination = candidates[0] ?? axis.at(direction > 0 ? Math.max(0, axis.offset(limit + 1) - 0.001) : 0);
+  if (indices.includes(origin) && candidates[0] === adjacent(origin)) {
+    for (const candidate of candidates.slice(1)) {
+      if (candidate !== adjacent(destination)) break;
+      destination = candidate;
+    }
+  }
+  return { cell: vertical ? sheetColumn(cell.column) + destination : sheetColumn(destination) + cell.row };
+}
+
+export function xlsxSelectionTransferConflicts(rows: readonly Row[], request: DocumentFields) {
+  const [source, destination] = selectionRanges([request.source, request.destination]);
+  if (!source || !destination) return { count: 0 };
+  const within = (cell: Value, range: Range) => cell.row >= range.start.row && cell.row <= range.end.row
+    && cell.column >= range.start.column && cell.column <= range.end.column;
+  let count = 0;
+  for (const row of rows) {
+    if (row.index < destination.start.row) continue;
+    if (row.index > destination.end.row) break;
+    for (const cell of row.cells) {
+      if (within(cell, destination) && occupied(cell) && (request.copy === true || !within(cell, source))) count++;
+    }
+  }
+  return { count };
 }
 
 export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFields) {
@@ -29,7 +146,7 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
     const relevant = ranges.filter(range => row.index >= range.start.row && row.index <= range.end.row);
     if (!relevant.length) continue;
     for (const cell of row.cells) {
-      if (!cell.occupied && cell.formula === undefined && (cell.value === undefined || cell.value === '')) continue;
+      if (!occupied(cell)) continue;
       if (!relevant.some(range => cell.column >= range.start.column && cell.column <= range.end.column)) continue;
       count++;
       const raw = cell.rawValue;
@@ -45,6 +162,146 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
   const total = sum + correction;
   return { count, numeric, sum: Number.isFinite(total) ? total : undefined,
     average: numeric && Number.isFinite(total) ? total / numeric : undefined };
+}
+
+function styleIndexesForSelection(sheet:StyleSheet,ranges:readonly Rectangle[]): number[] {
+  if (!ranges.length) return [];
+  const weights = new Map<number,number>();
+  const count = (style:number,amount:number) => weights.set(style,(weights.get(style) ?? 0)+amount);
+  let columnStyles = inheritedColumnStyles.get(sheet);
+  if (!columnStyles) {
+    columnStyles = new Int32Array(sheetLimits.columns+1).fill(-1);
+    for (const {min,max,styleIndex} of sheet.columnRanges ?? []) {
+      for (let column=min;column<=max;column++) if (columnStyles[column]===-1) columnStyles[column] = styleIndex ?? 0;
+    }
+    inheritedColumnStyles.set(sheet,columnStyles);
+  }
+  const rowStyles = new Map(sheet.rows.filter(row=>row.customFormat && row.styleIndex!==undefined)
+    .map(({index,styleIndex})=>[index,styleIndex!]));
+  for (const {start,end} of ranges) {
+    let inheritedRows = end.row-start.row+1;
+    const width = end.column-start.column+1;
+    for (const [row,style] of rowStyles) if (row>=start.row && row<=end.row) {
+      count(style,width);
+      inheritedRows--;
+    }
+    if (inheritedRows) for (let column=start.column;column<=end.column;column++) {
+      count(Math.max(0,columnStyles[column] ?? 0),inheritedRows);
+    }
+  }
+  for (const {row,column,reference} of sheet.cells) {
+    const style = sheet.cellPresentations?.get(reference)?.effectiveStyleIndex;
+    if (style===undefined) continue;
+    const inherited = rowStyles.get(row) ?? Math.max(0,columnStyles[column] ?? 0);
+    if (style===inherited) continue;
+    const selected = ranges.filter(({start,end})=>row>=start.row && row<=end.row && column>=start.column && column<=end.column).length;
+    if (selected) { count(inherited,-selected); count(style,selected) }
+  }
+  return [...weights].filter(([,amount])=>amount>0).map(([index])=>index);
+}
+
+export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: DocumentFields,
+  styles: Parameters<typeof resolveXlsxStyle>[0], theme: Parameters<typeof resolveXlsxStyle>[1],
+  numberFormats:readonly {range:Rectangle;format:{source:string}}[]): string[] {
+  const ranges = selectionRanges(request.ranges);
+  if (ranges.length===1 && ranges[0]!.start.row===ranges[0]!.end.row && ranges[0]!.start.column===ranges[0]!.end.column) return [];
+  const indexes = styleIndexesForSelection(sheet,ranges);
+  const describe = (index:number) => {
+    const resolved = resolveXlsxStyle(styles,theme,index);
+    const paint = previewCellStyle(resolved,undefined);
+    return {
+      bold:resolved.font.bold===true, italic:resolved.font.italic===true,
+      underline:resolved.font.underline ?? 'none', fontFamily:paint.fontFamily, fontSize:paint.fontSize,
+      alignment:paint.textAlign ?? 'general', wrap:paint.whiteSpace==='pre-wrap',
+      numberFormat:paint.numberFormat, namedStyle:paint.namedStyle, color:JSON.stringify(paint.fontColorSource),
+      fill:JSON.stringify(['backgroundColor' in paint ? paint.backgroundColor : undefined,paint.backgroundImage,paint.fillColorSource]),
+      border:JSON.stringify([paint.borderLeft,paint.borderTop,paint.borderRight,paint.borderBottom,paint.diagonalBorder]),
+    };
+  };
+  const mixed = new Set<string>();
+  let first: ReturnType<typeof describe> | undefined;
+  for (const index of indexes) {
+    const style = describe(index);
+    if (!first) { first = style; continue }
+    for (const field of Object.keys(style) as (keyof typeof style)[]) {
+      if (first[field]!==style[field]) mixed.add(field);
+    }
+  }
+  if (numberFormats.length) {
+    const formats = new Set<string>();
+    let remaining: Rectangle[] = ranges;
+    for (const {range,format} of numberFormats.toReversed()) {
+      remaining = remaining.flatMap(area=>{
+        const pieces = subtractXlsxRectangle(area,range);
+        if (pieces.length!==1 || pieces[0]!==area) formats.add(format.source);
+        return pieces;
+      });
+      if (!remaining.length || formats.size>1) break;
+    }
+    if (formats.size===1) for (const index of styleIndexesForSelection(sheet,remaining)) {
+      formats.add(resolveXlsxStyle(styles,theme,index).numberFormat.code);
+      if (formats.size>1) break;
+    }
+    if (formats.size>1) mixed.add('numberFormat');
+    else if (formats.size===1) mixed.delete('numberFormat');
+  }
+  return [...mixed];
+}
+
+export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, request: DocumentFields) {
+  const mode = request.mode;
+  if (!['constants','formulas','blanks','visible'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
+  const result: Range[] = [];
+  const latest = new Map<string,Range>();
+  function add(firstRow:number,lastRow:number,firstColumn:number,lastColumn:number): void {
+    if (firstRow>lastRow || firstColumn>lastColumn || result.length>64) return;
+    const span = firstColumn+':'+lastColumn;
+    const previous = latest.get(span);
+    if (previous && previous.end.row+1===firstRow) { previous.end.row=lastRow; return }
+    const range = {sheet:undefined,start:{row:firstRow,column:firstColumn},end:{row:lastRow,column:lastColumn}};
+    result.push(range);
+    latest.set(span,range);
+  }
+  for (const {start,end} of selectionRanges(request.ranges)) {
+    if (result.length>64) break;
+    if (mode==='visible') {
+      const visibleRows = axes.rows.visibleSpans(start.row,end.row);
+      const visibleColumns = axes.columns.visibleSpans(start.column,end.column);
+      if (visibleRows.length*visibleColumns.length>64) return {ranges:[],tooMany:true};
+      for (const row of visibleRows) for (const column of visibleColumns) add(row.first,row.last,column.first,column.last);
+      continue;
+    }
+    let previousRow = start.row;
+    for (const {index,cells} of rows) {
+      if (index<start.row) continue;
+      if (index>end.row || result.length>64) break;
+      const columns = cells.filter(cell=>cell.column>=start.column && cell.column<=end.column && occupied(cell)
+        && (mode==='blanks' || (mode==='formulas')===Boolean(cell.formula))).map(cell=>cell.column).sort((a,b)=>a-b);
+      if (mode==='blanks') {
+        add(previousRow,index-1,start.column,end.column);
+        let first = start.column;
+        for (const column of columns) {
+          add(index,index,first,column-1);
+          first=column+1;
+        }
+        add(index,index,first,end.column);
+        previousRow=index+1;
+      } else {
+        for (let offset=0;offset<columns.length;) {
+          const first = columns[offset++]!;
+          let last = first;
+          while (columns[offset]===last+1) last=columns[offset++]!;
+          add(index,index,first,last);
+        }
+      }
+    }
+    if (mode==='blanks') add(previousRow,end.row,start.column,end.column);
+  }
+  const reference = ({row,column}: Range['start']) => sheetColumn(column)+row;
+  return result.length>64 ? {ranges:[],tooMany:true} : {ranges:result.map(({start,end})=>{
+    const first = reference(start), last = reference(end);
+    return first===last ? first : first+':'+last;
+  })};
 }
 
 function copyAxis(axis: Axis, start: number, end: number, includeHidden: boolean, limit: number): number[] {
@@ -72,9 +329,24 @@ export function copyXlsxSelection(rows: ReadonlyMap<number, Row>, axes: { rows: 
   const [range, ...remaining] = selectionRanges(request.ranges);
   if (!range || remaining.length) throw new RangeError('Copy requires one continuous spreadsheet selection');
   const limit = 200_000;
-  const columns = copyAxis(axes.columns, range.start.column, range.end.column, request.includeHidden === true, limit);
+  const end = { ...range.end };
+  const axis = request.trimAxisExtent===true ? sheetRangeAxis(range) : undefined;
+  if (axis) {
+    let last = 1;
+    for (const [index,row] of rows) {
+      if (index<range.start.row || index>range.end.row) continue;
+      for (const cell of row.cells) {
+        if (cell.column<range.start.column || cell.column>range.end.column || !occupied(cell)) continue;
+        last = Math.max(last,axis==='row' ? cell.column : index);
+      }
+    }
+    if (axis==='row') end.column = last;
+    else end.row = last;
+    if ((end.row-range.start.row+1)*(end.column-range.start.column+1)>limit) return {text:''};
+  }
+  const columns = copyAxis(axes.columns, range.start.column, end.column, request.includeHidden === true, limit);
   if (!columns.length) return { text: '' };
-  const indexes = copyAxis(axes.rows, range.start.row, range.end.row, request.includeHidden === true, Math.floor(limit / columns.length));
+  const indexes = copyAxis(axes.rows, range.start.row, end.row, request.includeHidden === true, Math.floor(limit / columns.length));
   let length = 0;
   const lines = indexes.map(index => {
     const row = rows.get(index);

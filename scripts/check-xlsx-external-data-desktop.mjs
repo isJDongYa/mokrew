@@ -67,10 +67,10 @@ export async function checkXlsxExternalData(context) {
   await shot('checklist-xlsx-70-volatile-source');
   await close();
 
-  await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'enable native sheet value input');
+  await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'enable native sheet value input');
   await pressEnter('.worksheet-formula > input:first-child','B5');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select a real cell in the source table');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue('Intake Ledger','D9','104');
   await saveDocument();
   const saved = unzipSync(readFileSync(path));

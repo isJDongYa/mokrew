@@ -18,7 +18,8 @@ const colors = (value: string) => ({ kind: 'rgb', rgb: 'FF' + value.slice(1).toU
 const edges = ['left','right','top','bottom'] as const;
 
 export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
-  preview: (code: string, signal: AbortSignal) => Promise<Preview>, apply: (style: Fields) => Promise<void>, signal?: AbortSignal): void {
+  preview: (code: string, signal: AbortSignal) => Promise<Preview>, apply: (style: Fields) => Promise<void>,
+  signal?: AbortSignal, restoreFocus?: () => void): void {
   if (signal?.aborted || document.querySelector('.sheet-cell-format[open]')) return;
   const local = (caption: Caption) => officeLabel(app, caption);
   const title = local(['设置单元格格式', 'Format cells']);
@@ -212,6 +213,7 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
     activeRequest?.abort();
     signal?.removeEventListener('abort',close);
     dialog.remove();
+    restoreFocus?.();
   },{once:true});
   signal?.addEventListener('abort',close,{once:true});
   document.body.append(dialog);

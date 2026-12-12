@@ -39,7 +39,7 @@ function intersect(a: Rectangle, b: Rectangle): Rectangle | undefined {
   const end = { row: Math.min(a.end.row,b.end.row), column: Math.min(a.end.column,b.end.column) };
   if (start.row <= end.row && start.column <= end.column) return { start, end };
 }
-function subtract(range: Rectangle, area: Rectangle): Rectangle[] {
+export function subtractXlsxRectangle(range: Rectangle, area: Rectangle): Rectangle[] {
   const inside = intersect(range, area);
   if (!inside) return [range];
   const { start, end } = range;
@@ -263,12 +263,12 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
       const { element, parent, ranges, type } = location;
       const anchor = ranges[0]!.start;
       const transfer = sheet === origin ? ranges.map(area => intersect(area,move.source)).filter((area): area is Rectangle => !!area) : [];
-      let remaining = transfer.length ? ranges.flatMap(area => subtract(area,move.source)) : ranges;
-      if (sheet === target && isValidation(type)) remaining = remaining.flatMap(area => subtract(area,move.destination));
+      let remaining = transfer.length ? ranges.flatMap(area => subtractXlsxRectangle(area,move.source)) : ranges;
+      if (sheet === target && isValidation(type)) remaining = remaining.flatMap(area => subtractXlsxRectangle(area,move.destination));
       if (transfer.length) {
         const shifted = transfer.map(area=>({ start:shift(area.start),end:shift(area.end) }));
         if (sheet === target && !isValidation(type) && !conditionalUsesFormula(element)) {
-          const extra = remaining.reduce((pieces,area)=>pieces.flatMap(piece=>subtract(piece,area)),shifted);
+          const extra = remaining.reduce((pieces,area)=>pieces.flatMap(piece=>subtractXlsxRectangle(piece,area)),shifted);
           setRanges(element,[...remaining,...extra]);
           changed.add(sheet.name);
           continue;

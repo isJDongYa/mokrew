@@ -60,21 +60,36 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   }, 'scan');
   const close = button(app.tr('close'), () => app.popups.close(true), 'x');
   controls.append(create, edit, deleteRule, up, down, rangePreview, close);
+  list.addEventListener('keydown',event=>{
+    if (!rules.length || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const target = event.key==='Home' ? 0 : event.key==='End' ? rules.length-1 : selected+(event.key==='ArrowDown' ? 1 : -1);
+    selected = Math.max(0,Math.min(rules.length-1,target));
+    editor.replaceChildren();
+    refresh();
+    list.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({block:'nearest'});
+  });
   function refresh() {
+    const keepFocus = list.contains(document.activeElement);
     list.replaceChildren(...rules.map((rule, index) => {
-      const item = button(describe(rule), () => { selected = index; editor.replaceChildren(); refresh() });
+      const description = describe(rule);
+      const item = button(description, () => { selected = index; editor.replaceChildren(); refresh() });
       item.className = 'sheet-conditional-rule';
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(index === selected));
-      item.setAttribute('aria-label', describe(rule));
+      item.setAttribute('aria-label',[description,label('优先级 ','Priority ')+rule.priority,rule.ranges.join(' '),
+        ...(rule.stopIfTrue ? [label('为真则停止','Stop if true')] : [])].join(' · '));
+      item.tabIndex = index===selected ? 0 : -1;
+      item.dataset.rulePriority = String(rule.priority);
       const paint = rule.differentialStyle?.fill?.foreground?.rgb ?? rule.differentialStyle?.fill?.background?.rgb;
       const swatch = element('span', 'sheet-conditional-swatch');
       if (paint) swatch.style.backgroundColor = '#' + paint.slice(-6);
-      item.replaceChildren(element('span', '', String(rule.priority)), swatch, element('span', '', describe(rule)),
+      item.replaceChildren(element('span', '', String(rule.priority)), swatch, element('span', '', description),
         element('small', 'muted', rule.ranges.join(' ')));
       item.toggleAttribute('data-stop', rule.stopIfTrue);
       return item;
     }));
+    if (keepFocus) list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({preventScroll:true});
     const rule = rules[selected];
     edit.disabled = deleteRule.disabled = rangePreview.disabled = !rule || pending;
     create.disabled = pending;

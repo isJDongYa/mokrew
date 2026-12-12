@@ -81,6 +81,10 @@ export function resolveXlsxThemeColor(theme, index, tint = 0) {
     return Object.freeze({ ...color, role, rgb: applyTint(color.rgb, tint), ...(tint ? { tint } : {}) });
 }
 
+export function xlsxThemePalette(theme) {
+    return THEME_INDEX_ROLES.map((role, index) => ({ role, index, color: '#' + resolveXlsxThemeColor(theme, index).rgb.slice(-6) }));
+}
+
 export function applyXlsxThemeColors(entries, command) {
     if (command.name !== undefined && (typeof command.name !== 'string' || !command.name.trim() || command.name.length > 64)) {
         throw new TypeError('Enter a workbook color scheme name of 1 to 64 characters');

@@ -6,7 +6,7 @@ import type { Workbench } from './web.js';
 type Mode = 'new' | 'compare';
 type Source = Pick<Parameters<typeof mountSheetView>[3], 'sheets' | 'definedNames' | 'referenceMode' | 'customViews'
   | 'read' | 'picture' | 'pictureUrl' | 'signal' | 'revision'>;
-type Choices = Source & { current: () => number; comparisonChanged: () => void };
+type Choices = Source & { current: () => number; comparisonChanged: () => void; focusPrimary():void };
 
 export function createSheetCompanion(app: Workbench, center: HTMLElement, key: string, options: Choices) {
   let viewport: HTMLElement | undefined;
@@ -49,6 +49,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     header.append(name,tools,button(app.tr('close'),() => {
       localStorage.removeItem(key);
       close();
+      options.focusPrimary();
     },'x','worksheet-companion-close'));
     const content = element('div','worksheet-companion-content');
     const statusTools = element('div','worksheet-companion-status sheet-status-tools');
@@ -71,7 +72,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
         return peer !== own ? peer : undefined;
       } } : {}),
       read:options.read, picture:options.picture, pictureUrl:options.pictureUrl,
-      async commit() {}, async commitValue() {}, selected() {}, drawing() {},
+      async commit() { return 'cancelled' }, async commitValue() {}, selected() {}, drawing() {},
     });
     options.comparisonChanged();
   }
@@ -81,6 +82,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
   return {
     open,
     primaryChanged() { view?.refreshComparison() },
+    restoreViewport() { view?.restoreViewport() },
     compareTo(own:string) {
       const peer = comparingIndex === undefined ? undefined : sheetId(comparingIndex);
       return peer !== own ? peer : undefined;

@@ -1083,7 +1083,7 @@ function evaluateSubtotal([selection, ...operands], current, context) {
             const model = context.sheetById.get(area.sheetId)?.model;
             if (!model) return error('#REF!');
             if (!visibility.has(area.sheetId)) {
-                const filtered = xlsxFilterEffectRows(model, context.sharedStrings);
+                const filtered = xlsxFilterEffectRows(model, context.sharedStrings,undefined,context.workbook.properties.dateSystem);
                 const hiddenRows = excludeHidden ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
                 visibility.set(area.sheetId, new Set([...filtered, ...hiddenRows]));
             }

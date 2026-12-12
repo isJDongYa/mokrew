@@ -102,10 +102,9 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
   await gridValue('Chart records','A2','Regional release figures');
   await hit('switch to native workbook editing','button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'),'mount the editable worksheet input');
-  const inputs = '.worksheet-formula > input';
-  await pressEnter(inputs+':first-child','A2');
+  await pressEnter('.worksheet-formula > input:first-child','A2');
   await until(() => evaluate('Boolean(' + ui(cell('A2')+'.worksheet-active-cell') + ')'),'select the actual title source cell');
-  await pressEnter(inputs+':last-child',updatedChartTitle);
+  await pressEnter('.worksheet-formula-input',updatedChartTitle);
   await gridValue('Chart records','A2',updatedChartTitle);
   await paintedCharts(updatedChartTitle,'edited');
   await saveDocument();

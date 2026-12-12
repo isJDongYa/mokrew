@@ -1,9 +1,13 @@
 import { sheetLimits } from '@mokrew/document/sheet-layout';
-import { applyXlsxWorksheetColumnPropertiesEdit, applyXlsxWorksheetRowPropertiesEdits } from './worksheetDimensionEditor.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readXlsxPartTree } from '../opc/partTrees.js';
+import { applyXlsxWorksheetColumnPropertiesEdits, applyXlsxWorksheetRowPropertiesEdits, xlsxOutlineVisibilityNamespace } from './worksheetDimensionEditor.js';
+import { resolveXlsxRows } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 
 type Axis = 'row' | 'column';
 type Dimension = { outlineLevel?: number; collapsed?: boolean; hidden?: boolean };
+type DimensionEdit = Dimension & { outlineManualHidden?: boolean };
 type Segment = Dimension & { first: number; last: number };
 type Worksheet = {
   rows: readonly (Dimension & { index: number })[];
@@ -49,17 +53,83 @@ export function projectXlsxWorksheetOutline(sheet: Worksheet | undefined): Group
   return sheet ? [...axisGroups(sheet,'row'),...axisGroups(sheet,'column')] : [];
 }
 
+function markedDimensions(entries: Map<string,Uint8Array>, part: string, axis: Axis): Set<number> {
+  const root = childOoxmlElements(readXlsxPartTree(entries,part),undefined,'worksheet')[0];
+  const marked = new Set<number>();
+  if (!root) return marked;
+  const ns = root.name.namespaceUri;
+  const section = firstOoxmlElement(root,ns,axis==='row' ? 'sheetData' : 'cols');
+  if (!section) return marked;
+  const hasFlag = (element: typeof section) => getOoxmlAttribute(element,xlsxOutlineVisibilityNamespace,'manualHidden')==='1';
+  if (axis==='row') {
+    for (const {index,element} of resolveXlsxRows(section,ns)) if (hasFlag(element)) marked.add(index);
+  } else {
+    for (const column of childOoxmlElements(section,ns,'col')) {
+      if (!hasFlag(column)) continue;
+      const first = Number(getOoxmlAttribute(column,undefined,'min')), last = Number(getOoxmlAttribute(column,undefined,'max'));
+      if (!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first<1||last>sheetLimits.columns) continue;
+      for (let index=first;index<=last;index++) marked.add(index);
+    }
+  }
+  return marked;
+}
+
+function outlineCoverage(groups: Group[]) {
+  const ranges = [...groups].sort((a,b)=>a.first-b.first);
+  let groupIndex = 0, coveredThrough = 0;
+  return (index: number) => {
+    while (ranges[groupIndex] && ranges[groupIndex]!.first<=index) {
+      coveredThrough = Math.max(coveredThrough,ranges[groupIndex++]!.last);
+    }
+    return index<=coveredThrough;
+  };
+}
+
+function outlineVisibilityChanges(segments: Segment[], groups: Group[], next: Group[], marked: Set<number>): Map<number,DimensionEdit> {
+  const edits = new Map<number,DimensionEdit>();
+  const previouslyHidden = outlineCoverage(groups.filter(group=>group.collapsed));
+  const outlineHidden = outlineCoverage(next);
+  for (const segment of segments) {
+    if (!segment.outlineLevel) continue;
+    const wasMarked = marked.has(segment.first);
+    const wasInCollapsedGroup = previouslyHidden(segment.first);
+    const manuallyHidden = segment.hidden===true && (wasMarked || !wasInCollapsedGroup);
+    const covered = outlineHidden(segment.first);
+    const hidden = covered || manuallyHidden;
+    const preserve = covered && manuallyHidden;
+    if (Boolean(segment.hidden)===hidden && wasMarked===preserve) continue;
+    for (let index=segment.first;index<=segment.last;index++) edits.set(index,{hidden,outlineManualHidden:preserve});
+  }
+  const nextMarkers = new Set(next.map(group=>group.summary));
+  const markers = [...new Set(groups.map(group=>group.summary))].sort((a,b)=>a-b);
+  let segmentIndex = 0;
+  for (const index of markers) {
+    while (segments[segmentIndex] && segments[segmentIndex]!.last<index) segmentIndex++;
+    const segment = segments[segmentIndex];
+    const before = segment && contains(segment,index) && Boolean(segment.collapsed);
+    const flag = nextMarkers.has(index);
+    if (Boolean(before)!==flag) edits.set(index,{...edits.get(index),collapsed:flag});
+  }
+  return edits;
+}
+
 export function applyXlsxWorksheetOutline(entries: Map<string,Uint8Array>, command: Record<string,unknown>): readonly string[] {
   const { sheetId, axis, action } = command;
   const first = Number(command.first), last = Number(command.last), level = Number(command.level);
-  if (typeof sheetId!=='string' || (axis!=='row' && axis!=='column')
-    || !['group','ungroup','expand','collapse'].includes(String(action)) || !Number.isSafeInteger(first) || !Number.isSafeInteger(last)
-    || first<1 || last<first || last>lastIndex(axis) || last-first>=1_000) throw new Error('请输入 1000 项以内的连续行或列。');
-  const sheet: Worksheet = parseXlsxWorksheetModel(entries,sheetId,{});
+  if (typeof sheetId!=='string' || (axis!=='row' && axis!=='column')) throw new Error('请选择行或列的大纲。');
+  if (action!=='showLevel' && (!['group','ungroup','expand','collapse'].includes(String(action)) || !Number.isSafeInteger(first)
+    || !Number.isSafeInteger(last) || first<1 || last<first || last>lastIndex(axis) || last-first>=1_000)) {
+    throw new Error('请输入 1000 项以内的连续行或列。');
+  }
+  const sheet: Worksheet & {partPath: string} = parseXlsxWorksheetModel(entries,sheetId,{});
   const segments = axisSegments(sheet,axis);
   const groups = axisGroups(sheet,axis);
-  const dimensions: Map<number,Pick<Dimension,'outlineLevel'|'hidden'|'collapsed'>> = new Map();
-  if (action==='group' || action==='ungroup') {
+  let dimensions = new Map<number,DimensionEdit>();
+  if (action==='showLevel') {
+    const maximum = groups.reduce((highest,group)=>Math.max(highest,group.level),0);
+    if (!maximum || !Number.isSafeInteger(level) || level<1 || level>maximum+1) throw new Error('该大纲级别不可用。');
+    dimensions = outlineVisibilityChanges(segments,groups,groups.filter(group=>group.level>=level),markedDimensions(entries,sheet.partPath,axis));
+  } else if (action==='group' || action==='ungroup') {
     if (groups.some(group=>group.collapsed && group.first<=last && group.last>=first)) {
       throw new Error('请先展开相交的分组，再更改分组层级。');
     }
@@ -74,24 +144,19 @@ export function applyXlsxWorksheetOutline(entries: Map<string,Uint8Array>, comma
     if (!group) throw new Error('该分组已经更改。');
     const hide = action==='collapse';
     if (group.collapsed===hide) return [];
-    const descendants = groups.filter(item=>item!==group && item.collapsed && item.level>group.level
-      && item.first>=group.first && item.last<=group.last);
-    const ancestor = groups.some(item=>item.level<group.level && item.collapsed && item.first<=group.first && item.last>=group.last);
-    for (let index=first;index<=last;index++) {
-      dimensions.set(index,{hidden:hide || ancestor || descendants.some(item=>contains(item,index))});
-    }
-    const sharedMarker = groups.some(item=>item!==group && item.collapsed && item.summary===group.summary);
-    dimensions.set(group.summary,{...dimensions.get(group.summary),collapsed:hide || sharedMarker});
+    const next = groups.filter(item=>item===group ? hide : item.collapsed);
+    dimensions = outlineVisibilityChanges(segments,groups,next,markedDimensions(entries,sheet.partPath,axis));
   }
   if (!dimensions.size) return [];
   if (axis==='row') return applyXlsxWorksheetRowPropertiesEdits(entries,[...dimensions].map(([row,edit])=>({sheetId,row,...edit})));
-  const sameProperties = (one: Dimension, two: Dimension) =>
-    one.outlineLevel===two.outlineLevel && one.hidden===two.hidden && one.collapsed===two.collapsed;
-  const edits: (Dimension & {min:number;max:number})[] = [];
+  const sameProperties = (one: DimensionEdit, two: DimensionEdit) =>
+    one.outlineLevel===two.outlineLevel && one.hidden===two.hidden && one.collapsed===two.collapsed
+    && one.outlineManualHidden===two.outlineManualHidden;
+  const edits: (DimensionEdit & {min:number;max:number})[] = [];
   for (const [column,edit] of [...dimensions].sort(([a],[b])=>a-b)) {
     const previous = edits.at(-1);
     if (previous && previous.max+1===column && sameProperties(previous,edit)) previous.max=column;
     else edits.push({min:column,max:column,...edit});
   }
-  return [...new Set(edits.flatMap(edit=>applyXlsxWorksheetColumnPropertiesEdit(entries,{sheetId,...edit})))];
+  return applyXlsxWorksheetColumnPropertiesEdits(entries,edits.map(edit=>({sheetId,...edit})));
 }

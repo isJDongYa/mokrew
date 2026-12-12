@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {unzipSync} from 'fflate';
 import {assertNativeCheckboxPackage,checkboxLabel,formCheckboxFixture,returnCell} from './check-xlsx-form-controls.mjs';
 
 export const formCheckboxFixtures=[formCheckboxFixture];
 
 export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDocument,evaluate,ui,until,shot,hit,mouseClick,
-  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,gridValue,passed}) {
+  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,gridValue,passed,activeDocument,host}) {
   const path=join(project,formCheckboxFixture);
   const original=readFileSync(path);
   const grid='.worksheet-grid:not([hidden])';
@@ -68,6 +69,15 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await gridValue('Choice board','A4','Gate sample');
   await mouseClick(checkbox);
   await state(true);
+  await hit('undo changing the form checkbox','button[aria-label="撤销"]:not(:disabled)');
+  await state(false);
+  await gridValue('Survey return','B4','FALSE');
+  await gridValue('Survey return','C4','Pending');
+  await hit('redo the binding and formula update','button[aria-label="重做"]:not(:disabled)');
+  await gridValue('Survey return','B4','TRUE');
+  await gridValue('Survey return','C4','Accepted');
+  await gridValue('Choice board','A4','Gate sample');
+  await state(true);
   await saveDocument();
   assertNativeCheckboxPackage(original,readFileSync(path));
 
@@ -82,6 +92,34 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(path,join(savedChecklistSamples,formCheckboxFixture));
   }
+  await gridValue('Choice board','A4','Gate sample');
+  await hit('edit the reopened native form','button.document-mode[aria-label="编辑"]');
+  await state(true);
+  await hit('open worksheet protection',tab('审阅'));
+  await hit('protect the worksheet hosting the checkbox',button('保护工作表'));
+  await state(true,true);
+  const blocked = async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const guarded = await blocked();
+  assert.ok(await evaluate(ui(checkbox)+'?.getAttribute("aria-description").includes("工作表保护")'));
+  await mouseClick(checkbox);
+  await gridValue('Survey return','B4','TRUE');
+  await gridValue('Survey return','C4','Accepted');
+  assert.equal((await blocked()).revision,guarded.revision);
+  await gridValue('Choice board','A4','Gate sample');
+  await hit('undo sheet protection',button('撤销'));
+  await state(true);
+  await hit('redo sheet protection',button('重做'));
+  await state(true,true);
+  await saveDocument();
+  await reopenSavedOffice(formCheckboxFixture,grid);
+  await hit('enter editing to recheck native protection','button.document-mode[aria-label="编辑"]');
+  await state(true,true);
+  assert.ok(await evaluate(ui(checkbox)+'?.getAttribute("aria-description").includes("工作表保护")'));
+  await gridValue('Survey return','C4','Accepted');
+  const native = unzipSync(readFileSync(path));
+  assert.match(Buffer.from(native['xl/worksheets/sheet1.xml']).toString(),/<(?:\w+:)?sheetProtection\b/u);
+  if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-visual-102-protected-control-reopened.xlsx'));
+  console.log('XLSX-102: an actual checkbox updates its linked value and formula, while native sheet protection disables it with a reason after reopen.');
   await toggleMax(false);
   await resize(1280,900);
   passed('XLSX-E238','XLSX-E239');

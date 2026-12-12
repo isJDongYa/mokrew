@@ -82,7 +82,7 @@ function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | str
 }
 
 function planGestureFill(rows: ReadonlyMap<number,Row>, sheet: string, source: Range, target: Range,
-  visible: (row: number,column: number) => boolean, series: boolean): DocumentFields[] {
+  visible: (row: number,column: number) => boolean, series: boolean, paste: 'all'|'formats'|'formulas'): DocumentFields[] {
   if (!covers(target,source.start) || !covers(target,source.end)) throw new RangeError('The original cells must be inside the fill range');
   const height = source.end.row-source.start.row+1;
   const width = source.end.column-source.start.column+1;
@@ -102,7 +102,7 @@ function planGestureFill(rows: ReadonlyMap<number,Row>, sheet: string, source: R
     if (covers(source,destination) || !visible(row,column)) continue;
     const origin = {row:repeat(row,source.start.row,height),column:repeat(column,source.start.column,width)};
     const cell = ref(destination);
-    commands.push({ kind:'sheet.copyCell',sourceSheetId:sheet,destinationSheetId:sheet,sourceCell:ref(origin),destinationCell:cell,paste:'all' });
+    commands.push({ kind:'sheet.copyCell',sourceSheetId:sheet,destinationSheetId:sheet,sourceCell:ref(origin),destinationCell:cell,paste });
     const value = functions.get(vertical ? column : row)?.(destination[seedAxis]-source.start[seedAxis]);
     if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('The filled value exceeds the numeric range');
     if (value !== undefined && value !== cellAt(rows,origin)?.rawValue) commands.push({ kind:'sheet.setCell',sheet,cell,value });
@@ -121,9 +121,24 @@ export function planXlsxFill(rows: ReadonlyMap<number, Row>, axes: Layout, dateS
     || axes.rows.size(row)>0 && axes.columns.size(column)>0;
   const commands: DocumentFields[] = [];
   const mode = request.mode;
-  if (mode === 'repeat' || mode === 'series') return {
-    range:ref(target.start)+':'+ref(target.end),commands:planGestureFill(rows,sheet,source,target,visible,mode === 'series'),
-  };
+  if (mode === 'shrink') {
+    if (members(source)>1_000 || ref(source.start)!==ref(target.start) || !covers(source,target.end)
+      || source.end.row!==target.end.row && source.end.column!==target.end.column) {
+      throw new RangeError('The retained cells must be a leading part of the fill selection');
+    }
+    for (let row=source.start.row; row<=source.end.row; row++) for (let column=source.start.column; column<=source.end.column; column++) {
+      const cell = {row,column};
+      if (!covers(target,cell) && visible(row,column) && hasValue(cellAt(rows,cell))) {
+        commands.push({kind:'sheet.setCell',sheet,cell:ref(cell),value:null});
+      }
+    }
+    return {range:ref(target.start)+':'+ref(target.end),commands};
+  }
+  if (mode === 'repeat' || mode === 'series' || mode === 'formats' || mode === 'unformatted') {
+    const paste = mode === 'formats' ? 'formats' : mode === 'unformatted' ? 'formulas' : 'all';
+    const series = mode === 'series' || mode === 'unformatted' && request.sequence === true;
+    return {range:ref(target.start)+':'+ref(target.end),commands:planGestureFill(rows,sheet,source,target,visible,series,paste)};
+  }
   if (!['linear','growth','date'].includes(String(mode))) throw new RangeError('Invalid worksheet series mode');
   if (target.start.row !== target.end.row && target.start.column !== target.end.column) throw new RangeError('Select a single row or column for a series');
   const seed = rows.get(target.start.row)?.cells.find(cell=>cell.column===target.start.column);

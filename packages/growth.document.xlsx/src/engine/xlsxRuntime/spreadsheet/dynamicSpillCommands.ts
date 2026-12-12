@@ -2,6 +2,7 @@
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula, serializeXlsxFormula } from './formulaLanguage.js';
 import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
+import { xlsxRangeMoveBounds } from './rangeMove.js';
 
 const arrayNamespaces = new Set(['FILTER','SORT']);
 const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL']);
@@ -32,6 +33,17 @@ export function prepareXlsxSpillCommand(ast, command) {
     if (command.kind === 'sheet.setRange' && Array.isArray(command.values) && command.values.length && command.values[0]?.length) {
         const touched = inspect(command.sheet,command.startCell,{ rows:command.values.length, cols:command.values[0].length });
         if (touched) throw new Error(`XLSX spill anchor ${touched.reference} must be edited individually`);
+    } else if (command.kind === 'sheet.moveRange' || command.kind === 'sheet.copyRange') {
+        const {sourceSheetId,destinationSheetId,source,destination,height,width,axis} = xlsxRangeMoveBounds(command);
+        if (sourceSheetId === destinationSheetId && source.start.row === destination.start.row && source.start.column === destination.start.column) {
+            return {command};
+        }
+        if (axis && ['formats','validation','column-widths'].includes(command.paste)) return {command};
+        const area = {rows:height,cols:width};
+        const target = inspect(destinationSheetId,formatXlsxCellReference(destination.start),area);
+        if (target) throw new Error(`XLSX spill anchor ${target.reference} must be edited individually`);
+        const original = axis && command.paste==='values' ? undefined : inspect(sourceSheetId,formatXlsxCellReference(source.start),area);
+        if (original) throw new Error(`XLSX spill range ${original.formula.range.reference} contains a dynamic array. Copy its results with Values only.`);
     } else if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell' && ['all','formulas','values',undefined].includes(command.paste)) {
         const touched = inspect(command.destinationSheetId,command.destinationCell);
         if (touched) {

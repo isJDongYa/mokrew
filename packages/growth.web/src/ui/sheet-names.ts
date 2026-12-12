@@ -69,7 +69,30 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       row.dataset.scope = current;
       const caption = element('div','sheet-name-target');
       const expression=stringValue(record.formula);
-      caption.append(element('strong','',name),element('span','',expression));
+      const reference = input(local('引用位置','Refers to')+' · '+name,expression);
+      const referenceControls = element('div','sheet-name-reference');
+      const newReference = () => reference.value.trim().replace(/^=/u,'');
+      const applyReference = button(local('更新引用','Update reference'),() => void run({
+        kind:'workbook.upsertDefinedName',name,scopeSheetId:current || undefined,formula:newReference(),
+      }),'check','flat-button');
+      const updateReferenceState = () => { applyReference.disabled = !newReference() || newReference()===expression };
+      reference.addEventListener('input',updateReferenceState);
+      reference.addEventListener('change',updateReferenceState);
+      reference.addEventListener('keydown',event=>{
+        if (event.isComposing) return;
+        if (event.key==='Enter') {
+          event.preventDefault();
+          applyReference.click();
+        } else if (event.key==='Escape' && reference.value!==expression) {
+          event.preventDefault();
+          event.stopPropagation();
+          reference.value = expression;
+          updateReferenceState();
+        }
+      });
+      updateReferenceState();
+      referenceControls.append(reference,applyReference);
+      caption.append(element('strong','',name),referenceControls);
       caption.title=expression;
       const next = scope(current,local('作用域','Scope')+' · '+name);
       const update = button(local('更改作用域','Change scope'),() => void run({

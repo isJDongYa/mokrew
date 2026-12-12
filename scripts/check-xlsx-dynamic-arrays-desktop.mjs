@@ -7,7 +7,7 @@ import { unzipSync } from 'fflate';
 const name = 'xlsx-69-native-dynamic-lab-arrays.xlsx';
 export const xlsxDynamicArraysFixtures = [name];
 const cell = ref => `.worksheet-grid td[data-cell="${ref}"]`;
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 const address = '.worksheet-formula > input:first-child';
 
 export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,

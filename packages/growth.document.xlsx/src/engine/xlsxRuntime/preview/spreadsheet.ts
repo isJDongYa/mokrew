@@ -241,7 +241,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
     const tables = (options.worksheetModel?.tables ?? []).map(table => ({
         id: table.id, name: table.name, displayName: table.displayName, range: table.range,
         headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount, totalsRowShown: table.totalsRowShown,
-        autoFilter: table.autoFilter, columns: table.columns.map(column => ({ ...column })),
+        autoFilter: table.autoFilter, filter: table.filter, columns: table.columns.map(column => ({ ...column })),
         ...(table.style ? { style: { ...table.style }, styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, table.style.name, false) } : {}),
     }));
@@ -345,6 +345,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         drawings: (options.drawings ?? []).filter(drawing => !drawing.hidden).map((drawing) => ({
             id: drawing.id, kind: drawing.kind, name: drawing.name, anchor: drawing.anchor,
             anchorSource: drawing.anchorSource,
+            ...(drawing.rotation===undefined ? {} : {rotation:drawing.rotation}),
             ...(drawing.alt ? { alt: drawing.alt } : {}),
             ...(drawing.title ? { title: drawing.title } : {}),
             ...(drawing.tree ? { tree: drawing.tree } : {}),
@@ -829,6 +830,8 @@ export function previewCellStyle(style, numberFormatEvaluation) {
         fontWeight: style.font.bold ? 700 : 400,
         fontStyle: style.font.italic ? 'italic' : 'normal',
         ...(fontColor ? { color: cssColor(fontColor) } : {}),
+        fontColorSource: style.font.color,
+        ...(fill ? { fillColorSource: style.fill.foreground } : {}),
         ...(fill ? { backgroundColor: cssColor(fill) } : pattern ?? {}),
         ...(gradient ? { backgroundImage: gradient } : {}),
         namedStyle: style.namedStyle?.name,

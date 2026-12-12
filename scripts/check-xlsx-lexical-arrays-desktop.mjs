@@ -7,7 +7,7 @@ const name = 'xlsx-76-native-lexical-closures.xlsx';
 export const xlsxLexicalArraysFixtures = [name];
 const cell = ref => `.worksheet-grid td[data-cell="${ref}"]`;
 const address = '.worksheet-formula > input:first-child';
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 
 export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
   gridValue, project, host, tree, ui, hit, pressEnter, resize, shot, passed, savedChecklistSamples }) {

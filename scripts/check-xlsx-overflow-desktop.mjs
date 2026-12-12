@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 const name = 'xlsx-50-depth-review-numeric-overflow.xlsx';
 export const xlsxOverflowFixtures = [name];
 const cell = ref => `.worksheet-grid td[data-cell="${ref}"]`;
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 
 export async function checkXlsxOverflow({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
   hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, tree }) {

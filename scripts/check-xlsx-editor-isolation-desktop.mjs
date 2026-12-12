@@ -12,8 +12,8 @@ const chart=grid+' .worksheet-drawing[data-chart-preview]';
 const box='.worksheet-formula > input:first-child';
 const edit='.document-mode[aria-label="编辑"]';
 const zoom='.sheet-status-tools input[data-zoom]';
-const input='.worksheet-active-cell input';
-const formulaField='.worksheet-formula > input:last-child';
+const input='.worksheet-editing .worksheet-cell-input';
+const formulaField='.worksheet-formula-input';
 const openRow=(path)=>'.file-row[data-path='+JSON.stringify(path)+']';
 const tabFor=(path)=>'.tab button.title[title='+JSON.stringify(path)+']';
 export const xlsxEditorIsolationFixtures=[simple,charted];
@@ -82,15 +82,14 @@ export async function checkXlsxEditorIsolation({activeDocument,evaluate,until,hi
   await call('Input.insertText',{text:'F8'});
   await key('Enter');
   await wait(sheetCell('F8')+'.worksheet-active-cell','keyboard name box selects F8');
-  await tabTo(grid+' .worksheet-scroll');
+  await tabTo(grid+' .worksheet-cell-input');
   await key('F2');
   await wait(input,'keyboard opens the in-cell editor');
   await key('a',modifier);
   await call('Input.insertText',{text:'Keyboard round trip'});
   await key('Enter');
   await gridValue(firstName,'F8','Keyboard round trip');
-  await tabTo('.office-quick-actions button[aria-label="保存"]');
-  await key('Enter');
+  await key('s',modifier);
   await until(async()=>!(await status(first)).dirty && !readFileSync(paths[0]).equals(originals[0]),
     'keyboard activation of Save writes the native workbook to disk');
   const keyboardSaved=open(paths[0],readFileSync(paths[0]));
@@ -117,7 +116,7 @@ export async function checkXlsxEditorIsolation({activeDocument,evaluate,until,hi
   const second=await activeDocument();
   assert.notEqual(first,second);
   await hit('select native Outline report','.worksheet-tab[aria-label="Outline report"]');
-  await hit('edit the second workbook',edit);
+  if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('edit the second workbook',edit);
   await wait('.worksheet-formula-editing','second workbook editable');
   await gridValue('Outline report','A1');
   assert.equal(await evaluate('getComputedStyle('+ui(grid)+').zoom'),'1');
@@ -131,12 +130,12 @@ export async function checkXlsxEditorIsolation({activeDocument,evaluate,until,hi
 
   await activate(paths[0]);
   assert.equal(await activeDocument(),first);
-  await wait(sheetCell('E6')+'.worksheet-active-cell','first workbook restores edit selection');
+  await wait(sheetCell('E7')+'.worksheet-active-cell','first workbook restores the selection after its Enter commit');
   await gridValue(firstName,'E6','First file draft only');
   assert.equal(await evaluate('getComputedStyle('+ui(grid)+').zoom'),'1.25');
   await activate(paths[1]);
   assert.equal(await activeDocument(),second);
-  await wait(sheetCell('D188')+'.worksheet-active-cell','second workbook restores edit selection');
+  await wait(sheetCell('D189')+'.worksheet-active-cell','second workbook restores the selection after its Enter commit');
   await gridValue('Outline report','D188','Second file draft only');
   assert.equal(await evaluate('getComputedStyle('+ui(grid)+').zoom'),'0.85');
   await shot('xlsx-same-name-file-second-draft');

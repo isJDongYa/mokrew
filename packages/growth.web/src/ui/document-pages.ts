@@ -90,8 +90,8 @@ function storedSlideViewport(key: string | undefined): SlideViewport | undefined
   } catch { /* Use the initial page for a damaged view preference. */ }
 }
 
-export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void) {
-  let scale = Math.min(300, Math.max(25, Number(localStorage.getItem(storage)) || 100));
+export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void, initial = 100) {
+  let scale = Math.min(300, Math.max(25, Number(localStorage.getItem(storage)) || initial));
   const tools = element('div', 'page-controls zoom-controls');
   const field = input(app.tr('zoomLevel'));
   field.dataset.zoom = '';

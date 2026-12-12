@@ -64,6 +64,59 @@ export function parseXlsxRichString(element, namespaceUri, stableId) {
         ...(parsedPhoneticProperties ? { phoneticProperties: parsedPhoneticProperties } : {}),
     });
 }
+
+function splitRuns(runs, offset) {
+    const before = [], after = [];
+    let cursor = 0;
+    for (const run of runs) {
+        const end = cursor + run.text.length;
+        if (end <= offset) before.push(run);
+        else if (cursor >= offset) after.push(run);
+        else {
+            before.push({ ...run, text: run.text.slice(0,offset-cursor) });
+            after.push({ ...run, text: run.text.slice(offset-cursor) });
+        }
+        cursor = end;
+    }
+    return [before,after];
+}
+
+function joinRuns(runs) {
+    const joined = [];
+    for (const run of runs) {
+        if (!run.text) continue;
+        const previous = joined.at(-1);
+        if (previous && previous.properties === run.properties && previous.preserveSpace === run.preserveSpace) {
+            joined[joined.length-1] = { ...previous, text: previous.text + run.text };
+        } else joined.push(run);
+    }
+    return joined;
+}
+
+export function editXlsxRichString(source, edits, desired) {
+    if (!Array.isArray(edits) || !source || (source.kind !== 'rich' && !source.phoneticRuns?.length)) {
+        throw new Error('找不到待编辑的富文本单元格 / The rich-text cell is unavailable');
+    }
+    let { text, runs, phoneticRuns } = source;
+    for (const edit of edits) {
+        const { start, end, text: inserted } = edit ?? {};
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > text.length
+            || typeof inserted !== 'string') throw new RangeError('Invalid XLSX rich-text edit');
+        if (source.kind === 'rich') {
+            const [before, rest] = splitRuns(runs,start);
+            const [, after] = splitRuns(rest,end-start);
+            const style = before.at(-1) ?? rest[0];
+            runs = joinRuns([...before,...(inserted ? [{...style,text:inserted}] : []),...after]);
+        }
+        const shift = inserted.length - (end-start);
+        phoneticRuns = (phoneticRuns ?? []).flatMap(run => end <= run.start ? [{...run,start:run.start+shift,end:run.end+shift}]
+            : start >= run.end ? [run] : []);
+        text = text.slice(0,start)+inserted+text.slice(end);
+    }
+    if (text !== desired) throw new Error('富文本草稿与当前单元格不一致 / The rich-text draft no longer matches the cell');
+    return { ...source, text, runs, phoneticRuns };
+}
+
 export function createXlsxRichStringElement(prefix, namespaceUri, localName, edit) {
     validateXlsxRichStringEdit(edit);
     const element = ooxmlElement(ooxmlName(prefix, localName, namespaceUri));

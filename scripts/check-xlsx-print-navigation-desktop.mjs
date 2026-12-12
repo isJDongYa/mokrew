@@ -186,7 +186,7 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
   await until(() => evaluate('Boolean(' + ui(grid('C3') + '.worksheet-active-cell') + ')'), 'selected editable C3');
   const id = await activeDocument();
   const before = (await host.runtime.dispatch('document.status', { id })).revision;
-  await pressEnter('.worksheet-formula > input:last-child', '417');
+  await pressEnter('.worksheet-formula-input', '417');
   await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > before, 'native cell update');
   await host.runtime.dispatch('document.command', { id, command: { kind: 'document.batch', commands: [
     { kind: 'sheet.setRowProperties', sheetId: sheet.id, row: 4, hidden: true },

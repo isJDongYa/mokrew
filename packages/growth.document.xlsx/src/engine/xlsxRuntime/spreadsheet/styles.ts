@@ -140,11 +140,16 @@ export function xlsxPresetTableStyles() {
     return predefinedTables;
 }
 
-export function availableXlsxCellStyles(styles) {
-    const source = styles?.namedStyles ?? [];
+export function availableXlsxCellStyles(styles, theme) {
+    const model = styles ?? defaultXlsxStylesModel();
+    const source = model.namedStyles;
     const names = new Set(source.map(style => style.name.toLocaleLowerCase('und')));
-    return [...source, ...Array.from(xlsxPresetCellStyles()).filter(([name]) => !names.has(name))
-        .map(([, style]) => ({ name: style.name, hidden: false, builtinId: style.builtinId }))];
+    const authored = source.map(style => ({ ...style, preview: resolveStyleResources(model, theme,
+        model.cellStyleFormats[style.xfId] ?? DEFAULT_FORMAT, 0, style) }));
+    const presets = Array.from(xlsxPresetCellStyles()).filter(([name]) => !names.has(name))
+        .map(([, style]) => ({ name: style.name, hidden: false, builtinId: style.builtinId,
+            preview: resolveStyleResources(style.styles, theme, style.parent, 0) }));
+    return [...authored, ...presets];
 }
 
 export function resolveXlsxTableStyle(styles, theme, name, pivot) {
@@ -185,6 +190,10 @@ export function resolveXlsxStyle(styles, theme, styleIndex = 0) {
     const namedStyle = direct.xfId === undefined
         ? undefined
         : model.namedStyles.find(({ xfId }) => xfId === direct.xfId);
+    return resolveStyleResources(model, theme, combined, styleIndex, namedStyle);
+}
+
+function resolveStyleResources(model, theme, combined, styleIndex, namedStyle) {
     const font = model.fonts[combined.fontId] ?? DEFAULT_FONT;
     const fill = model.fills[combined.fillId] ?? DEFAULT_FILL;
     const border = model.borders[combined.borderId] ?? DEFAULT_BORDER;
@@ -532,7 +541,7 @@ function resolveColor(color, theme, colors) {
     if (color.kind === 'rgb')
         return Object.freeze({ ...color, rgb: color.tint ? applyXlsxColorTint(color.rgb, color.tint) : color.rgb });
     if (color.kind === 'theme')
-        return resolveXlsxThemeColor(theme, color.index, color.tint ?? 0);
+        return Object.freeze({ ...color, ...resolveXlsxThemeColor(theme, color.index, color.tint ?? 0) });
     if (color.kind === 'indexed') {
         const rgb = colors.indexed[color.index] ?? INDEXED_COLORS[color.index] ?? 'FF000000';
         return Object.freeze({ ...color, rgb: color.tint ? applyXlsxColorTint(rgb, color.tint) : rgb, unresolved: !colors.indexed[color.index] && !INDEXED_COLORS[color.index] });

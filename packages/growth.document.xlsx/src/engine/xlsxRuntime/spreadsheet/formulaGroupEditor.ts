@@ -15,6 +15,27 @@ const contains=(range,cell)=>cell.row>=range.start.row&&cell.row<=range.end.row
   && cell.column>=range.start.column&&cell.column<=range.end.column;
 function byReference(sheet,reference) { return sheet.cells.find(item=>item.reference===reference); }
 
+export function assertXlsxArrayWriteRange(ast,command) {
+  const single = ['sheet.setCell','sheet.setTypedCell','sheet.setSharedString','sheet.setRichValue'].includes(command.kind);
+  if (!single && command.kind!=='sheet.setRange') return;
+  const key = command.sheetId ?? command.sheet;
+  const metadata = ast.workbook.sheets.find(sheet=>sheet.id===key || sheet.name===key);
+  const sheet = metadata && ast.worksheets.get(metadata.id);
+  const reference = single ? command.cell : command.startCell;
+  if (!sheet || typeof reference!=='string') return;
+  const height = single ? 1 : command.values?.length;
+  const width = single ? 1 : command.values?.[0]?.length;
+  if (!height || !width) return;
+  const start = parseXlsxCellReference(reference);
+  const end = {row:start.row+height-1,column:start.column+width-1};
+  const write = {start,end};
+  for (const {formula} of sheet.cells) {
+    if (formula?.kind!=='array' || !overlaps(formula.range,write)) continue;
+    if (contains(write,formula.range.start) && contains(write,formula.range.end)) continue;
+    throw new Error('不能修改传统数组公式的一部分 '+formula.range.reference+'。请打开“编辑公式组”或选择整个结果区域。');
+  }
+}
+
 export function xlsxFormulaGroup(ast,sheetId,address) {
   const sheet=ast.worksheets.get(sheetId);
   if(!sheet || sheet.opaqueSource) throw new Error('找不到公式所在的工作表');

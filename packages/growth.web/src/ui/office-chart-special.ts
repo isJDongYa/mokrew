@@ -1,4 +1,6 @@
 import { object, records, stringValue } from './office-ribbon.js';
+import { chartPoint } from './office-chart-hit.js';
+import type { ChartHitList } from './office-chart-hit.js';
 
 type Fields = Record<string, unknown>;
 type Trendline = { type: string; displayEquation: boolean; equationLabel?: string; intercept?: number };
@@ -93,12 +95,16 @@ export function chartDateAxis(chart: Fields, series: ChartSeries[]) {
   return { ratio(value: unknown) { const day = serial(value); return day === undefined ? undefined : (day - min) / (max - min) }, label: dateLabel };
 }
 
-export function paintRadarChart(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], palette: string[]) {
+export function paintRadarChart(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
+  palette: string[],hits?:ChartHitList) {
   const first = series[0];
   if (!first || first.values.length < 3) return;
   const count = first.values.length;
   const labels = first.labels;
   const centerX = width / 2, centerY = (height + 24) / 2, radius = Math.min(width * .3, height * .35);
+  hits?.push({kind:'plot',box:[centerX-radius,centerY-radius,radius*2,radius*2]},
+    {kind:'axis',box:[centerX-radius-20,centerY-radius-24,radius*2+40,radius*2+48],label:'category',
+      contains:(x,y)=>Math.hypot(x-centerX,y-centerY)>radius && Math.hypot(x-centerX,y-centerY)<=radius+26});
   const max = Math.max(1, ...series.flatMap(item => item.values));
   const point = (index: number, fraction: number) => {
     const angle = index / count * 2 * Math.PI - Math.PI / 2;
@@ -125,14 +131,21 @@ export function paintRadarChart(context: CanvasRenderingContext2D, width: number
     const points = item.values.map((value, index) => point(index, Math.max(0, value) / max));
     context.strokeStyle = context.fillStyle = palette[index % palette.length]!;
     polygon(points);
-    for (const [x, y] of points) { context.beginPath(); context.arc(x, y, 3.5, 0, 2 * Math.PI); context.fill() }
+    for (const [number,[x,y]] of points.entries()) {
+      context.beginPath(); context.arc(x,y,3.5,0,2*Math.PI); context.fill();
+      chartPoint(hits,item.index,number,item.labels[number],x-5,y-5,10,10);
+    }
   }
 }
 
-export function paintStockChart(context: CanvasRenderingContext2D, width: number, height: number, chart: Fields, series: ChartSeries[]) {
+export function paintStockChart(context: CanvasRenderingContext2D, width: number, height: number, chart: Fields,
+  series: ChartSeries[],hits?:ChartHitList) {
   if (series.length < 3) return;
   const high = series.at(-3)!, low = series.at(-2)!, close = series.at(-1)!;
   const left = 58, right = width - 29, top = 51, bottom = height - 44;
+  hits?.push({kind:'plot',box:[left,top,right-left,bottom-top]},
+    {kind:'axis',box:[0,top,left,bottom-top],label:'value'},
+    {kind:'axis',box:[left,bottom,right-left,27],label:'category'});
   const dates = chartDateAxis(chart, series);
   const length = Math.min(high.values.length, low.values.length, close.values.length);
   const min = Math.min(...low.values), max = Math.max(...high.values);
@@ -152,6 +165,9 @@ export function paintStockChart(context: CanvasRenderingContext2D, width: number
     const closeAt = y(close.values[index]!);
     context.beginPath(); context.moveTo(x, y(high.values[index]!)); context.lineTo(x, y(low.values[index]!));
     context.moveTo(x, closeAt); context.lineTo(x + 9, closeAt); context.stroke();
+    chartPoint(hits,high.index,index,label,x-4,y(high.values[index]!)-4,8,8);
+    chartPoint(hits,low.index,index,label,x-4,y(low.values[index]!)-4,8,8);
+    chartPoint(hits,close.index,index,label,x,closeAt-4,10,8);
     context.fillStyle = '#5a6878'; context.textAlign = 'center';
     context.fillText(dates?.label(label) || label || '', x, bottom + 17, 100);
   }
@@ -159,4 +175,5 @@ export function paintStockChart(context: CanvasRenderingContext2D, width: number
   if (chart.seriesLegend !== true || !Object.keys(legend).length) return;
   context.fillStyle = '#334052'; context.textAlign = 'left';
   context.fillText(series.map(item => item.label).filter(Boolean).join(' · '), left, height - 8, width - left - 20);
+  hits?.push({kind:'legend',box:[left-3,height-22,width-left-20,20]});
 }

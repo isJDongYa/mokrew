@@ -5,22 +5,30 @@ import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
 
 export type SheetFindHit = { sheet: string; name: string; ref: string; text: string; formula: boolean;
-  replacement?: string; issue?: 'protected' | 'formula-syntax' | 'unsupported' | 'unchanged'; command?: Fields };
+  replacement?: string; issue?: 'protected' | 'formula-syntax' | 'unsupported' | 'unchanged' | 'validation';
+  detail?: string; command?: Fields };
 type SheetSearch = {
   initial?: string;
   selection?: SheetSelection;
   search: (criteria: Fields) => Promise<{ revision: number; matches: SheetFindHit[]; truncated: boolean }>;
   locate: (sheet: string, cell: string) => void;
-  write: (revision: number, commands: Fields[]) => Promise<void>;
+  write: (revision: number, commands: Fields[]) => Promise<boolean>;
+};
+export type SheetFindSnapshot = {
+  replace:boolean; selection?:SheetSelection; query:string; replacement:string; mode:string; scope:string;
+  matchCase:boolean; whole:boolean; format:boolean; sample:string; revision:number; matches:SheetFindHit[];
+  truncated:boolean; selected?:SheetFindHit;
 };
 const issues: Record<NonNullable<SheetFindHit['issue']>, Caption> = {
   'protected': ['单元格受保护', 'Protected cell'],
   'formula-syntax': ['公式语法无效', 'Invalid formula syntax'],
   'unsupported': ['当前存储类型不可直接替换', 'This cell type cannot be replaced directly'],
   'unchanged': ['内容相同', 'Unchanged'],
+  'validation': ['不符合数据验证规则', 'Value does not meet validation rules'],
 };
 
-export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace: boolean, source: SheetSearch): HTMLDialogElement {
+export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace: boolean, source: SheetSearch,
+  restored?:SheetFindSnapshot) {
   const label = (caption: Caption) => officeLabel(app, caption);
   const title = label(replace ? ['查找和替换', 'Find and replace'] : ['工作表查找', 'Find in worksheet']);
   const dialog = element('dialog', 'sheet-find-dialog');
@@ -67,6 +75,17 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   const sampleRow = field(['示例单元格','Sample cell'],sample);
   sampleRow.hidden = true;
   sample.spellcheck = false;
+  if (restored) {
+    query.value=restored.query;
+    replacement.value=restored.replacement;
+    mode.value=restored.mode;
+    scope.value=restored.scope;
+    matchCase.checked=restored.matchCase;
+    whole.checked=restored.whole;
+    format.checked=restored.format;
+    sample.value=restored.sample;
+    sampleRow.hidden=!format.checked;
+  }
   const status = element('output','sheet-find-status');
   status.setAttribute('aria-live','polite');
   const results = element('div','sheet-find-results');
@@ -87,10 +106,10 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
 
   let pending = false;
   let generation = 0;
-  let revision = -1;
-  let truncated = false;
-  let current: SheetFindHit[] = [];
-  let selected: SheetFindHit | undefined;
+  let revision = restored?.revision ?? -1;
+  let truncated = restored?.truncated ?? false;
+  let current: SheetFindHit[] = restored?.matches ?? [];
+  let selected = restored?.selected;
   function sync(): void {
     preview.disabled = pending || (!query.value && !format.checked);
     one.disabled = pending || !selected?.command;
@@ -121,7 +140,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
       row.dataset.sheetFindCell = hit.ref;
       row.dataset.sheetFindSheet = hit.sheet;
       row.setAttribute('role','option');
-      row.setAttribute('aria-selected','false');
+      row.setAttribute('aria-selected',String(selected===hit));
       const before = element('span','sheet-find-before',hit.text);
       before.title = hit.text;
       row.replaceChildren(element('strong','sheet-find-address',address),before);
@@ -130,7 +149,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
         after.title = hit.replacement;
         row.append(after);
       }
-      if (hit.issue) row.append(element('small','sheet-find-issue',label(issues[hit.issue])));
+      if (hit.issue) row.append(element('small','sheet-find-issue',[label(issues[hit.issue]),hit.detail].filter(Boolean).join(' · ')));
       return row;
     }));
     const writable = current.filter(hit=>hit.command).length;
@@ -169,11 +188,12 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     if (!commands.length) return;
     pending = true;
     sync();
+    let applied = false;
     try {
-      await source.write(revision,commands);
-      clear();
+      applied = await source.write(revision,commands);
+      if (applied) clear();
     } finally { pending = false; sync() }
-    await refresh();
+    if (applied) await refresh();
   }
   form.addEventListener('input',() => {
     format.disabled = !source.selection || mode.value === 'annotation';
@@ -190,8 +210,16 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     }
   });
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  if (current.length) render();
   sync();
   dialog.show();
   query.focus();
-  return dialog;
+  return {
+    dialog,
+    close:()=>dialog.close(),
+    snapshot():SheetFindSnapshot {
+      return {replace,selection:source.selection,query:query.value,replacement:replacement.value,mode:mode.value,scope:scope.value,
+        matchCase:matchCase.checked,whole:whole.checked,format:format.checked,sample:sample.value,revision,matches:current,truncated,selected};
+    },
+  };
 }

@@ -11,6 +11,7 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wo
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
+import { WorkbookPresence } from './sheet-presence.js';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
@@ -199,6 +200,12 @@ export class Documents {
   private readonly wordBackups: WordFileBackups;
   private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
   private readonly originals = new Map<string, Buffer>();
+  private readonly presence = new WorkbookPresence();
+  sheetPresence(id: string, args: Fields) {
+    const entry = this.get(id);
+    if (entry.format !== 'xlsx') throw new Error('请选择工作簿');
+    return this.presence.sync(id, entry.revision, args);
+  }
   private readonly sourceStamps = new Map<string, string>();
 
   constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
@@ -395,7 +402,9 @@ export class Documents {
         delete document.recoveryBase;
         delete document.peerDiskVersion;
         if (document.format === 'xlsx') for (const peer of next.documents ?? []) {
-          if (peer.id !== document.id && peer.format === 'xlsx' && peer.path === pending.path) peer.peerDiskVersion = pending.hash;
+          if (peer.id === document.id || peer.format !== 'xlsx' || peer.path !== pending.path) continue;
+          if (peer.version === pending.hash) delete peer.peerDiskVersion;
+          else peer.peerDiskVersion = pending.hash;
         }
       }
       delete document.pending;
@@ -426,11 +435,14 @@ export class Documents {
       if (latest.revision !== entry.revision || this.engines.get(entry.id) !== live) return latest;
       this.update(entry.id, entry.revision, item => {
         item.version = version;
+        // A clean editor refreshes automatically. Keep the peer notice for the version it just loaded.
+        if (item.peerDiskVersion !== version) delete item.peerDiskVersion;
         item.history = [];
         item.cursor = item.cleanCursor = 0;
         delete item.protectedHistory;
         delete item.recoveryBase;
       });
+      this.presence.close(entry.id);
       if (live && live.provider === this.formatEngine(live.format)) live.provider.close(entry.id);
       this.engines.delete(entry.id);
       this.originals.delete(entry.id);
@@ -485,7 +497,7 @@ export class Documents {
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
       drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
-      saved: Boolean(peerDiskVersion && peerDiskVersion !== entry.version),
+      saved: Boolean(peerDiskVersion),
     } : undefined;
     return { ...display, dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
       ...(peerChanges ? { peerChanges } : {}) };
@@ -712,7 +724,9 @@ export class Documents {
       throw new Error((wordAst ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
     }
     if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
-    return { document: this.view(entry), content };
+    const view = this.view(entry);
+    const clipboardVersion = entry.format==='xlsx' && request.view==='workbench' ? this.selectionVersion(entry) : undefined;
+    return { document:clipboardVersion ? {...view,clipboardVersion} : view,content };
   }
 
   private async previewPptx(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
@@ -1006,9 +1020,13 @@ export class Documents {
 
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
     const entry = this.get(id);
-    if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
+    const editOnCopy = entry.mode === 'read' && entry.format === 'xlsx' && !pdfEditor && args.direction === undefined
+      && args.editOnApply === true && args.command && typeof args.command === 'object'
+      && 'kind' in args.command && args.command.kind === 'workbook.copyWorksheetFrom';
+    if (entry.mode !== 'edit' && !fromAgent && !editOnCopy) throw new Error('文档处于只读模式');
     if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
     const native = await this.engine(entry);
+    if (editOnCopy) native.editable(id);
     const sealed = entry.protectedHistory;
     const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
@@ -1016,6 +1034,7 @@ export class Documents {
     let cursor = entry.cursor;
     const history = [...this.history(entry)];
     const verb = args.direction;
+    let applied = verb === 'undo' ? history[cursor-1] : history[cursor];
     let clean = entry.cleanCursor;
     if (verb === 'undo') {
       if (!native.undo(id)) return this.view(entry);
@@ -1029,13 +1048,24 @@ export class Documents {
         throw new Error('请选择 PDF Editor 操作');
       }
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+      const interaction = change.xlsxInteraction;
+      if (entry.format === 'xlsx' && interaction && typeof interaction === 'object' && 'replace' in interaction
+          && interaction.replace === true && args.revision !== entry.revision) throw new Error('请先读取当前工作簿版本');
       const result = native.apply(id, change);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
+      applied = change;
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
-      if (clean > cursor) clean = -1;
-      history.splice(cursor, history.length - cursor, replay);
-      cursor += 1;
+      if (entry.format === 'xlsx' && result && typeof result === 'object' && 'replacedLast' in result && result.replacedLast) {
+        if ('removedLast' in result && result.removedLast) {
+          cursor -= 1;
+          history.splice(cursor,1);
+        } else history[cursor - 1] = replay;
+      } else {
+        if (clean > cursor) clean = -1;
+        history.splice(cursor, history.length - cursor, replay);
+        cursor += 1;
+      }
     }
     let next = sealed;
     let recoveryBase = entry.recoveryBase;
@@ -1046,6 +1076,7 @@ export class Documents {
         next = {credential:this.credentials.put(JSON.stringify({id,commands:history})),length:history.length};
       }
       updated = this.update(id, entry.revision, item => {
+        if (editOnCopy) item.mode = 'edit';
         item.cursor = cursor;
         item.cleanCursor = clean;
         item.history = next ? [] : history;
@@ -1058,6 +1089,9 @@ export class Documents {
       if (recoveryBase !== entry.recoveryBase) this.releaseBase(recoveryBase);
       if (next && next !== sealed) this.credentials.remove(next.credential);
       throw error;
+    }
+    if (entry.format === 'xlsx') {
+      this.presence.record(id, updated.revision, applied, verb === 'undo');
     }
     if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
     if (recoveryBase !== entry.recoveryBase) this.releaseBase(entry.recoveryBase);
@@ -1078,7 +1112,9 @@ export class Documents {
       throw new Error('工作簿在复制期间已更改，请重新开始复制。');
     }
     return { kind:'workbook.importWorksheet',transfer:record(transfer,'原生工作表'),
-      ...(typeof command.name==='string' ? { name:command.name } : {}) };
+      ...(typeof command.name==='string' ? { name:command.name } : {}),
+      ...(command.position!==undefined ? { position:command.position } : {}),
+      ...(command.state!==undefined ? { state:command.state } : {}) };
   }
 
   async serialized(id: string): Promise<Buffer> {
@@ -1430,6 +1466,7 @@ export class Documents {
       return credential;
     });
     this.releaseBase(entry.recoveryBase);
+    this.presence.close(id);
     for (const companion of entry.pdfXrefCompanions ?? []) this.files.unlinkSync(join(this.folder, companion.id));
     if (entry.password) this.credentials.remove(entry.password);
     if (modifyPasswordCredential) this.credentials.remove(modifyPasswordCredential);
@@ -1607,6 +1644,7 @@ export const documentOperations = {
   'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal), args.editor === true),
   'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal,
     args.checkSource === true, args.keepDraft === true),
+  'document.sheetPresence': (owner, args, signal) => owner.sheetPresence(documentId(owner, args, signal), args),
   'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
   'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
   'document.scanCreate': (owner, args, signal) => owner.scanCreate(args, owner.context(args, signal)),

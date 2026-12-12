@@ -10,14 +10,14 @@ export const xlsxStructureFixtures = [source,legacy];
 const grid = '.worksheet-grid:not([hidden])';
 const plot = '.worksheet-special[data-sheet-kind="chartSheet"] .office-chart';
 const mode = 'button.document-mode[aria-label="编辑"]';
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 const cell = '[data-cell="B3"].worksheet-active-cell';
 const fileMenu = '.document-ribbon button[aria-label="文件"]';
 const customViews = 'select.worksheet-custom-views';
 const tab = name => '.worksheet-tab[aria-label="' + name + '"]';
 
 export async function checkXlsxStructure({ openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,
-  passed,hit,mouseClick,pressEnter,valueOf,toggleMax,resize,project,savedChecklistSamples,host,ui }) {
+  passed,hit,mouseClick,mousePoint,call,pressEnter,valueOf,toggleMax,resize,project,savedChecklistSamples,host,ui }) {
   const original = name => unzipSync(readFileSync(join(project,name)));
   const current = async () => (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.workbook;
   const textVisible = (selector,value) => until(() => evaluate(`${ui(selector)}?.textContent.includes(${JSON.stringify(value)})`),value + ' is shown');
@@ -46,10 +46,30 @@ export async function checkXlsxStructure({ openOffice,reopenSavedOffice,saveDocu
     await hit('edit workbook',mode);
     await until(()=>evaluate('Boolean('+ui('.worksheet-formula-editing')+')'),'the workbook is in native edit mode');
     await hit('select the readings tab',tab('Retention readings'));
+    const id = await activeDocument();
+    const revision = (await host.runtime.dispatch('document.status',{id})).revision;
+    await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(String(revision))),
+      'the normal grid is from the current workbook revision');
     await pressEnter('.worksheet-formula-editing > input:first-child','B3');
     await until(() => evaluate('Boolean(' + ui('[data-cell="B3"].worksheet-active-cell') + ')'),'editable capacity cell B3');
     await pressEnter(formula,String(value));
-    await textVisible(cell,String(value));
+    try {
+      await until(async()=> (await host.runtime.dispatch('document.status',{id})).revision>revision,'the native capacity edit is recorded');
+      await until(()=>evaluate(`Boolean(${ui(grid)}) && ${ui(grid)}.dataset.documentRevision !== ${JSON.stringify(String(revision))}`),
+        'the renderer paints the edited capacity revision');
+      await pressEnter('.worksheet-formula-editing > input:first-child','B3');
+      await textVisible(cell,String(value));
+    }
+    catch (error) {
+      const result = await host.runtime.dispatch('document.preview',{id,view:'grid',sheet:'workbook:sheet:1',rowStart:3,rowCount:1,columnStart:2,columnCount:1});
+      const editor = await evaluate(`({
+        formula:${ui(formula)}?.value, mode:${ui(grid)}?.dataset.entryMode,
+        notice:${ui('#notice')}?.textContent, focus:document.activeElement?.outerHTML.slice(0,200),
+        active:[...document.querySelectorAll('.worksheet-active-cell')].map(node=>[node.dataset.cell,node.textContent]),
+      })`);
+      await shot('xlsx-44-native-capacity-edit-diagnostic');
+      throw new Error(error.message+' · '+JSON.stringify({native:result.content.rows?.[0]?.cells?.[0],editor}),{cause:error});
+    }
   }
   await resize(1512,954);
   const start = original(source);
@@ -101,6 +121,61 @@ export async function checkXlsxStructure({ openOffice,reopenSavedOffice,saveDocu
   passed('XLSX-R415', 'XLSX-C019');
   if (savedChecklistSamples) copyFileSync(join(project,source),join(savedChecklistSamples,'xlsx44-structure-reopened.xlsx'));
   passed('XLSX-P065','XLSX-P071','XLSX-P072','XLSX-P073','XLSX-P074','XLSX-P076','XLSX-P077','XLSX-P079','XLSX-R002');
+
+  const tabMenu = label=>'[role=menuitem][aria-label='+JSON.stringify(label)+']';
+  const context = async label=>{
+    const target = await until(()=>mousePoint(tab(label)),'the native tab menu target is visible for '+label);
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...target,button:'right',buttons:2,clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...target,button:'right',clickCount:1});
+    await until(()=>evaluate('Boolean('+ui(tabMenu('隐藏工作表'))+')'),'the worksheet tab shows its own context actions');
+  };
+  const tabState = (label,state)=>until(async()=> (await current()).sheets.find(item=>item.name===label)?.state===state,
+    label+' has native visibility '+state);
+  const activeLabel = () => evaluate(ui('.worksheet-tab[aria-selected="true"]')+'?.getAttribute("aria-label")');
+  const hide = async label=>{
+    await context(label);
+    await hit('hide '+label,tabMenu('隐藏工作表')+':not(:disabled)');
+    await tabState(label,'hidden');
+    await until(()=>evaluate('!'+ui(tab(label))),label+' is removed from the visible tab strip');
+  };
+  const history = label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
+  await hit('return to the original authored-color worksheet',tab('Retention readings'));
+  if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('edit the tab metadata',mode);
+  await until(()=>evaluate('Boolean('+ui('.worksheet-formula-editing')+')'),'context actions are mounted in the editor');
+  await context('Retention readings');
+  assert.ok(await evaluate('Boolean('+ui(tabMenu('重命名'))+' && '+ui(tabMenu('向右移动工作表'))+' && '+ui(tabMenu('复制工作表'))+')'));
+  await hit('hide the active sheet',tabMenu('隐藏工作表')+':not(:disabled)');
+  await tabState('Retention readings','hidden');
+  await until(async()=>['Capacity chart','Inspection dialog'].includes(await activeLabel()),'hiding the current sheet activates a legal visible tab');
+  await history('撤销');
+  await until(()=>evaluate('Boolean('+ui(tab('Retention readings'))+')'),'undo restores the original worksheet tab');
+  await hit('make the restored tab active',tab('Retention readings'));
+  const decoration = await evaluate(`(() => {
+    const selected=${ui(tab('Retention readings'))}, style=getComputedStyle(selected);
+    return {active:selected.getAttribute('aria-selected'),color:style.getPropertyValue('--sheet-tab-color'),shadow:style.boxShadow};
+  })()`);
+  assert.equal(decoration.active,'true');
+  assert.equal(decoration.color.trim(),'#126A75');
+  assert.equal((decoration.shadow.match(/inset/gu) ?? []).length,2);
+  await hide('Inspection dialog');
+  await hide('Capacity chart');
+  await context('Retention readings');
+  assert.ok(await evaluate(ui(tabMenu('隐藏工作表'))+'.disabled && '+ui('.menu-label')+'?.textContent.includes("至少保留一张")'));
+  await shot('xlsx-visual-082-last-visible-workbook-tab');
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await history('撤销');
+  await until(()=>evaluate('Boolean('+ui(tab('Capacity chart'))+')'),'undo restores the chart sheet alone');
+  await history('重做');
+  await tabState('Capacity chart','hidden');
+  await history('撤销');
+  await until(()=>evaluate('Boolean('+ui(tab('Capacity chart'))+')'),'the chart sheet is kept visible when saving');
+  await saveDocument();
+  await reopenSavedOffice(source,grid);
+  await tabState('Inspection dialog','hidden');
+  assert.equal(await evaluate(ui(tab('Retention readings'))+'.style.getPropertyValue("--sheet-tab-color")'),'#126A75');
+  assert.ok(await chartValues().then(values=>values[0]===81));
+  if (savedChecklistSamples) copyFileSync(join(project,source),join(savedChecklistSamples,'xlsx-visual-082-tab-state-reopened.xlsx'));
+  console.log('XLSX-082: native tab actions, authored color, independent active decoration, hiding, last-visible prevention and saved state checked.');
 
   await toggleMax(false);
   const macrosBefore = original(legacy);

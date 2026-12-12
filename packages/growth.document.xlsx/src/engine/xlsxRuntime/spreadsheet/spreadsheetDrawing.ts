@@ -8,7 +8,7 @@ import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel'
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseWordChartContent } from '../preview/wordDrawing.js';
 import { slicerDrawingNamespace,timelineDrawingNamespace } from './pivotLinkedParts.js';
-import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, readWorksheetShapeTree, worksheetDrawingObject } from './worksheetDrawingSource.js';
+import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, readWorksheetDrawingRotation, readWorksheetShapeTree, worksheetDrawingObject } from './worksheetDrawingSource.js';
 import { readXlsxChartStyles } from './chartSourceStyles.js';
 import { readXlsxWorksheetControls } from './worksheetFormControls.js';
 import { readWorksheetCamera } from './cameraDrawing.js';
@@ -75,10 +75,12 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         if (identities.has(id)) throw new Error(`Duplicate XLSX drawing identity: ${id}`);
         identities.add(id);
         const name = getOoxmlAttribute(properties, undefined, 'name') ?? `Drawing ${numericId}`;
+        const rotation = readWorksheetDrawingRotation(top);
         const common = {
             id,
             numericId,
             name,
+            ...(rotation===undefined ? {} : {rotation}),
             ...(getOoxmlAttribute(properties, undefined, 'descr') ? { alt: getOoxmlAttribute(properties, undefined, 'descr') } : {}),
             ...(getOoxmlAttribute(properties, '', 'title') ? { title: getOoxmlAttribute(properties, '', 'title') } : {}),
             hidden: booleanAttribute(properties, 'hidden', false),

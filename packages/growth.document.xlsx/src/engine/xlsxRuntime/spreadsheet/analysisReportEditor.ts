@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { firstOoxmlElement } from '@mokrew/document/opc/ooxml/xmlAst';
+import { firstOoxmlElement,ooxmlName,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent } from './cellContent.js';
 import { inspectXlsxPackage } from './package.js';
@@ -18,7 +18,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
   const sheetData=firstOoxmlElement(root,ns,'sheetData');
   const rows=new Map(resolveXlsxRows(sheetData,ns).map(({element,index})=>[index,element]));
   const touched=new Set();
-  for(const {cell:address,content,formula} of edit.writes) {
+  for(const {cell:address,content,formula,styleIndex} of edit.writes) {
     // Report plans write scalar formulas and literal inline strings; grouped formulas and metadata use their existing path.
     validateXlsxTypedCellContent(content,formula,0,workbook.properties.dateSystem,address);
     const reference=parseXlsxCellReference(address);
@@ -27,6 +27,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
     touched.add(row);
     const cell=ensureXlsxCell(row,ns,reference);
     writeXlsxTypedCellContent(cell,ns,content,formula,workbook.properties.dateSystem,address);
+    if (styleIndex!==undefined) setOoxmlAttribute(cell,ooxmlName('','s',''),String(styleIndex));
     if(xlsxCellHasNoSemanticContent(cell)) row.children.splice(row.children.indexOf(cell),1);
   }
   for(const row of touched) if(xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);

@@ -1298,7 +1298,8 @@ export class Workbench {
       }, accepted });
   }
 
-  form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
+  form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; selectText?: boolean;
+    options?: { value: string; label: string }[]; decorateInput?:(control:HTMLInputElement)=>HTMLElement }[],
     run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm')): void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
@@ -1308,6 +1309,11 @@ export class Workbench {
       if (control instanceof HTMLInputElement && spec.step) control.step = spec.step;
       if (spec.value !== undefined) control.value = spec.value;
       control.setAttribute('aria-label', spec.label);
+      if (spec.decorateInput && control instanceof HTMLInputElement) {
+        const view = element('div','field');
+        view.append(element('span','',spec.label),spec.decorateInput(control));
+        return {id:spec.id,control,view};
+      }
       return { id: spec.id, control, view: field(spec.label, control) };
     });
     const submit = element('button', 'primary-button', accept);
@@ -1326,6 +1332,8 @@ export class Workbench {
       });
     });
     this.popups.open(anchor, panel);
+    const focused = inputs.find(({ control }) => control === document.activeElement);
+    if (focused?.control instanceof HTMLInputElement && fields.find(spec => spec.id === focused.id)?.selectText) focused.control.select();
   }
   preferences(): Preferences {
     return { theme: this.theme, language: this.language };
@@ -1910,10 +1918,15 @@ export class Workbench {
       nodes.append(node);
     }
     board.replaceChildren(nodes);
+    // Chromium can clear nested scroll positions while a dock moves through the staging fragment.
+    for (const dock of docks) this.windows.get(dock.window)?.panel.restoreViewport?.();
     this.scheduleFileObservation();
     for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();
     if (focused?.isConnected && !this.management) focused.focus({ preventScroll: true });
+    else if (!this.management && document.activeElement===document.body && docks.some(dock=>dock.window==='editor')) {
+      this.windows.get('editor')?.panel.restoreLayoutFocus?.();
+    }
     this.management?.update();
   }
 }

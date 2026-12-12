@@ -15,13 +15,7 @@ const MAX_MERGED_RANGE_CELLS = 100_000;
 export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
     const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
-    const range = validateMergedRange(edit.range);
-    const overlap = context.model.mergedRanges.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
-    if (overlap)
-        throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
-    assertFormulaGroupsUnaffected(context.model, range);
-    const covered = context.model.cells.filter((cell) => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
-    const destructive = covered.filter((cell) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
+    const { range, destructive } = describeXlsxMergeRange(context.model, edit.range);
     if (destructive.length > 0 && edit.discardCoveredContent !== true) {
         throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
     }
@@ -88,7 +82,7 @@ function resolveEditContext(entries, sheetId) {
     const model = parseXlsxWorksheetModel(entries, sheetId);
     return { inspection, sheet, model };
 }
-function validateMergedRange(raw) {
+export function validateMergedRange(raw) {
     const range = parseXlsxCellRangeReference(raw);
     const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
     if (size < 2)
@@ -98,13 +92,24 @@ function validateMergedRange(raw) {
     }
     return range;
 }
-function assertFormulaGroupsUnaffected(model, range) {
-    const grouped = model.cells.find((cell) => cellInsideRange(cell.row, cell.column, range)
-        && (cell.formulaMembership !== undefined
-            || (cell.formula !== undefined && cell.formula.kind !== 'normal')));
+export function describeXlsxMergeRange(model, reference) {
+    const range = validateMergedRange(reference);
+    const overlap = model.mergedRanges.find(candidate => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
+    if (overlap) throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
+    const table = model.tables?.find(candidate => rangesOverlap(parseXlsxCellRangeReference(candidate.range), range));
+    if (table) throw new Error(`XLSX merged-cell range overlaps table ${table.name} (${table.range}): ${range.reference}`);
+    const grouped = model.cells.find(cell => {
+        const formula = cell.formula;
+        const inside = cellInsideRange(cell.row, cell.column, range);
+        if (cell.formulaMembership !== undefined && inside) return true;
+        return formula && formula.kind !== 'normal' && (inside || formula.range && rangesOverlap(formula.range, range));
+    });
     if (grouped) {
         throw new Error(`XLSX merged-cell edit would corrupt a formula group at ${grouped.reference}`);
     }
+    const covered = model.cells.filter(cell => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
+    const destructive = covered.filter(cell => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
+    return { range, covered, destructive };
 }
 function clearCoveredCell(cell, namespaceUri) {
     for (const child of [...childOoxmlElements(cell)]) {

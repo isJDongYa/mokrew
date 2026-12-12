@@ -120,7 +120,7 @@ function pivotDefinition(edit,ns) {
   const fields=edit.headers.map((_,index)=>{
     const axis=index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':'';
     const atoms=axis ? ' axis="'+axis+'" defaultSubtotal="0"' : (index===edit.valueField ? ' dataField="1"' : '');
-    const members=axis?axisCacheIndexes(edit,index):[];
+    const members=axis?[...axisCacheIndexes(edit,index),...(edit.unusedAxisMembers?.[index]??[])]:[];
     const hidden=edit.hiddenAxisMembers?.[index]??[];
     const items=axis ? '<items count="'+(members.length+hidden.length)+'">'+members.map(item=>'<item x="'+item+'"/>').join('')+
       hidden.map(item=>'<item x="'+item+'" h="1"/>').join('')+'</items>' : '';

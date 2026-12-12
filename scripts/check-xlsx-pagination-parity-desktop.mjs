@@ -88,7 +88,7 @@ export async function checkXlsxPaginationParity({ openOffice, activeDocument, re
   await until(() => evaluate('Boolean(' + ui(cell('B2')+'.worksheet-active-cell') + ')'),'actual total input selected');
   const id=await activeDocument();
   const prior=(await host.runtime.dispatch('document.status',{id})).revision;
-  await pressEnter('.worksheet-formula > input:last-child','17');
+  await pressEnter('.worksheet-formula-input','17');
   await until(async() => (await host.runtime.dispatch('document.status',{id})).revision>prior,'actual native total update');
   await gridValue('Daily totals','B4','30');
   await saveDocument();

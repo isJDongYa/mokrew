@@ -15,7 +15,7 @@ export async function checkXlsxFormulas({ openOffice, reopenSavedOffice, saveDoc
   const code = name.split('-').slice(0, 2).join('-');
   const grid = '.worksheet-grid';
   const nameBox = '.worksheet-formula > input:first-child';
-  const formulaBar = '.worksheet-formula > input:last-child';
+  const formulaBar = '.worksheet-formula-input';
   const td = reference => grid + ' td[data-cell=' + JSON.stringify(reference) + ']';
   const nativeSource = join(project, name);
 

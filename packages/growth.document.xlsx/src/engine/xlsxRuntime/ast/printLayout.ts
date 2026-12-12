@@ -1,8 +1,9 @@
 import { sheetAddress, sheetAxes, sheetLimits } from '@mokrew/document/sheet-layout';
-import type { SheetLayout, SheetPageBoundary } from '@mokrew/document/sheet-layout';
+import type { SheetLayout, SheetPageBoundary, SheetPrintPage } from '@mokrew/document/sheet-layout';
 
 type Band = { first: number; last: number };
 type Region = { rows: Band; columns: Band };
+type PageWindow = Omit<SheetPrintPage,'number'>;
 type Axis = ReturnType<typeof sheetAxes>['rows'];
 type ManualBreaks = { breaks?: { position: number; manual: boolean }[] };
 interface PrintSettings {
@@ -199,7 +200,35 @@ export function createSheetPrintLayout(source: PrintSource) {
     }
     return undefined;
   }
-  function boundaries(window: { top: number; bottom: number; left: number; right: number }): SheetPageBoundary[] {
+  function pageRegions(window: PageWindow): SheetPrintPage[] {
+    const result: SheetPrintPage[] = [];
+    const intersecting = (partitions: Band[],first: number,last: number) => {
+      let low = 0, high = partitions.length;
+      while (low<high) {
+        const center = (low+high)>>>1;
+        if (partitions[center]!.last<first) low=center+1;
+        else high=center;
+      }
+      const matches: {band:Band;index:number}[] = [];
+      for (let index=low;index<partitions.length && partitions[index]!.first<=last;index++) {
+        matches.push({index,band:partitions[index]!});
+      }
+      return matches;
+    };
+    let offset = 0;
+    for (const group of groups) {
+      const rows = intersecting(group.rows,window.top,window.bottom);
+      const columns = intersecting(group.columns,window.left,window.right);
+      for (const row of rows) for (const column of columns) {
+        const index = across ? row.index*group.columns.length+column.index : column.index*group.rows.length+row.index;
+        result.push({number:firstNumber+offset+index,top:row.band.first,bottom:row.band.last,
+          left:column.band.first,right:column.band.last});
+      }
+      offset += group.count;
+    }
+    return result.sort((a,b)=>a.number-b.number);
+  }
+  function boundaries(window: PageWindow): SheetPageBoundary[] {
     const result: SheetPageBoundary[] = [];
     const explicitRows = new Set((settings.rowBreaks?.breaks ?? []).filter(value => value.manual).map(value => value.position));
     const explicitColumns = new Set((settings.columnBreaks?.breaks ?? []).filter(value => value.manual).map(value => value.position));
@@ -259,7 +288,7 @@ export function createSheetPrintLayout(source: PrintSource) {
       columnSet: new Set(columns.map(item => item.index)),
     };
   }
-  return { count, page, pageContaining, boundaries };
+  return { count, page, pageContaining, pageRegions, boundaries };
 }
 
 export function createSheetSelectionImage(source: PrintSource, range: string, gridLines: boolean) {
@@ -281,5 +310,8 @@ export function createSheetSelectionImage(source: PrintSource, range: string, gr
     footerSections: headerSections(undefined, 1, 1, source.name, [], 'footer', 'odd'),
     columnSet: new Set(columns.map(item => item.index)),
   });
-  return { count: 1, page, pageContaining: () => undefined, boundaries: () => [] };
+  const bounds = {number:1,top:region.rows.first,bottom:region.rows.last,left:region.columns.first,right:region.columns.last};
+  const pageRegions = (window: PageWindow) => window.top<=bounds.bottom && window.bottom>=bounds.top &&
+    window.left<=bounds.right && window.right>=bounds.left ? [bounds] : [];
+  return {count:1,page,pageContaining:()=>undefined,pageRegions,boundaries:()=>[]};
 }

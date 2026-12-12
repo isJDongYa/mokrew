@@ -4,6 +4,7 @@ import { parseXlsxCurrencyEntry } from '../spreadsheet/currencyEntry.js';
 import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 import { evaluateXlsxNumberFormat, parseXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { previewCellStyle, previewNumberFormatColor } from '../preview/spreadsheet.js';
+import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 
 export function xlsxNumberFormatSource(cell, sharedStrings) {
     const content = cell?.content;
@@ -49,9 +50,11 @@ export function sheetNumberFormatRanges(ast, sheetId) {
 }
 
 export function applyXlsxNumberFormatToPreviewCell(cell, value, format, dateSystem, resolvedStyle) {
-    const display = evaluateXlsxNumberFormat(value, format, { dateSystem });
+    const presentation = typeof value === 'number' ? xlsxCellDisplayPresentation({kind:'number',value},format,dateSystem) : {};
+    const display = presentation.numberFormatEvaluation ?? evaluateXlsxNumberFormat(value, format, { dateSystem });
     const color = resolvedStyle ? previewCellStyle(resolvedStyle, display).color : previewNumberFormatColor(display.color);
-    return { ...cell, value: display.text, style: { ...cell.style,
+    const { temporal: _priorTemporal, ...rest } = cell;
+    return { ...rest, value: display.text, ...(presentation.temporal ? { temporal:presentation.temporal } : {}), style: { ...cell.style,
         numberFormat: typeof format === 'string' ? format : format.source, color } };
 }
 

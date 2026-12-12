@@ -7,6 +7,14 @@ export { pptxModifyPasswordRequiredCode } from './presentation-protection.js';
 
 export type Format = 'docx' | 'xlsx' | 'pptx' | 'pdf';
 export type DocumentFields = Record<string, unknown>;
+export type SheetPosition = { row: number; column: number };
+export type SheetParticipant = {
+  name: string; color: number; sheet: string; start: SheetPosition; end: SheetPosition;
+};
+export type SheetRelocation =
+  | { sheet: string; action: 'insert' | 'delete' | 'move'; axis: 'row' | 'column'; start: number; count: number; before: number; range?: string }
+  | { sheet: string; action: 'cut'; range: string; destination: string; destinationSheet: string; undo: boolean };
+export type SheetPresence = { revision: number; peers: SheetParticipant[]; changes: SheetRelocation[] };
 export interface OpenDocument {
   id: string;
   name: string;

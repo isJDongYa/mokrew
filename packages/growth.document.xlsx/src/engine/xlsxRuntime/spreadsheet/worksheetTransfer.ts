@@ -14,7 +14,7 @@ import { ensureXlsxCellStyle,insertXlsxDifferentialStyleXml } from './styleEdito
 import { parseXlsxStyleColor,resolveXlsxStyle,resolveXlsxStyleColor } from './styles.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { applyXlsxWorksheetTransferParts } from './workbookEditor.js';
+import { applyXlsxWorkbookStructureEdit, applyXlsxWorksheetTransferParts } from './workbookEditor.js';
 
 const supportedRelations=new Set(['drawing','chart','image','comments','vmlDrawing','table','hyperlink']);
 const formulaNodes=new Set(['f','formula','formula1','formula2','calculatedColumnFormula','totalsRowFormula']);
@@ -206,7 +206,8 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   const dateSystem=workbookDateSystem(entries,workbook.parts.workbook,transfer.namespace);
   const viewCount=Math.max(1,parseXlsxWorkbookModel(entries).views.length);
   const preferred=typeof command.name==='string' ? command.name : transfer.name;
-  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred);
+  if (command.state!==undefined && command.state!=='visible' && command.state!=='hidden') throw new Error('无效的工作表可见状态。');
+  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred,command.position);
   for (const name of created.parts as Set<string>) {
     if (!name.endsWith('.xml')) continue;
     const document=readXlsxPartTree(entries, name);
@@ -239,6 +240,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
     writeXlsxPartTree(entries, name, document);
   }
   parseXlsxWorksheetModel(entries,created.sheetId,undefined);
+  if (command.state==='hidden') applyXlsxWorkbookStructureEdit(entries,{kind:'setSheetState',sheetId:created.sheetId,state:'hidden'});
   return diffXlsxPartState(before, entries);
 }
 

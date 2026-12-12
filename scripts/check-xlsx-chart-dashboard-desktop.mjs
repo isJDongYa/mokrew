@@ -10,7 +10,7 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   const path = join(project,dashboardFixture), original = readFileSync(path);
   const grid = '.worksheet-grid:not([hidden])';
   const nameBox = '.worksheet-formula-editing input:first-child';
-  const formula = '.worksheet-formula-editing input:last-child';
+  const formula = '.worksheet-formula-editing .worksheet-formula-input';
   const ribbon = '.document-ribbon:not([hidden])';
   const button = label => ribbon+' button[aria-label='+JSON.stringify(label)+']:not(:disabled)';
   const tab = label => ribbon+' [role=tab][aria-label='+JSON.stringify(label)+']';

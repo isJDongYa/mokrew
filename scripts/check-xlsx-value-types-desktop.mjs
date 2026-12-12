@@ -8,13 +8,13 @@ export const xlsxValueTypeFixtures = [scenario];
 const grid = '.worksheet-grid:not([hidden])';
 const td = ref => grid + ' [data-cell="' + ref + '"]';
 const tab = name => '.worksheet-tab[aria-label="' + name + '"]';
-const formula = '.worksheet-formula-editing > input:last-child';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
 const nameBox = '.worksheet-formula-editing > input:first-child';
 const strongColor = 'rgb(18, 106, 117)';
 const earthColor = 'rgb(174, 110, 38)';
 
 export async function checkXlsxValueTypes({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,
-  passed,hit,pressEnter,toggleMax,resize,project,savedChecklistSamples,host,ui}) {
+  passed,hit,pressEnter,toggleMax,resize,project,savedChecklistSamples,host,ui,call}) {
   const file = join(project,scenario);
   const original = unzipSync(readFileSync(file));
   async function read() {
@@ -28,14 +28,14 @@ export async function checkXlsxValueTypes({openOffice,reopenSavedOffice,saveDocu
     const cell = ${ui(td(ref))};
     return cell?.dataset.temporalKind === ${JSON.stringify(kind)} && cell.textContent.trim() === ${JSON.stringify(display)};
   })()`),`${ref} shows ${display} with ${kind} semantics`);
-  async function paintedValues() {
+  async function paintedValues(richValue = '  Start End  ') {
     await stone('B2','isoDate','2026-12-02T07:15:00Z');
     await stone('B3','excel1900LeapDay','1900-02-29');
     await stone('B4','time','12:00:00');
     await stone('B5','elapsed','27:00');
     await stone('B6','calendar','1900-03-01');
     const runs = ui(td('B7')+' .worksheet-cell-text');
-    await until(() => evaluate(`${runs}?.textContent === '  Start End  '`),'leading, inter-run and trailing rich spaces remain painted');
+    await until(() => evaluate(`${runs}?.textContent === ${JSON.stringify(richValue)}`),'leading, inter-run and trailing rich spaces remain painted');
     const paints = await evaluate(`Array.from(${runs}.querySelectorAll('.worksheet-cell-run'),item=>getComputedStyle(item).color)`);
     assert.ok(paints.includes(strongColor) && paints.includes(earthColor));
     const reading = ui(td('B8')+' ruby[data-start="0"][data-end="2"] rt');
@@ -67,6 +67,41 @@ export async function checkXlsxValueTypes({openOffice,reopenSavedOffice,saveDocu
   await hit('return to the reading fixture',tab('Arrival register'));
   await hit('enter native edit mode','button.document-mode[aria-label="编辑"]');
   await until(()=>evaluate('Boolean('+ui(nameBox)+')'),'the workbook formula toolbar is editable');
+  await pressEnter(nameBox,'B7');
+  await until(()=>evaluate('Boolean('+ui(td('B7')+'.worksheet-active-cell')+')'),'select the authored rich-text cell');
+  const key = async (key, code) => {
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:code});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:code});
+  };
+  const inline = grid+'.worksheet-editing .worksheet-cell-input';
+  await key('F2',113);
+  await until(()=>evaluate('Boolean('+ui(inline)+')'),'F2 opens the actual rich-text source');
+  await evaluate(ui(inline)+'.setSelectionRange(3,3)');
+  await call('Input.insertText',{text:'-'});
+  await key('F2',113);
+  await until(()=>evaluate('document.activeElement === '+ui(formula)),'the formula bar receives the first edit');
+  await evaluate(`(() => {
+    const bar = ${ui(formula)};
+    bar.setSelectionRange(bar.value.length-2,bar.value.length-2);
+  })()`);
+  await call('Input.insertText',{text:'!'});
+  await key('Enter',13);
+  const richValue = '  S-tart End!  ';
+  const richRuns = ['  S-tart ','End!  '];
+  const runStyles = before.B7.richText.runs.map(run=>run.style);
+  const editedRich = async () => {
+    const item = (await read()).B7;
+    return item.value === richValue && item.richText?.runs.map(run=>run.text).join('|') === richRuns.join('|');
+  };
+  await until(editedRich,'the two disjoint edits retain their independent native formatting');
+  assert.deepEqual((await read()).B7.richText.runs.map(run=>run.style),runStyles);
+  await hit('undo the full rich text edit','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async()=> (await read()).B7.value === before.B7.value,'undo restores the authored multi-run source');
+  assert.deepEqual((await read()).B7.richText,before.B7.richText);
+  await hit('redo the full rich text edit','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await until(editedRich,'redo retains the changed text and both run formats');
+  await shot('xlsx-visual-107-edited-rich-text-runs');
+
   await pressEnter(nameBox,'B12');
   await pressEnter(formula,'99');
   await until(()=>evaluate(`${ui(td('B12'))}?.textContent.trim() === '99'`),'native value edit committed');
@@ -80,11 +115,13 @@ export async function checkXlsxValueTypes({openOffice,reopenSavedOffice,saveDocu
   assert.match(source,/<x:c\b[^>]*r="B2"[^>]*t="d"[^>]*><x:v>2026-12-02T07:15:00Z<\/x:v>/u);
   assert.match(source,/<x:rPh\b[^>]*sb="0"[^>]*eb="2"/u);
   await reopenSavedOffice(scenario,grid);
-  await paintedValues();
+  await paintedValues(richValue);
   const reopened = await read();
-  for (const ref of ['B2','B3','B4','B7','B8','B9','B10','B11']) {
+  for (const ref of ['B2','B3','B4','B8','B9','B10','B11']) {
     for (const field of ['value','temporal','richText','hyperlink','cellImage']) assert.deepEqual(reopened[ref][field],before[ref][field]);
   }
+  assert.deepEqual(reopened.B7.richText.runs.map(run=>run.text),richRuns);
+  assert.deepEqual(reopened.B7.richText.runs.map(run=>run.style),runStyles);
   assert.equal(reopened.B12.value,'99');
   await shot('xlsx-45-native-values-reopened');
   if (savedChecklistSamples) copyFileSync(file,join(savedChecklistSamples,'xlsx45-value-types-reopened.xlsx'));

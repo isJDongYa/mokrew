@@ -80,6 +80,12 @@ export function readWorksheetCrop(picture: Element | undefined) {
     top: percentage(attr(rectangle, 't')), bottom: percentage(attr(rectangle, 'b')) };
 }
 
+export function readWorksheetDrawingRotation(object:Element|undefined): number|undefined {
+  const xfrm = object?.name.localName==='graphicFrame' ? child(object,'xfrm') : art(child(object,'grpSpPr') ?? child(object,'spPr'),'xfrm');
+  const units = integer(attr(xfrm,'rot'));
+  return units===undefined ? undefined : units/60000;
+}
+
 function textParagraphs(contents: Element) {
   return children(contents).filter(item => item.name.localName === 'p' && drawingml.has(item.name.namespaceUri)).map(part => {
     const runs = children(part,part.name.namespaceUri).flatMap(item => {

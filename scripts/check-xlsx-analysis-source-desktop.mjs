@@ -62,10 +62,10 @@ export async function checkXlsxAnalysisSource(context) {
   await shot('checklist-xlsx-73-native-table-column-binding');
   await close();
 
-  await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'enable native cell editing');
+  await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'enable native cell editing');
   await pressEnter('.worksheet-formula > input:first-child','B5');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select local B5 inside the saved results');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue('Intake Ledger','E9','44');
   await saveDocument();
   const saved = unzipSync(readFileSync(path));

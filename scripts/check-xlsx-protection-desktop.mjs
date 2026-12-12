@@ -6,20 +6,20 @@ const filename='xlsx-53-intake-control-register.xlsm';
 const priorFile='xlsx-39-transitional-calibration-schema.xlsx';
 const overview='.workbook-package-dialog[open]';
 const records=overview+' .workbook-package-records';
-const formula='.worksheet-formula > input:last-child';
+const formula='.worksheet-formula-input';
 const sheetAddress='.worksheet-formula > input:first-child';
 const paper='.worksheet-grid';
 export const xlsxProtectionFixtures=[filename,priorFile];
 
 export async function checkXlsxProtection(context) {
   const { openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,click,valueOf,toggleMax,project,savedChecklistSamples,
-    ui,pressEnter,passed,gridValue,waitForForm }=context;
+    ui,pressEnter,passed,gridValue,waitForForm,resize,activeDocument,host,mouseClick,call,mousePoint }=context;
   const original=unzipSync(readFileSync(join(project,filename)));
   const contains=(selector,value)=>until(()=>evaluate(ui(selector)+'?.textContent.includes('+JSON.stringify(value)+')'),'display '+value);
   const button=caption=>'.document-ribbon button[aria-label='+JSON.stringify(caption)+']';
   const review=()=>hit('open workbook Review ribbon','[role=tab][aria-label="审阅"]');
   const edit=async()=>{
-    await hit('enable workbook editing','.document-mode[aria-label="编辑"]');
+    if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('enable workbook editing','.document-mode[aria-label="编辑"]');
     await until(()=>evaluate('Boolean('+ui('.document-ribbon:not([hidden]) .office-file-menu')+')'),'workbook edit ribbon loaded');
   };
   const command=caption=>hit(caption,button(caption)+':not(:disabled)');
@@ -36,6 +36,7 @@ export async function checkXlsxProtection(context) {
   const close=()=>hit('close package inspector',overview+' button[aria-label="关闭"]');
   const isReadOnly=value=>until(()=>evaluate(ui(formula)+'?.readOnly === '+value),value?'locked cell entry disabled':'allowed range can be edited');
 
+  await resize(1780,975);
   await openOffice(filename,paper);
   await gridValue('Intake Ledger','A1','CANAL INTAKE INSPECTION');
   await edit();
@@ -64,18 +65,78 @@ export async function checkXlsxProtection(context) {
   await permission('新建工作表',true);
   await permission('重命名工作表',true);
   await until(()=>evaluate('!'+ui('button.worksheet-new-tab')),'tab strip also disables structural changes');
+  const protectedTab = await until(()=>mousePoint('.worksheet-tab[aria-label="Intake Ledger"]'),'the protected worksheet tab remains reachable');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...protectedTab});
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...protectedTab,button:'right',buttons:2,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...protectedTab,button:'right',clickCount:1});
+  await until(()=>evaluate('Boolean('+ui('[role=menuitem][aria-label="工作簿结构受保护"]:disabled')+') && '
+    +ui('[role=menuitem][aria-label="复制到其他工作簿"]')+'?.disabled === true'),'the protected tab menu explains its structural restriction');
+  await shot('xlsx-visual-082-structure-protection-tab-menu');
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await locate('A1');
   await isReadOnly(true);
   await gridValue('Intake Ledger','A1','CANAL INTAKE INSPECTION');
+  const header='.worksheet-column-heads > [data-index="2"]';
+  await until(()=>evaluate(ui(header)+'?.title.includes("禁止调整尺寸") && !'+ui(header+' .worksheet-heading-resize')),
+    'locked dimensions expose a reason and removed resize target');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'F2',code:'F2',windowsVirtualKeyCode:113});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'F2',code:'F2',windowsVirtualKeyCode:113});
+  assert.equal(await evaluate('Boolean('+ui('.worksheet-editing .worksheet-cell-input')+')'),false);
+  await call('Input.insertText',{text:'blocked replacement'});
+  await gridValue('Intake Ledger','A1','CANAL INTAKE INSPECTION');
   await shot('checklist-xlsx-53-locked-cell');
+  assert.equal(await evaluate(ui('.worksheet-fill-handle')+'?.hidden'),true,'the locked cell exposes no fill target');
   await locate('B5');
   await isReadOnly(false);
+  await until(()=>evaluate('Boolean('+ui('.worksheet-fill-handle:not([hidden])')+')'),'the unlocked source exposes its fill handle');
   await pressEnter(formula,'33');
   await gridValue('Intake Ledger','D9','113');
   await locate('C7');
   await isReadOnly(false);
   await pressEnter(formula,'17');
   await gridValue('Intake Ledger','D9','115');
+  await pressEnter(sheetAddress,'B7:C7');
+  await until(()=>evaluate(ui(sheetAddress)+'?.value === "B7:C7"'),'source contains two native numeric cells');
+  await mouseClick(button('复制选区'));
+  await until(()=>evaluate('Boolean('+ui('.worksheet-copy-outline')+')'),'the protected sheet can copy its selected cells');
+  await locate('B5');
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const beforePaste=await status();
+  await command('粘贴值');
+  await contains('#notice','C5 已锁定');
+  assert.equal((await status()).revision,beforePaste.revision);
+  await gridValue('Intake Ledger','B5','33');
+  await gridValue('Intake Ledger','C5','18');
+  await gridValue('Intake Ledger','D9','115');
+  await shot('xlsx-visual-112-protected-native-paste');
+  await locate('B5');
+  const from=await evaluate(`(() => {
+    const cell=${ui(paper+' td[data-cell="B5"]')}.getBoundingClientRect();
+    return {x:cell.left+cell.width/2,y:cell.top+1.5};
+  })()`);
+  const to=await mousePoint(paper+' td[data-cell="C5"]');
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...from,button:'left',buttons:1,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
+  await until(()=>evaluate('Boolean('+ui(paper+'[data-range-dragging="move"]')+')'),'the protected-range gesture is routed as a move');
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',buttons:0,clickCount:1});
+  await contains('#notice','无法剪切或粘贴单元格格式');
+  assert.equal(await evaluate('Boolean('+ui('[role=menuitem][aria-label="覆盖目标内容"]')+')'),false);
+  assert.equal((await status()).revision,beforePaste.revision);
+  assert.equal(await evaluate(ui(sheetAddress)+'.value'),'B5');
+  await gridValue('Intake Ledger','B5','33');
+  await gridValue('Intake Ledger','C5','18');
+  const mixedRange='B5,C6';
+  await pressEnter(sheetAddress,mixedRange);
+  await until(()=>evaluate(ui(sheetAddress)+'?.value === '+JSON.stringify(mixedRange)),
+    'the disjoint selection includes both an allowed cell and a separate locked cell');
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Delete',code:'Delete',windowsVirtualKeyCode:46});
+  await contains('#notice','C6 已锁定');
+  assert.equal((await status()).revision,beforePaste.revision);
+  assert.equal(await evaluate(ui(sheetAddress)+'?.value'),mixedRange);
+  await gridValue('Intake Ledger','B5','33');
+  await gridValue('Intake Ledger','D9','115');
+  await shot('xlsx-visual-119-protected-disjoint-edit-is-atomic');
+  await shot('xlsx-visual-ui-028-protected-range-drag');
   await saveDocument();
   const saved=unzipSync(readFileSync(join(project,filename)));
   for (const path of ['xl/vbaProject.bin','xl/activeX/activeX1.xml','xl/activeX/activeX1.bin']) assert.deepEqual(saved[path],original[path]);

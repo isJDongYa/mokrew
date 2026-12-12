@@ -6,7 +6,7 @@ import { readR1C1Formula, r1c1FormulaReferences } from './sheet-reference-notati
 
 type FormulaReference = { reference: string; scope?: {sheet?:string;sheetEnd?:string;workbook?:string} };
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
-type FormulaMark = { index: number; area: Range };
+export type FormulaMark = { index: number; area: Range; start: number; end: number };
 type Address = { row: number; column: number };
 type Token = { type: string; value: string; start: number };
 type Signature = readonly string[];
@@ -64,7 +64,7 @@ function currentFunction(value: string, caret: number) {
   return stack.findLast(frame=>Boolean(frame));
 }
 
-export function sheetFormulaAssist(formula: HTMLElement, input: HTMLInputElement, signal: AbortSignal, useR1C1: boolean) {
+export function sheetFormulaAssist(formula: HTMLElement, input: HTMLTextAreaElement, signal: AbortSignal, useR1C1: boolean) {
   const mirror = element('div','worksheet-formula-reference-text');
   mirror.setAttribute('aria-hidden','true');
   const line = element('span');
@@ -75,12 +75,12 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLInputElement
   input.before(mirror,tip);
   formula.classList.add('worksheet-formula-assisted');
   const place = () => {
-    const left = input.offsetLeft, width = input.offsetWidth;
+    const left = input.offsetLeft, width = input.clientWidth;
     mirror.style.insetInlineStart = tip.style.insetInlineStart = left+'px';
     mirror.style.inlineSize = width+'px';
     mirror.style.insetBlockStart = input.offsetTop+'px';
-    mirror.style.blockSize = input.offsetHeight+'px';
-    line.style.transform = 'translateX('+(-input.scrollLeft)+'px)';
+    mirror.style.blockSize = input.clientHeight+'px';
+    line.style.transform = 'translate('+(-input.scrollLeft)+'px, '+(-input.scrollTop)+'px)';
   };
   const resize = new ResizeObserver(place);
   resize.observe(input);
@@ -89,7 +89,7 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLInputElement
   let previous = '';
   let currentTooltip = '';
   let marks: FormulaMark[] = [];
-  function color(value: string, activeSheet: string | undefined, origin: Address): FormulaMark[] {
+  function color(value: string, activeSheet: string | undefined, origin: Address, sourceSheet: string | undefined): FormulaMark[] {
     const tokens = useR1C1 ? r1c1FormulaReferences(value,origin) : xlsxFormulaReferences(value);
     if (!tokens.length) return [];
     const ids = new Map<string,number>();
@@ -97,7 +97,7 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLInputElement
     let offset = 0;
     const result: Node[] = [];
     for (const token of tokens) {
-      const identity = referenceKey(token,activeSheet);
+      const identity = referenceKey(token,sourceSheet);
       const index = ids.get(identity) ?? ids.size;
       ids.set(identity,index);
       if (token.start > offset) result.push(document.createTextNode(value.slice(offset,token.start)));
@@ -107,22 +107,22 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLInputElement
       offset = token.end;
       const region = sheetRange(token.reference.replaceAll('$',''));
       if (region && !token.scope?.workbook && !token.scope?.sheetEnd
-          && (!token.scope?.sheet || token.scope.sheet.toLocaleLowerCase()===activeSheet?.toLocaleLowerCase())) {
-        regions.push({index:index%8,area:region});
+          && (token.scope?.sheet ?? sourceSheet)?.toLocaleLowerCase()===activeSheet?.toLocaleLowerCase()) {
+        regions.push({index:index%8,area:region,start:token.start,end:token.end});
       }
     }
     if (offset < value.length) result.push(document.createTextNode(value.slice(offset)));
     line.replaceChildren(...result);
     return regions;
   }
-  function update(enabled: boolean, sheet: string | undefined, origin: Address): FormulaMark[] {
+  function update(enabled: boolean, sheet: string | undefined, origin: Address, sourceSheet = sheet): FormulaMark[] {
     const value = input.value;
-    const focused = enabled && document.activeElement === input && value.startsWith('=');
-    const current = focused ? value+'\0'+(sheet ?? '')+origin.row+':'+origin.column : '';
+    const markedFormula = enabled && value.startsWith('=');
+    const current = markedFormula ? JSON.stringify([value,sheet,sourceSheet,origin.row,origin.column]) : '';
     if (current !== previous) {
       previous = current;
-      marks = focused ? color(value,sheet,origin) : [];
-      const marked = focused && Boolean(line.textContent) && line.textContent === value;
+      marks = markedFormula ? color(value,sheet,origin,sourceSheet) : [];
+      const marked = markedFormula && Boolean(line.textContent) && line.textContent === value;
       mirror.hidden = !marked;
       input.classList.toggle('worksheet-formula-marked',marked);
       if (!marked) line.replaceChildren();
@@ -130,7 +130,7 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLInputElement
     place();
     const caret = input.selectionStart ?? value.length;
     const prefix = useR1C1 ? readR1C1Formula(value.slice(0,caret),origin) : value.slice(0,caret);
-    const stack = focused && currentFunction(prefix,prefix.length);
+    const stack = markedFormula && document.activeElement === input && currentFunction(prefix,prefix.length);
     const data = stack && fallback.get(stack.name);
     const parameters = stack ? signatures[stack.name] ?? fallbackParameters(data || undefined) : undefined;
     tip.hidden = !stack || !parameters;

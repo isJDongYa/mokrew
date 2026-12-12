@@ -71,7 +71,15 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
   await select('B2:C4');
+  const workbookId = await activeDocument();
+  const baseline = await host.runtime.dispatch('document.status',{id:workbookId});
+  const copy = '.worksheet-grid .worksheet-copy-outline';
+  const modifier = process.platform==='darwin' ? 4 : 2;
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:modifier});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:modifier});
+  await until(()=>evaluate('Boolean('+ui(copy)+')'),'native copy marks are present before entering print preview');
   await showPrint();
+  assert.equal(await evaluate('Boolean('+ui(preview+' :is(.worksheet-copy-outline,.worksheet-active-cell,.worksheet-paste-options,[data-sheet-difference],[data-sheet-reference-color])')+')'),false);
   assert.equal(await countPages(), 5);
   assert.equal(await evaluate(`(() => { const node = ${ui(sheets(1))}; const box = node.getBoundingClientRect();
     return Math.abs(box.width / box.height - ${f(1).width / f(1).height}) < .01 && box.height > 400; })()`), true, 'whole landscape sheets retain their physical aspect ratio in the preview stack');
@@ -89,6 +97,18 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await shot('xlsx-49-authored-print-layout');
   await selectScope('workbook', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 6');
   assert.equal(await visibleText(paper + '[data-sheet="Daily totals"] td[title="B4"]'), '25');
+  const allDownloads = join(project,'printed-workbook-output');
+  mkdirSync(allDownloads);
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:allDownloads});
+  const allPdf = join(allDownloads,name.replace(/\.xlsx$/u,'.pdf'));
+  await hit('export the actual six-page workbook PDF',preview+' button[aria-label="导出 PDF"]');
+  await until(()=>existsSync(allPdf),'whole workbook PDF downloads',30_000);
+  const wholeOutput = await host.runtime.dispatch('document.open',{path:allPdf});
+  const printed = (await host.runtime.dispatch('document.preview',{id:wholeOutput.id,view:'text'})).content.pages;
+  assert.equal(printed.length,6);
+  assert.match(printed[0].text,/Survey cover/u);
+  assert.match(printed[5].text,/25/u);
+  if (savedChecklistSamples) copyFileSync(allPdf,join(savedChecklistSamples,'xlsx-visual-118-whole-workbook.pdf'));
   await selectScope('selection', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 1');
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper + ' td[title]')}), td => td.title)`), ['B2','C2','B3','C3','B4','C4']);
   const downloads = join(project, 'printed-output');
@@ -107,6 +127,9 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.doesNotMatch(pdfText, /North basin spring survey/u);
   await call('Page.setDownloadBehavior', { behavior: 'default' });
   await close();
+  await until(()=>evaluate('document.activeElement === '+ui('.worksheet-grid .worksheet-cell-input')+' && '+ui('.worksheet-formula > input:first-child')+'?.value === "B2:C4"'),
+    'closing print restores the original grid target and ownership');
+  assert.equal((await host.runtime.dispatch('document.status',{id:workbookId})).revision,baseline.revision);
 
   await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][aria-label="页面布局"]');
   const projection = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.workbook.sheets[0];
@@ -170,6 +193,10 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-fitted-print-roundtrip.xlsx'));
   await form('打印缩放', { 百分比:'91' }, data => !data.fitToPage && data.printSettings.pageSetup.scale === 91);
   await choose('打印顺序', '先纵向后横向', data => data.printSettings.pageSetup.pageOrder === 'downThenOver');
+  await hit('undo the native print order change','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async()=>(await projection()).printSettings.pageSetup.pageOrder==='overThenDown','undo restores the format-defined print order');
+  await hit('redo the native print order change','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await until(async()=>(await projection()).printSettings.pageSetup.pageOrder==='downThenOver','redo restores the selected print order');
   await saveDocument();
 
   const after = read();
@@ -201,6 +228,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await shot('xlsx-49-print-settings-reopened');
   await close();
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-native-print-roundtrip.xlsx'));
+  console.log('XLSX-118 XLSX-UI-030: worksheet, selection and whole workbook PDF scope, native print order and history, clean output and restored grid checked.');
   passed(...[288,289,290,291,292,293,294,295,296,297,298,299,300,301,303,304,305,306].map(id => 'XLSX-P' + id),
     ...[297,298,299,300,301,302,304,305,306,307,308,309,310,311,312,313,314,315,316,317].map(id => 'XLSX-E' + id),
     'XLSX-R068', 'XLSX-R070', 'XLSX-R077', 'XLSX-R078', 'XLSX-R079');

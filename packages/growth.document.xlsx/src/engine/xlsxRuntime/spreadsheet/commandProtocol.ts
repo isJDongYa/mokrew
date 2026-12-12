@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/commandProtocol.mjs
 import { applyXlsxWorksheetEdit } from './editor.js';
-import { applyXlsxWorkbookPropertiesEdit, applyXlsxWorkbookViewEdit, applyXlsxCalculationPropertiesEdit, applyXlsxWorkbookSecurityEdit } from './workbookModel.js';
+import { applyXlsxWorkbookPropertiesEdit, applyXlsxWorkbookViewEdit, applyXlsxCalculationPropertiesEdit, applyXlsxWorkbookSecurityEdit, parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxWorkbookStructureEdit } from './workbookEditor.js';
 import { applyXlsxChartDashboardEdit } from './chartDashboardEditor.js';
 import { importXlsxWorksheetCopy } from './worksheetTransfer.js';
@@ -19,7 +19,7 @@ import { applyXlsxRangeMove } from './rangeMove.js';
 import { applyXlsxRangeCopy } from './rangeCopy.js';
 import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from './mergedCellEditor.js';
 import { applyXlsxDeleteHyperlinkEdit, applyXlsxSetHyperlinkEdit } from './hyperlinkEditor.js';
-import { applyXlsxDeleteCommentEdit, applyXlsxSetCommentEdit } from './commentEditor.js';
+import { applyXlsxDeleteCommentEdit, applyXlsxSetCommentEdit, applyXlsxSetCommentLayoutEdit } from './commentEditor.js';
 import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit } from './dataValidationEditor.js';
 import { applyXlsxDeleteConditionalFormattingRuleEdit, applyXlsxSetConditionalFormattingRuleEdit } from './conditionalFormattingEditor.js';
 import { applyXlsxDeleteSparklineGroupEdit, applyXlsxInsertSparklineEdit, applyXlsxSetSparklineGroupEdit, applyXlsxSetSparklineTypeEdit } from './sparklineEditor.js';
@@ -37,15 +37,16 @@ import { applyXlsxRangeStyleEdit } from './styleEditor.js';
 import { recalculateXlsxWorkbook } from './calculationEditor.js';
 import { applyXlsxFilterRangeEdit, applyXlsxRemoveDuplicatesEdit, applyXlsxSortRangeEdit, applyXlsxTextToColumnsEdit } from './dataToolsEditor.js';
 import { applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEdit } from './tableEditor.js';
-import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
+import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCopyChartEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
     applyXlsxSetChartCategoryAxisEdit, applyXlsxSetChartTrendlineEdit, applyXlsxSetChartTypeEdit, applyXlsxSetDrawingAnchorEdit,
     applyXlsxUpdateChartSeriesEdit, applyXlsxInsertDrawingShapeEdit, applyXlsxRefreshChartCachesEdit, applyXlsxRefreshWorksheetChartsEdit,
-    applyXlsxReplaceDrawingImageEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit } from './spreadsheetDrawingEditor.js';
+    applyXlsxReplaceDrawingImageEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit, applyXlsxSetDrawingRotationEdit } from './spreadsheetDrawingEditor.js';
 import { applyXlsxAddThreadedCommentEdit, applyXlsxDeleteThreadedCommentEdit, applyXlsxSetThreadedCommentDoneEdit } from './threadedCommentEditor.js';
 import { disableXlsxExternalRefresh } from './advancedDataEditor.js';
 import { applyXlsxAutoFitColumnsEdit, applyXlsxAutoFitRowsEdit } from './layoutMetrics.js';
 import { applyXlsxWorksheetOutline } from './worksheetOutline.js';
 import { editXlsxCheckbox } from './worksheetFormControls.js';
+import { parseXlsxCellRangeReference } from './cellReference.js';
 
 const handlers = new Map();
 const descriptors = [];
@@ -113,9 +114,22 @@ register('workbook.importDelimitedSheet', (entries, command) => {
             || row.some(value => value !== null && !['boolean', 'number', 'string'].includes(typeof value)))) {
         throw new Error('XLSX delimited input must be a rectangular typed grid of 1 to 50,000 cells');
     }
+    const format = command.dateFormat;
+    if (format !== undefined) {
+        if (!format || !Array.isArray(format.ranges) || !format.ranges.length || format.ranges.length > width
+            || typeof format.numberFormat !== 'string') throw new TypeError('Invalid XLSX import date format');
+        for (const range of format.ranges) {
+            const bounds = parseXlsxCellRangeReference(range);
+            if (bounds.end.column > width || bounds.end.row > values.length) throw new RangeError('XLSX import date format exceeds the imported area');
+        }
+    }
     const structure = applyXlsxWorkbookStructureEdit(entries, { kind: 'addSheet', name: command.name });
     const cells = applyXlsxWorksheetEdit(entries, { kind: 'setRange', sheet: command.name, startCell: 'A1', values });
-    return [...structure, ...cells];
+    if (!format) return [...structure, ...cells];
+    const sheet = parseXlsxWorkbookModel(entries).sheets.find(sheet => sheet.name === command.name);
+    const [range, ...additionalRanges] = format.ranges;
+    const styles = applyXlsxRangeStyleEdit(entries,{ sheetId:sheet.id,range,additionalRanges,style:{numberFormat:format.numberFormat} });
+    return [...structure, ...cells, ...styles];
 }, { invalidatesCalculation: true });
 register('workbook.renameSheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, { kind: 'renameSheet', sheetId: command.sheetId, name: command.name }), { invalidatesCalculation: true });
 register('workbook.copySheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, {
@@ -161,6 +175,7 @@ for (const [kind, handler] of [
     ['sheet.setHyperlink', applyXlsxSetHyperlinkEdit],
     ['sheet.deleteHyperlink', applyXlsxDeleteHyperlinkEdit],
     ['sheet.setComment', applyXlsxSetCommentEdit],
+    ['sheet.setCommentLayout', applyXlsxSetCommentLayoutEdit],
     ['sheet.deleteComment', applyXlsxDeleteCommentEdit],
     ['sheet.setDataValidation', applyXlsxSetDataValidationEdit],
     ['sheet.deleteDataValidation', applyXlsxDeleteDataValidationEdit],
@@ -190,8 +205,11 @@ for (const [kind, axis, mutation, startField] of [
     ['sheet.deleteRows', 'row', 'delete', 'startRow'],
     ['sheet.insertColumns', 'column', 'insert', 'beforeColumn'],
     ['sheet.deleteColumns', 'column', 'delete', 'startColumn'],
+    ['sheet.moveRows', 'row', 'move', 'startRow'],
+    ['sheet.moveColumns', 'column', 'move', 'startColumn'],
 ]) register(kind, (entries, command) => applyXlsxGridAxisMutationEdit(entries, {
     sheetId: command.sheetId, axis, mutation, start: command[startField], count: command.count,
+    ...(mutation === 'move' ? { before:command.before } : {}),
 }), { invalidatesCalculation: true });
 
 register('workbook.compactSharedStrings', (entries) => compactXlsxSharedStrings(entries));
@@ -221,6 +239,7 @@ register('sheet.replaceDrawingImage', direct(applyXlsxReplaceDrawingImageEdit));
 register('sheet.setDrawingAlternativeText', direct(applyXlsxSetDrawingAlternativeTextEdit));
 register('sheet.addChart', direct(applyXlsxAddChartEdit));
 register('sheet.moveChartToSheet', direct(applyXlsxMoveChartToSheetEdit));
+register('sheet.copyChart', direct(applyXlsxCopyChartEdit));
 register('sheet.createPivotChart', (entries, command, options) => applyXlsxCreatePivotChartEdit(entries, command, options.workbookName));
 register('sheet.updateChartSeries', direct(applyXlsxUpdateChartSeriesEdit));
 register('sheet.refreshChartCaches', direct(applyXlsxRefreshChartCachesEdit));
@@ -231,6 +250,7 @@ register('sheet.setChartTrendline', direct(applyXlsxSetChartTrendlineEdit));
 for (const kind of ['sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend',
     'sheet.setChartDataLabels', 'sheet.setChartErrorBars']) register(kind, direct(applyXlsxChartPresentationEdit));
 register('sheet.setDrawingAnchor', direct(applyXlsxSetDrawingAnchorEdit));
+register('sheet.setDrawingRotation', direct(applyXlsxSetDrawingRotationEdit));
 register('sheet.setDrawingCrop', direct(applyXlsxSetDrawingCropEdit));
 register('sheet.deleteDrawing', direct(applyXlsxDeleteDrawingEdit));
 register('sheet.addThreadedComment', direct(applyXlsxAddThreadedCommentEdit));

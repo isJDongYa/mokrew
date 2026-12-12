@@ -90,6 +90,8 @@ func run() throws {
             for key in pinyinKeys { try postKey(key, target: app) }
         case "confirm":
             try postKey(49, target: app)
+        case "finish":
+            try postKey(36, target: app)
         case "cancel":
             try postKey(53, target: app)
         case "stop":

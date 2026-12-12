@@ -4,7 +4,9 @@ import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { parseXlsxAutoFilter } from '../spreadsheet/filter.js';
 import { buildXlsxAutoFilterElement } from '../spreadsheet/filterEditor.js';
 import { wildcardExpression } from '../spreadsheet/formulaCalculation.js';
-import { xlsxFilterKey } from '../spreadsheet/rowVisibilitySource.js';
+import { xlsxWorksheetFilterKey } from '../spreadsheet/rowVisibilitySource.js';
+import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
+import { xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 
 const namespace = OOXML_NAMESPACE.spreadsheetml;
 const MAX_FILTER_ROWS = 1_000_000;
@@ -67,7 +69,7 @@ export function xlsxFilterVisibility(worksheet) {
   const excluded = new Set();
   const unattributed = new Set();
   const workbookFilter = worksheet.autoFilter?.columns.some(column => column.criteria) ? [worksheet.autoFilter.reference] : [];
-  const tableFilters = (worksheet.tables ?? []).filter(table => table.autoFilter).map(table => table.range);
+  const tableFilters = (worksheet.tables ?? []).flatMap(table=>table.filter?.columns.some(column=>column.criteria) ? [table.filter.reference] : []);
   const possibleFilters = [...workbookFilter, ...tableFilters].map(parseXlsxCellRangeReference);
   for (const row of worksheet.rows) {
     if (!row.hidden) continue;
@@ -79,17 +81,17 @@ export function xlsxFilterVisibility(worksheet) {
 }
 
 // SUBTOTAL uses the effect of current criteria even where an imported flag has no known origin.
-export function xlsxFilterEffectRows(worksheet, sharedStrings, styles) {
+export function xlsxFilterEffectRows(worksheet, sharedStrings, styles, dateSystem) {
   const { excluded, unattributed } = xlsxFilterVisibility(worksheet);
-  const filter = prepareFilter(worksheet, worksheet.autoFilter, sharedStrings, styles);
-  return filter ? new Set([...excluded, ...[...unattributed].filter(row => filter.matches(row) === false)]) : excluded;
+  const filters = prepareWorksheetFilters(worksheet,worksheet.autoFilter,sharedStrings,styles,dateSystem);
+  return filters.length ? new Set([...excluded,...[...unattributed].filter(row=>filters.some(filter=>filter.matches(row)===false))]) : excluded;
 }
 
-export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, styles) {
+export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, styles, dateSystem) {
   const previous = xlsxFilterVisibility(worksheet);
-  const filter = prepareFilter(worksheet, autoFilter, sharedStrings, styles);
+  const filters = prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem);
   const excluded = new Set();
-  if (filter) {
+  for (const filter of filters) {
     for (let row = filter.start; row <= filter.end; row++) {
       const matches = filter.matches(row);
       if (matches === false || matches === undefined && previous.excluded.has(row)) excluded.add(row);
@@ -98,14 +100,20 @@ export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, s
   return Object.freeze({ manual: previous.manual, excluded, unattributed: previous.unattributed });
 }
 
-export function editXlsxManualRowVisibility(worksheet, command, visibility, sharedStrings, styles) {
+function prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem) {
+  return [autoFilter,...(worksheet.tables ?? []).map(table=>table.filter)]
+    .flatMap(filter=>prepareFilter(worksheet,filter,sharedStrings,styles,dateSystem) ?? []);
+}
+
+export function editXlsxManualRowVisibility(worksheet, command, visibility, sharedStrings, styles, dateSystem) {
   const manual = new Set(visibility.manual);
   const excluded = new Set(visibility.excluded);
   const unattributed = new Set(visibility.unattributed);
   if (command.hidden === true) manual.add(command.row);
   else manual.delete(command.row);
   unattributed.delete(command.row);
-  if (prepareFilter(worksheet, worksheet.autoFilter, sharedStrings, styles)?.matches(command.row) === false) excluded.add(command.row);
+  if (prepareWorksheetFilters(worksheet,worksheet.autoFilter,sharedStrings,styles,dateSystem)
+      .some(filter=>filter.matches(command.row)===false)) excluded.add(command.row);
   const changed = manual.has(command.row) !== visibility.manual.has(command.row)
     || excluded.has(command.row) !== visibility.excluded.has(command.row)
     || unattributed.has(command.row) !== visibility.unattributed.has(command.row);
@@ -118,7 +126,7 @@ export function retainXlsxFilterVisibility(previous, parsed) {
     if (!worksheet.filterVisibility) continue;
     const restored = parsed.worksheets.get(id);
     if (!restored || restored.opaqueSource || restored.filterVisibility
-      || xlsxFilterKey(worksheet.autoFilter) !== xlsxFilterKey(restored.autoFilter)) continue;
+      || xlsxWorksheetFilterKey(worksheet.autoFilter,worksheet.tables)!==xlsxWorksheetFilterKey(restored.autoFilter,restored.tables)) continue;
     const before = worksheet.rows.filter(row => row.hidden).map(row => row.index);
     const after = restored.rows.filter(row => row.hidden).map(row => row.index);
     if (before.length !== after.length || before.some((row, index) => row !== after[index])) continue;
@@ -128,7 +136,7 @@ export function retainXlsxFilterVisibility(previous, parsed) {
   return worksheets ? Object.freeze({ ...parsed, worksheets }) : parsed;
 }
 
-function prepareFilter(worksheet, autoFilter, sharedStrings, styles) {
+function prepareFilter(worksheet, autoFilter, sharedStrings, styles, dateSystem) {
   if (!autoFilter?.reference) return;
   const range = parseXlsxCellRangeReference(autoFilter.reference);
   const start = range.start.row + 1;
@@ -144,7 +152,8 @@ function prepareFilter(worksheet, autoFilter, sharedStrings, styles) {
       const column = columns.get(cell.column);
       const value = column.criteria.kind === 'color'
         ? xlsxFilterRgb(worksheet.cellPresentations.get(cell.reference)?.resolvedStyle,column.criteria.cellColor) : filterValue(cell, sharedStrings);
-      column.cells.set(cell.row,value ?? '');
+      const date = column.criteria.dateGroups?.length ? filterCalendar(worksheet,cell,dateSystem,true) : undefined;
+      column.cells.set(cell.row,{value:value ?? '',date});
     }
   }
   return {
@@ -153,8 +162,8 @@ function prepareFilter(worksheet, autoFilter, sharedStrings, styles) {
       if (row < start || row > end) return true;
       let uncertain = false;
       for (const column of columns.values()) {
-        const value = column.cells.get(row) ?? '';
-        const result = value === missingCache ? undefined : column.matches(value);
+        const {value='',date} = column.cells.get(row) ?? {};
+        const result = value === missingCache ? undefined : column.matches(value,date);
         if (result === false) return false;
         if (result === undefined) uncertain = true;
       }
@@ -173,8 +182,27 @@ function filterValue(cell, sharedStrings) {
   return content.value ?? '';
 }
 
-export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, display) {
-  const filter = worksheet?.autoFilter;
+function filterCalendar(worksheet,cell,dateSystem,explicit=false,format) {
+  const {content} = cell;
+  if (content?.kind==='date') {
+    const iso = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d):(\d\d))?/u.exec(content.iso);
+    if (iso) return {year:Number(iso[1]),month:Number(iso[2]),day:Number(iso[3]),
+      hour:Number(iso[4] ?? 0),minute:Number(iso[5] ?? 0),second:Number(iso[6] ?? 0)};
+  }
+  if (content?.kind!=='number') return;
+  const presentation = worksheet.cellPresentations.get(cell.reference);
+  const previous = presentation?.temporal;
+  const temporal = format===undefined && previous?.serial===content.value ? previous
+    : xlsxCellDisplayPresentation(content,format ?? presentation?.resolvedStyle?.numberFormat?.code,dateSystem).temporal;
+  if (temporal?.kind==='calendar' || temporal?.kind==='excel1900LeapDay') return temporal.value;
+  if (explicit && !temporal) {
+    try { return xlsxSerialToDateTime(content.value,dateSystem ?? '1900') }
+    catch { return }
+  }
+}
+
+export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, display, dateSystem, tableId) {
+  const filter = tableId ? worksheet?.tables.find(table=>table.id===tableId)?.filter : worksheet?.autoFilter;
   if (!filter?.reference) return { choices: [] };
   const range = parseXlsxCellRangeReference(filter.reference);
   if (!Number.isSafeInteger(columnId) || columnId < 0 || columnId > range.end.column-range.start.column) {
@@ -183,14 +211,16 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
   const column = range.start.column + columnId;
   const active = filter.columns.find(item => item.columnId === columnId);
   const otherColumns = filter.columns.filter(item => item.columnId !== columnId);
-  const other = prepareFilter(worksheet,{ ...filter,columns:otherColumns },sharedStrings,styles);
-  const selected = active?.criteria && prepareFilter(worksheet,{ ...filter,columns:[active] },sharedStrings,styles);
+  const other = prepareFilter(worksheet,{ ...filter,columns:otherColumns },sharedStrings,styles,dateSystem);
+  const selected = active?.criteria && prepareFilter(worksheet,{ ...filter,columns:[active] },sharedStrings,styles,dateSystem);
   let blanks = range.end.row-range.start.row;
   if (other) {
     blanks = 0;
     for (let row=other.start;row<=other.end;row++) if (other.matches(row) !== false) blanks++;
   }
   const choices = new Map();
+  const monthGroups = new Map();
+  const monthKey = date => String(date.year).padStart(4,'0')+'-'+String(date.month).padStart(2,'0');
   for (const cell of worksheet.cells) {
     if (cell.column !== column || cell.row <= range.start.row || cell.row > range.end.row || other?.matches(cell.row) === false) continue;
     const value = filterValue(cell,sharedStrings);
@@ -201,18 +231,31 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
     const folded = key.toLocaleLowerCase('und');
     const entry = choices.get(folded);
     const checked = selected?.matches(cell.row) !== false;
+    const projected = display(cell.row,column);
+    const date = filterCalendar(worksheet,cell,dateSystem,Boolean(active?.criteria?.dateGroups?.length),projected?.style?.numberFormat);
+    if (date) {
+      const key = monthKey(date);
+      const month = monthGroups.get(key);
+      if (month) { month.count++; month.selected ||= checked }
+      else monthGroups.set(key,{key,year:date.year,month:date.month,count:1,selected:checked});
+    }
     if (entry) { entry.count++; entry.selected ||= checked }
-    else choices.set(folded,{ key,label:display(cell.row,column) || key,count:1,selected:checked });
+    else choices.set(folded,{ key,label:String(projected?.value ?? '') || key,count:1,selected:checked });
   }
   if (active?.criteria?.kind === 'values') for (const key of active.criteria.values) {
     const folded = key.toLocaleLowerCase('und');
     if (key && !choices.has(folded)) choices.set(folded,{ key,label:key,count:0,selected:true });
   }
+  for (const group of active?.criteria?.dateGroups ?? []) {
+    if (group.grouping!=='month') continue;
+    const key = monthKey(group);
+    if (!monthGroups.has(key)) monthGroups.set(key,{key,year:group.year,month:group.month,count:0,selected:true});
+  }
   const result = [...choices.values()].sort((a,b) => comparison.compare(a.label,b.label));
   if (blanks > 0 || active?.criteria?.blank === true) result.push({
     key:'',label:'',count:blanks,selected:!selected || active.criteria.kind === 'values' && active.criteria.blank === true,
   });
-  return { choices:result };
+  return { choices:result,months:[...monthGroups.values()].sort((left,right)=>left.key.localeCompare(right.key)) };
 }
 
 export function xlsxFilterRgb(style, cellColor) {
@@ -230,10 +273,14 @@ function compileCriteria(criteria,styles) {
   }
   if (criteria.kind === 'values') {
     const values = new Set(criteria.values.map(value => value.toLocaleLowerCase('und')));
-    return value => {
+    const parts = ['year','month','day','hour','minute','second'];
+    const groups = criteria.dateGroups.map(group=>parts.slice(0,parts.indexOf(group.grouping)+1).map(part=>[part,group[part]]));
+    const gregorian = !criteria.calendarType || ['none','gregorian'].includes(criteria.calendarType);
+    return (value,date) => {
       if (value === '' && criteria.blank === true) return true;
       if (values.has(String(value).toLocaleLowerCase('und'))) return true;
-      return criteria.dateGroups.length ? undefined : false;
+      if (groups.length && !gregorian) return undefined;
+      return Boolean(date && groups.some(group=>group.length && group.every(([part,value])=>date[part]===value)));
     };
   }
   if (criteria.kind !== 'custom') return () => undefined;

@@ -33,7 +33,7 @@ export function applyXlsxWorkbookStructureEdit(entries, edit) {
         deleteSheet(entries, context, edit);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxWorksheetTransferParts(entries, source, preferred) {
+export function applyXlsxWorksheetTransferParts(entries, source, preferred, position) {
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
     const names = new Set(before.model.sheets.map(sheet=>sheet.name.toLocaleLowerCase('und')));
@@ -42,7 +42,7 @@ export function applyXlsxWorksheetTransferParts(entries, source, preferred) {
         const suffix=' ('+index+')';
         name=preferred.slice(0,31-suffix.length)+suffix;
     }
-    addSheet(entries,before,{name});
+    addSheet(entries,before,{name,position});
     const after = workbookEditContext(entries);
     const sheet = after.model.sheets.find(item=>item.name===name);
     if (!sheet) throw new Error('找不到复制后的目标工作表。');
@@ -135,7 +135,7 @@ function copySheet(entries, context, edit) {
     const sheetId = allocateSheetId(context);
     const relationshipId = allocateRelationshipId(context, sheetId);
     const partPath = allocateSiblingCopyPath(entries, source.partPath, sheetId);
-    const clonedParts = clonePartGraph(entries, context.packageModel, source.partPath, partPath, sheetId);
+    const clonedParts = cloneXlsxPartGraph(entries, context.packageModel, source.partPath, partPath, sheetId);
     const tableNames = assignCopyTableIdentities(entries, clonedParts, context.inspection.profile.spreadsheetml);
     const sourceRelationship = context.packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === context.partPath)?.relationships
@@ -532,7 +532,7 @@ function relativeRelationshipTarget(sourcePart, targetPart) {
 function relationshipPartForSource(sourcePart) {
     return path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
 }
-function clonePartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
+export function cloneXlsxPartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
     const mapping = new Map([[sourceRoot, targetRoot]]);
     const changed = new Set();
     const overrides = {};

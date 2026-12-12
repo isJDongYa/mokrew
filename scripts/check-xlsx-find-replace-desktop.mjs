@@ -5,6 +5,8 @@ import {unzipSync} from 'fflate';
 
 const fixture='xlsx-72-native-scoped-find-replace.xlsx';
 export const xlsxFindReplaceFixtures=[fixture];
+const secondFixture='xlsx-06-frozen-panes-merged-grid.xlsx';
+export const xlsxValidatedReplaceFixtures=[fixture,secondFixture];
 const grid='.worksheet-grid:not([hidden])';
 const names='.worksheet-formula-editing > input:first-child';
 const pane='.sheet-find-dialog[open]';
@@ -14,6 +16,96 @@ const field=title=>pane+' :is(input,select)[aria-label='+JSON.stringify(title)+'
 const action=title=>pane+' button[aria-label='+JSON.stringify(title)+']';
 const entry=(ref,sheet=source)=>pane+' [data-sheet-find-cell='+JSON.stringify(ref)+'][data-sheet-find-sheet='+JSON.stringify(sheet)+']';
 const cell=ref=>grid+' td[data-cell='+JSON.stringify(ref)+']';
+
+export async function checkXlsxValidatedReplace({activeDocument,call,evaluate,gridValue,hit,host,mouseClick,openOffice,
+  pressEnter,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,toggleMax,ui,until,valueOf,waitForForm}) {
+  const wait=(selector,description)=>until(()=>evaluate('Boolean('+ui(selector)+')'),description);
+  const audit=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const key=async(key,code,number,modifiers=0)=>{
+    for (const type of ['rawKeyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode:number,modifiers});
+  };
+  const set=(title,value)=>evaluate(`(() => {
+    const input=${ui(field(title))};
+    input.value=${JSON.stringify(value)};
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  const show=()=>gridValue('Valve register','B2','3');
+  const native=async()=>{
+    const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',sheet:source,
+      rowStart:2,rowCount:2,columnStart:1,columnCount:4});
+    return Object.fromEntries(content.rows.flatMap(row=>row.cells.map(cell=>[cell.ref,cell])));
+  };
+  await resize(1630,940);
+  await openOffice(fixture,grid);
+  await show();
+  await hit('open native workbook editing','.document-mode[aria-label="编辑"]');
+  await wait(names,'the editable name box is ready');
+  await pressEnter(names,'B2');
+  await wait(cell('B2')+'.worksheet-active-cell','select the native validation target');
+  await hit('open the Data tab','.document-ribbon [data-office-tab=data]');
+  await hit('open Data validation','.document-ribbon button[aria-label="数据验证"]');
+  const rule='.sheet-validation-dialog';
+  const condition=label=>rule+' :is(input,select,textarea)[aria-label='+JSON.stringify(label)+']';
+  await valueOf(condition('规则类型'),'whole');
+  await valueOf(condition('比较值或下限'),'1');
+  await valueOf(condition('上限'),'9');
+  await hit('edit the error warning',rule+' [role=tab][aria-label="错误警告"]');
+  await valueOf(condition('警告标题'),'Reading must remain in range');
+  await hit('apply the Stop validation rule',rule+' button[type=submit]');
+  await waitForForm();
+  await pressEnter(names,'B2');
+  await until(()=>evaluate('document.activeElement === '+ui(grid+' .worksheet-cell-input')),'the worksheet owns the search shortcut');
+  const nativeBefore=await native(),before=await audit(),owner=await activeDocument();
+  await key('h','KeyH',72,2);
+  await wait(pane,'open scoped replacement in the protected-by-rule workbook');
+  await set('范围','selection');
+  await set('查找内容','3');
+  await set('替换为','99');
+  await mouseClick(field('匹配整个单元格'));
+  await mouseClick(action('预览替换'));
+  await wait(entry('B2')+' .sheet-find-issue','invalid replacement reports the Stop rule before writing');
+  assert.ok(await evaluate(ui(entry('B2')+' .sheet-find-issue')+'?.textContent.includes("Reading must remain in range")'));
+  assert.equal(await evaluate(ui(action('全部替换'))+'?.disabled'),true);
+  await mouseClick(entry('B2'));
+  assert.equal(await evaluate(ui(action('替换所选'))+'?.disabled'),true);
+  assert.equal((await audit()).revision,before.revision);
+  await show();
+  await shot('xlsx-visual-114-replacement-stopped-by-validation');
+  await toggleMax(false);
+  await openOffice(secondFixture,grid);
+  assert.notEqual(await activeDocument(),owner);
+  assert.equal(await evaluate('Boolean('+ui(pane)+')'),false);
+  await toggleMax(false);
+  await openOffice(fixture,grid);
+  assert.equal(await activeDocument(),owner);
+  await wait(entry('B2')+'[aria-selected=true] .sheet-find-issue','returning restores the owning workbook’s valid search and blocked preview');
+  assert.equal(await evaluate(ui(field('查找内容'))+'?.value'),'3');
+  await set('替换为','8');
+  await mouseClick(action('预览替换'));
+  await wait(entry('B2')+' .sheet-find-after','a valid retry keeps the same source and target');
+  await mouseClick(action('全部替换'));
+  await gridValue('Valve register','B2','8');
+  await gridValue('Valve register','C2','10');
+  if (await evaluate('Boolean('+ui(action('关闭'))+')')) await mouseClick(action('关闭'));
+  const history=label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
+  await history('撤销');
+  await show();
+  await gridValue('Valve register','C2','5');
+  await history('重做');
+  await gridValue('Valve register','B2','8');
+  await gridValue('Valve register','C2','10');
+  await saveDocument();
+  await reopenSavedOffice(fixture,grid);
+  await gridValue('Valve register','B2','8');
+  const after=await native();
+  assert.deepEqual([after.B2.textKind,after.B2.style,after.C2.formula,after.C2.rawValue],
+    ['number',nativeBefore.B2.style,nativeBefore.C2.formula,'10']);
+  assert.deepEqual(after.B3,nativeBefore.B3);
+  const path=join(project,fixture);
+  assert.match(Buffer.from(unzipSync(readFileSync(path))['xl/worksheets/sheet1.xml']).toString(),/<(?:\w+:)?dataValidation\b[^>]*sqref="B2"/u);
+  if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-visual-114-validated-replacement-reopened.xlsx'));
+  console.log('XLSX-114: a Stop rule protects replacement preview, workbook ownership is isolated, and a valid retry keeps native type and calculation through history and reopening.');
+}
 
 export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,
   project,savedChecklistSamples,host,call,pressEnter,mouseClick,ui,passed}) {
@@ -145,6 +237,18 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await present('C3','9');
   await present('C4','6');
   await click('关闭');
+  const history = label=>hit(label,'button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
+  await history('撤销');
+  await present('C2','5');
+  await present('C3','7');
+  await present('A2','Yard Cedar');
+  await history('撤销');
+  await present('A2','Valve Cedar');
+  await history('重做');
+  await present('A2','Yard Cedar');
+  await history('重做');
+  await present('C2','7');
+  await present('C3','9');
   await saveDocument();
   const saved=join(project,fixture);
   const parts=unzipSync(readFileSync(saved));

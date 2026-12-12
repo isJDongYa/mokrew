@@ -1,10 +1,13 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetCellWritable, sheetColumn, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
 import { createSheetPrintLayout, createSheetSelectionImage } from '../ast/printLayout.js';
 import { cameraSourceRange } from '../spreadsheet/cameraDrawing.js';
 import { availableXlsxCellStyles } from '../spreadsheet/styles.js';
+import { xlsxThemePalette } from '../spreadsheet/theme.js';
+import { previewCellStyle } from '../preview/spreadsheet.js';
 import { projectXlsxMerges } from '../ast/mergedRanges.js';
+import { describeXlsxMergeRange } from '../spreadsheet/mergedCellEditor.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
 import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
 import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
@@ -19,7 +22,8 @@ import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
 import { previewXlsxSmartFill } from '../ast/smartFill.js';
-import { copyXlsxSelection, planXlsxSelectionEdit, selectionRanges, summarizeXlsxSelection } from '../ast/selectionView.js';
+import { copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, selectionRanges, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
+  summarizeXlsxSelectionStyles, xlsxSelectionTransferConflicts } from '../ast/selectionView.js';
 import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
@@ -50,6 +54,7 @@ interface PreviewSheet {
   printSettings?: Parameters<typeof createSheetPrintLayout>[0]['printSettings'];
   merges?: SheetMerge[];
   tables?: unknown[];
+  ignoredErrors?: unknown[];
   drawings?: Drawing[];
   sparklineGroups?: (DocumentFields & { sparklines: { id: string; targetCell: string; dataFormula?: string }[] })[];
   tabColor?: DocumentFields;
@@ -80,7 +85,7 @@ interface WorkbookAst {
     definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean }[];
   };
   worksheets: Map<string, { properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
-    rows: { index: number; height?: number; hidden?: boolean }[];
+    rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
     cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
@@ -200,7 +205,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const maxRow = merges.reduce((last, merge) => Math.max(last, merge.endRow), Math.max(sparkLimits.row, preview?.maxRow ?? 0, rows.at(-1)?.index ?? 0));
   const lastColumn = rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), Math.max(1, preview?.maxColumn ?? 0));
   const maxColumn = merges.reduce((last, merge) => Math.max(last, merge.endColumn), Math.max(lastColumn, sparkLimits.column));
-  const filterVisibility = model && (model.autoFilter || model.filterVisibility) ? xlsxFilterVisibility(model) : undefined;
+  const filterVisibility = model && (model.autoFilter || model.filterVisibility || preview?.tables?.length) ? xlsxFilterVisibility(model) : undefined;
   const manualHiddenRows = filterVisibility ? [...filterVisibility.manual] : undefined;
   const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
     const { criteria } = column;
@@ -228,24 +233,41 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
     manualHiddenRows, unattributedHiddenRows: filterVisibility ? [...filterVisibility.unattributed] : undefined,
     outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
+    ignoredErrors: preview?.ignoredErrors,
     conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
   const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
   const area = names.find(value => value.type === 'printArea')?.formula;
   const titles = names.find(value => value.type === 'printTitles')?.formula;
+  const settings = preview?.printSettings;
+  const printSource = {...outline,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
+    fitToPage:model?.properties?.fitToPage ?? false,area,titles};
   function print(selection?: string, image = false) {
-    const source = {
-      ...outline, rightToLeft: outline.view?.rightToLeft === true,
-      printSettings: preview?.printSettings, fitToPage: model?.properties?.fitToPage ?? false,
-      area: selection ?? area, titles: selection ? undefined : titles,
-    };
+    const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles};
     if (image && selection) return createSheetSelectionImage(source, selection, outline.view?.showGridLines !== false);
     return createSheetPrintLayout(source);
+  }
+  function printBreakPreview(request: DocumentFields) {
+    const {axis,source,target,first,last} = request;
+    if (!settings || printSource.fitToPage || (axis!=='row' && axis!=='column') ||
+      [source,target,first,last].some(value=>typeof value!=='number' || !Number.isSafeInteger(value))) return {pages:[]};
+    const from = Number(source), next = Number(target), start = Number(first), stop = Number(last);
+    const limit = axis==='row' ? sheetLimits.rows : sheetLimits.columns;
+    const otherLimit = axis==='row' ? sheetLimits.columns : sheetLimits.rows;
+    if (from<1 || next<1 || from>=limit || next>=limit || start<1 || stop<start || stop>otherLimit) return {pages:[]};
+    const key = axis==='row' ? 'rowBreaks' : 'columnBreaks';
+    const breaks = settings[key]?.breaks ?? [];
+    if (!breaks.some(item=>item.manual && item.position===from) || next!==from && breaks.some(item=>item.position===next)) return {pages:[]};
+    const adjusted = breaks.map(item=>item.position===from && item.manual ? {...item,position:next} : item);
+    const layout = createSheetPrintLayout({...printSource,printSettings:{...settings,[key]:{...settings[key],breaks:adjusted}}});
+    return {pages:layout.pageRegions(axis==='row' ? {top:next,bottom:next+1,left:start,right:stop}
+      : {top:start,bottom:stop,left:next,right:next+1})};
   }
   let printLayout: ReturnType<typeof createSheetPrintLayout> | undefined;
   const columns = axes.columns;
   return { outline: { ...outline, printArea: area, printTitles: titles, fitToPage: model?.properties?.fitToPage ?? false },
-    rows, byIndex, ranges, axes, columns, print: (selection?: string, image = false) => selection ? print(selection, image) : (printLayout ??= print()) };
+    rows, byIndex, ranges, axes, columns, printBreakPreview,
+    print: (selection?: string, image = false) => selection ? print(selection, image) : (printLayout ??= print()) };
 }
 
 const formulaProjections = new WeakMap<WorkbookAst,FormulaProjection|undefined>();
@@ -347,9 +369,10 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       dateSystem: ast.workbook.properties.dateSystem,
       identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
       protection: ast.workbook.security?.protection,
-      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles),
-      theme: theme && { name: theme.colorSchemeName, colors: Object.fromEntries(Object.entries(theme.colors)
-        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])) } } };
+      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles,theme)
+        .map(({preview,...style}: {preview:object;[key:string]:unknown})=>({...style,preview:previewCellStyle(preview,undefined)})),
+      theme: { name: theme?.colorSchemeName, colors: theme && Object.fromEntries(Object.entries(theme.colors)
+        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme) } } };
   }
   if (request.view === 'camera') {
     const destination = ast.workbook.sheets.find(sheet => sheet.id===request.sheet);
@@ -381,12 +404,39 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'search') return searchXlsxWorkbook(views, ast.worksheets, ast.sharedStrings ?? [], request);
   const view = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
   if (!view) throw new Error('找不到工作表');
+  if (request.view==='print-break-preview') return view.printBreakPreview(request);
   if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)),request.columnId,
-    ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => {
-      const value = view.byIndex.get(row)?.cells.find(cell => cell.column === column)?.value;
-      return typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
-    });
-  if (request.view === 'selection-summary') return summarizeXlsxSelection(view.rows, request);
+    ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
+    ast.workbook.properties.dateSystem, request.tableId);
+  if (request.view === 'selection-summary') {
+    const summary = summarizeXlsxSelection(view.rows,request);
+    const model = ast.worksheets.get(view.outline.id);
+    const resources = ast.textResources;
+    return request.formats===true && model && resources
+      ? {...summary,mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,
+        sheetNumberFormatRanges(ast,view.outline.id))} : summary;
+  }
+  if (request.view === 'selection-locate') return locateXlsxSelection(view.rows,view.axes,request);
+  if (request.view === 'selection-edge') return xlsxSelectionDataEdge(view.rows, view.axes, request);
+  if (request.view === 'selection-transfer') return xlsxSelectionTransferConflicts(view.rows, request);
+  if (request.view === 'selection-merge') {
+    const model = ast.worksheets.get(view.outline.id);
+    if (!model || model.opaqueSource) throw new Error('XLSX worksheet is unavailable');
+    if (view.outline.protection?.sheet === true) throw new Error('工作表受保护，无法合并单元格。');
+    const {range, destructive} = describeXlsxMergeRange(model,request.range);
+    const hidden = sheetHiddenDimensions(view.outline.layout,range.start,range.end);
+    return { range:range.reference, anchor:range.startCell, count:destructive.length, hiddenRows:hidden.rows, hiddenColumns:hidden.columns,
+      contents:(destructive as {reference:string; row:number}[]).slice(0,6).map(cell => {
+        const preview = view.byIndex.get(cell.row)?.cells.find(value => value.ref === cell.reference);
+        return { cell:cell.reference, value:String((preview?.formula ? preview.formulaBarValue ?? '='+preview.formula : preview?.value) ?? '').slice(0,48) };
+      }) };
+  }
+  if (request.view === 'selection-sort' || request.view === 'selection-region') {
+    const model = ast.worksheets.get(view.outline.id);
+    const authored: unknown[] = [...view.outline.tables.map(table => (table as { range?: string }).range), model?.autoFilter?.reference];
+    if (request.view === 'selection-sort') authored.push(model?.sortState?.reference);
+    return suggestXlsxSelectionRange(view.rows, request, authored);
+  }
   if (request.view === 'selection-smart-fill') {
     const mayWrite = (row: number, column: number) => {
       if (!view.axes.rows.size(row) || !view.axes.columns.size(column)
@@ -467,12 +517,12 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   const peer = typeof peerId === 'string' && peerId !== request.sheet ? views.get(peerId) : undefined;
   const differences = peer?.outline.kind === 'worksheet' && view.outline.kind === 'worksheet'
     ? compareGridRows(rows,peer.rows,rowStart,rowEnd,columnStart,columnEnd) : [];
+  const pagination = request.includePageBreaks===true ? view.print() : undefined;
+  const pageWindow = {top:rowStart,bottom:rowEnd,left:columnStart,right:columnEnd};
   return { rows: appendBlankFormats(rows, view.ranges, rowStart, rowEnd, columnStart, columnEnd, returned + mergeAnchors.length),
     ...(differences.length ? { differences } : {}),
     ...(mergeAnchors.length ? { mergeAnchors } : {}), ...(textNeighbors.length ? { textNeighbors } : {}),
-    ...(request.includePageBreaks === true ? {
-      pageBreaks: view.print().boundaries({ top: rowStart, bottom: rowEnd, left: columnStart, right: columnEnd }),
-    } : {}),
+    ...(pagination ? {pageBreaks:pagination.boundaries(pageWindow),printPages:pagination.pageRegions(pageWindow)} : {}),
   };
 }
 

@@ -10,16 +10,17 @@ type CellStyle = SheetTextStyle & {
   conditionalUnderline?: string; conditionalStrike?: boolean;
   diagonalBorder?: { up: boolean; down: boolean; style: string; color: string; width: number };
 };
+export type SheetBorderSide = 'borderTop' | 'borderRight' | 'borderBottom' | 'borderLeft';
 type ConditionalVisual =
   | { kind: 'dataBar'; percentage: number; color: string; showValue: boolean }
   | { kind: 'iconSet'; iconSet: string; iconIndex: number; iconCount: number; showValue: boolean }
   | { kind: 'colorScale'; color: string };
-export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formulaBarValue?: string; style?: CellStyle;
+export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
   temporal?: { kind: string };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
   offlineFormula?: {state:'cached'|'pending'; sources: string[] };
-  hyperlink?: { kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
+  hyperlink?: { ref?:string; kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
   cellImage?: { resourceId: string; alt?: string };
   conditionalFormatting?: { ruleIds: string[]; matchedRuleIds: string[]; style?: CellStyle; visuals?: ConditionalVisual[] } };
 export type SheetRows = { index: number; cells: Cell[] }[];
@@ -64,6 +65,10 @@ function textStyle(cell: Cell): CellStyle {
     combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
   }
   return combined;
+}
+
+export function sheetBorderWidth(cell: Cell | undefined, side: SheetBorderSide): number {
+  return Number.parseFloat(cell?.conditionalFormatting?.style?.[side] ?? cell?.style?.[side] ?? '') || 0;
 }
 
 function font(node: HTMLElement, style: SheetTextStyle) {
@@ -128,6 +133,7 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
     for (const atom of line.units) {
       const base = document.createElement('span');
       base.className = 'worksheet-cell-base';
+      base.dataset.sourceStart = String(atom.start);
       for (const run of atom.runs) {
         if (!run.style) {
           base.append(document.createTextNode(run.text));
@@ -190,6 +196,7 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   content.className = 'worksheet-cell-content';
   td.replaceChildren(content);
   delete td.dataset.cellDisplay;
+  td.toggleAttribute('data-cell-fill',false);
   if (!cell) return;
   const style = textStyle(cell);
   // Keep the editor and table semantics on the same typeface and foreground as the visible text.
@@ -197,6 +204,7 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   const background = style?.backgroundColor ?? style?.background;
   if (background) td.style.backgroundColor = background;
   if (style?.backgroundImage) td.style.backgroundImage = style.backgroundImage;
+  td.toggleAttribute('data-cell-fill',Boolean(background || style?.backgroundImage));
   for (const border of ['borderTop','borderRight','borderBottom','borderLeft'] as const) {
     if (style[border]) td.style[border] = style[border];
   }

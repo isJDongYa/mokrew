@@ -3,14 +3,30 @@ import { numeric, records, stringValue } from './office-ribbon.js';
 
 type Fields = Record<string, unknown>;
 
-export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>string,apply?:(items:number[])=>void):HTMLElement {
+type SelectionMode = { multiple:boolean; set:(multiple:boolean)=>void };
+export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>string,
+  apply?:(items:number[])=>void,mode?:SelectionMode):HTMLElement {
   const figure = element('div', 'worksheet-slicer');
   const title = stringValue(source.caption) || stringValue(source.field) || stringValue(source.name);
   const options = records(source.items);
   const heading=element('div','worksheet-slicer-header');
   if(source.showCaption!==false) heading.append(element('strong','worksheet-slicer-caption',title));
-  if(apply) heading.append(button(local('清除切片筛选','Clear slicer filter'),()=>apply(options.map(item=>numeric(item.index))),
-    'filter-x','worksheet-slicer-clear'));
+  if (apply) {
+    const multi=button(local('切片器多选','Slicer multiselect'),()=>{
+      if (!mode) return;
+      mode.multiple=!mode.multiple;
+      mode.set(mode.multiple);
+      multi.setAttribute('aria-pressed',String(mode.multiple));
+    },'list-checks','worksheet-slicer-multi');
+    if (mode) {
+      multi.setAttribute('aria-pressed',String(mode.multiple));
+      heading.append(multi);
+    }
+    const clear=button(local('清除切片筛选','Clear slicer filter'),()=>apply(options.map(item=>numeric(item.index))),
+      'filter-x','worksheet-slicer-clear');
+    clear.disabled=options.every(item=>item.selected===true);
+    heading.append(clear);
+  }
   if(heading.childElementCount) figure.append(heading);
   const list = element('div', 'worksheet-slicer-items');
   list.setAttribute('role', 'listbox');
@@ -36,7 +52,7 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       choice.addEventListener('click',event=>{
         if(!(event instanceof MouseEvent))return;
         const chosen=new Set(options.filter(entry=>entry.selected===true).map(entry=>numeric(entry.index)));
-        if(event.ctrlKey||event.metaKey){
+        if(mode?.multiple || event.ctrlKey || event.metaKey){
           if(chosen.has(index))chosen.delete(index);else chosen.add(index);
           if(!chosen.size)return;
           apply([...chosen]);

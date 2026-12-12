@@ -202,7 +202,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         worksheetPart: sheet.partPath,
         legacyComments: comments.comments,
     });
-    const filterVisibility = readXlsxRowVisibilitySource(sourceRoot, grid.rows, autoFilter);
+    const filterVisibility = readXlsxRowVisibilitySource(sourceRoot, grid.rows, autoFilter, tables);
     return Object.freeze({
         id: sheet.id,
         sheetId: sheet.sheetId,
@@ -600,7 +600,7 @@ function columnStyleIndex(ranges, column) {
     return ranges.find(({ min, max }) => column >= min && column <= max)?.styleIndex;
 }
 
-function xlsxCellDisplayPresentation(content, formatCode, dateSystem) {
+export function xlsxCellDisplayPresentation(content, formatCode, dateSystem) {
     if (!content)
         return {};
     if (content.kind === 'number') {

@@ -12,10 +12,19 @@ export type SheetMerge = { startRow: number; endRow: number; startColumn: number
 export type SheetPaneName = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
 export type SheetView = {
   rightToLeft?: boolean; showGridLines?: boolean; showRowColumnHeaders?: boolean; showFormulas?: boolean;
+  zoomScale?: number;
   topLeftCell?: string;
   pane?: { state?: string; xSplit?: number; ySplit?: number; topLeftCell?: string; activePane?: SheetPaneName };
   selections?: { pane?: SheetPaneName; activeCell?: string }[];
 };
+
+export function sheetHiddenDimensions(layout: SheetLayout | undefined,
+  start: {row:number;column:number}, end: {row:number;column:number}): {rows:number;columns:number} {
+  const rows = layout?.rows?.filter(row => (row.hidden || row.height === 0) && row.row>=start.row && row.row<=end.row).length ?? 0;
+  const columns = (layout?.columns ?? []).filter(column => column.hidden || column.width === 0).reduce((total,column) =>
+    total + Math.max(0,Math.min(end.column,column.max)-Math.max(start.column,column.min)+1),0);
+  return {rows,columns};
+}
 
 export function intersectsSheetMerge(merge: SheetMerge, top: number, left: number, bottom: number, right: number): boolean {
   return merge.startRow <= bottom && merge.endRow >= top && merge.startColumn <= right && merge.endColumn >= left;
@@ -77,7 +86,19 @@ function dimension(count: number, normal: number, custom: Interval[]) {
     }
     return first;
   }
-  return { total, offset, at, size: (index: number) => offset(index + 1) - offset(index) };
+  function visibleSpans(first: number,last: number): {first:number;last:number}[] {
+    const spans: {first:number;last:number}[] = [];
+    for (const block of blocks) {
+      if (block.last<first || !block.size) continue;
+      if (block.first>last) break;
+      const start = Math.max(first,block.first), end = Math.min(last,block.last);
+      const previous = spans.at(-1);
+      if (previous && previous.last+1===start) previous.last=end;
+      else spans.push({first:start,last:end});
+    }
+    return spans;
+  }
+  return { total, offset, at, visibleSpans, size: (index: number) => offset(index + 1) - offset(index) };
 }
 
 export const sheetRowPixels = (height: number) => Math.max(0, Math.min(546, height * 4 / 3));
@@ -157,6 +178,13 @@ export function sheetRange(reference: string) {
   if (start && end && end.column >= start.column && end.row >= start.row) return { sheet, start, end };
 }
 
+export function sheetRangeAxis({start,end}: Pick<NonNullable<ReturnType<typeof sheetRange>>,'start'|'end'>): 'row'|'column'|undefined {
+  const allRows = start.row===1 && end.row===sheetLimits.rows;
+  const allColumns = start.column===1 && end.column===sheetLimits.columns;
+  if (allColumns && !allRows) return 'row';
+  if (allRows && !allColumns) return 'column';
+}
+
 export type SheetProtectionRanges = readonly { ranges: readonly string[]; verifier?: unknown; securityDescriptors?: readonly string[] }[];
 
 export function sheetCellWritable(protectedSheet: boolean, ranges: SheetProtectionRanges, row: number, column: number, locked = true): boolean {
@@ -175,3 +203,5 @@ export type SheetPageBoundary = {
   stop: number;
   manual: boolean;
 };
+
+export type SheetPrintPage = { number: number; top: number; bottom: number; left: number; right: number };

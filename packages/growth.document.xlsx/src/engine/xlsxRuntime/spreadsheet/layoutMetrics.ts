@@ -51,16 +51,17 @@ export function planXlsxAutoFit(worksheet, rows, edit, axis, digitWidth, options
     const dimensions = new Map();
     const contains = mergedCellLookup(worksheet);
     const measure = sheetMeasure(metrics);
+    const hiddenRows = new Set(worksheet.rows.filter(row=>row.hidden || row.height===0).map(row=>row.index));
     const { columns } = sheetAxes({ ...worksheet.format, columns: worksheet.columnRanges, columnDigitWidth: digitWidth });
     for (const row of rows) {
-        if (axis === 'row' && (row.index < range.min || row.index > range.max)) continue;
+        if (hiddenRows.has(row.index) || axis === 'row' && (row.index < range.min || row.index > range.max)) continue;
         for (const cell of row.cells) {
             const index = axis === 'column' ? cell.column : cell.row;
             if (index < range.min || index > range.max || cell.value === '' || cell.value == null
                 || contains(cell.row, cell.column)) continue;
-            const width = axis === 'column' ? Infinity : columns.size(cell.column);
+            const width = columns.size(cell.column);
             if (!width) continue;
-            const layout = sheetTextLayout(String(cell.value), cell.style ?? {}, cell.richText, width, measure);
+            const layout = sheetTextLayout(String(cell.value), cell.style ?? {}, cell.richText, axis === 'column' ? Infinity : width, measure);
             const measured = axis === 'column'
                 ? clamp(sheetColumnWidth(Math.ceil(layout.boxWidth + layout.indent + 2 * sheetTextPadding.horizontal), digitWidth),
                     edit.minWidth ?? 0, edit.maxWidth ?? 255)

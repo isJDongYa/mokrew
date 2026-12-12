@@ -8,7 +8,7 @@ const fixture = 'xlsx-66-native-ledger-writeback.xlsx';
 const sparse = 'xlsx-134-sparse-authored-dimension.xlsx';
 export const xlsxNativeWritebackFixtures = [fixture, sparse];
 const cell = ref => `.worksheet-window td[data-cell="${ref}"]`;
-const formula = '.worksheet-formula-editing > input:last-child';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
 const nameBox = '.worksheet-formula > input:first-child';
 const ribbon = label => '.document-ribbon [data-office-command="' + label + '"]:not(:disabled)';
 const tab = label => '.document-ribbon-tabs [role=tab][aria-label="' + label + '"]';
@@ -139,6 +139,9 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   assert.equal(nativeCell(after,field,'I4').formula.text,'SUM(C4*2)');
   await reopenSavedOffice(fixture,cell('B4'));
   await gridValue('Daily totals','B4','279');
+  await hit('return to the ledger after reopening','.worksheet-tab[aria-label="Calibration Log"]');
+  // Relative column widths can leave A outside the virtual window after a jump to J.
+  await select('A2');
   await gridValue('Calibration Log','A2','Corrected calibration label');
   await gridValue('Calibration Log','A4','Shared calibration label');
   await select('J4');

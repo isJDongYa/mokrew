@@ -7,13 +7,15 @@ import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { compactXlsxNativeRows } from './dataCompactionEditor.js';
-import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit } from './filterEditor.js';
+import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit, applyXlsxTableSortState } from './filterEditor.js';
 
 const MAX_DATA_TOOL_CELLS = 1_000_000;
 
 export function applyXlsxSortRangeEdit(entries, edit) {
     const context = dataContext(entries, edit, true);
     const { range, model, sharedStrings, sheet } = context;
+    if (edit.tableId && !model.tables.some(table=>table.id===edit.tableId && table.filter?.reference===range.reference))
+        throw new Error('表格排序范围已改变。');
     const keys = edit.keys;
     if (!Array.isArray(keys) || !keys.length || keys.length > 64)
         throw new TypeError('请输入 1 到 64 个排序条件');
@@ -64,9 +66,7 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     if (reordered) {
         compactXlsxNativeRows(entries,{ sheetId:sheet.id, range:range.reference, first, retained, styles:{} });
     }
-    const changed = new Set(applyXlsxSetSortStateEdit(entries,{
-        sheetId:sheet.id,
-        sortState:{
+    const sortState = {
             reference:range.reference,
             conditions:keys.map((key) => {
                 const column = range.start.column + key.column - 1;
@@ -75,8 +75,9 @@ export function applyXlsxSortRangeEdit(entries, edit) {
                     descending:key.order === 'descending',sortBy:'value',
                 };
             }),
-        },
-    }));
+    };
+    const changed = new Set(edit.tableId ? applyXlsxTableSortState(entries,sheet.id,edit.tableId,sortState)
+        : applyXlsxSetSortStateEdit(entries,{sheetId:sheet.id,sortState}));
     if (reordered) changed.add(sheet.partPath);
     return Object.freeze([...changed].sort());
 }

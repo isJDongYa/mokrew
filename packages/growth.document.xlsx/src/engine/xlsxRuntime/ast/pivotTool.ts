@@ -97,11 +97,18 @@ export function planNativeXlsxPivot(ast,command,editing) {
       [rowField]:rowValues.map(value=>filter.cacheIndex(rowField,value)),
       ...(columnField===null?{}:{[columnField]:colValues.map(value=>filter.cacheIndex(columnField,value))}),
     };
-    const active=new Set(returned.axisCacheIndexes[filter.field]);
-    returned.hiddenAxisMembers={[filter.field]:Array.from({length:filter.cacheSize},(_,index)=>index).filter(index=>!active.has(index))};
+    returned.hiddenAxisMembers={};
+    returned.unusedAxisMembers={};
+    const filteredFields=filter.axisSelections ?? new Map([[filter.field,new Set(returned.axisCacheIndexes[filter.field])]]);
+    for(const [field,selected] of filteredFields) {
+      const drawn=new Set(returned.axisCacheIndexes[field]);
+      returned.unusedAxisMembers[field]=[...selected].filter(index=>!drawn.has(index));
+      returned.hiddenAxisMembers[field]=Array.from({length:filter.cacheSize(field)},(_,index)=>index)
+        .filter(index=>!selected.has(index));
+    }
   }
   const report=columnField===null ? [[label(headers[rowField]),label(fieldCaption)]]
-    : [[label(fieldCaption),label(headers[columnField]),...colValues.slice(1).map(()=>blank),blank],
+    : [[label(fieldCaption),label(headers[columnField]),...colValues.map(()=>blank)],
       [label(headers[rowField]),...colValues.map(axisLabel),label('Grand Total')]];
   for(const row of rowValues) {
     report.push([axisLabel(row),...colValues.map(column=>{

@@ -107,7 +107,11 @@ function setOrderedChild(parent, namespaceUri, replacement, order) {
 }
 
 export function applyXlsxRangeStyleEdit(entries, edit) {
-    validateEdit(edit);
+    const ranges = validateEdit(edit);
+    const size = ranges.reduce((total, { start, end }) =>
+        total + (end.row - start.row + 1) * (end.column - start.column + 1), 0);
+    if (size > MAX_RANGE_STYLE_CELLS)
+        throw new RangeError(`XLSX range style edit exceeds ${MAX_RANGE_STYLE_CELLS} cells: ${edit.range}`);
     const before = snapshotXlsxPartState(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
@@ -116,10 +120,6 @@ export function applyXlsxRangeStyleEdit(entries, edit) {
     if (sheet.kind !== 'worksheet' || sheet.capabilities.content !== 'grid-read-write')
         throw new Error(`XLSX ${sheet.kind} ${sheet.name} does not expose an editable cell grid`);
     const inspection = inspectXlsxPackage(entries);
-    const range = parseXlsxCellRangeReference(edit.range);
-    const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
-    if (size > MAX_RANGE_STYLE_CELLS)
-        throw new RangeError(`XLSX range style edit exceeds ${MAX_RANGE_STYLE_CELLS} cells: ${edit.range}`);
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
@@ -128,47 +128,57 @@ export function applyXlsxRangeStyleEdit(entries, edit) {
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     const worksheet = parseXlsxWorksheetModel(entries, sheet.id);
-    let copiedStyle;
+    let copyStyle;
     if (edit.source) {
         const sourceSheetId = edit.source.sheetId ?? sheet.id;
         const sourceSheet = sourceSheetId === sheet.id ? worksheet : parseXlsxWorksheetModel(entries, sourceSheetId);
         const location = parseXlsxCellReference(edit.source.cell);
-        const reference = formatXlsxCellReference(location);
-        copiedStyle = sourceSheet.cellPresentations.get(reference)?.effectiveStyleIndex
-            ?? sourceSheet.rows.find(row => row.index === location.row && row.customFormat)?.styleIndex
-            ?? sourceSheet.columnRanges.find(range => range.min <= location.column && location.column <= range.max)?.styleIndex
-            ?? 0;
+        const {start,end} = edit.source.range === undefined ? {start:location,end:location}
+            : parseXlsxCellRangeReference(edit.source.range);
+        const height = end.row-start.row+1, width = end.column-start.column+1;
+        const formats = new Map();
+        copyStyle = (rowOffset,columnOffset) => {
+            const row = start.row + rowOffset % height, column = start.column + columnOffset % width;
+            const reference = formatXlsxCellReference({row,column});
+            if (!formats.has(reference)) formats.set(reference,sourceSheet.cellPresentations.get(reference)?.effectiveStyleIndex
+                ?? sourceSheet.rows.find(item => item.index === row && item.customFormat)?.styleIndex
+                ?? sourceSheet.columnRanges.find(range => range.min <= column && column <= range.max)?.styleIndex
+                ?? 0);
+            return formats.get(reference);
+        };
     }
     const formattedRows = new Map(worksheet.rows.filter(row => row.customFormat).map(row => [row.index, row.styleIndex]));
     const styleIndexes = new Map();
     const clearFormats = edit.style === null ? parseXlsxStylesModel(entries) : undefined;
     const clearNamed = new Map(clearFormats?.namedStyles.filter(style => style.builtinId !== 0 && style.xfId !== 0)
         .map(style => [style.xfId, style.name]));
-    for (let rowIndex = range.start.row; rowIndex <= range.end.row; rowIndex += 1) {
-        let row;
-        for (let column = range.start.column; column <= range.end.column; column += 1) {
-            const reference = formatXlsxCellReference({ row: rowIndex, column });
-            const presentation = worksheet.cellPresentations.get(reference);
-            if (edit.style === null && presentation?.styleSource.cell === undefined) continue;
-            row ??= ensureXlsxRow(sheetData, inspection.profile.spreadsheetml, rowIndex);
-            const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, { row: rowIndex, column });
-            const baseStyleIndex = presentation?.effectiveStyleIndex
-                ?? formattedRows.get(rowIndex)
-                ?? worksheet.columnRanges.find(range => range.min <= column && column <= range.max)?.styleIndex
-                ?? 0;
-            let styleIndex = copiedStyle;
-            const retainedName = clearNamed.get(clearFormats?.cellFormats[baseStyleIndex]?.xfId);
-            if (retainedName) {
-                if (!styleIndexes.has(retainedName)) styleIndexes.set(retainedName, ensureXlsxCellStyle(entries, { namedStyle: retainedName }, baseStyleIndex));
-                styleIndex = styleIndexes.get(retainedName);
+    for (const range of ranges) {
+        for (let rowIndex = range.start.row; rowIndex <= range.end.row; rowIndex += 1) {
+            let row;
+            for (let column = range.start.column; column <= range.end.column; column += 1) {
+                const reference = formatXlsxCellReference({ row: rowIndex, column });
+                const presentation = worksheet.cellPresentations.get(reference);
+                if (edit.style === null && presentation?.styleSource.cell === undefined) continue;
+                row ??= ensureXlsxRow(sheetData, inspection.profile.spreadsheetml, rowIndex);
+                const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, { row: rowIndex, column });
+                const baseStyleIndex = presentation?.effectiveStyleIndex
+                    ?? formattedRows.get(rowIndex)
+                    ?? worksheet.columnRanges.find(range => range.min <= column && column <= range.max)?.styleIndex
+                    ?? 0;
+                let styleIndex = copyStyle?.(rowIndex-range.start.row,column-range.start.column);
+                const retainedName = clearNamed.get(clearFormats?.cellFormats[baseStyleIndex]?.xfId);
+                if (retainedName) {
+                    if (!styleIndexes.has(retainedName)) styleIndexes.set(retainedName, ensureXlsxCellStyle(entries, { namedStyle: retainedName }, baseStyleIndex));
+                    styleIndex = styleIndexes.get(retainedName);
+                }
+                if (!edit.source && edit.style !== null) {
+                    const base = edit.replace === true ? 0 : baseStyleIndex;
+                    if (!styleIndexes.has(base))
+                        styleIndexes.set(base, ensureXlsxCellStyle(entries, edit.style, base));
+                    styleIndex = styleIndexes.get(base);
+                }
+                setOoxmlAttribute(cell, ooxmlName('', 's', ''), styleIndex === undefined ? undefined : String(styleIndex));
             }
-            if (!edit.source && edit.style !== null) {
-                const base = edit.replace === true ? 0 : baseStyleIndex;
-                if (!styleIndexes.has(base))
-                    styleIndexes.set(base, ensureXlsxCellStyle(entries, edit.style, base));
-                styleIndex = styleIndexes.get(base);
-            }
-            setOoxmlAttribute(cell, ooxmlName('', 's', ''), styleIndex === undefined ? undefined : String(styleIndex));
         }
     }
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
@@ -633,13 +643,18 @@ function canonicalKey(value) {
 function validateEdit(edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX range style sheetId must not be empty');
-    parseXlsxCellRangeReference(edit.range);
+    const additionalRanges = edit.additionalRanges ?? [];
+    if (!Array.isArray(additionalRanges) || additionalRanges.length > 16_383)
+        throw new RangeError('XLSX range style contains too many areas');
+    const ranges = [edit.range, ...additionalRanges].map(range => parseXlsxCellRangeReference(range));
     if (edit.source !== undefined) {
         validateObject(edit.source, 'source style');
         parseXlsxCellReference(edit.source.cell);
+        if (edit.source.range !== undefined) parseXlsxCellRangeReference(edit.source.range);
         if (edit.style !== undefined) throw new TypeError('XLSX style copy cannot include a style patch');
     } else if (edit.style !== null)
         validateObject(edit.style, 'style');
+    return ranges;
 }
 
 function validateObject(value, label) {

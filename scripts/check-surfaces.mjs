@@ -997,7 +997,7 @@ try {
     const paper = spreadsheet ? '.sheet-paper' : portable ? '.pdf-stage' : '[data-document-page]';
     const paintedLast = spreadsheet ? '.sheet-paper-grid' : portable ? 'canvas.pdf-page' : name.endsWith('.docx') ? 'p,table' : '.slide-shape';
     if (spreadsheet) {
-      assert.equal(await evaluate(docView('.worksheet-formula input[aria-label="公式栏"]') + '.readOnly'), true);
+      assert.equal(await evaluate(docView('.worksheet-formula-input[aria-label="公式栏"]') + '.readOnly'), true);
       const zoom = docView('.document-reading-controls input[data-zoom]');
       assert.equal(await evaluate(zoom + '.value'), '100%');
       await evaluate(docView('.document-reading-controls button[aria-label="放大"]') + '.click()');
@@ -1162,7 +1162,7 @@ try {
     };
     if (spreadsheet) {
       await evaluate(`(() => {
-        const formula = ${docView('.worksheet-formula input[aria-label="公式栏"]')};
+        const formula = ${docView('.worksheet-formula-input[aria-label="公式栏"]')};
         formula.focus(); formula.value = '=1+2';
         formula.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
       })()`);

@@ -9,7 +9,7 @@ export const xlsxPresetStyleFixtures = [name];
 const cell = ref => `.worksheet-grid td[data-cell="${ref}"]`;
 
 export async function checkXlsxPresetStyles({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-  hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, gridValue, pressEnter, tree }) {
+  hit, call, mousePoint, resize, project, savedChecklistSamples, host, ui, gridValue, pressEnter, tree }) {
   const xlsx = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
   const { createXlsxDocumentSession } = await import(pathToFileURL(join(xlsx, 'session.js')).href);
   const { xlsxPresetCellStyles, xlsxPresetTableStyles } = await import(pathToFileURL(join(xlsx, 'spreadsheet/styles.js')).href);
@@ -74,19 +74,60 @@ export async function checkXlsxPresetStyles({ openOffice, activeDocument, reopen
   await hit('edit styles', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'live worksheet editor');
   await hit('Home ribbon', '.document-ribbon-tabs [role=tab][aria-label="开始"]');
-  const picker = '.document-ribbon select[aria-label="单元格样式"]';
-  assert.equal(await evaluate(`Array.from(${ui(picker)}.options).filter(option => option.value).length`), 63);
+  const picker = '.document-ribbon button[aria-label="单元格样式"]:not(:disabled)';
+  const gallery = '.sheet-style-gallery[role=dialog]';
+  const choice = label=>gallery+' [role=option][data-style-choice='+JSON.stringify(label)+']';
+  const openGallery = async()=>{
+    await hit('open the native cell style gallery',picker);
+    await until(()=>evaluate('Boolean('+ui(gallery)+')'),'the preset cell swatches are visible');
+  };
+  const esc = async()=>{
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await until(()=>evaluate('!'+ui(gallery)),'Escape dismisses the gallery');
+  };
+  const filter = async label=>{
+    await call('Input.insertText',{text:label});
+    await until(()=>evaluate('Boolean('+ui(choice(label))+')'),'find the style '+label);
+  };
+  await openGallery();
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(gallery+' [role=option]')}).length`),12);
+  await until(()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(gallery+' [role=option]')})]
+    .every(node=>Math.abs(node.getBoundingClientRect().height-68)<1)`),'the swatches settle to matching thumbnail heights');
+  await hit('expand the full preset style list',gallery+' .sheet-gallery-more');
+  assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(gallery+' [role=option]')}).length`),63);
+  assert.ok(await evaluate(`(() => { const list=${ui(gallery+' .sheet-format-options')}; return list.scrollHeight>list.clientHeight; })()`));
+  await esc();
   const assign = async (ref, label, check) => {
     await pressEnter('.worksheet-formula > input:first-child', ref);
     await until(() => evaluate('Boolean(' + ui(cell(ref) + '.worksheet-active-cell') + ')'), 'format target ' + ref);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     const id = await activeDocument();
     const prior = (await host.runtime.dispatch('document.status', { id })).revision;
-    await valueOf(picker, label);
+    await openGallery();
+    await filter(label);
+    if (label==='Good') {
+      const at = await mousePoint(choice(label));
+      await call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
+      await until(()=>evaluate(ui(cell(ref)+' .worksheet-style-preview')+'?.style.backgroundColor === "rgb(198, 239, 206)"'),
+        'hover previews the original built-in style using the workbook catalog');
+      assert.equal((await host.runtime.dispatch('document.status',{id})).revision,prior);
+      await esc();
+      assert.equal(await evaluate('Boolean('+ui(cell(ref)+' .worksheet-style-preview')+')'),false);
+      assert.equal((await host.runtime.dispatch('document.status',{id})).revision,prior);
+      await openGallery();
+      await filter(label);
+    }
+    await hit('apply the named cell style '+label,choice(label));
     await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > prior && check(await paint(ref)), 'applied ' + label);
   };
   await assign('B14', 'Good', style => style.bg === 'rgb(198, 239, 206)' && style.fg === 'rgb(0, 97, 0)');
+  await openGallery();
+  await filter('Good');
+  assert.equal(await evaluate(ui(choice('Good'))+'?.getAttribute("aria-selected")'),'true');
+  await esc();
   await assign('B15', 'Warning Text', style => style.fg === 'rgb(255, 0, 0)');
+  await pressEnter('.worksheet-formula > input:first-child','B14:B15');
+  await until(()=>evaluate(ui(picker)+'?.getAttribute("aria-description") === "混合"'),'different named styles report their mixed state');
   await assign('B16', 'Currency', style => style.value === '$718.62');
   await shot('xlsx-51-imported-official-cell-styles');
   await saveDocument();
@@ -110,5 +151,6 @@ export async function checkXlsxPresetStyles({ openOffice, activeDocument, reopen
   await gridValue('Supply report', 'C7', '86');
   assert.equal((await paint('C7')).bg, 'rgb(193, 229, 245)');
   if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'xlsx-51-native-presets-roundtrip.xlsx'));
+  console.log('XLSX-UI-020: preset swatch grid, full catalog, mix and checked state, hover rollback and native styles checked.');
   passed('XLSX-P130', 'XLSX-P134');
 }

@@ -4,16 +4,15 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { planXlsxMergedMetadata } from './metadataBindings.js';
 import { fallbackText, previewDataType } from '../preview/spreadsheet.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
-
-const MAX_MERGED_RANGE_CELLS = 100_000;
+import { describeXlsxMergeRange, validateMergedRange } from '../spreadsheet/mergedCellEditor.js';
 
 export function editXlsxAstMergedRanges(ast, command) {
   if (!['sheet.mergeCells', 'sheet.unmergeCells'].includes(command.kind)) return undefined;
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
-  const range = validatedRange(command.range);
-  const existingIndex = worksheet.mergedRanges.findIndex(({ reference }) => reference === range.reference);
   if (command.kind === 'sheet.unmergeCells') {
+    const range = validateMergedRange(command.range);
+    const existingIndex = worksheet.mergedRanges.findIndex(({ reference }) => reference === range.reference);
     if (existingIndex < 0) throw new Error(`XLSX merged-cell range does not exist: ${range.reference}`);
     const metadata = planXlsxMergedMetadata(ast.metadataCatalog, worksheet, range, [], true);
     return mergedRangeChange(ast, worksheet, {
@@ -28,13 +27,7 @@ export function editXlsxAstMergedRanges(ast, command) {
       }),
     });
   }
-  const overlap = worksheet.mergedRanges.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
-  if (overlap) throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
-  const grouped = worksheet.cells.find((cell) => inside(cell, range)
-    && (cell.formulaMembership !== undefined || (cell.formula && cell.formula.kind !== 'normal')));
-  if (grouped) throw new Error(`XLSX merged-cell edit would corrupt a formula group at ${grouped.reference}`);
-  const covered = worksheet.cells.filter((cell) => cell.reference !== range.startCell && inside(cell, range));
-  const destructive = covered.filter((cell) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
+  const { range, covered, destructive } = describeXlsxMergeRange(worksheet, command.range);
   if (destructive.length > 0 && command.discardCoveredContent !== true) {
     throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
   }
@@ -200,26 +193,6 @@ function mergedRangeChange(ast, worksheet, options) {
     inverse: metadata ? Object.freeze({ kind: 'xlsx.internal.restore', commandKind: edit.kind }) : options.inverse,
   });
 }
-function validatedRange(value) {
-  const range = parseXlsxCellRangeReference(value);
-  const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
-  if (size < 2) throw new Error(`XLSX merged-cell range must contain at least two cells: ${range.reference}`);
-  if (size > MAX_MERGED_RANGE_CELLS) {
-    throw new RangeError(`XLSX merged-cell range exceeds ${MAX_MERGED_RANGE_CELLS} cells: ${range.reference}`);
-  }
-  return range;
-}
-
-function rangesOverlap(left, right) {
-  return left.start.column <= right.end.column && left.end.column >= right.start.column
-    && left.start.row <= right.end.row && left.end.row >= right.start.row;
-}
-
-function inside(cell, range) {
-  return cell.row >= range.start.row && cell.row <= range.end.row
-    && cell.column >= range.start.column && cell.column <= range.end.column;
-}
-
 function compareRanges(left, right) {
   const a = parseXlsxCellRangeReference(left.reference);
   const b = parseXlsxCellRangeReference(right.reference);
