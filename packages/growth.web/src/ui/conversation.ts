@@ -1,7 +1,7 @@
 import type { Input, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
-import { confirmSubmission, goalCheckLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -10,6 +10,7 @@ import type { Anchor, MenuAction } from './dom.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 import { createComposer } from './composer.js';
+import { goalFooter } from './session-goal.js';
 import { createApprovalCard } from './approval-card.js';
 import { createMcpInputCard } from './mcp-input.js';
 import { describeTool, renderToolExecution } from './conversation-tools.js';
@@ -207,7 +208,7 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
   header.append(element('h2', 'window-title', app.tr('sessionHome')));
   const composer = createComposer(app, undefined, () => {}, active => wrapper.toggleAttribute('data-longform', active), home);
   const frame = element('div', 'composer-frame');
-  frame.append(composer.goalBar, composer.editor);
+  frame.append(composer.editor);
   inner.append(heading, scope, frame);
   wrapper.append(inner);
   host.append(wrapper);
@@ -444,7 +445,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   });
   const approval = createApprovalCard(app);
   const mcpInput = createMcpInputCard(app);
-  frame.append(jump, queue, composer.goalBar, composer.editor, approval.element, mcpInput.element);
+  frame.append(jump, queue, composer.editor, approval.element, mcpInput.element);
   wrapper.append(timeline, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
@@ -465,9 +466,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   function userRow(session: Session, value: Input, turn: Turn, edit: boolean, status?: string): HTMLElement {
     const row = element('div', 'user-row');
     row.tabIndex = 0;
-    if (value.source.kind === 'goal' || value.directive === 'goal') {
-      row.append(element('div', 'user-message-status', app.tr(value.source.kind === 'goal' ? 'goalContinuation' : 'goal')));
-    }
+    if (value.directive === 'goal') row.append(element('div', 'user-message-status', app.tr('goal')));
     if (value.references.length) {
       const attachments = element('div', 'user-attachments');
       attachments.append(...value.references.map(item => {
@@ -544,7 +543,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       const head = element('summary');
       head.append(icon('list-ordered'), element('span', '', app.tr('queued') + ' ' + (session?.queue.length ?? 0)), icon('chevron-down'));
       const items = element('ol');
-      items.append(...(session?.queue ?? []).map(input => element('li', '', input.text.trim().slice(0, 160)
+      items.append(...(session?.queue ?? []).map(input => element('li', '', input.source.kind === 'goal' ? app.tr('goalContinuation') : input.text.trim().slice(0, 160)
         || input.references.map(referenceLabel).join(', '))));
       queue.replaceChildren(head, items);
     }
@@ -575,7 +574,14 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           current.users.set(input.requestId, entry);
           rows.push(entry.row);
         };
-        showUser(turn.input, turn === editable);
+        if (turn.input.source.kind === 'goal') {
+          const origin = element('div', 'conversation-goal-continuation');
+          origin.append(icon('corner-down-right'), app.tr('goalContinuation'));
+          if (turn.status === 'running' && !turn.steps.length && stream?.turnId !== turn.id) {
+            origin.append(element('span', '', app.tr('goalRunning') + '…'));
+          }
+          rows.push(origin);
+        } else showUser(turn.input, turn === editable);
         const reply = (index: number, text: string, live: boolean) => {
           const old = last?.replies.get(index);
           const rendered = old?.text === text ? old : { text, view: renderReply(app, text) };
@@ -624,38 +630,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {
-          const check = turn.goalCheck;
-          const panel = last?.goalCheck ?? element('details', 'conversation-goal-check');
-          const summary = element('summary');
-          summary.append(icon('target'), element('span', '', app.tr('goalCheck')),
-            element('span', 'conversation-goal-status', app.tr(goalCheckLabel(check))), icon('chevron-down'));
-          const detail = element('div', 'conversation-goal-detail');
-          if (check.usage?.total !== undefined) {
-            detail.append(element('span', 'muted', app.tr('goalUsage') + ' · ' + check.usage.total.toLocaleString(app.language)));
-          }
-          const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
-          if (missing) detail.append(element('span', 'muted', app.tr('providerUnreported') + ' · ' + missing));
-          for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps], ['goalNotes', check.result?.notes]] as const) {
-            if (!items?.length) continue;
-            const list = element('ul');
-            list.append(...items.map(text => element('li', '', text)));
-            detail.append(element('strong', '', app.tr(label)), list);
-          }
-          for (const step of check.steps ?? []) {
-            if (step.kind !== 'assistant') continue;
-            if (step.text) detail.append(element('div', 'goal-check-prose', step.text));
-            for (const call of step.tools) {
-              const key = 'goal:' + call.id;
-              const old = last?.tools.get(key);
-              const stamp = JSON.stringify([app.language, call]);
-              const rendered = old?.stamp === stamp ? old : { stamp, view: renderToolExecution(app, session, call, old?.view.state()) };
-              current.tools.set(key, rendered);
-              detail.append(rendered.view.element);
-            }
-          }
-          panel.replaceChildren(summary, detail);
-          current.goalCheck = panel;
-          rows.push(panel);
+          current.goalCheck = goalFooter(app, session, turn.goalCheck, last?.goalCheck);
+          rows.push(current.goalCheck);
         }
         syncChildren(group, rows);
         if (last) disposeTurn(last, current);

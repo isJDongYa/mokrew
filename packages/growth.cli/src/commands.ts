@@ -174,9 +174,10 @@ async function sessionContent(context: Context, input: Input) {
     if (entry.goalCheck) {
       const { status, result } = entry.goalCheck;
       details.push('目标检查 · ' + (result?.outcome === 'complete' ? '已达成' : result?.outcome === 'continue' ? '还有差距'
-        : result?.outcome === 'blocked' ? '待处理' : stateLabel(status)));
+        : result?.outcome === 'partial' ? '部分完成' : result?.outcome === 'blocked' ? '已阻塞' : stateLabel(status)));
       if (result?.evidence.length) details.push(...result.evidence.map(item => '证据  ' + item));
       if (result?.gaps.length) details.push(...result.gaps.map(item => '差距  ' + item));
+      if (result?.skipped?.length) details.push(...result.skipped.map(entry => '已跳过  ' + entry.item + ' · ' + entry.reason));
       if (result?.notes?.length) details.push(...result.notes.map(item => '备注  ' + item));
       if (entry.goalCheck.usage?.total !== undefined) details.push('目标检查用量  ' + entry.goalCheck.usage.total);
     }
@@ -313,8 +314,9 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
 function showGoal(goal: SessionGoal | null | undefined): Result {
   if (!goal) return show(null, '当前会话没有目标');
   const status = goal.checkingTurnId ? '正在检查目标'
-    : { active: '执行中', paused: '已暂停', blocked: '待处理', complete: '已完成' }[goal.status];
-  return show(goal, ['目标 · ' + status, goal.objective, goal.reason].filter(Boolean).join('\n'));
+    : { active: '执行中', paused: '已暂停', blocked: '已阻塞', complete: '已完成', partial: '部分完成' }[goal.status];
+  const skipped = goal.skipped?.map(entry => '已跳过  ' + entry.item + ' · ' + entry.reason);
+  return show(goal, ['目标 · ' + status, goal.objective, ...(skipped?.length ? skipped : [goal.reason])].filter(Boolean).join('\n'));
 }
 
 export const commands = [

@@ -219,10 +219,16 @@ export interface ModelUsageAttempt {
   kind: 'conversation' | 'compression' | 'goal-check';
   usage?: Usage;
 }
+export interface SkippedGoalItem {
+  item: string;
+  reason: string;
+  evidence: string;
+}
 export interface GoalCheckResult {
-  outcome: 'complete' | 'continue' | 'blocked';
+  outcome: 'complete' | 'continue' | 'partial' | 'blocked';
   evidence: string[];
   gaps: string[];
+  skipped?: SkippedGoalItem[];
   notes?: string[];
 }
 export interface GoalCheck {
@@ -237,7 +243,8 @@ export interface GoalCheck {
 export interface SessionGoal {
   id: string;
   objective: string;
-  status: 'active' | 'paused' | 'blocked' | 'complete';
+  status: 'active' | 'paused' | 'blocked' | 'complete' | 'partial';
+  skipped?: SkippedGoalItem[];
   checkSessionId?: string;
   checkingTurnId?: string;
   blockedTurnId?: string;

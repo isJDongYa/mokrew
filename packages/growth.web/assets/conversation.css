@@ -57,6 +57,9 @@
 .session {
   --thread-gutter: 16px;
   --composer-gutter: 32px;
+  --goal-accent: color-mix(in srgb, var(--focus) 79%, var(--text));
+  --goal-ok: light-dark(color-mix(in srgb, var(--success) 70%, var(--text)), var(--success));
+  --goal-error: light-dark(color-mix(in srgb, var(--danger) 78%, var(--text)), color-mix(in srgb, var(--danger) 64%, var(--text)));
   display: flex;
   flex-direction: column;
   block-size: 100%;
@@ -246,20 +249,48 @@
 .user-message-status { color: var(--muted); font-size: var(--ui-font-small) }
 
 .composer-goal {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  flex: none;
   min-inline-size: 0;
-  padding: 4px 10px 7px;
-  margin-block-end: 4px;
+  padding: 3px 13px 3px 19px;
+  border-radius: 23px 23px 0 0;
   border-block-end: 1px solid var(--line);
-  color: var(--muted);
-  font-size: var(--ui-font-small);
+  background: color-mix(in srgb, var(--accent) 6%, light-dark(var(--surface), var(--chrome)));
+  font-size: var(--ui-font-size);
 }
-.composer-goal-objective { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.composer-goal-status, .conversation-goal-status { color: var(--muted); white-space: nowrap }
-.composer-goal .icon, .composer-directive .icon, .conversation-goal-check .icon { inline-size: 14px; block-size: 14px; flex: none }
-.composer-goal button, .composer-directive button { flex: none; color: inherit }
+.session[data-longform] .composer-goal { border-radius: 0 }
+.composer-goal-row, .composer-goal-confirm {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-block-size: 39px;
+}
+.composer-goal-title, .composer-goal-status, .composer-goal-actions, .composer-goal-control,
+.conversation-goal-continuation, .conversation-goal-audit { display: inline-flex; align-items: center; gap: 6px }
+.composer-goal-title { color: var(--goal-accent); font-weight: 650; white-space: nowrap }
+.composer-goal-objective {
+  font-size: calc(var(--ui-font-size) + 1px);
+  line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-block-size: 3.1em;
+}
+.composer-goal-status { color: var(--secondary); font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
+.composer-goal-status::before { content: ""; flex: none; inline-size: 6px; block-size: 6px; border-radius: 50%; background: var(--goal-accent) }
+.composer-goal[data-status="paused"] .composer-goal-status::before { background: var(--secondary) }
+.composer-goal-actions { gap: 3px }
+.composer-goal-actions::before { content: ""; block-size: 13px; inline-size: 1px; background: var(--line-strong) }
+.composer-goal button, .conversation-goal-audit { transition-property: background-color }
+.composer-goal button { --control-size: 28px; min-block-size: var(--control-size); font-size: var(--ui-font-secondary); white-space: nowrap }
+.composer-goal-control { padding: 2px 7px }
+.composer-goal-confirm { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 3px; overflow-wrap: anywhere }
+.composer-goal-confirm .danger { color: var(--goal-error); background: color-mix(in srgb, var(--danger) 8%, transparent) }
+.composer-goal .icon, .composer-directive .icon, .conversation-goal-check .icon, .conversation-goal-continuation .icon {
+  inline-size: 14px; block-size: 14px; flex: none;
+}
+.composer-goal-title .icon { inline-size: 17px; block-size: 17px }
+.composer-directive button { flex: none; color: inherit }
 .composer-directive {
   display: inline-flex;
   align-items: center;
@@ -272,22 +303,69 @@
   color: var(--muted);
   font-size: var(--ui-font-small);
 }
-.composer-goal[hidden], .composer-goal button[hidden], .composer-directive[hidden] { display: none }
-.conversation-goal-check { color: var(--muted); font-size: var(--ui-font-small); border-block-start: 1px solid var(--line) }
+.conversation-goal-continuation { gap: 8px; color: var(--secondary); font-size: var(--ui-font-secondary) }
+.conversation-goal-continuation > span:not(.icon) { color: var(--text) }
+.conversation-goal-check {
+  min-inline-size: 0;
+  border-block-start: 1px solid var(--line);
+  font-size: var(--ui-font-size);
+  color: var(--secondary);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
 .conversation-goal-check > summary {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
-  padding-block: 6px;
+  gap: 4px 8px;
+  min-block-size: 38px;
+  padding-block: 7px;
   cursor: pointer;
   list-style: none;
 }
+.conversation-goal-check > summary:hover { background: color-mix(in srgb, var(--text) 5%, transparent) }
 .conversation-goal-check > summary::-webkit-details-marker { display: none }
-.conversation-goal-check > summary .icon:last-child { margin-inline-start: auto }
+.conversation-goal-check > summary .icon:first-child { inline-size: 15px; block-size: 15px }
+.conversation-goal-check > summary .icon:last-child { grid-column: 5; grid-row: 1 }
 .conversation-goal-check[open] > summary .icon:last-child { transform: rotate(180deg) }
-.conversation-goal-detail { display: grid; gap: 6px; padding: 0 0 6px 21px }
-.conversation-goal-detail ul { margin: 0; padding-inline-start: 1.5em }
-.goal-check-prose { white-space: pre-wrap; overflow-wrap: anywhere }
+.conversation-goal-check:not([open]) .conversation-goal-brief { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.conversation-goal-status { font-weight: 650 }
+.conversation-goal-check:is([data-status="running"], [data-status="continue"], [data-status="partial"]) .conversation-goal-status { color: var(--goal-accent) }
+.conversation-goal-check:is([data-status="blocked"], [data-status="failed"]) .conversation-goal-status { color: var(--goal-error) }
+.conversation-goal-check[data-status="complete"] .conversation-goal-status { color: var(--goal-ok) }
+.conversation-goal-detail { margin-inline-start: 7px; border-inline-start: 1px solid var(--line-strong); padding-inline-start: 15px }
+.conversation-goal-facts, .conversation-goal-log { display: grid; gap: 7px }
+.conversation-goal-entry { display: flex; align-items: flex-start; min-inline-size: 0; gap: 9px }
+.conversation-goal-entry .icon { margin-block-start: calc(.825em - 7px) }
+.conversation-goal-entry[data-kind="goalEvidence"] .icon { color: var(--goal-ok) }
+.conversation-goal-entry:is([data-kind="goalGaps"], [data-kind="goalSkipped"]) .icon { color: var(--goal-accent) }
+.conversation-goal-entry[data-kind="goalCheckFailed"] .icon { color: var(--goal-error) }
+.conversation-goal-log { font-variant-numeric: tabular-nums }
+.conversation-goal-log .muted, .conversation-goal-audit { color: var(--secondary); font-size: var(--ui-font-secondary) }
+.conversation-goal-entry .muted { margin-inline-start: auto; flex: none; max-inline-size: 40% }
+.conversation-goal-audit { margin-block-start: 4px; margin-inline-start: -4px; padding: 4px; min-block-size: 27px }
+
+@container dock (max-width: 610px) {
+  .composer-goal { padding: 5px 12px 10px 15px }
+  .composer-goal-row { grid-template-columns: 1fr auto auto; gap: 3px 8px }
+  .composer-goal-objective { grid-row: 2; grid-column: 1 / -1 }
+}
+@container dock (max-width: 440px) {
+  .conversation-goal-check > summary { grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 6px }
+  .conversation-goal-check > summary .icon:last-child { grid-column: 4 }
+  .conversation-goal-brief { grid-row: 2; grid-column: 2 / 4 }
+  .conversation-goal-detail { padding-inline-start: 13px }
+  .composer-goal-row { display: flex; flex-wrap: wrap; column-gap: 6px }
+  .composer-goal-objective { order: 1; flex: 0 0 100% }
+  .composer-goal-actions { margin-inline-start: auto }
+  .composer-goal-control { padding-inline: 4px }
+  .composer-goal-confirm { display: flex; flex-wrap: wrap; justify-content: end }
+  .composer-goal-confirm > span { flex-basis: 100% }
+}
+@media (pointer: coarse) {
+  .composer-goal button { --control-size: 44px }
+  .conversation-goal-audit, .conversation-goal-check > summary { min-block-size: 44px }
+}
 .message-actions { display: inline-flex; align-items: center; gap: 2px }
 .turn-actions { align-self: flex-start; align-items: flex-start; max-inline-size: 100%; gap: 4px }
 .turn-actions > .message-action { flex: none }

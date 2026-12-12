@@ -25,7 +25,7 @@ import { approvalSelection, approvalTargets, approved, newAuthorization, remembe
 import { installSessionTools } from './collaboration.js';
 import { promptLanguage } from './tasker-prompt.js';
 import { resolveInputReferences } from './reference-input.js';
-import { goalCheckMessage, goalContinuation, goalInput, goalPrompt, installGoalTools } from './goals.js';
+import { goalCheckMessage, goalContinuation, goalInput, goalPrompt, installGoalTools, mergeSkipped } from './goals.js';
 
 const textField = { type: 'string' };
 const unnamedSession = '新会话';
@@ -72,6 +72,13 @@ function detachGoalCheck(session: Session) {
 }
 function mainTurnFailure(session: Session): string {
   return session.promptLanguage === 'en-US' ? 'The main turn failed.' : '主会话轮次执行失败。';
+}
+function activateGoal(session: Session): void {
+  if (!session.goal) return;
+  if (session.goal.status === 'blocked') delete session.goal.skipped;
+  session.goal.status = 'active';
+  delete session.goal.blockedTurnId;
+  delete session.goal.reason;
 }
 function lastUser(session: Session): Turn | undefined {
   return session.turns.findLast(turn => turn.input.source.kind === 'user');
@@ -634,10 +641,8 @@ export class Sessions {
       turn.status = 'running';
       turn.retryRequestId = requestId;
       turn.executionEntry = entryName(args.clientEntry) ?? turnEntry(turn);
-      if (live.goal?.status === 'blocked' && live.goal.id === turn.goalId
-        && live.goal.blockedTurnId === undefined && live.goal.reason === mainTurnFailure(live)) {
-        live.goal.blockedTurnId = turn.id;
-      }
+      if (live.goal && live.goal.id === turn.goalId && (live.goal.blockedTurnId === turn.id ||
+        live.goal.status === 'blocked' && live.goal.reason === mainTurnFailure(live))) activateGoal(live);
       delete turn.endedAt;
       live.activeTurnId = turn.id;
       live.updatedAt = now();
@@ -708,11 +713,8 @@ export class Sessions {
         delete session.replacement;
       } else input = session.queue.shift()!;
       if (input.directive === 'goal') session.goal = { id: randomUUID(), objective: input.text.trim(), status: 'active' };
-      if (input.source.kind === 'user' && session.goal?.status === 'blocked') {
-        session.goal.status = 'active';
-        delete session.goal.blockedTurnId;
-        delete session.goal.reason;
-      }
+      if (input.source.kind === 'user' && session.goal && (session.goal.status === 'blocked' ||
+        session.goal.status === 'paused' && session.goal.reason)) activateGoal(session);
       if (session.workspaceId === undefined && session.parentId) {
         session.workspaceId = next.sessions.find(entry => entry.id === session.parentId)?.workspaceId;
       }
@@ -799,6 +801,8 @@ export class Sessions {
         next.sessions.push(checker);
         goal.checkSessionId = checker.id;
       }
+      // Existing hidden sessions may predate the current verification rules.
+      checker.systemPrompt = goalPrompt(parent);
       const input = goalInput(randomUUID(), goalCheckMessage(parent, turn, goal.objective),
         { kind: 'goal-check', sessionId: parent.id, turnId: turn.id }, turnEntry(turn));
       input.model = turn.model;
@@ -842,15 +846,18 @@ export class Sessions {
       goal.status = 'paused';
     } else if (!result || state === 'failed') {
       check.status = 'failed';
-      goal.status = 'blocked';
+      goal.status = 'paused';
       goal.reason = parent.promptLanguage === 'en-US' ? 'The check ended without a result.' : '目标检查未能提交结论。';
     } else {
+      if (result.skipped?.length) goal.skipped = mergeSkipped(goal.skipped, result.skipped);
       check.result = result;
-      if (result.outcome === 'complete') goal.status = 'complete';
-      else if (result.outcome === 'blocked') {
-        goal.status = 'blocked';
-        goal.reason = result.gaps.join('\n');
-      } else this.queueGoal(next, parent, result.gaps, turn);
+      if (result.outcome === 'continue') {
+        this.queueGoal(next, parent, result.gaps, turn);
+      } else {
+        goal.status = result.outcome;
+        if (goal.skipped?.length) check.result = { ...result, skipped: goal.skipped };
+        if (goal.status === 'blocked') goal.reason = goal.skipped?.map(entry => entry.item + ' · ' + entry.reason).join('\n') || result.gaps.join('\n');
+      }
     }
   }
 
@@ -871,20 +878,29 @@ export class Sessions {
     });
   }
 
-  async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear'): Promise<Session> {
-    const sessionId = this.get(reference).id;
+  async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear', expectedId?: string, signal?: AbortSignal): Promise<Session> {
+    const source = this.get(reference);
+    const sessionId = source.id;
+    if (expectedId && expectedId !== source.goal?.id) return this.view(source);
+    if (action === 'resume' && source.goal?.blockedTurnId && source.goal.blockedTurnId === resumableTurn(source)?.id) {
+      this.retry({ session: sessionId, turnId: source.goal.blockedTurnId, requestId: randomUUID() }, signal ?? new AbortController().signal);
+      return this.view(this.get(sessionId));
+    }
     const stopped = this.store.write(next => {
       const session = named(next.sessions, sessionId, '会话');
       const { goal } = session;
       if (!goal) return;
       if (action === 'resume') {
         if (goal.status !== 'paused' && goal.status !== 'blocked') return;
-        goal.status = 'active';
-        delete goal.blockedTurnId;
-        delete goal.reason;
+        const blocked = goal.status === 'blocked';
+        activateGoal(session);
         const last = session.turns.at(-1);
         if (!session.activeTurnId && !session.queue.length && !session.replacement) {
-          if (last?.goalId === goal.id && last.status === 'complete') delete last.goalCheck;
+          if (blocked && last?.goalId === goal.id && last.goalCheck?.result?.outcome === 'blocked') {
+            this.queueGoal(next, session, [session.promptLanguage === 'en-US'
+              ? 'Re-evaluate the previously blocked requirements and continue all available work.'
+              : '重新核实此前无法完成的事项，继续推进能做的工作。'], last);
+          } else if (last?.goalId === goal.id && last.status === 'complete') delete last.goalCheck;
           else this.queueGoal(next, session, [], last);
         }
         return;
@@ -1167,13 +1183,9 @@ export class Sessions {
     else if (session.goal && session.goal.id === turn.goalId) {
       const goal = session.goal;
       if (goal.status === 'active' && state === 'failed' && !session.queue.length) {
-        goal.status = 'blocked';
+        goal.status = 'paused';
         goal.blockedTurnId = turn.id;
         goal.reason = mainTurnFailure(session);
-      } else if (goal.status === 'blocked' && goal.blockedTurnId === turn.id && state === 'complete') {
-        goal.status = 'active';
-        delete goal.blockedTurnId;
-        delete goal.reason;
       }
     }
   }
@@ -1440,9 +1452,9 @@ export const sessionOperations = {
   'session.stop': async (owner, args) => publicSession(await owner.stopSession(reference(args), optionalString(args.turnId, '轮次 ID'))),
   'goal.set': (owner, args, signal) => owner.setGoal(args, signal),
   'goal.show': (owner, args) => owner.get(reference(args)).goal ?? null,
-  'goal.pause': (owner, args) => owner.controlGoal(reference(args), 'pause'),
-  'goal.resume': (owner, args) => owner.controlGoal(reference(args), 'resume'),
-  'goal.clear': (owner, args) => owner.controlGoal(reference(args), 'clear'),
+  'goal.pause': (owner, args) => owner.controlGoal(reference(args), 'pause', optionalString(args.goalId, '目标 ID')),
+  'goal.resume': (owner, args, signal) => owner.controlGoal(reference(args), 'resume', optionalString(args.goalId, '目标 ID'), signal),
+  'goal.clear': (owner, args) => owner.controlGoal(reference(args), 'clear', optionalString(args.goalId, '目标 ID')),
   'session.archive.add': async (owner, args) => publicSession(await owner.archive(reference(args))),
   'session.archive.list': owner => owner.list(true),
   'session.archive.show': (owner, args) => owner.show(reference(args), true),

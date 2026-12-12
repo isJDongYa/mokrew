@@ -1,5 +1,5 @@
 import { activeTurn, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
-  confirmSubmission, goalStateLabel, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
+  confirmSubmission, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
 import type { Input, PermissionMode, Receipt, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
@@ -15,6 +15,7 @@ import type { Anchor, MenuAction } from './dom.js';
 import type { Workbench } from './web.js';
 import { openPathPicker } from './path-picker.js';
 import { composerReferenceMenu } from './composer-reference-menu.js';
+import { createGoalBar } from './session-goal.js';
 import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
 
 export interface ComposerDraft {
@@ -107,20 +108,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }, 'arrow-up', 'primary-button composer-primary');
   commands.append(long, budget, alternatives, primary);
   bar.append(options, commands, feedback);
-  const goalBar = element('div', 'composer-goal');
-  const goalText = element('span', 'composer-goal-objective');
-  const goalStatus = element('span', 'composer-goal-status');
-  goalStatus.setAttribute('role', 'status');
-  const changeGoal = (action: 'pause' | 'resume' | 'clear') => app.act(async () => {
-    if (!id) return;
-    await app.api('goal.' + action, { session: id });
-    await app.refresh();
-  });
-  const pauseGoal = button(app.tr('goalPause'), () => changeGoal('pause'), 'pause');
-  const resumeGoal = button(app.tr('goalResume'), () => changeGoal('resume'), 'play');
-  const clearGoal = button(app.tr('goalClear'), () => changeGoal('clear'), 'x');
-  goalBar.append(icon('target'), goalText, goalStatus, pauseGoal, resumeGoal, clearGoal);
-  editor.append(edge, writing, bar);
+  const goalBar = createGoalBar(app, id);
+  editor.append(edge, goalBar.element, writing, bar);
 
   const labels = new Map<string, { name: string; mime?: string; node: HTMLElement }>();
   const tokenCount = new Intl.NumberFormat(app.language);
@@ -519,15 +508,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
     writing.inert = editorText.disabled = attach.disabled = long.disabled = waiting;
     directive.hidden = !draft.value.directive;
-    const goal = session?.goal;
-    goalBar.hidden = !goal;
-    if (session && goal) {
-      goalText.textContent = goalText.title = goal.objective;
-      goalStatus.textContent = app.tr(goalStateLabel(session));
-      goalStatus.title = goal.reason ?? goalStatus.textContent;
-      pauseGoal.hidden = goal.status !== 'active';
-      resumeGoal.hidden = goal.status !== 'paused' && goal.status !== 'blocked';
-    }
+    goalBar.update(session);
     drawReferences();
     updateModels();
     syncPermission(session);
@@ -598,7 +579,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     editorText.scrollTop = draft.caret.scroll;
   }
   return {
-    editor, goalBar, update,
+    editor, update,
     focus: () => editorText.focus({ preventScroll: true }),
     edit(value: Input, turn: Turn) {
       if (awaitingApproval()) return;

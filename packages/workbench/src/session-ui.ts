@@ -42,8 +42,11 @@ export function activeTurn(session?: Session): Turn | undefined {
   return session?.turns.find(turn => turn.id === session.activeTurnId);
 }
 export function goalStateLabel(session: Session): Label {
+  if (session.goal?.blockedTurnId) return 'goalRunFailed';
+  if (session.goal?.reason && session.turns.at(-1)?.goalCheck?.status === 'failed') return 'goalCheckFailed';
   switch (session.goal?.status) {
     case 'complete': return 'goalComplete';
+    case 'partial': return 'goalPartial';
     case 'paused': return 'goalPaused';
     case 'blocked': return 'goalBlocked';
     default: return checkingGoal(session) ? 'goalChecking' : 'goalRunning';
@@ -53,6 +56,7 @@ export function goalCheckLabel(check: GoalCheck): Label {
   if (check.status === 'running') return 'goalChecking';
   if (check.status === 'failed') return 'goalCheckFailed';
   if (check.status === 'stopped') return 'goalCheckStopped';
+  if (check.result?.outcome === 'partial') return 'goalPartial';
   if (check.result?.outcome === 'complete') return 'goalComplete';
   return check.result?.outcome === 'blocked' ? 'goalBlocked' : 'goalGap';
 }

@@ -183,6 +183,164 @@ test('a goal verifies each main turn in a hidden read-only session and continues
   assert.equal(runtime.store.read().sessions.find(item => item.goalChecker).turns.length, 2);
 });
 
+async function runGoalChecks(t, objective, verdicts) {
+  const { runtime } = runtimeFixture(t);
+  const inputs = [], checks = [];
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (!body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      inputs.push(userText(last.content));
+      return text('Progress ' + inputs.length);
+    }
+    if (last.role !== 'tool') {
+      checks.push(userText(last.content));
+      return called('goal_read_parent_turns', {});
+    }
+    const verdict = verdicts[checks.length - 1];
+    return verdict ? called('goal_check_result', verdict, 'verdict') : text('Unexpected retry');
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Goal checks' });
+  await runtime.dispatch('goal.set', { session: id, text: objective });
+  const state = await untilGoalState(runtime, id, session => session.goal && session.goal.status !== 'active');
+  return { runtime, id, inputs, checks, state };
+}
+
+const missingOriginal = { item: '核对原始记录', reason: '档案已销毁且没有备份', evidence: '销毁凭证与档案编号一致，备份目录为空' };
+
+test('a preference question cannot block a goal or demand user confirmation', async t => {
+  const { state, inputs } = await runGoalChecks(t, '整理报告', [
+    { outcome: 'blocked', gaps: ['是否需要用户确认配色？'] },
+    { outcome: 'complete', evidence: ['报告已保存'] },
+  ]);
+  assert.deepEqual(state.turns.map(turn => turn.goalCheck.result.outcome), ['continue', 'complete']);
+  assert.equal(state.goal.status, 'complete');
+  assert.doesNotMatch(inputs[1], /确认配色/u);
+  assert.match(inputs[1], /可逆/u);
+  assert.equal(state.goal.skipped, undefined);
+});
+
+test('a goal continues all feasible work and carries skipped items through to partial completion', async t => {
+  const { state, inputs, checks } = await runGoalChecks(t, '核对原始记录，汇总现有数据并生成报告', [
+    { outcome: 'blocked', skipped: [missingOriginal], gaps: ['汇总现有数据'] },
+    { outcome: 'continue', evidence: ['已完成汇总'], gaps: ['核对原始记录。', '生成报告'] },
+    { outcome: 'complete', evidence: ['汇总表和报告已保存'] },
+  ]);
+  assert.deepEqual(state.turns.map(turn => turn.goalCheck.result.outcome), ['continue', 'continue', 'partial']);
+  assert.deepEqual(state.turns[1].goalCheck.result.gaps, ['生成报告']);
+  assert.equal(inputs.length, 3);
+  assert.match(inputs[1], /尚需补齐\n- 汇总现有数据/u);
+  assert.match(inputs[2], /尚需补齐\n- 生成报告/u);
+  for (const message of [...inputs.slice(1), ...checks.slice(1)]) {
+    assert.match(message, /已跳过的事项[^\n]*\n- 核对原始记录 · 档案已销毁且没有备份/u);
+  }
+  assert.equal(state.goal.status, 'partial');
+  assert.equal(state.goal.reason, undefined);
+  assert.deepEqual(state.goal.skipped, [missingOriginal]);
+  assert.deepEqual(state.turns.at(-1).goalCheck.result.skipped, [missingOriginal]);
+  assert.equal(state.queue.length, 0);
+});
+
+test('a goal retains earlier deliveries if the last remaining item proves impossible', async t => {
+  const { state, inputs } = await runGoalChecks(t, '整理报告并核对原始记录', [
+    { outcome: 'continue', evidence: ['报告已保存'], gaps: ['核对原始记录'] },
+    { outcome: 'blocked', skipped: [missingOriginal] },
+  ]);
+  assert.equal(inputs.length, 2);
+  assert.equal(state.goal.status, 'partial');
+  assert.deepEqual(state.turns.at(-1).goalCheck.result, {
+    outcome: 'partial', evidence: ['报告已保存'], gaps: [], skipped: [missingOriginal],
+  });
+});
+
+test('a goal can finish partially in one turn, but only after inspecting the work and substantiating skips', async t => {
+  const { runtime } = runtimeFixture(t);
+  const verdict = { outcome: 'partial', evidence: ['报告已保存'], skipped: [missingOriginal] };
+  let attempts = 0;
+  const url = await fakeProvider(t, body => {
+    if (!body.tools.some(tool => tool.function.name === 'goal_check_result')) return text('报告已保存，原件已销毁。');
+    switch (++attempts) {
+      case 1: return called('goal_check_result', verdict, 'premature');
+      case 2: return called('goal_read_parent_turns', {});
+      case 3: return called('goal_check_result', { ...verdict, skipped: [{ ...missingOriginal, evidence: '' }] }, 'unverified');
+      case 4: return called('goal_check_result', verdict, 'verified');
+      default: return text('Unexpected retry');
+    }
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Partial delivery' });
+  await runtime.dispatch('goal.set', { session: id, text: '整理报告并核对原始记录' });
+  const state = await untilGoalState(runtime, id, session => session.goal?.status === 'partial');
+  assert.equal(state.turns.length, 1);
+  const check = state.turns[0].goalCheck;
+  assert.deepEqual(check.steps.flatMap(step => step.tools.map(call => call.result.ok)), [false, true, false, true]);
+  assert.deepEqual(check.result, { ...verdict, gaps: [] });
+  assert.equal(state.queue.length, 0);
+});
+
+test('an entirely unreachable goal stops until an explicit retry and keeps the prior check', async t => {
+  const { state, runtime, id, inputs } = await runGoalChecks(t, '核对原始记录', [
+    { outcome: 'blocked', skipped: [missingOriginal] },
+    { outcome: 'complete', evidence: ['用后来补交的原件核对完成'] },
+  ]);
+  assert.equal(inputs.length, 1);
+  assert.equal(state.goal.status, 'blocked');
+  assert.match(state.goal.reason, /档案已销毁/u);
+  assert.equal(state.queue.length, 0);
+  await runtime.dispatch('goal.clear', { id, goalId: 'stale' });
+  assert.equal((await runtime.dispatch('goal.show', { id })).id, state.goal.id);
+  await runtime.dispatch('goal.resume', { id, goalId: state.goal.id });
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.deepEqual(done.turns.map(turn => turn.goalCheck.result.outcome), ['blocked', 'complete']);
+  assert.deepEqual(done.turns[0].goalCheck.result.skipped, [missingOriginal]);
+  assert.doesNotMatch(inputs[1], /已跳过的事项/u);
+  assert.equal(done.goal.skipped, undefined);
+  assert.equal(done.goal.reason, undefined);
+});
+
+test('resuming a goal after a model failure retries the original turn', async t => {
+  const { runtime } = runtimeFixture(t);
+  let attempts = 0;
+  const url = await fakeProvider(t, body => {
+    if (body.tools.some(item => item.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified.'] });
+    }
+    if (++attempts === 1) return response => {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'Fixture model failure' } }));
+    };
+    return text('Ready.');
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Resume original turn' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Verify the result' });
+  const paused = await untilGoalState(runtime, id, state => state.goal?.status === 'paused');
+  await runtime.dispatch('goal.resume', { id, goalId: paused.goal.id });
+  const done = await untilGoalState(runtime, id, state => state.goal?.status === 'complete');
+  assert.deepEqual(done.turns.map(turn => turn.id), [paused.turns[0].id]);
+  assert.equal(attempts, 2);
+});
+
+test('a failed checker can be retried on the same parent turn without a blocked verdict', async t => {
+  const { runtime } = runtimeFixture(t);
+  let checks = 0;
+  const url = await fakeProvider(t, body => {
+    if (!body.tools.some(item => item.function.name === 'goal_check_result')) return text('Ready.');
+    if (++checks === 1) return text('No verdict');
+    return called('goal_check_result', { outcome: 'complete', evidence: ['Verified.'] });
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Retry checker' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Verify the result' });
+  const failed = await untilGoalState(runtime, id, state => state.goal?.status === 'paused');
+  assert.equal(failed.turns[0].goalCheck.status, 'failed');
+  assert.equal(failed.turns[0].goalCheck.result, undefined);
+  await runtime.dispatch('goal.resume', { id });
+  const done = await untilGoalState(runtime, id, state => state.goal?.status === 'complete');
+  assert.equal(done.turns.length, 1);
+  assert.equal(checks, 2);
+});
+
 test('a user message preempts an active goal check and stopping pauses checks before resume', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
@@ -275,8 +433,9 @@ test('retrying a failed Goal turn resumes verification of the saved workbook and
   const input = await runtime.dispatch('message.send', { session: id, directive: 'goal', text: 'Verify the saved workbook formula.' });
   const failed = await runtime.dispatch('message.wait', { requestId: input.requestId });
   assert.equal(failed.turn.status, 'failed');
-  const blocked = await runtime.dispatch('session.show', { id });
-  assert.equal(blocked.goal.blockedTurnId, failed.turn.id);
+  const paused = await runtime.dispatch('session.show', { id });
+  assert.equal(paused.goal.status, 'paused');
+  assert.equal(paused.goal.blockedTurnId, failed.turn.id);
   const retry = await runtime.dispatch('message.retry', { session: id, turnId: failed.turn.id, requestId: randomUUID() });
   assert.equal((await runtime.dispatch('message.wait', { requestId: retry.requestId })).turn.id, failed.turn.id);
   const complete = await untilGoalState(runtime, id, item => item.goal?.status === 'complete');
