@@ -1,5 +1,8 @@
 // @ts-nocheck
 import { writeWordPermissionRange } from './writeWordPermissionRange.js';
+import { wordHardBreaks } from '../../wordHardBreaks.js';
+import { moveWordChapter } from './wordChapterEditing.js';
+import { activeWordElements } from './wordDocumentEditor.part04.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part01.mjs
 import { patchWordPageBackground, patchWordSectionPageBorders, patchWordSectionLineNumbers } from './pageSurfaces.js';
 import * as path from 'node:path';
@@ -16,11 +19,15 @@ import { writeWordHeadingContents } from './wordContentsNative.js';
 import { editWordBibliographyStyle } from './wordBibliographyEditing.js';
 import { applyWordFieldEdits, flattenWordMailMergeFields } from './wordDocumentEditor.part03.js';
 import { formatWordRunRange } from './runFormatting.js';
+import { formatWordDate } from '../../wordFieldEvaluation.js';
+import { deleteWordDrawingPlacement } from './wordDocumentEditor.part08.js';
 import { setWordParagraphColumnBreak } from './paragraphSurface.js';
 import { editWordStyles, isWordStyleEdit } from './wordStyleEditing.js';
 import { writeWordListEdits } from './wordListEditing.js';
 import { isWordTableLayoutEdit, writeWordTableLayoutEdit } from './wordTableLayoutEditing.js';
 import { isWordTextSelectionEdit, writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { writeWordHyperlink } from './wordHyperlinkEditing.js';
+import { patchWordCellBorderEdges } from './wordDocumentEditor.part06.js';
 import { isWordTableContentEdit, writeWordTableContentEdit } from './wordTableContentEditing.js';
 import { writeWordPageStory, writeWordSectionWatermarks } from './wordPageStoryEditing.js';
 import { writeWordComparisonEdits } from './wordComparisonEditing.js';
@@ -134,6 +141,10 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         writeWordTextSelectionEdit(context, command);
         return;
     }
+    if (command.kind === 'word.setHyperlinkTarget') {
+        if (trackChanges) throw new Error('Turn off change tracking before editing a DOCX hyperlink');
+        return writeWordHyperlink(context, requireParagraph(context, command.paragraphId), command);
+    }
     if (command.kind === 'word.applyComparisonEdits') {
         writeWordComparisonEdits(context, command.edits, trackChanges, command);
         return;
@@ -226,9 +237,13 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.moveParagraphs') {
         moveWordParagraphs(context, command, trackChanges);
     }
+    else if (command.kind === 'word.moveChapter') {
+        if (trackChanges) throw new Error('Turn off change tracking before moving a DOCX chapter');
+        moveWordChapter(context, command);
+    }
     else if (command.kind === 'word.insertTable') {
         assertGridSize(command.rows, command.columns);
-        insertBodyBlock(context, command.afterParagraphId, createTable(context, command.rows, command.columns));
+        insertBodyBlock(context, command.afterParagraphId, createTable(context, command.rows, command.columns, command.firstParagraphId), command.position === 'before');
     }
     else if (command.kind === 'word.setTableProperties') {
         setWordTableProperties(context, requireTable(context, command.tableId), command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
@@ -236,6 +251,11 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.setTableRowProperties') {
         const table = requireTable(context, command.tableId);
         setWordTableRowProperties(context, table, requireTableRowIndex(table, command.rowId), command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+    }
+    else if (command.kind === 'word.patchTableCellBorders') {
+        if (trackChanges) throw new Error('Turn off tracking before drawing Word table borders');
+        const cell = requireTableCellPosition(requireTable(context, command.tableId), command.cellId);
+        patchWordCellBorderEdges(context, cell.cell, command.borders);
     }
     else if (command.kind === 'word.setTableCellProperties') {
         const table = requireTable(context, command.tableId);
@@ -328,6 +348,14 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         ]));
         paragraph.children = [...before, ...breaks, ...after];
     }
+    else if (command.kind === 'word.deleteHardBreak') {
+        const paragraph = requireParagraph(context, command.paragraphId);
+        const target = wordHardBreaks(paragraph, activeWordElements(context))[command.ordinal];
+        if (trackChanges || findParent(context.root, paragraph) !== context.body || !target || target.kind !== command.breakType) {
+            throw new Error('The DOCX break is not an editable body break');
+        }
+        removeNode(target.parent, target.node);
+    }
     else if (command.kind === 'word.insertSectionBreak') {
         insertWordSectionBreak(context, command);
     }
@@ -337,7 +365,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertNote') {
         insertWordNote(entries, partPath, context, command);
     }
-    else if (command.kind === 'word.updateNote') {
+    else if (command.kind === 'word.updateNote' || command.kind === 'word.editNoteRange') {
         updateWordNote(entries, partPath, context, command);
     }
     else if (command.kind === 'word.updateNoteSpecialStory') {
@@ -439,7 +467,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         updateWordLegacyDrawing(entries, partPath, context, command);
     }
     else if (command.kind === 'word.deleteDrawing') {
-        if (!deleteWordInkDrawing(entries, partPath, context, command.drawingId)) {
+        if (!deleteWordInkDrawing(entries, partPath, context, command.drawingId)
+            && !deleteWordDrawingPlacement(entries, partPath, context, command.drawingId)) {
             deleteWordLegacyDrawing(entries, partPath, context, command.drawingId);
         }
     }
@@ -802,13 +831,37 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     }
     if (type === 'picture')
         throw new Error('DOCX picture content controls require an image replacement command');
-    if (command.value === undefined && command.checked === undefined) {
+    if (command.value === undefined && command.checked === undefined && command.range === undefined) {
         throw new TypeError('DOCX content control update requires a value or checked state');
     }
     if (command.value !== undefined && command.value.length > 1_000_000) {
         throw new TypeError('DOCX content control value must not exceed 1,000,000 characters');
     }
+    const edit = command.range;
+    const content = edit && directWordChild(target.sdt, 'sdtContent');
+    if (edit && (!content || !['text', 'plain-text', 'rich-text'].includes(type))) {
+        throw new Error('Select an editable text content control');
+    }
+    if (edit?.formatOnly === true) {
+        if (type !== 'rich-text') throw new Error('Select a rich text content control to change formatting');
+        formatWordRunRange(mainContext, content, edit, false);
+        target.write();
+        return;
+    }
+    const current = content ? wordVisibleTextValue(content) : '';
     let storedValue = command.value ?? '';
+    if (edit) {
+        const start = validatedTextOffset(edit.startOffset, current.length, 'startOffset');
+        const end = validatedTextOffset(edit.endOffset, current.length, 'endOffset');
+        if (end < start || typeof edit.text !== 'string') throw new TypeError('Invalid content control text range');
+        const inserts = edit.text.replace(/\r\n?/gu, '\n');
+        if (type !== 'rich-text' && !['1', 'true', 'on'].includes(
+            getOoxmlAttribute(directWordChild(properties, 'text'), undefined, 'multiLine')) && /\n/u.test(inserts)) {
+            throw new Error('This DOCX content control accepts one line of text');
+        }
+        storedValue = current.slice(0, start) + inserts + current.slice(end);
+        if (storedValue.length > 1_000_000) throw new RangeError('DOCX content control value exceeds 1,000,000 characters');
+    }
     let displayValue = storedValue;
     if (type === 'checkbox') {
         const checked = command.checked ?? parseContentControlBoolean(command.value);
@@ -832,10 +885,32 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     }
     else if (type === 'date') {
         const date = directWordChild(properties, 'date');
-        if (date)
+        if (date) {
+            const initial = getOoxmlAttribute(date, undefined, 'fullDate');
+            if (/^\d{4}-\d\d-\d\d$/u.test(storedValue)) {
+                const time = initial?.match(/T\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/u)?.[0] ?? 'T00:00:00Z';
+                storedValue += time;
+            }
             setExistingOrWordAttribute(date, 'fullDate', storedValue);
+            const mask = getOoxmlAttribute(directWordChild(date, 'dateFormat'), undefined, 'val');
+            const locale = getOoxmlAttribute(directWordChild(date, 'lid'), undefined, 'val') || 'en-US';
+            const clock = storedValue.match(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/u)?.[0];
+            if (clock && mask) {
+                const calendarDate = new Date(clock + 'Z');
+                if (Number.isFinite(calendarDate.getTime())) {
+                    try { displayValue = formatWordDate(calendarDate, mask, locale, 'UTC') }
+                    catch { displayValue = formatWordDate(calendarDate, mask, 'en-US', 'UTC') }
+                }
+            }
+        }
     }
-    replaceWordContentControlText(target.sdt, displayValue);
+    if (edit) {
+        const { startOffset, endOffset, text } = edit;
+        const style = type === 'rich-text' && edit.format ? { runs: [{ text, format: edit.format }], styleMode: 'destination' } : { text };
+        writeWordTextSelectionEdit(mainContext, { kind: 'word.editTextSelection', startOffset, endOffset, ...style }, content);
+    } else replaceWordContentControlText(target.sdt, displayValue);
+    const placeholder = directWordChild(properties, 'showingPlcHdr');
+    if (placeholder) removeNode(properties, placeholder);
     const binding = directWordChild(properties, 'dataBinding');
     if (binding && type !== 'rich-text' && writeLinkedValue) {
         const rawBinding = wordDataBinding(binding);

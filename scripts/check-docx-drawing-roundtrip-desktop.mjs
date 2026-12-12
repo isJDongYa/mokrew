@@ -334,10 +334,16 @@ export async function checkDocxFloatingPictures({
   const end = await evaluate(`(() => { const b = ${destination}.getBoundingClientRect(); return {x: b.left + 22, y: b.top + b.height / 2}; })()`);
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
-  assert.ok(await evaluate(`${destination}.hasAttribute('data-word-anchor-target')`));
+  await until(() => evaluate(`${destination}.hasAttribute('data-word-anchor-target')`), 'the actual target paragraph receives the anchor preview');
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
   await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(newAnchor)}`), 'drag changes the original owning paragraph');
   assert.equal(await evaluate(`${ui(red)}.dataset.wordFloatingAnchor`), oldAnchor);
+  await shot('docx-24-reanchored-in-native-paper');
+  const history = direction => '.office-quick-actions button[aria-label="' + direction + '"]:not(:disabled)';
+  await hit('undo only the picture anchor drag', history('撤销'));
+  await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(oldAnchor)}`), 'the original paragraph owns the picture again');
+  await hit('redo the picture anchor drag', history('重做'));
+  await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(newAnchor)}`), 'redo restores the destination anchor');
   await saveDocument();
   const saved = unzipSync(readFileSync(join(project, name)));
   const original = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name)));

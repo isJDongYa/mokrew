@@ -7,7 +7,7 @@ import type { Caption, Fields } from './office-ribbon.js';
 import type { WordListRange } from './word-list-marker.js';
 import type { WordCellRange, WordTableMetrics } from './word-table-selection.js';
 
-export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'layers' | 'notes';
+export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'fieldShading' | 'layers' | 'notes';
 export type OfficeFile = { path: string; name: string; mime: string; base64: string };
 export type OfficeView = {
   tools: OfficeTools;
@@ -15,6 +15,11 @@ export type OfficeView = {
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
+  wordObjects?: { active: () => boolean; toggle: () => void; boxActive: () => boolean; toggleBox: () => void };
+  previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
+  previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
+  previewWordWrap?: (drawingId: string, wrap?: string) => void;
+  holdWordColorTarget?: () => (() => void) | undefined;
   sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
   sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
@@ -34,11 +39,13 @@ export type WordSelection = {
   picture?: Fields;
   chart?: Fields;
   diagram?: Fields;
+  shape?: Fields;
   textBox?: Fields;
   textBoxes?: Fields[];
   floatingPeers?: string[];
   start?: number;
   end?: number;
+  typingFormat?: Fields;
   listRange?: WordListRange;
   revisionRange?: WordRevisionRange;
   cellRange?: WordCellRange;
@@ -106,6 +113,7 @@ export function officeViewTools(view: OfficeView, areas: readonly OfficeDisplay[
     guides: [['参考线', 'Guides'], 'grid-2x2'],
     grid: [['网格', 'Grid'], 'grid-3x3'],
     marks: [['显示格式标记', 'Show formatting marks'], 'pilcrow'],
+    fieldShading: [['显示域底纹', 'Show field shading'], 'braces'],
     layers: [['图层', 'Layers'], 'layers'],
     notes: [['显示讲者备注', 'Show speaker notes'], 'notebook-pen'],
   } as const;

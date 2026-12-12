@@ -84,6 +84,11 @@ export function readWordTextBox(drawingElement, theme) {
     const direction = prop(body, 'vert');
     const rotatedLegacy = ['true', '1'].includes(prop(shape, 'normalEastAsianFlow'));
     const paragraphs = children(contents, 'p').filter(node => namespace(node, word));
+    const editable = Boolean(initial && contents && !preset)
+        && childOoxmlElements(contents).every(item => paragraphs.includes(item))
+        && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(item => namespace(item, word)
+            && (item.name.localName === 'pPr' || item.name.localName === 'r' && childOoxmlElements(item).every(child =>
+                namespace(child, word) && ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen'].includes(child.name.localName)))));
     const simple = Boolean(initial && contents)
         && childOoxmlElements(contents).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(run => namespace(run, word)
@@ -91,7 +96,7 @@ export function readWordTextBox(drawingElement, theme) {
     return {
         ...(story !== undefined && sequence !== undefined && (!linked || sequence > 0) ? { story, sequence } : {}),
         paragraphs: paragraphs.map(wordStoryParagraph),
-        simple: simple || Boolean(wordArtTextNode(shape)), continuation: Boolean(linked),
+        simple: simple || Boolean(wordArtTextNode(shape)), editable, continuation: Boolean(linked),
         ...(preset ? { wordArtPreset: preset } : {}),
         direction: rotatedLegacy ? 'eaVert' : direction ?? 'horz',
         edge: prop(body, 'anchor') ?? 't',

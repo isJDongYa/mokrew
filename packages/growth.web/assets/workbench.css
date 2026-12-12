@@ -482,12 +482,16 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 }
 [data-word-comment-anchor] { position: relative }
 .word-comment-rail { position: absolute; z-index: 1; inset-block-start: 0; inset-inline-start: calc(100% + 3px); display: flex; gap: 1px; flex-direction: column }
-.word-comment-rail .icon-button { display: grid; place-items: center; inline-size: 15px; min-block-size: 15px; border: 0; padding: 1px; color: #6c5a29; background: #fffaf1; border-radius: 2px }
+.word-comment-rail .icon-button { display: grid; place-items: center; inline-size: 15px; min-block-size: 15px; border: 0; padding: 1px; color: var(--word-review-ink); background: var(--word-handle-fill); border-radius: 2px }
 .word-comment-rail .icon-button[hidden] { display: none }
-.word-comment-rail .icon-button:hover, .word-comment-rail .icon-button[aria-pressed="true"] { color: #5c3900; background: #ffdb87 }
+.word-comment-rail .icon-button:hover, .word-comment-rail .icon-button[aria-pressed="true"] { color: var(--text); background: var(--accent-fill) }
 .word-comment-rail .icon { inline-size: 11px; block-size: 11px }
-::highlight(word-comment-mark) { background-color: #fdd77560 }
-::highlight(word-comment-selected) { background-color: #ffc74db0 }
+.word-comment-leader { position: fixed; inset: 0; pointer-events: none; z-index: 1 }
+.word-comment-leader > span { position: fixed; background: var(--word-review-ink) }
+.word-comment-leader > span:first-child { height: 1px }
+.word-comment-leader > span:last-child { width: 1px }
+::highlight(word-comment-mark) { background-color: var(--word-review-fill) }
+::highlight(word-comment-selected) { background-color: var(--word-review-fill); text-decoration: underline var(--word-review-ink) }
 .office-word-review-moves {
   min-inline-size: 260px;
   max-block-size: min(420px, 55vh);
@@ -616,15 +620,14 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .word-xml-mapping > .primary-button {
   justify-self: end;
 }
-[data-word-control-design] {
-  outline: 1px dashed var(--accent);
+:is([data-word-control-design], [data-word-focused-control-label]:is(.office-active-object, :focus-within)) {
+  outline: 1px dashed var(--word-control-stroke);
   outline-offset: 2px;
   position: relative;
 }
-[data-word-control-design]::before {
+:is([data-word-control-design], [data-word-focused-control-label]:is(.office-active-object, :focus-within))::before {
   position: absolute;
   inset: auto auto calc(100% + 2px) 0;
-  content: attr(data-word-control-design);
   color: var(--text);
   background: var(--raised);
   border: 1px solid var(--line);
@@ -633,14 +636,19 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   white-space: nowrap;
   pointer-events: none;
 }
+[data-word-control-design]::before { content: attr(data-word-control-design) }
+[data-word-focused-control-label]:is(.office-active-object, :focus-within):not([data-word-control-design])::before {
+  content: attr(data-word-focused-control-label);
+}
 [data-word-fill-control] {
   cursor: pointer;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
 }
+[data-word-text-control] { caret-color: var(--word-caret); cursor: text }
+[data-word-fill-control]:is(:hover, :focus-within, :focus-visible) { outline: 1px dashed var(--word-control-stroke) }
 [data-word-fill-control]:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--word-control-stroke);
 }
+.word-date-picker { padding: 6px }
 
 .menu-with-toolbar {
   position: absolute; display: grid; justify-items: start; gap: 4px; max-inline-size: calc(100vw - 12px);

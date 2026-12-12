@@ -9,6 +9,38 @@ export function isWordFillControl(control: Fields) {
   return wordFillControlTypes.has(stringValue(control.type)) && !['content', 'both'].includes(stringValue(control.lock));
 }
 
+export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, control: Fields) {
+  const { tools } = view;
+  const write = (fields: Fields) => {
+    if (anchor.isConnected) tools.app.act(() => tools.dispatch({
+      kind: 'word.updateContentControl', contentControlId: control.contentControlId, ...fields,
+    }));
+  };
+  if (control.type === 'checkbox') {
+    write({ checked: control.checked !== true });
+  } else if (control.type === 'dropdown' || control.type === 'combo-box') {
+    tools.app.popups.menu(anchor, records(control.listItems).map(item => ({
+      label: stringValue(item.displayText ?? item.value),
+      checked: stringValue(control.selectedValue ?? control.text) === stringValue(item.value),
+      run: () => write({ value: stringValue(item.value) }),
+    })));
+  } else if (control.type === 'date') {
+    const picker = element('div', 'menu word-date-picker');
+    const date = element('input');
+    date.type = 'date';
+    date.value = stringValue(object(control.date).fullDate).slice(0, 10);
+    date.setAttribute('aria-label', stringValue(control.title) || tools.label(['日期', 'Date']));
+    date.addEventListener('change', () => {
+      if (!date.value) return;
+      tools.app.popups.close();
+      write({ value: date.value });
+    });
+    picker.append(date);
+    tools.app.popups.open(anchor, picker);
+    date.focus();
+  }
+}
+
 export function renderWordControlDesigner(view: OfficeView, word: Fields, active: boolean, toggle: () => void) {
   const tools = view.tools;
   const stores = records(word.customXmlParts).filter(store => store.storeItemId && records(object(store.bindingTargets).targets).length);

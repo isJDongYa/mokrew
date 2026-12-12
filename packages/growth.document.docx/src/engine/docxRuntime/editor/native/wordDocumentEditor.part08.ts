@@ -381,6 +381,39 @@ function deleteWordInkDrawing(entries, documentPartPath, context, drawingId) {
     return true;
 }
 
+export function deleteWordDrawingPlacement(entries, documentPartPath, context, drawingId) {
+    const matches = descendantElementsByLocalName(context.root, 'docPr')
+        .filter(properties => getOoxmlAttribute(properties, undefined, 'id') === drawingId)
+        .map(properties => findParent(context.root, properties))
+        .filter(node => node && ['inline', 'anchor'].includes(node.name.localName));
+    if (!matches.length) return false;
+    if (matches.length !== 1) throw new Error(`DOCX drawingId is not unique: ${drawingId}`);
+    const placement = matches[0];
+    const drawing = findParent(context.root, placement);
+    if (!drawing || !isWord(drawing, 'drawing')) throw new Error(`DOCX drawing parent does not exist: ${drawingId}`);
+    const relations = new Set();
+    visit(placement, node => {
+        for (const { name, value } of node.attributes) {
+            if (name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes || name.namespaceUri === OOXML_NAMESPACE.strictRelationshipAttributes) {
+                relations.add(value);
+            }
+        }
+    });
+    removeNode(drawing, placement);
+    if (!childOoxmlElements(drawing).length) {
+        const run = findParent(context.root, drawing);
+        if (run) {
+            removeNode(run, drawing);
+            if (isWord(run, 'r') && childOoxmlElements(run).every(child => isWord(child, 'rPr'))) {
+                const owner = findParent(context.root, run);
+                if (owner) removeNode(owner, run);
+            }
+        }
+    }
+    removeUnusedWordDrawingRelationships(entries, documentPartPath, context, relations);
+    return true;
+}
+
 function requireWordInkTarget(entries, documentPartPath, context, drawingId) {
     if (!drawingId || drawingId.length > 512)
         throw new TypeError('DOCX ink drawingId is invalid');

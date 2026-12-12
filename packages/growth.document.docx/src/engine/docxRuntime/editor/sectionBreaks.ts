@@ -5,6 +5,17 @@ const sectionStarts = new Set(['continuous', 'nextPage', 'oddPage', 'evenPage'])
 
 export function prepareDocxBreakEdit(ast, command) {
   if (command.kind === 'word.insertHardBreak') return prepareHardBreak(ast, command);
+  if (command.kind === 'word.deleteHardBreak') {
+    const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);
+    const run = location?.paragraph.runs.find(item => item.hardBreakOrdinal === command.ordinal && item.break?.kind === command.breakType);
+    if (!location || location.container !== ast.word.blocks || location.paragraph.parentContentControlId
+      || !Number.isSafeInteger(command.ordinal) || !['page', 'column'].includes(command.breakType)
+      || !run || run.field || run.revision || ast.word.trackChanges) {
+      throw new Error('Select an editable DOCX page or column break');
+    }
+    const nodeId = location.paragraph.meta.nodeId;
+    return describeEdit(ast, { ...command, paragraphId: location.paragraph.id }, 'remove', nodeId, [nodeId]);
+  }
   if (command.kind !== 'word.insertSectionBreak' && command.kind !== 'word.deleteSectionBreak') return;
   const { sections, blocks } = ast.word;
   if (command.kind === 'word.deleteSectionBreak') {

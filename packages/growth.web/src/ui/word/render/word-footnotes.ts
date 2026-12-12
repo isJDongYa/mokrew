@@ -1,3 +1,5 @@
+import { wordFragmentEnd } from './word-paragraph-flow.js';
+
 type Measure = (entry: HTMLElement) => number;
 type Split = { part?: HTMLElement; rest?: HTMLElement; height?: number };
 
@@ -78,6 +80,8 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   range.selectNodeContents(paragraph);
   range.setStart(node, start);
   const tail = paragraph.cloneNode(false) as HTMLElement;
+  tail.dataset.wordFragmentStart = String(wordFragmentEnd(prefix));
+  prefix.dataset.wordContinues = '';
   tail.removeAttribute('id');
   tail.removeAttribute('data-list-marker');
   tail.style.marginTop = '0';

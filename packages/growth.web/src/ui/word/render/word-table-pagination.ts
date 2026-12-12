@@ -115,9 +115,11 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
   } finally { measurement.remove() }
 }
 
-export function measureWordTableContinuation(table: HTMLTableElement, row: HTMLTableRowElement, geometry: WordTableGeometry, probe: HTMLElement): number {
+export function measureWordTableContinuation(table: HTMLTableElement, row: HTMLTableRowElement, geometry: WordTableGeometry, probe: HTMLElement,
+  naturalHeight = false): number {
   const measurement = wordTableFragment(table, geometry);
   const replica = row.cloneNode(true) as HTMLTableRowElement;
+  if (naturalHeight) replica.style.height = '';
   measurement.append(replica);
   probe.append(measurement);
   try {

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 
 const runFile = promisify(execFile);
 const macSpelling = [
@@ -43,4 +44,22 @@ export async function macCheckSpelling(words: unknown, language: unknown): Promi
 export async function macWordSuggestions(word: unknown, language: unknown): Promise<string[]> {
   try { return (await macCheckSpelling([word],language))[0]?.suggestions ?? [] }
   catch { return [] }
+}
+
+export function macCheckWordGrammar(texts: unknown, language: unknown): Promise<unknown> {
+  if (process.platform !== 'darwin' || !Array.isArray(texts) || texts.length > 24
+    || !texts.every(text => typeof text === 'string' && text.length <= 3_000)
+    || typeof language !== 'string' || language.length > 35) throw new Error('Invalid Word grammar request');
+  if (!texts.length) return Promise.resolve([]);
+  const locale = Intl.getCanonicalLocales(language)[0]?.replaceAll('-', '_');
+  const input = JSON.stringify({ texts, language: locale || 'en_US' });
+  return new Promise((resolve, reject) => {
+    const child = execFile(fileURLToPath(new URL('./word-grammar', import.meta.url)), { timeout: 8_000, maxBuffer: 512 * 1024 },
+      (error, output) => {
+        if (error) { reject(error); return }
+        try { resolve(JSON.parse(output)) } catch (parseError) { reject(parseError) }
+      });
+    child.stdin?.on('error', reject);
+    child.stdin?.end(input);
+  });
 }

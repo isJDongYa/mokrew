@@ -24,34 +24,45 @@ const points = (value: unknown, fallback: number): number =>
 const pixels = (point: number): number => point * 4 / 3;
 
 type Break = 'page' | 'column';
+type PageChunk = { block: Fields; before?: Break; breakOrdinal?: number; breakParagraph?: string; breakFormat?: boolean };
 type Margin = { top: number; right: number; bottom: number; left: number };
 type PageStories = { header?: HTMLElement; footer?: HTMLElement };
 type Paper = { node: HTMLDivElement; section: Fields; margin: Margin; width: number; height: number; used: number;
   notes: HTMLElement[]; separator?: HTMLElement; reserved: number; stories: PageStories; first: boolean; blank: boolean };
 type WordPageLayout = { papers: Paper[]; revisedFootnoteLabels?: ReadonlyMap<string, string> };
 
-function explicitPages(block: Fields): { block: Fields; before?: Break }[] {
+function explicitPages(block: Fields): PageChunk[] {
   let before: Break | undefined = object(block.paragraphFormat).pageBreakBefore === true ? 'page' : undefined;
+  let breakFormat = before === 'page';
+  let breakOrdinal: number | undefined;
+  const breakParagraph = typeof block.id === 'string' && !block.wordAltChunkPath && !block.parentContentControlId ? block.id : undefined;
   const runs = items(block.runs);
   const hard = (run: Fields) => {
     const kind = object(run.break).kind;
     return kind === 'page' || kind === 'column' ? kind : undefined;
   };
-  if (!runs.some(hard)) return [{ block, before }];
-  const pages: { block: Fields; before?: Break }[] = [];
+  if (!runs.some(hard)) return [{ block, before, breakFormat, breakParagraph }];
+  const pages: PageChunk[] = [];
   let chunk: Fields[] = [];
   let offset = 0;
   let chunkOffset = 0;
   function push(): void {
     pages.push({ block: { ...block, id: chunk.length ? block.id : undefined, wordSourceParagraph: block,
-      wordSourceOffset: chunkOffset, runs: chunk, text: chunk.map(run => run.text ?? '').join('') }, before });
+      wordSourceOffset: chunkOffset, runs: chunk, text: chunk.map(run => run.text ?? '').join('') },
+      before, breakFormat, breakOrdinal, breakParagraph });
     chunk = [];
   }
   for (const run of runs) {
     offset += typeof run.text === 'string' ? run.text.length : 0;
     const kind = hard(run);
     if (!kind) chunk.push(run);
-    else { push(); before = kind; chunkOffset = offset }
+    else {
+      push();
+      before = kind;
+      chunkOffset = offset;
+      breakFormat = false;
+      breakOrdinal = typeof run.hardBreakOrdinal === 'number' && !run.revision && !run.field ? run.hardBreakOrdinal : undefined;
+    }
   }
   push();
   // A break at the start of a paragraph moves that paragraph without duplicating it on the preceding page.
@@ -134,15 +145,16 @@ function repaintFootnoteLabels(papers: readonly Paper[], labels: ReadonlyMap<str
 }
 
 export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories = false,
-  frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined, borderImage?: (resource: string) => Promise<string>): HTMLElement[] {
+  frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined,
+  borderImage?: (resource: string) => Promise<string>, hiddenBlocks?: ReadonlySet<number>): HTMLElement[] {
   let footnoteLabels = new Map<string, string>() as ReadonlyMap<string, string>;
   function compose(floating: readonly WordFloatingPlacement[]): Paper[] {
-    let result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels);
+    let result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels, hiddenBlocks);
     // A restart can change the measured width of the reference and the note.
     for (let pass = 0; pass < 4 && result.revisedFootnoteLabels; pass++) {
       footnoteLabels = result.revisedFootnoteLabels;
       frames.clear();
-      result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels);
+      result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels, hiddenBlocks);
     }
     if (result.revisedFootnoteLabels) {
       footnoteLabels = result.revisedFootnoteLabels;
@@ -170,7 +182,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
 
 function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
   floating: readonly WordFloatingPlacement[], watermark: ((mark: Fields) => HTMLElement | undefined) | undefined,
-  footnoteLabels: ReadonlyMap<string, string>): WordPageLayout {
+  footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>): WordPageLayout {
   const blocks = items(word.blocks);
   const originalSections = items(word.sections);
   const sections = originalSections.length ? originalSections : [{ startBlockIndex: 0, endBlockIndex: blocks.length, pageLayout: word.pageLayout }];
@@ -214,7 +226,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     marker.dataset.wordNoteBack = key;
     marker.id = 'word-note-' + key;
     marker.href = '#word-ref-' + key;
-    const children = visibleBlocks(note.blocks).map(block => render(block));
+    let index = 0;
+    const children = visibleBlocks(note.blocks).map(block => {
+      const node = render(block);
+      if (block.type === 'paragraph') node.dataset.wordNoteParagraph = String(index++);
+      return node;
+    });
     const content = element('div', 'word-note-content');
     content.append(...(children.length ? children : [element('p', '', String(note.text ?? ''))]));
     entry.append(marker, content);
@@ -234,7 +251,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     return separator;
   }
-  for (const section of sections) {
+  for (const [sectionIndex, section] of sections.entries()) {
     const layout = object(section.pageLayout);
     const paperWidth = Math.max(140, pixels(points(layout.width, 612)));
     const paperHeight = Math.max(140, pixels(points(layout.height, 792)));
@@ -316,12 +333,26 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       return { node, section, margin, width: paperWidth, height: paperHeight, used: 0, notes: [], reserved: 0, stories, first, blank };
     }
 
-    const painted = blocks.slice(points(section.startBlockIndex, 0), points(section.endBlockIndex, blocks.length))
-      .filter(block => block.inParagraph !== true).flatMap(block => block.type === 'alt-chunk' && items(block.blocks).length
+    const firstBlock = points(section.startBlockIndex, 0);
+    const painted = blocks.slice(firstBlock, points(section.endBlockIndex, blocks.length))
+      .filter((block, index) => block.inParagraph !== true && !hiddenBlocks?.has(firstBlock + index))
+      .flatMap(block => block.type === 'alt-chunk' && items(block.blocks).length
         ? items(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block])
-      .flatMap(explicitPages).map(item => ({ ...item, node: render({ ...item.block, wordPageLayout: layout }) }));
+      .flatMap(explicitPages).map(item => {
+        const node = render({ ...item.block, wordPageLayout: layout });
+        if (item.before) {
+          node.dataset.wordHardBreakBefore = item.before;
+          if (item.breakParagraph && (item.breakFormat || item.breakOrdinal !== undefined)) {
+            node.dataset.wordHardBreakParagraph = item.breakParagraph;
+            if (item.breakOrdinal !== undefined) node.dataset.wordHardBreakOrdinal = String(item.breakOrdinal);
+          }
+        }
+        return { ...item, node };
+      });
     const initials = paintWordDropCaps(painted.map(item => item.node));
     const flow = painted.filter(item => !initials.has(item.node));
+    const previousSection = sections[sectionIndex - 1];
+    if (previousSection && flow[0]) flow[0].node.dataset.wordSectionBreakBefore = String(previousSection.id ?? '');
     const sample = makePaper(false, false, true);
     const probe = sample.node;
     probe.classList.add('word-measure');

@@ -61,6 +61,7 @@ declare global {
     terminalWindow(id: string): Promise<void>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
+    checkWordGrammar?(texts: string[], language: string): Promise<{ start: number; length: number; description: string; suggestions: string[] }[][]>;
     spellingLanguageOverride?: boolean;
     presentBrowser(id: string, bounds?: { x: number; y: number; width: number; height: number }): Promise<void>;
   } }
@@ -95,7 +96,7 @@ interface EditorTabs { files: Tab[]; activeFile?: string }
 type OpenDocument = { id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
 type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
-interface MountedWindow { body: HTMLElement; panel: Panel }
+interface MountedWindow { body: HTMLElement; panel: Panel; language?: string }
 function retained<T>(key: string, fallback: T): T {
   try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback }
   catch { return fallback }
@@ -1299,7 +1300,8 @@ export class Workbench {
   }
 
   form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
-    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm')): void {
+    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'),
+    decorate?: (form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined): void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
     const inputs = fields.map(spec => {
@@ -1314,18 +1316,20 @@ export class Workbench {
     submit.type = 'submit';
     form.append(...inputs.map(item => item.view), submit);
     panel.append(form);
+    const read = () => Object.fromEntries(inputs.map(item => [item.id, item.control.value]));
+    const close = decorate?.(form, read);
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
       this.act(async () => {
         try {
-          await run(Object.fromEntries(inputs.map(item => [item.id, item.control.value])));
+          await run(read());
           if (panel.isConnected) this.popups.close();
         } finally { submit.disabled = false }
       });
     });
-    this.popups.open(anchor, panel);
+    this.popups.open(anchor, panel, true, false, 'bottom', close);
   }
   preferences(): Preferences {
     return { theme: this.theme, language: this.language };
@@ -1845,14 +1849,16 @@ export class Workbench {
   private mount(window: WindowKind, tab: Tab): MountedWindow {
     const home = this.sessionHome();
     const key = window === 'session' && !tab.resource ? this.homeDraftKey(home) : tabKey(tab);
+    const language = window === 'editor' && tab.type === 'document' && /\.(?:docx|docm|dotx|dotm)$/iu.test(tab.name)
+      ? this.language : undefined;
     const previous = this.windows.get(window);
-    if (previous?.panel.key === key) return previous;
+    if (previous?.panel.key === key && previous.language === language) return previous;
     previous?.panel.dispose?.();
     const body = element('div', 'view');
     const panel = window === 'sessions' ? createTreeView(this, body)
       : window === 'session' ? createSessionView(this, tab, body) : createPanel(this, tab, body);
     panel.key = key;
-    const mounted = { body, panel };
+    const mounted = { body, panel, language };
     this.windows.set(window, mounted);
     return mounted;
   }
@@ -1860,6 +1866,7 @@ export class Workbench {
   render(rebuild = false): void {
     if (!this.state) return;
     const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement) ? document.activeElement : undefined;
+    const restoreEditor = rebuild ? undefined : this.windows.get('editor')?.panel.preserveDockLayout?.();
     if (rebuild) {
       for (const window of this.windows.values()) window.panel.dispose?.();
       this.windows.clear();
@@ -1910,6 +1917,7 @@ export class Workbench {
       nodes.append(node);
     }
     board.replaceChildren(nodes);
+    restoreEditor?.();
     this.scheduleFileObservation();
     for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();

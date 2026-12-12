@@ -420,7 +420,7 @@ function validateWordBreakEdit(edit) {
     }
 }
 
-function createTable(context, rows, columns) {
+function createTable(context, rows, columns, firstParagraphId) {
     const table = wordElement(context, 'tbl');
     assignNewStructuralIdentity(table);
     const properties = wordElement(context, 'tblPr');
@@ -441,7 +441,7 @@ function createTable(context, rows, columns) {
         const rowElement = wordElement(context, 'tr');
         assignNewStructuralIdentity(rowElement);
         for (let column = 0; column < columns; column += 1) {
-            rowElement.children.push(createTableCell(context, '2400'));
+            rowElement.children.push(createTableCell(context, '2400', row === 0 && column === 0 ? firstParagraphId : undefined));
         }
         table.children.push(rowElement);
     }
@@ -679,6 +679,29 @@ function patchWordBorders(context, properties, localName, borders) {
     }
     if (!existing)
         insertWordPropertyChild(context, properties, target);
+}
+
+export function patchWordCellBorderEdges(context, cell, edges) {
+    if (!edges || typeof edges !== 'object' || Array.isArray(edges) || !Object.keys(edges).length
+        || Object.keys(edges).some(side => !['top', 'bottom', 'left', 'right'].includes(side))) {
+        throw new TypeError('Select an existing Word table cell edge');
+    }
+    const properties = ensureWordChild(context, cell, 'tcPr', 0);
+    let borders = directWordChild(properties, 'tcBorders');
+    if (!borders) {
+        borders = wordElement(context, 'tcBorders');
+        insertWordPropertyChild(context, properties, borders);
+    }
+    for (const [side, format] of Object.entries(edges)) {
+        const name = wordTableSide(context.wordNamespace, side);
+        const alias = side === 'left' ? 'start' : side === 'right' ? 'end' : side;
+        const old = childOoxmlElements(borders).filter(node => [side, alias].some(key => isWord(node, key)));
+        for (const border of old) removeNode(borders, border);
+        const attributes = [wordAttribute(context, 'val', validatedShortToken(format?.style, 'border style'))];
+        if (format.color !== undefined) attributes.push(wordAttribute(context, 'color', validatedOoxmlColor(format.color)));
+        if (format.size !== undefined) attributes.push(wordAttribute(context, 'sz', String(Math.round(validatedPointValue(format.size, 'border size') * 8))));
+        insertWordPropertyChild(context, borders, wordElement(context, name, attributes));
+    }
 }
 
 function patchWordCellMargins(context, properties, margins) {

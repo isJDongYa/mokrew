@@ -18,20 +18,36 @@ export async function checkDocxInkPresentation(context) {
   await openOffice(name, page);
   const openRibbon = async tab => {
     await hit('enter editable Word paper', 'button.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui('.document-body[data-word-paper-editor]') + ')'), 'the reopened native paper is ready to select text');
     await hit('activate requested Word ribbon', `[role=tab][aria-label="${tab}"]`);
   };
   async function verifyOrder() {
-    await evaluate(`(() => {
+    const points = await evaluate(`(() => {
       const paragraphs = [...document.querySelectorAll('${page} p[data-paragraph]')];
-      const range = document.createRange();
       const textNode = prefix => {
         const paragraph = paragraphs.find(node => node.textContent.startsWith(prefix));
         return document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT).nextNode();
       };
-      range.setStart(textNode('Survey intake'), 0);
-      range.setEnd(textNode('Release approved'), 16);
-      getSelection().removeAllRanges(); getSelection().addRange(range);
+      const start = textNode('Survey intake');
+      start.parentElement.scrollIntoView({block:'center', inline:'nearest'});
+      return [[start, 0], [textNode('Release approved'), 16]].map(([node, offset]) => {
+        const range = document.createRange();
+        range.setStart(node, offset); range.collapse(true);
+        const box = range.getBoundingClientRect();
+        return { x:box.left + .3, y:box.top + box.height / 2 };
+      });
     })()`);
+    await call('Input.dispatchMouseEvent', {type:'mousePressed', ...points[0], button:'left', buttons:1, clickCount:1});
+    await call('Input.dispatchMouseEvent', {type:'mouseReleased', ...points[0], button:'left', clickCount:1});
+    await call('Input.dispatchMouseEvent', {type:'mousePressed', ...points[0], button:'left', buttons:1, clickCount:1});
+    await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...points[1], button:'left', buttons:1});
+    await call('Input.dispatchMouseEvent', {type:'mouseReleased', ...points[1], button:'left', clickCount:1});
+    await until(() => evaluate(`getSelection().toString().startsWith('Survey intake')
+      && getSelection().toString().trimEnd().endsWith('Release approved')`), 'native paper selection contains both original headings').catch(async error => {
+      console.error({ points, text: await evaluate('getSelection().toString()'), active: await evaluate('document.activeElement?.className') });
+      await shot('docx-presentation-selection-diagnostic');
+      throw error;
+    });
     await hit('open the selection presentation preview', '.document-ribbon button[aria-label="演示页序预览"]');
     await until(() => evaluate(`Boolean(${ui(preview + ' [data-word-presentation-page="1"]')})`), 'the first presentation page paints');
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('${preview} [data-word-presentation-target]'), node => node.textContent)`),
@@ -53,16 +69,17 @@ export async function checkDocxInkPresentation(context) {
     const r = canvas.getBoundingClientRect();
     window.__inkPointerEvents = [];
     for (const type of ['pointerdown', 'pointermove', 'pointerup', 'gotpointercapture', 'lostpointercapture', 'pointercancel']) {
-      document.addEventListener(type, (event) => window.__inkPointerEvents.push([type, event.target.nodeName, event.clientX, event.clientY]), { capture: true });
+      document.addEventListener(type, event => window.__inkPointerEvents.push(
+        [type, event.target.nodeName, event.clientX, event.clientY, event.pointerType, event.pressure]), { capture: true });
     }
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   })()`);
   await shot('docx-43-ink-pad-open');
   async function stroke(points) {
     const [first, ...moves] = points.map(([x, y]) => ({ x: origin.x + x, y: origin.y + y }));
-    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...first, button: 'left', buttons: 1, clickCount: 1 });
-    for (const point of moves) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, buttons: 1 });
-    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...(moves.at(-1) ?? first), button: 'left', clickCount: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...first, pointerType: 'pen', force: .25, button: 'left', buttons: 1, clickCount: 1 });
+    for (const point of moves) await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point, pointerType: 'pen', force: .75, buttons: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...(moves.at(-1) ?? first), pointerType: 'pen', button: 'left', clickCount: 1 });
   }
   await stroke([[24, 32], [50, 65], [80, 37], [127, 110]]);
   await stroke([[126, 109], [151, 71], [188, 104]]);
@@ -75,6 +92,10 @@ export async function checkDocxInkPresentation(context) {
   await stroke([[133, 111], [165, 36], [211, 49]]);
   await hit('persist the two selected pen strokes', pen + ' button[aria-label="插入墨迹"]:not(:disabled)');
   await until(() => evaluate(`document.querySelectorAll('${ink} polyline').length === 2`), 'two actual native strokes render in Word');
+  await hit('undo the single native ink insertion', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(() => evaluate(`document.querySelectorAll('${ink} polyline').length === 0`), 'undo removes both strokes in one transaction');
+  await hit('redo the single native ink insertion', '.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await until(() => evaluate(`document.querySelectorAll('${ink} polyline').length === 2`), 'redo restores two native strokes on paper');
   await saveDocument();
   const packageParts = unzipSync(readFileSync(path));
   const inkPart = Object.entries(packageParts).find(([part]) => /^customXml\/itemInk\d+\.xml$/u.test(part));
@@ -82,6 +103,9 @@ export async function checkDocxInkPresentation(context) {
   const source = Buffer.from(inkPart[1]).toString();
   assert.equal([...source.matchAll(/<trace\s/gu)].length, 2);
   assert.match(source, /value="#285686"/u);
+  assert.match(source, /<channel name="F" type="decimal" min="0" max="1"\/>/u);
+  assert.match(source, / 0\.25,/u);
+  assert.match(source, / 0\.75(?:,|<)/u);
   assert.match(Buffer.from(packageParts['word/document.xml']).toString(), /wordprocessingInk/u);
   if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-93-native-pen-reopened.docx'));
   await reopenSavedOffice(name, page);

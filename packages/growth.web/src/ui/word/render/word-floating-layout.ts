@@ -6,15 +6,30 @@ import type { Fields } from '../../office-ribbon.js';
 type Point = { x: number; y: number };
 type Edges = { left: number; top: number; right: number; bottom: number };
 type Interval = readonly [number, number];
+type References = Readonly<Record<string, Interval>>;
 export type WordFloatingFrame = { picture: Fields; frame: HTMLElement };
 export type WordFloatingPage = { node: HTMLElement; width: number; height: number; margin: Edges };
 export type WordFloatingPlacement = {
   id: string; page: number; x: number; y: number; width: number; height: number; rotation: number;
   anchor: Fields; anchorParagraph: string; outline: Point[]; distances: Edges;
+  referenceX: References; referenceY: References; defaultX: Interval; defaultY: Interval;
+  anchorPoint: Point;
   tableOrigin?: { node: HTMLElement; x: number; y: number };
 };
 
 const px = (point: unknown) => numeric(point) * 4 / 3;
+const onPaper = new WeakMap<HTMLElement, WordFloatingPlacement>();
+
+export const wordFloatingPlacement = (frame: HTMLElement) => onPaper.get(frame);
+
+export function wordFloatingOffset(item: WordFloatingPlacement, axis: 'x' | 'y', location: number, reference?: string): number {
+  const horizontal = axis === 'x';
+  const regions = horizontal ? item.referenceX : item.referenceY;
+  const selected = reference ?? stringValue(object(item.anchor[horizontal ? 'horizontal' : 'vertical']).relativeFrom);
+  const [start] = regions[selected] ?? (horizontal ? item.defaultX : item.defaultY);
+  return Math.round((location - start) * .75 * 10000) / 10000;
+}
+
 
 function position(axis: Fields, references: Record<string, Interval>, length: number, fallback: Interval,
   insideStart: boolean): number {
@@ -70,15 +85,19 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
         const tableSize = table ? measureWordFloatingTable(origin, table) : undefined;
         const width = tableSize ? tableSize.width / scale : px(item.picture.width) || 192;
         const height = tableSize ? tableSize.height / scale : px(item.picture.height) || 128;
-        const x = anchor.simple ? px(object(anchor.simple).x) : position(object(anchor.horizontal), {
+        const paragraphY: Interval = [localY(p.top), localY(p.bottom)];
+        const referenceX: References = {
           page: [0, paper.width], margin: marginX, column: columnX, character: [charX, charX],
           leftMargin: left, rightMargin: right, insideMargin: odd ? left : right, outsideMargin: odd ? right : left,
           'inner-margin-area': odd ? right : left, 'outer-margin-area': odd ? left : right,
-        }, width, columnX, odd);
-        let y = anchor.simple ? px(object(anchor.simple).y) : position(object(anchor.vertical), {
-          page: [0, paper.height], margin: marginY, paragraph: [localY(p.top), localY(p.bottom)], line,
+        };
+        const referenceY: References = {
+          page: [0, paper.height], margin: marginY, paragraph: paragraphY, line,
           topMargin: top, bottomMargin: bottom, insideMargin: odd ? top : bottom, outsideMargin: odd ? bottom : top,
-        }, height, table ? marginY : [localY(p.top), localY(p.bottom)], odd);
+        };
+        const defaultY = table ? marginY : paragraphY;
+        const x = anchor.simple ? px(object(anchor.simple).x) : position(object(anchor.horizontal), referenceX, width, columnX, odd);
+        let y = anchor.simple ? px(object(anchor.simple).y) : position(object(anchor.vertical), referenceY, height, defaultY, odd);
         if (anchor.allowOverlap === false) {
           for (const previous of resolved.filter(item => item.page === index && item.anchor.behindText === anchor.behindText)) {
             if (x < previous.x + previous.width && x + width > previous.x && y < previous.y + previous.height && y + height > previous.y) {
@@ -96,6 +115,7 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
         });
         const distance = (side: string) => px(object(anchor.distances)[side]) + px(object(anchor.effect)[side]);
         resolved.push({ id, page: index, x, y, width, height, rotation, anchor, anchorParagraph: paragraph.dataset.paragraph ?? id,
+          referenceX, referenceY, defaultX: columnX, defaultY, anchorPoint: { x: Math.max(4, localX(p.left) - 24), y: paragraphY[0] },
           ...(table ? { tableOrigin: { node: origin, x: localX(pointer.x), y: localY(pointer.y) } } : {}),
           outline, distances: { left: distance('left'), top: distance('top'), right: distance('right'), bottom: distance('bottom') } });
       }
@@ -126,10 +146,14 @@ export function paintFloatingWordObjects(pages: readonly WordFloatingPage[], pla
       for (const [order, item] of selected.entries()) {
         const frame = frames.get(item.id)?.frame;
         if (!frame) continue;
+        onPaper.set(frame, item);
         frame.dataset.wordFloatingAnchor = item.anchorParagraph;
+        frame.style.setProperty('--word-anchor-left', item.anchorPoint.x - item.x + 'px');
+        frame.style.setProperty('--word-anchor-top', item.anchorPoint.y - item.y + 'px');
         frame.dataset.wordWrap = stringValue(item.anchor.wrap);
         if (['tight', 'through'].includes(frame.dataset.wordWrap) && item.outline.length < 3) frame.dataset.wordWrapOutline = 'rectangle';
-        Object.assign(frame.style, { position: 'absolute', left: item.x + 'px', top: item.y + 'px', zIndex: String(order), pointerEvents: 'auto' });
+        Object.assign(frame.style, { position: 'absolute', left: item.x + 'px', top: item.y + 'px', zIndex: String(order) });
+        if (!frame.style.pointerEvents) frame.style.pointerEvents = 'auto';
         layer.append(frame);
       }
       if (layer.childElementCount) paper.node.append(layer);

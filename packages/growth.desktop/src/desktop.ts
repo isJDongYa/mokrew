@@ -11,7 +11,7 @@ import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import type { InteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { errorText } from '@mokrew/contracts/schema';
 import { DesktopBrowser } from './browser-host.js';
-import { macCheckSpelling, macWordSuggestions } from './word-spelling.js';
+import { macCheckSpelling, macCheckWordGrammar, macWordSuggestions } from './word-spelling.js';
 
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
@@ -177,6 +177,10 @@ async function launch(): Promise<void> {
   ipcMain.handle('mokrew/check-spelling', (event, words: unknown, language: unknown) => {
     authorize(event);
     return macCheckSpelling(words,language);
+  });
+  ipcMain.handle('mokrew/check-word-grammar', (event, texts: unknown, language: unknown) => {
+    authorize(event);
+    return macCheckWordGrammar(texts, language);
   });
   let printing = false;
   const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'all') => owner.webContents.executeJavaScript(`

@@ -1,9 +1,139 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
 export const chartFixtures = ['docx-45-pressure-trends-during-drawdown.docx'];
+
+export async function checkDocxPaperChartParts({ call, evaluate, resize, openOffice, mouseClick, until, saveDocument, reopenSavedOffice,
+  activeDocument, host, shot, project, savedChecklistSamples, passed, ui }) {
+  const [name] = chartFixtures;
+  const file = join(project, name);
+  const chart = '.office-page [data-word-chart="11"]';
+  const frame = '.office-page .word-chart:has(img[alt="Valve pressure by batch"])';
+  const marking = chart + ' .word-chart-part-outline:not([hidden])';
+  const state = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
+  const chartPart = 'word/charts/inspection-pressure.xml';
+  const archive = () => unzipSync(readFileSync(file));
+  const original = archive();
+  const changes = [];
+  await resize(1600, 960);
+  await openOffice(name, frame);
+  if (await evaluate('Boolean(' + ui('button.document-mode[aria-label="编辑"]') + ')')) await mouseClick('button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate('Boolean(' + ui(chart) + ')'), 'the actual editable native chart is visible');
+  await evaluate(ui(chart) + '.scrollIntoView({ block:"center", inline:"nearest" })');
+  const area = async () => evaluate(`(() => {
+    const rect = ${ui(frame)}.getBoundingClientRect();
+    const scale = Math.min(rect.width / 640, rect.height / 320);
+    return { left: rect.left, top: rect.top, width: rect.width, height: rect.height,
+      dx: (rect.width - 640 * scale) / 2, dy: (rect.height - 320 * scale) / 2, scale };
+  })()`);
+  const point = async (x, y) => {
+    const box = await area();
+    return { x: box.left + box.dx + x * box.scale, y: box.top + box.dy + y * box.scale };
+  };
+  const pointer = (type, at, buttons) => call('Input.dispatchMouseEvent', { type, ...at, buttons,
+    button: type === 'mouseMoved' && !buttons ? 'none' : 'left',
+    ...(type === 'mouseMoved' ? {} : { clickCount: 1 }) });
+  const click = async (x, y) => {
+    const at = await point(x, y);
+    await pointer('mousePressed', at, 1);
+    await pointer('mouseReleased', at, 0);
+  };
+  const escape = async () => {
+    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  };
+  const part = () => evaluate(ui(marking) + '?.dataset.wordChartPart');
+  const expectPart = async (expected) => until(async () => {
+    const actual = await part();
+    return (expected instanceof RegExp ? expected.test(actual ?? '') : actual === expected);
+  }, 'the chart selects ' + (expected ?? 'its whole chart area'));
+  const dataPoint = await evaluate(`(() => {
+    const image = ${ui(chart + ' img')};
+    const canvas = document.createElement('canvas');
+    canvas.width = 640; canvas.height = 320;
+    const paint = canvas.getContext('2d');
+    paint.drawImage(image, 0, 0, 640, 320);
+    const pixels = paint.getImageData(0, 0, 640, 320).data;
+    const samples = [];
+    for (let y = 53; y < 240; y++) for (let x = 64; x < 400; x++) {
+      const i = (640 * y + x) * 4;
+      if (pixels[i] === 66 && pixels[i + 1] === 121 && pixels[i + 2] === 181) samples.push({ x, y });
+    }
+    return samples[Math.floor(samples.length * .6)];
+  })()`);
+  assert.ok(dataPoint);
+  const initial = await state();
+  await click(10, 12);
+  await until(() => evaluate('Boolean(' + ui(chart + '[data-selected]') + ')'), 'the chart area appears on first click');
+  await expectPart(undefined);
+  for (const [expected, label] of [['plot', 'plot'], ['series:0', 'series'], [/^point:0:/u, 'point']]) {
+    await click(dataPoint.x, dataPoint.y);
+    await expectPart(expected);
+    changes.push(await part());
+    await shot('docx-chart-select-' + label);
+  }
+  for (const expected of ['series:0', 'plot', undefined]) {
+    await escape();
+    await expectPart(expected);
+  }
+  for (const [x, y, expected] of [[320, 16, 'title'], [40, 140, 'axis:value'], [245, 271, 'axis:category'], [80, 307, 'legend']]) {
+    await click(x, y);
+    await expectPart(expected);
+    changes.push(expected);
+  }
+  assert.equal((await state()).cursor, initial.cursor);
+  const before = await area();
+  const legend = await point(80, 307);
+  const target = await point(28, 160);
+  const drag = async cancel => {
+    await pointer('mousePressed', legend, 1);
+    await pointer('mouseMoved', target, 1);
+    await until(() => evaluate('Boolean(' + ui(marking + '[data-word-chart-drag]') + ')'), 'the legend has a separate drag outline');
+    assert.deepEqual(await area(), before);
+    if (cancel) {
+      await escape();
+      await until(() => evaluate('!' + ui(marking + '[data-word-chart-drag]')), 'Escape restores the original legend outline');
+    }
+    await pointer('mouseReleased', target, 0);
+  };
+  await drag(true);
+  assert.equal((await state()).cursor, initial.cursor);
+  await expectPart('legend');
+  await drag(false);
+  const paperChart = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.word
+    .blocks.flatMap(item => item.runs ?? []).find(run => String(run.image?.drawingId) === '11').image.chart;
+  const hasLegend = position => until(async () => (await paperChart()).legend.position === position, 'the native legend position is ' + position);
+  await hasLegend('left');
+  assert.equal((await state()).cursor, initial.cursor + 1);
+  const history = async label => {
+    const button = '.office-quick-actions button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
+    await until(() => evaluate('Boolean(' + ui(button) + ')'), 'native chart history is ready');
+    await mouseClick(button);
+  };
+  await history('撤销');
+  await hasLegend('bottom');
+  await history('重做');
+  await hasLegend('left');
+  await saveDocument();
+  const saved = archive();
+  assert.match(Buffer.from(saved[chartPart]).toString(), /<c:legendPos val="l"/u);
+  const drawing = bytes => Buffer.from(bytes['word/document.xml']).toString().match(/<w:drawing[ >][\s\S]*?<\/w:drawing>/u)?.[0];
+  assert.equal(drawing(saved), drawing(original));
+  assert.deepEqual(saved['word/embeddings/Microsoft_Excel_Sheet1.xlsx'], original['word/embeddings/Microsoft_Excel_Sheet1.xlsx']);
+  assert.deepEqual(saved['word/_rels/document.xml.rels'], original['word/_rels/document.xml.rels']);
+  await reopenSavedOffice(name, frame);
+  await hasLegend('left');
+  const reopened = await area();
+  assert.equal(reopened.width, before.width);
+  assert.equal(reopened.height, before.height);
+  await shot('docx-chart-legend-reopened');
+  if (savedChecklistSamples) {
+    copyFileSync(file, join(savedChecklistSamples, name));
+    writeFileSync(join(savedChecklistSamples, 'paper-chart-parts.json'), JSON.stringify({ name, dataPoint, changes, before, reopened, legend, target }, null, 2));
+  }
+  passed('DOCX-088-chart-parts-and-native-legend-drag');
+}
 
 export async function checkDocxChart({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
   hit, click, mouseClick, valueOf, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm }) {

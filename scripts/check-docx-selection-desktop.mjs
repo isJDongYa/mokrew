@@ -20,7 +20,10 @@ const closeDialog = '.editor-close-dialog[open]';
 
 export async function checkDocxSelection({ openOffice, activeDocument, evaluate, until, shot, passed, hit, mouseClick,
   click, toggleMax, resize, project, savedChecklistSamples, host, ui, waitForForm, valueOf }) {
-  const edit = () => hit('open the native Word editor', 'button.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    const reader = 'button.document-mode[aria-label="编辑"]';
+    if (await evaluate('Boolean(' + ui(reader) + ')')) await hit('open the native Word editor', reader);
+  };
   const review = () => hit('open the Word Review tab', '[role=tab][aria-label="审阅"]');
   const activeTab = name => ui('.tab[data-active=true] button.title[aria-label=' + JSON.stringify(name) + ']');
   const currentWord = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.word;

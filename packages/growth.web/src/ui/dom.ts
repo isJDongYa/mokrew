@@ -85,8 +85,10 @@ export interface MenuAction {
   shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
+  disabledReason?: string;
   checked?: boolean;
   separated?: boolean;
+  preview?: (active: boolean) => void;
   run: () => void;
   children?: MenuAction[];
 }
@@ -99,6 +101,7 @@ type PopupOptions = {
   passive?: boolean;
   preserveFocus?: boolean;
   owner?: HTMLElement;
+  boundary?: HTMLElement;
 };
 
 export class Popups {
@@ -107,7 +110,7 @@ export class Popups {
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       if (this.layers.length) {
         event.preventDefault(); event.stopPropagation(); this.close(true);
       }
@@ -168,11 +171,12 @@ export class Popups {
     side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): () => void {
     return this.present(anchor, body, { replace, modal, side, onClose, passive });
   }
-  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement): () => void {
-    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner });
+  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement,
+    boundary?: HTMLElement): () => void {
+    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner, boundary });
   }
   private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
-    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner,
+    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner, boundary,
   }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
@@ -193,8 +197,14 @@ export class Popups {
       }
       const rect = typeof anchor === 'function' ? anchor() : anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
       const view = window.visualViewport;
-      const viewport = view ? { x: view.offsetLeft, y: view.offsetTop, width: view.width, height: view.height }
+      let viewport = view ? { x: view.offsetLeft, y: view.offsetTop, width: view.width, height: view.height }
         : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+      if (boundary) {
+        const bounds = boundary.getBoundingClientRect();
+        const x = Math.max(viewport.x, bounds.left), y = Math.max(viewport.y, bounds.top);
+        viewport = { x, y, width: Math.max(0, Math.min(viewport.x + viewport.width, bounds.right) - x),
+          height: Math.max(0, Math.min(viewport.y + viewport.height, bounds.bottom) - y) };
+      }
       if (!rect || rect.x > viewport.x + viewport.width || rect.y > viewport.y + viewport.height
         || rect.x + rect.width < viewport.x || rect.y + rect.height < viewport.y) {
         if (this.layers.at(-1)?.element === layer) this.close();
@@ -214,6 +224,7 @@ export class Popups {
     };
     const observer = new ResizeObserver(update);
     observer.observe(body);
+    if (boundary) observer.observe(boundary);
     if (body.childElementCount === 1 && body.firstElementChild) observer.observe(body.firstElementChild);
     if (anchor instanceof HTMLElement) observer.observe(anchor);
     window.addEventListener('resize', update);
@@ -239,9 +250,10 @@ export class Popups {
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
-    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
+    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement; preserveFocus?: boolean; onClose?: () => void;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
+    let previewing: MenuAction['preview'];
     panel.setAttribute('role', 'menu');
     if (options.caption) panel.append(element('div', 'menu-label', options.caption));
     for (const item of actions) {
@@ -258,9 +270,31 @@ export class Popups {
       }, undefined, item.danger ? 'danger' : '');
       if (item.icon) entry.prepend(icon(item.icon));
       entry.disabled = item.disabled === true;
+      if (entry.disabled && item.disabledReason) {
+        entry.title = item.disabledReason;
+        entry.setAttribute('aria-description', item.disabledReason);
+      }
       entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
       if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
       if (item.shortcut) entry.append(element('kbd', 'shortcut', item.shortcut));
+      if (item.preview && !entry.disabled) {
+        const preview = item.preview;
+        const enter = () => {
+          if (previewing === preview) return;
+          previewing?.(false);
+          previewing = preview;
+          preview(true);
+        };
+        const leave = () => {
+          if (previewing !== preview) return;
+          previewing = undefined;
+          preview(false);
+        };
+        entry.addEventListener('pointerenter', enter);
+        entry.addEventListener('pointerleave', leave);
+        entry.addEventListener('focus', enter);
+        entry.addEventListener('blur', leave);
+      }
       if (item.children?.length) {
         entry.setAttribute('aria-haspopup', 'menu');
         entry.append(icon('chevron-right'));
@@ -285,7 +319,8 @@ export class Popups {
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
-    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
+    this.present(anchor, body, { replace: !options.nested, side: options.nested ? 'right' : 'bottom',
+      preserveFocus: options.preserveFocus, onClose: () => { previewing?.(false); options.onClose?.() } });
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }
 }

@@ -13,6 +13,10 @@ import {
 } from './wordDocumentEditor.part09.js';
 
 const wrapTypes = new Set(wordAnchorWraps.values());
+const relativePositions = {
+  positionH: new Set(['page', 'margin', 'column', 'character', 'leftMargin', 'rightMargin', 'insideMargin', 'outsideMargin']),
+  positionV: new Set(['page', 'margin', 'paragraph', 'line', 'topMargin', 'bottomMargin', 'insideMargin', 'outsideMargin']),
+};
 
 export function patchWordAnchorOptions(anchor, command) {
   if (!isWordDrawingAnchor(anchor)) return;
@@ -53,14 +57,23 @@ export function patchWordAnchorOptions(anchor, command) {
       }
     }
   }
-  for (const [kind, field, percentName] of [
-    ['positionH', 'horizontalOffset', 'pctPosHOffset'], ['positionV', 'verticalOffset', 'pctPosVOffset'],
+  for (const [kind, field, referenceField, percentName] of [
+    ['positionH', 'horizontalOffset', 'horizontalRelativeFrom', 'pctPosHOffset'],
+    ['positionV', 'verticalOffset', 'verticalRelativeFrom', 'pctPosVOffset'],
   ]) {
-    if (command[field] === undefined) continue;
+    const reference = command[referenceField];
+    const value = command[field];
+    if (value === undefined && reference === undefined) continue;
     const position = childOoxmlElements(anchor, wp, kind)[0];
     if (!position) throw new Error('DOCX drawing position is missing');
+    if (reference !== undefined) {
+      if (!relativePositions[kind].has(reference)) throw new TypeError('Invalid DOCX drawing position reference');
+      setOoxmlAttribute(position, ooxmlName('', 'relativeFrom', ''), reference);
+      setOoxmlAttribute(anchor, ooxmlName('', 'simplePos', ''), '0');
+    }
+    if (value === undefined) continue;
     const previous = childOoxmlElements(position).find(node => ['posOffset', 'align', percentName].includes(node.name.localName));
-    const offset = ooxmlElement(name('posOffset'), [], [{ kind: 'text', value: String(pointsToSignedEmu(command[field])) }]);
+    const offset = ooxmlElement(name('posOffset'), [], [{ kind: 'text', value: String(pointsToSignedEmu(value)) }]);
     if (previous) position.children[position.children.indexOf(previous)] = offset;
     else position.children.push(offset);
   }
@@ -135,4 +148,29 @@ export function shiftWordPictureLayer(context, command) {
   const second = candidates.indexOf(adjacent);
   [candidates[first], candidates[second]] = [candidates[second], candidates[first]];
   for (const [index, item] of candidates.entries()) setLayer(item, index);
+}
+
+export function reorderWordDrawingLayer(context, anchor, command) {
+  if (typeof command.layerTarget !== 'string' || command.layerTarget === command.drawingId
+    || !['above', 'below'].includes(command.layerPosition)) throw new TypeError('Invalid DOCX drawing layer drop');
+  if (!isWordDrawingAnchor(anchor)) throw new Error('Only floating DOCX drawings have a stacking order');
+  const origin = readWordDrawingAnchor(anchor);
+  if (origin.locked) throw new Error('DOCX drawing anchor is locked');
+  const nodes = descendantElementsByLocalName(context.body, 'anchor').filter(isWordDrawingAnchor)
+    .map((node, order) => ({ node, order, anchor: readWordDrawingAnchor(node),
+      id: getOoxmlAttribute(childOoxmlElements(node, node.name.namespaceUri, 'docPr')[0], '', 'id') }))
+    .filter(item => item.anchor.behindText === origin.behindText)
+    .sort((a, b) => a.anchor.relativeHeight - b.anchor.relativeHeight || a.order - b.order);
+  const moved = nodes.find(item => item.node === anchor);
+  const reordered = nodes.filter(item => item !== moved);
+  const target = reordered.findIndex(item => item.id === command.layerTarget);
+  if (!moved || target < 0) throw new Error('DOCX layer target must share the drawing stacking plane');
+  reordered.splice(target + (command.layerPosition === 'above' ? 1 : 0), 0, moved);
+  if (reordered.every((item, index) => item === nodes[index])) return;
+  const original = nodes.map(item => item.anchor.relativeHeight);
+  const unique = new Set(original).size === original.length;
+  for (const [index, item] of reordered.entries()) {
+    const height = unique ? original[index] : index;
+    if (height !== item.anchor.relativeHeight) setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(height));
+  }
 }

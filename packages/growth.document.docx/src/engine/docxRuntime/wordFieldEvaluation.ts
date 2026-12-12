@@ -362,7 +362,7 @@ function formatWordFieldResult(value: FieldValue, field: Instruction, locale: st
   if (date) {
     if (numericMask) return undefined;
     const zone = field.command === 'DATE' || field.command === 'TIME' ? timeZone ?? 'UTC' : 'UTC';
-    result = datePattern(date, dateMask ?? (field.command === 'TIME' ? 'h:mm AM/PM' : 'M/d/yyyy'), locale, zone);
+    result = formatWordDate(date, dateMask ?? (field.command === 'TIME' ? 'h:mm AM/PM' : 'M/d/yyyy'), locale, zone);
   } else if (numericMask) {
     if (typeof value === 'boolean' || !/^[0#][0#,]*(?:\.[0#]+)?$/u.test(numericMask)) return undefined;
     const number = Number(value);
@@ -416,7 +416,7 @@ function alphabeticNumber(number: number): string | undefined {
   return text;
 }
 
-function datePattern(date: Date, mask: string, locale: string, timeZone: string): string {
+export function formatWordDate(date: Date, mask: string, locale: string, timeZone: string): string {
   const parsed = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric',
     hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' }).formatToParts(date).map(part => [part.type, Number(part.value)]));
   const year = parsed.year!, month = parsed.month!, day = parsed.day!, hour = parsed.hour!, minute = parsed.minute!, second = parsed.second!;

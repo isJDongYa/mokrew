@@ -1029,13 +1029,30 @@ export class Documents {
         throw new Error('请选择 PDF Editor 操作');
       }
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
-      const result = native.apply(id, change);
-      if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
+      const replaceWordPaste = entry.format === 'docx' && args.replaceWordPaste === true;
+      if (replaceWordPaste) {
+        const previous = history[cursor - 1];
+        if (cursor === 0 || cursor !== history.length || cursor === clean || !isWordPasteEdit(change)
+          || !previous || !isWordPasteEdit(previous) || previous.wordPasteId !== change.wordPasteId || !native.undo(id)) {
+          throw new Error('粘贴位置已更改，请重新选择粘贴选项。');
+        }
+      }
+      let result: unknown;
+      try { result = native.apply(id, change) }
+      catch (error) {
+        if (replaceWordPaste) native.redo(id);
+        throw error;
+      }
+      if (result && typeof result === 'object' && 'changed' in result && result.changed === false) {
+        if (replaceWordPaste) native.redo(id);
+        return this.view(entry);
+      }
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
       if (clean > cursor) clean = -1;
-      history.splice(cursor, history.length - cursor, replay);
-      cursor += 1;
+      const replacing = replaceWordPaste ? cursor - 1 : cursor;
+      history.splice(replacing, history.length - replacing, replay);
+      cursor = replacing + 1;
     }
     let next = sealed;
     let recoveryBase = entry.recoveryBase;
@@ -1599,6 +1616,15 @@ function pdfSigningPassword(value: unknown): string {
 }
 
 const historyFormat = (format: Format) => format === 'docx' || format === 'xlsx' || format === 'pptx';
+
+function isWordPasteEdit(command: Fields): boolean {
+  if (typeof command.wordPasteId !== 'string' || !/^[a-f0-9-]{36}$/u.test(command.wordPasteId)) return false;
+  if (command.kind === 'word.editTextSelection') return true;
+  const actions = command.commands;
+  return command.kind === 'document.batch' && Array.isArray(actions)
+    && actions.every(item => item?.kind === 'word.createStyle' || item?.kind === 'word.editTextSelection')
+    && actions.filter(item => item?.kind === 'word.editTextSelection').length === 1;
+}
 
 const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owner.documentInScope(string(args.id, '文档 ID'),
   args.session === undefined && args.homeWorkspace === undefined ? undefined : owner.context(args, signal));

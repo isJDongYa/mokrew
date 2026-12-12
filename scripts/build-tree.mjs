@@ -174,6 +174,11 @@ function build(name) {
     execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
       '-framework', 'Foundation', join(directory, 'native', 'trash-macos.m'), '-o', join(directory, 'dist', 'trash-macos')], { stdio: 'inherit' });
   }
+  if (name === '@mokrew/growth.desktop' && process.platform === 'darwin') {
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
+      '-arch', target.arch, '-framework', 'AppKit', join(directory, 'native', 'word-grammar.m'),
+      '-o', join(directory, 'dist', 'word-grammar')], { stdio: 'inherit' });
+  }
   if (name === '@mokrew/sand.file' && process.platform === 'win32') {
     cpSync(join(directory, 'native', 'trash-windows.ps1'), join(directory, 'dist', 'trash-windows.ps1'));
   }

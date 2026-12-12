@@ -40,7 +40,11 @@ export async function checkDocxRevisionColors({ openOffice, activeDocument, save
     ${ui(surface)}?.dataset.wordReviewMode === ${JSON.stringify(mode)}
     && Boolean(${ui(surface + ' .office-page[data-document-page="2"]')})`), 'the two-page ' + mode + ' DOCX projection has mounted');
   const chooseMode = async (label, mode) => {
-    await hit('open review display modes', displayMode + ':not(:disabled)');
+    const control = await evaluate(`(() => {
+      const node = [...document.querySelectorAll(${JSON.stringify(displayMode + ':not(:disabled)')})].find(item => item.offsetWidth > 0);
+      return node?.closest('.document-reading-controls') ? '.document-reading-controls' : '.document-ribbon';
+    })()`);
+    await mouseClick(control + ' ' + displayMode + ':not(:disabled)');
     await hit('display ' + mode, menu(label));
     await projected(mode);
   };
@@ -120,6 +124,7 @@ export async function checkDocxRevisionColors({ openOffice, activeDocument, save
   assert.equal((await css(marker('412'))).color, 'rgb(112, 50, 161)');
   assert.equal((await css(marker('411'))).color, insertion.color);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(() => evaluate('!document.querySelector(".office-word-review-authors")'), 'the author pane closes before switching revision display');
   await chooseMode('最终稿', 'final');
   await chooseMode('标记视图', 'markup');
   assert.equal((await css(marker('410'))).color, 'rgb(112, 50, 161)');
@@ -130,19 +135,25 @@ export async function checkDocxRevisionColors({ openOffice, activeDocument, save
   await hit('enable Word tracking for a later edit', tracking + '[aria-pressed="false"]');
   await until(async () => (await state()).trackChanges && await evaluate(`Boolean(${ui(tracking + '[aria-pressed="true"]')})`),
     'file settings and ribbon both confirm change tracking');
-  await evaluate(`Array.from(${ui(surface)}.querySelectorAll('p[data-inline-editable]')).find(node =>
-    node.textContent === 'Log each verified reading.').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-  const inline = surface + ' textarea';
-  await until(() => evaluate(`Boolean(${ui(inline)})`), 'tracked text editor opens on the untouched paragraph');
-  await evaluate(`(() => {
-    const editor = ${ui(inline)};
-    editor.value = 'Log each verified reading daily.';
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
-    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const point = await evaluate(`(() => {
+    const line = [...${ui(surface)}.querySelectorAll('p[data-word-paper-text]')].find(node => node.textContent === 'Log each verified reading.');
+    line.scrollIntoView({ block: 'center', inline: 'nearest' });
+    const text = line.querySelector('span').firstChild;
+    const caret = new Range();
+    caret.setStart(text, text.length - 1); caret.collapse(true);
+    const rect = caret.getBoundingClientRect();
+    return { x: rect.left + .1, y: rect.top + rect.height / 2 };
   })()`);
-  await until(async () => (await state()).revisions.some(item => item.type === 'insert' && item.text === ' daily')
-    && await evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-word-revision]')).some(mark => mark.textContent === ' daily')`),
-    'subsequent text writes a native insertion and the page reflects the saved revision');
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+  await call('Input.insertText', { text: ' daily' });
+  const inserted = async () => (await state()).revisions.some(item => item.type === 'insert' && item.text === ' daily')
+    && await evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-word-revision]')).some(mark => mark.textContent === ' daily')`);
+  await until(inserted, 'paper typing paints a native tracked insertion');
+  await hit('undo tracked paper typing', '.office-quick-actions button[aria-label="撤销"]');
+  await until(async () => !await inserted(), 'undo removes the new tracked insertion');
+  await hit('redo tracked paper typing', '.office-quick-actions button[aria-label="重做"]');
+  await until(inserted, 'redo restores the same native tracked insertion');
   passed('DOCX-E252');
 
   async function resolve(label, revisionId, targetId) {
@@ -190,7 +201,9 @@ export async function checkDocxRevisionBatches({ openOffice, activeDocument, sav
   const group = id => `[data-word-move-group="${id}"]`;
   await resize(1536, 960);
   await openOffice(name, '.office-page[data-document-page="2"]');
-  await hit('edit the tracked DOCX', 'button.document-mode[aria-label="编辑"]');
+  if (await evaluate('Boolean(' + ui('button.document-mode[aria-label="编辑"]') + ')')) {
+    await hit('edit the tracked DOCX', 'button.document-mode[aria-label="编辑"]');
+  }
   await hit('open the review ribbon', reviewTab);
   const rejectSelected = 'button[aria-label="拒绝选区修订"]';
   await until(() => evaluate(`Boolean(${ui(rejectSelected + ':disabled')})`),
@@ -317,6 +330,7 @@ export async function checkDocxComparison({ openOffice, activeDocument, saveDocu
   };
   await resize(1536, 960);
   await openOffice(source, '.office-page[data-document-page="2"]');
+  if (await evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]') + ')')) await hit('show the original in the reader', '.document-mode[aria-label="只读"]');
   await choose('.document-reading-controls');
   const id = await activeDocument();
   const located = () => evaluate(`Array.from(document.querySelectorAll('${dialog} mark[data-active="true"]'), mark => mark.textContent)`);

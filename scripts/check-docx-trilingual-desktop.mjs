@@ -8,7 +8,6 @@ export const trilingualFixtures = [name];
 
 const paper = '.document-body .office-page[data-document-page="1"]';
 const paragraph = number => paper + ' [data-paragraph="word:para:0000660' + number + '"]';
-const inline = paragraph(4)+' .document-inline-input';
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
 
 function lineMetrics(p) {
@@ -105,14 +104,27 @@ export async function checkDocxTrilingual({ openOffice, activeDocument, reopenSa
   const pending = 'Release record pending';
   const accepted = 'Release record verified';
   await phrase(4,pending);
-  await evaluate('(() => {const p='+q(paragraph(4))+';const t=p.firstElementChild.firstChild;p.focus({preventScroll:true});'+
-    'getSelection().setBaseAndExtent(t,0,t,t.data.length);p.dispatchEvent(new PointerEvent("pointerup",{bubbles:true,button:0}));})()');
-  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'F2',code:'F2',windowsVirtualKeyCode:113});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'F2',code:'F2',windowsVirtualKeyCode:113});
-  await until(() => evaluate('document.activeElement==='+q(inline)), 'the native handover paragraph retains the editing selection');
+  await evaluate(q(paragraph(4)) + '.scrollIntoView({block:"center"})');
+  const points = await evaluate(`(() => {
+    const line = ${q(paragraph(4))};
+    const node = line.querySelector('span').firstChild;
+    const point = offset => {
+      const range = new Range();
+      range.setStart(node, offset); range.collapse(true);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + .1, y: rect.top + rect.height / 2 };
+    };
+    return [point(0), point(node.length)];
+  })()`);
+  await call('Input.dispatchMouseEvent', { type:'mousePressed', ...points[0], button:'left', buttons:1, clickCount:1 });
+  await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...points[1], button:'left', buttons:1 });
+  await call('Input.dispatchMouseEvent', { type:'mouseReleased', ...points[1], button:'left', clickCount:1 });
+  assert.equal(await evaluate('getSelection().toString()'), pending);
   await call('Input.insertText',{text:accepted});
-  await evaluate(q(inline)+'.blur()');
+  await phrase(4,accepted);
+  await hit('undo the trilingual paper edit', '.office-quick-actions button[aria-label="撤销"]');
+  await phrase(4,pending);
+  await hit('redo the trilingual paper edit', '.office-quick-actions button[aria-label="重做"]');
   await phrase(4,accepted);
   await saveDocument();
 

@@ -20,6 +20,7 @@ export const solidColor = (value: unknown): string => {
 };
 export const officeLabel = (app: Workbench, caption: Caption): string => caption[app.language.startsWith('zh') ? 0 : 1];
 const popupAnchors = new WeakMap<Element, HTMLElement>();
+const officeFormOpeners = new WeakMap<HTMLElement, (anchor: HTMLElement) => void>();
 
 export class OfficeTools {
   constructor(readonly app: Workbench, readonly dispatch: (command: Fields) => Promise<void>) {}
@@ -55,11 +56,11 @@ export class OfficeTools {
     return control;
   }
 
-  action(caption: Caption, glyph: string, run: (anchor: HTMLElement) => void, options: { disabled?: boolean; pressed?: boolean; compact?: boolean } = {}): HTMLButtonElement {
+  action(caption: Caption, glyph: string, run: (anchor: HTMLElement, event: MouseEvent) => void, options: { disabled?: boolean; pressed?: boolean; compact?: boolean } = {}): HTMLButtonElement {
     const label = this.label(caption);
-    const control = button(label, () => {
+    const control = button(label, event => {
       const popup = control.closest('.office-group-popup');
-      run(popup ? popupAnchors.get(popup) ?? control : control);
+      run(popup ? popupAnchors.get(popup) ?? control : control, event);
     }, glyph, 'office-action');
     control.dataset.officeCommand = label;
     control.dataset.officeCommandId = caption[1];
@@ -75,14 +76,18 @@ export class OfficeTools {
   }
 
   form(caption: Caption, glyph: string, fields: OfficeField[], run: ((values: Record<string, string>) => Fields | Promise<Fields>) | undefined,
-    anchorMode: 'element' | 'position' = 'element'): HTMLButtonElement {
-    return this.action(caption, glyph, anchor => {
+    anchorMode: 'element' | 'position' = 'element',
+    decorate?: (form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined): HTMLButtonElement {
+    const open = (anchor: HTMLElement) => {
       if (!run) return;
       this.app.form(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
-      })), async values => this.dispatch(await run(values)));
-    }, { disabled: !run });
+      })), async values => this.dispatch(await run(values)), undefined, decorate);
+    };
+    const control = this.action(caption, glyph, open, { disabled: !run });
+    if (run) officeFormOpeners.set(control, open);
+    return control;
   }
 
   menu(caption: Caption, glyph: string, items: MenuAction[], compact = false,
@@ -453,6 +458,11 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       paint();
     },
     activate,
+    openFormAt(tab: string, command: string, anchor: HTMLElement) {
+      const control = available.find(item => item.id === tab)?.groups.flatMap(groupCommands)
+        .find(item => item.dataset.officeCommandId === command);
+      if (control && !control.matches(':disabled')) officeFormOpeners.get(control)?.(anchor);
+    },
     dispose: () => {
       observer.disconnect();
       if (groupPopup?.panel.isConnected) app.popups.close();

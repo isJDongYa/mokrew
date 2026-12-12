@@ -65,6 +65,7 @@ try {
   const docxSource = process.env.MOKREW_DOCUMENT_CHECKLIST === '36';
   const docxScenarios = [];
   const docxBatch = process.env.MOKREW_DOCUMENT_CHECKLIST;
+  const docxScenarioOnly = process.env.MOKREW_DOCX_SCENARIO_ONLY === '1' && Boolean(process.env.MOKREW_DOCX_SCENARIO);
   if (['37', '38', '39', '40', '41', '42', '43', '44', '45', '46'].includes(docxBatch)) {
     const modules = docxBatch === '37' ? {
       editing: ['./check-docx-editing-desktop.mjs', 'editingFixtures', 'checkDocxEditing'],
@@ -86,7 +87,127 @@ try {
       layout: ['./check-docx-layout-desktop.mjs', 'layoutFixtures', 'checkDocxLayout'],
     } : docxBatch === '38' ? {
       chart: ['./check-docx-chart-desktop.mjs', 'chartFixtures', 'checkDocxChart'],
+      paperChartParts: ['./check-docx-chart-desktop.mjs', 'chartFixtures', 'checkDocxPaperChartParts'],
       input: ['./check-docx-input-desktop.mjs', 'inputFixtures', 'checkDocxInput'],
+      paperInput: ['./check-docx-paper-input-desktop.mjs', 'paperInputFixtures', 'checkDocxPaperInput'],
+      paperRegions: ['./check-docx-paper-regions-desktop.mjs', 'paperRegionFixtures', 'checkDocxPaperRegions'],
+      paperTableEdges: ['./check-docx-paper-regions-desktop.mjs', 'paperRegionFixtures', 'checkDocxPaperTableEdges'],
+      paperRowLimits: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperRowLimits'],
+      paperColumnEdges: ['./check-docx-paper-regions-desktop.mjs', 'paperRegionFixtures', 'checkDocxPaperColumnEdges'],
+      paperSectionColumns: ['./check-docx-visual-desktop.mjs', 'paperSectionColumnFixtures', 'checkDocxPaperSectionColumns'],
+      paperParagraphSurface: ['./check-docx-visual-desktop.mjs', 'paperParagraphSurfaceFixtures', 'checkDocxPaperParagraphSurface'],
+      paperRibbon: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperRibbon'],
+      paperStatusTools: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperStatusTools'],
+      paperLocale: ['./check-docx-visual-desktop.mjs', 'paperLocaleFixtures', 'checkDocxPaperLocale'],
+      paperContextMenu: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperContextMenu'],
+      paperCollectedRanges: ['./check-docx-visual-desktop.mjs', 'paperCollectedRangeFixtures', 'checkDocxPaperCollectedRanges'],
+      paperHint: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperHint'],
+      paperPasteSplit: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperPasteSplit'],
+      paperToolbarTargets: ['./check-docx-visual-desktop.mjs', 'paperToolbarTargetFixtures', 'checkDocxPaperToolbarTargets'],
+      paperVirtualSelection: ['./check-docx-visual-desktop.mjs', 'paperLongFixture', 'checkDocxPaperVirtualSelection'],
+      paperInputLoad: ['./check-docx-visual-desktop.mjs', 'paperLongFixture', 'checkDocxPaperInputLoad'],
+      paperDock: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperDock'],
+      paperAuthoredTheme: ['./check-docx-visual-desktop.mjs', 'paperThemeFixtures', 'checkDocxPaperAuthoredTheme'],
+      paperOverlayTheme: ['./check-docx-visual-desktop.mjs', 'paperOverlayThemeFixtures', 'checkDocxPaperOverlayTheme'],
+      paperFieldMarks: ['./check-docx-visual-desktop.mjs', 'paperFieldMarkFixtures', 'checkDocxPaperFieldMarks'],
+      paperColorPalette: ['./check-docx-visual-desktop.mjs', 'paperColorPaletteFixtures', 'checkDocxPaperColorPalette'],
+      paperFontCombo: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperFontCombo'],
+      paperFontMacIme: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperFontMacIme'],
+      paperStyleGallery: ['./check-docx-visual-desktop.mjs', 'paperStyleGalleryFixtures', 'checkDocxPaperStyleGallery'],
+      paperAuthoredTyping: ['./check-docx-visual-desktop.mjs', 'paperStyleGalleryFixtures', 'checkDocxPaperAuthoredTyping'],
+      paperGridlines: ['./check-docx-visual-desktop.mjs', 'paperGridlineFixtures', 'checkDocxPaperGridlines'],
+      paperScrolling: ['./check-docx-visual-desktop.mjs', 'paperThemeFixtures', 'checkDocxPaperScrolling'],
+      paperSelection: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperSelection'],
+      paperShortcuts: ['./check-docx-visual-desktop.mjs', 'paperShortcutFixtures', 'checkDocxPaperShortcuts'],
+      paperKeyboardAccess: ['./check-docx-visual-desktop.mjs', 'paperKeyboardFixtures', 'checkDocxPaperKeyboardAccess'],
+      paperHeadingTree: ['./check-docx-visual-desktop.mjs', 'paperHeadingTreeFixtures', 'checkDocxPaperHeadingTree'],
+      paperMixedChapter: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperMixedChapter'],
+      paperHeadingFold: ['./check-docx-visual-desktop.mjs', 'paperHeadingTreeFixtures', 'checkDocxPaperHeadingFold'],
+      paperTripleBounds: ['./check-docx-visual-desktop.mjs', 'paperTripleFixtures', 'checkDocxPaperTripleBounds'],
+      paperSelectionBand: ['./check-docx-visual-desktop.mjs', 'paperSelectionBandFixtures', 'checkDocxPaperSelectionBand'],
+      paperWordSelection: ['./check-docx-visual-desktop.mjs', 'paperWordSelectionFixtures', 'checkDocxPaperWordSelection'],
+      paperList: ['./check-docx-visual-desktop.mjs', 'paperListFixtures', 'checkDocxPaperList'],
+      paperFormattingMarks: ['./check-docx-visual-desktop.mjs', 'paperFormattingMarkFixtures', 'checkDocxPaperFormattingMarks'],
+      paperBreakControls: ['./check-docx-visual-desktop.mjs', 'paperFormattingMarkFixtures', 'checkDocxPaperBreakControls'],
+      paperBookmarks: ['./check-docx-visual-desktop.mjs', 'paperBookmarkFixtures', 'checkDocxPaperBookmarks'],
+      paperCommentCards: ['./check-docx-visual-desktop.mjs', 'paperCommentCardFixtures', 'checkDocxPaperCommentCards'],
+      paperTrackedEditing: ['./check-docx-visual-desktop.mjs', 'paperReviewNavigationFixtures', 'checkDocxPaperTrackedEditing'],
+      paperTextDrag: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperTextDrag'],
+      paperInlineObjects: ['./check-docx-visual-desktop.mjs', 'paperInlineObjectFixtures', 'checkDocxPaperInlineObjects'],
+      paperInlineRanges: ['./check-docx-visual-desktop.mjs', 'paperInlineRangeFixtures', 'checkDocxPaperInlineRanges'],
+      paperSpellingMarks: ['./check-docx-visual-desktop.mjs', 'paperSpellingFixtures', 'checkDocxPaperSpellingMarks'],
+      paperGrammar: ['./check-docx-visual-desktop.mjs', 'paperSpellingFixtures', 'checkDocxPaperGrammar'],
+      paperInlineEquation: ['./check-docx-visual-desktop.mjs', 'paperInlineEquationFixtures', 'checkDocxPaperInlineEquation'],
+      paperEquationSlots: ['./check-docx-visual-desktop.mjs', 'paperEquationSlotFixtures', 'checkDocxPaperEquationSlots'],
+      paperHyperlink: ['./check-docx-visual-desktop.mjs', 'paperHyperlinkFixtures', 'checkDocxPaperHyperlink'],
+      paperNotes: ['./check-docx-visual-desktop.mjs', 'paperNoteFixtures', 'checkDocxPaperNotes'],
+      paperContentWidgets: ['./check-docx-visual-desktop.mjs', 'paperContentWidgetFixtures', 'checkDocxPaperContentWidgets'],
+      paperPlaceholder: ['./check-docx-visual-desktop.mjs', 'paperPlaceholderFixtures', 'checkDocxPaperPlaceholder'],
+      paperPermissions: ['./check-docx-visual-desktop.mjs', 'paperPermissionFixtures', 'checkDocxPaperPermissions'],
+      paperReviewNavigation: ['./check-docx-visual-desktop.mjs', 'paperReviewNavigationFixtures', 'checkDocxPaperReviewNavigation'],
+      paperInspector: ['./check-docx-visual-desktop.mjs', 'paperInspectorFixtures', 'checkDocxPaperInspector'],
+      paperTable: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperTable'],
+      paperTableMore: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperTableMore'],
+      paperTableHandles: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableHandles'],
+      paperTableMinimum: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableMinimum'],
+      paperTableMoveScope: ['./check-docx-visual-desktop.mjs', 'paperTableMoveScopeFixtures', 'checkDocxPaperTableMoveScope'],
+      paperFloatingTableMove: ['./check-docx-visual-desktop.mjs', 'paperFloatingTableMoveFixtures', 'checkDocxPaperFloatingTableMove'],
+      paperNestedTable: ['./check-docx-visual-desktop.mjs', 'paperNestedTableFixtures', 'checkDocxPaperNestedTable'],
+      paperTableInsertTargets: ['./check-docx-visual-desktop.mjs', 'paperTableInsertFixtures', 'checkDocxPaperTableInsertTargets'],
+      paperTableMerge: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableMerge'],
+      paperTableBorderTool: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableBorderTool'],
+      paperTableBorderPanel: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableBorderPanel'],
+      paperTableTab: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableTab'],
+      paperCellEditing: ['./check-docx-visual-desktop.mjs', 'paperCellEditingFixtures', 'checkDocxPaperCellEditing'],
+      paperTableScroll: ['./check-docx-visual-desktop.mjs', 'paperTableScrollFixtures', 'checkDocxPaperTableScroll'],
+      paperLongTableGuides: ['./check-docx-visual-desktop.mjs', 'paperTableScrollFixtures', 'checkDocxPaperLongTableGuides'],
+      paperRepeatedHeader: ['./check-docx-visual-desktop.mjs', 'paperTableScrollFixtures', 'checkDocxPaperRepeatedHeader'],
+      paperFormatPainter: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperFormatPainter'],
+      paperStory: ['./check-docx-visual-desktop.mjs', 'paperStoryFixtures', 'checkDocxPaperStory'],
+      paperStoryDistances: ['./check-docx-visual-desktop.mjs', 'paperStoryFixtures', 'checkDocxPaperStoryDistances'],
+      paperReflow: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperReflow'],
+      paperRejectedInput: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperRejectedInput'],
+      paperBox: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperBox'],
+      paperExistingBox: ['./check-docx-visual-desktop.mjs', 'paperExistingBoxFixtures', 'checkDocxPaperExistingBox'],
+      paperLinkedBox: ['./check-docx-visual-desktop.mjs', 'paperLinkedBoxFixtures', 'checkDocxPaperLinkedBox'],
+      paperPicture: ['./check-docx-visual-desktop.mjs', 'paperPictureFixtures', 'checkDocxPaperPicture'],
+      paperCrop: ['./check-docx-visual-desktop.mjs', 'paperPictureFixtures', 'checkDocxPaperCrop'],
+      paperFloating: ['./check-docx-visual-desktop.mjs', 'paperFloatingFixtures', 'checkDocxPaperFloating'],
+      paperAnchorReflow: ['./check-docx-visual-desktop.mjs', 'paperFloatingFixtures', 'checkDocxPaperAnchorReflow'],
+      paperFloatingMove: ['./check-docx-visual-desktop.mjs', 'paperFloatingMoveFixtures', 'checkDocxPaperFloatingMove'],
+      paperFloatingEdge: ['./check-docx-visual-desktop.mjs', 'paperFloatingEdgeFixtures', 'checkDocxPaperFloatingEdge'],
+      paperFloatingResize: ['./check-docx-visual-desktop.mjs', 'paperFloatingFixtures', 'checkDocxPaperFloatingResize'],
+      paperObjectPane: ['./check-docx-visual-desktop.mjs', 'paperObjectPaneFixtures', 'checkDocxPaperObjectPane'],
+      paperShapeAdjustment: ['./check-docx-visual-desktop.mjs', 'paperShapeAdjustmentFixtures', 'checkDocxPaperShapeAdjustment'],
+      paperShapeHits: ['./check-docx-visual-desktop.mjs', 'paperShapeHitFixtures', 'checkDocxPaperShapeHits'],
+      paperShapeBox: ['./check-docx-visual-desktop.mjs', 'paperShapeHitFixtures', 'checkDocxPaperShapeBox'],
+      paperShapeTransform: ['./check-docx-visual-desktop.mjs', 'paperShapeHitFixtures', 'checkDocxPaperShapeTransform'],
+      paperPathPoints: ['./check-docx-visual-desktop.mjs', 'paperShapeAdjustmentFixtures', 'checkDocxPaperPathPoints'],
+      paperConnector: ['./check-docx-visual-desktop.mjs', 'paperConnectorFixtures', 'checkDocxPaperConnector'],
+      paperMacIme: ['./check-docx-visual-desktop.mjs', 'paperMacImeFixtures', 'checkDocxPaperMacIme'],
+      paperImeProjection: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperImeProjection'],
+      paperProjection: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperProjection'],
+      paperNativeWindow: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperNativeWindow'],
+      paperTouch: ['./check-docx-visual-desktop.mjs', 'paperTouchFixtures', 'checkDocxPaperTouch'],
+      paperRuler: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperRuler'],
+      paperTableRuler: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableRuler'],
+      paperRepeatedRuler: ['./check-docx-visual-desktop.mjs', 'paperTableScrollFixtures', 'checkDocxPaperRepeatedRuler'],
+      paperTableIntersection: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableIntersection'],
+      paperGeometryTransactions: ['./check-docx-visual-desktop.mjs', 'paperGeometryFixtures', 'checkDocxPaperGeometryTransactions'],
+      paperTableBandReorder: ['./check-docx-visual-desktop.mjs', 'paperTableBandFixtures', 'checkDocxPaperTableBandReorder'],
+      paperBandSelection: ['./check-docx-visual-desktop.mjs', 'paperBandSelectionFixtures', 'checkDocxPaperBandSelection'],
+      paperMargins: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperMargins'],
+      paperMixedRuler: ['./check-docx-visual-desktop.mjs', 'paperFormattingMarkFixtures', 'checkDocxPaperMixedRuler'],
+      paperCleanup: ['./check-docx-visual-desktop.mjs', 'paperCleanupFixtures', 'checkDocxPaperCleanup'],
+      paperPersistence: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperPersistence'],
+      paperCaretBoundaries: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperCaretBoundaries'],
+      paperGlyphHits: ['./check-docx-visual-desktop.mjs', 'paperGlyphHitFixtures', 'checkDocxPaperGlyphHits'],
+      paperKeyboardLines: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperKeyboardLines'],
+      paperPasteResult: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperPasteResult'],
+      paperGraphemes: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperGraphemes'],
+      paperLigature: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperLigature'],
+      paperWritingDirections: ['./check-docx-visual-desktop.mjs', 'paperWritingDirectionFixtures', 'checkDocxPaperWritingDirections'],
+      paperWhitespace: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperWhitespace'],
       bibliography: ['./check-docx-bibliography-desktop.mjs', 'bibliographyFixtures', 'checkDocxBibliography'],
       auxiliary: ['./check-docx-auxiliary-desktop.mjs', 'wordAuxiliaryFixtures', 'checkDocxAuxiliary'],
       references: ['./check-docx-reference-entries-desktop.mjs', 'referenceEntryFixtures', 'checkDocxReferenceEntries'],
@@ -872,7 +993,8 @@ try {
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
-  const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+  const visible = process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
+  const args = [...(visible ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
@@ -950,11 +1072,29 @@ try {
     const capture = await call('Page.captureScreenshot', { format: 'png' });
     writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png'), Buffer.from(capture.data, 'base64'));
   };
-  await until(() => evaluate('Boolean(window.mokrew && document.querySelectorAll(".dock").length === 2 && document.body.innerText.includes("Desktop fixture session"))'),
-    'Desktop workbench data and preload identity');
+  try {
+    const workbenchReady = docxScenarioOnly
+      ? 'document.querySelector("#activity [data-rail-view=files]")'
+      : 'document.querySelectorAll(".dock").length === 2';
+    await until(() => evaluate(`Boolean(window.mokrew && (${workbenchReady}) && document.body.innerText.includes("Desktop fixture session"))`),
+      'Desktop workbench data and preload identity');
+  } catch (error) {
+    console.error(await evaluate(`({
+      preload: Boolean(window.mokrew),
+      docks: document.querySelectorAll('.dock').length,
+      scripts: [...document.scripts].map(script => new URL(script.src, location.href).pathname),
+      workbench: document.body?.innerText.slice(0, 400),
+    })`));
+    await shot('workbench-startup-failure');
+    throw error;
+  }
   const ui = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
-  const toggleMax = active => evaluate(`${ui('[data-window=editor] .dock-nav-menu')}.click();
-    ${ui('[role=menuitem][aria-label="' + (active ? '最大化' : '取消最大化') + '"]')}.click()`);
+  const toggleMax = active => evaluate(`
+    ${ui('[data-window=editor] .dock-nav-menu')}.click();
+    ${ui(active
+      ? '[role=menuitem]:is([aria-label="最大化"],[aria-label="Maximize"])'
+      : '[role=menuitem]:is([aria-label="取消最大化"],[aria-label="Exit maximized Dock"])')}?.click()
+  `);
   const openOffice = async (name, surface) => {
     const file = ui('.file-row[aria-label="' + name + '"]');
     await until(() => evaluate('Boolean(' + file + ')'), 'visible checklist file ' + name);
@@ -1042,13 +1182,26 @@ try {
     await until(() => evaluate('!' + ui(title)), 'saved tab removed for ' + name);
     await host.runtime.dispatch('document.discard', { id });
     await openOffice(name, surface);
+    if (docxScenarioOnly && await evaluate('Boolean(' + ui('button.document-mode[aria-label="只读"]') + ')')) {
+      await readable('switch the reopened DOCX to reading mode');
+    }
     await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'saved file reopened in the reader');
     assert.notEqual(await activeDocument(), id);
   };
 
+  const pathPicker = 'document.querySelector(".path-picker[open]")';
+  const pickerListing = pathPicker + '?.querySelector(".path-picker-list")';
+  const pickerShortcuts = pathPicker + '?.querySelector(".path-picker-locations")';
+  const pickerHeader = pathPicker + '?.querySelector(".path-picker-header")';
+  const pickerAddress = pathPicker + '?.querySelector(".path-picker-toolbar input")';
+  const pickerRow = path => pathPicker + '?.querySelector(' + JSON.stringify('.path-picker-row[data-path=' + JSON.stringify(path) + ']') + ')';
+  const pickerButton = label => pathPicker + '?.querySelector(' + JSON.stringify('button[aria-label=' + JSON.stringify(label) + ']') + ')';
+  const waitForFolder = path => until(() => evaluate(`${pickerAddress}?.value === ${JSON.stringify(path)}
+    && ${pickerListing}?.getAttribute('aria-busy') === 'false'`), 'picker lists ' + path);
+
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
-  const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
+  const focusedDocx = docxScenarioOnly || nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
     || docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'vendorExtension'
     || docxBatch === '37' && process.env.MOKREW_DOCX_SCENARIO === 'quickEditing';
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
@@ -1060,7 +1213,8 @@ try {
     const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
     for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
-      pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http });
+      pressEnter, mouseClick, mousePoint, ui, mediaFixture, waitForForm, readable, workspace, gridValue, tree, desktopPid, debugHttp: http,
+      pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder });
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
@@ -1099,15 +1253,6 @@ try {
   assert.equal(await evaluate('document.querySelector("[data-window=session] .window-title").textContent'), '会话首页');
   assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), host.runtime.snapshot().defaultWorkspaceId);
   await shot('chat-home');
-  const pathPicker = 'document.querySelector(".path-picker[open]")';
-  const pickerListing = pathPicker + '?.querySelector(".path-picker-list")';
-  const pickerShortcuts = pathPicker + '?.querySelector(".path-picker-locations")';
-  const pickerHeader = pathPicker + '?.querySelector(".path-picker-header")';
-  const pickerAddress = pathPicker + '?.querySelector(".path-picker-toolbar input")';
-  const pickerRow = path => pathPicker + '?.querySelector(' + JSON.stringify('.path-picker-row[data-path=' + JSON.stringify(path) + ']') + ')';
-  const pickerButton = label => pathPicker + '?.querySelector(' + JSON.stringify('button[aria-label=' + JSON.stringify(label) + ']') + ')';
-  const waitForFolder = path => until(() => evaluate(`${pickerAddress}?.value === ${JSON.stringify(path)}
-    && ${pickerListing}?.getAttribute('aria-busy') === 'false'`), 'picker lists ' + path);
   const pickerBounds = () => evaluate(`${pathPicker}.getBoundingClientRect().toJSON()`);
   const shortcutsVisible = () => evaluate(`Boolean(${pickerShortcuts}?.getClientRects().length)`);
   const visibleHeaderItems = () => evaluate(`[...${pickerHeader}.children]

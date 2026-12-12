@@ -16,6 +16,7 @@ const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', h
 const pointRanges = new Map([['fontSize', [1, 400]], ['characterSpacing', [-1584, 1584]]]);
 const eastAsianBrackets = new Set(['none', 'round', 'square', 'angle', 'curly']);
 const eastAsianToggles = { combine: 'combine', vertical: 'vert', verticalCompress: 'vertCompress' };
+const themeColors = /^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u;
 const word14 = OOXML_NAMESPACE.word2010;
 const effectOrder = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill', 'scene3d', 'props3d',
     'ligatures', 'numForm', 'numSpacing', 'stylisticSets', 'cntxtAlts'];
@@ -34,7 +35,8 @@ export function validateWordRunFormat(format) {
         if (key === 'fontFamily' && typeof value === 'string' && value.trim() && value.length <= 255) continue;
         if (key === 'eastAsianLayout' && validEastAsianLayout(value)) continue;
         if (key === 'language' && typeof value === 'string' && value.length <= 63 && validLanguage(value)) continue;
-        if (key === 'color' && (value === 'auto' || validColor(value))) continue;
+        if (key === 'color' && (value === null || value === 'auto' || validColor(value))) continue;
+        if (key === 'themeColor' && (value === null || typeof value === 'string' && themeColors.test(value) && validColor(format.color))) continue;
         if (key === 'glyphFill' && (value === null || value === 'none' || validColor(value))) continue;
         if (key === 'glyphOutline' && (value === null || value === 'none' || validColor(value?.color)
             && Number.isFinite(value.width) && value.width >= 0 && value.width <= 1584)) continue;
@@ -140,9 +142,13 @@ export function patchRunProperties(context, properties, format) {
         setOoxmlAttribute(locale, wordName(context, 'val'), Intl.getCanonicalLocales(format.language)[0]);
     }
     if (format.color !== undefined) {
-        patchValChild(context, properties, 'color', format.color === 'auto' ? 'auto' : normalizeColor(format.color));
+        const direct = typeof format.color !== 'string' || format.color === 'auto' ? format.color : normalizeColor(format.color);
+        patchValChild(context, properties, 'color', direct);
         const color = directWordChild(properties, 'color');
-        for (const attribute of ['themeColor', 'themeTint', 'themeShade']) setOoxmlAttribute(color, wordName(context, attribute), undefined);
+        if (color) {
+            for (const attribute of ['themeTint', 'themeShade']) setOoxmlAttribute(color, wordName(context, attribute), undefined);
+            setOoxmlAttribute(color, wordName(context, 'themeColor'), format.themeColor ?? undefined);
+        }
     }
     patchGlyphEffect(context, properties, 'textFill', format.glyphFill === undefined && format.color !== undefined ? null : format.glyphFill);
     patchGlyphEffect(context, properties, 'textOutline', format.glyphOutline);

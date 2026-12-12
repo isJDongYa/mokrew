@@ -84,6 +84,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   story: string;
   format?: Fields;
   search: (query: string, currentStory: boolean, options: WordFindOptions) => { revision: number; matches: WordFindHit[] };
+  clear: () => void;
   select: (hit: WordFindHit) => void;
   replace: (revision: number, ranges: WordReplaceRange[], replacement: string) => Promise<void>;
 }): HTMLDialogElement {
@@ -96,6 +97,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   const form = element('form', 'word-advanced-form');
   const query = input(label(['查找内容', 'Find what']), '', 'search');
   const replacement = input(label(['替换为', 'Replace with']));
+  query.dir = replacement.dir = 'auto';
   const formItem = (title: Caption, control: HTMLInputElement | HTMLSelectElement) => {
     const row = element('label','word-find-form-row');
     row.append(element('span','',label(title)),control);
@@ -123,8 +125,11 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   const footer = element('div','word-find-actions');
   const one = button(label(['替换所选','Replace selected']), () => write(false));
   const all = button(label(['全部替换','Replace all']), () => write(true));
+  const previous = button(label(['上一处匹配', 'Previous match']), () => move(-1), 'chevron-up');
+  const next = button(label(['下一处匹配', 'Next match']), () => move(1), 'chevron-down');
+  previous.disabled = next.disabled = true;
   one.disabled = all.disabled = true;
-  footer.append(go);
+  footer.append(go, previous, next);
   if (replace) footer.append(one, all);
   form.append(formItem(['查找','Find'], query));
   if (replace) form.append(formItem(['替换为','Replace with'],replacement));
@@ -136,20 +141,33 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   let selected: WordFindHit | undefined;
   let current: WordFindHit[] = [];
   let pending = false;
+  function activate(hit: WordFindHit): void {
+    selected = hit;
+    source.select(hit);
+    one.disabled = pending || !hit.replace;
+  }
+  function move(step: number): void {
+    if (pending || !current.length) return;
+    const active = selected ? current.indexOf(selected) : step > 0 ? -1 : 0;
+    const index = (active + step + current.length) % current.length;
+    activate(current[index]!);
+    render(Math.floor(index / 100) * 100);
+    matches.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }
   function render(start = 0): void {
     const buttons = current.slice(start, start + 100).map(hit => {
       const row = button(hit.excerpt, () => {
-        selected = hit;
-        source.select(hit);
+        activate(hit);
         for (const option of matches.querySelectorAll('[aria-selected=true]')) option.setAttribute('aria-selected','false');
         row.setAttribute('aria-selected','true');
-        one.disabled = pending || !hit.replace;
       }, undefined, 'word-find-hit');
       row.setAttribute('role','option');
       row.setAttribute('aria-selected',String(hit === selected));
       row.dataset.wordFindResult = hit.result;
       row.dataset.wordFindReplaceable = String(Boolean(hit.replace));
-      row.replaceChildren(element('span','',hit.excerpt), element('small','',hit.story));
+      const excerpt = element('span', '', hit.excerpt);
+      excerpt.dir = 'auto';
+      row.replaceChildren(excerpt, element('small','',hit.story));
       return row;
     });
     matches.replaceChildren(...buttons);
@@ -171,12 +189,15 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
       label(['处可替换','replaceable']) : '');
     status.dataset.wordFindCount = String(current.length);
     status.dataset.wordReplaceableCount = String(replaceable);
+    previous.disabled = next.disabled = !current.length;
     one.disabled = true;
     all.disabled = !replaceable;
   }
   function clear() {
     current = [];
     selected = undefined;
+    source.clear();
+    previous.disabled = next.disabled = true;
     one.disabled = all.disabled = true;
     matches.replaceChildren();
     status.replaceChildren();
@@ -190,7 +211,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     const value = decodeWordFindQuery(replacement.value);
     if (value.includes(paragraphBreak)) { app.alert(label(['如需分段，请在正文中按回车。', 'Use Enter in the document to insert a paragraph break.'])); return }
     pending = true;
-    one.disabled = all.disabled = true;
+    previous.disabled = next.disabled = one.disabled = all.disabled = true;
     app.act(async () => {
       try { await source.replace(revision, ranges, value) }
       finally { pending = false; if (dialog.open) refresh() }

@@ -1,7 +1,9 @@
-import { element } from './dom.js';
-import { object, records, solidColor, stringValue } from './office-ribbon.js';
+import { button, element, input } from './dom.js';
+import { object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { fontSizes, typefaces } from './office-workbench.js';
+import { wordColorPicker } from './word-color-picker.js';
+import { wordFontCombo } from './word-font-combo.js';
 
 export const isWordTextEditable = (runs: Fields[]) => runs.every(run => !run.resourceId && !run.image && !run.field && !run.revision && !run.contentControl
   && !run.reviewMarkers && !run.href && !run.lastRenderedPageBreak && (!run.break || object(run.break).kind === 'line') && !run.ruby && !run.noteReference && !run.drawing && !run.dynamicBlock && !run.math);
@@ -31,38 +33,152 @@ export function wordParagraphStyles(word: Fields): OfficeOption[] {
     .map(style => [stringValue(style.id), [stringValue(style.name ?? style.id), stringValue(style.name ?? style.id)]] as const)];
 }
 
-export function wordRunFormatting(ranges: WordFormatRange[]) {
-  const selections = ranges.map(({ paragraph, start, end }) => ({ paragraphId: stringValue(paragraph?.id), start, end, runs: records(paragraph?.runs) }));
+export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, current: string | 'mixed',
+  apply?: (style: string) => void, holdTarget?: () => (() => void) | undefined,
+  previewFont?: (format?: Fields, paragraph?: boolean) => void): HTMLElement {
+  const caption: Caption = ['样式图库', 'Style gallery'];
+  const action = tools.action(caption, 'layout-grid', anchor => {
+    if (!apply) return;
+    const release = holdTarget?.();
+    const sheet = records(object(word.styleSheet).styles);
+    const styles = wordParagraphStyles(word).map(([id, name]) => ({
+      id, name, style: sheet.find(style => style.id === id),
+    })).filter(item => item.style?.hidden !== true && item.style?.locked !== true);
+    const panel = element('div', 'menu word-style-gallery');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', tools.label(caption));
+    if (current === 'mixed') panel.append(element('p', 'word-style-gallery-mixed', tools.label(['混合段落样式', 'Mixed paragraph styles'])));
+    const searchLabel = tools.label(['筛选段落样式', 'Filter paragraph styles']);
+    const search = input(searchLabel, '', 'search');
+    search.placeholder = searchLabel;
+    search.spellcheck = false;
+    panel.append(search);
+    const list = element('div', 'word-style-gallery-tiles');
+    list.setAttribute('role', 'radiogroup');
+    list.setAttribute('aria-label', tools.label(['段落样式', 'Paragraph style']));
+    const tiles = styles.map(({ id, name, style }) => {
+      const title = tools.label(name);
+      const tile = button(title, () => { tools.app.popups.close(); apply(id) });
+      tile.setAttribute('role', 'radio');
+      tile.setAttribute('aria-checked', String(current === id));
+      tile.dataset.wordParagraphStyle = id;
+      const sample = element('span', 'word-style-gallery-sample', title);
+      const format = object(style?.runFormat);
+      tile.addEventListener('pointerenter', () => previewFont?.(format, true));
+      tile.addEventListener('pointerleave', () => previewFont?.());
+      if (format.bold === true) sample.style.fontWeight = '700';
+      if (format.italic === true) sample.style.fontStyle = 'italic';
+      if (typeof format.fontFamily === 'string') sample.style.fontFamily = format.fontFamily;
+      if (typeof format.color === 'string' && /^#?[0-9a-f]{6}$/iu.test(format.color)) {
+        sample.style.color = '#' + format.color.replace(/^#/u, '');
+      }
+      if (typeof format.fontSize === 'number') sample.style.fontSize = Math.max(10, Math.min(19, format.fontSize)) + 'pt';
+      tile.append(sample);
+      return tile;
+    });
+    const initial = 9;
+    const selected = tiles.find(tile => tile.getAttribute('aria-checked') === 'true');
+    if (selected && tiles.indexOf(selected) >= initial) tiles.splice(1, 0, ...tiles.splice(tiles.indexOf(selected), 1));
+    let expanded = false;
+    const more = button(tools.label(['更多样式', 'More styles']), () => {
+      expanded = true;
+      showMatches();
+      tiles[initial]?.focus();
+    }, undefined, 'word-style-gallery-more');
+    const empty = element('div', 'muted', tools.label(['没有匹配样式', 'No matching styles']));
+    empty.setAttribute('role', 'status');
+    panel.append(list, empty, more);
+    function showMatches() {
+      const query = search.value.trim().toLocaleLowerCase();
+      const matches = query ? tiles.filter(tile =>
+        (tile.textContent + ' ' + tile.dataset.wordParagraphStyle).toLocaleLowerCase().includes(query))
+        : expanded ? tiles : tiles.slice(0, initial);
+      list.replaceChildren(...matches);
+      empty.hidden = matches.length !== 0;
+      more.hidden = Boolean(query) || expanded || tiles.length <= initial;
+    }
+    showMatches();
+    search.addEventListener('input', showMatches);
+    search.addEventListener('keydown', event => {
+      if (event.isComposing) return;
+      const shown = [...list.querySelectorAll<HTMLButtonElement>('button')];
+      if (!shown.length) return;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        (event.key === 'ArrowDown' ? shown[0] : shown.at(-1))?.focus();
+      } else if (event.key === 'Enter' && shown.length === 1) {
+        event.preventDefault();
+        shown[0]?.click();
+      }
+    });
+    list.addEventListener('keydown', event => {
+      if (event.isComposing || !(event.target instanceof HTMLButtonElement)) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.target.click();
+        return;
+      }
+      const directions: Record<string, number> = { ArrowDown: 3, ArrowUp: -3, ArrowLeft: -1, ArrowRight: 1 };
+      const delta = directions[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      const shown = [...list.querySelectorAll<HTMLButtonElement>('button')];
+      shown[Math.max(0, Math.min(shown.length - 1, shown.indexOf(event.target) + delta))]?.focus();
+    });
+    anchor.setAttribute('aria-expanded', 'true');
+    tools.app.popups.toolbar(() => anchor.isConnected ? anchor.getBoundingClientRect() : undefined, panel, () => {
+      anchor.setAttribute('aria-expanded', 'false');
+      previewFont?.();
+      release?.();
+    }, anchor);
+    search.focus({ preventScroll: true });
+  }, { disabled: !apply, compact: true });
+  action.setAttribute('aria-haspopup', 'dialog');
+  action.setAttribute('aria-expanded', 'false');
+  return action;
+}
+
+export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fields) {
+  const selections = ranges.map(({ paragraph, start, end }) => ({ paragraphId: stringValue(paragraph?.id), start, end,
+    plainControl: paragraph?.wordPlainTextControl === true, runs: records(paragraph?.runs) }));
   const formats = selections.flatMap(({ runs, start, end }) => {
     let offset = 0;
     const selected = runs.filter(run => {
       const from = offset;
       offset += stringValue(run.text).length;
-      return from < end && start < offset;
+      return start === end ? from < start && start <= offset : from < end && start < offset;
     });
     return (selected.length ? selected : runs.slice(0, 1)).map(run => ({ ...run, ...object(run.style) }));
   });
+  const [first] = selections;
+  const insertionMode = typingFormat !== undefined && selections.length === 1 && first?.paragraphId && !first.plainControl && first.start === first.end;
+  if (insertionMode) formats.splice(0, formats.length, { ...formats[0], ...typingFormat });
   const format = formats[0] ?? {};
-  const canFormat = selections.length > 0 && selections.every(({ paragraphId, start, end, runs }) =>
-    paragraphId && start < end && isWordTextEditable(runs.map(({ href: _, ...run }) => run)));
-  const patch = (changes: Fields) => canFormat ? batch(selections.map(({ paragraphId, start, end }) =>
-    ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
+  const canFormat = Boolean(insertionMode) || selections.length > 0 && selections.every(({ paragraphId, start, end, plainControl, runs }) =>
+    paragraphId && !plainControl && start < end && isWordTextEditable(runs.map(({ href: _, ...run }) => run)));
+  const patch = (changes: Fields): Fields | undefined => insertionMode
+    ? { kind: 'word.setTypingFormat', paragraphId: first.paragraphId, offset: first.start, format: changes }
+    : canFormat ? batch(selections.map(({ paragraphId, start, end }) =>
+      ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
   const uniform = (key: string) => formats.every(item => item[key] === format[key]);
   const pressed = (key: string) => formats.length > 0 && formats.every(item => item[key] === true);
   const toggle = (key: string) => patch({ [key]: !pressed(key) });
   return { canFormat, format, formats, patch, pressed, toggle, uniform };
 }
 
-export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false) {
+export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
+  word: Fields = {}, previewColor?: (color?: string) => void, holdColorTarget?: () => (() => void) | undefined,
+  previewFont?: (format?: Fields) => void) {
   const { canFormat, format, formats, patch, pressed, toggle, uniform } = formatting;
   const valueFor = (key: string) => uniform(key) ? stringValue(format[key]) : tools.label(['混合', 'Mixed']);
   const anchor = floating ? 'position' : 'element';
   const selection = (label: Caption, icon: string, key: string, options: readonly OfficeOption[], update: (value: string) => Fields) =>
     floating ? tools.menu(label, icon, options.map(([value, caption]) => ({
       ...tools.item(caption, patch(update(value))), checked: uniform(key) && valueFor(key) === value,
-    })), true, anchor) : tools.select(label, valueFor(key), options, canFormat ? value => {
-      if (options.some(([option]) => option === value)) tools.app.act(() => tools.dispatch(patch(update(value))!));
-    } : undefined);
+    })), true, anchor) : wordFontCombo(tools, label, key === 'fontSize' ? 'size' : 'family', valueFor(key), options,
+      canFormat ? value => tools.app.act(() => tools.dispatch(patch(update(value))!)) : undefined, holdColorTarget,
+      value => previewFont?.(value ? update(value) : undefined));
   const family = selection(['字体', 'Font family'], 'type', 'fontFamily', typefaces, value => ({ fontFamily: value }));
   const size = selection(['字号', 'Font size'], 'a-large-small', 'fontSize', fontSizes, value => ({ fontSize: Number(value) }));
   const switches = emphasis.map(([key, caption, glyph]) => {
@@ -74,25 +190,20 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
     ? underlineOptions.map(([value, label]) => tools.item(label, patch({ underlineStyle: value }))) : [], true, anchor);
   const highlight = tools.menu(['文字高亮', 'Highlight color'], 'highlighter', canFormat
     ? highlightOptions.map(([value, label]) => tools.item(label, patch({ highlightName: value }))) : [], true, anchor);
-  const color = floating
-    ? tools.form(['字体颜色', 'Font color'], 'palette', [{ id: 'color', label: ['颜色', 'Color'],
-      value: solidColor(format.color) || '#222222', type: 'color' }], canFormat ? ({ color }) => patch({ color })! : undefined, anchor)
-    : tools.color(['字体颜色', 'Font color'], solidColor(format.color),
-      canFormat ? color => tools.app.act(() => tools.dispatch(patch({ color })!)) : undefined, 'type');
-  if (floating) {
-    color.classList.add('office-compact');
-    color.querySelector('.office-action-label')?.remove();
-  } else if (!uniform('color')) {
+  const color = wordColorPicker(tools, word, format.color,
+    canFormat ? values => tools.app.act(() => tools.dispatch(patch(values)!)) : undefined, previewColor, holdColorTarget);
+  if (!uniform('color')) {
     color.dataset.wordMixedColor = '';
-    color.querySelector('input')?.setAttribute('aria-description', tools.label(['混合', 'Mixed']));
+    color.setAttribute('aria-description', tools.label(['混合', 'Mixed']));
   }
   return { family, size, switches, underline, highlight, color };
 }
 
-export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRange[], word: Fields): HTMLElement | undefined {
+export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRange[], word: Fields, previewColor?: (color?: string) => void,
+  holdColorTarget?: () => (() => void) | undefined): HTMLElement | undefined {
   const formatting = wordRunFormatting(ranges);
   if (!formatting.canFormat) return;
-  const { family, size, switches, underline, highlight, color } = wordFontControls(tools, formatting, true);
+  const { family, size, switches, underline, highlight, color } = wordFontControls(tools, formatting, true, word, previewColor, holdColorTarget);
   const styles = tools.menu(['段落样式', 'Paragraph style'], 'heading', wordParagraphStyles(word).map(([styleId, caption]) =>
     tools.item(caption, batch(ranges.map(({ paragraph }) => ({
       kind: 'word.setParagraphFormat', paragraphId: paragraph?.id, paragraphFormat: { styleId: styleId || null },

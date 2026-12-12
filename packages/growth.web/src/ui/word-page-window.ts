@@ -1,4 +1,5 @@
 import { button } from './dom.js';
+import { copyWordShapeGeometry } from './word-shape-connections.js';
 import { loadWordFace } from './word-typography.js';
 import type { WordFontPart, WordTypography } from './word-typography.js';
 
@@ -209,15 +210,17 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
   const rootAt = (paper: Paper): HTMLElement | DocumentFragment => paper.parked.childNodes.length ? paper.parked : paper.node;
   function holdRange(first: number, last: number): void {
     if (!windowed) return;
-    heldRange = first !== last ? [Math.min(first, last), Math.max(first, last)] : undefined;
+    heldRange = [Math.min(first, last), Math.max(first, last)];
   }
   document.addEventListener('selectionchange', () => {
-    if (!heldRange) return;
+    if (!windowed) return;
     const selection = document.getSelection();
     const anchor = pageOf(selection?.anchorNode);
     const focus = pageOf(selection?.focusNode);
-    if (anchor !== undefined && focus !== undefined && Math.min(anchor, focus) === heldRange[0] && Math.max(anchor, focus) === heldRange[1]) return;
-    heldRange = undefined;
+    const range = selection && !selection.isCollapsed && anchor !== undefined && focus !== undefined
+      ? [Math.min(anchor, focus), Math.max(anchor, focus)] as const : undefined;
+    if (heldRange?.[0] === range?.[0] && heldRange?.[1] === range?.[1]) return;
+    heldRange = range;
     select(current);
   }, { signal });
 
@@ -239,6 +242,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
       clone.style.removeProperty('block-size');
       delete clone.dataset.wordPageAssets;
       for (const node of logical.childNodes) clone.append(node.cloneNode(true));
+      copyWordShapeGeometry(logical, clone);
       clone.querySelector('.word-page-retry')?.remove();
       for (const image of imagesIn(clone)) image.removeAttribute('src');
       return clone;

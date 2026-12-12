@@ -219,6 +219,7 @@ function parseRun(run, state, context) {
                 text: '\n',
                 ...format,
                 break: { kind, source, ...(clear ? { clear } : {}) },
+                ...(kind !== 'line' ? { hardBreakOrdinal: state.hardBreaks?.get(child) } : {}),
                 ...(binding ? fieldRunMetadata(binding.field, binding.continuation) : {}),
                 ...(state.href && !binding?.field.href ? { href: state.href } : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
@@ -413,6 +414,9 @@ function parseRunImages(run, relationships, context) {
         ?? descendantsByLocalName(run, 'cNvPr')[0];
     const drawingId = getOoxmlAttribute(docPr, undefined, 'id');
     const name = getOoxmlAttribute(docPr, undefined, 'name');
+    const drawingHidden = getOoxmlAttribute(docPr, undefined, 'hidden');
+    const visibility = docPr?.name.localName === 'docPr' && drawingHidden !== undefined
+        ? { hidden: ['1', 'true'].includes(drawingHidden) } : {};
     const alt = getOoxmlAttribute(docPr, undefined, 'descr') ?? getOoxmlAttribute(docPr, undefined, 'title');
     const picture = wordPicturePart(placementContainer);
     const measure = key => {
@@ -446,6 +450,7 @@ function parseRunImages(run, relationships, context) {
         inParagraph: true,
         placement,
         ...optional('drawingId', drawingId),
+        ...visibility,
         ...optional('name', name),
         ...optional('alt', alt),
         ...optional('width', width),
@@ -512,6 +517,7 @@ function parseRunImages(run, relationships, context) {
             ...(vectorResourceId ? { vectorResourceId, vectorPartPath: svgPath, fallbackResourceId } : {}),
             placement,
             ...optional('drawingId', drawingId),
+            ...visibility,
             ...optional('name', name),
             ...optional('alt', alt ?? getOoxmlAttribute(pictureProperties, undefined, 'descr')),
             ...(width !== undefined ? { width } : {}),
@@ -627,6 +633,7 @@ function parseRunImages(run, relationships, context) {
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,
             ...optional('drawingId', drawingId),
+            ...visibility,
             drawingKind: 'chart',
             inParagraph: true,
             placement,
@@ -662,6 +669,7 @@ function parseRunImages(run, relationships, context) {
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,
             ...optional('drawingId', drawingId),
+            ...visibility,
             drawingKind: 'diagram',
             inParagraph: true,
             placement,
@@ -692,10 +700,20 @@ function parseRunImages(run, relationships, context) {
         const line = properties && childOoxmlElements(properties, undefined, 'ln')[0];
         const transform = properties && childOoxmlElements(properties,undefined,'xfrm')[0];
         const geometryDetail = !box && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const connection = shape && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvCnPr')[0];
+        const readEndpoint = name => {
+            const endpoint = connection && childOoxmlElements(connection, undefined, name)[0];
+            const targetId = endpoint && getOoxmlAttribute(endpoint, undefined, 'id');
+            const index = endpoint && Number(getOoxmlAttribute(endpoint, undefined, 'idx'));
+            return targetId && Number.isSafeInteger(index) && index >= 0 ? { targetId, index } : undefined;
+        };
+        const locks = descendantsByLocalName(shape, 'spLocks');
+        const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
         output.push({
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,
             ...optional('drawingId', drawingId),
+            ...visibility,
             drawingKind: box || text ? 'text-box' : 'shape',
             ...(box ? { box, inParagraph: true } : {}),
             placement,
@@ -709,6 +727,11 @@ function parseRunImages(run, relationships, context) {
             ...optional('rotation', rotation),
             ...optional('text', text || undefined),
             ...optional('geometry', geometry),
+            ...(connection ? { connector: { start: readEndpoint('stCxn'), end: readEndpoint('endCxn') } } : {}),
+            ...(locked('noAdjustHandles') ? { noAdjustHandles: true } : {}),
+            ...(locked('noEditPoints') ? { noEditPoints: true } : {}),
+            ...(locked('noResize') ? { noResize: true } : {}),
+            ...(locked('noRot') ? { noRotate: true } : {}),
             ...(geometryDetail ? { geometryDetail, inParagraph: true, fill: paint(properties, theme), stroke: paint(line, theme),
                 strokeWidth: Number(getOoxmlAttribute(line, undefined, 'w')) || 0 } : {}),
             ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipH')) ? { flipH:true } : {}),

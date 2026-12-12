@@ -154,6 +154,7 @@ export function wordReaderThumbnails(papers: readonly HTMLElement[], roots: () =
     const pageName = paper.dataset.pageLabel || String(pageNumber);
     const control = button(title(pageNumber, pageName), () => jump(pageNumber), undefined, 'word-print-thumbnail');
     control.dataset.wordReaderThumbnail = String(pageNumber);
+    control.tabIndex = -1;
     const frame = element('span', 'word-print-thumbnail-frame');
     frame.inert = true;
     frame.setAttribute('aria-hidden', 'true');
@@ -184,12 +185,42 @@ export function wordReaderThumbnails(papers: readonly HTMLElement[], roots: () =
   }
 
   const observer = new IntersectionObserver(populate, { rootMargin: '60px' });
+  rail.addEventListener('keydown', event => {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const index = Number(event.target.dataset.wordReaderThumbnail) - 1;
+    if (!frames[index]) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) jump(index + 1);
+      return;
+    }
+    const next = { ArrowUp: index - 1, ArrowLeft: index - 1, ArrowDown: index + 1, ArrowRight: index + 1,
+      Home: 0, End: frames.length - 1 }[event.key];
+    const control = next === undefined ? undefined : frames[next]?.control;
+    if (!control) return;
+    event.preventDefault();
+    event.target.tabIndex = -1;
+    control.tabIndex = 0;
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: 'nearest' });
+  }, { signal });
   rail.replaceChildren(...frames.map(frame => frame.control));
   for (const frame of frames) observer.observe(frame.control);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
   return { rail, select(page: number) {
     rail.querySelector('[aria-current=page]')?.removeAttribute('aria-current');
-    frames[page - 1]?.control.setAttribute('aria-current', 'page');
+    const current = frames[page - 1]?.control;
+    current?.setAttribute('aria-current', 'page');
+    const active = rail.contains(document.activeElement) ? document.activeElement : current;
+    rail.querySelector<HTMLButtonElement>('[tabindex="0"]')?.setAttribute('tabindex', '-1');
+    if (active instanceof HTMLButtonElement) active.tabIndex = 0;
+  }, invalidate(page: number) {
+    const item = frames[page - 1];
+    if (!item?.frame.firstElementChild) return;
+    item.frame.replaceChildren();
+    observer.unobserve(item.control);
+    observer.observe(item.control);
   } };
 }
 

@@ -31,7 +31,7 @@ const currentWord = async (host, activeDocument) => (await host.runtime.dispatch
 })).content.word;
 
 async function checkDocxFootnoteNumbering(context) {
-  const { openOffice, reopenSavedOffice, saveDocument, activeDocument, host, evaluate, until, shot, passed, hit, click,
+  const { openOffice, reopenSavedOffice, saveDocument, activeDocument, host, evaluate, until, shot, passed, hit, click, call,
     valueOf, resize, project, savedChecklistSamples, toggleMax, ui } = context;
   const pane = '.document-body .office-page';
   const firstReference = pane + ' a[data-word-note-ref="footnote:1"]';
@@ -84,10 +84,25 @@ async function checkDocxFootnoteNumbering(context) {
     const settings = contents(project,name);
     await hit('open the native editor for the footnote sample', 'button.document-mode[aria-label="编辑"]');
     await until(() => evaluate('Boolean(' + ui('.document-ribbon:not([hidden])') + ')'), 'the native footnote editor is visible');
-    const id = await activeDocument();
-    await host.runtime.dispatch('document.command',{id,command:{
-      kind:'word.setRunFormat',paragraphId:first.id,startOffset:0,endOffset:1,format:{color:'#2357a1'},
-    }});
+    const target = pane + ' [data-paragraph=' + JSON.stringify(first.id) + '] .word-run';
+    const char = first.text[0];
+    const start = await evaluate(`(() => {
+      const span = document.querySelector(${JSON.stringify(target)});
+      span.scrollIntoView({ block: 'center', inline: 'nearest' });
+      const rect = span.getBoundingClientRect();
+      return { x: rect.left + .1, y: rect.top + rect.height / 2 };
+    })()`);
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...start, button: 'left', clickCount: 1 });
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39, modifiers: 8 });
+    }
+    await until(() => evaluate('getSelection().toString() === ' + JSON.stringify(char)), 'one paper character is selected');
+    const modifiers = process.platform === 'darwin' ? 4 : 2;
+    const originalStyle = await evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(target)})).fontStyle`);
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key: 'i', code: 'KeyI', windowsVirtualKeyCode: 73, modifiers });
+    }
     await saveDocument();
     await reopenSavedOffice(name,firstReference);
     const edited = contents(project,name);
@@ -96,9 +111,8 @@ async function checkDocxFootnoteNumbering(context) {
     const after = await currentWord(host,activeDocument);
     assert.deepEqual(after.noteNumbering,before.noteNumbering);
     assert.deepEqual(after.sections.map(section=>section.noteNumbering),before.sections.map(section=>section.noteNumbering));
-    const target = pane + ' [data-paragraph=' + JSON.stringify(first.id) + '] .word-run';
     await until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(target)})].some(run =>
-      run.textContent===${JSON.stringify(first.text[0])} && getComputedStyle(run).color==='rgb(35, 87, 161)')`),
+      run.textContent===${JSON.stringify(char)} && getComputedStyle(run).fontStyle === ${JSON.stringify(originalStyle === 'italic' ? 'normal' : 'italic')})`),
     'Word paints the new native formatting after the footnote package is reopened');
     copySample(project,name,savedChecklistSamples);
   };
@@ -377,8 +391,8 @@ export async function checkDocxCharacterFormat(context) {
   };
   await openOffice(name, paper);
   await editRange();
-  const fontFamily = 'select[aria-label="字体"]';
-  const fontSize = 'select[aria-label="字号"]';
+  const fontFamily = 'input[aria-label="字体"]';
+  const fontSize = 'input[aria-label="字号"]';
   await until(() => evaluate(`${ui(fontFamily)}?.value === '混合' && ${ui(fontSize)}?.value === '混合'`), 'font controls report mixed native values');
 
   const expectRunStyle = (property, check) => until(() => evaluate(`(() => {
@@ -452,7 +466,9 @@ export async function checkDocxCharacterFormat(context) {
   await form('字符间距', { '字距（pt）': '-1.25' });
   await expectRunStyle('letterSpacing', 'Math.abs(parseFloat(value) + 5/3) < .02');
   passed('DOCX-E075');
-  await valueOf('input[aria-label="字体颜色"]', '#136ba3');
+  await hit('open the Word color palette', 'button[aria-label="字体颜色"]:not(:disabled)');
+  await hit('set the custom hexadecimal Word color', '.word-font-palette input[aria-label="十六进制颜色"]');
+  await valueOf('.word-font-palette input[aria-label="自定义字体颜色"]', '#136ba3');
   await expectRunStyle('color', 'value === "rgb(19, 107, 163)"');
   passed('DOCX-E076');
   await menu('文字高亮', '黄色');
@@ -508,7 +524,7 @@ export async function checkDocxCharacterFormat(context) {
 
 export async function checkDocxParagraphSurfaces(context) {
   const { openOffice, reopenSavedOffice, saveDocument, activeDocument, host, evaluate, until, shot, passed, hit, click,
-    waitForForm, project, savedChecklistSamples, toggleMax, ui } = context;
+    waitForForm, project, savedChecklistSamples, toggleMax, ui, call } = context;
   const name = 'docx-17-paragraph-surfaces-and-tabs.docx';
   const lastPage = '.office-page[data-document-page="2"]';
   await openOffice(name, lastPage);
@@ -552,12 +568,21 @@ export async function checkDocxParagraphSurfaces(context) {
   assert.ok(await evaluate(`Boolean(${p('Observed pressure')}.querySelector(${JSON.stringify(between)}))
     && !${p('Repeat the reading')}.querySelector(${JSON.stringify(top)})`), 'equal adjacent native borders share their authored between stroke');
   const select = async prefix => {
-    await until(() => evaluate(`(() => {
+    const point = await until(() => evaluate(`(() => {
       const paragraph = ${p(prefix)};
       if (!paragraph) return false;
-      paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-      return paragraph.classList.contains('office-active-object');
-    })()`), 'select Word paragraph ' + prefix);
+      paragraph.scrollIntoView({ block: 'center' });
+      const text = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT).nextNode();
+      if (!text?.length) return false;
+      const first = new Range();
+      first.setStart(text, 0);
+      first.setEnd(text, 1);
+      const box = first.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    })()`), 'locate the visible Word paragraph ' + prefix);
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', clickCount: 1 });
+    await until(() => evaluate(`${p(prefix)}?.classList.contains('office-active-object')`), 'select Word paragraph ' + prefix);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   };
   const surface = async (label, values) => {
@@ -587,6 +612,7 @@ export async function checkDocxParagraphSurfaces(context) {
       && Boolean(second.querySelector(${JSON.stringify(top)})) && !first.querySelector(${JSON.stringify(between)});
   })()`), 'editing one neighboring border breaks the group and paints both outer sides');
   passed('DOCX-E090');
+  await select('Observed pressure');
   await surface('段落底纹', { '底纹图案': 'pct25', '底纹背景色': '#fcf2d5', '底纹图案色': '#226e5e' });
   await until(() => evaluate(`${p('Observed pressure')}?.style.backgroundColor === 'rgb(252, 242, 213)'
     && ${p('Observed pressure')}.style.backgroundImage.startsWith('radial-gradient(')`), 'the paper shows both authored shading colors and the chosen pattern');

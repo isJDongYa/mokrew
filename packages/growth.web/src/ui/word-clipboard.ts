@@ -192,7 +192,9 @@ function wordClipboardRangeMarkup(range: Range): string {
   return wrapper.innerHTML;
 }
 
-export function createWordCopySelection(app: Workbench, documentBody: HTMLElement) {
+export function createWordCopySelection(app: Workbench, documentBody: HTMLElement, options?: {
+  edit: (ranges: readonly Range[], action: 'delete' | 'bold') => (() => Promise<void>) | undefined;
+}) {
   const label = (chinese: string, english: string) => officeLabel(app, [chinese, english]);
   const key = 'word-copy-selection';
   const ranges: Range[] = [];
@@ -265,10 +267,16 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   function open(anchor: HTMLElement): void {
     const selection = document.getSelection();
     const selected = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
-    const current = !document.activeElement?.matches('textarea, input, [contenteditable]') && selected
+    const active = document.activeElement;
+    const separateEditor = active !== documentBody && active?.matches('textarea, input, [contenteditable]')
+      && !(documentBody.contains(active) && active.matches('[data-word-paper-text]'));
+    const current = !separateEditor && selected
       && validRange(selected) && plainWordRange(documentBody, selected) ? selected.cloneRange() : undefined;
     for (let index = ranges.length - 1; index >= 0; index--) if (!validRange(ranges[index]!)) ranges.splice(index, 1);
     paint();
+    const edit = (action: 'delete' | 'bold') => options?.edit(ranges, action);
+    const erase = edit('delete'), emphasize = edit('bold');
+    const unavailable = label('收集同一段内可编辑的文字范围。', 'Collect editable text ranges contained within individual paragraphs.');
     app.popups.menu(anchor, [
       { label: label('复制当前正文选区', 'Copy current body selection'), icon: 'copy', disabled: !current,
         run: () => { if (current) app.act(() => copy([current])) } },
@@ -276,6 +284,15 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
         run: () => { if (current && validRange(current)) collect(current) } },
       { label: label('复制已收集选区', 'Copy collected selections'), icon: 'copy', disabled: !ranges.length,
         run: () => app.act(async () => { await copy(ranges); clear() }) },
+      ...(ranges.length ? [
+        { label: label('加粗已收集选区', 'Bold collected selections'), icon: 'bold', disabled: !emphasize,
+          disabledReason: unavailable, separated: true, run: () => { if (emphasize) app.act(emphasize) } },
+        { label: label('删除已收集选区', 'Delete collected selections'), icon: 'trash-2', disabled: !erase,
+          disabledReason: unavailable, run: () => { if (erase) app.act(erase) } },
+      ] : []),
+      { label: label('矩形文本选区', 'Rectangular text selection'), icon: 'box-select', disabled: true,
+        disabledReason: label('纸面当前按连续文字范围选取，多个位置可逐段收集。', 'The paper selects text in reading order. Collect separate ranges to act on multiple locations.'),
+        run: () => {} },
       { label: label('清空已收集选区', 'Clear collected selections'), icon: 'x', disabled: !ranges.length, run: clear },
     ], { caption: label('已收集选区', 'Collected selections') + ' · ' + ranges.length });
   }

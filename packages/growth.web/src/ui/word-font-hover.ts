@@ -1,0 +1,33 @@
+import { element } from './dom.js';
+import { solidColor, type Fields } from './office-ribbon.js';
+
+export function paintWordFontHover(range: Range, format: Fields): (() => void) | undefined {
+  const owner = range.commonAncestorContainer;
+  if (!owner.isConnected || range.collapsed) return;
+  const document = owner.ownerDocument!;
+  const walk = document.createTreeWalker(owner, NodeFilter.SHOW_TEXT);
+  const parts: { node: Text; first: number; last: number }[] = [];
+  for (let node = owner instanceof Text ? owner : walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+    if (!range.intersectsNode(node) || node.parentElement?.closest('[contenteditable="false"], .word-list-marker')) continue;
+    const first = node === range.startContainer ? range.startOffset : 0;
+    const last = node === range.endContainer ? range.endOffset : node.length;
+    if (last > first) parts.push({ node, first, last });
+  }
+  const restore = parts.map(({ node, first, last }) => {
+    const sample = element('span', 'word-font-hover-preview', node.data.slice(first, last));
+    if (typeof format.fontFamily === 'string') sample.style.fontFamily = format.fontFamily;
+    if (typeof format.fontSize === 'number') sample.style.fontSize = format.fontSize + 'pt';
+    if (typeof format.bold === 'boolean') sample.style.fontWeight = format.bold ? '700' : '400';
+    if (typeof format.italic === 'boolean') sample.style.fontStyle = format.italic ? 'italic' : 'normal';
+    if (solidColor(format.color)) sample.style.color = solidColor(format.color);
+    const before = document.createTextNode(node.data.slice(0, first));
+    const after = document.createTextNode(node.data.slice(last));
+    node.replaceWith(before, sample, after);
+    return () => {
+      sample.replaceWith(node);
+      before.remove();
+      after.remove();
+    };
+  });
+  return () => { for (const undo of restore) undo() };
+}

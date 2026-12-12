@@ -5,6 +5,8 @@ import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { escapeXml, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
+import { writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { formatWordRunRange } from './runFormatting.js';
 
 const shapeNamespace = OOXML_NAMESPACE.wordprocessingShape;
 const property = (name) => ooxmlName('', name, '');
@@ -12,12 +14,22 @@ const attribute = (node, name) => getOoxmlAttribute(node, undefined, name);
 const shapeChild = (node, name) => node && childOoxmlElements(node, shapeNamespace, name)[0];
 
 export function isWordTextBoxCommand(command) {
-    return ['word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.linkTextBoxes'].includes(command.kind);
+    return ['word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.editTextBoxParagraph', 'word.linkTextBoxes'].includes(command.kind);
 }
 
 export function writeWordTextBoxCommand(context, command) {
     if (command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
     const box = requireTextBox(context, command.drawingId);
+    if (command.kind === 'word.editTextBoxParagraph') {
+        const story = childOoxmlElements(shapeChild(box, 'txbx') ?? { children: [] }, context.wordNamespace, 'txbxContent')[0];
+        const paragraph = story && childOoxmlElements(story, context.wordNamespace, 'p')[command.paragraphIndex];
+        if (!Number.isSafeInteger(command.paragraphIndex) || !paragraph || wordArtPreset(box)) {
+            throw new Error('Select a paragraph in a native Word text box story');
+        }
+        if (command.format) formatWordRunRange(context, paragraph, command, false);
+        else writeWordTextSelectionEdit(context, { ...command, kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection' }, paragraph);
+        return;
+    }
     if (command.kind === 'word.setTextBoxText') {
         if (wordArtPreset(box)) {
             const target = wordArtTextNode(box);
@@ -115,7 +127,17 @@ function insertTextBox(context, command) {
     const flow = art
         ? `wrap="none" anchor="ctr" lIns="0" tIns="0" rIns="0" bIns="0" fromWordArt="1"><a:prstTxWarp prst="${command.preset}"><a:avLst/></a:prstTxWarp>`
         : 'wrap="square" anchor="t">';
-    const raw = `<w:p xmlns:w="${context.wordNamespace}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:wps="${shapeNamespace}" xmlns:mc="${OOXML_NAMESPACE.markupCompatibility}" mc:Ignorable="wps"><w:r><w:drawing><wp:inline><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="${escapeXml(title)}"/><a:graphic><a:graphicData uri="${shapeNamespace}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${surface}</wps:spPr><wps:txbx><w:txbxContent/></wps:txbx><wps:bodyPr vert="horz" ${flow}<a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    const floating = !art && command.placement === 'floating';
+    const position = value => {
+        if (!Number.isFinite(value) || value < 0 || value > 10000) throw new RangeError('Invalid text box position on the page');
+        return Math.round(value * 12_700);
+    };
+    const start = floating
+        ? `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${position(command.horizontalOffset)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${position(command.verticalOffset)}</wp:posOffset></wp:positionV>`
+        : '<wp:inline>';
+    const wrap = floating ? '<wp:wrapNone/>' : '';
+    const end = floating ? '</wp:anchor>' : '</wp:inline>';
+    const raw = `<w:p xmlns:w="${context.wordNamespace}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:wps="${shapeNamespace}" xmlns:mc="${OOXML_NAMESPACE.markupCompatibility}" mc:Ignorable="wps"><w:r><w:drawing>${start}<wp:extent cx="${cx}" cy="${cy}"/>${wrap}<wp:docPr id="${id}" name="${escapeXml(title)}"/><a:graphic><a:graphicData uri="${shapeNamespace}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${surface}</wps:spPr><wps:txbx><w:txbxContent/></wps:txbx><wps:bodyPr vert="horz" ${flow}<a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>${end}</w:drawing></w:r></w:p>`;
     const paragraph = parseOoxmlXml(raw).children.find(node => node.kind === 'element');
     findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]

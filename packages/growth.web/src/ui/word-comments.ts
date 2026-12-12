@@ -59,22 +59,74 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
   tools.append(filters, previous, next);
   const cards = element('div', 'office-side-content word-comment-list');
   pane.append(heading, tools, cards);
+  const leader = element('span', 'word-comment-leader');
+  leader.setAttribute('aria-hidden', 'true');
+  leader.contentEditable = 'false';
+  const across = element('span'), along = element('span');
+  leader.append(across, along);
 
   let showAll = false;
   let selected = '';
   let threads: Thread[] = [];
   let navigate: (paragraph: HTMLElement, range?: Range) => void;
   let painted: { name: string; range: StaticRange }[] = [];
+  let geometryFrame = 0;
   const drafts = new Map<string, string>();
   const visible = (thread: Thread) => showAll || thread.comment.resolved !== true;
   const enabled = () => threads.some(visible);
   const caption = (comment: Fields) => stringValue(comment.author) || label(['未知作者', 'Unknown author']);
+  const dateFormat = new Intl.DateTimeFormat(app.language, { dateStyle: 'medium', timeStyle: 'short' });
+  function date(comment: Fields): HTMLTimeElement | undefined {
+    const value = stringValue(comment.date);
+    const time = new Date(value);
+    if (!Number.isFinite(time.getTime())) return;
+    const stamp = element('time', 'word-comment-date', dateFormat.format(time));
+    stamp.dateTime = value;
+    stamp.title = value;
+    return stamp;
+  }
+  function commentRange(mark: StaticRange): Range {
+    const range = document.createRange();
+    range.setStart(mark.startContainer, mark.startOffset);
+    range.setEnd(mark.endContainer, mark.endOffset);
+    return range;
+  }
+  function scheduleLeader(): void {
+    if (geometryFrame) return;
+    geometryFrame = requestAnimationFrame(() => {
+      geometryFrame = 0;
+      const thread = threads.find(thread => thread.id === selected);
+      const marker = thread?.marker;
+      const paragraph = marker?.closest<HTMLElement>('p[data-paragraph]');
+      const source = thread?.ranges[0];
+      if (!thread || !marker?.isConnected || marker.hidden || !paragraph || !source || pane.hidden) {
+        leader.remove();
+        return;
+      }
+      const range = commentRange(source);
+      const frame = documentBody.getBoundingClientRect();
+      const button = marker.getBoundingClientRect();
+      const text = paragraph.getBoundingClientRect();
+      const rect = [...range.getClientRects()].find(box => box.height && box.bottom > frame.top && box.top < frame.bottom);
+      const y = button.top + button.height / 2;
+      if (!rect || y < frame.top || y > frame.bottom) { leader.remove(); return }
+      const start = button.right <= text.left ? text.left : text.right;
+      const edge = button.right <= text.left ? button.right : button.left;
+      const middle = rect.top + rect.height / 2;
+      const left = Math.min(start, edge);
+      Object.assign(across.style, { left: left + 'px', top: y + 'px', width: Math.max(1, Math.abs(start - edge)) + 'px' });
+      Object.assign(along.style, { left: start + 'px', top: Math.min(y, middle) + 'px', height: Math.max(1, Math.abs(y - middle)) + 'px' });
+      leader.dataset.wordCommentLeader = thread.id;
+      if (!leader.isConnected) documentBody.append(leader);
+    });
+  }
 
   function setOpen(open: boolean): void {
     if (pane.hidden === !open) return;
     pane.hidden = !open;
     if (open) render();
     options.changeVisibility();
+    scheduleLeader();
   }
 
   function setFilter(value: boolean): void {
@@ -115,22 +167,18 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         painted.push({ name, range });
       }
     }
+    scheduleLeader();
   }
 
-  function choose(thread: Thread): void {
+  function choose(thread: Thread, reveal = true): void {
     selected = thread.id;
     paint();
     if (pane.hidden) setOpen(true);
     else render();
     const paragraph = thread.marker?.closest<HTMLElement>('[data-paragraph]');
-    if (paragraph) {
+    if (reveal && paragraph) {
       const mark = thread.ranges[0];
-      const range = mark ? document.createRange() : undefined;
-      if (range && mark) {
-        range.setStart(mark.startContainer, mark.startOffset);
-        range.setEnd(mark.endContainer, mark.endOffset);
-      }
-      navigate(paragraph, range);
+      navigate(paragraph, mark ? commentRange(mark) : undefined);
     }
     cards.querySelector('[data-word-comment-active="true"]')?.scrollIntoView({ block: 'nearest' });
   }
@@ -171,7 +219,14 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       const locate = button(caption(comment), () => choose(thread), undefined, 'word-comment-locate');
       locate.dataset.wordCommentLocate = id;
       locate.title = marker ? label(['定位正文批注', 'Locate comment in document']) : label(['批注没有可定位的正文锚点', 'Comment has no locatable document anchor']);
-      header.append(locate);
+      const initials = stringValue(comment.initials) || caption(comment).split(/\s+/u).slice(0, 2).map(part => Array.from(part)[0]).join('');
+      const avatar = element('span', 'word-comment-avatar', Array.from(initials).slice(0, 3).join(''));
+      avatar.setAttribute('aria-hidden', 'true');
+      const byline = element('div', 'word-comment-byline');
+      byline.append(locate);
+      const stamp = date(comment);
+      if (stamp) byline.append(stamp);
+      header.append(avatar, byline);
       if (comment.resolved) header.append(element('span', 'word-comment-resolved', label(['已解决', 'Resolved'])));
       const excerpt = element('div', 'word-comment-text', stringValue(comment.text));
       excerpt.addEventListener('click', () => choose(thread));
@@ -182,6 +237,8 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         row.dataset.wordCommentReply = replyId;
         const author = element('div', 'word-comment-author');
         author.append(element('span', '', caption(reply)));
+        const stamp = date(reply);
+        if (stamp) author.append(stamp);
         if (editing) author.append(deleteButton(replyId, ['删除回复', 'Delete reply']));
         row.append(author, element('div', 'word-comment-text', stringValue(reply.text)));
         card.append(row);
@@ -193,7 +250,20 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         app.act(() => options.write({ kind: 'word.setCommentResolved', commentId: id, resolved: !resolved }));
       }, resolved ? 'rotate-ccw' : 'check');
       toggle.dataset.wordCommentResolve = id;
-      actions.append(toggle, deleteButton(id, ['删除批注线程', 'Delete comment thread']));
+      const more = button(label(['更多批注操作', 'More comment actions']), event => {
+        const anchor = event.currentTarget as HTMLElement;
+        const edit = label(['编辑批注', 'Edit comment']);
+        const remove = label(['删除批注线程', 'Delete comment thread']);
+        app.popups.menu(anchor, [
+          { label: edit, icon: 'pencil', run: () => app.form(anchor, [{ id: 'text', label: edit,
+            type: 'textarea', value: stringValue(comment.text) }], async ({ text }) => {
+            if (text?.trim() && text !== comment.text) await options.write({ kind: 'word.updateComment', commentId: id, text });
+          }) },
+          { label: remove, icon: 'trash-2', separated: true, run: () => app.act(() => options.write({ kind: 'word.deleteComment', commentId: id })) },
+        ]);
+      }, 'ellipsis');
+      more.setAttribute('aria-haspopup', 'menu');
+      actions.append(toggle, more);
       if (!resolved) {
         const form = element('form', 'word-comment-compose');
         const field = element('textarea');
@@ -277,7 +347,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     for (const id of drafts.keys()) if (!byId.has(id)) drafts.delete(id);
     if (!threads.some(thread => thread.id === selected)) selected = '';
     documentBody.addEventListener('click', event => {
-      if (!(event.target instanceof Element) || event.target.closest('a,button,input,textarea,[contenteditable="true"]')
+      if (!(event.target instanceof Element) || event.target.closest('a,button,input,textarea,[contenteditable="false"]')
         || !window.getSelection()?.isCollapsed) return;
       const paragraph = event.target.closest<HTMLElement>('[data-paragraph]');
       if (!paragraph || !order.has(paragraph.dataset.paragraph ?? '')) return;
@@ -293,9 +363,18 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
           && (index !== first || offset >= startOffset(comment)) && (index !== last || offset < endOffset(comment));
       });
       const hit = hits.find(thread => thread.id === selected) ?? hits[0];
-      if (hit) choose(hit);
+      if (hit) choose(hit, false);
     }, { signal });
-    signal.addEventListener('abort', clearPaint, { once: true });
+    documentBody.addEventListener('scroll', scheduleLeader, { passive: true, signal });
+    const resize = new ResizeObserver(scheduleLeader);
+    resize.observe(documentBody);
+    signal.addEventListener('abort', () => {
+      clearPaint();
+      cancelAnimationFrame(geometryFrame);
+      geometryFrame = 0;
+      resize.disconnect();
+      leader.remove();
+    }, { once: true });
     paint();
     render();
   }

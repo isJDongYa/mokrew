@@ -13,8 +13,11 @@ import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/oox
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { wordPicturePart, writeWordPictureCrop } from '../../wordPictures.js';
-import { patchWordAnchorOptions } from './wordAnchorEditing.js';
+import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
+import { setWordShapeAdjustment, setWordShapePathPoint } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
+import { writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { formatWordRunRange } from './runFormatting.js';
 import { wordTableCellSpan, wordTableRowGrid } from '../../wordTableGrid.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -196,7 +199,7 @@ function offsetWordGridWidth(context, element, delta) {
     ));
 }
 
-function createTableCell(context, width) {
+function createTableCell(context, width, paragraphId) {
     const cell = wordElement(context, 'tc', [], [
         wordElement(context, 'tcPr', [], [
             wordElement(context, 'tcW', [
@@ -204,7 +207,7 @@ function createTableCell(context, width) {
                 wordAttribute(context, 'type', 'dxa'),
             ]),
         ]),
-        createParagraph(context, [{ text: '' }]),
+        createParagraph(context, [{ text: '' }], undefined, paragraphId),
     ]);
     setOoxmlAttribute(
         cell,
@@ -230,9 +233,14 @@ function createPageBreak(context) {
     return paragraph;
 }
 
-function insertBodyBlock(context, afterParagraphId, block) {
+function insertBodyBlock(context, afterParagraphId, block, before = false) {
     if (afterParagraphId) {
-        insertAfter(context.root, requireParagraph(context, afterParagraphId), block);
+        const paragraph = requireParagraph(context, afterParagraphId);
+        if (before) {
+            const index = context.body.children.indexOf(paragraph);
+            if (index < 0) throw new Error('Select a body paragraph to insert the block before');
+            context.body.children.splice(index, 0, block);
+        } else insertAfter(context.root, paragraph, block);
         return;
     }
     const sectionIndex = context.body.children.findIndex((node) => node.kind === 'element' && isWord(node, 'sectPr'));
@@ -627,7 +635,18 @@ function updateWordNote(entries, documentPartPath, context, command) {
         throw new Error(`DOCX ${command.noteType} part does not exist`);
     const note = requireWordNote(notes.root, context, command.noteType, command.noteId);
     const story = notePartContext(context, notes.root);
-    note.children = createWordNoteElement(story, command.noteType, command.noteId, validatedWordNoteText(command.text)).children;
+    if (command.kind === 'word.editNoteRange') {
+        const paragraph = Number.isSafeInteger(command.paragraph) && directWordChildrenInEngine(note, 'p')[command.paragraph];
+        if (!paragraph) throw new Error('The Word note paragraph no longer exists');
+        if (command.format) {
+            if (!formatWordRunRange(story, paragraph, command, false)) return;
+        } else {
+            const kind = command.split ? 'word.splitAtSelection' : 'word.editTextSelection';
+            writeWordTextSelectionEdit(story, { ...command, kind }, paragraph);
+        }
+    } else {
+        note.children = createWordNoteElement(story, command.noteType, command.noteId, validatedWordNoteText(command.text)).children;
+    }
     writeWordNotePart(context, notes);
 }
 
@@ -957,7 +976,8 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             .filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml)
             .filter((element) => getOoxmlAttribute(element, undefined, 'id') === command.drawingId)
             .filter((element) => descendantElementsByLocalName(element, 'imagedata').length > 0);
-        if (legacy.length === 1 && command.crop === undefined) {
+        if (legacy.length === 1 && command.crop === undefined && command.hidden === undefined
+            && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined) {
             updateWordLegacyDrawing(entries, documentPartPath, context, {
                 kind: 'word.updateDrawing',
                 drawingId: command.drawingId,
@@ -983,6 +1003,12 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (!placement || (placement.name.localName !== 'inline' && placement.name.localName !== 'anchor')) {
         throw new Error(`DOCX image placement is invalid: ${command.drawingId}`);
     }
+    const standalone = descendantElementsByLocalName(placement, 'graphicData')[0]?.children
+        .find(node => node.kind === 'element' && ['wsp', 'sp'].includes(node.name.localName));
+    const locks = standalone ? descendantElementsByLocalName(standalone, 'spLocks') : [];
+    const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
+    if ((command.width !== undefined || command.height !== undefined) && locked('noResize')) throw new Error('This Word shape cannot be resized');
+    if (command.rotation !== undefined && locked('noRot')) throw new Error('This Word shape cannot be rotated');
     const requestedPlacement = command.placement
         ?? (command.wrap !== undefined || command.behindText !== undefined || placement.name.localName === 'anchor' ? 'floating' : 'inline');
     if (!['inline', 'floating'].includes(requestedPlacement)) throw new TypeError('Invalid DOCX drawing placement');
@@ -1002,6 +1028,13 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
         patchDrawingPlacementAttributes(placement, requestedPlacement);
     }
     patchDrawingExtent(placement, command.width, command.height);
+    if (command.hidden !== undefined) {
+        if (typeof command.hidden !== 'boolean') throw new TypeError('Invalid DOCX drawing visibility');
+        setOoxmlAttribute(docPr, ooxmlName('', 'hidden', ''), command.hidden ? '1' : undefined);
+    }
+    if (command.layerTarget !== undefined) reorderWordDrawingLayer(context, placement, command);
+    if (command.shapeAdjustment !== undefined) setWordShapeAdjustment(placement, command.shapeAdjustment);
+    if (command.shapePathPoint !== undefined) setWordShapePathPoint(context, placement, command.shapePathPoint);
     if (command.crop !== undefined) {
         const target = wordPicturePart(placement);
         if (!target) throw new Error(`DOCX DrawingML picture was not found: ${command.drawingId}`);

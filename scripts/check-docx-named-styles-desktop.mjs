@@ -54,7 +54,7 @@ export async function checkDocxNamedStyles(context) {
     paragraph.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     return selection.toString() === 'reference' && paragraph.classList.contains('office-active-object');
   })()`), 'select only the first part of a named character span with local overrides');
-  await until(() => evaluate(ui('select[aria-label="字号"]') + '?.value === "21"'), 'Word ribbon refreshes to the selected local font size');
+  await until(() => evaluate(ui('input[aria-label="字号"]') + '?.value === "21"'), 'Word ribbon refreshes to the selected local font size');
   await hit('open character effects', 'button[aria-label="文字效果"]:not(:disabled)');
   await hit('clear direct character overrides', '[role=menuitem][aria-label="清除文字格式"]');
   const clearPaint = expectedSize => evaluate(`(() => {

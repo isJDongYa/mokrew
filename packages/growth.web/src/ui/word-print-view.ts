@@ -8,6 +8,7 @@ import { wordPrintSides } from './word-print-layout.js';
 import type { WordPrintBinding, WordPrintLayout, WordPrintPaper, WordPrintSide } from './word-print-layout.js';
 import { wordPrintThumbnails } from './word-print-thumbnails.js';
 import { wordCommentAnchor, wordCommentThreads } from './word-comments.js';
+import { copyWordShapeGeometry, projectWordDrawingConnections } from './word-shape-connections.js';
 import type { Workbench } from './web.js';
 
 type Scope = 'all' | 'current' | 'range';
@@ -85,17 +86,25 @@ function previewPage(source: HTMLElement, index: number, background: boolean, ma
   sheet.style.blockSize = height + 'px';
   sheet.style.backgroundColor = background && source.style.backgroundColor || 'white';
   const content = printableClone(source);
+  copyWordShapeGeometry(source, content);
   const original = comments.length ? [...source.querySelectorAll<HTMLElement>('[data-paragraph]')] : [];
   const printed = comments.length ? [...content.querySelectorAll<HTMLElement>('[data-paragraph]')] : [];
   content.removeAttribute('data-document-page');
   content.style.removeProperty('zoom');
   content.style.backgroundColor = 'transparent';
   if (!background) content.querySelector('.word-page-background-image')?.remove();
-  for (const node of content.querySelectorAll('.word-comment-rail, .word-picture-resize, .word-picture-anchor-handle, .word-page-story[data-empty]')) node.remove();
-  for (const node of content.querySelectorAll<HTMLElement>('[tabindex], [data-inline-editable], [data-word-cell-selected], [data-word-revision-located], [data-word-anchor-target], [contenteditable], [data-selected]')) {
-    for (const attribute of ['tabindex', 'data-inline-editable', 'data-word-cell-selected', 'data-word-revision-located', 'data-word-anchor-target', 'contenteditable', 'data-selected']) {
-      node.removeAttribute(attribute);
-    }
+  const editingControls = ['.word-comment-rail', '.word-picture-handles', '.word-picture-anchor-handle', '.word-picture-layout-handle',
+    '.word-page-story[data-empty]', '.word-path-points', '.word-shape-adjustments', '.word-connector-site', '.word-paper-heading-toggle'];
+  for (const node of content.querySelectorAll(editingControls.join(','))) node.remove();
+  const markers = ['tabindex', 'contenteditable', 'data-inline-editable', 'data-selected', 'data-word-cell-selected',
+    'data-word-revision-located', 'data-word-anchor-target', 'data-word-paper-text', 'data-word-fill-control', 'data-word-text-control',
+    'data-word-control-design', 'data-word-text-edit', 'data-word-story-active', 'data-word-group-selected', 'data-word-borderless',
+    'data-word-path-edit', 'data-word-path-drag', 'data-word-equation-ordinal', 'data-word-field-focused'];
+  for (const node of content.querySelectorAll(markers.map(attribute => '[' + attribute + ']').join(','))) {
+    for (const attribute of markers) node.removeAttribute(attribute);
+  }
+  for (const node of content.querySelectorAll('.office-active-object')) {
+    node.classList.remove('office-active-object');
   }
   if (markup) for (const node of content.querySelectorAll<HTMLElement>('[data-word-revision]')) {
     node.dataset.wordRevisionVisible = 'true';
@@ -410,6 +419,9 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
         preview.append(paper.node, element('figcaption', 'word-print-sheet-label', paperCaption(paper)));
         return preview;
       }));
+      resize();
+      await projectWordDrawingConnections(sheets, controller.signal);
+      if (controller.signal.aborted || ticket !== generation) return;
       status.textContent = paperLayout === 'single' ? selected.length + ' / ' + count
         : title(papers.length + ' 面 · ' + selected.length + ' / ' + count + ' 页',
           papers.length + ' sides · ' + selected.length + ' / ' + count + ' pages');

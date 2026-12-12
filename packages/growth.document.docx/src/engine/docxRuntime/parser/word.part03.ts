@@ -645,6 +645,7 @@ function registerContentControl(element, context, sourcePartPath, location) {
                     ? 'both'
                     : undefined),
         ...(textProperties && onOffAttribute(textProperties, 'multiLine') ? { multiline: true } : {}),
+        ...(directWordChild(properties, 'showingPlcHdr') ? { showingPlaceholder: true } : {}),
         ...(date ? { date: {
             ...optional('fullDate', wordAttribute(date, 'fullDate')),
             ...optional('format', wordAttribute(directWordChild(date, 'dateFormat'), 'val')),

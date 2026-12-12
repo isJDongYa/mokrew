@@ -34,7 +34,8 @@ const kinds: Record<string, Caption> = {
 
 const isColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/iu.test(value);
 
-export function createWordReview(app: Workbench, key: string, doc: HTMLElement, openMode: (mode: WordReviewMode) => void) {
+export function createWordReview(app: Workbench, key: string, doc: HTMLElement, openMode: (mode: WordReviewMode) => void,
+  changeVisibility: () => void) {
   const label = (value: Caption) => officeLabel(app, value);
   const unknownAuthor = label(['未知作者', 'Unknown author']);
   let preferred: { mode?: unknown; hidden?: unknown; colors?: unknown } = {};
@@ -121,6 +122,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
         else hidden.add(author);
         save();
         paintAuthor(author);
+        changeVisibility();
       });
       const color = element('input');
       color.type = 'color';
@@ -184,7 +186,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     get mode() { return mode },
     get activeId() { return activeId },
     setMode(value: WordReviewMode) { mode = value; save() },
-    select(id: string) { activeId = id },
+    select(id?: string) { activeId = id },
+    visible(revision: Fields) { return mode === 'markup' && wordRevisionMembers(revision).some(member => !hidden.has(stringValue(member.author))) },
     mark, badge, showAuthors, showModes, showMoves, modeButton, caption,
   };
 }

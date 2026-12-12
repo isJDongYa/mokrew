@@ -8,6 +8,7 @@ import { wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordMailMergeSource } from '../wordMailMergeSource.js';
 import { parseWordBibliography } from '../wordBibliography.js';
 import { wordMathRoots } from '../wordMathStructure.js';
+import { wordHardBreaks } from '../wordHardBreaks.js';
 import { collectWordMoveRanges, completeWordMovePairs } from '../wordMoveRanges.js';
 import { effectiveWordStyleParent, wordStyleInheritanceCycles } from '../styleInheritance.js';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
@@ -1042,6 +1043,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
     const inline = parseInlineNodes(paragraph.children, {
         paragraphRun,
         relationships,
+        hardBreaks: new Map(wordHardBreaks(paragraph).map(({ node }, index) => [node, index])),
     }, context, sourcePartPath, {
         ...location,
         ...(sourcePartPath === context.documentPart ? { mathRoots: new Map(wordMathRoots(paragraph).map((root, index) => [root, index])) } : {}),
@@ -1060,6 +1062,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         type: 'paragraph',
         id,
         ...optional('sourceSpan', anchor?.span),
+        ...optional('parentContentControlId', location.parentContentControlId),
         text,
         runs: inline.runs,
         paragraphFormat,

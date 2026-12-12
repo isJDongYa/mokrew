@@ -15,11 +15,13 @@ import {
 } from './wordDocumentEditor.part09.js';
 
 import { insertWordSetting } from './wordSettingsOrder.js';
+import { writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { formatWordRunRange } from './runFormatting.js';
 
 const sectionPattern = /^word:section:(0|[1-9]\d*)$/u;
 const storyTypes = new Set(['default', 'first', 'even']);
 const storyKinds = new Set(['header', 'footer']);
-const storyActions = new Set(['link', 'independent', 'setText', 'insertPageNumber', 'watermark']);
+const storyActions = new Set(['link', 'independent', 'setText', 'editRange', 'insertPageNumber', 'watermark']);
 export function writeWordPageStory(entries, documentPartPath, context, command) {
   const parts = context.partChanges;
   if (command.action === 'oddEven') {
@@ -66,11 +68,24 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   const storyContext = { ...context, root, wordPrefix: root.name.prefix || storyNamespacePrefix(root, 'w', context.wordNamespace) };
   ensureNamespace(root, storyContext.wordPrefix, context.wordNamespace);
   if (command.action === 'setText' && !setStoryText(root, storyContext, command)) return;
+  if (command.action === 'editRange') {
+    const { paragraph } = getStoryParagraph(root, storyContext, command.paragraph);
+    const { startOffset, endOffset, text, expectedLength, format } = command;
+    if (format) {
+      if (!formatWordRunRange(storyContext, paragraph, { startOffset, endOffset, format }, false)) return;
+    } else {
+      writeWordTextSelectionEdit(storyContext, {
+        kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection',
+        startOffset, endOffset, expectedLength, text,
+      }, paragraph);
+    }
+  }
   if (command.action === 'insertPageNumber') insertPageNumber(root, storyContext, command.paragraph);
   const shared = source && sections.some(candidate => childOoxmlElements(candidate).some(ref => ref !== reference
     && (isWord(ref, 'headerReference') || isWord(ref, 'footerReference')) && relatedPart(ref) === source));
   let target = source;
-  if (!reference || shared) {
+  const editsLinkedStory = command.action === 'editRange' && Boolean(source);
+  if ((!reference || shared) && !editsLinkedStory) {
     target = nextWordStoryPartPath(parts, documentPartPath, command.story);
     cloneStoryRelationships(parts, source, target);
     setStoryReference(entries, documentPartPath, context, section, reference, target, command.story, command.type);

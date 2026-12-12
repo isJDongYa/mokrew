@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('mokrew', {
       : words.filter(word => webFrame.isWordMisspelled(word)).map(word => ({word,suggestions:webFrame.getWordSuggestions(word).slice(0,12)}));
   },
   spellingLanguageOverride: process.platform === 'darwin',
+  ...(process.platform === 'darwin' ? { checkWordGrammar: (texts, language) => ipcRenderer.invoke('mokrew/check-word-grammar', texts, language) } : {}),
   wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
   wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),
   wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),

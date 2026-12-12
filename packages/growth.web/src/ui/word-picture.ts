@@ -41,20 +41,7 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const tools = view.tools;
   const drawingId = stringValue(picture.drawingId);
   const crop = object(picture.crop);
-  const anchor = object(picture.anchor);
   const update = (values: Fields) => ({ kind: 'word.setImageProperties', drawingId, ...values });
-  const outline = Array.isArray(object(anchor.polygon).points);
-  const wrapModes = [
-    ['inline', ['嵌入型', 'In line with text'], { placement: 'inline' }],
-    ['square', ['四周型', 'Square'], { wrap: 'square' }],
-    ['tight', outline ? ['紧密型', 'Tight'] as const : ['紧密型（矩形轮廓）', 'Tight (rectangular outline)'] as const, { wrap: 'tight' }],
-    ['through', outline ? ['穿越型', 'Through'] as const : ['穿越型（矩形轮廓）', 'Through (rectangular outline)'] as const, { wrap: 'through' }],
-    ['top-bottom', ['上下型', 'Top and bottom'], { wrap: 'top-bottom' }],
-    ['behind', ['衬于文字下方', 'Behind text'], { wrap: 'none', behindText: true }],
-    ['front', ['浮于文字上方', 'In front of text'], { wrap: 'none', behindText: false }],
-  ] as const;
-  const activeWrap = picture.placement !== 'floating' ? 'inline'
-    : anchor.wrap === 'none' ? anchor.behindText === true ? 'behind' : 'front' : anchor.wrap;
   const move = (direction: 'forward' | 'backward') => {
     const index = peers.indexOf(drawingId);
     if (readOnly || index < 0 || !peers[index + (direction === 'forward' ? 1 : -1)]) return undefined;
@@ -83,12 +70,36 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
         { id: 'alt', label: ['图片说明', 'Image description'], type: 'textarea', value: stringValue(picture.alt) },
       ], readOnly ? undefined : values => update({ alt: values.alt ?? '' }))),
     tools.group(['排列', 'Arrange'],
-      tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wrapModes.map(([id, label, value]) => ({
-        label: tools.label(label), ...(id === activeWrap ? { icon: 'check' } : {}),
-        run: () => tools.app.act(() => tools.dispatch(update({ ...(id === 'inline' ? {} : { behindText: false }), ...value }))),
-      }))),
+      tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false)),
       tools.command(['上移一层', 'Bring forward'], 'layers', move('forward')),
       tools.command(['下移一层', 'Send backward'], 'layers', move('backward')))), contextual: true };
+}
+
+export function wordPictureWrapActions(view: OfficeView, picture: Fields, radio: boolean) {
+  const tools = view.tools;
+  const anchor = object(picture.anchor);
+  const outline = Array.isArray(object(anchor.polygon).points);
+  const modes = [
+    ['inline', ['嵌入型', 'In line with text'], { placement: 'inline' }],
+    ['square', ['四周型', 'Square'], { wrap: 'square' }],
+    ['tight', outline ? ['紧密型', 'Tight'] as const : ['紧密型（矩形轮廓）', 'Tight (rectangular outline)'] as const, { wrap: 'tight' }],
+    ['through', outline ? ['穿越型', 'Through'] as const : ['穿越型（矩形轮廓）', 'Through (rectangular outline)'] as const, { wrap: 'through' }],
+    ['top-bottom', ['上下型', 'Top and bottom'], { wrap: 'top-bottom' }],
+    ['behind', ['衬于文字下方', 'Behind text'], { wrap: 'none', behindText: true }],
+    ['front', ['浮于文字上方', 'In front of text'], { wrap: 'none', behindText: false }],
+  ] as const;
+  const active = picture.placement !== 'floating' ? 'inline'
+    : anchor.wrap === 'none' ? anchor.behindText === true ? 'behind' : 'front' : anchor.wrap;
+  const icons = { inline: 'align-left', square: 'square', tight: 'text-wrap', through: 'layers',
+    'top-bottom': 'arrow-up-down', behind: 'image', front: 'bring-to-front' };
+  const drawingId = stringValue(picture.drawingId);
+  return modes.map(([id, label, value]) => ({
+    label: tools.label(label), icon: !radio && active === id ? 'check' : icons[id], ...(radio ? { checked: active === id } : {}),
+    ...(radio && view.previewWordWrap ? { preview: (show: boolean) =>
+      view.previewWordWrap?.(drawingId, show ? 'wrap' in value ? value.wrap : 'none' : undefined) } : {}),
+    run: () => tools.app.act(() => tools.dispatch({ kind: 'word.setImageProperties', drawingId: picture.drawingId,
+      ...(id === 'inline' ? {} : { behindText: false }), ...value })),
+  }));
 }
 
 function pictureTransform(picture: Fields): string {
@@ -144,11 +155,16 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
   paint();
   const angle = numeric(picture.rotation) * Math.PI / 180;
   const cosine = Math.cos(angle), sine = Math.sin(angle);
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
   function adjust(horizontal: 'left' | 'right' | null, vertical: 'top' | 'bottom' | null,
     base: PictureCrop, dx: number, dy: number, frameWidth: number, frameHeight: number): void {
     const x = (cosine * dx + sine * dy) / (frameWidth * stageSize.x) * bounds.width * (picture.flipH ? -1 : 1);
     const y = (-sine * dx + cosine * dy) / (frameHeight * stageSize.y) * bounds.height * (picture.flipV ? -1 : 1);
-    const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+    if (!horizontal && !vertical) {
+      const shiftX = clamp(-x, origin.x - base.left, base.right - Math.min(0, initial.right));
+      const shiftY = clamp(-y, origin.y - base.top, base.bottom - Math.min(0, initial.bottom));
+      crop = { left: base.left + shiftX, right: base.right - shiftX, top: base.top + shiftY, bottom: base.bottom - shiftY };
+    }
     if (horizontal) {
       const opposite = horizontal === 'left' ? 'right' : 'left';
       crop[horizontal] = clamp(base[horizontal] + (horizontal === 'left' ? x : -x), Math.min(0, initial[horizontal]),
@@ -161,13 +177,10 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
     }
     paint();
   }
-  for (const [horizontal, vertical, caption] of cropHandles) {
-    const handle = element('button', 'word-picture-crop-handle');
-    handle.type = 'button';
-    handle.dataset.wordCropHandle = [vertical, horizontal].filter(Boolean).join('-');
-    handle.setAttribute('aria-label', local(caption));
-    box.append(handle);
+  const lifetime = new AbortController();
+  function bindCropDrag(handle: HTMLElement, horizontal: 'left' | 'right' | null, vertical: 'top' | 'bottom' | null): void {
     let drag: { id: number; x: number; y: number; crop: PictureCrop } | undefined;
+    let frameRequest = 0;
     handle.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -181,21 +194,35 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       if (geometry.width > 0 && geometry.height > 0) adjust(horizontal, vertical, drag.crop,
         event.clientX - drag.x, event.clientY - drag.y, geometry.width, geometry.height);
     };
-    handle.addEventListener('pointermove', move);
+    function cancelFrame(): void {
+      cancelAnimationFrame(frameRequest);
+      frameRequest = 0;
+    }
+    handle.addEventListener('pointermove', event => {
+      if (drag?.id !== event.pointerId) return;
+      cancelFrame();
+      frameRequest = requestAnimationFrame(() => { frameRequest = 0; move(event) });
+    });
     handle.addEventListener('pointerup', event => {
       if (drag?.id !== event.pointerId) return;
+      cancelFrame();
       event.stopPropagation();
       move(event);
       drag = undefined;
     });
     const cancel = () => {
       if (!drag) return;
+      cancelFrame();
+      const { id } = drag;
       crop = drag.crop;
       drag = undefined;
+      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
       paint();
     };
     handle.addEventListener('pointercancel', cancel);
     handle.addEventListener('lostpointercapture', cancel);
+    window.addEventListener('blur', cancel, { signal: lifetime.signal });
+    lifetime.signal.addEventListener('abort', cancel, { once: true });
     handle.addEventListener('keydown', event => {
       const dx = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
       const dy = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
@@ -207,8 +234,22 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       if (geometry.width > 0 && geometry.height > 0) adjust(horizontal, vertical, { ...crop }, dx * step, dy * step, geometry.width, geometry.height);
     });
   }
+  const pan = element('button', 'word-picture-crop-pan');
+  pan.type = 'button';
+  pan.setAttribute('aria-label', local(['移动裁剪范围', 'Pan crop']));
+  box.append(pan);
+  bindCropDrag(pan, null, null);
+  for (const [horizontal, vertical, caption] of cropHandles) {
+    const handle = element('button', 'word-picture-crop-handle');
+    handle.type = 'button';
+    handle.dataset.wordCropHandle = [vertical, horizontal].filter(Boolean).join('-');
+    handle.setAttribute('aria-label', local(caption));
+    box.append(handle);
+    bindCropDrag(handle, horizontal, vertical);
+  }
   return {
     close() {
+      lifetime.abort();
       stage.remove();
       delete frame.dataset.wordCropping;
       if (plane) delete plane.dataset.wordCropping;
@@ -225,23 +266,27 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
   };
 }
 
-export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit?: {
+export type WordDrawingControls = {
   label: string;
-  resize: (width: number, height: number) => Promise<void>;
+  resize?: (width: number, height: number, displacement?: { x: number; y: number; centered: boolean }) => Promise<void>;
+  floating?: boolean;
+  rotatedFrame?: boolean;
+  rotationLabel: string;
+  rotate?: (rotation: number) => Promise<void>;
+  signal?: AbortSignal;
   failed: (error: unknown) => void;
-  anchor?: { label: string; at: (x: number, y: number) => HTMLElement | undefined; move: (paragraph: HTMLElement) => Promise<void> };
-}): HTMLElement {
+  layout?: { label: string; open: (anchor: HTMLElement) => void };
+  anchor?: { label: string; locked: boolean; at: (x: number, y: number) => HTMLElement | undefined; move: (paragraph: HTMLElement) => Promise<void> };
+};
+
+export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit?: WordDrawingControls): HTMLElement {
   const frame = element('span', 'word-picture');
   const surface = element('span', 'word-picture-surface');
   const width = numeric(picture.width) || 144;
   const height = numeric(picture.height) || 96;
-  const size = (w: number, h: number) => {
-    frame.style.width = w + 'pt';
-    frame.style.height = h + 'pt';
-  };
   const baseline = numeric(picture.baseline);
-  Object.assign(frame.style, { position: 'relative', display: 'inline-block', verticalAlign: baseline ? baseline + 'pt' : 'baseline' });
-  size(width, height);
+  Object.assign(frame.style, { position: 'relative', display: 'inline-block', verticalAlign: baseline ? baseline + 'pt' : 'baseline',
+    width: width + 'pt', height: height + 'pt' });
   Object.assign(surface.style, { position: 'absolute', inset: '0', overflow: 'hidden', transform: pictureTransform(picture) });
   const crop = object(picture.crop);
   const left = numeric(crop.left);
@@ -258,93 +303,213 @@ export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit
   image.draggable = false;
   surface.append(image);
   frame.append(surface);
-  if (!edit) return frame;
-  frame.tabIndex = 0;
-  frame.addEventListener('click', event => event.preventDefault());
-  const grip = element('button', 'word-picture-resize');
-  grip.type = 'button';
-  grip.setAttribute('aria-label', edit.label);
-  frame.append(grip);
-  let drag: { pointer: number; x: number; y: number; width: number; height: number; scale: number } | undefined;
-  grip.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const geometry = frame.getBoundingClientRect();
-    drag = { pointer: event.pointerId, x: event.clientX, y: event.clientY, width: geometry.width, height: geometry.height, scale: 1 };
-    grip.setPointerCapture(event.pointerId);
-  });
-  grip.addEventListener('pointermove', event => {
-    if (!drag || event.pointerId !== drag.pointer) return;
-    const change = ((event.clientX - drag.x) * drag.width + (event.clientY - drag.y) * drag.height)
-      / (drag.width ** 2 + drag.height ** 2);
-    drag.scale = Math.min(1000 / Math.max(width, height), Math.max(0.04, 1 + change));
-    size(width * drag.scale, height * drag.scale);
-  });
-  grip.addEventListener('pointerup', event => {
-    if (!drag || event.pointerId !== drag.pointer) return;
-    event.stopPropagation();
-    const { scale } = drag;
-    drag = undefined;
-    if (Math.abs(scale - 1) < 0.002) return;
-    void edit.resize(width * scale, height * scale).catch(error => {
-      size(width, height);
-      edit.failed(error);
-    });
-  });
-  const cancel = () => {
-    if (!drag) return;
-    drag = undefined;
-    size(width, height);
+  if (edit) {
+    frame.contentEditable = 'false';
+    frame.tabIndex = 0;
+    frame.setAttribute('role', 'group');
+    frame.setAttribute('aria-label', image.alt || stringValue(picture.name) || edit.label);
+    frame.addEventListener('click', event => event.preventDefault());
+    mountWordDrawingControls(frame, surface, picture, width, height, edit);
+  }
+  return frame;
+}
+
+export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElement, drawing: Fields,
+  width: number, height: number, edit: WordDrawingControls): void {
+  const size = (w: number, h: number) => {
+    frame.style.width = w + 'pt';
+    frame.style.height = h + 'pt';
   };
-  grip.addEventListener('pointercancel', cancel);
-  grip.addEventListener('lostpointercapture', cancel);
-  grip.addEventListener('keydown', event => {
-    const direction = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
-      : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
-    if (!direction) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const adjusted = Math.max(4, width + direction * (event.shiftKey ? 12 : 2));
-    void edit.resize(adjusted, height * adjusted / width).catch(edit.failed);
-  });
+  const controls = element('span', 'word-picture-handles');
+  const rotation = numeric(drawing.rotation);
+  const angle = rotation * Math.PI / 180;
+  const cosine = Math.cos(angle), sine = Math.sin(angle);
+  const flipX = edit.rotatedFrame && drawing.flipH ? -1 : 1;
+  const flipY = edit.rotatedFrame && drawing.flipV ? -1 : 1;
+  if (!edit.rotatedFrame) controls.style.transform = 'rotate(' + rotation + 'deg)';
+  controls.contentEditable = 'false';
+  frame.append(controls);
+  if (edit.layout) {
+    const { label, open } = edit.layout;
+    const layout = element('button', 'word-picture-layout-handle');
+    layout.type = 'button';
+    layout.setAttribute('aria-label', label);
+    layout.setAttribute('aria-haspopup', 'menu');
+    layout.append(icon('text-wrap'));
+    layout.addEventListener('pointerdown', event => { event.preventDefault(); event.stopPropagation() });
+    layout.addEventListener('click', event => { event.stopPropagation(); open(layout) });
+    frame.append(layout);
+  }
+  function dragHandle(handle: HTMLButtonElement, preview: (event: PointerEvent, start: PointerEvent, bounds: DOMRect) => void,
+    commit: () => Promise<void>, reset: () => void): void {
+    handle.addEventListener('pointerdown', start => {
+      if (start.button !== 0) return;
+      start.preventDefault();
+      start.stopPropagation();
+      const gesture = new AbortController();
+      const signal = gesture.signal;
+      const bounds = frame.getBoundingClientRect();
+      let moved = false;
+      let frameRequest = 0;
+      let latest: PointerEvent | undefined;
+      const stop = () => {
+        cancelAnimationFrame(frameRequest);
+        gesture.abort();
+        if (handle.hasPointerCapture(start.pointerId)) handle.releasePointerCapture(start.pointerId);
+      };
+      const abort = () => { stop(); if (moved) reset() };
+      edit?.signal?.addEventListener('abort', abort, { once: true, signal });
+      window.addEventListener('pointermove', event => {
+        if (event.pointerId !== start.pointerId) return;
+        if (!moved) {
+          if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 4) return;
+          moved = true;
+          handle.setPointerCapture(start.pointerId);
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        latest = event;
+        if (!frameRequest) frameRequest = requestAnimationFrame(() => {
+          frameRequest = 0;
+          if (latest) preview(latest, start, bounds);
+        });
+      }, { signal, capture: true });
+      window.addEventListener('pointerup', event => {
+        if (event.pointerId !== start.pointerId) return;
+        event.stopPropagation();
+        if (moved) preview(event, start, bounds);
+        stop();
+        if (moved) void commit().catch(error => { reset(); edit?.failed(error) });
+      }, { signal, capture: true });
+      for (const type of ['pointercancel', 'lostpointercapture'] as const) handle.addEventListener(type, abort, { signal });
+      window.addEventListener('blur', abort, { signal });
+      window.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        abort();
+      }, { signal, capture: true });
+    });
+  }
+  const gripDirections = [[1, 1], [1, 0], [1, -1], [0, -1], [-1, -1], [-1, 0], [-1, 1], [0, 1]] as const;
+  const resizeGrips: { grip: HTMLButtonElement; x: number; y: number }[] = [];
+  const paintResizeCursors = (degrees: number) => {
+    for (const { grip, x, y } of resizeGrips) {
+      const direction = Math.round((Math.atan2(y * flipY, x * flipX) + degrees * Math.PI / 180) / (Math.PI / 4));
+      grip.style.cursor = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][(direction % 4 + 4) % 4]!;
+    }
+  };
+  const dimension = (value: number) => Math.max(4, Math.min(1000, value));
+  const resize = edit.resize;
+  if (resize) for (const [x, y] of gripDirections) {
+    const grip = element('button', 'word-picture-resize');
+    grip.type = 'button';
+    grip.style.left = 50 * (1 + x) + '%';
+    grip.style.top = 50 * (1 + y) + '%';
+    grip.dataset.wordResize = x + ',' + y;
+    resizeGrips.push({ grip, x, y });
+    const location = (y < 0 ? '↑' : y > 0 ? '↓' : '') + (x < 0 ? '←' : x > 0 ? '→' : '');
+    grip.setAttribute('aria-label', x === 1 && y === 1 ? edit.label : edit.label + ' ' + location);
+    controls.append(grip);
+    let nextWidth = width, nextHeight = height;
+    let displacement: { x: number; y: number; centered: boolean } | undefined;
+    dragHandle(grip, (event, start, bounds) => {
+      const page = frame.closest<HTMLElement>('.office-page');
+      const scale = page?.offsetWidth ? page.getBoundingClientRect().width / page.offsetWidth : bounds.width / (width * 4 / 3);
+      const dx = (event.clientX - start.clientX) / scale * .75;
+      const dy = (event.clientY - start.clientY) / scale * .75;
+      const centered = edit.floating === true && (event.ctrlKey || event.metaKey);
+      const factor = centered ? 2 : 1;
+      const dw = x * flipX * (cosine * dx + sine * dy) * factor;
+      const dh = y * flipY * (-sine * dx + cosine * dy) * factor;
+      if (x && y && !event.altKey || event.shiftKey) {
+        const ratio = 1 + (dw * width + dh * height) / (width ** 2 + height ** 2);
+        const bounded = Math.max(4 / Math.min(width, height), Math.min(1000 / Math.max(width, height), ratio));
+        nextWidth = width * bounded;
+        nextHeight = height * bounded;
+      } else {
+        nextWidth = dimension(width + dw);
+        nextHeight = dimension(height + dh);
+      }
+      size(nextWidth, nextHeight);
+      if (edit.floating) {
+        const halfWidth = (nextWidth - width) / 2, halfHeight = (nextHeight - height) / 2;
+        const centerX = centered ? 0 : cosine * x * flipX * halfWidth - sine * y * flipY * halfHeight;
+        const centerY = centered ? 0 : sine * x * flipX * halfWidth + cosine * y * flipY * halfHeight;
+        displacement = { x: centerX - halfWidth, y: centerY - halfHeight, centered };
+        frame.style.translate = displacement.x + 'pt ' + displacement.y + 'pt';
+      }
+    }, () => Math.abs(width - nextWidth) + Math.abs(height - nextHeight) >= .1
+      ? resize(nextWidth, nextHeight, displacement) : Promise.resolve(), () => {
+      frame.style.removeProperty('translate');
+      size(width, height);
+    });
+    grip.addEventListener('keydown', event => {
+      const direction = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+      if (!direction) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const step = direction * (event.shiftKey ? 12 : 2);
+      void resize(dimension(width + step * Math.abs(x)), dimension(height + step * Math.abs(y))).catch(edit.failed);
+    });
+  }
+  paintResizeCursors(rotation);
+  const rotate = edit.rotate;
+  if (rotate) {
+    const rotationGrip = element('button', 'word-picture-rotate');
+    rotationGrip.type = 'button';
+    rotationGrip.setAttribute('aria-label', edit.rotationLabel);
+    rotationGrip.append(icon('rotate-cw'));
+    const angleValue = element('span', 'word-table-resize-value word-picture-angle-value');
+    angleValue.hidden = true;
+    angleValue.setAttribute('aria-hidden', 'true');
+    controls.append(rotationGrip, angleValue);
+    let nextAngle = rotation;
+    const paintAngle = (angle: number) => {
+      surface.style.transform = pictureTransform({ ...drawing, rotation: angle });
+      if (!edit.rotatedFrame) controls.style.transform = 'rotate(' + angle + 'deg)';
+      paintResizeCursors(angle);
+    };
+    dragHandle(rotationGrip, (event, start, bounds) => {
+      const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2;
+      const delta = Math.atan2(event.clientY - y, event.clientX - x) - Math.atan2(start.clientY - y, start.clientX - x);
+      const updated = (rotation + delta * 180 / Math.PI + 720) % 360;
+      nextAngle = event.shiftKey ? Math.round(updated / 15) * 15 % 360 : updated;
+      paintAngle(nextAngle);
+      angleValue.textContent = Number(nextAngle.toFixed(1)) + '°';
+      angleValue.style.rotate = -nextAngle + 'deg';
+      angleValue.hidden = false;
+    }, async () => {
+      angleValue.hidden = true;
+      if (Math.abs(nextAngle - rotation) >= .01) await rotate(nextAngle);
+    }, () => {
+      angleValue.hidden = true;
+      paintAngle(rotation);
+    });
+  }
   if (edit.anchor) {
     const anchor = edit.anchor;
     const handle = element('button', 'word-picture-anchor-handle');
     handle.type = 'button';
     handle.setAttribute('aria-label', anchor.label);
-    handle.append(icon('anchor'));
+    handle.title = anchor.label;
+    handle.disabled = anchor.locked;
+    handle.append(icon(anchor.locked ? 'lock' : 'anchor'));
     frame.append(handle);
-    let pointer: number | undefined;
     let destination: HTMLElement | undefined;
-    const target = (event: PointerEvent) => {
-      destination?.removeAttribute('data-word-anchor-target');
-      destination = anchor.at(event.clientX, event.clientY);
-      if (destination) destination.dataset.wordAnchorTarget = '';
-    };
-    const finish = () => {
-      pointer = undefined;
+    const clearTarget = () => {
       destination?.removeAttribute('data-word-anchor-target');
       destination = undefined;
     };
-    handle.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      pointer = event.pointerId;
-      handle.setPointerCapture(pointer);
-    });
-    handle.addEventListener('pointermove', event => { if (pointer === event.pointerId) target(event) });
-    handle.addEventListener('pointerup', event => {
-      if (pointer !== event.pointerId) return;
-      event.stopPropagation();
-      target(event);
+    if (!anchor.locked) dragHandle(handle, event => {
+      clearTarget();
+      destination = anchor.at(event.clientX, event.clientY);
+      if (destination) destination.dataset.wordAnchorTarget = '';
+    }, async () => {
       const landing = destination;
-      finish();
-      if (landing) void anchor.move(landing).catch(edit.failed);
-    });
-    handle.addEventListener('pointercancel', finish);
-    handle.addEventListener('lostpointercapture', finish);
+      clearTarget();
+      if (landing) await anchor.move(landing);
+    }, clearTarget);
   }
-  return frame;
 }

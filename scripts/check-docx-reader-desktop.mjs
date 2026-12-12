@@ -62,7 +62,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, modifiers, windowsVirtualKeyCode: codes[key] });
   }
   async function enterEdit() {
-    await hit('enter editable Word view', mode('编辑'));
+    if (await evaluate('Boolean(' + query(mode('编辑')) + ')')) await hit('enter editable Word view', mode('编辑'));
     await wait(ribbon, 'Word edit ribbon available');
   }
   async function returnToReader() {
@@ -182,7 +182,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   assert.equal(await evaluate(query(paper(1)) + '.style.backgroundColor'), 'rgb(247, 249, 243)');
   await click(button('护眼色', reading));
   assert.deepEqual(await evaluate(`[getComputedStyle(${query(paper(1))}).backgroundColor,${query(paper(1))}.style.backgroundColor]`),
-    ['rgb(245, 235, 207)', 'rgb(247, 249, 243)']);
+    ['rgb(247, 249, 243)', 'rgb(247, 249, 243)'], 'warm reading tone preserves the authored page background');
   await click(button('护眼色', reading));
   assert.equal(await evaluate(`getComputedStyle(${query(paper(1))}).backgroundColor`), 'rgb(247, 249, 243)');
   const previousTheme = await evaluate('document.documentElement.dataset.theme');
@@ -219,6 +219,8 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await shot('docx-42-outline');
   await click(button('大纲视图', reading));
   await wait(paper(1), 'page flow returns after outline reading');
+  assert.equal(await evaluate('getSelection().toString()'), 'Selected range witness');
+  assert.equal(await evaluate(query(button('大纲视图', reading)) + '.getAttribute("aria-pressed")'), 'false');
   assert.equal(await evaluate(query(paragraph(8)) + '.querySelector("span[hidden]").textContent.trim()'), 'Unsealed draft note');
   assert.doesNotMatch(await evaluate(query(paragraph(8)) + '.innerText'), /Unsealed draft note/u);
   passed('DOCX-R024', 'DOCX-P098');
@@ -226,6 +228,9 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await click(button('网页布局', reading));
   const web = '.document-body article[data-word-layout=web]';
   await wait(web + ' ' + paragraph(20).replace('.document-body ', ''), 'final native paragraph is present in web layout');
+  assert.equal(await evaluate('getSelection().toString()'), 'Selected range witness');
+  assert.equal(await evaluate(query(button('网页布局', reading)) + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await evaluate('document.querySelector(".document-body").isContentEditable'), false);
   assert.equal(await evaluate(`Math.abs(${query(web)}.getBoundingClientRect().width -
     (${query('.document-body')}.clientWidth - 2 * parseFloat(getComputedStyle(${query('.document-body')}).paddingInlineStart))) < 4`), true);
   const wide = await evaluate(query(web) + '.clientWidth');
@@ -236,7 +241,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await frame();
   await click(button('网页布局', reading));
   await wait(paper(1), 'return from web layout to fixed paper geometry');
-  passed('DOCX-R025');
+  passed('DOCX-R025', 'DOCX-013-reader-layout-selection-and-focus');
 
   await click(button('单页查看', reading));
   await jump(readPage, 1);

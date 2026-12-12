@@ -1,8 +1,11 @@
-import { officeLabel, records, stringValue } from './office-ribbon.js';
+import { object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
+import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 
 type WordRange = { start: number; end: number; word: string };
+type WordSpellingTarget = WordRange & { paragraphId: string };
+type GrammarIssue = { start: number; length: number; description: string; suggestions: string[] };
 type AutoCorrectRule = { word: string; replacement: string };
 export type WordProofing = {
   canSuggest: boolean;
@@ -40,6 +43,183 @@ export function wordProofingRange(text: string, start: number, end: number): Wor
     }
   }
   return undefined;
+}
+
+export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getParagraph: (id: string) => Fields | undefined,
+  fallbackLanguage: () => string, cached: Map<string, string[] | null>, flags: Fields) {
+  const desktop = window.mokrew;
+  if (!desktop?.checkSpelling || !CSS.highlights) return;
+  const check = desktop.checkSpelling;
+  const name = 'word-spelling-error';
+  const highlight = new Highlight();
+  const grammar = flags.hideGrammaticalErrors === true ? undefined : mountWordGrammar(signal, getParagraph, fallbackLanguage);
+  const pending = new Map<string, Promise<void>>();
+  let timer = 0;
+  let sequence = 0;
+  const key = (locale: string, word: string) => locale + '\u0000' + word;
+  function pick(block: Fields, offset: number, word: string) {
+    const locale = wordProofingLanguage(wordProofingLocale(block, offset, fallbackLanguage()));
+    let cursor = 0;
+    const run = records(block.runs).find(run => {
+      cursor += stringValue(run.text).length;
+      return offset < cursor;
+    });
+    if (run?.noProof === true || object(run?.style).noProof === true) return;
+    return { locale, key: key(locale, word) };
+  }
+  async function paint(ticket: number) {
+    const viewport = root.getBoundingClientRect();
+    if (!viewport.height || !viewport.width) return;
+    const visible = [...root.querySelectorAll<HTMLElement>('.office-page:not([hidden])')].filter(page => {
+      const rect = page.getBoundingClientRect();
+      return rect.bottom > viewport.top && rect.top < viewport.bottom;
+    });
+    grammar?.paint(visible);
+    if (flags.hideSpellingErrors === true) return;
+    const words = new Map<string, Set<string>>();
+    const marks = visible.flatMap(page => [...page.querySelectorAll<HTMLElement>('p[data-word-paper-text]')].flatMap(node => {
+      const block = getParagraph(node.dataset.paragraph ?? '');
+      if (!block || node.closest('.word-page-story, .word-page-notes, [data-word-control-id], .word-text-box')) return [];
+      const fragment = { start: wordFragmentStart(node), end: wordFragmentEnd(node) };
+      return [...stringValue(block.text).matchAll(wordToken)].flatMap(match => {
+        const start = match.index, end = start + match[0].length;
+        if (start < fragment.start || end > fragment.end || match[0].length > 128) return [];
+        const term = pick(block, start, match[0]);
+        if (!term) return [];
+        if (!cached.has(term.key) && !pending.has(term.key)) {
+          const batch = words.get(term.locale) ?? new Set();
+          batch.add(match[0]);
+          words.set(term.locale, batch);
+        }
+        return [{ node, start, end, word: match[0], key: term.key }];
+      });
+    }));
+    for (const [locale, batch] of words) {
+      const unique = [...batch];
+      for (let index = 0; index < unique.length; index += 96) {
+        const page = unique.slice(index, index + 96);
+        const task = check(page, locale).then(results => {
+          const suggestions = new Map(results.map(item => [item.word, item.suggestions]));
+          for (const word of page) cached.set(key(locale, word), suggestions.get(word) ?? null);
+        }).catch(() => {}).finally(() => {
+          for (const word of page) pending.delete(key(locale, word));
+        });
+        for (const word of page) pending.set(key(locale, word), task);
+      }
+    }
+    await Promise.all(new Set(marks.flatMap(mark => pending.get(mark.key) ?? [])));
+    if (signal.aborted || ticket !== sequence || !root.getBoundingClientRect().height) return;
+    highlight.clear();
+    for (const { node, start, end, word, key } of marks) {
+      if (!node.isConnected || !Array.isArray(cached.get(key))) continue;
+      const first = wordTextPoint(node, start), last = wordTextPoint(node, end);
+      const range = new Range();
+      range.setStart(first.node, first.offset);
+      range.setEnd(last.node, last.offset);
+      if (range.toString() === word) highlight.add(range);
+    }
+    CSS.highlights.set(name, highlight);
+  }
+  const refresh = () => {
+    window.clearTimeout(timer);
+    const ticket = ++sequence;
+    timer = window.setTimeout(() => void paint(ticket), 220);
+  };
+  const observer = new ResizeObserver(refresh);
+  observer.observe(root);
+  root.addEventListener('scroll', refresh, { signal, passive: true });
+  signal.addEventListener('abort', () => {
+    window.clearTimeout(timer);
+    observer.disconnect();
+    if (CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
+  }, { once: true });
+  refresh();
+  return { refresh, grammar: grammar?.choices, choices(target: WordSpellingTarget) {
+    const block = getParagraph(target.paragraphId);
+    const term = block && pick(block, target.start, target.word);
+    return term ? cached.get(term.key) : undefined;
+  } };
+}
+
+function mountWordGrammar(signal: AbortSignal, getParagraph: (id: string) => Fields | undefined, fallbackLanguage: () => string) {
+  const check = window.mokrew?.checkWordGrammar;
+  if (!check) return;
+  const name = 'word-grammar-error';
+  const highlight = new Highlight();
+  const cache = new Map<string, Promise<GrammarIssue[]>>();
+  let sequence = 0;
+  const key = (value: string, locale: string) => locale + '\u0000' + value;
+  function sample(id: string) {
+    const block = getParagraph(id);
+    const value = stringValue(block?.text);
+    if (!value.trim() || value.length > 3_000 || records(block?.runs).some(item => item.noProof === true || item.field
+      || item.revision || item.contentControl || item.math || item.drawing)) return;
+    const locale = wordProofingLanguage(wordProofingLocale(block, 0, fallbackLanguage()));
+    return { value, locale, key: key(value, locale) };
+  }
+  let drawn = new Map<string, { source: string; issues: GrammarIssue[] }>();
+  signal.addEventListener('abort', () => {
+    if (CSS.highlights.get(name) === highlight) CSS.highlights.delete(name);
+  }, { once: true });
+  return {
+    async paint(pages: HTMLElement[]) {
+      const ticket = ++sequence;
+      const needed = new Map<string, Map<string, string>>();
+      const paragraphs = pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('p[data-word-paper-text]')]
+        .flatMap(node => {
+          if (node.closest('.word-page-story, .word-page-notes, [data-word-control-id], .word-text-box')) return [];
+          const id = node.dataset.paragraph!;
+          const data = sample(id);
+          if (!data) return [];
+          if (!cache.has(data.key)) {
+            const group = needed.get(data.locale) ?? new Map();
+            group.set(data.key, data.value);
+            needed.set(data.locale, group);
+          }
+          return [{ node, id, data }];
+        }));
+      for (const [locale, group] of needed) {
+        const requests = [...group];
+        for (let index = 0; index < requests.length; index += 24) {
+          const batch = requests.slice(index, index + 24);
+          const pending = check(batch.map(([, value]) => value), locale).catch(() => [] as GrammarIssue[][]);
+          for (const [index, [id]] of batch.entries()) cache.set(id, pending.then(results => results[index] ?? []));
+        }
+      }
+      const result = await Promise.all(paragraphs.map(async item => ({ ...item, issues: await cache.get(item.data.key) ?? [] })));
+      if (signal.aborted || ticket !== sequence) return;
+      for (const stored of cache.keys()) {
+        if (cache.size <= 160) break;
+        cache.delete(stored);
+      }
+      drawn = new Map();
+      highlight.clear();
+      for (const { node, id, data, issues } of result) {
+        if (!node.isConnected || sample(id)?.key !== data.key || !issues.length) continue;
+        drawn.set(id, { source: data.key, issues });
+        for (const { start, length } of issues) {
+          const end = start + length;
+          if (length <= 0 || start < wordFragmentStart(node) || end > wordFragmentEnd(node)) continue;
+          const first = wordTextPoint(node, start), last = wordTextPoint(node, end);
+          const range = new Range();
+          range.setStart(first.node, first.offset);
+          range.setEnd(last.node, last.offset);
+          if (range.toString() === data.value.slice(start, end)) highlight.add(range);
+        }
+      }
+      CSS.highlights.set(name, highlight);
+    },
+    choices(paragraphId: string, offset: number) {
+      const current = sample(paragraphId);
+      const saved = drawn.get(paragraphId);
+      if (!current || !saved || saved.source !== current.key) return;
+      const issue = saved.issues.find(({ start, length }) => start <= offset && offset < start + length);
+      if (!issue) return;
+      const { start, length, description, suggestions } = issue;
+      return { candidate: { paragraphId, start, end: start + length, word: current.value.slice(start, start + length) },
+        description, suggestions };
+    },
+  };
 }
 
 function rules(key: string): AutoCorrectRule[] {

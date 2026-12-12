@@ -5,10 +5,25 @@ import type { OfficeView } from './office-workbench.js';
 import { renderWordArt, wordInsertArtTool, wordArtRibbon } from './word-art.js';
 export { wordInsertArtTool };
 
-type TextBoxFlow = Map<string, Fields[]>;
+type TextBoxFragment = {
+  paragraph: Fields;
+  source: Fields;
+  drawingId: string;
+  index: number;
+  offset: number;
+  editable: boolean;
+};
+type TextBoxFlow = Map<string, TextBoxFragment[]>;
 const measure = (point: number) => (point * 4 / 3) + 'px';
 const size = (run: Fields) => Math.max(1, Math.min(300, numeric(run.fontSize) || 11));
 const boxId = (drawing: Fields) => stringValue(drawing.id);
+
+function textBoxParagraphs(drawing: Fields): TextBoxFragment[] {
+  const box = object(drawing.box);
+  return records(box.paragraphs).map((paragraph, index) => ({
+    paragraph, source: paragraph, drawingId: stringValue(drawing.drawingId), index, offset: 0, editable: box.editable === true,
+  }));
+}
 
 export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
   const flows: TextBoxFlow = new Map();
@@ -33,7 +48,7 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
   for (const boxes of chain.values()) {
     const ordered = boxes.toSorted((a, b) => numeric(object(a.box).sequence) - numeric(object(b.box).sequence));
     if (ordered.length < 2 || ordered.some((item, index) => object(item.box).sequence !== index || object(item.box).direction !== 'horz')) continue;
-    const remaining = records(object(ordered[0]?.box).paragraphs).slice();
+    const remaining = textBoxParagraphs(ordered[0]!);
     for (const [index, drawing] of ordered.entries()) {
       if (index === ordered.length - 1) {
         flows.set(boxId(drawing), remaining.slice());
@@ -42,13 +57,17 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
       const insets = object(object(drawing.box).insets);
       const width = (numeric(drawing.width) - numeric(insets.left) - numeric(insets.right) - 2) * 4 / 3;
       let room = (numeric(drawing.height) - numeric(insets.top) - numeric(insets.bottom) - 2) * 4 / 3;
-      const part = [];
+      const part: TextBoxFragment[] = [];
       while (remaining.length && room > 0 && width > 0) {
-        const result = fitTextBoxParagraph(painter, remaining[0]!, width, room);
+        const current = remaining[0]!;
+        const result = fitTextBoxParagraph(painter, current.paragraph, width, room);
         if (!result.taken) break;
-        part.push(result.taken);
+        part.push({ ...current, paragraph: result.taken });
         room -= result.height;
-        if (result.left) { remaining[0] = result.left; break }
+        if (result.left) {
+          remaining[0] = { ...current, paragraph: result.left, offset: current.offset + result.length };
+          break;
+        }
         remaining.shift();
       }
       flows.set(boxId(drawing), part);
@@ -88,10 +107,11 @@ function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, w
     if (split < text.length) second.push({ ...run, text: text.slice(split) });
     offset += text.length;
   }
-  return { taken: { ...paragraph, runs: first }, left: { ...paragraph, runs: second }, height: allowed * line };
+  return { taken: { ...paragraph, runs: first }, left: { ...paragraph, runs: second }, length: limit, height: allowed * line };
 }
 
-export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow): HTMLElement {
+export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
+  paperParagraph?: (element: HTMLElement, fragment: TextBoxFragment) => void): HTMLElement {
   const authored = object(drawing.box);
   const insets = object(authored.insets);
   const frame = element('span', 'word-text-box');
@@ -122,7 +142,8 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow): HTMLElem
   if (authored.edge === 'ctr') frame.style.justifyContent = 'center';
   else if (authored.edge === 'b') frame.style.justifyContent = 'flex-end';
   frame.append(block);
-  for (const paragraph of flows.get(boxId(drawing)) ?? records(authored.paragraphs)) {
+  for (const fragment of flows.get(boxId(drawing)) ?? textBoxParagraphs(drawing)) {
+    const { paragraph } = fragment;
     const row = element('span', 'word-text-box-paragraph');
     if (authored.wrap === false) row.style.whiteSpace = 'pre';
     const align = stringValue(paragraph.alignment);
@@ -130,19 +151,26 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow): HTMLElem
     for (const run of records(paragraph.runs)) {
       const span = element('span', '', stringValue(run.text));
       span.style.fontSize = measure(size(run));
+      if (run.fontFamily) span.style.fontFamily = stringValue(run.fontFamily);
       if (run.color) span.style.color = stringValue(run.color);
       if (run.bold) span.style.fontWeight = 'bold';
       if (run.italic) span.style.fontStyle = 'italic';
       row.append(span);
     }
     if (!row.textContent) row.append(element('br'));
+    if (fragment.editable && fragment.drawingId) paperParagraph?.(row, fragment);
     block.append(row);
   }
   return frame;
 }
 
-export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterParagraphId: string) {
+export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterParagraphId: string, place?: () => void) {
   const tools = view.tools;
+  if (place) {
+    const trigger = tools.action(['插入文本框', 'Insert text box'], 'square-pen', place, { disabled });
+    trigger.dataset.wordInsertTextBox = '';
+    return trigger;
+  }
   return tools.form(['插入文本框', 'Insert text box'], 'square-pen', [
     { id: 'name', label: ['名称', 'Name'], value: tools.label(['文本框', 'Text box']) },
     { id: 'text', label: ['文本', 'Text'], type: 'textarea' },

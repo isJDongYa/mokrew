@@ -25,7 +25,7 @@ function tokensFor(paragraph: HTMLElement): Token[] {
   return result;
 }
 
-export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElement, area: Area, obstacles: readonly WordFloatingPlacement[]) {
+export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElement, area: Area, obstacles: readonly WordFloatingPlacement[], scale = 1) {
   const sources = obstacles.filter(item => item.anchor.wrap !== 'none'
     && item.y - item.height - item.distances.top < area.top + area.height
     && item.y + item.height * 2 + item.distances.bottom > area.top);
@@ -59,7 +59,7 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
   }
   function measure(start: number, end: number): number {
     sample.replaceChildren(contents(start, end));
-    return sample.getBoundingClientRect().width;
+    return sample.getBoundingClientRect().width / scale;
   }
   function fit(start: number, max: number, width: number) {
     let low = start;

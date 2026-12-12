@@ -187,7 +187,14 @@ function patchDrawingExtent(placement, width, height) {
         setOoxmlAttribute(extent, ooxmlName('', 'cx', ''), String(pointsToEmu(width)));
     if (height !== undefined)
         setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(pointsToEmu(height)));
-    for (const transformExtent of descendantElementsByLocalName(placement, 'ext')) {
+    const graphicData = descendantElementsByLocalName(placement, 'graphicData')[0];
+    const group = graphicData && childOoxmlElements(graphicData).find(node => node.name.localName === 'wgp');
+    const groupTransform = group && childOoxmlElements(group)
+        .find(node => node.name.localName === 'grpSpPr');
+    // Resizing a group changes its parent viewport, leaving each child's transform and the group's chExt intact.
+    const transformExtents = group ? (groupTransform ? descendantElementsByLocalName(groupTransform, 'ext') : [])
+        : descendantElementsByLocalName(placement, 'ext');
+    for (const transformExtent of transformExtents) {
         if (getOoxmlAttribute(transformExtent, undefined, 'cx') === undefined
             && getOoxmlAttribute(transformExtent, undefined, 'cy') === undefined)
             continue;

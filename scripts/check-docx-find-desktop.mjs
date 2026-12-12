@@ -37,11 +37,15 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   const set = (label, value) => evaluate('(() => {' +
     ' const node=' + query(control(label)) + '; node.value=' + JSON.stringify(value) +
     '; node.dispatchEvent(new Event("input",{bubbles:true})); })()');
-  const selectText = (selector, first, start, last, end) => evaluate('(() => {' +
-    'const node=' + query(selector) + '; const a=node.children[' + first + '].firstChild;' +
-    'const b=node.children[' + last + '].firstChild; node.focus({preventScroll:true});' +
-    'getSelection().setBaseAndExtent(a,' + start + ',b,' + end + ');' +
-    'node.dispatchEvent(new PointerEvent("pointerup",{bubbles:true,button:0})); })()');
+  const selectText = async (selector, first, start, last, end) => {
+    await evaluate(`(() => {
+      const node = ${query(selector)};
+      node.scrollIntoView({ block: 'center', inline: 'nearest' });
+      node.closest('.document-body').focus({ preventScroll: true });
+      getSelection().setBaseAndExtent(node.children[${first}].firstChild,${start},node.children[${last}].firstChild,${end});
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+    })()`);
+  };
   async function run(queryText, count, replace = false) {
     await set('查找内容', queryText);
     await click(button(replace ? '预览替换范围' : '查找'));
@@ -55,6 +59,14 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   await until(() => exists(activeRibbon), 'Word editor is shown');
   await clickOpen('高级查找');
   await run('Valve',7);
+  await until(() => evaluate('CSS.highlights.get("echo-word-find-all")?.size === 7'), 'all seven matches have paper backgrounds');
+  await mouseClick(button('下一处匹配'));
+  await until(() => evaluate('Boolean(document.querySelector(".word-find-outline span"))'), 'selecting the next result paints the paper outline');
+  await mouseClick(button('下一处匹配'));
+  assert.equal(await evaluate(query(excerpt + ':nth-child(2)') + '.getAttribute("aria-selected")'),'true');
+  await mouseClick(button('上一处匹配'));
+  assert.equal(await evaluate(query(excerpt + ':nth-child(1)') + '.getAttribute("aria-selected")'),'true');
+  await shot('docx-50-all-find-hits-and-active-outline');
   await click(control('区分大小写'));
   await run('Valve',3);
   assert.deepEqual(await readMarks(), ['Valve','Valve','Valve']);
@@ -65,8 +77,16 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   assert.ok(!(await readMarks()).includes('Valves'));
   passed('DOCX-E059');
   await click(button('关闭'));
+  await until(() => evaluate('!document.querySelector("dialog.word-advanced-find") && !CSS.highlights.has("echo-word-find-all")'),
+    'the old search fully exits before choosing a new paper range');
 
   await selectText(paragraph(4),0,0,0,5);
+  await until(() => evaluate('getSelection().toString() === "Valve"'), 'the paper selection contains one authored run').catch(async error => {
+    console.error(await evaluate(`({ selection: getSelection().toString(), active: document.activeElement?.outerHTML.slice(0, 160),
+      paragraph: ${query(paragraph(4))}?.outerHTML.slice(0, 450) })`));
+    await shot('docx-find-paper-format-selection-diagnostic');
+    throw error;
+  });
   await clickOpen('高级查找');
   assert.equal(await evaluate(query(control('所选格式')) + '.disabled'), false);
   await click(control('所选格式'));
@@ -96,14 +116,17 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   assert.match(await evaluate(query(excerpt) + '.innerText'),/Cedar archive Signal above the inlet/u);
   await click(excerpt);
   assert.equal(await evaluate('getSelection().anchorNode?.parentElement.closest("[data-word-story=header]")?.tagName'), 'HEADER');
+  assert.equal(await evaluate('CSS.highlights.has("echo-word-find")'), true);
   passed('DOCX-E062');
   await click(button('关闭'));
+  await until(() => evaluate('!CSS.highlights.has("echo-word-find") && !CSS.highlights.has("echo-word-find-all")'
+    + ' && !document.querySelector(".word-find-outline")'), 'closing the search clears both paper highlight layers');
 
   await selectText(paragraph(9),0,0,1,'distinct accent'.length);
   await until(() => evaluate(query(ribbonButton('加粗')) + '?.getAttribute("aria-pressed") === "mixed"'), 'Word bold button shows mixed character properties');
-  assert.equal(await evaluate(query(activeRibbon + ' select[aria-label="字体"]') + '.value'),'混合');
-  assert.equal(await evaluate(query(activeRibbon + ' select[aria-label="字号"]') + '.value'),'混合');
-  assert.equal(await evaluate(query(activeRibbon + ' [data-word-mixed-color] input') + '.getAttribute("aria-description")'),'混合');
+  assert.equal(await evaluate(query(activeRibbon + ' input[aria-label="字体"]') + '.value'),'混合');
+  assert.equal(await evaluate(query(activeRibbon + ' input[aria-label="字号"]') + '.value'),'混合');
+  assert.equal(await evaluate(query(activeRibbon + ' [data-word-mixed-color]') + '.getAttribute("aria-description")'),'混合');
   passed('DOCX-E066');
 
   await clickOpen('替换文字');
@@ -114,6 +137,8 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   await click(excerpt + ':nth-child(3)');
   await click(button('替换所选'));
   await equals(3,'Cross left: valve // gate // valve.');
+  await until(() => evaluate('CSS.highlights.get("echo-word-find-all")?.size === 3'
+    + ' && !document.querySelector(".word-find-outline")'), 'replacement refreshes all matches and invalidates the previous outline');
   assert.equal(await body(2),'Valve valve Valves');
   passed('DOCX-E063');
 

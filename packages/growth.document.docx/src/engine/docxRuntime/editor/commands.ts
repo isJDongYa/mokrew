@@ -50,7 +50,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.editPageStory') {
     const section = ast.word.sections.find(section => section.id === command.sectionId);
     if (command.action !== 'oddEven' && !section) throw new Error(`DOCX section does not exist: ${command.sectionId}`);
-    if (ast.word.trackChanges && ['setText', 'insertPageNumber'].includes(command.action)) {
+    if (ast.word.trackChanges && ['setText', 'editRange', 'insertPageNumber'].includes(command.action)) {
       throw new Error('Turn off change tracking before editing DOCX page story contents');
     }
     return reparseWordChange(ast, command, section?.meta.nodeId ?? ast.meta.nodeId, 'replace');
@@ -227,6 +227,13 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   const sectionBreak = prepareDocxBreakEdit(ast, command);
   if (sectionBreak) return sectionBreak;
   if (command.kind === 'word.setRunFormat') return formatRunSelection(ast, command);
+  if (command.kind === 'word.setHyperlinkTarget') {
+    const found = findParagraph(ast.word.blocks, command.paragraphId);
+    if (!found || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('The Word hyperlink requires an editable paragraph without change tracking');
+    }
+    return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+  }
   if (command.kind === 'word.setParagraphColumnBreak') {
     const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);
     if (!location || location.container !== ast.word.blocks) throw new Error('DOCX paragraph column breaks require a body paragraph');
@@ -252,7 +259,12 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (command.kind === 'word.replaceFoundRanges') return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
     const found = findParagraph(ast.word.blocks, command.paragraphId);
     if (!found) throw new Error('Word paragraph was not found');
-    return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+    const change = reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+    if (command.kind !== 'word.splitAtSelection' || command.followNextStyle !== true) return change;
+    const style = ast.word.styleSheet?.styles.find(style => style.id === found.paragraph.styleId && style.type === 'paragraph');
+    const next = style?.nextStyle;
+    const nextParagraphStyle = next && next !== style.id && command.endOffset === found.paragraph.text.length ? next : undefined;
+    return Object.freeze({ ...change, writeCommand: { ...command, nextParagraphStyle } });
   }
   if (isWordTableContentEdit(command)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before reorganizing DOCX table content');
@@ -265,6 +277,12 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const table = typeof command.tableId === 'string' && findTable(ast.word.blocks, command.tableId);
     if (!table) throw new Error(`DOCX table was not found: ${command.tableId}`);
     if (ast.word.trackChanges && isWordTableLayoutEdit(command)) throw new Error('Turn off change tracking before changing DOCX table layout');
+    if (command.kind === 'word.reorderTableBand' && ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('此 Word 文档已启用保护，无法拖动重排行列。');
+    }
+    if (command.kind === 'word.setTableBorderEdge' && ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('The Word table border is not editable');
+    }
     return reparseWordChange(ast, command, table.meta.nodeId, 'replace');
   }
   if (ast.word.trackChanges && ['word.setParagraph', 'word.setParagraphs', 'word.setParagraphFormat'].includes(command.kind)) {
@@ -275,6 +293,13 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (ast.word.trackChanges) return undefined;
   const note = applyDocxNoteCommand(ast, command);
   if (note) return note;
+  if (command.kind === 'word.editNoteRange') {
+    const notes = command.noteType === 'footnote' ? ast.word.footnotes : command.noteType === 'endnote' ? ast.word.endnotes : [];
+    if (ast.word.settings?.documentProtection?.enforcement || !notes.some(item => item.id === command.noteId)) {
+      throw new Error('The Word note is not editable');
+    }
+    return reparseWordChange(ast, command, 'docx:' + command.noteType + ':' + command.noteId, 'replace');
+  }
   const paragraphLifecycle = prepareDocxParagraphLifecycleEdit(ast, command);
   if (paragraphLifecycle) return paragraphLifecycle;
   const blockStructure = prepareDocxBlockMove(ast, command);
@@ -284,6 +309,12 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setTableProperties') return setTableProperties(ast, command);
   if (command.kind === 'word.setTableRowProperties') return setTableRowProperties(ast, command);
   if (command.kind === 'word.setTableCellProperties') return setTableCellProperties(ast, command);
+  if (command.kind === 'word.patchTableCellBorders') {
+    const table = findTable(ast.word.blocks, command.tableId);
+    const cell = table?.rows.flatMap(row => row.cells).find(item => item.id === command.cellId);
+    if (!cell || ast.word.settings?.documentProtection?.enforcement) throw new Error('The Word table border is not editable');
+    return reparseWordChange(ast, command, cell.meta.nodeId, 'replace');
+  }
   if (command.kind === 'word.setDocumentTheme') {
     const change = wordThemeRequest(command);
     if (!Object.keys(change.colors).length && !Object.keys(change.fonts).length && !change.colorName && !change.fontName) {

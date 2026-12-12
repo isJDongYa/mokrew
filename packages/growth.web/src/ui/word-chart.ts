@@ -1,26 +1,30 @@
 import { element } from './dom.js';
-import { renderOfficeChart } from './office-chart.js';
+import { renderOfficeChart, type OfficeChartRegion } from './office-chart.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
+import { bindWordChartParts, type WordChartPartOptions } from './word-chart-parts.js';
 
-export function renderWordChart(drawing: Fields, unavailable: string): HTMLElement {
+export function renderWordChart(drawing: Fields, unavailable: string, edit?: WordChartPartOptions): HTMLElement {
   const chart = object(drawing.chart);
   const plots = records(chart.plots);
   const supported = chart.format === 'classic' && plots.length === 1
     && (['line', 'pie'].includes(stringValue(plots[0]?.type)) || plots[0]?.type === 'bar' && plots[0]?.direction === 'column')
     && !['stacked', 'percentStacked'].includes(stringValue(plots[0]?.grouping));
   const frame = element('span', 'word-chart');
+  if (edit) frame.contentEditable = 'false';
   frame.style.width = (numeric(drawing.width) || 480) + 'pt';
   frame.style.height = (numeric(drawing.height) || 240) + 'pt';
   if (supported && records(plots[0]?.series).some(series => Array.isArray(series.values) && series.values.length)) {
-    const canvas = renderOfficeChart({ ...chart, name: drawing.name, seriesLegend: true });
+    const regions: OfficeChartRegion[] | undefined = edit && [];
+    const canvas = renderOfficeChart({ ...chart, name: drawing.name, seriesLegend: true }, undefined, regions);
     const image = element('img');
     image.src = canvas.toDataURL();
     image.alt = canvas.getAttribute('aria-label') ?? '';
     image.draggable = false;
     if (drawing.alt) image.setAttribute('aria-description', stringValue(drawing.alt));
     frame.append(image);
+    if (edit && regions?.length) bindWordChartParts(frame, regions, plots[0]?.type === 'pie' ? { ...edit, moveLegend: undefined } : edit);
   } else {
     const placeholder = element('span', 'word-chart-fallback', stringValue(chart.title || drawing.name) || unavailable);
     placeholder.setAttribute('role', 'img');

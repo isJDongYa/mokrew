@@ -1,12 +1,13 @@
 type Point = { node: Node; offset: number };
 type Inline = { node: Text | HTMLElement; length: number };
+export type WordInlinePictureBoundary = { id: string; side: 'before' | 'after' };
 
 function inlineParts(root: Node): Inline[] {
   const parts: Inline[] = [];
   function collect(node: Node): void {
     if (node instanceof Text) {
       if (node.length) parts.push({ node, length: node.length });
-    } else if (node instanceof HTMLElement && (node.hasAttribute('data-word-inline-length') || node.tagName === 'BR')) {
+    } else if (node instanceof HTMLElement && (node !== root && node.hasAttribute('data-word-inline-length') || node.tagName === 'BR')) {
       parts.push({ node, length: Number(node.dataset.wordInlineLength) || 0 });
     } else {
       for (const child of node.childNodes) collect(child);
@@ -17,6 +18,7 @@ function inlineParts(root: Node): Inline[] {
 }
 
 const sourceLength = (root: Node) => inlineParts(root).reduce((length, part) => length + part.length, 0);
+const inlinePictures = '[data-word-picture][data-word-inline-length="0"]:not([data-word-floating-anchor])';
 export const wordFragmentStart = (paragraph: HTMLElement) => Number(paragraph.dataset.wordFragmentStart) || 0;
 export const wordFragmentEnd = (paragraph: HTMLElement) => wordFragmentStart(paragraph) + sourceLength(paragraph);
 
@@ -24,7 +26,7 @@ export function wordSourceOffset(paragraph: HTMLElement, point: Point): number {
   const range = document.createRange();
   range.selectNodeContents(paragraph);
   const atomic = (point.node instanceof Element ? point.node : point.node.parentElement)?.closest('[data-word-inline-length]');
-  if (atomic && paragraph.contains(atomic)) range.setEndBefore(atomic);
+  if (atomic && atomic !== paragraph && paragraph.contains(atomic)) range.setEndBefore(atomic);
   else range.setEnd(point.node, point.offset);
   return wordFragmentStart(paragraph) + sourceLength(range.cloneContents());
 }
@@ -34,7 +36,31 @@ function edge(node: Node, after: boolean): Point {
   return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, node) + Number(after) };
 }
 
-export function wordTextPoint(paragraph: HTMLElement, offset: number): Point {
+export function wordInlinePictureBoundary(paragraph: HTMLElement, point: Point, offset: number): WordInlinePictureBoundary | undefined {
+  if (!paragraph.querySelector(inlinePictures)) return;
+  const caret = document.createRange();
+  caret.setStart(point.node, point.offset);
+  caret.collapse(true);
+  let previous: WordInlinePictureBoundary | undefined;
+  for (const picture of paragraph.querySelectorAll<HTMLElement>(inlinePictures)) {
+    const id = picture.dataset.wordPicture;
+    if (!id) continue;
+    const left = edge(picture, false);
+    if (wordSourceOffset(paragraph, left) !== offset) continue;
+    const boundary = document.createRange();
+    boundary.setStart(left.node, left.offset);
+    boundary.collapse(true);
+    if (caret.compareBoundaryPoints(Range.START_TO_START, boundary) <= 0) return { id, side: 'before' };
+    previous = { id, side: 'after' };
+  }
+  return previous;
+}
+
+export function wordTextPoint(paragraph: HTMLElement, offset: number, boundary?: WordInlinePictureBoundary): Point {
+  if (boundary) {
+    const picture = paragraph.querySelector<HTMLElement>(inlinePictures + '[data-word-picture="' + CSS.escape(boundary.id) + '"]');
+    if (picture) return edge(picture, boundary.side === 'after');
+  }
   let remaining = Math.max(0, offset - wordFragmentStart(paragraph));
   let last: Point = { node: paragraph, offset: 0 };
   for (const { node, length } of inlineParts(paragraph)) {
@@ -124,6 +150,9 @@ export function planWordParagraphSplit(paragraph: HTMLElement, probe: HTMLElemen
       part.replaceChildren(prefixRange().extractContents());
       paragraph.dataset.wordFragmentStart = String(continuation);
       paragraph.removeAttribute('data-list-marker');
+      for (const name of ['hard-break-before', 'hard-break-paragraph', 'hard-break-ordinal', 'section-break-before']) {
+        paragraph.removeAttribute('data-word-' + name);
+      }
       paragraph.style.marginTop = '0px';
       paragraph.style.textIndent = '0px';
       return part;
