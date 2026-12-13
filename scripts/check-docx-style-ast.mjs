@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
@@ -165,4 +165,78 @@ test('a Strict DOCX creates linked theme and style parts in one transaction', as
   verify(reopened.ast());
   assert.deepEqual((await reopened.validateSchema()).issues, []);
   witness('docx-37-strict-style-theme-ast.docx', saved);
+});
+
+test('DOCX-K-085 removal of explicit false restores live inheritance on 18, through two cold saves',()=>{
+  const name='docx-18-named-style-inheritance.docx';
+  const s=open(name);
+  const bold=session=>paragraph(session.ast(),'Transfer entry').runs.map(run=>run.bold);
+  assert.deepEqual(bold(s),[false,true,false]);
+  assert.equal(style(s.ast(),'MeasurementBase').runFormat.bold,true);
+  const clear={kind:'word.updateStyle',styleId:'TransferNote',runFormat:{bold:null}};
+  const original=s.ast();
+  s.apply(clear);
+  assert.deepEqual(bold(s),[true,true,true]);
+  assert.ok(!Object.hasOwn(style(s.ast(),'TransferNote').runFormat,'bold'));
+  assert.ok(s.undo());assert.strictEqual(s.ast(),original);
+  assert.ok(s.redo());assert.deepEqual(bold(s),[true,true,true]);
+  const one=s.save(), reopened=open(name,one);
+  assert.deepEqual(bold(reopened),bold(s));
+  const p=paragraph(reopened.ast(),'Transfer entry');
+  const direct={kind:'word.setRunFormat',paragraphId:p.id,startOffset:0,endOffset:1};
+  reopened.apply({...direct,format:{bold:false}});
+  assert.equal(paragraph(reopened.ast(),'Transfer entry').runs[0].directFormat.bold,false);
+  reopened.apply({...direct,format:{clear:true}});
+  const cleared=paragraph(reopened.ast(),'Transfer entry').runs[0];
+  assert.equal(cleared.bold,true);
+  assert.equal(Object.hasOwn(cleared.directFormat,'bold'),false);
+  reopened.apply({kind:'word.updateStyle',styleId:'MeasurementBase',runFormat:{bold:false}});
+  const after=bold(reopened);
+  assert.equal(after[0],false);assert.equal(after.at(-1),false);
+  assert.equal(after.filter(Boolean).length,1);
+  assert.ok(reopened.undo());assert.ok(bold(reopened).every(Boolean));
+  assert.ok(reopened.redo());assert.deepEqual(bold(reopened),after);
+  const two=reopened.save(), cold=open(name,two);
+  // Source byte spans change when edited XML is emitted. All logical IDs,
+  // authored properties, inheritance and content must be identical.
+  const semantic=s=>JSON.parse(JSON.stringify(s.ast().word,(key,value)=>key==='sourceSpan'?undefined:value));
+  assert.deepEqual(semantic(cold),semantic(reopened));
+  assert.deepEqual(bold(cold),after);
+  witness('18-inherited.docx',one);witness('18-parent-changed.docx',two);
+  for(const session of [s,reopened,cold])session.close();
+});
+
+test('DOCX-K-086 diagnostics for cyclic, missing, duplicate and incompatible style references on a copy of 18',()=>{
+  const name='docx-18-named-style-inheritance.docx',entries=unzipSync(source(name)),part='word/styles.xml';
+  const definition=(id,parent)=>'<w:style w:type="paragraph" w:styleId="'+id+'"><w:name w:val="'+id+'"/><w:basedOn w:val="'+parent+'"/></w:style>';
+  const extra=[['LoopA','LoopB'],['LoopB','LoopA'],['Orphan','Lost'],['Conflict','Normal'],
+    ['Conflict','TransferNote'],['WrongKind','ReadingEmphasis']].map(args=>definition(...args)).join('');
+  entries[part]=Buffer.from(raw(entries[part]).replace('</w:styles>',extra+'</w:styles>'));
+  const sample=Buffer.from(zipSync(entries)),session=open(name,sample),reference=open(name);
+  const query=(s,id)=>s.read({scope:'styles',id}).word.style;
+  const validate=s=>{
+    for(const id of ['LoopA','LoopB'])assert.equal(query(s,id).inheritanceCycle,true);
+    assert.equal(query(s,'Conflict').duplicateId,true);
+    assert.equal(query(s,'WrongKind').invalidParentType,'ReadingEmphasis');
+    assert.equal(query(s,'Orphan').missingParent,'Lost');
+    assert.deepEqual(paragraph(s.ast(),'Transfer entry').runs,paragraph(reference.ast(),'Transfer entry').runs);
+  };
+  validate(session);
+  const before=session.ast();
+  const rename={kind:'word.updateStyle',styleId:'TransferNote',name:'交班记录'};
+  for(const command of [{...rename,styleId:'Conflict'},{...rename,basedOn:'Conflict'}]){
+    assert.throws(()=>session.apply(command),{code:'docx-ambiguous-style',styleId:'Conflict'});
+    assert.strictEqual(session.ast(),before);
+  }
+  session.apply(rename);
+  assert.equal(query(session,'TransferNote').name,rename.name);
+  assert.ok(session.undo());assert.strictEqual(session.ast(),before);
+  assert.ok(session.redo());validate(session);
+  const saved=session.save(),cold=open(name,saved);
+  validate(cold);
+  assert.equal(query(cold,'TransferNote').name,rename.name);
+  assert.equal(paragraph(cold.ast(),'Transfer entry').styleId,'TransferNote');
+  assert.equal((raw(unzipSync(saved)[part]).match(/w:styleId="Conflict"/gu)??[]).length,2);
+  witness('18-style-graph.docx',saved);
+  for(const s of [session,cold,reference])s.close();
 });

@@ -5,6 +5,7 @@ import { openSheetSolver, type SheetSolverPlan } from './sheet-solver.js';
 import { openSheetWhatIf } from './sheet-what-if.js';
 import { openSheetFormulaGroup } from './sheet-formula-group.js';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
+import { mapWordPoint, mapWordComposition, type WordPositionChange } from '@mokrew/document/docx/positions';
 import { wordLogicalRevisions, wordRevisionMembers, type WordRevisionRange } from '@mokrew/document/docx/revision-selection';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wordSaveConflictCode, xlsxSaveConflictCode } from '@mokrew/contracts/document-version';
@@ -358,6 +359,7 @@ const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>()
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
 type WordPaperChange = {
   command: Fields;
+  typingGroup?:string;
   selection: WordSelectionChange;
   canRestore: () => boolean;
   committed: (revision: number) => void;
@@ -440,6 +442,8 @@ function pdfSelectionCaption(selection: PdfSelection): Caption | undefined {
 const unsentWordText = new WeakMap<Tab, string>();
 
 const ignoredSpellings = new WeakMap<Tab,ReturnType<typeof wordSpellingIgnores>>();
+
+let lastWordLayoutSerial = 0;
 
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const id = tab.resource!;
@@ -614,6 +618,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordTypography: WordTypography | undefined;
   let slideTypography: SlideTypography | undefined;
   let wordPapers: HTMLElement[] = [];
+  const wordReflowCache = {};
+  let fontEpoch=0;
   let paperPositionsTimer = 0;
   let paperPositionGeneration = 0;
   // Never send DOM text to the document engine. Only publish fragment addresses
@@ -622,6 +628,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (disposed || document?.format !== 'docx') return;
     const revision = document.revision;
     const generation = ++paperPositionGeneration;
+    const serial = lastWordLayoutSerial = Math.max(lastWordLayoutSerial + 1,
+      Math.round((performance.timeOrigin + performance.now()) * 1000));
     window.clearTimeout(paperPositionsTimer);
     paperPositionsTimer = window.setTimeout(() => {
       if (disposed || generation !== paperPositionGeneration || document?.revision !== revision
@@ -641,8 +649,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
         })),
       }));
-      void get({ view: 'word-paper-positions', revision, serial: Math.round((performance.timeOrigin + performance.now()) * 1000),
-        environment: [wordReview.mode, wordLayout, window.document.fonts.status, navigator.language].join('/'),
+      void get({ view: 'word-paper-positions', revision, serial,
+        environment: [wordReview.mode, wordLayout, window.document.fonts.status, fontEpoch, navigator.language].join('/'),
         pages, selection: wordPaperSelection(documentRoot) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
@@ -1029,7 +1037,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
   }
   function applyCommand(data: Fields, selectedPdfPage?: number, wordSelection?: WordSelectionChange, sheetSelection?: SheetViewAnchor,
-    makePaperChange?: () => WordPaperChange | undefined): Promise<void> {
+    makePaperChange?: () => WordPaperChange | undefined | Promise<WordPaperChange | undefined>): Promise<void> {
     const expected = document?.revision;
     let beforeSelection = document?.format === 'docx' && !data.direction
       ? wordSelection?.before ?? (wordTarget.cellRange ? undefined :
@@ -1040,11 +1048,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const task = pendingMutation.then(async () => {
       if (!document || document.mode !== 'edit') return;
       if (document.format === 'docx') closeWordPasteResult?.();
-      const paperChange = makePaperChange?.();
+      const prepared = makePaperChange?.();
+      const paperChange = prepared instanceof Promise ? await prepared : prepared;
       if (makePaperChange && !paperChange) return;
       if (paperChange) {
         const { command, selection } = paperChange;
-        data = { command };
+        data = { command, typingGroup:paperChange.typingGroup };
         wordSelection = selection;
         beforeSelection = selection.before;
       }
@@ -1145,12 +1154,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           commandData = { ...data, command: { ...proposedMutation, validationApproval: content.approval } };
         }
       }
+      if (document.format==='docx' && !data.direction) {
+        commandData={...commandData,beforeSelection,afterSelection:wordSelection?.after};
+      }
       const previousCursor = document.cursor;
-      const update = await app.api<View>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
+      const update = await app.api<View & {change?:{historyMerged?:boolean;selection?:WordHistorySelection}}>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
       if (pdfEdit && !data.direction && update.revision === document.revision) return;
       if (document.format === 'docx' && update.revision === document.revision) return;
       const revisedWordPaste = document.format === 'docx' && data.replaceWordPaste === true && update.revision !== document.revision;
-      const movedWordCursor = document.format === 'docx' && update.cursor !== previousCursor;
+      const mergedTyping = document.format==='docx' && !!paperChange && update.change?.historyMerged===true;
+      const movedWordCursor = document.format === 'docx' && (update.cursor !== previousCursor || mergedTyping);
       const movedSheetCursor = document.format === 'xlsx' && update.cursor !== previousCursor;
       const movedSlideCursor = document.format === 'pptx' && update.cursor !== previousCursor;
       const movedPdfCursor = document.format === 'pdf' && update.cursor !== previousCursor;
@@ -1163,8 +1176,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (movedSheetCursor && sheetSelection) sheetHistoryAnchor = sheetSelection;
       else if (movedSheetCursor && mutation.kind === 'workbook.moveSheet') sheetHistoryAnchor = beforeSheet;
-      if (movedWordCursor && data.direction === 'undo') wordHistorySelection = wordSelectionHistory.get(previousCursor)?.before;
-      if (movedWordCursor && data.direction === 'redo') wordHistorySelection = wordSelectionHistory.get(update.cursor)?.after;
+      if (movedWordCursor && data.direction === 'undo') wordHistorySelection = wordSelectionHistory.get(previousCursor)?.before ?? update.change?.selection;
+      if (movedWordCursor && data.direction === 'redo') wordHistorySelection = wordSelectionHistory.get(update.cursor)?.after ?? update.change?.selection;
       if (paperChange && movedWordCursor) {
         const after = paperChange.selection.after;
         if (paperChange.canRestore()) wordHistorySelection = after;
@@ -1358,6 +1371,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if ((movedWordCursor || revisedWordPaste) && !data.direction) {
         if (disposed && wordSelection?.after) rememberWordRange(update.revision,wordSelection.after);
+        if (mergedTyping) beforeSelection=wordSelectionHistory.get(update.cursor)?.before ?? beforeSelection;
         for (const cursor of wordSelectionHistory.keys()) if (cursor >= update.cursor) wordSelectionHistory.delete(cursor);
         wordSelectionHistory.set(update.cursor, { before: beforeSelection, after: wordSelection?.after ?? currentWordRange() });
       }
@@ -1727,6 +1741,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (copied) await navigator.clipboard.writeText(copied);
   }), 'copy');
   const viewEvents = new AbortController();
+  window.document.fonts.addEventListener('loadingdone', () => {
+    fontEpoch++;
+    schedulePaperPositions();
+  },{signal:viewEvents.signal});
   window.document.addEventListener('copy', event => {
     if (document?.format !== 'docx' || wordIndependentClipboardTarget(event.target)) return;
     if (!event.clipboardData) return;
@@ -6502,7 +6520,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!story && block.type === 'table') prepareWordFloatingTable(node, block, floats);
       return node;
     }, !printing && wordEditable(), floats, mark =>
-      renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), pictureUrl, hiddenBlocks);
+      renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), pictureUrl, hiddenBlocks,
+      !printing && viewport===documentRoot && wordEditable() ? {cache:wordReflowCache,
+        view:{viewId:id,markup,reviewMode:wordReview.mode,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,
+          pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
+          fontEpoch,fontFamilies:[...(wordTypography?.families??[])]}} : undefined);
     for (const page of pages) addWordPageBackground(page, word);
     return pages;
   }
@@ -7528,7 +7550,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && wordSection === section && (!activeObject || activeObject.hasAttribute('data-selected'))
       && (!selected || selected.classList.contains('office-active-object'))) return;
     wordSection = section;
-    const rangeChanged = wordTarget.cellRange?.startCellId !== cellRange?.startCellId ||
+    // A keyboard selection can be followed by a toolbar click in the same
+    // frame. Replace the old typing command before that click is dispatched.
+    const textSelectionChanged = (start !== end || wordTarget.start !== wordTarget.end || listRange || wordTarget.listRange) &&
+      (wordTarget.paragraph !== block || wordTarget.start !== start || wordTarget.end !== end ||
+       wordTarget.backward !== backward || wordTarget.listRange !== listRange);
+    const rangeChanged = textSelectionChanged || wordTarget.cellRange?.startCellId !== cellRange?.startCellId ||
       wordTarget.cellRange?.endCellId !== cellRange?.endCellId;
     const selectionText = selection && !selection.isCollapsed ? plainWordSelection(documentRoot, selection) : '';
     setWordBodyCount(wordBodyWords, selectionText);
@@ -7558,7 +7585,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (equationElement) equationElement.dataset.selected = '';
     syncWordLanguage();
     refreshWordRulers?.();
-    // A selected cell range or diagram node and its controls must change together.
+    // Change the editing target and the corresponding controls together.
     if ((rangeChanged || diagramNodeChanged) && !disposed && document?.mode==='edit') {
       if (ribbonFrame) cancelAnimationFrame(ribbonFrame);
       ribbonFrame=0;
@@ -8067,6 +8094,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     return { command: commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }, after };
   }
+  const typingSession = crypto.randomUUID();
   let paperInteraction = 0;
   let paperReceipt: { revision: number; interaction: number; range: WordHistorySelection; editedParagraph?: string } | undefined;
   function applyWordPaperInput(input: WordPaperInput): void {
@@ -8083,6 +8111,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const interaction = paperInteraction;
     const anchor = input.range.start.paragraphId;
     const textAtInput = anchor === input.range.end.paragraphId ? wordNodes.get(anchor)?.text : undefined;
+    let confirmedRange: WordHistorySelection | undefined;
     const makeChange = (): WordPaperChange | undefined => {
       if (!document || !canType()) return;
       const original = document.revision === revision;
@@ -8090,14 +8119,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const previous = receipt?.interaction === interaction ? receipt : undefined;
       const unchanged = receipt?.editedParagraph && receipt.editedParagraph !== anchor
         && textAtInput !== undefined && wordNodes.get(anchor)?.text === textAtInput;
-      if (!original && !previous && !unchanged) {
+      if (!confirmedRange && !original && !previous && !unchanged) {
         throw new Error(local(['排版已更新，请重新定位后输入。', 'The document changed. Place the cursor again to continue editing.']));
       }
-      const before = original || unchanged ? input.range : previous?.range;
+      const before = confirmedRange ?? (original || unchanged ? input.range : previous?.range);
       const edit = before && paperEdit(input, before, original ? input.targetRange : undefined);
       if (!edit || !before) return;
       return {
         command: edit.command, selection: { before, after: edit.after },
+        ...(input.type==='insertText' && !input.composed ? {typingGroup:typingSession+':'+interaction} : {}),
         canRestore: () => interaction === paperInteraction && documentRoot.contains(window.document.activeElement),
         committed: revision => {
           const editedParagraph = edit.command.kind === 'word.editTextSelection' ? before.start.paragraphId : undefined;
@@ -8109,8 +8139,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },
       };
     };
+    // During an IME session the native marked range owns the DOM. The
+    // watcher defers reloads, so reconcile the committed text only once, when
+    // composition finishes. Never resubmit a stale command or a candidate.
+    const finishComposition = async () => {
+      if (!document || disposed) return;
+      if (document.revision !== revision) return makeChange();
+      const status = await app.api<View & {wordPositionChanges?:readonly WordPositionChange[]}>(
+        'document.status', {...scope,wordFromRevision:revision});
+      if (disposed || !document) return;
+      if (status.revision === revision && document.revision === revision) return makeChange();
+      const changes = status.wordPositionChanges;
+      const mapped = changes && mapWordComposition(input.range, changes);
+      if (document.revision === revision && !paperInput.composing)
+        await load(true, undefined, changes && {from:revision, to:status.revision, changes});
+      const current = mapped && wordNodes.get(mapped.start.paragraphId)?.text;
+      if (!mapped || !document || disposed || !canType() || document.revision !== status.revision
+        || paperInput.composing || typeof textAtInput !== 'string' || typeof current !== 'string'
+        || mapped.end.offset > current.length
+        || current.slice(mapped.start.offset,mapped.end.offset) !== textAtInput.slice(input.range.start.offset,input.range.end.offset)) {
+        throw new Error(local(['输入期间选区已更改。文字已保留，请重新选择插入位置。',
+          'The selection changed during composition. Your text has been kept. Select a new insertion point.']));
+      }
+      confirmedRange = mapped;
+      return makeChange();
+    };
     app.act(async () => {
-      try { await applyCommand({}, undefined, undefined, undefined, makeChange) }
+      try { await applyCommand({}, undefined, undefined, undefined, input.composed ? finishComposition : makeChange) }
       catch (error) {
         if (input.text) {
           unsentWordText.set(tab, (unsentWordText.get(tab) ?? '') + input.text);
@@ -11925,7 +11980,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slidePreviewRetryDelay = Math.min(2_000, slidePreviewRetryDelay * 2);
   }
 
-  async function load(preservePdfTextDraft = false, textUpdate?: { revision: number; paragraph?: string }): Promise<void> {
+  async function load(preservePdfTextDraft = false, textUpdate?: { revision: number; paragraph?: string },
+    movement?: {from:number; to:number; changes:readonly WordPositionChange[]}): Promise<void> {
     if (disposed) return;
     const generation = ++sequence;
     loadController?.abort();
@@ -12003,6 +12059,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (sourceView === 'web' || sourceView === 'outline') wordLayout = sourceView;
         }
       }
+      if (movement && document?.format === 'docx' && document.revision === movement.from
+        && value.document.revision === movement.to && wordEditable() && !paperInput.composing
+        && documentRoot.contains(window.document.activeElement)) {
+        // Use the most recent paper selection. The reader may have moved it
+        // since the status request. A skipped revision is never guessed.
+        const range = wordPaperSelection(documentRoot);
+        if (range) {
+          const start = mapWordPoint(range.start, movement.changes);
+          const end = mapWordPoint(range.end, movement.changes);
+          wordHistorySelection = { ...range, start, end };
+        }
+      }
       document = value.document;
       snapshot = value.content;
       if (document.format === 'pptx') {
@@ -12072,7 +12140,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await pendingMutation;
       if (disposed) return;
       const keepDraft = editingInput();
-      const state = await app.api<View>('document.status', { ...scope, checkSource, keepDraft });
+      const from = document.revision;
+      const state = await app.api<View & {wordPositionChanges?:readonly WordPositionChange[]}>('document.status',
+        { ...scope, checkSource, keepDraft, ...(document.format==='docx' ? {wordFromRevision:from} : {}) });
       if (disposed) return;
       if (checkSource) {
         sourceDeferred = keepDraft && state.sourceState === 'changed';
@@ -12096,7 +12166,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (document.format === 'pptx') slideSelectionHistory.clear();
           if (document.format === 'pdf') pdfSelectionHistory.clear();
         }
-        await load(true);
+        await load(true, undefined, state.wordPositionChanges &&
+          {from, to:state.revision, changes:state.wordPositionChanges});
       } else revealDocumentReference();
     } catch (error) {
       if (disposed) return;

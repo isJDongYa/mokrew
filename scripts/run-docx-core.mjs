@@ -11,7 +11,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const testRoot=process.env.MOKREW_TEST1_DIR;
 const profile=process.argv[2] ?? 'smoke';
 const smoke='agent-read boundary command-catalog core direct-ast layer-dependencies shared-command versions'.split(' ');
-const ranges='agent-read comment-ast control-design core direct-ast field-pagination page-stories-ast text-boxes'.split(' ');
+const ranges='agent-read comment-ast control-design core direct-ast field-pagination page-stories-ast positions text-boxes'.split(' ');
 const groups={smoke, ranges, stress:['core','corpus'], objects:[], desktop:[], full:[], replay:[]};
 if(!Object.hasOwn(groups,profile)) throw new Error('Choose '+Object.keys(groups).join(', '));
 if(!testRoot) throw new Error('Set MOKREW_TEST1_DIR to your local test1 directory');
@@ -89,8 +89,10 @@ if(desktop){
   const electron=env.MOKREW_ELECTRON;
   if(!electron||!existsSync(electron))skipped.push({suite:'desktop',reason:'Missing MOKREW_ELECTRON for this worktree'});
   else {
-    for(const [name,group] of Object.entries({coreRoundtrip:'42',sharedCommand:'42',paperInput:'38',paperCellEditing:'38',
-      paperContentWidgets:'38',paperBox:'38',paperCommentCards:'38',paperReflow:'38',localImeReflow:'38',paperGraphemes:'38'}))
+    for(const [name,group] of Object.entries({coreRoundtrip:'42',coreHistory:'42',coreComposition:'42',coreReflow:'42',coreDependencies:'42',sharedCommand:'42',paperInput:'38',paperCellEditing:'38',
+      paperContentWidgets:'38',paperBox:'38',paperCommentCards:'38',paperReflow:'38',localImeReflow:'38',paperGraphemes:'38',
+      coreActors:'38',coreNested:'38',localSplit:'38',paperInputLoad:'38',protectedCommands:'42',paperRepeatedHeader:'38',
+      corePageTyping:'38',corePageAnchor:'38',paperGlyphHits:'38'}))
       await run(name,group);
   }
 }

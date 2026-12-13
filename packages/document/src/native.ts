@@ -3,7 +3,7 @@ import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocumen
 
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
-  apply(command: DocumentFields, context?: { signal?: AbortSignal }): unknown;
+  apply(command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean }): unknown;
   replay?(command: DocumentFields): unknown;
   undo(): boolean;
   redo(): boolean;
@@ -83,7 +83,7 @@ export class NativeFormat implements DocumentEngine {
     }
     return native.assertEditable?.(modifyPassword);
   }
-  apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal }): unknown {
+  apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean }): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
     return this.format === 'docx' ? native.apply(command, context) : native.apply(command);

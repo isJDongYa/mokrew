@@ -17,7 +17,8 @@ function remove(path: string): void {
   try { unlinkSync(path) } catch (error) { if (!systemError(error, 'ENOENT')) throw error }
 }
 
-function stageWrite(path: string, data: string | Uint8Array, mode: number, publish: (staging: string, target: string) => void): void {
+function stageWrite(path: string, data: string | Uint8Array, mode: number, publish: (staging: string, target: string) => void,
+  beforePublish?: (staging: string) => void): void {
   const temporary = join(dirname(path), `.${randomUUID()}.tmp`);
   try {
     const handle = openSync(temporary, 'wx', mode);
@@ -27,18 +28,21 @@ function stageWrite(path: string, data: string | Uint8Array, mode: number, publi
     } finally {
       closeSync(handle);
     }
+    beforePublish?.(temporary);
     publish(temporary, path);
   } finally {
     remove(temporary);
   }
 }
 
-export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600): void {
-  stageWrite(path, data, mode, renameSync);
+export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600,
+  beforePublish?: (staging: string) => void): void {
+  stageWrite(path, data, mode, renameSync, beforePublish);
 }
 
-export function atomicWriteNew(path: string, data: Uint8Array, mode = 0o600): void {
-  stageWrite(path, data, mode, linkSync);
+export function atomicWriteNew(path: string, data: Uint8Array, mode = 0o600,
+  beforePublish?: (staging: string) => void): void {
+  stageWrite(path, data, mode, linkSync, beforePublish);
 }
 
 function acquire(directory: string): () => void {

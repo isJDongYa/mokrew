@@ -1,3 +1,4 @@
+import { docxSelection, docxRevisionConflict, type DocxSelection } from './docx-history.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
 import { wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
 import type { FileEnvironment, ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
@@ -171,6 +172,7 @@ export interface DocumentEntry {
   format: Format;
   version: string;
   history: Fields[];
+  docxSelections?: DocxSelection[];
   protectedHistory?: { credential: string; length: number };
   cursor: number;
   cleanCursor: number;
@@ -189,6 +191,9 @@ export class Documents {
   private readonly wordBackups: WordFileBackups;
   private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
   private readonly originals = new Map<string, Buffer>();
+  // Only retain address changes, scoped to the live engine. A discontinuity
+  // (save, reload, undo or another engine) prevents speculative remapping.
+  private readonly wordMovements = new WeakMap<object, {base:number; steps:readonly unknown[]}[]>();
   private readonly docxRequests = new Map<string, Map<string, { digest: string; response: Promise<unknown> }>>();
   private readonly sourceStamps = new Map<string, string>();
 
@@ -470,7 +475,7 @@ export class Documents {
   }
 
   private view(entry: DocumentEntry) {
-    const { history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
+    const { history: _history, docxSelections: _docxSelections, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
       recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, ...display } = entry;
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
@@ -594,7 +599,7 @@ export class Documents {
     return this.files.readFileSync(location);
   }
 
-  async status(id: string, signal?: AbortSignal, checkSource = false, keepDraft = false) {
+  async status(id: string, signal?: AbortSignal, checkSource = false, keepDraft = false, wordFromRevision?: unknown) {
     const stored = this.get(id);
     let sourceState: 'missing' | 'changed' | undefined;
     if (checkSource && stored.path) {
@@ -606,6 +611,15 @@ export class Documents {
     const entry = stored.shared && !keepDraft && sourceState !== 'missing' ? await this.refreshSource(stored) : stored;
     if (entry.format === 'pptx' && this.engines.has(id)) {
       return { ...(await this.previewPptx(entry, { view: 'presentation-revision' }, signal)).document, sourceState };
+    }
+    if (entry.format === 'docx' && typeof wordFromRevision === 'number' && wordFromRevision < entry.revision) {
+      const engine = this.engines.get(id);
+      const recent = engine && this.wordMovements.get(engine);
+      if (recent?.at(-1)?.base === entry.revision - 1) {
+        const from = recent.findIndex(step => step.base === wordFromRevision);
+        if (from >= 0) return { ...this.view(entry), sourceState,
+          wordPositionChanges: recent.slice(from).flatMap(step => step.steps) };
+      }
     }
     return { ...this.view(entry), sourceState };
   }
@@ -701,6 +715,8 @@ export class Documents {
       }
       return { document: this.view(entry), content };
     }
+    if (wordAst && this.get(id).revision !== entry.revision)
+      throw new Error('Word 文档版本在读取期间发生变化，请重新读取');
     const content = await provider.project(id, wordAst ? { ...request, snapshotKey: JSON.stringify([id, entry.revision]) } : request, signal);
     if ((wordAst || pdfAst) && this.get(id).revision !== entry.revision) {
       throw new Error((wordAst ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
@@ -989,7 +1005,7 @@ export class Documents {
     if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 256 || !Number.isSafeInteger(revision))
       throw new Error('请提供有效的 Word 请求 ID 和文档版本');
     const key = JSON.stringify([fromAgent, owner, requestId]);
-    const digest = versionOf(Buffer.from(JSON.stringify([revision, args.command, args.direction, args.replaceWordPaste])));
+    const digest = versionOf(Buffer.from(JSON.stringify([revision, args.command, args.direction, args.replaceWordPaste, args.typingGroup])));
     let cache = this.docxRequests.get(id);
     if (!cache) this.docxRequests.set(id, cache = new Map());
     const prior = cache.get(key);
@@ -1037,14 +1053,20 @@ export class Documents {
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
     if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
-    if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
+    const checkRevision = (expected:unknown,actual:number) => {
+      if (expected === actual) return;
+      if (entry.format === 'docx') throw docxRevisionConflict(expected,actual);
+      throw new Error(expected === entry.revision ? '文档版本已更改' : '请先读取当前文档版本');
+    };
+    if (args.revision !== undefined) checkRevision(args.revision,entry.revision);
     const native = await this.engine(entry);
     const sealed = entry.protectedHistory;
     const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
-    if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+    checkRevision(entry.revision,this.get(id).revision);
     signal?.throwIfAborted();
     let receipt: Fields | undefined;
+    const selections=entry.format==='docx' ? [...(entry.docxSelections??[])] : undefined;
     let cursor = entry.cursor;
     const history = [...this.history(entry)];
     const verb = args.direction;
@@ -1052,15 +1074,17 @@ export class Documents {
     if (verb === 'undo') {
       if (!native.undo(id)) return this.view(entry);
       cursor -= 1;
+      if (selections) receipt={selection:selections[cursor]?.before};
     } else if (verb === 'redo') {
       if (!native.redo(id)) return this.view(entry);
+      if (selections) receipt={selection:selections[cursor]?.after};
       cursor += 1;
     } else {
       const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command);
       if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
         throw new Error('请选择 PDF Editor 操作');
       }
-      if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+      checkRevision(entry.revision,this.get(id).revision);
       signal?.throwIfAborted();
       const replaceWordPaste = entry.format === 'docx' && args.replaceWordPaste === true;
       if (replaceWordPaste) {
@@ -1071,7 +1095,10 @@ export class Documents {
         }
       }
       let result: unknown;
-      try { result = entry.format === 'docx' ? native.apply(id, change, { signal }) : native.apply(id, change) }
+      const typingGroup=!fromAgent && !replaceWordPaste && typeof args.typingGroup==='string' ? args.typingGroup : undefined;
+      try { result = entry.format === 'docx' ? native.apply(id, change, {
+        signal, typingGroup, mergeTyping: cursor>0 && cursor===history.length && clean!==cursor,
+      }) : native.apply(id, change) }
       catch (error) {
         if (replaceWordPaste) native.redo(id);
         throw error;
@@ -1081,14 +1108,25 @@ export class Documents {
         return this.view(entry);
       }
       if (entry.format === 'docx' && result && typeof result === 'object') {
-        const { changedParts, changedNodeIds, structuralChanges, positionChanges } = result as Fields;
-        receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges };
+        const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup } = result as Fields;
+        receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup };
       }
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
       if (clean > cursor) clean = -1;
-      const replacing = replaceWordPaste ? cursor - 1 : cursor;
-      history.splice(replacing, history.length - replacing, replay);
+      const join=receipt?.historyMerged===true;
+      const replacing = replaceWordPaste || join ? cursor - 1 : cursor;
+      const last=history[replacing];
+      const prior=join && last?.kind==='document.batch' && Array.isArray(last.commands) ? last.commands : [last];
+      history.splice(replacing, history.length - replacing, join ? {kind:'document.batch',commands:[...prior,replay]} : replay);
+      if (selections) {
+        const selected=docxSelection(change,fromAgent?undefined:args.beforeSelection,
+          fromAgent?undefined:args.afterSelection,receipt?.positionChanges);
+        if (join || replaceWordPaste) selected.before=selections[replacing]?.before??selected.before;
+        selections.length=replacing;
+        selections.push(selected);
+        receipt={...receipt,selection:selected.after};
+      }
       cursor = replacing + 1;
     }
     let next = sealed;
@@ -1103,6 +1141,7 @@ export class Documents {
         item.cursor = cursor;
         item.cleanCursor = clean;
         item.history = next ? [] : history;
+        if (selections) item.docxSelections=selections;
         item.recoveryBase = recoveryBase;
         if (next) item.protectedHistory = next;
       });
@@ -1115,8 +1154,20 @@ export class Documents {
     }
     if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
     if (recoveryBase !== entry.recoveryBase) this.releaseBase(entry.recoveryBase);
+    const engine = entry.format === 'docx' && this.engines.get(id);
+    if (engine) {
+      const recent = this.wordMovements.get(engine) ?? [];
+      const steps = receipt?.positionChanges;
+      if (recent.at(-1)?.base !== entry.revision - 1 || !Array.isArray(steps) || steps.length > 2048) recent.length = 0;
+      if (Array.isArray(steps) && steps.length <= 2048) {
+        recent.push({base:entry.revision, steps});
+        while (recent.length > 32 || recent.reduce((sum,row)=>sum+row.steps.length,0) > 2048) recent.shift();
+      }
+      this.wordMovements.set(engine,recent);
+    }
     if (entry.format === 'docx') return { ...updated, change: {
-      ...receipt, baseRevision: entry.revision, revision: updated.revision, requestId: args.requestId,
+      ...receipt, documentId:id, baseRevision: entry.revision, revision: updated.revision, requestId: args.requestId,
+      warnings:[],
       origin: fromAgent ? 'agent' : 'editor', action: verb ?? 'apply',
     } };
     return updated;
@@ -1226,8 +1277,9 @@ export class Documents {
     return { path: target, name: basename(target), size: bytes.length, version: versionOf(bytes) };
   }
 
-  async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
+  async save(id: string, target?: string, context?: ToolContext, signal = context?.signal): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
+    if (entry.format === 'docx') signal?.throwIfAborted();
     const destination = target ?? entry.path;
     if (!destination) throw new Error('请为资源副本选择保存路径');
     const path = context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
@@ -1236,6 +1288,7 @@ export class Documents {
       throw new Error('另存路径须使用相同格式');
     const engine = await this.engine(entry);
     const assertSaveRevision = () => {
+      if (entry.format === 'docx') signal?.throwIfAborted();
       const latest = this.get(id);
       if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
         || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
@@ -1244,7 +1297,10 @@ export class Documents {
     };
     assertSaveRevision();
     if (entry.format === 'pptx' && path === entry.path) engine.editable(id);
-    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    // A clean DOCX needs only the external-version guard below. In particular,
+    // repeating Save must not trigger a package compile or create a backup.
+    const unchanged = entry.format === 'docx' && entry.path === path && entry.cursor === entry.cleanCursor;
+    const bytes = unchanged ? undefined : Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
@@ -1267,7 +1323,7 @@ export class Documents {
         : found && versionOf(this.files.readFileSync(path)) === entry.version;
       if (!matches) throw externalChange();
     }
-    if (current && entry.cleanCursor === entry.cursor) return this.view(entry);
+    if (!bytes || current && entry.cleanCursor === entry.cursor) return this.view(entry);
     if (path !== entry.path && found) throw new Error('另存目标已存在');
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
@@ -1284,16 +1340,32 @@ export class Documents {
       if (wordBackup) this.wordBackups.settle(path, wordBackup, false);
       throw error;
     }
+    // Verify the fsynced staging file, then recheck the destination after the
+    // potentially slow write. Never publish corrupt bytes over the last good file.
+    const verify = entry.format === 'docx' ? (staging: string) => {
+      signal?.throwIfAborted();
+      const staged = readWordVersion(staging, this.files);
+      if (staged.state !== 'available' || staged.file.version !== hash)
+        throw Object.assign(new Error('Word 临时文件校验失败，未写入目标文件。'), { code: 'docx-save-verification' });
+      if (path === entry.path) {
+        const latest = readWordVersion(path, this.files);
+        if (latest.state !== 'available' || latest.file.version !== entry.version) throw externalChange();
+      }
+    } : undefined;
     try {
       if (path === entry.path) {
         const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
-        this.files.atomicWrite(path, bytes, mode);
-      } else this.files.atomicWriteNew(path, bytes, 0o644);
+        this.files.atomicWrite(path, bytes, mode, verify);
+      } else this.files.atomicWriteNew(path, bytes, 0o644, verify);
     } catch (error) {
-      this.get(id);
+      const settled = this.get(id);
+      if (verify && settled.path === path && settled.version === hash && settled.cleanCursor === entry.cursor)
+        engine.saved(id);
       throw error;
     }
     const result = this.get(id);
+    if (verify && (result.path !== path || result.version !== hash || result.cleanCursor !== entry.cursor))
+      throw externalChange();
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
     if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id);
@@ -1657,7 +1729,7 @@ export class Documents {
         : { type: 'file' as const, resource: target, name: basename(target), path: target };
       return this.tools.plan(context, false, () => withTarget(view, async () => {
         if (args.revision !== undefined && this.get(value.id).revision !== args.revision) throw new Error('当前文档版本已变化，请重新读取');
-        const result = await this.save(value.id, target);
+        const result = await this.save(value.id, target, undefined, context.signal);
         return { ok: true, text: JSON.stringify(result), value: result,
           views: [{ type: 'document', resource: result.id, name: result.name, path: result.path }] };
       }), [{ kind: 'file', value: target }]);
@@ -1727,7 +1799,7 @@ const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owne
 export const documentOperations = {
   'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal), args.editor === true),
   'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal,
-    args.checkSource === true, args.keepDraft === true),
+    args.checkSource === true, args.keepDraft === true, args.wordFromRevision),
   'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
   'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
   'document.scanCreate': (owner, args, signal) => owner.scanCreate(args, owner.context(args, signal)),

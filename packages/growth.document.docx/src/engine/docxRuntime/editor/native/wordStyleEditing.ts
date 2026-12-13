@@ -33,6 +33,12 @@ export function editWordStyles(entries, context, command) {
     const name = command.name !== undefined || creating ? styleName(command.name) : undefined;
     const id = validateId(command.styleId ?? (creating ? allocateStyleId(name, parts) : undefined));
     const selected = graph.get(id);
+    for (const key of [id, command.basedOn, command.next, command.link, selected && childValue(selected, 'link')]) {
+        if (key && parts.some(part => part.duplicates.has(key))) {
+            throw Object.assign(new Error('DOCX style identifier is ambiguous: ' + key),
+                {code: 'docx-ambiguous-style', styleId: key});
+        }
+    }
     if (creating && parts.some(part => part.nodes.has(id))) throw new Error(`DOCX style identifier already exists: ${id}`);
     if (!creating && !selected) throw new Error(`DOCX style was not found: ${id}`);
     if (command.kind === 'word.deleteStyle') {
@@ -90,7 +96,14 @@ function openStyles(entries, context, companion, create) {
     const document = existing ? changes.read(partPath) : newWordPart(namespace, 'styles');
     const root = childOoxmlElements(document).find(node => node.name.namespaceUri === namespace && node.name.localName === 'styles');
     if (!root) throw new Error(`Invalid DOCX style definitions part: ${partPath}`);
-    const nodes = new Map(childOoxmlElements(root).filter(node => isWord(node, 'style') && value(node, 'styleId')).map(node => [value(node, 'styleId'), node]));
+    const nodes = new Map(), duplicates = new Set();
+    for (const node of childOoxmlElements(root)) {
+        if (!isWord(node, 'style')) continue;
+        const id = value(node, 'styleId');
+        if (!id) continue;
+        if (nodes.has(id)) duplicates.add(id);
+        nodes.set(id, node);
+    }
     if (!relation && !companion) {
         const base = namespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
             : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -99,7 +112,7 @@ function openStyles(entries, context, companion, create) {
     if (!companion && (!relation || !existing)) {
         ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml', changes);
     }
-    return { root, nodes, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
+    return { root, nodes, duplicates, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
 }
 
 function commitStylePart(part) {

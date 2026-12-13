@@ -1,13 +1,12 @@
 import { findParagraphLocation } from './documentTree.js';
+import type { WordPositionChange as Step } from '@mokrew/document/docx/positions';
+export { mapWordPoint } from '@mokrew/document/docx/positions';
 
 type Command = { kind: string; paragraphId?: string; nextParagraphId?: string; newParagraphId?: string;
   startOffset?: number; endOffset?: number; text?: string; expectedText?: string;
   replacement?: string; ranges?: readonly (Omit<Command, 'kind' | 'ranges'> & { expected?: string })[];
   target?: { storyId?: string; tableId?: string; rowId?: string; cellId?: string; kind?: string } };
 type Word = { blocks: readonly unknown[] };
-type Point = { paragraphId: string; offset: number; affinity?: 'backward' | 'forward' };
-type Step = Readonly<{ kind: 'text' | 'split' | 'join'; paragraphId: string; start: number; end: number;
-  inserted: number; nextParagraphId?: string }>;
 const ranges = new Set(['word.editTextSelection', 'word.splitAtSelection', 'word.setRunFormat',
   'word.replaceTextAsRevision', 'word.transformText', 'word.joinParagraphs']);
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -88,28 +87,4 @@ export function textPositionChanges(before: Word, after: Word, command: Command)
   const inserted = current.text.length - old.text.length + end - start;
   if (inserted < 0 || kind === 'word.splitAtSelection') return [];
   return [Object.freeze({ kind:'text', paragraphId, start, end, inserted })];
-}
-
-export function mapWordPoint(point: Point, changes: readonly Step[]): Point {
-  let { paragraphId, offset } = point;
-  const forward = point.affinity !== 'backward';
-  for (const change of changes) {
-    if (change.kind === 'join') {
-      if (paragraphId === change.nextParagraphId) {
-        paragraphId = change.paragraphId;
-        offset += change.start;
-      }
-      continue;
-    }
-    if (paragraphId !== change.paragraphId || offset < change.start || offset === change.start && !forward) continue;
-    if (change.kind === 'split' && change.nextParagraphId) {
-      if (offset < change.end && !forward) offset = change.start;
-      else {
-        paragraphId = change.nextParagraphId;
-        offset = Math.max(0, offset - change.end);
-      }
-    } else if (offset >= change.end) offset += change.inserted - (change.end - change.start);
-    else offset = change.start + (forward ? change.inserted : 0);
-  }
-  return Object.freeze({ ...point, paragraphId, offset });
 }

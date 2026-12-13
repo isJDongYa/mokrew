@@ -9,6 +9,9 @@ type Span = { paragraphId: string; start: number; end?: number; repeated?: boole
 type Page = { label: string; sectionId?:string; width?:number; height?:number; spans: Span[] };
 type Layout = { key: string; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
 const layouts = new WeakMap<DocxReadAst, Layout>();
+// Undo can restore the very same immutable root at a newer revision. Keep
+// ordering even across an empty page list so a late callback cannot revive it.
+const latest = new WeakMap<DocxReadAst, {key:string; serial:number; revision?:number}>();
 
 // Layout has no document text. Its only authority is the order and offsets of
 // rendered fragments. Dereference every fragment against the pinned AST on read.
@@ -17,10 +20,19 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const selection = input.selection as Range | undefined;
   const environment = input.environment;
   const serial = Number(input.serial);
-  const current = layouts.get(ast);
-  if (!key || !Number.isSafeInteger(serial) || current?.key === key && current.serial > serial) return;
+  const revision = typeof input.revision === 'number' && Number.isSafeInteger(input.revision) ? input.revision : undefined;
+  const current = latest.get(ast);
+  if (!key || !Number.isSafeInteger(serial) || serial < 0) return;
+  if (current) {
+    if (current.revision !== undefined && (revision === undefined || revision < current.revision)) return;
+    if ((current.key === key || current.revision === revision) && current.serial >= serial) return;
+  }
   if (!Array.isArray(pages) || typeof environment !== 'string' || environment.length > 256) return;
-  if (!pages.length) { layouts.delete(ast); return }
+  if (!pages.length) {
+    latest.set(ast, { key, serial, revision });
+    layouts.delete(ast);
+    return;
+  }
   const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0;
   const valid = (p: Point) => p && typeof p.paragraphId === 'string' && bounded(p.offset);
   if (selection && !(valid(selection.start) && valid(selection.end))) throw new Error('Word 选区位置无效');
@@ -38,6 +50,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized])));
   const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
   const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
+  latest.set(ast, { key, serial, revision });
   layouts.set(ast, { key, pages: normalized, environment, fingerprint, serial,
     ...(range ? { selection:range } : {}) });
 }
@@ -76,6 +89,10 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
         throw new Error('Word 分页片段与文稿版本不匹配');
       if (selected && selection) {
         if (!active && paragraphId === selection.start.paragraphId && selection.start.offset >= start && selection.start.offset <= end) {
+          // The boundary belongs to the continuation when the selection
+          // extends into that fragment. Do not emit an empty prior-page hit.
+          if (selection.start.offset === end && end < text.length
+            && (selection.end.paragraphId !== paragraphId || selection.end.offset !== end)) continue;
           active = true;
           start = selection.start.offset;
         }

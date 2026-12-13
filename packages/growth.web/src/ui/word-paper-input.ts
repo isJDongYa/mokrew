@@ -2,7 +2,7 @@ import { wordFragmentEnd, wordFragmentStart, wordInlinePictureBoundary, wordSour
 
 export type WordPaperPoint = { paragraphId: string; offset: number; inlinePicture?: WordInlinePictureBoundary; fragmentEnd?: boolean; repeatedOnPage?: number };
 export type WordPaperRange = { start: WordPaperPoint; end: WordPaperPoint; backward?: boolean };
-export type WordPaperInput = { type: string; text: string; range: WordPaperRange; targetRange?: WordPaperRange };
+export type WordPaperInput = { type: string; text: string; composed?: boolean; range: WordPaperRange; targetRange?: WordPaperRange };
 
 export function wordPaperPoint(root: HTMLElement, node: Node, offset: number): WordPaperPoint | undefined {
   const paragraph = (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>('[data-word-paper-text]');
@@ -92,7 +92,7 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
     // Blink still owns the native marked range until the event has returned.
     settleComposition = window.setTimeout(() => {
       const range = restoreComposition();
-      if (range && event.data && activeEditor && root.isConnected) options.input({ type: 'insertText', range, text: event.data });
+      if (range && event.data && activeEditor && root.isConnected) options.input({ type: 'insertText', range, text: event.data, composed: true });
     }, 0);
   }, { signal });
   root.addEventListener('beforeinput', event => {

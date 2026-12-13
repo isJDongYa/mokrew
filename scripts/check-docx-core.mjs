@@ -1061,3 +1061,329 @@ test('DOCX-K-156/249 replacing pictures bounds retained media while preserving s
   assert.deepEqual(data(zero),images[0]);zero.close();
   artifact('media-retention.json',JSON.stringify(report,null,2));
 });
+
+test('DOCX-K-034/035/041 native typing, selection, version, save and composition fences',()=>{
+  const s=sample(), original=s.ast();
+  const first=s.apply(insert('a'),{typingGroup:'keyboard',expectedRevision:0,requestId:'a'});
+  let result=first;
+  for(const c of 'bc') {
+    const at=result.positionChanges[0];
+    assert.ok(at);
+    result=s.apply(insert(c,6+result.revision),{typingGroup:'keyboard',sessionId:result.sessionId,expectedRevision:result.revision});
+    assert.ok(result.historyMerged);
+  }
+  assert.equal(s.state().cursor,1);
+  const afterABC=s.ast();
+  const agent=s.apply(insert('甲',9),{expectedRevision:result.revision});
+  assert.throws(()=>s.apply(insert('错',9),{expectedRevision:result.revision}),{code:'docx-revision-conflict',action:'refresh'});
+  const afterAgent=s.ast();
+  s.apply(insert('d',10),{typingGroup:'keyboard',expectedRevision:agent.revision});
+  s.apply(insert('e',11),{typingGroup:'keyboard',expectedRevision:agent.revision+1});
+  const afterDE=s.ast();
+  assert.equal(s.state().cursor,3);
+  for(const expected of [afterAgent,afterABC,original]){assert.ok(s.undo());assert.strictEqual(s.ast(),expected)}
+  assert.throws(()=>s.apply(insert('错'),{expectedRevision:0}),{code:'docx-revision-conflict',action:'refresh'});
+  for(const expected of [afterABC,afterAgent,afterDE]){assert.ok(s.redo());assert.strictEqual(s.ast(),expected)}
+  const saved=s.save();
+  s.apply(insert('f',12),{typingGroup:'keyboard'});
+  assert.equal(s.state().cursor,4);
+  s.undo();assert.equal(s.state().dirty,false);
+  assert.deepEqual(s.serialize(),saved);
+  s.redo();
+  const base=s.state().cursor;
+  s.apply(insert('g',13),{typingGroup:'keyboard'});
+  s.apply(insert('h',14),{typingGroup:'cursor-moved'});
+  s.apply(insert('合',15));
+  s.apply(insert('i',16),{typingGroup:'cursor-moved'});
+  s.apply(insert('x',14),{typingGroup:'cursor-moved'});
+  assert.equal(s.state().cursor,base+5);
+  const pristine=s.state();
+  assert.throws(()=>s.apply(batch(insert('首'),{kind:'word.editTextSelection',paragraphId:'word:missing',startOffset:7,endOffset:9,text:'fail'})),error=>{
+    assert.equal(error.commandIndex,1);assert.equal(error.target.paragraphId,'word:missing');
+    assert.equal(error.target.startOffset,7);assert.equal(error.revision,undefined);return true;
+  });
+  assert.deepEqual(s.state(),pristine);
+  const output=s.save();
+  assert.deepEqual(open(long,output).preview().word,s.preview().word);
+  artifact('typing-groups.docx',output);
+});
+
+test('DOCX-K-002 hyperlink projection belongs to the same snapshot as native parts on 37',()=>{
+  const s=sample(strict), initial=s.ast(), id='word:para:E0000003';
+  const query=ast=>readDocxAgentView(ast,{scope:'paragraph',id}).word;
+  const baseline=query(initial);
+  const calls=capture(()=>s.apply({kind:'word.editTextSelection',paragraphId:id,startOffset:15,endOffset:16,text:'校'}));
+  assert.ok(calls.includes('project-paragraph'));
+  const changed=s.ast(), viewed=query(changed);
+  const link=viewed.runs.find(run=>run.href);
+  assert.equal(link.text,'Can校l operations');
+  assert.equal(link.href,'https://example.org/canal#service');
+  assert.equal(link.directFormat.underline,true);
+  const visit=node=>node.children?.flatMap(visit)??[node.value];
+  assert.ok(visit(changed.mainPart.tree).includes(link.text),'native hyperlink text already updated');
+  assert.deepEqual(query(initial),baseline);
+  const previous=s.state();
+  const missing={...changed,word:initial.word};
+  const reject={code:'docx-projection-mismatch',partPath:changed.mainPart.path,nodeId:id};
+  for(const action of [()=>query(missing),()=>readDocxAgentOverview(missing),
+    ()=>compileDocxArchive(missing,s.entries()),()=>query({...changed,xmlParts:initial.xmlParts})])
+    assert.throws(action,reject);
+  assert.deepEqual(s.state(),previous);
+  assert.ok(s.undo());assert.deepEqual(query(s.ast()),baseline);
+  assert.ok(s.redo());assert.deepEqual(query(s.ast()),viewed);
+  const out=s.save(),cold=open(strict,out);
+  assert.deepEqual(query(cold.ast()).runs,viewed.runs);
+  artifact('projection-37.docx',out);
+  cold.close();s.close();
+});
+
+test('DOCX-K-008 late font layout, invalidation and undo never replace a newer page or selection',()=>{
+  const s=sample(),ast=s.ast(), key=revision=>JSON.stringify(['08',revision]);
+  const point=offset=>({paragraphId,offset});
+  const publish=(revision,serial,environment,at,clear=false)=>rememberDocxLayout(ast,key(revision),{
+    environment,serial,revision,selection:{start:point(at),end:point(at+1)},
+    pages:clear?[]:[{label:'i',spans:[{paragraphId,start:0,end:at}]},{label:'ii',spans:[{paragraphId,start:at}]}]});
+  const read=(revision,scope)=>readDocxAgentView(s.ast(),scope==='page'?{scope,page:2}:{scope},key(revision)).word;
+  publish(0,10,'font-a',4);
+  const old=read(0,'page');
+  publish(0,12,'font-b',7);
+  publish(0,11,'font-a',5);
+  const fresh=read(0,'page');
+  assert.notEqual(fresh.layoutId,old.layoutId);
+  assert.equal(fresh.environment,'font-b');
+  assert.equal(fresh.items[0].startOffset,7);
+  assert.equal(read(0,'selection').items[0].text,paragraph(s).text.slice(7,8));
+  publish(0,14,'invalidating',0,true);
+  publish(0,13,'font-a',4);
+  for(const scope of ['selection','page'])assert.throws(()=>read(0,scope),/布局/);
+  s.apply(insert('新'));assert.throws(()=>read(1,'page'),/布局/);
+  assert.ok(s.undo());assert.strictEqual(s.ast(),ast);
+  publish(2,1,'font-c',9);
+  publish(0,111,'late',4);
+  publish(0,112,'late-clear',0,true);
+  assert.equal(read(2,'page').items[0].startOffset,9);
+  assert.equal(read(2,'selection').items[0].startOffset,9);
+  assert.throws(()=>read(0,'selection'),/布局/);
+  s.close();
+});
+
+test('DOCX-K-212 allowed endpoints and cross-boundary deletion stay atomic on 54',()=>{
+  const name='docx-54-editable-ranges.docx',s=sample(name);
+  const p=s.ast().word.blocks.find(b=>b.text?.startsWith('Protected text.'));
+  const paragraphId=p.id, left=p.text.indexOf('Flow'),right=p.text.indexOf('. Locked tail.');
+  const point=offset=>({paragraphId,offset});
+  const change=(startOffset,endOffset,text)=>({kind:'word.editTextSelection',paragraphId,startOffset,endOffset,text});
+  s.apply({kind:'word.setEditableRange',range:{start:point(left),end:point(right)}});
+  s.apply({kind:'word.setDocumentProtection',protection:{edit:'readOnly',enforcement:true,formatting:false}});
+  const protectedState=s.ast();
+  s.apply(batch(change(left,left,'左'),change(right+1,right+1,'右')));
+  const check=session=>{
+    const [allowed]=session.ast().word.editableRanges;
+    assert.deepEqual([allowed.start,allowed.end],[point(left),point(right+2)]);
+    assert.equal(session.read({scope:'paragraph',id:paragraphId}).word.text,
+      p.text.slice(0,left)+'左'+p.text.slice(left,right)+'右'+p.text.slice(right));
+    const original=session.ast(),before=session.state();
+    assert.throws(()=>session.apply(change(left-1,right,'')),/超出了允许编辑/);
+    assert.throws(()=>session.apply(batch(change(left,left,'中'),change(right,right+4,''))),
+      error=>error.commandIndex===1 && /超出了允许编辑/.test(error.message));
+    assert.strictEqual(session.ast(),original);
+    assert.deepEqual(session.state(),before);
+  };
+  check(s);assert.ok(s.undo());assert.strictEqual(s.ast(),protectedState);
+  assert.ok(s.redo());check(s);
+  const bytes=s.save(),reopened=open(name,bytes);check(reopened);
+  reopened.apply(change(left+1,left+2,'核'));
+  assert.ok(reopened.undo());check(reopened);
+  artifact('54-protected-edges.docx',bytes);
+  reopened.close();s.close();
+});
+
+test('DOCX-K-054/235 report original missing targets through AST before output validation on 36',async()=>{
+  const name='docx-36-north-weir-package-ledger.docx',s=sample(name);
+  const issue=s.ast().container.missingTargets.find(item=>item.id==='rSlip');
+  const check=session=>{
+    const calls=capture(()=>{
+      const part=session.read({scope:'package',id:issue.part}).word.part;
+      assert.ok(part.references.items.some(x=>x.kind==='missing-target' && x.id==='rSlip'
+        && x.target===issue.target && !x.introduced));
+    });
+    noArchive(calls);
+  };
+  check(s);
+  s.apply({kind:'word.insertParagraph',text:'保留原稿已有的缺失关系'});
+  const after=s.ast();
+  check(s);
+  assert.ok(s.undo());check(s);assert.ok(s.redo());check(s);
+  const before=s.state(),diagnostics=await s.validateSchema(undefined,s.ast().mainPart.path);
+  assert.ok(Array.isArray(diagnostics.issues));
+  assert.strictEqual(s.ast(),after);
+  assert.deepEqual(s.state(),before);
+  const bytes=s.save(),cold=open(name,bytes);check(cold);
+  artifact('36-original-diagnostics.docx',bytes);
+  cold.close();s.close();
+});
+
+test('DOCX-K-002/049 undo and discarded style plans do not poison local rich-text projection',()=>{
+  const name='docx-18-named-style-inheritance.docx',s=sample(name),root=s.ast();
+  const p=root.word.blocks.find(p=>p.text?.startsWith('Unstyled dispatch'));
+  const parent={kind:'word.updateStyle',styleId:'Normal',runFormat:{color:'#762495'}};
+  const insert={kind:'word.editTextSelection',paragraphId:p.id,startOffset:3,endOffset:3,
+    styleMode:'destination',runs:[{text:'校',format:{italic:true}},{text:'对',format:{bold:true}}]};
+  s.plan(parent).discard();
+  const trial=()=>{
+    const previous=s.ast();
+    const events=capture(()=>s.apply(insert));
+    noArchive(events);
+    assert.ok(events.includes('project-paragraph') && !events.includes('project-document'));
+    assert.equal(s.ast().word.blocks.filter((block,i)=>block!==previous.word.blocks[i]).length,1);
+    const rebuilt=parseDocxDocumentAst(new Map(Object.entries(unzipSync(readFileSync(join(input,name))))),name,s.ast().xmlParts);
+    assert.deepEqual(s.ast().word,rebuilt.word);
+  };
+  trial();
+  assert.ok(s.undo());assert.strictEqual(s.ast(),root);
+  s.apply(parent);trial();
+  assert.ok(s.undo());assert.ok(s.undo());assert.strictEqual(s.ast(),root);
+  trial();assert.ok(s.undo());assert.ok(s.redo());
+  const out=s.save(),cold=open(name,out);
+  assert.deepEqual(cold.read({scope:'paragraph',id:p.id}).word.runs,s.read({scope:'paragraph',id:p.id}).word.runs);
+  artifact('18-rich-style-undo.docx',out);
+  cold.close();s.close();
+});
+
+test('DOCX-K-156/233 exact part closure on 04 and 23 and release after the last drawing is deleted',()=>{
+  const report=[];
+  for(const name of ['docx-04-multilingual-formatting.docx','docx-23-valve-marker-pictures.docx']){
+    const s=sample(name),original=readFileSync(join(input,name)),before=unzipSync(original);
+    const image=name.startsWith('docx-23'),p=s.ast().word.blocks.find(b=>b.type==='paragraph' && b.text.length>6);
+    const bytes=readFileSync(join(input,'docx-72-berth-route.png'));
+    const command=image?{kind:'word.insertImage',paragraphId:p.id,offset:1,fileName:'extra.png',mimeType:'image/png',
+      base64:bytes.toString('base64'),width:32,height:32}:
+      {kind:'word.editTextSelection',paragraphId:p.id,startOffset:1,endOffset:1,text:'校'};
+    const expected=image?['word/_rels/document.xml.rels','word/document.xml','word/media/extra.png']:['word/document.xml'];
+    const result=s.apply(command);
+    assert.deepEqual([...result.changedParts].sort(),expected);
+    assert.ok(s.undo());assert.deepEqual(s.serialize(),original);assert.ok(s.redo());
+    const saved=s.save(),after=unzipSync(saved),cold=open(name,saved);
+    const changed=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(key=>
+      !before[key]||!after[key]||!Buffer.from(after[key]).equals(before[key])).sort();
+    assert.deepEqual(changed,expected);
+    assert.deepEqual(cold.ast().container.relationshipSets,s.ast().container.relationshipSets);
+    report.push({name,expected,changed});
+    if(image){
+      const links=()=>cold.ast().container.relationshipSets.find(set=>set.sourcePart===cold.ast().mainPart.path)
+        .relationships.filter(r=>r.type.endsWith('/image'));
+      assert.equal(links().length,2);
+      const shared=cold.read({scope:'drawings',id:'1'}).word.item.resourceId;
+      assert.equal(cold.read({scope:'drawings',id:'2'}).word.item.resourceId,shared);
+      const old=cold.readPreviewResource(shared).bytes;
+      const drop=drawingId=>cold.apply({kind:'word.deleteDrawing',drawingId});
+      assert.deepEqual(drop('1').changedParts,['word/document.xml']);
+      assert.equal(links().length,2);
+      assert.deepEqual(cold.readPreviewResource(shared).bytes,old);
+      const last=drop('2');
+      assert.equal(links().length,1);
+      assert.ok(last.changedParts.includes('word/media/image1.png'));
+      assert.throws(()=>cold.readPreviewResource(shared));
+      assert.ok(cold.undo());
+      assert.deepEqual(cold.readPreviewResource(shared).bytes,old);
+      assert.equal(links().length,2);
+      assert.ok(cold.redo());
+      const deleted=cold.save(),again=open(name,deleted);
+      assert.ok(!Object.hasOwn(unzipSync(deleted),'word/media/image1.png'));
+      assert.deepEqual(again.ast().container.relationshipSets,cold.ast().container.relationshipSets);
+      assert.deepEqual(Buffer.from(unzipSync(deleted)['word/media/extra.png']),bytes);
+      artifact('23-after-removal.docx',deleted);
+      again.close();
+    }
+    artifact('parts-'+name,saved);
+    cold.close();s.close();
+  }
+  artifact('closure.json',JSON.stringify(report,null,2));
+});
+
+test('DOCX-K-078/235/260 intersecting bookmark and comment ranges use independent marker families',()=>{
+  const name='docx-04-multilingual-formatting.docx',s=sample(name);
+  const p=s.ast().word.blocks.find(b=>b.text?.startsWith('普通文字'));
+  const ends={startParagraphId:p.id,endParagraphId:p.id};
+  s.apply(batch({kind:'word.insertBookmark',name:'Cross',...ends,startOffset:1,endOffset:6},
+    {kind:'word.addComment',...ends,startOffset:3,endOffset:8,text:'核准',author:'A',date:'2026-12-13T09:00:00Z'}));
+  const original=s.ast();
+  s.apply({kind:'word.editTextSelection',paragraphId:p.id,startOffset:4,endOffset:5,text:'对照'});
+  const check=session=>{
+    const word=session.ast().word;
+    const bookmark=word.bookmarks.find(b=>b.name==='Cross'),comment=word.comments.find(c=>c.text==='核准');
+    const current=session.read({scope:'paragraph',id:p.id}).word.text;
+    assert.equal(current,p.text.slice(0,4)+'对照'+p.text.slice(5));
+    for(const [range,start,end] of [[bookmark,1,7],[comment,3,9]]){
+      assert.equal(range.startParagraphId,p.id);assert.equal(range.endParagraphId,p.id);
+      assert.equal(range.startOffset,start);assert.equal(range.endOffset,end);
+      assert.equal(current.slice(start,end),p.text.slice(start,4)+'对照'+p.text.slice(5,end-1));
+    }
+    assert.equal(comment.referenceOffset,comment.endOffset);
+  };
+  check(s);assert.ok(s.undo());assert.strictEqual(s.ast(),original);assert.ok(s.redo());check(s);
+  const saved=s.save(),cold=open(name,saved);check(cold);
+  const root=cold.ast(),tree=structuredClone(root.mainPart.tree);
+  let removed=0;
+  const strip=node=>{
+    if(!node.children)return;
+    node.children=node.children.filter(n=>n.name?.localName!=='commentRangeEnd'||!++removed);
+    node.children.forEach(strip);
+  };
+  strip(tree);assert.equal(removed,1);
+  const xmlParts=root.xmlParts.map(part=>part===root.mainPart?{...part,tree,modified:true}:part);
+  assert.throws(()=>compileDocxArchive({...root,xmlParts},cold.entries()),/unpaired-comment.*document.xml.*commentRangeStart/u);
+  check(cold);
+  artifact('04-overlap.docx',saved);cold.close();s.close();
+});
+
+test('DOCX-K-064/146 compare every nested structural path and terminal empty paragraph on 20 twice',()=>{
+  const name='docx-20-reservoir-table-register.docx',s=sample(name);
+  const check=session=>{
+    const ast=session.ast();
+    const list=parts=>parts.flatMap(node=>{
+      const children=list(node.children??[]),tag=node.name?.localName;
+      return ['p','tc','tr','tbl'].includes(tag)?[[tag,children]]:children;
+    });
+    const describe=b=>b.type==='paragraph'?['p',[]]:['tbl',b.rows.map(row=>
+      ['tr',row.cells.map(cell=>['tc',cell.blocks.map(describe)])])];
+    const logical=ast.word.blocks.map(describe);
+    assert.deepEqual(list(ast.mainPart.tree.children),logical);
+    return logical;
+  };
+  check(s);
+  const before=s.ast();
+  const outer=before.word.blocks.find(b=>b.rows);
+  const tables=outer.rows.flatMap(row=>row.cells.flatMap(c=>c.blocks.filter(b=>b.rows)));
+  assert.equal(tables.length,1);
+  const cell=tables[0].rows.at(-1).cells.at(-1),p=cell.blocks.at(-1);
+  assert.equal(p.text,'3 mm');
+  s.apply({kind:'word.insertParagraph',text:''});
+  const blank=s.ast();check(s);
+  const op=batch({kind:'word.editTextSelection',paragraphId:p.id,startOffset:4,endOffset:4,text:'核准'},
+    {kind:'word.splitAtSelection',paragraphId:p.id,startOffset:5,endOffset:5,newParagraphId:'word:para:21FE0001'});
+  s.apply(op);
+  const edited=s.ast();
+  const tree=check(s);
+  const verify=session=>{
+    const location=session.read({scope:'cell',id:cell.id}).word;
+    assert.equal(location.tableId,tables[0].id);
+    assert.deepEqual(location.items.map(b=>b.preview),['3 mm核','准']);
+    assert.equal(session.ast().word.blocks.at(-1).text,'');
+    assert.equal(session.ast().word.blocks.at(-2).text,before.word.blocks.at(-1).text);
+    assert.deepEqual(check(session),tree);
+  };
+  verify(s);assert.ok(s.undo());assert.strictEqual(s.ast(),blank);
+  assert.ok(s.undo());assert.strictEqual(s.ast(),before);
+  assert.ok(s.redo());assert.ok(s.redo());assert.strictEqual(s.ast(),edited);
+  const one=s.save(),second=open(name,one);
+  verify(second);
+  second.apply({kind:'word.setRunFormat',paragraphId:p.id,startOffset:4,endOffset:5,format:{bold:true}});
+  assert.ok(second.undo());verify(second);assert.ok(second.redo());
+  const two=second.save(),third=open(name,two);
+  verify(third);
+  assert.equal(third.read({scope:'paragraph',id:p.id}).word.runs.at(-1).bold,true);
+  artifact('20-structure.json',JSON.stringify(tree));
+  artifact('20-cold-twice.docx',two);
+  for(const session of [s,second,third])session.close();
+});

@@ -63,6 +63,10 @@
       "types": "./src/docx/equation-latex.ts",
       "default": "./dist/docx/equation-latex.js"
     },
+    "./docx/positions": {
+      "types": "./src/docx/positions.ts",
+      "default": "./dist/docx/positions.js"
+    },
     "./docx/pagination": {
       "types": "./src/docx/pagination.ts",
       "default": "./dist/docx/pagination.js"

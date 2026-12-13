@@ -1,3 +1,4 @@
+import { assertDocxProjection } from '../ast/projectionBinding.js';
 import { assertDocxReferences, type ReferenceProblem } from '../ast/nativeReferences.js';
 import type { DocxWorkbook } from '../ast/chartWorkbook.js';
 import { createChartWorkbook } from '@mokrew/document/drawing/chart-creation';
@@ -38,6 +39,7 @@ function packageEntries(parts: readonly DocxXmlPart[], resources: ReadonlyMap<st
 }
 
 type DocxPackageSnapshot = {
+  kind?:string;word?:object;mainPart?:{path:string;tree:object};
   embeddedWorkbooks?: readonly DocxWorkbook[];
   xmlParts: readonly DocxXmlPart[];
   sourceMissingTargets: readonly MissingDocxTarget[];
@@ -60,6 +62,9 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
   validateCompiledTargets(entries, model, ast.sourceMissingTargets);
   assertDocxReferences(ast.xmlParts, model.relationshipSets, ast.sourceReferenceProblems);
+  // Prefer the exact broken relationship or range if a malformed snapshot
+  // also lost its projection binding. Neither may reach the archive writer.
+  assertDocxProjection(ast);
   const expectedSignatures = ast.container.signatureInspection;
   const hasSignatureOrigin = model.relationshipSets.some(({ sourcePart, relationships }) => sourcePart === ''
     && relationships.some(({ type }: { type: string }) =>

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { assertDocxProjection, bindDocxProjection } from './projectionBinding.js';
 import { docxReferenceProblems } from './nativeReferences.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
@@ -18,7 +19,7 @@ export function createDocxDocumentAst(container, mainPart, parts, content, sourc
     ...section,
     meta: nodeMeta(`docx:${section.id}`, documentPart),
   })));
-  return Object.freeze({
+  return bindDocxProjection(Object.freeze({
     kind: DOCX_DOCUMENT_AST_KIND,
     meta: nodeMeta('docx:document', documentPart),
     container: freezeDocxTree(container),
@@ -31,13 +32,14 @@ export function createDocxDocumentAst(container, mainPart, parts, content, sourc
     word: Object.freeze({ ...word, blocks, sections }),
     preview: freezeDocxTree(view),
     resourcePaths: Object.freeze(resourcePaths),
-  });
+  }));
 }
 
 export function assertDocxDocumentAst(ast) {
   if (!ast || ast.kind !== DOCX_DOCUMENT_AST_KIND || !ast.word || !Array.isArray(ast.word.blocks)) {
     throw new TypeError('DOCX document AST is invalid');
   }
+  assertDocxProjection(ast);
 }
 
 function annotateBlocks(blocks, documentPart) {

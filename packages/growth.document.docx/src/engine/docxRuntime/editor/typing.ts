@@ -1,0 +1,31 @@
+const keyboard = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+function singleGrapheme(text: string) {
+  return keyboard.segment(text).containing(0)?.segment === text;
+}
+
+type Fields = Record<string, unknown>;
+
+export type TypingRun = {
+  id:string; key:string; end:number; revision:number; output:number; count:number;
+};
+
+// Only adjacent, plain text insertions or insertions with an unchanged explicit
+// format may share an undo step. Navigation, composition and paste are fenced by
+// the caller. The engine independently checks revisions, shape and offsets.
+export function typingRun(command:Fields, id:unknown, revision:number, output:number):TypingRun|undefined {
+  if (typeof id !== 'string' || !id || id.length>160) return;
+  if (!['word.editTextSelection','word.editTextBoxParagraph','word.editPageStory','word.editNoteRange'].includes(String(command.kind))) return;
+  const {startOffset,endOffset,text,runs,...details}=command;
+  if (typeof startOffset!=='number' || endOffset!==startOffset || !Number.isSafeInteger(startOffset)
+    || !command.paragraphId || command.beforeInlinePictureId || command.expectedLength !== undefined) return;
+  const run = Array.isArray(runs) && runs.length===1 ? runs[0] : undefined;
+  const value=run?.text ?? text;
+  if (typeof value !== 'string' || !value || (value.length > 1 && !singleGrapheme(value)) || /[\r\n\t\u2028\u2029]/u.test(value) ||
+    (runs!==undefined && (!run || Object.keys(run).some(key=>key!=='text' && key!=='format')))) return;
+  return {id,key:JSON.stringify([details,run?.format]),end:startOffset+value.length,revision,output,count:1};
+}
+
+export function joinsTyping(previous:TypingRun|undefined, next:TypingRun|undefined, start:unknown):boolean {
+  return !!previous && !!next && previous.id===next.id && previous.key===next.key && previous.end===start
+    && next.revision===previous.revision+1 && next.output===previous.output && previous.count<1000;
+}

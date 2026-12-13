@@ -2,7 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { classifyOoxmlName } from '@mokrew/document/opc/ooxml/index';
 import { editDocxSubtree } from '../ast/xmlPart.js';
 import { freezeDocxTree } from '../ast/documentAst.js';
-import { inlineParagraphInput, projectEditedInlineParagraph } from '../parser/word.part01.js';
+import { bindDocxProjection } from '../ast/projectionBinding.js';
+import { inlineParagraphId, inlineParagraphInput, projectEditedInlineParagraph } from '../parser/word.part01.js';
 import { writeWordTextSelectionEdit } from './native/wordTextSelection.js';
 import { shareParagraphAddresses } from '../ast/documentTree.js';
 import { patchParagraphFormat } from './native/wordDocumentEditor.part05.js';
@@ -18,9 +19,9 @@ function indexOf(ast: any) {
   const duplicates = new Set<string>();
   function visitXml(node: any, path: number[]) {
     if (node.kind === 'element' && ['sdt', 'txbxContent', 'ins', 'del', 'moveFrom', 'moveTo', 'AlternateContent'].includes(node.name.localName)) return;
-    const input = inlineParagraphInput(node);
-    if (input) {
-      const key = input.id.toLowerCase();
+    const id = inlineParagraphId(node);
+    if (id) {
+      const key = id.toLowerCase();
       if (index.has(key)) duplicates.add(key);
       index.set(key, { xml: path, semantic: [] });
       return;
@@ -85,7 +86,7 @@ export function editInlineParagraph(ast: any, command: any) {
   const properties = command.paragraphFormat;
   if (properties && Object.keys(properties).some(key => !localProperties.has(key))) return;
   if (command.kind === 'word.setParagraphFormat' && !properties) return;
-  if (command.runs && (command.kind !== 'word.setParagraph' || !Array.isArray(command.runs)
+  if (command.runs && (!['word.setParagraph','word.editTextSelection'].includes(command.kind) || !Array.isArray(command.runs)
     || command.runs.some((run: any) => typeof run.text !== 'string' || run.href || run.revision || run.image
       || run.noteReference || run.math || run.field || run.dynamicBlock || run.lastRenderedPageBreak))) return;
   const index = indexOf(ast);
@@ -94,7 +95,7 @@ export function editInlineParagraph(ast: any, command: any) {
   const previous = target.semantic.reduce<any>((node, key) => node[key], word.blocks);
   if (previous.parentContentControlId || previous.outlineLevel !== undefined) return;
   const source = target.xml.reduce<any>((node, key) => node.children[key], mainPart.tree);
-  const input = inlineParagraphInput(source);
+  const input = inlineParagraphInput(source, previous);
   if (!input || input.id !== previous.id || !local(source, source.name.namespaceUri)) return;
   const root = mainPart.tree.children[target.xml[0]!];
   const context = { wordNamespace: root.name.namespaceUri, wordPrefix: root.name.prefix || 'w', partPath: mainPart.path };
@@ -121,5 +122,5 @@ export function editInlineParagraph(ast: any, command: any) {
     word: Object.freeze({ ...word, blocks, schemaFamilies: Object.freeze(schemaFamilies) }) });
   shareParagraphAddresses(word.blocks, blocks);
   indexes.set(next.tree, index);
-  return result;
+  return bindDocxProjection(result, previous.id);
 }

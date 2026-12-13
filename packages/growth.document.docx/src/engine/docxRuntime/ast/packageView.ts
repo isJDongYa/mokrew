@@ -1,6 +1,7 @@
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { docxXmlPartLocations, type DocxXmlPart } from './xmlPart.js';
 import { freezeDocxTree } from './documentAst.js';
+import { docxReferenceProblems, type MissingDocxTarget, type ReferenceProblem } from './nativeReferences.js';
 
 const knownNamespaces: ReadonlySet<string> = SUPPORTED_DOCX_NAMESPACES;
 const standardParts = freezeDocxTree([
@@ -21,7 +22,29 @@ export type DocxPackageView = {
     parts: readonly { path: string; contentType?: string; representation: 'xml-ast' | 'deferred-resource' | 'opaque-part' }[];
   };
   xmlParts: readonly DocxXmlPart[];
+  container?: { relationshipSets:Parameters<typeof docxReferenceProblems>[1]; missingTargets?:readonly MissingDocxTarget[] };
+  sourceMissingTargets?:readonly MissingDocxTarget[];
+  sourceReferenceProblems?:readonly ReferenceProblem[];
 };
+
+// Only inspect the current XML trees. The original counts are part of the
+// import snapshot, so a retained error cannot hide a new occurrence.
+function referenceReport(ast: DocxPackageView, part: string, xml?: DocxXmlPart) {
+  if (!ast.container) return {};
+  const source = new Set((ast.sourceMissingTargets ?? []).filter(item=>item.part===part)
+    .map(item=>JSON.stringify([item.id,item.target])));
+  const missing = (ast.container.missingTargets ?? []).filter(item=>item.part===part).map(({id,target})=>({
+    kind:'missing-target', id, target, part, count:1,
+    introduced:!source.has(JSON.stringify([id,target])),
+  }));
+  const key = ({kind,id,owner}:ReferenceProblem) => JSON.stringify([kind,id,owner]);
+  const known = new Map((ast.sourceReferenceProblems ?? []).filter(item=>item.part===part).map(p=>[key(p),p.count]));
+  const issues = xml ? docxReferenceProblems([xml],ast.container.relationshipSets).map(p=>({
+    ...p, introduced:p.count>(known.get(key(p))??0),
+  })) : [];
+  const all = [...missing,...issues];
+  return all.length ? {references:{total:all.length,items:all.slice(0,32),truncated:all.length>32}} : {};
+}
 
 type XmlNode = { kind: string; name?: { qualifiedName: string; namespaceUri: string }; children?: XmlNode[] };
 
@@ -53,12 +76,13 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   const part = parts.find(value => value.path === id);
   if (!part) throw new Error(`当前 Word AST 中没有部件 ${id}`);
   const xml = ast.xmlParts.find(value => value.path === part.path);
+  const detail = { ...describe(part), ...referenceReport(ast, part.path, xml) };
   const items = [];
   let index = 0;
   for (const node of xml ? opaqueNodes(xml) : []) {
     if (index++ < offset) continue;
-    if (items.length === limit) return { standard, part:describe(part), offset, nextOffset: offset + limit, items };
+    if (items.length === limit) return { standard, part:detail, offset, nextOffset: offset + limit, items };
     items.push(node);
   }
-  return { standard, part:describe(part), offset, items };
+  return { standard, part:detail, offset, items };
 }

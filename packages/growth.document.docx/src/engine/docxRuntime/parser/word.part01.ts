@@ -485,6 +485,7 @@ function parseStyles(document, themeFonts, partPath) {
     const defaultParagraph = parseParagraphProperties(directWordChild(directWordChild(defaults, 'pPrDefault'), 'pPr'));
     const defaultRun = parseRunProperties(directWordChild(directWordChild(defaults, 'rPrDefault'), 'rPr'), themeFonts);
     const raw = new Map();
+    const duplicates = new Set();
     let defaultParagraphStyleId;
     for (const style of directWordChildren(root, 'style')) {
         const id = wordAttribute(style, 'styleId');
@@ -500,6 +501,7 @@ function parseStyles(document, themeFonts, partPath) {
         const latent = latentByName.get(name) ?? latentByName.get(id);
         const outlineLevel = numberAttribute(directWordChild(directWordChild(style, 'pPr'), 'outlineLvl'), 'val');
         const directProperties = parseStylePropertySet(style);
+        if (raw.has(id)) duplicates.add(id);
         raw.set(id, {
             summary: {
                 id,
@@ -525,6 +527,18 @@ function parseStyles(document, themeFonts, partPath) {
         });
     }
     const graph = new Map([...raw].map(([id, style]) => [id, style.summary]));
+    // Retain malformed source nodes for round trips. Resolve the same final
+    // declaration as before, but make every ambiguous or ignored edge visible.
+    for (const [id, summary] of graph) {
+        if (duplicates.has(id)) summary.duplicateId = true;
+        const base = summary.basedOn;
+        if (base !== undefined && !graph.has(base)) summary.missingParent = base;
+        else if (base !== undefined && graph.get(base).type !== summary.type) summary.invalidParentType = base;
+        if (summary.next !== undefined && graph.get(summary.next)?.type !== 'paragraph') summary.invalidNext = summary.next;
+        const linkedType = summary.type === 'paragraph' ? 'character' : summary.type === 'character' ? 'paragraph' : undefined;
+        if (summary.link !== undefined && (!linkedType || graph.get(summary.link)?.type !== linkedType))
+            summary.invalidLink = summary.link;
+    }
     const inheritanceCycles = wordStyleInheritanceCycles(graph);
     const cyclic = new Set(inheritanceCycles.flat());
     const parent = id => cyclic.has(id) ? undefined : effectiveWordStyleParent(graph, id);
@@ -1019,8 +1033,14 @@ function parseAltChunk(element, relationships, context) {
 
 // Only immutable style/relationship dependencies are retained. Keeping the full parser
 // context here would also retain counters, the original package and every previous draft.
+const inlineIds = new WeakMap();
 const inlineInputs = new WeakMap();
-export function inlineParagraphInput(source) { return inlineInputs.get(source); }
+export function inlineParagraphId(source) { return inlineIds.get(source); }
+export function inlineParagraphInput(source, paragraph) {
+    const entry = inlineInputs.get(paragraph.runs);
+    if (!entry || entry.source !== source || entry.input.id !== paragraph.id) return;
+    return entry.input;
+}
 
 export function projectEditedInlineParagraph(source, input, propertiesChanged = false) {
     const { paragraphRun, relationships, styles, themeFonts, documentPart } = input;
@@ -1028,7 +1048,8 @@ export function projectEditedInlineParagraph(source, input, propertiesChanged = 
         paragraphRun, relationships,
         hardBreaks: new Map(wordHardBreaks(source).map(({ node }, index) => [node, index])),
     }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap() });
-    inlineInputs.set(source, input);
+    inlineIds.set(source, input.id);
+    inlineInputs.set(inline.runs, { source, input });
     const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join('') };
     if (!propertiesChanged) return result;
     const directParagraphFormat = parseParagraphProperties(directWordChild(source, 'pPr'));
@@ -1067,11 +1088,6 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         ...(tableTextStyle?.run ?? {}),
         ...(style?.run ?? {}),
     };
-    if (anchor?.source && sourcePartPath === context.documentPart && !location.parentContentControlId) {
-        inlineInputs.set(anchor.source, { id, paragraphRun, relationships,
-            formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
-            styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart });
-    }
     const inline = parseInlineNodes(paragraph.children, {
         paragraphRun,
         relationships,
@@ -1110,6 +1126,15 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
     };
     if (outlineLevel !== undefined && outlineLevel >= 0 && outlineLevel < 9 && text.trim())
         context.outline.push({ paragraphId: id, level: outlineLevel, text });
+    if (anchor?.source && sourcePartPath === context.documentPart && !location.parentContentControlId) {
+        // The same w:p is reachable both before and after a style or link edit.
+        // Looking up its formatting context by the XML node alone lets a later
+        // preview contaminate an earlier revision after undo.
+        inlineIds.set(anchor.source, id);
+        inlineInputs.set(block.runs, { source: anchor.source, input: { id, paragraphRun, relationships,
+            formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
+            styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart } });
+    }
     return [block, ...inline.images];
 }
 export { wordRevisionMarkers, DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph };

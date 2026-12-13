@@ -1,3 +1,4 @@
+import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { paintWordDropCaps } from './word-typography-layout.js';
 import { element } from '../../dom.js';
 import { paintWordPageMargins } from './word-page-margins.js';
@@ -146,15 +147,22 @@ function repaintFootnoteLabels(papers: readonly Paper[], labels: ReadonlyMap<str
 
 export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories = false,
   frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined,
-  borderImage?: (resource: string) => Promise<string>, hiddenBlocks?: ReadonlySet<number>): HTMLElement[] {
+  borderImage?: (resource: string) => Promise<string>, hiddenBlocks?: ReadonlySet<number>,
+  reflow?:{cache:WordReflowCache;view:Fields}): HTMLElement[] {
+  let active:WordReflowPass|undefined;
+  const layout = (floating:readonly WordFloatingPlacement[],labels:ReadonlyMap<string,string>) => {
+    active=reflow && !floating.length && document.fonts.status==='loaded'
+      ? startWordReflow(reflow.cache,word,{...reflow.view,noteLabels:[...labels],folded:hiddenBlocks && [...hiddenBlocks]}) : undefined;
+    return layoutWordPages(word,viewport,render,editStories,floating,watermark,labels,hiddenBlocks,active);
+  };
   let footnoteLabels = new Map<string, string>() as ReadonlyMap<string, string>;
   function compose(floating: readonly WordFloatingPlacement[]): Paper[] {
-    let result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels, hiddenBlocks);
+    let result = layout(floating,footnoteLabels);
     // A restart can change the measured width of the reference and the note.
     for (let pass = 0; pass < 4 && result.revisedFootnoteLabels; pass++) {
       footnoteLabels = result.revisedFootnoteLabels;
       frames.clear();
-      result = layoutWordPages(word, viewport, render, editStories, floating, watermark, footnoteLabels, hiddenBlocks);
+      result = layout(floating,footnoteLabels);
     }
     if (result.revisedFootnoteLabels) {
       footnoteLabels = result.revisedFootnoteLabels;
@@ -177,12 +185,14 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
     paintFloatingWordObjects(papers, placements, frames);
   }
   paintWordPageMargins(word, papers, viewport, borderImage);
+  if (active && papers.length && !frames.size) papers[0]!.node.dataset.wordReflow=active.finish();
+  else if (reflow) reflow.cache.last=undefined;
   return papers.map(paper => paper.node);
 }
 
 function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
   floating: readonly WordFloatingPlacement[], watermark: ((mark: Fields) => HTMLElement | undefined) | undefined,
-  footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>): WordPageLayout {
+  footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>, reflow?:WordReflowPass): WordPageLayout {
   const blocks = items(word.blocks);
   const originalSections = items(word.sections);
   const sections = originalSections.length ? originalSections : [{ startBlockIndex: 0, endBlockIndex: blocks.length, pageLayout: word.pageLayout }];
@@ -402,16 +412,28 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     });
     const columns = columnsFor(layout, paperWidth - sample.margin.left - sample.margin.right);
     const widths = new Set(columns.map(column => column.width));
+    // A measurement key includes the authored run/row content and all
+    // computed block attributes. Notes, drop caps and live media are measured
+    // in context. Distinct column widths never share an observation.
+    const pass=initials.size || floating.length ? undefined : reflow;
+    const sources = pass && flow.map(({block,node,before})=>
+      node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin]') ? undefined
+        : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
+    const remeasured = new Set<number>();
     const measured = [...widths].map(width => {
       probeBody.style.width = width + 'px';
-      return [width, flow.map(({ node }) => {
-        layoutWordTabs(node);
-        const rows = node instanceof HTMLTableElement ? [...node.rows] : [];
-        const heights = rows.map(row => row.getBoundingClientRect().height);
-        return { ...blockSize(node), tabs: captureWordTabs(node), rowTabs: rows.map(captureWordTabs),
-          rows: heights,
-          ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
-          tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
+      return [width, flow.map(({ node },index) => {
+        const read = () => {
+          if (pass) remeasured.add(index);
+          layoutWordTabs(node);
+          const rows = node instanceof HTMLTableElement ? [...node.rows] : [];
+          const heights = rows.map(row => row.getBoundingClientRect().height);
+          return { ...blockSize(node), tabs: captureWordTabs(node), rowTabs: rows.map(captureWordTabs),
+            rows: heights,
+            ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
+            tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
+        };
+        return pass ? pass.measure(sectionIndex+'/'+width+'/'+index,sources?.[index],read) : read();
       })] as const;
     });
     const measurements = new Map(measured);
@@ -505,7 +527,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     function recordHeight(): void {
       page.used = offset + Math.max(tallest, used);
     }
+    let recording:{key:string;input:string;advances:Break[]}|undefined;
     function advance(breakKind: Break = 'column'): void {
+      recording?.advances.push(breakKind);
       recordHeight();
       trailingMargin = 0;
       if (breakKind === 'column' && column < columns.length - 1) {
@@ -520,6 +544,24 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         body = containers[0]!;
         fillNotes(breakKind === 'page' && remainingNotes.length > 0);
       }
+    }
+    function checkpoint(key:string,source:unknown,isRow:boolean) {
+      if (!pass || remainingNotes.length || !source) return;
+      const input=JSON.stringify([pages.length,column,offset,used,tallest,capacity,trailingMargin,
+        page.first,page.reserved,page.margin,Boolean(shared && page===preceding),
+        page.notes.map(n=>n.id),[...assignedFootnotes],source]);
+      const old=pass.lookup(sectionIndex+'/'+key,input,pages.length,isRow);
+      if (!old) recording={key:sectionIndex+'/'+key,input,advances:[]};
+      return old;
+    }
+    function complete() {
+      if (!recording) return;
+      pass!.store(recording.key,{input:recording.input,advances:recording.advances,used,trailing:trailingMargin});
+      recording=undefined;
+    }
+    function invalidate() {
+      if (recording) pass?.fallback();
+      recording=undefined;
     }
     function measureParagraph(node: HTMLElement) {
       probeBody.style.width = columns[column]!.width + 'px';
@@ -594,6 +636,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
               }
             }
             if (part && fits(piece.height - collapsed, noteSpace(pieceNotes, piece.height - collapsed))) {
+              invalidate();
               body.append(part.take());
               used += piece.height - collapsed;
               addNotes(pieceNotes);
@@ -615,7 +658,26 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     for (const [index, { block, before, node }] of flow.entries()) {
       if (before && (used > 0 || tallest > 0 || offset > 0)) advance(before);
-      if (node.tagName === 'P') { placeParagraph(index, block, node); continue }
+      if (node.tagName === 'P') {
+        // Keep chains depend on the following block. Split, wrapped and
+        // note-bearing paragraphs always go through the full fitting path.
+        const independent = object(block.paragraphFormat).keepWithNext !== true && sources?.[index];
+        const old = independent && checkpoint('p/'+index, independent, false);
+        if (old) {
+          for (const kind of old.advances) advance(kind);
+          restoreWordTabs(node,measure(index).tabs);
+          body.append(node);
+          used=old.used;
+          trailingMargin=old.trailing;
+        } else {
+          const first = pages.length;
+          if (!independent && remeasured.has(index)) pass?.replan(first);
+          placeParagraph(index,block,node);
+          if (remeasured.has(index) && pages.length !== first) pass?.replan(pages.length);
+          complete();
+        }
+        continue;
+      }
       let measurement = measure(index);
       const keys = footnotes([node]);
       const floatingTable = node.dataset.wordFloatingTableSource;
@@ -633,6 +695,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         noteHeight = noteSpace(keys, height);
       }
       if (!(node instanceof HTMLTableElement) || Math.max(tallest, used + height) + page.reserved + noteHeight <= capacity || !measurement.rows.length) {
+        if (remeasured.has(index)) pass?.replan(pages.length);
         restoreWordTabs(node, measurement.tabs);
         body.append(node);
         used += height;
@@ -660,6 +723,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         return table;
       }
       const headerHeight = () => measure(index).rows.slice(0, repeat).reduce((sum, height) => sum + height, 0);
+      const rowSources=pass && items(block.rows);
+      const canRestoreRows=pass && rowSources?.length===rows.length &&
+        !node.querySelector('[data-word-note-ref],[data-word-floating-origin]');
       for (let rowIndex = 0; rowIndex < rows.length;) {
         let end = rowIndex === 0 ? Math.min(rows.length, repeat + 1) : rowIndex + 1;
         // A single merged cell must stay with the continuation rows that belong to it.
@@ -669,6 +735,29 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const last = rows[end - 1]!;
         const individual = end - 1 >= repeat && (end === rowIndex + 1 || rowIndex === 0 && end === repeat + 1)
           && rows.slice(rowIndex, end).every(row => [...row.cells].every(cell => cell.rowSpan === 1));
+        // A row group is indivisible across vertical merges. A resumed
+        // fragment has no checkpoint until its last continuation has landed.
+        // Re-measure edited tables first, including auto-fit widths. If one
+        // width changes, all affected group plans become invalid.
+        const old=canRestoreRows && checkpoint('r/'+index+'/'+rowIndex,[
+          Boolean(table),repeat,end,rowSources!.slice(rowIndex,end),
+          [...measurements.values()].map(rows=>{
+            const m=rows[index]!;
+            return [m.tableGeometry,m.rows.slice(0,repeat),m.rows.slice(rowIndex,end)];
+          }),
+        ],true);
+        if(old) {
+          for(const kind of old.advances) {advance(kind);table=undefined}
+          const fragment=openTable(!table && rowIndex>=repeat);
+          for(let row=rowIndex;row<end;row++) {
+            restoreWordTabs(rows[row]!,measure(index).rowTabs[row]??[]);
+            fragment.append(rows[row]!);
+          }
+          used=old.used;
+          trailingMargin=old.trailing;
+          rowIndex=end;
+          continue;
+        }
         let continued = false;
         for (;;) {
           const group = continued ? [last] : rows.slice(rowIndex, end);
@@ -706,6 +795,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
                 restoreWordTabs(header, measure(index).rowTabs[rowIndex + position] ?? []);
                 fragment.append(header);
               }
+              invalidate();
               fragment.append(split.take());
               used += headerPrefix + split.height;
               addNotes(partNotes);
@@ -730,6 +820,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           addNotes(keys);
           break;
         }
+        complete();
         rowIndex = end;
       }
     }

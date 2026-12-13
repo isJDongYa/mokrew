@@ -1,5 +1,6 @@
 import { docxReadScopes as scopes, docxReviewModes, wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
 import { checkDocxReference, docxNodeReference } from '@mokrew/contracts/docx-reference';
+import { assertDocxProjection } from './projectionBinding.js';
 import { docxReadingOrder } from './readingOrder.js';
 import { currentDocxLayout, matchingDocxLayout, readDocxLayout } from './layout.js';
 import { graphemeBoundary, graphemePageEnd, splitsCharacter } from './textPositions.js';
@@ -413,7 +414,10 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
 // Keep the blocks/sections shape used by older callers while bounding the
 // initial read. Every continuation is a regular, revision-bound AST query.
 export function readDocxAgentOverview(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSignal) {
-  return docxRead('default', () => overviewFromAst(ast, snapshotKey, signal));
+  return docxRead('default', () => {
+    assertDocxProjection(ast);
+    return overviewFromAst(ast, snapshotKey, signal);
+  });
 }
 
 function overviewFromAst(ast:DocxReadAst, snapshotKey?:string, signal?:AbortSignal) {
@@ -474,7 +478,10 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   if (!scope) throw new TypeError('Word 读取范围必须指定有效的 scope，可选 ' + scopes.join('、'));
   docxStage('read-query', scope);
   signal?.throwIfAborted();
-  const result = docxRead(scope, () => readSelection(ast, request, scope, snapshotKey, signal));
+  const result = docxRead(scope, () => {
+    assertDocxProjection(ast);
+    return readSelection(ast, request, scope, snapshotKey, signal);
+  });
   signal?.throwIfAborted();
   const nextOffset = result.nextOffset;
   const ref = (id:string) => docxNodeReference(snapshotKey!,scope,id,request.storyId as string|undefined,

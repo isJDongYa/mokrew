@@ -18,6 +18,7 @@ import { projectDocxDocumentAst } from './render/projection.js';
 import { prepareDocxCommand } from './editor/commands.js';
 import { compileDocxArchive, compileDocxPackageEntries, compileDocxWorkbook } from './compiler/package.js';
 import { projectWordReviewNodes } from './editor/native/wordDocumentEditor.js';
+import { joinsTyping, typingRun } from './editor/typing.js';
 import { editInlineParagraph } from './editor/inlineTransaction.js';
 import { editDocxParts, supportsDocxPartEdit } from './editor/transaction.js';
 import { docxArchiveView } from './opc/archiveView.js';
@@ -128,6 +129,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const outputs = new WeakMap();
   let outputSequence = 0;
   let confirmedSequence = 0;
+  let typing;
   const retries = new Map();
   function requireOpen() {
     if (!documentAst) throw Object.assign(new Error('DOCX session is closed'), { code:'docx-closed' });
@@ -206,7 +208,10 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         docxStage('command-rejected');
         if (command.kind !== 'document.batch') throw error;
         throw Object.assign(new Error('DOCX batch command ' + (index + 1) + ' (' + nested.kind + '): ' + error.message,
-          { cause: error }), { commandIndex: index, commandKind: nested.kind });
+          { cause: error }), { commandIndex: index, commandKind: nested.kind,
+            target: Object.freeze(Object.fromEntries(['paragraphId','tableId','rowId','cellId','drawingId','sectionId',
+              'contentControlId','fieldId','noteId','commentId','startOffset','endOffset']
+              .filter(key=>nested[key]!==undefined).map(key=>[key,nested[key]]))) });
       } finally {
         docxStage('command-end', operation);
       }
@@ -223,7 +228,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   };
   const conflict = expectedRevision => Object.assign(new Error('DOCX revision conflict'),
     { code:'docx-revision-conflict', expectedRevision, revision, action:'refresh' });
-  const mutate = (command, { derived = false, signal, prepared } = {}) => {
+  const mutate = (command, { derived = false, signal, prepared, typingGroup, mergeTyping } = {}) => {
     checkWritable(command);
     const before = snapshot();
     const historyBefore = derived ? [...history] : undefined;
@@ -234,11 +239,22 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (revision !== baseRevision) throw conflict(baseRevision);
     if (!result.changed) return Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
       ...(derived ? { rollback: () => undefined } : {}) });
+    const next = !derived && !prepared ? typingRun(command,typingGroup,baseRevision+1,outputSequence) : undefined;
+    const merge = mergeTyping !== false && cursor > 0 && cursor === history.length && stateIds.get(documentAst) !== savedStateId
+      && joinsTyping(typing,next,command.startOffset);
+    if (merge) next.count+=typing.count;
+    typing=next;
     documentAst = working.ast;
     sourceEntries = working.sourceEntries;
     publish(documentAst);
-    const receipt = Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst) });
+    const receipt = Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
+      ...(next ? {typingGroup:next.id,historyMerged:merge} : {}) });
     if (!derived) {
+      if (merge) {
+        history[cursor-1] = Object.freeze({before:history[cursor-1].before, after:snapshot()});
+        if (maxResourceBytes !== Infinity) historyUsage(true);
+        return receipt;
+      }
       history = history.slice(0, cursor);
       history.push(Object.freeze({ before, after: snapshot() }));
       cursor += 1;
@@ -281,6 +297,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       confirmedSequence = token.sequence;
       sourceByteLength = token.byteLength;
     }
+    typing = undefined;
     savedStateId = token ? token.stateId : stateIds.get(documentAst);
     if (token === lastSerialized) lastSerialized = undefined;
   };
@@ -293,7 +310,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     let digest;
     if (requestId !== undefined) {
       if (derived || typeof requestId !== 'string' || !requestId || requestId.length > 256) throw new TypeError('Invalid DOCX request ID');
-      digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command])));
+      digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command, context.typingGroup])));
       const previous = retries.get(requestId);
       if (previous) {
         if (previous.digest !== digest) throw new Error('DOCX request ID conflict');
@@ -303,7 +320,8 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (expectedRevision !== undefined && expectedRevision !== revision) {
       throw conflict(expectedRevision);
     }
-    const result = mutate(resolveDocxReferences(command,snapshotKey()), { signal, derived, prepared });
+    const result = mutate(resolveDocxReferences(command,snapshotKey()), { signal, derived, prepared,
+      typingGroup:context.typingGroup, mergeTyping:context.mergeTyping });
     const receipt = Object.freeze({ ...result, sessionId, ...(requestId ? { requestId } : {}) });
     if (requestId !== undefined) {
       if (retries.size >= 128) retries.delete(retries.keys().next().value);
@@ -519,7 +537,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     entries: () => materializedEntries(),
     close() {
       originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();
-      sourceEntries = new Map(); documentAst = undefined; history = []; cursor = 0; retries.clear(); lastSerialized = undefined;
+      sourceEntries = new Map(); documentAst = undefined; history = []; cursor = 0; retries.clear(); lastSerialized = undefined; typing=undefined;
     },
   };
   return Object.freeze(session);

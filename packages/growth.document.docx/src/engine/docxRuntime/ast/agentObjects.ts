@@ -84,7 +84,8 @@ function summarizeControl(control: Control) {
 }
 
 function summarizeStyle(style: Style) {
-  return { id: style.id, ...compact(style, ['name', 'type', 'basedOn', 'nextStyle', 'link', 'inheritanceCycle']) };
+  return { id: style.id, ...compact(style, ['name', 'type', 'basedOn', 'nextStyle', 'link', 'default', 'inheritanceCycle',
+    'duplicateId', 'missingParent', 'invalidParentType', 'invalidNext', 'invalidLink']) };
 }
 
 function readDiagrams(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {

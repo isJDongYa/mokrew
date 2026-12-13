@@ -979,7 +979,9 @@ export async function checkDocxPaperInputLoad(context) {
   record('paper-input-latency', undefined, { fixture, target, samples });
   const changed = content;
   await history('撤销');
-  await expect(line, changed.replace('QAZ', 'QA'));
+  // These three adjacent, unformatted keyboard events share a single history entry.
+  await expect(line, original);
+  await until(async () => (await cursor())?.offset === 7, 'undo returns to the start of QAZ');
   await history('重做');
   await expect(line, changed);
   await saveDocument();
@@ -3214,6 +3216,329 @@ export async function checkDocxPaperTableScroll(context) {
   passed('DOCX-UI-011-table-edge-scroll-and-release', 'DOCX-055-cross-page-cell-range', 'DOCX-073-long-table-drag-scroll');
 }
 
+export const corePageTypingFixtures=['docx-08-long-document-breaks.docx'];
+async function pageTypingDriver(context){
+  const {resize,evaluate,until,host,workspace,activeDocument}=context;
+  const driver=localDocxDriver(context);
+  const [name]=corePageTypingFixtures;
+  await resize(1530,955);
+  await driver.scenario(name);
+  const id=await activeDocument();
+  const invoke=async(name,input)=>{
+    let reply=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input:{id,...input}});
+    if(reply.detailResource)reply=JSON.parse(host.runtime.resources.bytes(reply.detailResource).toString());
+    assert.equal(reply.ok,true,reply.text);
+    return JSON.parse(reply.text);
+  };
+  const steps=[];
+  const inspect=async(label,paragraphId,offset,expected)=>{
+    const observed=await until(async()=>{
+      const c=await driver.cursor();
+      if(!c||c.id!==paragraphId||c.offset!==offset)return;
+      const hit=await evaluate(`(()=>{
+        const range=getSelection().getRangeAt(0);
+        const rect=range.getClientRects()[0];
+        if(!rect)return;
+        const view=document.querySelector('.document-body').getBoundingClientRect();
+        const x=rect.left+.3,y=rect.top+rect.height/2;
+        const at=document.caretRangeFromPoint(x,y);
+        const p=at?.startContainer.parentElement.closest('p[data-paragraph]');
+        if(!p||y<view.top||y>view.bottom)return;
+        const prefix=new Range();
+        prefix.selectNodeContents(p);prefix.setEnd(at.startContainer,at.startOffset);
+        return {id:p.dataset.paragraph,page:Number(p.closest('[data-document-page]').dataset.documentPage),
+          offset:Number(p.dataset.wordFragmentStart??0)+prefix.toString().length,x,y};
+      })()`);
+      if(!hit)return;
+      return {...c,hit};
+    },label+' caret at '+paragraphId+' '+offset);
+    console.log(label,JSON.stringify(observed));
+    assert.equal(observed.hit.page,observed.page);
+    assert.equal(observed.hit.id,paragraphId);
+    assert.equal(observed.hit.offset,offset);
+    const selector={scope:'paragraph',id:paragraphId};
+    const reply=await invoke('document_read',{word:selector});
+    let value=reply.content.word.text,next=reply.content.word.nextOffset;
+    while(next!==undefined){
+      const more=await invoke('document_read',{word:{...selector,offset:next}});
+      assert.deepEqual(more.source,reply.source);
+      value+=more.content.word.text;
+      next=more.content.word.nextOffset;
+    }
+    assert.equal(value,expected);
+    steps.push({label,...observed,source:reply.source});
+    return observed;
+  };
+  return {...driver,name,id,invoke,steps,inspect};
+}
+
+export async function checkDocxCorePageTyping(context){
+  const {until,evaluate,shot,saveDocument,reopenSavedOffice,passed}=context;
+  const {name,clickGlyph,typing,press,history,word,line,status,record,steps,inspect}=await pageTypingDriver(context);
+  const key='E0000003', target=line(key), p=(await word()).blocks.find(p=>p.id.endsWith(key));
+  await clickGlyph(target,6);
+  const content='甲'.repeat(2900);
+  await typing(content);
+  const original=p.text.slice(0,6)+content+p.text.slice(6);
+  const fragment=number=>'.office-page[data-document-page="'+number+'"] '+target.split(' ').at(-1);
+  const seam=await until(()=>evaluate('Number(document.querySelector('+JSON.stringify(fragment(2))+')?.dataset.wordFragmentStart)'),
+    'second page within the same paragraph');
+  console.log('seam',seam);
+  assert.ok(seam>10&&seam<content.length-10);
+  const from=seam-3;
+  await clickGlyph(fragment(1),from);
+  assert.equal((await inspect('start',p.id,from,original)).page,1);
+  const before=await status();
+  const value=length=>original.slice(0,from)+'乙'.repeat(length)+original.slice(from);
+  for(let i=1;i<=6;i++){
+    await typing('乙');
+    const next=await inspect('input-'+i,p.id,from+i,value(i));
+    if(i===6)assert.equal(next.page,2);
+  }
+  assert.equal((await status()).cursor,before.cursor+1);
+  await shot('docx-core-across-seam');
+  for(let i=5;i>=0;i--){
+    await press('Backspace','Backspace',8);
+    const next=await inspect('delete-'+i,p.id,from+i,value(i));
+    if(i===0)assert.equal(next.page,1);
+  }
+  await shot('docx-core-back-through-seam');
+  await history('撤销');await inspect('undo',p.id,from+1,value(1));
+  await history('重做');await inspect('redo',p.id,from,original);
+  const zoom='.word-zoom-controls input[data-zoom]';
+  const seed=0x08_a1_73;
+  let state=seed;
+  const random=()=>((state=(1664525*state+1013904223)>>>0)/4294967296);
+  const points=[];
+  for(let i=0;i<5;i++){
+    points.push(10+Math.floor(random()*(seam-16)));
+    points.push(seam+5+Math.floor(random()*(content.length-seam-12)));
+  }
+  for(const scale of [100,125,80]){
+    await context.valueOf(zoom,scale+'%');
+    await until(()=>evaluate('document.querySelector('+JSON.stringify(zoom)+').value==="'+scale+'%"'),'apply '+scale+'% zoom');
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    for(const [index,offset] of points.entries()){
+      const page=offset<seam?1:2;
+      await clickGlyph(fragment(page),page===1?offset:offset-seam);
+      const actual=await inspect('zoom-'+scale+'-'+index,p.id,offset,original);
+      assert.equal(actual.page,page);
+    }
+    await shot('docx-core-position-'+scale);
+  }
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  assert.equal((await word()).blocks.find(b=>b.id===p.id).text,original);
+  record('typing-seam',name,{seam,steps,seed,points});
+  passed('DOCX-K-102','DOCX-K-221');
+}
+
+export async function checkDocxCorePageAnchor(context){
+  const {until,shot,saveDocument,reopenSavedOffice,passed}=context;
+  const {name,clickGlyph,typing,history,word,line,status,record,steps,invoke,inspect,cursor}=await pageTypingDriver(context);
+  const key='E000001B',target=line(key),original=await word();
+  const p=original.blocks.find(b=>b.id.endsWith(key)), earlier=original.blocks.find(b=>b.id.endsWith('E0000003'));
+  const marker='整页插入后选区仍对应同一段落。'.repeat(120);
+  const change=async(remove,page)=>{
+    const from=(await status()).revision;
+    await invoke('document_edit',{revision:from,command:{kind:'word.editTextSelection',paragraphId:earlier.id,
+      startOffset:6,endOffset:remove?6+marker.length:6,text:remove?'':marker,expectedText:remove?marker:''}});
+    await until(async()=>(await cursor())?.page===page,'the caret tracks the shifted page '+page);
+    assert.equal((await inspect(remove?'remove':'insert',p.id,4,p.text)).page,page);
+  };
+  await clickGlyph(target,4);
+  assert.equal((await inspect('origin',p.id,4,p.text)).page,2);
+  await change(false,3);
+  await shot('docx-core-anchor-page-three');
+  await clickGlyph(target,4);
+  await inspect('clicked',p.id,4,p.text);
+  await change(true,2);
+  await typing('定位');
+  const text=p.text.slice(0,4)+'定位'+p.text.slice(4);
+  assert.equal((await inspect('continued',p.id,6,text)).page,2);
+  await history('撤销');await inspect('undo',p.id,4,p.text);
+  await history('重做');await inspect('redo',p.id,6,text);
+  await shot('docx-core-anchor-page-two');
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  const cold=await word();
+  assert.equal(cold.blocks.find(b=>b.id===p.id).text,text);
+  assert.equal(cold.blocks.find(b=>b.id===earlier.id).text,earlier.text);
+  record('page-anchors',name,{steps});
+  passed('DOCX-K-139');
+}
+
+export const coreActorFixtures=['docx-04-multilingual-formatting.docx','docx-16-character-formatting.docx','docx-43-east-canal-shift-register.docx'];
+export async function checkDocxCoreActors(context){
+  const { host,workspace,activeDocument,project,evaluate,until,resize,saveDocument,reopenSavedOffice,shot,toggleMax,passed }=context;
+  const { scenario,clickGlyph,typing,select,history,status,expect,record }=localDocxDriver(context);
+  const { createDocxDocumentSession:open }=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const shape=r=>JSON.parse(JSON.stringify([r.changedParts,r.changedNodeIds,r.structuralChanges,r.positionChanges]));
+  const tool=async (name,input)=>{
+    let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input});
+    if(result.detailResource)result=JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
+    if(!result.ok)throw new Error(result.text);
+    return JSON.parse(result.text);
+  };
+  // Hold one outbound UI request, without changing its payload or response.
+  // The agent commits while the renderer is still at the previous revision.
+  const capture=hold=>evaluate(`(()=>{
+    const fetch=window.fetch;
+    let release;
+    const wait=new Promise(resolve=>{release=resolve});
+    const trace=window.docxWrite={release};
+    window.fetch=async(url,options)=>{
+      if(typeof options?.body!=='string'||!options.body.includes('"action":"document.command"'))return fetch(url,options);
+      window.fetch=fetch;
+      trace.args=JSON.parse(options.body).args;
+      if(${hold})await wait;
+      const reply=await fetch(url,options);
+      const body=await reply.clone().json();
+      trace.result={ok:reply.ok,error:body.error,change:body.result?.change};
+      return reply;
+    };
+  })()`);
+  await resize(1640,1000);
+  for(const name of coreActorFixtures){
+    const code=name.slice(5,7),path=join(project,name),bytes=readFileSync(path);
+    const native=open(name,bytes);
+    const p=native.ast().word.blocks.find(b=>code==='04'?b.text?.startsWith('普通文字'):
+      code==='16'?b.text?.startsWith('START'):b.type==='paragraph'&&b.text?.length>5);
+    const from=code==='16'?13:2,to=from+1,value=code==='16'?'测':'验';
+    const target=paper+' p[data-paragraph='+JSON.stringify(p.id)+']';
+    const changed=p.text.slice(0,from)+value+p.text.slice(to);
+    await scenario(name);
+    const id=await activeDocument(),initial=await status();
+    const read=async()=>tool('document_read',{id,word:{scope:'paragraph',id:p.id}});
+    const type=async hold=>{
+      await clickGlyph(target,from);
+      assert.equal(await select(target,target,from,to),p.text.slice(from,to));
+      await capture(hold);
+      await typing(value);
+      return until(()=>evaluate('window.docxWrite.args'),'capture real editing command for '+name);
+    };
+    const response=()=>until(()=>evaluate('window.docxWrite.result'),'renderer receives result from the engine');
+    let first,agent,direct;
+    try{
+      first=await type(true);
+      assert.equal(first.id,id);
+      assert.equal(first.revision,initial.revision);
+      assert.equal((await status()).cursor,initial.cursor);
+      const command=first.command;
+      const input={id,revision:first.revision,command};
+      direct=native.apply(command,{expectedRevision:0});
+      agent=await tool('document_edit',input);
+      assert.deepEqual(shape(agent.change),shape(direct));
+      assert.equal((await read()).content.word.text,changed);
+      assert.throws(()=>native.apply(command,{expectedRevision:0}),{code:'docx-revision-conflict'});
+      await assert.rejects(tool('document_edit',input),/版本/u);
+    }finally{
+      await evaluate('window.docxWrite?.release()');
+    }
+    const stale=await response();
+    assert.equal(stale.ok,false);
+    assert.match(stale.error,/版本/u);
+    const committed=await status();
+    assert.equal(committed.cursor,initial.cursor+1);
+    assert.equal(committed.revision,agent.change.revision);
+    await expect(target,changed);
+    const firstRead=await read();
+    assert.deepEqual(readFileSync(path),bytes);
+    await shot('docx-core-actors-stale-'+code);
+    await history('撤销');await expect(target,p.text);
+    assert.equal((await read()).content.word.text,p.text);
+    const second=await type(false),live=await response();
+    assert.equal(live.ok,true,live.error);
+    assert.deepEqual(shape(live.change),shape(direct));
+    assert.equal(live.change.origin,'editor');
+    assert.equal(agent.change.origin,'agent');
+    await expect(target,changed);
+    const secondRead=await read();
+    assert.deepEqual(secondRead.content.word.runs,firstRead.content.word.runs);
+    await history('撤销');await expect(target,p.text);
+    await history('重做');await expect(target,changed);
+    await saveDocument();
+    const expected=unzipSync(native.save()),actual=unzipSync(readFileSync(path));
+    assert.deepEqual(Object.keys(actual).sort(),Object.keys(expected).sort());
+    for(const key in actual)assert.ok(Buffer.from(actual[key]).equals(expected[key]),name+' '+key);
+    await reopenSavedOffice(name,target);
+    await expect(target,changed);
+    const reopened=await tool('document_read',{id:await activeDocument(),word:{scope:'paragraph',id:p.id}});
+    assert.deepEqual(reopened.content.word.runs,secondRead.content.word.runs);
+    await shot('docx-core-actors-reopened-'+code);
+    record('actor-'+code,name,{initial:initial.revision,first:first.command,stale,agent:agent.change,
+      direct:shape(direct),second:second.command,live,runs:reopened.content.word.runs});
+    native.close();
+    if(name!==coreActorFixtures.at(-1))await toggleMax(false);
+  }
+  passed('DOCX-K-258');
+}
+
+export async function checkDocxCoreNested(context) {
+  const { host, workspace, activeDocument, evaluate, ui, resize, until, shot, saveDocument, reopenSavedOffice, passed } = context;
+  const { scenario, clickGlyph, typing, press, status, history, cursor, record } = driver(context);
+  const [name] = paperNestedTableFixtures;
+  const nested = paper + ' table[data-word-table] table[data-word-table]';
+  const target = nested + ' p[data-paragraph="word:para:E0000011"]';
+  const location = async () => evaluate(`(() => {
+    const p = ${ui(target)}, cell = p.closest('[data-word-cell]'), table = cell.closest('[data-word-table]');
+    return { cell:cell.dataset.wordCell, table:table.dataset.wordTable,
+      previous:cell.previousElementSibling.dataset.wordCell,
+      outer:table.parentElement.closest('[data-word-table]').dataset.wordTable };
+  })()`);
+  const entries = [];
+  await resize(1560,965);
+  await scenario(name);
+  const ref = await location();
+  assert.notEqual(ref.outer,ref.table);
+  const glyphs = paper+' [data-word-cell='+JSON.stringify(ref.cell)+'] p[data-paragraph]';
+  const activeCell = () => evaluate("getSelection().focusNode?.parentElement?.closest('[data-word-cell]')?.dataset.wordCell");
+  const outside = () => evaluate(`[...document.querySelectorAll('.document-body .office-page p[data-paragraph]')]
+    .filter(p=>p.closest('[data-word-cell]')?.dataset.wordCell!==${JSON.stringify(ref.cell)})
+    .map(p=>p.textContent)`);
+  const original = await outside();
+  const check = async (label, expected) => {
+    await until(()=>evaluate('JSON.stringify([...document.querySelectorAll('+JSON.stringify(glyphs)+')].map(p=>p.textContent))==='+
+      JSON.stringify(JSON.stringify(expected))), 'nested cell after '+label);
+    const id = await activeDocument();
+    let reply = await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name:'document_read',
+      input:{id,word:{scope:'cell',id:ref.cell}}});
+    if(reply.detailResource)reply=JSON.parse(host.runtime.resources.bytes(reply.detailResource).toString());
+    assert.ok(reply.ok,reply.text);
+    const {source,content:{word}} = JSON.parse(reply.text);
+    assert.equal(source.id,id);
+    assert.equal(word.tableId,ref.table);
+    assert.deepEqual(word.items.map(p=>p.preview),expected);
+    assert.deepEqual(await outside(),original);
+    assert.deepEqual(await location(),ref);
+    entries.push({label,source,word});
+  };
+  await check('open',['3 mm']);
+  const initial = await status();
+  await clickGlyph(target,2);
+  await until(async()=> (await cursor())?.offset===2 && await activeCell()===ref.cell, 'caret inside inner last cell');
+  await typing('核准');
+  await check('insert',['3 核准mm']);
+  await press('Enter','Enter',13);
+  await check('split',['3 核准','mm']);
+  await press('Tab','Tab',9,8);
+  await until(async()=>await activeCell()===ref.previous, 'Shift+Tab stays in the second-level table');
+  await press('Tab','Tab',9);
+  await until(async()=>await activeCell()===ref.cell,'Tab returns to the inner last cell');
+  assert.equal((await status()).cursor,initial.cursor+2);
+  await shot('docx-core-nested-cross-cell');
+  await history('撤销'); await check('undo split',['3 核准mm']);
+  await history('撤销'); await check('undo input',['3 mm']);
+  await history('重做'); await check('redo input',['3 核准mm']);
+  await history('重做'); await check('redo split',['3 核准','mm']);
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  await check('reopened',['3 核准','mm']);
+  await shot('docx-core-nested-reopened');
+  record('nested-positions',name,{ref,entries});
+  passed('DOCX-K-146');
+}
+
 export async function checkDocxPaperNestedTable(context) {
   const [fixture] = paperNestedTableFixtures;
   const { evaluate, call, mouseClick, mousePoint, resize, shot, saveDocument, reopenSavedOffice, project, passed, until } = context;
@@ -3805,6 +4130,53 @@ export async function checkDocxPaperRepeatedHeader(context) {
     join(context.savedChecklistSamples, 'docx-03-repeated-header-text-only.docx'));
   await mouseClick('button.document-mode[aria-label="编辑"]');
   await observe('.document-body[data-word-paper-editor]');
+  assert.ok(count>=3);
+  assert.equal(selected.page,2);
+  const search=async()=>{
+    const {host,workspace,activeDocument}=context;
+    let reply=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name:'document_read',
+      input:{id:await activeDocument(),word:{scope:'search',query:replacement}}});
+    if(reply.detailResource)reply=JSON.parse(host.runtime.resources.bytes(reply.detailResource).toString());
+    assert.ok(reply.ok,reply.text);
+    const {content}=JSON.parse(reply.text);
+    assert.equal(content.word.items.length,1);
+    assert.equal(content.word.items[0].paragraphId,selected.id);
+    return content.word.items[0];
+  };
+  const match=await search();
+  await clickGlyph(actual,2);
+  await observe(ribbon+' [data-office-tab=table]');
+  await mouseClick(ribbon+' [data-office-tab=table]');
+  const toggle=action('重复标题行')+'[aria-pressed=true]:enabled';
+  await observe(toggle);
+  const old=await mousePoint(actual);
+  const noClones=async()=>{
+    await until(async()=>(await instances()).length===1 && await evaluate('!document.querySelector(".document-body [data-word-repeated-header]")'),
+      'only the original header remains');
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...old});
+    assert.equal(await evaluate(`document.elementsFromPoint(${old.x},${old.y}).some(el=>el.closest("[data-word-repeated-header]"))`),false);
+    assert.equal((await instances())[0],replacement);
+    assert.deepEqual(await search(),match);
+  };
+  await mouseClick(toggle);
+  await noClones();
+  await visit('撤销');await allMatch(replacement);
+  await visit('重做');await noClones();
+  await saveDocument();
+  const cleared=strFromU8(unzipSync(readFileSync(join(project,repeatedTable)))['word/document.xml']);
+  // Explicit false overrides an inherited header flag and must be retained.
+  assert.deepEqual(cleared.match(/<w:tblHeader\b[^>]*>/gu),['<w:tblHeader w:val="0"/>']);
+  await reopenSavedOffice(repeatedTable,all);
+  await noClones();
+  await shot('docx-core-header-not-repeated');
+  record('header-off',repeatedTable,{count,selected,match});
+  await mouseClick('button.document-mode[aria-label="编辑"]');
+  await observe('.document-body[data-word-paper-editor]');
+  await clickGlyph(all,2);
+  await mouseClick(ribbon+' [data-office-tab=table]');
+  await mouseClick(action('重复标题行')+':enabled');
+  await allMatch(replacement);
+  await saveDocument();
   const inside = await clickGlyph(actual, 2);
   const row = await evaluate(`(() => {
     const row = document.querySelector(${JSON.stringify(actual)}).closest('tr');
@@ -17826,6 +18198,24 @@ export async function checkDocxPaperGraphemes(context) {
   await scenario(source);
   const original = await text(paragraphSelector);
   const model = (value) => original.slice(0, offset) + value + original.slice(offset);
+  const movements=[];
+  for(const cluster of [accent,'👍🏽','👨‍👩‍👧‍👦','😀']) {
+    await clickGlyph(paragraphSelector,offset);
+    await typing(cluster);
+    await expect(paragraphSelector,model(cluster));
+    const after=offset+cluster.length;
+    const at=async expected=>context.until(async()=>(await cursor())?.offset===expected,'grapheme boundary '+expected);
+    await at(after);
+    await press('ArrowLeft','ArrowLeft',37);await at(offset);
+    await press('ArrowRight','ArrowRight',39);await at(after);
+    await press('Backspace','Backspace',8);await expect(paragraphSelector,original);await at(offset);
+    await mouseClick(action('撤销'));await expect(paragraphSelector,model(cluster));await at(after);
+    await press('ArrowLeft','ArrowLeft',37);await at(offset);
+    await press('Delete','Delete',46);await expect(paragraphSelector,original);await at(offset);
+    await mouseClick(action('撤销'));await expect(paragraphSelector,model(cluster));await at(offset);
+    await mouseClick(action('重做'));await expect(paragraphSelector,original);await at(offset);
+    movements.push({cluster,offset,after});
+  }
   await clickGlyph(paragraphSelector, offset);
   await typing(accent + emoji);
   await expect(paragraphSelector, model(accent + emoji));
@@ -17863,7 +18253,7 @@ export async function checkDocxPaperGraphemes(context) {
   assert.ok(!xml.includes(accent));
   await reopenSavedOffice(source, paragraphSelector);
   await expect(paragraphSelector, model(emoji));
-  record('paper-graphemes', source, { fixture: source, offset, inserted, accent, emoji, saved: model(emoji) });
+  record('paper-graphemes', source, { fixture: source, offset, inserted, accent, emoji, movements, saved: model(emoji) });
   passed('DOCX-027-emoji-and-combining-grapheme-edit-roundtrip', 'DOCX-019-keyboard-shift-anchor');
 }
 

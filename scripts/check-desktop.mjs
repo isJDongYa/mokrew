@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -152,6 +153,10 @@ try {
       paperTableMinimum: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableMinimum'],
       paperTableMoveScope: ['./check-docx-visual-desktop.mjs', 'paperTableMoveScopeFixtures', 'checkDocxPaperTableMoveScope'],
       paperFloatingTableMove: ['./check-docx-visual-desktop.mjs', 'paperFloatingTableMoveFixtures', 'checkDocxPaperFloatingTableMove'],
+      corePageTyping: ['./check-docx-visual-desktop.mjs', 'corePageTypingFixtures', 'checkDocxCorePageTyping'],
+      corePageAnchor: ['./check-docx-visual-desktop.mjs', 'corePageTypingFixtures', 'checkDocxCorePageAnchor'],
+      coreActors: ['./check-docx-visual-desktop.mjs', 'coreActorFixtures', 'checkDocxCoreActors'],
+      coreNested: ['./check-docx-visual-desktop.mjs', 'paperNestedTableFixtures', 'checkDocxCoreNested'],
       paperNestedTable: ['./check-docx-visual-desktop.mjs', 'paperNestedTableFixtures', 'checkDocxPaperNestedTable'],
       paperTableInsertTargets: ['./check-docx-visual-desktop.mjs', 'paperTableInsertFixtures', 'checkDocxPaperTableInsertTargets'],
       paperTableMerge: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxPaperTableMerge'],
@@ -402,6 +407,10 @@ try {
       vmlanchors: ['./check-docx-vml-anchors-desktop.mjs', 'wordVmlAnchorFixtures', 'checkDocxVmlAnchors'],
       pagination: ['./check-docx-field-pagination-desktop.mjs', 'fieldPaginationFixtures', 'checkDocxFieldPagination'],
       coreRoundtrip: ['./check-docx-core-desktop.mjs', 'coreFixtures', 'checkDocxCoreRoundtrip'],
+      coreComposition: ['./check-docx-core-desktop.mjs', 'historyFixtures', 'checkDocxCoreComposition'],
+      coreHistory: ['./check-docx-core-desktop.mjs', 'historyFixtures', 'checkDocxCoreHistory'],
+      coreDependencies: ['./check-docx-core-desktop.mjs', 'dependencyFixtures', 'checkDocxCoreDependencies'],
+      coreReflow: ['./check-docx-core-desktop.mjs', 'reflowFixtures', 'checkDocxCoreReflow'],
       sharedCommand: ['./check-docx-shared-command-desktop.mjs', 'sharedCommandFixtures', 'checkDocxSharedCommand'],
       structure: ['./check-docx-structure-desktop.mjs', 'structureFixtures', 'checkDocxStructure'],
       pageStories: ['./check-docx-page-stories-desktop.mjs', 'pageStoryFixtures', 'checkDocxPageStories'],
@@ -1215,11 +1224,28 @@ try {
   const resize = (width, height) => call('Emulation.setDeviceMetricsOverride', {
     width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: false,
   });
+  const recordDocx = (action, detail = {}) => {
+    if (!docxScenarioOnly || !savedChecklistSamples) return;
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    appendFileSync(join(savedChecklistSamples,'desktop-trace.jsonl'), JSON.stringify({
+      at:new Date().toISOString(), action, ...detail,
+    })+'\n');
+  };
+  const sha256 = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+  if (docxScenarioOnly && savedChecklistSamples) {
+    const built = ['growth.document.docx/dist/engine/docxRuntime/session.js','growth.web/dist/ui/document-view.js',
+      'growth.documents/dist/documents.js'].map(name=>join(tree,'node_modules/@mokrew',name));
+    recordDocx('launch',{program, tree, pid:child.pid, driverPid:process.pid, profile, project,
+      input:'Electron CDP and workbench events, no physical keyboard or system IME',
+      scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
+  }
   const shot = async name => {
     if (!process.env.MOKREW_TEST_SCREENSHOTS) return;
     await evaluate('document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => resolve(true))))');
     const capture = await call('Page.captureScreenshot', { format: 'png' });
-    writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png'), Buffer.from(capture.data, 'base64'));
+    const frame=join(process.env.MOKREW_TEST_SCREENSHOTS, 'desktop-' + name + '.png');
+    writeFileSync(frame, Buffer.from(capture.data, 'base64'));
+    if (docxScenarioOnly) recordDocx('screenshot',{file:basename(frame),sha256:sha256(frame)});
   };
   try {
     const workbenchReady = docxScenarioOnly
@@ -1247,6 +1273,8 @@ try {
   const openOffice = async (name, surface) => {
     const file = ui('.file-row[aria-label="' + name + '"]');
     await until(() => evaluate('Boolean(' + file + ')'), 'visible checklist file ' + name);
+    if (docxScenarioOnly && savedChecklistSamples && existsSync(join(project,name)))
+      recordDocx('open-file-tree',{file:join(project,name),sha256:sha256(join(project,name)),surface});
     await evaluate(file + '.click()');
     const active = ui('.tab[data-active=true] button[aria-label="' + name + '"]');
     const ready = 'Boolean(' + active + ' && ' + ui('.document-pane ' + surface) + ')';
@@ -1274,6 +1302,7 @@ try {
   })()`);
   const mouseClick = async selector => {
     const at = await mousePoint(selector);
+    recordDocx('mouse-click',{selector,...at});
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 });
   };
@@ -1290,13 +1319,18 @@ try {
   })()`);
   const hit = async (label, selector) => {
     await until(() => evaluate('Boolean(' + ui(selector) + ')'), label);
+    recordDocx('click',{label,selector});
     await click(selector);
   };
-  const passed = (...ids) => console.log('Checklist UI ' + ids.join(' '));
+  const passed = (...ids) => {
+    recordDocx('verified',{ids});
+    console.log('Checklist UI ' + ids.join(' '));
+  };
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
   const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
   const saveDocument = async () => {
     const id = await activeDocument();
+    recordDocx('save',{id});
     const pending = ui('[data-view=document] .tab[data-active=true] .tab-dirty:not([hidden])');
     await until(() => evaluate('Boolean(' + pending + ')'), 'the editor displays the unsaved native revision');
     await click('.office-quick-actions button[aria-label="保存"]');
@@ -1324,6 +1358,8 @@ try {
   };
 
   const reopenSavedOffice = async (name, surface) => {
+    if (docxScenarioOnly && savedChecklistSamples && existsSync(join(project,name)))
+      recordDocx('reopen',{file:join(project,name),sha256:sha256(join(project,name)),surface});
     const id = await activeDocument();
     const title = '.tab button.title[aria-label=' + JSON.stringify(name) + ']';
     await toggleMax(false);
