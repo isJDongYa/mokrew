@@ -28,14 +28,19 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   const signed = ast.source.signatureParts.length > 0
     || ast.source.relationships.some(({ type, mode }) => type === signatureOrigin && mode === 'Internal');
   if (mode === 'full' && signed) throw new Error('Remove digital signatures before fully compiling this XLSX');
-  const indexed = cloneOoxmlResources(sourceEntries,ast.source.parts.map(p=>p.path));
+  const paths=ast.source.parts.map(part=>part.path);
+  const resources=cloneOoxmlResources(sourceEntries,paths);
+  const detached=resources.size!==paths.length;
   for (const { path } of ast.source.parts) {
-    if(indexed.has(path))continue;
+    if(resources.has(path))continue;
     const part = ast.source.xmlParts.get(path);
     const resource = part && originalXlsxXmlPartBytes(part);
-    if (resource) indexed.set(path, resource);
+    if (resource) resources.set(path, resource);
     else if (!part) throw new Error(`XLSX resource for compilation is missing: ${path}`);
   }
+  // A caller may supply only the opaque resources. Reinsert reconstructed
+  // XML in source order without forcing deferred binary members to load.
+  const indexed=detached ? cloneOoxmlResources(resources,paths) : resources;
   const entries = materializeXlsxWorkbookAst(ast, indexed, options) as Map<string, Uint8Array>;
   if (mode === 'full') {
     for (const part of ast.source.xmlParts.values()) {
