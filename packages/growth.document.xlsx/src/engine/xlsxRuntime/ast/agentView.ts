@@ -5,7 +5,7 @@ import { pivotDateValue } from './pivotDates.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '@mokrew/document/xlsx/cell-reference';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { inspectXlsxFormula } from '../spreadsheet/formulaLanguage.js';
-import { analyzeWpsFormula,wpsPolicy } from '../spreadsheet/wpsCompatibility.js';
+import { analyzeWpsFormula,wpsPolicy,wpsSequenceDisplay } from '../spreadsheet/wpsCompatibility.js';
 import { xlsxFunctionInventory } from '../spreadsheet/functionInventory.js';
 import type { XlsxRowPages } from './rowPages.js';
 import { xlsxCommands, xlsxProtocol } from './contract.js';
@@ -29,7 +29,7 @@ type CellContent =
   | { kind: 'inlineString'; value?: { text?: string } }
   | { kind: 'sharedString'; index: number }
   | { kind: 'date'; iso: string }
-  | { kind: 'error'; code: string }
+  | { kind: 'error'; code: string; fallbackCode?: string; errorType?:number; propagated?:boolean }
   | { kind: 'blank' };
 type CellFormula = {
   kind: string; text: string; range?: { reference: string }; role?: string; sharedIndex?: number;
@@ -185,7 +185,7 @@ export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell
   const issue: FormulaIssue | undefined = manual ? { state: hasValue ? 'cached' : 'pending', code: 'MANUAL', name: '手动重算',
     source: sheet.name + '!' + address } : 'pages' in sheet ? undefined :
     formulaIssue(formulaSnapshot(ast,environment),sheet.id + '!' + address,ast.worksheets);
-  const effective = cell.formula?.role === 'follower' ? formulaText(cell) : undefined;
+  const effective = cell.formula?.role === 'follower' && !hiddenFormula(sheet,cell) ? formulaText(cell) : undefined;
   return { resultSource, ...(issue ? { calculationIssue: issue } : {}),
     ...(effective ? { effectiveFormula: clipped(effective,8192) } : {}) };
 }
@@ -220,11 +220,16 @@ function formulaProviders(text:string|undefined,issue?:FormulaIssue) {
   });
 }
 
+function hiddenFormula(sheet:Worksheet,cell:Cell){
+  return !!(sheet.protection?.sheet && sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden);
+}
 function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: XlsxFormulaEnvironment, detail = false) {
   const scalar = scalarValue(cell, ast.sharedStrings);
   const maxValue = detail ? 32_767 : 240;
   const status=calculationStatus(ast,sheet,cell,environment);
-  const lexical=status.effectiveFormula??cell.formula?.text;
+  const visible=cell.formula && !hiddenFormula(sheet,cell);
+  const lexical=visible ? status.effectiveFormula??cell.formula?.text : undefined;
+  const display=detail && lexical ? wpsSequenceDisplay(lexical) : undefined;
   const compatibility=lexical ? analyzeWpsFormula(lexical).issues : [];
   const sources=formulaProviders(lexical,status.calculationIssue);
   const value = typeof scalar === 'string' ? clipped(scalar, maxValue) : scalar;
@@ -233,7 +238,11 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
     storageType: cell.storageType, valueKind: cell.content?.kind ?? 'blank', value,
     formattedValue:clipped(formattedXlsxValue(ast,sheet,cell,scalar),maxValue),
     ...(typeof scalar === 'string' && scalar.length > maxValue ? { valueLength: scalar.length } : {}),
-    ...(cell.formula ? { formula: formulaView(cell.formula, detail ? 8192 : 360) } : {}),
+    ...(visible ? { formula: formulaView(cell.formula!, detail ? 8192 : 360) } : {}),
+    ...(detail && lexical ? {formulaForms:{stored:clipped(cell.formula!.text,8192),effective:clipped(lexical,8192),
+      readable:'='+clipped(lexical,8192),...(display?{wpsDisplay:display}:{})}} : {}),
+    ...(detail && cell.content?.kind==='error' && cell.content.fallbackCode ? {errorEncoding:{
+      legacy:cell.content.fallbackCode,type:cell.content.errorType,propagated:cell.content.propagated}} : {}),
     formulaMembership: cell.formulaMembership,
     ...status,...(compatibility.length?{compatibility}:{}),...(sources ? {providers:sources} : {}),
     styleIndex: cell.styleIndex, cellMetadataIndex: cell.cellMetadataIndex, valueMetadataIndex: cell.valueMetadataIndex,
@@ -284,7 +293,7 @@ function windowPage(sheets:readonly Sheet[],ast:XlsxReadAst,offset:number,limit:
       }else{
         const value=target==='formula'?null:scalarValue(cell,ast.sharedStrings);
         const matchedValue=value!==null && String(value).toLowerCase().includes(needle!);
-        const matchedFormula=target!=='value' && !!cell.formula &&
+        const matchedFormula=target!=='value' && !!cell.formula && !hiddenFormula(model,cell) &&
           (formulaText(cell)??cell.formula.text).toLowerCase().includes(needle!);
         if(matchedValue||matchedFormula) items.push({sheetId:sheet.id,sheetName:sheet.name,
           ...cellView(cell,ast,model,environment),matchedValue,matchedFormula});
@@ -303,7 +312,7 @@ function *cellMatches(ast: XlsxReadAst, sheets: readonly Sheet[], query: string,
     for (const cell of worksheet.cells) {
       const value = target === 'formula' ? null : scalarValue(cell, ast.sharedStrings);
       const matchedValue = value !== null && String(value).toLowerCase().includes(needle);
-      const matchedFormula = target !== 'value' && cell.formula && (formulaText(cell) ?? cell.formula.text).toLowerCase().includes(needle);
+      const matchedFormula = target !== 'value' && cell.formula && !hiddenFormula(worksheet,cell) && (formulaText(cell) ?? cell.formula.text).toLowerCase().includes(needle);
       if (matchedValue || matchedFormula) yield { sheet, worksheet, cell, matchedValue, matchedFormula: Boolean(matchedFormula) };
     }
   }
@@ -707,7 +716,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   const cell = cellAt(worksheet.cells,range.start);
   if(scope==='details') return cellDetails(ast,worksheet,{...range.start,reference:address},cell,offset,limit,environment);
   if (scope === 'syntax') {
-    const source = cell?.formula && formulaText(cell);
+    const source = cell?.formula && !hiddenFormula(worksheet,cell) ? formulaText(cell) : undefined;
     if (source === undefined) return {sheet:summary,address,source:null,items:[],total:0};
     try {
       const {tokens,expression} = inspectXlsxFormula(source);

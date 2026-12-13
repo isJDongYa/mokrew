@@ -32,7 +32,7 @@ export function wpsPolicy(name:string){
   return {profile:wpsProfile,risk,defaultAction:'preserve',...(mapping&&{copyAlias:mapping[0],arity:mapping[1]})};
 }
 
-type Node={kind:string;name?:string;operand?:Node;operator?:string;value?:number|boolean;namespace?:string;arguments?:Node[];rows?:Node[][]};
+type Node={kind:string;name?:string;operand?:Node;operator?:string;value?:number|boolean|string;reference?:string;code?:string;namespace?:string;arguments?:Node[];rows?:Node[][]};
 type Finding={name:string;risk:string;argumentKinds:string[];prefix:string;severity:string};
 function rank(node:Node):Node|undefined {
   const args=node.arguments!;
@@ -187,9 +187,129 @@ function legacy(node:Node):Node|undefined{
   if(name==='PHI'&&arity===1)return expr('EXP(-('+literal(0)+'^2)/2)/SQRT(2*PI())');
 }
 
-function replaceCall(node:Node,locale?:string):Node|undefined {
+// These expressions are used only by the explicit WPS-copy target.
+// Preserve the original calls outside the exact, bounded domains below.
+type FormulaLookup=(reference:string)=>string|undefined;
+const quote=(text:string)=>'"'+text.replaceAll('"','""')+'"';
+const callText=(node:Node)=>serializeXlsxFormula(node) as string;
+const expression=(text:string)=>parseXlsxFormula(text) as Node;
+
+function xmlLeaf(args:Node[]){
+  const [a,b]=args;
+  if(args.length!==2||a?.kind!=='text'||b?.kind!=='text')return;
+  const xml=String(a.value),path=String(b.value);
+  // One literal chain, no attributes, entities, namespaces or repetition.
+  // FIND and MID re-read the XML in the exported formula. Never embed
+  // an evaluated XPath result or turn text that looks numeric into text.
+  if(xml.length>200 || !/^\/[A-Za-z_][\w.-]*(?:\/[A-Za-z_][\w.-]*){0,7}$/u.test(path))return;
+  const pieces=path.slice(1).split('/');
+  if(new Set(pieces).size!==pieces.length)return;
+  const open=pieces.map(p=>'<'+p+'>').join('');
+  const close=pieces.slice().reverse().map(p=>'</'+p+'>').join('');
+  if(!xml.startsWith(open)||!xml.endsWith(close))return;
+  const leaf=xml.slice(open.length,-close.length);
+  if(!/^[+\-]?\d{1,14}$/u.test(leaf) && !/^[A-Za-z][A-Za-z0-9 ._-]{0,63}$/u.test(leaf))return;
+  const tag=pieces.at(-1)!,raw=quote(xml),begin='FIND('+quote('<'+tag+'>')+','+raw+')+'+(tag.length+2);
+  const end='FIND('+quote('</'+tag+'>')+','+raw+')';
+  const mid='MID('+raw+','+begin+','+end+'-('+begin+'))';
+  return expression(/^[+\-\d]/u.test(leaf)?'VALUE('+mid+')':mid);
+}
+
+function exactForecast(name:string,args:Node[]){
+  const period=name==='FORECAST.ETS.SEASONALITY',stat=name==='FORECAST.ETS.STAT';
+  const interval=name==='FORECAST.ETS.CONFINT',start=period||stat?0:1;
+  if(![period?2:3,...(interval?[4]:[])].includes(args.length))return;
+  const values=args[start]!,times=args[start+1]!;
+  if(!values?.rows||!times?.rows || values.rows.length!==times.rows.length||
+      values.rows.length<3||values.rows.length>32)return;
+  const series=(v:Node)=>v.rows!.map(row=>row.length===1?numeric(row[0]):undefined);
+  const y=series(values),x=series(times);
+  if([...y,...x].some(v=>v===undefined||!Number.isSafeInteger(v)||Math.abs(v)>1e5))return;
+  const step=x[1]!-x[0]!,slope=y[1]!-y[0]!;
+  // Strictly regular, non-calendar grid. Every measurement is present.
+  if(step<1||step>27||!x.every((v,i)=>v===x[0]!+step*i))return;
+  const linear=y.every((v,i)=>v===y[0]!+slope*i);
+  const data=callText(values),axis=callText(times);
+  if(period){
+    if(linear)return expression('IF(STEYX('+data+','+axis+')=0,0,NA())');
+    // A two-cycle has perfect lag-2 correlation of the first differences.
+    // MATCH finds the first recurrence, using the actual series.
+    if(y.length<4||y[0]===y[1]||!y.every((v,i)=>v===y[i%2]))return;
+    return expression('MATCH(INDEX('+data+',1,1),{'+y.slice(1).join(';')+'},0)');
+  }
+  if(!linear)return;
+  const error='STEYX('+data+','+axis+')';
+  if(stat){
+    const metric=numeric(args[2]);
+    if(!Number.isInteger(metric)||metric!<1||metric!>8)return;
+    // No residuals: the bounded solver keeps its initial gains, all
+    // error measures are zero, and metric 8 is the observed time step.
+    const delta='INDEX('+axis+',2,1)-INDEX('+axis+',1,1)';
+    return expression('IF('+error+'=0,CHOOSE('+metric+',1/2,1/4,0,0,0,0,0,'+delta+'),NA())');
+  }
+  const target=numeric(args[0]);
+  if(target===undefined||!Number.isSafeInteger(target)||target<x.at(-1)!||target>1e6)return;
+  if(interval){
+    const level=args.length===3 ? 0.95 : numeric(args[3]);
+    if(level===undefined||level<=0||level>=1||target!==x.at(-1)!+step)return;
+    // At horizon one the variance multiplier is exactly 1. Correct for
+    // the different residual denominators of STEYX and the local smoother.
+    return expression('NORMSINV((1+'+level+')/2)*'+error+'*SQRT((COUNT('+axis+')-2)/(COUNT('+axis+')-1))');
+  }
+  return expression('IF('+error+'=0,FORECAST('+target+','+data+','+axis+'),NA())');
+}
+
+function literalProper(args:Node[]){
+  if(args.length!==1||args[0]?.kind!=='text')return;
+  const s=String(args[0].value);
+  // A bounded set of Latin letters left untouched by this WPS build.
+  // Process from right to left so expanding ß does not shift later edits.
+  if(s.length>128||!/[À-ÖØ-öø-ÿ]/u.test(s)||/[^ -~À-ÖØ-öø-ÿ]/u.test(s))return;
+  // Replace only inside the PROPER argument first. This keeps its input
+  // length stable even on hosts where the initial ß already expands to SS.
+  let arg=quote(s),count=0;
+  for(let i=0;i<s.length;i++)if(s.charCodeAt(i)>127)
+    arg='REPLACE('+arg+','+(i+1)+',1,"a")';
+  let text='PROPER('+arg+')';
+  for(let i=s.length-1;i>=0;i--){
+    const ch=s[i]!;
+    if(ch.charCodeAt(0)<128)continue;
+    if(++count>12)return;
+    const target=i>0&&/\p{L}/u.test(s[i-1]!)?ch.toLowerCase():ch.toUpperCase();
+    text='REPLACE('+text+','+(i+1)+',1,'+quote(target)+')';
+  }
+  return expression(text);
+}
+
+// This profile is evidenced for SEQUENCE literal anchors only. Do not
+// generalize it to arbitrary dynamic arrays, locale or namespace spelling.
+export function wpsSequenceDisplay(source:string){
+  if(/^_xlfn\.SEQUENCE\([0-9]+(?:,[0-9]+){0,3}\)$/u.test(source))return '{='+source.slice(6)+'}';
+}
+function formulaSpelling(node:Node,lookup?:FormulaLookup){
+  const args=node.arguments!,ref=args[0];
+  if(!lookup || args.length!==1 || ref?.kind!=='reference'||!ref.reference || callText(ref)!==ref.reference)return;
+  const source=lookup(ref.reference.replaceAll('$',''));
+  if(!source||!wpsSequenceDisplay(source))return;
+  // WPS displays the array spelling, while Mokrew reads stored text.
+  // Guard against stripping braces from unrelated formulas after editing.
+  const f=callText(node);
+  return expression('IF(AND(LEFT('+f+',11)="{=SEQUENCE(",RIGHT('+f+',1)="}"),'+
+    'SUBSTITUTE(LEFT('+f+',LEN('+f+')-1),"{=SEQUENCE(","=_xlfn.SEQUENCE("),'+f+')');
+}
+
+function replaceCall(node:Node,locale?:string,lookup?:FormulaLookup):Node|undefined {
   const name=node.name!,args=node.arguments!;
   if(name==='RANK.EQ'||name==='RANK.AVG')return rank(node);
+  if(name==='FILTERXML')return xmlLeaf(args);
+  if(name==='PROPER')return literalProper(args);
+  if(name==='FORMULATEXT')return formulaSpelling(node,lookup);
+  if(['FORECAST.ETS','FORECAST.ETS.STAT','FORECAST.ETS.CONFINT','FORECAST.ETS.SEASONALITY'].includes(name))return exactForecast(name,args);
+  if(name==='IMSQRT'&&args.length===1){
+    const real=numeric(args[0]);
+    if(real!==undefined&&real<0&&real>=-1e12&&Number.isSafeInteger(Math.sqrt(-real)))
+      return expression('COMPLEX(0,SQRT(-('+callText(args[0]!)+')),"i")');
+  }
   if(name==='RMB'&&locale==='zh-CN'&&args.length>=1&&args.length<=2&&args.every(a=>a.kind==='number'||a.kind==='unary'))
     return {...node,name:'DOLLAR',namespace:undefined};
   // Old BETA.INV rejects 1. Never substitute it unconditionally.
@@ -201,17 +321,22 @@ function replaceCall(node:Node,locale?:string):Node|undefined {
   return {...node,name:mapping[0],namespace:undefined};
 }
 
-export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlySet<string>) {
+export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlySet<string>,lookup?:FormulaLookup) {
   const issues:Finding[]=[];
   let ast:Node;
   try { ast=parseXlsxFormula(text) as Node; }
   catch { return {issues,unparsed:true}; }
   let sensitive=false;
   visitXlsxFormula(ast,(node:Node)=>{
+    if(node.kind==='error'&&node.code==='#FIELD!'){
+      issues.push({name:'#FIELD!',risk:'formula-loss',severity:'critical',prefix:'',argumentKinds:[]});
+      sensitive=true;
+    }
     if(node.kind==='invoke'||node.kind==='name')sensitive=true;
     if(node.kind!=='call'||!node.name)return true;
     const name=node.name;
-    if(['LET','LAMBDA','FORMULATEXT','INDIRECT'].includes(name))sensitive=true;
+    if(['LET','LAMBDA','INDIRECT'].includes(name))sensitive=true;
+    if(name==='FORMULATEXT' && !formulaSpelling(node,lookup))sensitive=true;
     const policy=wpsPolicy(name);
     if(!policy)return true;
     const risk=policy.risk==='rank'?(node.arguments?.[1]?.kind==='array'?'formula-loss':'rank-reference'):policy.risk;
@@ -226,7 +351,7 @@ export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlyS
   function rewrite(node:Node):Node{
     if(node.kind!=='call'||!node.name||!node.arguments)return node;
     if(shadowed?.has(node.name))return node;
-    const next=replaceCall(node,locale);
+    const next=replaceCall(node,locale,lookup);
     if(next && (!next.name || !shadowed?.has(next.name))){
       let conflict=false;
       if(shadowed?.size)visitXlsxFormula(next,(n:Node)=>{if(n.name&&shadowed.has(n.name))conflict=true;return true;});

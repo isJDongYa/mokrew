@@ -13,7 +13,7 @@ import { parseXlsxCellContent, } from './cellContent.js';
 import { countXlsxSharedStrings } from './sharedStrings.js';
 import { resolveXlsxFormulaGroups, } from './formula.js';
 import { parseXlsxDynamicArrayMetadata, } from './formulaMetadata.js';
-import { XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE, parseXlsxMetadataModel, resolveXlsxCellMetadata, } from './metadata.js';
+import { XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE, parseXlsxMetadataModel, resolveXlsxCellMetadata, resolveFieldError, } from './metadata.js';
 import { parseXlsxWorksheetHyperlinks, } from './hyperlink.js';
 import { parseXlsxWorksheetComments, } from './comments.js';
 import { parseXlsxWorksheetDataValidations, } from './dataValidation.js';
@@ -524,7 +524,8 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
             const resolvedStyle = resolveXlsxStyle(styleContext.styles, styleContext.theme, effectiveStyleIndex);
             const styleDiagnostic = rawStyleIndex !== undefined && cellStyleIndex === undefined
                 ? Object.freeze({ code:'invalid-style-index', value:rawStyleIndex, styleCount, fallback:effectiveStyleIndex }) : undefined;
-            const display = xlsxCellDisplayPresentation(parsedContent.content, resolvedStyle.numberFormat.code, styleContext.dateSystem);
+            const content = resolveFieldError(parsedContent.content, resolvedMetadata);
+            const display = xlsxCellDisplayPresentation(content, resolvedStyle.numberFormat.code, styleContext.dateSystem);
             presentations.set(cell.address, Object.freeze({
                 effectiveStyleIndex,
                 styleSource: Object.freeze({
@@ -548,7 +549,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ...(resolvedMetadata ? { metadata: resolvedMetadata } : {}),
                 phonetic: booleanAttribute(cell.element, 'ph', false),
                 storageType: parsedContent.storageType,
-                ...(parsedContent.content ? { content: parsedContent.content } : {}),
+                ...(content ? { content } : {}),
                 ...(parsedContent.formula ? { formula: parsedContent.formula } : {}),
             }));
         }

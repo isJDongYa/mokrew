@@ -6,7 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 from hashlib import sha256
-import csv, json, re, sys, os, math
+import csv, json, re, sys, os, math, subprocess
 
 def check(truth, reason):
     if not truth:
@@ -49,11 +49,30 @@ def extract(path):
                       'type':typ,'raw':raw,'value':v}
     return cells
 
+# Verify lexical structure as well as the cache. Quoted strings are opaque.
+# This profile adds function/parameter prefixes and rounds literals to 15
+# significant digits. No other token changes are automatically accepted.
+def same_expression(left,right):
+    if left==right:return True
+    parts=r'("(?:[^"]|"")*")'
+    def tokens(text):
+        for i,part in enumerate(re.split(parts,text)):
+            if i%2:
+                yield part
+                continue
+            raw=re.sub(r'(?<![\w.])_(?:xlfn|xlpm|xleta)\.(?=[A-Za-z_])','',part)
+            for k,chunk in enumerate(re.split(r'(?<![\w.$])(\d+\.\d+|\.\d+)(?![\w.])',raw)):
+                yield float(chunk) if k%2 else chunk
+    a,b=list(tokens(left)),list(tokens(right))
+    return len(a)==len(b) and all(x==y or isinstance(x,float) and isinstance(y,float) and
+        x!=0 and y!=0 and math.isfinite(x) and math.isfinite(y) and math.isclose(x,y,rel_tol=1e-14,abs_tol=0)
+        for x,y in zip(a,b))
+
 def compare(original, observed, local):
     if not observed.get('f'):
         return 'text' if observed.get('type') in ('s','str','inlineStr') else 'lost'
-    if not re.search('[a-zA-Z(]',observed['f']) and original.get('f')!=observed['f']:
-        return 'constant'
+    if not same_expression(original['f'],observed['f']):
+        return 'constant' if re.fullmatch(r'[\d+\-*/%^(). eE]+|"(?:[^"]|"")*"|(?:TRUE|FALSE)(?:\(\))?',observed['f']) else 'formula'
     for field in ['t','ref','si']:
         if original.get('attrs',{}).get(field)!=observed.get('attrs',{}).get(field):return 'group'
     kind={'e':'error','n':'number','s':'formulaString','str':'formulaString','inlineStr':'formulaString','b':'boolean'}.get(observed.get('type'))
@@ -72,6 +91,8 @@ def controls():
     local={'kind':'number','value':0}
     for issue,delta in [
         ('lost',{'f':None}),('constant',{'f':'0'}),('text',{'f':None,'type':'str','value':'=SUM(A1:A2)'}),
+        ('constant',{'f':'(0E+2)'}),('constant',{'f':'"0"'}),('constant',{'f':'FALSE()'}),
+        ('formula',{'f':'IF(A1=0,0,0)'}),('formula',{'f':'SUM(A1:A3)'}),
         ('type',{'type':'str','value':'0'}),('type',{'type':'b','value':False}),
         ('number',{'value':1e-25}),('group',{'attrs':{'t':'array','ref':'B1:B2'}})
     ]:
@@ -115,9 +136,11 @@ def evaluate(folder,write=False):
         candidate=info['copyResults'][i]
         trace=info['copyTraces'][i]
         check(trace['cell']==key and before['f'] and start['f'],'missing input '+key)
+        check(candidate.get('formula')==before['f'],'cached formula mismatch '+key)
+        if key in rewrites:check(trace['execution']=='evaluated','not recalculated '+key)
         check((start['f']!=before['f'])==(key in rewrites),'unexpected edit '+key)
         result=compare(before,after,candidate)
-        check(result not in {'lost','text','constant','group'},'formula loss '+key)
+        check(result not in {'lost','text','constant','group','formula'},'formula loss '+key)
         if key in rewrites:
             check(result in ('exact','precision'),'unsafe conversion '+key+' '+result)
         change=before['f']!=after['f']
@@ -152,37 +175,166 @@ def evaluate(folder,write=False):
     else:check(summary==load(folder/'WPS证据.json'),'frozen evidence has changed')
     return summary
 
-def review(current,baseline,approval):
+def field_bindings(path):
+    # This audit is specific to WPS's workbook relationships and 1-based vm.
+    # Follow both indirections. Never infer an error based on a cell's name,
+    # the formula source or an unbound record in a rich value part.
+    import posixpath
+    m='{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+    rd='{http://schemas.microsoft.com/office/spreadsheetml/2017/richdata}'
+    rel='{http://schemas.openxmlformats.org/package/2006/relationships}'
+    with ZipFile(path) as z:
+        rels=ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+        def related(kind):
+            prefix='http://schemas.openxmlformats.org/officeDocument/2006/relationships/' if kind=='sheetMetadata' else 'http://schemas.microsoft.com/office/2017/06/relationships/'
+            targets=[r.get('Target') for r in rels.findall(rel+'Relationship')
+                if r.get('Type')==prefix+kind and r.get('TargetMode','Internal')=='Internal']
+            check(len(targets)==1,'missing or ambiguous '+kind)
+            part=posixpath.normpath(posixpath.join('xl',targets[0])).lstrip('/')
+            return ET.fromstring(z.read(part))
+        sheet=ET.fromstring(z.read('xl/worksheets/sheet1.xml'))
+        meta=related('sheetMetadata')
+        types=meta.findall(m+'metadataTypes/'+m+'metadataType')
+        blocks=meta.findall(m+'valueMetadata/'+m+'bk')
+        future=meta.findall(m+"futureMetadata[@name='XLRICHVALUE']/"+m+'bk')
+        values=related('rdRichValue').findall(rd+'rv')
+        structures=related('rdRichValueStructure').findall(rd+'s')
+    def at(items,index,base=0):
+        n=int(index)-base
+        check(0<=n<len(items),'metadata index out of bounds')
+        return items[n]
+    result={}
+    for c in sheet.findall(m+'sheetData/'+m+'row/'+m+'c'):
+        vm=c.get('vm')
+        if not vm or c.get('t')!='e' or c.findtext(m+'v')!='#VALUE!':continue
+        records=[r for r in at(blocks,vm,1).findall(m+'rc') if at(types,r.get('t'),1).get('name')=='XLRICHVALUE']
+        if not records:continue
+        check(len(records)==1,'ambiguous rich value')
+        bindings=at(future,records[0].get('v')).findall(m+'extLst/'+m+'ext/'+rd+'rvb')
+        check(len(bindings)==1,'ambiguous binding')
+        index=bindings[0].get('i')
+        value=at(values,index)
+        structure=at(structures,value.get('s'))
+        if structure.get('t')!='_error':continue
+        keys=structure.findall(rd+'k')
+        data=value.findall(rd+'v')
+        check(len(keys)==len(data)==len({k.get('n') for k in keys}),'invalid error structure')
+        entries={k.get('n'):(k.get('t'),v.text) for k,v in zip(keys,data)}
+        if entries.get('errorType')!=('i','12'):continue
+        propagated=entries.get('propagated') in [('b','1'),('b','true')]
+        if not propagated and entries.get('field',(None,))[0]!='s':continue
+        result[c.get('r')]={'vm':int(vm),'record':int(index),'errorType':12,'propagated':propagated,
+                            'cache':'#VALUE!','decoded':'#FIELD!'}
+    return result
+
+def semantic_results(folder,result):
+    samples=folder/'最终兼容'
+    rows=load(samples/'交互复算.json')
+    native=field_bindings(samples/'K3-native-recalc.xlsx')
+    counts,main=Counter(),Counter()
+    for local,opened in zip(rows['copyResults'],rows['nativeRead']):
+        k=local['address']
+        raw=result['cells'][k]
+        status=raw['result']
+        if k in native:
+            check(raw['type']=='e' and raw['value']==native[k]['cache'],'wrong cache '+k)
+            check(opened['kind']=='error' and opened['value']==native[k]['decoded'],'unread extended error '+k)
+            if status=='value' and local['kind']=='error' and local['value']==native[k]['decoded']:
+                status='same-extended-error'
+        counts[status]+=1
+        if k.startswith('C'):main[status]+=1
+    return {'bindings':native,'counts':dict(counts),'main':dict(main),'legacyMain':result['counts']}
+
+def fingerprint(obj):
+    return sha256(dump(obj).encode()).hexdigest()
+
+def differences(current,baseline):
     check(baseline['version']==current['version']==3 and baseline['profile']==current['profile'],'incompatible baseline')
     check(set(current['cells'])==set(baseline['cells']) and set(current['typed'])==set(baseline['typed']),'incomplete reference')
-    check(approval.get('reviewer') and approval.get('approved') is True and
-          approval.get('capture')==sha256(dump(current).encode()).hexdigest() and
-          approval.get('baseline')==sha256(dump(baseline).encode()).hexdigest(),'missing independent review')
-    diff=Counter()
+    check(all(current['hashes'][k]==baseline['hashes'][k] for k in ['original','entryInput']),'different test input')
+    for name,row in current['typed'].items():
+        check(row['address']==baseline['typed'][name]['address'],'moved input '+name)
     ok={'exact','precision'}
     for k,v in current['cells'].items():
         old=baseline['cells'][k]
+        check(old['name']==v['name'],'moved formula '+k)
         if v['result'] not in ok and old['result'] in ok:status='new-difference'
         elif v['result'] in ok and old['result'] not in ok:status='resolved'
         elif v['result'] not in ok:status='known-difference'
         else:status='consistent'
-        if status in ('new-difference','known-difference') or v['type']!=old['type'] or v['attributes']!=old['attributes']:
-            check(approval.get('decisions',{}).get(k),'missing discrepancy review '+k)
-        diff[status]+=1
-    return dict(diff)
+        changed=[key for key in ['type','attributes','formula','source'] if old[key]!=v[key]]
+        yield k,status,changed
+
+def provenance(capture):
+    def git(*args):
+        return subprocess.check_output(['git',*args],text=True).strip()
+    check(not git('status','--porcelain','--untracked-files=normal'),'build requires clean source')
+    base=Path('dist/tree/node_modules/@mokrew')
+    packages=['document','growth.document.xlsx','growth.documents','contracts']
+    build={}
+    for package in packages:
+        files=sorted((base/package/'dist').rglob('*.js'))
+        check(files,'missing build '+package)
+        build.update({str(p):digest(p) for p in files})
+    return {'version':1,'commit':git('rev-parse','HEAD'),'sourceTree':git('rev-parse','HEAD^{tree}'),
+            'profile':capture['profile'],'node':subprocess.check_output(['node','-v'],text=True).strip(),
+            'capture':fingerprint(capture),'files':build}
+
+def review(current,baseline,approval,identity=None):
+    delta=list(differences(current,baseline))
+    def present(x):
+        return isinstance(x,str) and x.strip() not in ('','待独立复审','pending','-')
+    check(present(approval.get('reviewer')) and approval.get('approved') is True and
+          approval.get('capture')==fingerprint(current) and approval.get('baseline')==fingerprint(baseline)
+          and identity and approval.get('build')==fingerprint(identity),'missing independent review')
+    decisions=approval.get('decisions')
+    check(isinstance(decisions,dict),'missing decisions')
+    for k,status,changed in delta:
+        if status!='consistent' or changed:
+            d=decisions.get(k)
+            check(isinstance(d,dict) and all(present(d.get(key)) for key in ('decision','owner','reason','retest','reviewer'))
+                  and d['reviewer']==approval['reviewer'] and d.get('status')==status,'missing discrepancy review '+k)
+    return dict(Counter(status for _,status,_ in delta))
 
 if __name__=='__main__':
     controls()
     release='--release' in sys.argv
-    check(not (release and '--write' in sys.argv),'release is read-only')
-    result=evaluate(Path(sys.argv[1]),'--write' in sys.argv)
-    for bad in [{**result,'version':2},{**result,'cells':{}},{**result,'profile':'other'},result]:
-        try:review(result,bad,{})
+    folder=Path(sys.argv[1])
+    write='--write' in sys.argv
+    check(not (release and (write or '--candidate' in sys.argv)),'release is read-only')
+    result=evaluate(folder,write)
+    for bad in [{**result,'version':2},{**result,'cells':{}},{**result,'profile':'other'},
+                {**result,'hashes':{**result['hashes'],'original':'other'}}]:
+        try:list(differences(result,bad))
         except ValueError:pass
         else:raise ValueError('gate accepted incomplete input')
+    try:review(result,result,{})
+    except ValueError:pass
+    else:raise ValueError('gate accepted missing approval')
     print('WPS',len(result['typed']),'positions',len(result['cells']),'changes',result['replacements'],result['counts'])
     print('negative controls OK')
+    identity_path=folder/'构建身份.json'
+    if '--candidate' in sys.argv:
+        baseline=load(Path(sys.argv[sys.argv.index('--candidate')+1]))
+        delta=list(differences(result,baseline))
+        identity=provenance(result)
+        semantic=semantic_results(folder,result)
+        # This dossier is evidence only. Never populate an approval or change
+        # the reviewed baseline, even if the latest result happens to match.
+        dossier={'capture':fingerprint(result),'baseline':fingerprint(baseline),'build':fingerprint(identity),
+                 'counts':dict(Counter(status for _,status,_ in delta)),
+                 'rows':{k:{'status':status,'changed':changes} for k,status,changes in delta}}
+        for path,obj in [(identity_path,identity),(folder/'候选差异.json',dossier),(folder/'扩展错误.json',semantic)]:
+            if write:
+                check(not path.exists() or load(path)==obj,'refuse to replace frozen candidate')
+                if not path.exists():
+                    with path.open('x') as out:out.write(dump(obj)+'\n')
+            else:check(load(path)==obj,'candidate has changed')
+        print('Unapproved candidate',dossier['counts'],'semantic',semantic['main'])
     if release:
         check(os.environ.get('XLSX_K3_REVIEWED_BASELINE') and os.environ.get('XLSX_K3_REVIEW'),
               'Release blocked: missing independently reviewed baseline or review')
-        print(review(result,load(Path(os.environ['XLSX_K3_REVIEWED_BASELINE'])),load(Path(os.environ['XLSX_K3_REVIEW']))))
+        check(semantic_results(folder,result)==load(folder/'扩展错误.json'),'semantic results differ')
+        identity=load(identity_path)
+        check(identity==provenance(result),'reviewed build differs')
+        print(review(result,load(Path(os.environ['XLSX_K3_REVIEWED_BASELINE'])),load(Path(os.environ['XLSX_K3_REVIEW'])),identity))

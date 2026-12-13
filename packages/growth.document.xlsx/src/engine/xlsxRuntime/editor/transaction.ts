@@ -342,6 +342,17 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     }
     if (working.result.changed && nested.kind==='workbook.setCalculation'
         && ['iterate','iterationCount','iterationDelta'].some(field=>nested[field]!==undefined)) recalculateAll=true;
+    // FORMULATEXT depends on the effective protection state as well as
+    // the referenced formula. Do not leave a visible result in its cache.
+    if (working.result.changed && (nested.kind === 'sheet.setProtection' ||
+        nested.kind === 'sheet.setRangeStyle' && (nested.style?.protection || nested.replace) &&
+        working.ast.worksheets.get(nested.sheetId)?.protection?.sheet)) recalculateAll = true;
+    // A rich value edit can change the visible fields while leaving the
+    // scalar cache untouched. Invalidate readers of the cell either way.
+    if (working.result.changed && nested.kind === 'sheet.setRichValue') {
+      working.recentCell = [nested.sheetId,nested.cell];
+      references.push(working.recentCell);
+    }
     if (working.result.changed && ['sheet.setFormControlLink','sheet.setFormCheckboxState'].includes(nested.kind)) {
       const drawings = working.ast.preview.workbook.sheets.find(sheet => sheet.id === nested.sheetId)?.drawings;
       const control = drawings?.find(item => item.control?.id === String(nested.controlId))?.control;

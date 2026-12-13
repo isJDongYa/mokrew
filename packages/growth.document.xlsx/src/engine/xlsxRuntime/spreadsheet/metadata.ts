@@ -97,6 +97,22 @@ export function resolveXlsxCellMetadata(metadata, cellMetadataIndex, valueMetada
         ...(richValue ? { richValue } : {}),
     });
 }
+// MS-XLSX 2.3.6.1.3.6. The legacy cache is also used for genuine
+// #VALUE! errors. Decode only a resolved, typed and unambiguous _error
+// binding. WPS may replace the field key with propagated=true on an IF.
+export function resolveFieldError(content, metadata) {
+    const rich = metadata?.richValue;
+    if (content?.kind !== 'error' || content.code !== '#VALUE!' || rich?.type !== '_error') return content;
+    const typed = (key, type) => {
+        const matches = rich.entries.filter(e => e.key === key);
+        return matches.length === 1 && matches[0].valueType === type ? matches[0].value : undefined;
+    };
+    if (typed('errorType', 'integer') !== 12) return content;
+    const propagated = typed('propagated', 'boolean') === true;
+    if (!propagated && typeof typed('field', 'string') !== 'string') return content;
+    return Object.freeze({kind:'error', code:'#FIELD!', fallbackCode:content.code, errorType:12, propagated});
+}
+
 export function xlsxMetadataBlock(blocks, index) {
     return index === undefined ? undefined : blocks[index - (blocks[0]?.blockIndex ?? 1)];
 }

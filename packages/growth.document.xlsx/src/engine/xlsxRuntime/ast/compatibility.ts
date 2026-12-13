@@ -1,10 +1,13 @@
 import {analyzeWpsFormula,wpsProfile} from '../spreadsheet/wpsCompatibility.js';
+import {cellAt} from './gridIndex.js';
+import {parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {formulaText} from '../spreadsheet/formulaCalculation.js';
 
-type FormulaCell={reference:string;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;
+type FormulaCell={reference:string;row:number;column:number;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;
   metadata?:unknown;content?:{kind:string;value?:unknown;index?:number}};
 type Workbook={workbook:{definedNames:readonly {name:string;formula?:string}[];calculation?:{mode?:string}};
-  sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{cells:readonly FormulaCell[];opaqueSource?:unknown}>};
+  sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{cells:readonly FormulaCell[];opaqueSource?:unknown;
+    protection?:{sheet?:boolean};cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{hidden?:boolean}}}>}>};
 type Query={scope:string;offset?:number;limit?:number;scanLimit?:number;sheetId?:string};
 export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal?:AbortSignal){
   const {scope,offset=0,limit=32,scanLimit=16384,sheetId,...other}=query;
@@ -32,8 +35,14 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
           items.push({sheetId:id,cell:cell.reference,issues:[{name:'RANK',risk:'formula-like-text',severity:'critical'}]});
         continue;
       }
+      const hidden=(ref:string)=>sheet.protection?.sheet && sheet.cellPresentations?.get(ref)?.resolvedStyle?.protection?.hidden;
+      if(hidden(cell.reference)){incomplete=true;continue;}
       const source=formulaText(cell)??f.text;
-      const info=analyzeWpsFormula(source,locale,names);
+      const info=analyzeWpsFormula(source,locale,names,ref=>{
+        const target=cellAt(sheet.cells,parseXlsxCellReference(ref));
+        if(hidden(ref) || !target?.formula || target.formula.role==='follower')return;
+        return target.formula.text;
+      });
       if(!info.issues.length&&!info.unparsed)continue;
       const editable=!manual&&f.kind==='normal'&&!f.role&&!cell.formulaMembership&&!cell.metadata;
       items.push({sheetId:id,cell:cell.reference,source,kind:f.kind,issues:info.issues,unparsed:info.unparsed,

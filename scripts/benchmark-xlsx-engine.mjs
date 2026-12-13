@@ -16,6 +16,10 @@ const now=()=>performance.now();
 const measure=(fn)=>{const t=now(),value=fn();return {value,ms:now()-t};};
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const report={scenario,iteration,seed,host:{cpu:cpus()[0].model,platform:platform(),arch:arch(),release:release(),ram:totalmem(),node:process.version}};
+// Optional allocation-efficient fixture producer. Leave the historic run
+// available (without this switch) and keep all output verification intact.
+const compact=process.argv.includes('--prepare-input');
+if(compact)assert.ok(['S7','S7text','S7grid'].includes(scenario));
 const parts=unzipSync(createBlankXlsx());
 let rand=seed;
 const random=()=>rand=(Math.imul(rand,1664525)+1013904223)>>>0;
@@ -66,17 +70,36 @@ if(scenario==='S7') {
   for(let i=0;i+4<=data.length;i+=4) data.writeUInt32LE(random(),i);
   for(let i=0;i<height;i++)data[i*(width*3+1)]=0;
   const word=v=>{const out=Buffer.alloc(4);out.writeUInt32BE(v);return out;};
-  const chunk=(name,raw)=>{const content=Buffer.concat([Buffer.from(name),raw]);return Buffer.concat([word(raw.length),content,word(crc32(content))]);};
+  const chunk=(name,raw)=>{
+    if(compact){
+      const type=Buffer.from(name);
+      return [word(raw.length),type,raw,word(crc32(raw,crc32(type)))];
+    }
+    const content=Buffer.concat([Buffer.from(name),raw]);
+    return Buffer.concat([word(raw.length),content,word(crc32(content))]);
+  };
   parts['xl/media/preserved.png']=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),
     chunk('IHDR',Buffer.concat([word(width),word(height),Buffer.from([8,2,0,0,0])])),
-    chunk('IDAT',deflateSync(data,{level:0})),chunk('IEND',Buffer.alloc(0))]);
+    chunk('IDAT',deflateSync(data,{level:0})),chunk('IEND',Buffer.alloc(0))].flat());
   parts['xl/worksheets/sheet1.xml']=Buffer.from(parts['xl/worksheets/sheet1.xml'].toString().replace('</worksheet>',
     '<picture xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></worksheet>'));
   parts['xl/worksheets/_rels/sheet1.xml.rels']=Buffer.from('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/preserved.png"/></Relationships>');
   parts['[Content_Types].xml']=Buffer.from(Buffer.from(parts['[Content_Types].xml']).toString().replace('</Types>','<Default Extension="png" ContentType="image/png"/></Types>'));
 }
-const bytes=Buffer.from(zipSync(parts,{level:1,mtime:new Date(2026,11,13,0,0,0)}));
+function fixture(){
+  const packed=zipSync(parts,{level:1,mtime:new Date(2026,11,13,0,0,0)});
+  return compact?Buffer.from(packed.buffer,packed.byteOffset,packed.byteLength):Buffer.from(packed);
+}
+const bytes=fixture();
 Object.assign(report,{n,w,bytes:bytes.length,uncompressed:Object.values(parts).reduce((t,v)=>t+v.length,0),sha256:digest(bytes)});
+// Keep the original end-to-end run unchanged. A separate process may
+// prepare a byte-identical input to measure the engine without fixture generation.
+if(compact){
+  writeFileSync(path,bytes,{flag:'wx'});
+  report.fixturePeakKiB=process.resourceUsage().maxRSS;
+  console.log(JSON.stringify(report));
+  process.exit(0);
+}
 function page(s,row,count=1){return s.readWorkbookPage({sheetId:id,rowStart:row,rowCount:count,columnStart:1,columnCount:w});}
 function scalar(s,row,col){return page(s,row).rows[0]?.cells.find(c=>c.column===col)?.value;}
 const change=(cell,value)=>({kind:'sheet.setCell',sheet:id,cell,value});

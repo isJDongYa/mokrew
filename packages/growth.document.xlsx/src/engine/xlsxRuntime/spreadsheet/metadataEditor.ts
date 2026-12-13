@@ -284,6 +284,14 @@ export function internXlsxMetadataBlock(root, containerName, originalBlocks, rec
     return blocks.length + indexBase;
 }
 /** Writes the block numbers and cell bindings already chosen by the workbook AST. */
+export function writeXlsxCacheBindings(entries, {partPath,metadataPlan}) {
+    const document=readXlsxPartTree(entries,partPath);
+    const root=document.children.find(node=>node.kind==='element');
+    const ns=root.name.namespaceUri;
+    const sheetData=firstOoxmlElement(root,ns,'sheetData');
+    writeXlsxPlannedMetadata(entries,sheetData,ns,metadataPlan);
+    writeXlsxPartTree(entries,partPath,document);
+}
 export function writeXlsxPlannedMetadata(entries, sheetData, namespaceUri, plan) {
     if (plan.additions.length) {
         const document = readXlsxPartTree(entries, plan.partPath);

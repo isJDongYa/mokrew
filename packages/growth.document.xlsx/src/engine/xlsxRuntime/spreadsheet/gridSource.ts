@@ -51,17 +51,28 @@ export function indexedGrid(bytes?:Uint8Array,signal?:AbortSignal):PlainGridSour
   // string. Only a row requested by a reader decodes its inline text.
   const payload=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   if (!isUtf8(payload)) throw new TypeError('Invalid UTF-8 worksheet data');
-  const source=payload.toString('latin1');
-  const result=scanGrid(source,payload,signal);
+  const result=scanGrid(payload,signal);
   indexed.set(bytes,result ?? null);
   return result;
 }
 
-function scanGrid(text:string,payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined {
-  const header=start.exec(text)?.[0];
-  if (!header || /\xef\xbf[\xbe\xbf]/u.test(text) || text.includes(']]>') || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(text)) return;
-  const tail=finish.exec(text);
-  if (!tail) return;
+// Keep one bounded lexical window rather than retaining a Latin-1 copy
+// of every worksheet through a regex capture. Each internal boundary is
+// immediately after an ASCII </row>, so offsets stay UTF-8 byte offsets
+// and neither a multibyte value nor an XML escape is split across scans.
+const windowBytes=48*1024;
+function unsafeXml(text:string) {
+  return /\xef\xbf[\xbe\xbf]|[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(text) || text.includes(']]>');
+}
+function scanGrid(payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined {
+  const firstBlock=payload.toString('latin1',0,windowBytes);
+  const header=start.exec(firstBlock)?.[0];
+  if(!header || unsafeXml(header))return;
+  const end=payload.lastIndexOf('</sheetData>');
+  if(end<header.length)return;
+  const suffix=payload.toString('latin1',end);
+  const tail=finish.exec(suffix);
+  if(!tail || tail.index || unsafeXml(suffix))return;
   const positions:number[]=[], numbers:number[]=[], offsets:number[]=[], hidden=new Set<number>();
   const filter=tail[1] ? Object.freeze({reference:tail[2]!,columnId:Number(tail[3]),
     values:Object.freeze([...tail[4]!.matchAll(/val="([^"]+)"/gu)].map(m=>m[1]!))}) : undefined;
@@ -71,19 +82,28 @@ function scanGrid(text:string,payload:Buffer,signal?:AbortSignal):PlainGridSourc
   if (filter && (!limits || !filterColumn || filterColumn>column(limits[3]!) ||
     Number(limits[2])<1 || Number(limits[4])>1048576 || Number(limits[2])>=Number(limits[4]))) return;
   let terminalRow:number|undefined;
-  let first=16385, last=0, count=0, formulas=0, pos=header.length;
-  while (pos<tail.index) {
+  let first=16385, last=0, count=0, formulas=0;
+  let base=header.length, pos=0, text='';
+  while (base+pos<end) {
+    if (pos===text.length) {
+      signal?.throwIfAborted();
+      base+=pos;
+      pos=0;
+      const stop=base+windowBytes>=end ? -1 : payload.indexOf('</row>',base+windowBytes);
+      text=payload.toString('latin1',base,stop<0||stop>=end?end:stop+6);
+      if(unsafeXml(text))return;
+    }
     if ((numbers.length & 1023)===0) signal?.throwIfAborted();
     rowOpen.lastIndex=pos;
     const open=rowOpen.exec(text);
     if (!open) {
-      if (/^\s*$/u.test(text.slice(pos,tail.index))) break;
+      if (base+text.length===end && /^\s*$/u.test(text.slice(pos))) break;
       return;
     }
     const row=Number(open[1]);
     if (open[2]) hidden.add(row);
     if (row<= (numbers.at(-1)??0) || row>1048576) return;
-    positions.push(pos);
+    positions.push(base+pos);
     numbers.push(row);
     offsets.push(count);
     pos=rowOpen.lastIndex;
@@ -124,11 +144,11 @@ function scanGrid(text:string,payload:Buffer,signal?:AbortSignal):PlainGridSourc
     if (!rowClose.exec(text)) return;
     pos=rowClose.lastIndex;
   }
-  if (!count || pos>tail.index) return;
+  if (!count || base+pos>end) return;
   offsets.push(count);
-  positions.push(pos);
+  positions.push(base+pos);
   if (hidden.size && !filter) return;
-  const body=header+tail[0];
+  const body=Buffer.from(header+suffix,'latin1').toString('utf8');
   return new PlainGridSource(payload,body,Uint32Array.from(numbers),
     Uint32Array.from(positions), Uint32Array.from(offsets),first,last,formulas,hidden,filter,terminalRow);
 }

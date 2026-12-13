@@ -29,10 +29,45 @@ export function hasOoxmlZipSignature(input: Uint8Array): boolean {
 // A deferred part has passed the same directory, size, ratio and duplicate
 // checks as an eager entry. It must pass the payload CRC before the first
 // read (including compilation). Keep the compressed slice private.
+// A deferred image can be a STORE member or a DEFLATE stream containing
+// only uncompressed blocks. Hash its data in place; no heap-sized decoded
+// image is needed until an actual resource read. Compressed Huffman blocks,
+// mixed streams and malformed framing use the ordinary bounded decoder.
+function storedDigest(item, digest=true) {
+    if (!item || item.failure || item.bytes || item.length<largePart) return;
+    const data=item.payload;
+    let size=0,crc=0;
+    const hash=digest?createHash('sha256'):undefined;
+    function consume(bytes){
+        hash?.update(bytes);
+        crc=crc32(bytes,crc);
+        size+=bytes.length;
+    }
+    if(item.compression===0) consume(data);
+    else if(item.compression===8){
+        let at=0,final=false;
+        while(!final){
+            if(at+5>data.length || (data[at]&6)!==0)return;
+            final=!!(data[at]&1);
+            const len=data[at+1]+256*data[at+2], complement=data[at+3]+256*data[at+4];
+            at+=5;
+            if(len+complement!==65535 || at+len>data.length || size+len>item.length)return;
+            consume(data.subarray(at,at+len));
+            at+=len;
+        }
+        if(at!==data.length)return;
+    }else return;
+    if(size!==item.length || crc!==item.checksum){
+        item.failure=Object.assign(new Error('Unreadable OOXML resource '+item.name),{code:'XLSX_RESOURCE_FAILED',partPath:item.name});
+        throw item.failure;
+    }
+    return hash?.digest('hex')??true;
+}
+
 class ResourceMap extends Map<string,Uint8Array> {
     #pending = new Map();
     defer(name, payload, length, compression, checksum) {
-        this.#pending.set(name, {payload,length,compression,checksum});
+        this.#pending.set(name, {name,payload,length,compression,checksum});
         super.set(name, undefined);
     }
     get(name) {
@@ -42,7 +77,10 @@ class ResourceMap extends Map<string,Uint8Array> {
         if (item.bytes) return item.bytes;
         try {
             const bytes=item.compression===0 ? Uint8Array.from(item.payload)
-                : inflateRawSync(item.payload,{maxOutputLength:Math.max(1,item.length)});
+                : inflateRawSync(item.payload,{maxOutputLength:Math.max(1,item.length),
+                  // One extra byte lets zlib finish without a second complete
+                  // copy. The declared length, archive budget and CRC still apply.
+                  ...(item.length>=largePart && item.length<=256*1024*1024 && {chunkSize:item.length+1})});
             if (bytes.byteLength!==item.length || crc32(bytes)!==item.checksum)
                 throw new Error('OOXML ZIP checksum or length does not match for part '+name);
             item.bytes=bytes;
@@ -65,15 +103,43 @@ class ResourceMap extends Map<string,Uint8Array> {
     *entries(){for(const name of this.keys()) yield [name,this.get(name)];}
     [Symbol.iterator](){return this.entries();}
     forEach(cb,context){for(const name of this.keys())cb.call(context,this.get(name),name,this);}
-    copy(){
+    copy(names=this.keys()){
         const target=new ResourceMap();
-        for(const [name,value] of super.entries())target.set(name,value);
-        target.#pending=new Map(this.#pending);
+        for(const name of names){
+            if(!this.has(name))continue;
+            target.set(name,super.get(name));
+            const part=this.#pending.get(name);
+            if(part)target.#pending.set(name,part);
+        }
         return target;
     }
+    sameMember(other,name){
+        return other instanceof ResourceMap && this.#pending.has(name) && this.#pending.get(name)===other.#pending.get(name);
+    }
+    sharedDigest(other,name){
+        const item=this.#pending.get(name);
+        if(!(other instanceof ResourceMap) || !item || item!==other.#pending.get(name))return;
+        const digest=storedDigest(item);
+        return digest && {size:item.length,digest};
+    }
+    storedMember(name){
+        const item=this.#pending.get(name);
+        if(!storedDigest(item,false))return;
+        return {payload:item.payload,size:item.length,compression:item.compression,crc:item.checksum};
+    }
 }
-export function cloneOoxmlResources(entries:ReadonlyMap<string,Uint8Array>): Map<string,Uint8Array> {
-    return entries instanceof ResourceMap ? entries.copy() : new Map(entries);
+export function cloneOoxmlResources(entries:ReadonlyMap<string,Uint8Array>,names?:Iterable<string>): Map<string,Uint8Array> {
+    if (entries instanceof ResourceMap)return entries.copy(names);
+    if (!names)return new Map(entries);
+    const selected=new Map<string,Uint8Array>();
+    for(const name of names)if(entries.has(name))selected.set(name,entries.get(name)!);
+    return selected;
+}
+export function sharesDeferredOoxmlResource(original,output,name){
+    return original instanceof ResourceMap && original.sameMember(output,name);
+}
+export function unchangedOoxmlResource(original,output,name){
+    return original instanceof ResourceMap ? original.sharedDigest(output,name) : undefined;
 }
 export function ooxmlResourceStatus(entries,name,digest?) {
     return entries instanceof ResourceMap ? entries.status(name,digest) : undefined;
@@ -101,6 +167,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
     let physicalIndex = 0;
     let entryCount = 0;
     let totalUncompressedBytes = 0;
+    const large=new Map();
     const unzipped = unzipSync(input, {
         filter(info) {
             const physical = directory[physicalIndex++];
@@ -145,6 +212,15 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
                     return false;
                 }
             }
+            // The directory has already been checked against all expansion
+            // limits. Decode large, contiguous DEFLATE members into one
+            // bounded allocation and still verify exact size and CRC below.
+            if (onCompressedPart==='reuse-large' && info.compression===8 &&
+                info.originalSize>=largePart && info.originalSize<=256*1024*1024 &&
+                physical?.compression===8 && physical.compressedSize===info.size){
+                const payload=zipCompressedPayload(input,physical);
+                if(payload){large.set(normalized,payload);return false;}
+            }
             return true;
         },
     });
@@ -159,7 +235,8 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             onPhysicalEntry?.({name:entryPath,part:normalized,compression,compressedBytes,bytes:length,crc32:checksum});
             continue;
         }
-        const bytes = unzipped[entryPath];
+        const packed=large.get(normalized);
+        const bytes = packed ? inflateRawSync(packed,{chunkSize:length+1,maxOutputLength:length}) : unzipped[entryPath];
         if (!bytes)
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
         if (bytes.length !== length || crc32(bytes) !== checksum)
@@ -297,12 +374,15 @@ export function createOoxmlPartLookup(entries) {
 // Sampling bounds the extra work independently of the part's size. Only
 // skip match search for near-incompressible data. On text with very little
 // repetition allow a bounded size tradeoff, otherwise keep normal DEFLATE.
-function fastArchivePart(bytes: Uint8Array, filename: string) {
+function fastArchivePart(bytes: Uint8Array, filename: string, buffers:Set<ArrayBufferLike>) {
     if (bytes.length < largePart) return;
     const prior = payloadCache.get(bytes);
     if (prior?.part === filename && prior.original === sha256(bytes) && prior.packed === sha256(prior.member.payload))
         return prior.member;
     const options = {level:1, strategy:constants.Z_HUFFMAN_ONLY};
+    // A large incompressible or edited XML member would otherwise require
+    // both the complete list of compressed chunks and a concatenated buffer.
+    const chunkSize=Math.min(bytes.length+65536,256*1024*1024);
     const size = 64 * 1024;
     let store = true;
     for (const fraction of [0,0.25,0.5,0.75,1]) {
@@ -311,23 +391,27 @@ function fastArchivePart(bytes: Uint8Array, filename: string) {
         const reference = deflateRawSync(sample,{level:6}).length;
         const simple = deflateRawSync(sample,options).length;
         if (simple > (reference > size*.68 ? 1.10 : 1.02) * reference) {
-            const compressed = deflateRawSync(bytes,{level:3});
+            const compressed = deflateRawSync(bytes,{level:3,chunkSize});
+            if(compressed.byteOffset===0)buffers.add(compressed.buffer);
             return {size:bytes.length, crc:crc32(bytes), compression:8, payload:compressed};
         }
         if (simple < size || reference < size) store = false;
     }
-    const payload = store ? bytes : deflateRawSync(bytes,options);
+    const payload = store ? bytes : deflateRawSync(bytes,{...options,chunkSize});
+    if(!store && payload.byteOffset===0)buffers.add(payload.buffer);
     return {size:bytes.length, crc:crc32(bytes), compression:store?0:8, payload};
 }
 
 export function writeOoxmlArchive(entries, {adaptive=false}={}) {
     if (adaptive) {
         const prepared = new Map();
-        for (const [filename, bytes] of entries) {
-            const part = fastArchivePart(bytes, filename);
+        const buffers=new Set<ArrayBufferLike>();
+        for (const filename of entries.keys()) {
+            const direct=entries instanceof ResourceMap && entries.storedMember(filename);
+            const part = direct || fastArchivePart(entries.get(filename), filename, buffers);
             if (part) prepared.set(filename,part);
         }
-        if (prepared.size) return writeArchiveWithPayloads(entries,prepared);
+        if (prepared.size) return writeArchiveWithPayloads(entries,prepared,buffers);
     }
     const archive = Object.create(null);
     for (const [entryPath, bytes] of entries) {
@@ -348,13 +432,13 @@ export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8
     const bytes = reusedParts.length ? writeArchiveWithPayloads(entries,reusable) : writeOoxmlArchive(entries);
     return { bytes, reusedParts: reusedParts.sort() };
 }
-function writeArchiveWithPayloads(entries, reusable) {
+function writeArchiveWithPayloads(entries, reusable, buffers?:Set<ArrayBufferLike>) {
     const chunks: Buffer[] = [];
     const archive = new Zip((error, chunk) => {
         if (error) throw error;
         if (chunk.length) chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
     });
-    for (const [filename, bytes] of entries) {
+    for (const filename of entries.keys()) {
         const existing = reusable.get(filename);
         if (existing) {
             const { payload, ...entry } = existing;
@@ -365,10 +449,30 @@ function writeArchiveWithPayloads(entries, reusable) {
             const stream = new ZipDeflate(filename, { level: 6 });
             stream.mtime = DETERMINISTIC_ARCHIVE_MTIME;
             archive.add(stream);
-            stream.push(bytes, true);
+            stream.push(entries.get(filename), true);
         }
     }
     archive.end();
+    if(buffers?.size){
+        // Only a freshly compressed, private zlib output may be reused.
+        // Move its bytes first (overlap-safe), then fill header, other parts
+        // and directory. Never write into the source or a cached ZIP slice.
+        const size=chunks.reduce((sum,c)=>sum+c.length,0);
+        const owner=chunks.find(c=>buffers.has(c.buffer) && c.byteOffset===0 &&
+            c.buffer.byteLength>=size && c.buffer.byteLength<=size*1.4);
+        if(owner && chunks.filter(c=>c.buffer===owner.buffer).length===1){
+            const result=Buffer.from(owner.buffer);
+            const offset=chunks.slice(0,chunks.indexOf(owner)).reduce((sum,c)=>sum+c.length,0);
+            owner.copy(result,offset);
+            let at=0;
+            for(const chunk of chunks){
+                if(chunk!==owner)chunk.copy(result,at);
+                at+=chunk.length;
+            }
+            result.fill(0,size);
+            return result.subarray(0,size);
+        }
+    }
     return Buffer.concat(chunks);
 }
 export function readArchiveText(entries, partPath) {

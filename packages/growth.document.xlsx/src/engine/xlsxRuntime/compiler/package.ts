@@ -1,7 +1,8 @@
+import { channel } from 'node:diagnostics_channel';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
-import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { writeOoxmlArchive, cloneOoxmlResources, unchangedOoxmlResource } from '@mokrew/document/opc/opc/package';
 import type { XlsxPackageSource } from '../ast/packageSource.js';
 import { originalXlsxXmlPartBytes } from '../ast/xmlPart.js';
 import { serializeXlsxXmlTree, xlsxXmlPartBytes } from '../opc/xmlPartBytes.js';
@@ -19,6 +20,7 @@ type CompilationOptions = {
   preserveCompatibility?: (entries: Map<string, Uint8Array>) => Map<string, Uint8Array>;
 };
 
+const archiveMetrics=channel('mokrew.xlsx.archive');
 export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: ReadonlyMap<string, Uint8Array>,
   options = {}, { mode = 'incremental', preserveCompatibility, inspect }: CompilationOptions = {}) {
   if (ast?.kind !== 'xlsx.workbook-ast' || !ast.source) throw new TypeError('XLSX workbook AST is invalid');
@@ -26,10 +28,11 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   const signed = ast.source.signatureParts.length > 0
     || ast.source.relationships.some(({ type, mode }) => type === signatureOrigin && mode === 'Internal');
   if (mode === 'full' && signed) throw new Error('Remove digital signatures before fully compiling this XLSX');
-  const indexed = new Map<string, Uint8Array>();
+  const indexed = cloneOoxmlResources(sourceEntries,ast.source.parts.map(p=>p.path));
   for (const { path } of ast.source.parts) {
+    if(indexed.has(path))continue;
     const part = ast.source.xmlParts.get(path);
-    const resource = sourceEntries.get(path) ?? (part && originalXlsxXmlPartBytes(part));
+    const resource = part && originalXlsxXmlPartBytes(part);
     if (resource) indexed.set(path, resource);
     else if (!part) throw new Error(`XLSX resource for compilation is missing: ${path}`);
   }
@@ -49,7 +52,10 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
     throw new Error('XLSX digital signature coverage or integrity would change on save');
   }
   inspect?.(output);
-  return writeOoxmlArchive(output,{adaptive:true}) as Buffer;
+  const started=archiveMetrics.hasSubscribers ? performance.now() : undefined;
+  const bytes=writeOoxmlArchive(output,{adaptive:true}) as Buffer;
+  if(started!==undefined)archiveMetrics.publish({ms:performance.now()-started,bytes:bytes.length});
+  return bytes;
 }
 
 function equalBytes(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
@@ -64,6 +70,14 @@ export function xlsxCompileReport(original: ReadonlyMap<string,Uint8Array>, outp
   const parts = [];
   let reusedBytes = 0;
   for (const path of [...new Set([...original.keys(), ...output.keys(), ...planned])].sort()) {
+    const resource=unchangedOoxmlResource(original,output,path);
+    if(resource){
+      reusedBytes+=resource.size;
+      const expected=planned.has(path);
+      parts.push(Object.freeze({path,expected,status:'unchanged',bytes:resource.size,
+        before:resource.digest,after:resource.digest,...(expected&&{reason:'candidate produced no net byte change'})}));
+      continue;
+    }
     const before = original.get(path), after = output.get(path);
     const identical = before === after || equalBytes(before,after);
     if (identical) reusedBytes += after?.length ?? 0;

@@ -43,7 +43,7 @@ export function changeLog(){
 type Execution={solverReports?:ReadonlyMap<string,Readonly<Record<string,number|string>>>;order:readonly string[];targets:readonly string[];unavailable:readonly string[];
   metrics:{reusedBindings:boolean;evaluatedFormulas:number}};
 type Selection={automatic?:boolean;references?:unknown;sheetId?:string};
-type State={solver?:Readonly<Record<string,number|string>>;execution:string;reason:string;pass:number};
+type State={diagnostic?:Readonly<Record<string,number|string>>;solver?:Readonly<Record<string,number|string>>;execution:string;reason:string;pass:number};
 // Transaction-local until commit. Do not let preflight or failed drafts publish
 // diagnostics. Equal cached values do not require dirtying a package part.
 export function createCalculationRecord(){
@@ -59,7 +59,8 @@ export function createCalculationRecord(){
       function put(key:string,execution:string){
         if(records.size>=65536&&!records.has(key)){truncated=true;return;}
         const solver=result.solverReports?.get(key);
-        records.set(key,{execution,reason,pass,...(solver?{solver}:{})});
+        const diagnostic=solver?.name==='FIELDVALUE'||solver?.name==='FILTERXML';
+        records.set(key,{execution,reason,pass,...(diagnostic?{diagnostic:solver}:solver?{solver}:{})});
       }
       for(const key of result.targets)put(key,'targeted');
       for(const key of result.order)put(key,'evaluated');

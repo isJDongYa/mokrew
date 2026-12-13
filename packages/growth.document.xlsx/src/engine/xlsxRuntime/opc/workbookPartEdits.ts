@@ -10,7 +10,7 @@ import { applyXlsxWorksheetEdit } from '../spreadsheet/editor.js';
 import { applyXlsxWorksheetTypedCellEdit } from '../spreadsheet/worksheetGridEditor.js';
 import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from '../spreadsheet/mergedCellEditor.js';
 import { setXlsxMetadataIndexBaseHint } from '../spreadsheet/metadata.js';
-import { preserveXlsxMetadataIndexDialect } from '../spreadsheet/metadataEditor.js';
+import { preserveXlsxMetadataIndexDialect, writeXlsxCacheBindings } from '../spreadsheet/metadataEditor.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
 import { writeXlsxFormulaCaches } from '../spreadsheet/calculationEditor.js';
 import { serializeXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
@@ -119,6 +119,7 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
 }
 
 export function applyXlsxMaterializedGridEdit(entries, edit, options) {
+  if (edit.kind === 'sheet.formulaCacheBindings') return writeXlsxCacheBindings(entries, edit);
   if (edit.kind === 'sheet.addPivotDefinition') return applyXlsxPivotDefinition(entries,edit);
   if (edit.kind === 'sheet.writeAnalysisCells') {
     applyXlsxNativeReportCellWrites(entries,edit);

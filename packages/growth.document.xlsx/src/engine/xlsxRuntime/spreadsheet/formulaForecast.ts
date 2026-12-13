@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { xlsxSerialToDateTime } from './dateSerial.js';
 import { gaussianQuantile } from './distributionMath.js';
 import { sumNumbers } from '../ast/accumulator.js';
@@ -5,9 +6,9 @@ import { sumNumbers } from '../ast/accumulator.js';
 // Local additive exponential smoothing. Missing observations are interpolated
 // only after duplicate timestamps have been collapsed.
 export type ForecastInput={dateSystem?:'1900'|'1904';values:number[];times:number[];target?:number;metric?:number;
-  level?:number;period:number;fill:number;aggregation:number;signal?:AbortSignal;cache?:ForecastCache};
+  level?:number;period:number;fill:number;aggregation:number;signal?:AbortSignal;cache?:ForecastCache;report?:Record<string,string|number>};
 type Fit={level:number;trend:number;season:number[];errors:number[];loss:number;alpha:number;beta:number;gamma:number};
-type ForecastEntry={grid:number[];requested:number;period:number;result?:Fit};
+type ForecastEntry={grid:number[];requested:number;period:number;result?:Fit;digest?:string};
 type ForecastCache={entry?:ForecastEntry;fits?:number};
 
 function aggregate(group:number[],mode:number){
@@ -30,6 +31,7 @@ function detect(values:number[],signal?:AbortSignal){
   const mean=sumNumbers(diff)/diff.length;
   const residual=diff.map(x=>x-mean);
   let period=0, score=0.6;
+  const scores:number[]=[];
   for(let lag=2;lag<=Math.min(8760,values.length/2,5_000_000/values.length);lag++){
     signal?.throwIfAborted();
     let product=0,left=0,right=0;
@@ -38,7 +40,14 @@ function detect(values:number[],signal?:AbortSignal){
       product+=x*y;left+=x*x;right+=y*y;
     }
     const corr=product/Math.sqrt(left*right);
+    scores[lag]=corr;
     if(corr>score+1e-8){score=corr;period=lag;}
+  }
+  // A multiple of the fundamental period uses fewer observations. For
+  // noisy, strongly seasonal data prefer a divisor within one percentage
+  // point of the best correlation. Preserve an exact longer repetition.
+  if(score<1-1e-8){
+    for(let k=2;k<=period/2;k++)if(period%k===0 && scores[k]!>=0.98 && scores[k]!>=score-0.01)return k;
   }
   return period;
 }
@@ -106,7 +115,9 @@ function calendarAxis(ordered:number[],target:number|undefined,dateSystem:'1900'
 }
 
 export function forecastSeries(input:ForecastInput):number|string {
-  const {times,values,fill,aggregation,signal}=input;
+  const {times,values,fill,aggregation,signal,report}=input;
+  if(report)Object.assign(report,{observations:values.length,requestedPeriod:input.period,aggregation,
+    fill:fill===1?'linear':'zero',...(input.level!==undefined?{confidence:input.level}:{})});
   signal?.throwIfAborted();
   if(times.length!==values.length)return '#N/A';
   if(times.length<2||times.length>100000||![0,1].includes(fill)||!Number.isInteger(aggregation)||
@@ -126,14 +137,20 @@ export function forecastSeries(input:ForecastInput):number|string {
   for(let i=1;i<ordered.length;i++)step=Math.min(step,axis[i]!-axis[i-1]!);
   const length=Math.round((axis.at(-1)!-axis[0]!)/step)+1;
   if(!Number.isFinite(length)||length>100000||ordered.length<length*0.7)return '#NUM!';
-  const grid:number[]=[];
+  const grid:number[]=[],interpolated:string[]=[];
+  if(report)Object.assign(report,{start:axis[0],step,stepUnit:calendar?'month':'timeline',points:length,
+    duplicates:times.length-ordered.length,missing:length-ordered.length});
   for(const [index,t] of ordered.entries()){
     if((grid.length&1023)===0)signal?.throwIfAborted();
     const slot=(axis[index]!-axis[0]!)/step, at=Math.round(slot);
     if(Math.abs(slot-at)>1e-6)return '#NUM!';
     const end=aggregate(groups.get(t)!,aggregation), last=grid.at(-1)??end;
     const start=grid.length-1;
-    while(grid.length<at)grid.push(fill?last+(end-last)*(grid.length-start)/(at-start):0);
+    while(grid.length<at){
+      const v=fill?last+(end-last)*(grid.length-start)/(at-start):0;
+      if(report&&interpolated.length<16)interpolated.push((grid.length+1)+'='+v);
+      grid.push(v);
+    }
     grid.push(end);
   }
   // One entry per calculation pass. Its key is the normalized measurements,
@@ -146,6 +163,17 @@ export function forecastSeries(input:ForecastInput):number|string {
   if(period*2>length)return '#NUM!';
   const entry:ForecastEntry=same?last:{grid,requested:input.period,period};
   if(cache)cache.entry=entry;
+  if(report){
+    // Hash the bounded, regularly spaced training series only once per fit.
+    // Metric, target and confidence are queries against the same model.
+    entry.digest??=createHash('sha256').update(JSON.stringify(grid)).digest('hex');
+    const fitId=createHash('sha256').update(JSON.stringify(['additive-ETS-v2',entry.digest,axis[0],step,
+      report.stepUnit,period])).digest('hex');
+    Object.assign(report,{period,fitId,interpolated:interpolated.join(','),omitted:Math.max(0,length-ordered.length-interpolated.length)});
+    if(input.metric!==undefined)Object.assign(report,{metric:input.metric,
+      statistic:['period','alpha','beta','gamma','MASE','sMAPE','MAE','RMSE','step'][input.metric],
+      unit:['steps','ratio','ratio','ratio','ratio','ratio','value','value',report.stepUnit][input.metric]});
+  }
   if(input.metric===0)return period;
   if(input.metric===8)return step;
   if(!entry.result) {
@@ -155,6 +183,7 @@ export function forecastSeries(input:ForecastInput):number|string {
   const result=entry.result;
   const {errors,loss,alpha,beta,gamma,level,trend,season}=result;
   const rmse=Math.sqrt(loss/errors.length);
+  if(report)Object.assign(report,{alpha,beta,gamma,residuals:errors.length,sse:loss,rmse});
   if(input.metric!==undefined){
     const mae=sumNumbers(errors.map(Math.abs))/errors.length;
     const scale=sumNumbers(grid.slice(1).map((x,i)=>Math.abs(x-grid[i]!)))/errors.length;
@@ -165,11 +194,13 @@ export function forecastSeries(input:ForecastInput):number|string {
     return [0,alpha,beta,gamma,scale?mae/scale:0,smape,mae,rmse][input.metric]??'#NUM!';
   }
   const h=((calendar?.target??input.target)!-axis.at(-1)!)/step;
+  if(report)report.horizon=h;
   if(!(h>=0))return '#NUM!';
   if(input.level!==undefined){
     if(!(input.level>=0&&input.level<1))return '#NUM!';
     const future=Math.max(0,h-1);
     const variance=1+alpha**2*future*(1+beta*(future+1)+beta**2*(future+1)*(2*future+1)/6);
+    if(report)report.varianceMultiplier=variance;
     return gaussianQuantile((1+input.level)/2)*rmse*Math.sqrt(variance);
   }
   const value=(d:number)=>level+trend*d+(period?season[(length-1+d)%period]!:0);

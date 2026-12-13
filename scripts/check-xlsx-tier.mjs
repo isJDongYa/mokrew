@@ -20,6 +20,7 @@ run(['scripts/check-xlsx-layer-dependencies.mjs'],'tiers-layers.log');
 run(['scripts/check-xlsx-second-round.mjs'],'tiers-second.log');
 console.log(run(['scripts/check-xlsx-third-round.mjs',join(out,'third-round')],'tiers-third.log').trim());
 console.log(run(['scripts/check-xlsx-third-round-models.mjs',join(out,'third-round')],'tiers-models.log').trim());
+console.log(run(['scripts/check-xlsx-eleven.mjs',join(out,'eleven')],'tiers-eleven.log').trim());
 const cases='^K(002|008|022|028|032|035|049|050 each|051|058|059|061|071|082|084|099|106 drawing|137) ';
 const core=run(['--test-name-pattern='+cases,'scripts/check-xlsx-core-properties.mjs'],'tiers-core.log');
 assert.ok(Number(core.match(/ℹ pass (\d+)/u)?.[1])>=20);

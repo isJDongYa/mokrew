@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { independentPages, recalculatePages } from './pagedWorkbook.js';
 import { cellOffset, rowOffset, inheritGroups } from './gridIndex.js';
+import { createMetadataBindingPlanner } from './metadataBindings.js';
+import { XLSX_RICH_VALUE_METADATA_NAME } from '../spreadsheet/metadata.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -91,6 +93,8 @@ export function recalculateXlsxAst(ast, selection, options) {
   const changes = new Map();
   const worksheets = new Map(ast.worksheets);
   const arraysBySheet = Map.groupBy(calculation.arrayFollowers.values(), follower => follower.sheetId);
+  let metadataCatalog=ast.metadataCatalog;
+  const metadataEdits=[];
   const pending = new Map(ast.formulaCacheEdits.map(edit => [edit.sheetId + '!' + edit.reference, edit]));
   const structuralChanges = [];
   const changedParts = [];
@@ -99,6 +103,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     if(sheet.pages?.formulas===0 && !whatIfTables.has(sheetId) && !arraysBySheet.has(sheetId))continue;
     const cells = new Map();
     const ranges = new Map();
+    let bindings;
     const whatIfEdits=whatIfTables.get(sheetId);
     const followerEdits = new Map([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result])]);
     const subset = targeted?.get(sheetId);
@@ -138,9 +143,23 @@ export function recalculateXlsxAst(ast, selection, options) {
         ranges.set(cell.reference, parseXlsxCellRangeReference(dynamicRange));
         structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'spillRange', before: oldRange, after: dynamicRange }));
       }
+      // Replacing an extended error with a genuine #VALUE! must not
+      // resurrect #FIELD! on reopen. Retain unrelated cm and vm records.
+      if (!sameCache && cell.content?.fallbackCode && metadataCatalog) {
+        bindings??=createMetadataBindingPlanner(metadataCatalog);
+        const records=bindings.filter(cell,()=>true);
+        records.valueMetadata=records.valueMetadata.filter(r=>r.type.name!==XLSX_RICH_VALUE_METADATA_NAME);
+        bindings.update(cell.reference,cell,records);
+      }
       if (!sameCache) structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'formulaCache', before: cell.content, after: content }));
     }
     if (!cells.size) continue;
+    const binding=bindings?.result();
+    if(binding){
+      metadataCatalog=binding.catalog;
+      metadataEdits.push(Object.freeze({kind:'sheet.formulaCacheBindings',partPath:sheet.partPath,
+        sheetId,metadataPlan:binding.write}));
+    }
     changes.set(sheetId, cells);
     changedParts.push(sheet.partPath);
     const update = cell => {
@@ -148,6 +167,7 @@ export function recalculateXlsxAst(ast, selection, options) {
         if (!value) return cell;
         const content = value.kind === 'text' ? Object.freeze({ kind: 'formulaString', value: value.value })
           : value.kind === 'blank' ? undefined : value;
+        cell=binding?.cells.get(cell.reference)??cell;
         const range = ranges.get(cell.reference);
         const formula = range ? Object.freeze({ ...cell.formula, range }) : cell.formula;
         const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
@@ -223,6 +243,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   const changedNodeIds = Object.freeze([...new Set(structuralChanges.map(change => change.nodeId))]);
   const next = Object.freeze({
       ...ast, meta, workbook: Object.freeze({ ...ast.workbook, meta }), worksheets,
+      ...(metadataEdits.length?{metadataCatalog,gridEdits:Object.freeze([...ast.gridEdits,...metadataEdits])}:{}),
       formulaCacheEdits: Object.freeze([...pending.values()].map(Object.freeze)),
       preview: Object.freeze({ ...ast.preview, workbook: Object.freeze({ ...workbookPreview, sheets: Object.freeze(sheets) }) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),

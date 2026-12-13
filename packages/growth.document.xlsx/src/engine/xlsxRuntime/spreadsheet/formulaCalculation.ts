@@ -889,41 +889,49 @@ function calculateSeries(ast,current,context) {
     const times=vector(data+1), values=vector(data);
     if(times.some(Number.isNaN)||values.some(Number.isNaN))return error('#VALUE!');
     if(stat&&!(arg(2)>=1&&arg(2)<=8))return error('#NUM!');
-    const result=forecastSeries({times,values,dateSystem:context.workbook.properties.dateSystem,target:stat||period?undefined:arg(0),
+    const report={};
+    const result=forecastSeries({times,values,report,dateSystem:context.workbook.properties.dateSystem,target:stat||period?undefined:arg(0),
         metric:period?0:stat?arg(2):undefined,level:interval?arg(3,0.95):undefined,
         period:period?1:arg(options,1),fill:arg(options+(period?0:1),1),
         aggregation:arg(options+(period?1:2),1),signal:context.signal,cache:context.forecastCache});
     recordSolver(current,context,{name:ast.name,model:'additive-ETS-v2',status:typeof result==='number'?'computed':result,
-      period:context.forecastCache?.entry?.period,observations:values.length});
+      ...report});
     return typeof result==='number'?finiteNumber(result):error(result);
 }
 
 function evaluateCall(ast, current, context) {
     if (seriesNames.has(ast.name))return calculateSeries(ast,current,context);
     if (ast.name==='FIELDVALUE'){
-        if(ast.arguments.length!==2)return error('#VALUE!');
+        const fieldResult=(result,reason)=>{
+            recordSolver(current,context,{name:ast.name,status:result.kind==='error'?result.code:result.kind,reason});
+            return result;
+        };
+        if(ast.arguments.length!==2)return fieldResult(error('#VALUE!'),'arity');
         const areas=calculationReference(ast.arguments[0],current,context);
-        if(!Array.isArray(areas)||areas.length!==1)return error('#FIELD!');
+        if(!Array.isArray(areas)||areas.length!==1)return fieldResult(error('#FIELD!'),'not-one-reference');
         const area=areas[0];
         const model=context.sheetById.get(area.sheetId)?.model;
-        if(!model)return error('#REF!');
+        if(!model)return fieldResult(error('#REF!'),'missing-sheet');
         const cell=cellAt(model.cells,{row:area.top,column:area.left});
         const field=scalar(evaluateAst(ast.arguments[1],current,context));
-        if(field.kind==='error')return field;
+        if(field.kind==='error')return fieldResult(field,'field-argument');
         const key=toText(field).toLowerCase();
         const item=cell?.metadata?.richValue?.entries.find(e=>e.key.toLowerCase()===key &&
             !e.key.startsWith('_') && !e.visibility.excludeFromFile && e.visibility.showInDotNotation);
-        if(!item)return error('#FIELD!');
+        if(!item)return fieldResult(error('#FIELD!'),cell?.metadata?.richValue?'no-visible-field':
+            cell?.valueMetadataIndex!=null?'unresolved-metadata':'not-rich');
         const value=item.value;
-        return typeof value==='string'?text(value):typeof value==='number'?number(value):
-            typeof value==='boolean'?boolean(value):value?.kind==='error'?error(value.code):error('#FIELD!');
+        return fieldResult(typeof value==='string'?text(value):typeof value==='number'?number(value):
+            typeof value==='boolean'?boolean(value):value?.kind==='error'?error(value.code):error('#FIELD!'),'visible-field');
     }
     if (ast.name==='FILTERXML'){
         if(ast.arguments.length!==2)return error('#VALUE!');
         const args=ast.arguments.map(a=>scalar(evaluateAst(a,current,context)));
         const issue=args.find(a=>a.kind==='error');
         if(issue)return issue;
-        const output=localXmlValues(toText(args[0]),toText(args[1]));
+        const report={};
+        const output=localXmlValues(toText(args[0]),toText(args[1]),report);
+        recordSolver(current,context,{name:ast.name,status:output?'computed':'#VALUE!',...report});
         if(!output)return error('#VALUE!');
         const elements=output.map(v=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(v)&&Number.isFinite(Number(v))?number(+v):text(v));
         return elements.length===1?elements[0]:array(elements.map(v=>[v]));
@@ -1920,6 +1928,7 @@ function evaluateInformationFunction(name, value, operand, current, context) {
     if (name === 'ISLOGICAL') return boolean(candidate.kind === 'boolean');
     if (name === 'N') return candidate.kind === 'error' ? candidate : number(candidate.kind === 'text' ? 0 : toNumber(candidate) ?? 0);
     if (name === 'ERROR.TYPE') {
+        if (candidate.kind === 'error' && candidate.code === '#FIELD!') return number(13);
         const index = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'].indexOf(candidate.code);
         return index < 0 ? error('#N/A') : number(index + 1);
     }
