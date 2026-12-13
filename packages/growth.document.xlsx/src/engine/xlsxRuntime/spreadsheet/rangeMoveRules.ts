@@ -1,3 +1,4 @@
+import { rewriteFormulaHost } from './formulaHosts.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -155,19 +156,8 @@ function rewriteFormulas(group: Element, move: XlsxRangeMovement, previousSheet:
     newSourceAnchor.row-oldAnchor.row,newSourceAnchor.column-oldAnchor.column),move,previousSheet,currentSheet);
   visitOoxmlElements(group,(node: Element) => {
     const { namespaceUri,localName } = node.name;
-    const regular = namespaceUri === group.name.namespaceUri && ['formula','formula1','formula2'].includes(localName);
-    if (regular || namespaceUri === xm && localName === 'f') {
-      for (const text of node.children) if (text.kind === 'text' || text.kind === 'cdata') {
-        const formula = translate(text.value);
-        if (formula !== text.value) { changed = true; text.value = formula; }
-      }
-    }
-    if (namespaceUri === group.name.namespaceUri && localName === 'cfvo' && attr(node,'type') === 'formula') {
-      const formula = attr(node,'val');
-      if (formula === undefined) return;
-      const adjusted = translate(formula);
-      if (adjusted !== formula) { changed = true; setOoxmlAttribute(node,key('val'),adjusted); }
-    }
+    if (namespaceUri===group.name.namespaceUri || namespaceUri===xm && localName==='f')
+      changed=rewriteFormulaHost(node,translate) || changed;
   });
   return changed;
 }

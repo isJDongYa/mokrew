@@ -6,7 +6,9 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
-import { parseXlsxWorkbookAst } from '../parser/workbook.js';
+import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { inspectXlsxPackage } from './package.js';
 import { applyXlsxUpdateTableEdit } from './tableEditor.js';
 
@@ -155,7 +157,17 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
     : new URL(relationship.target.replace(/\\/gu,'/'),pathToFileURL(destinationPath));
   if (url.protocol!=='file:' || !sameFile(fileURLToPath(url),upstream.path))
     throw new Error('Select the current local link target, or replace the source first');
-  const rendered = parseXlsxWorkbookAst(upstream.entries,upstream.path) as SourceWorkbook;
+  // Only bind the selected upstream worksheets. This cache refresh never
+  // opens a second editing session or follows a link from the source.
+  const names = new Set(children(first(book,book.name.namespaceUri,'sheetNames'),book.name.namespaceUri,'sheetName')
+    .map(item=>attr(item,'val')));
+  const model = parseXlsxWorkbookModel(upstream.entries);
+  const worksheets = new Map<string,Sheet>();
+  for (const sheet of model.sheets) {
+    if (sheet.kind==='worksheet' && names.has(sheet.name))
+      worksheets.set(sheet.id,parseXlsxWorksheetModel(upstream.entries,sheet.id,undefined,{workbook:model}) as Sheet);
+  }
+  const rendered:SourceWorkbook={worksheets,sharedStrings:parseXlsxSharedStringTable(upstream.entries)?.items ?? []};
   if (refreshWorkbookCache(book,rendered,profile.conformance==='strict')) writeXlsxPartTree(entries, part, document);
 }
 

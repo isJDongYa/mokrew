@@ -6,6 +6,10 @@ import { applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { remapXlsxNotes } from './cellAxisEditor.js';
+import { inspectXlsxPackage } from './package.js';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { compactXlsxNativeRows } from './dataCompactionEditor.js';
 import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit, applyXlsxTableSortState } from './filterEditor.js';
 
@@ -37,10 +41,8 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     };
     if (model.mergedRanges.some(merge => intersects(merge.reference))
         || model.cells.some(cell => cell.row >= first && inside(range,cell)
-            && (cell.formulaMembership || cell.formula && cell.formula.kind !== 'normal'))
-        || (model.hyperlinks ?? []).some(link => intersects(link.reference))
-        || [...model.comments,...model.threadedComments].some(comment => comment.reference && intersects(comment.reference))) {
-        throw new Error('排序区域包含合并单元格、公式组或独立的链接及批注对象。');
+            && (cell.formulaMembership || cell.formula && cell.formula.kind !== 'normal'))) {
+        throw new Error('排序区域包含合并单元格或公式组。');
     }
     const index = new Map(model.cells.filter(cell => cell.row >= first && inside(range,cell))
         .map(cell => [cell.reference,cell]));
@@ -64,7 +66,30 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     const retained = rows.map(row => hidden.has(row) ? row : order[cursor++].row);
     const reordered = retained.some((row,index) => row !== rows[index]);
     if (reordered) {
+        const destination = new Map(retained.map((source,index)=>[source,first+index]));
+        const relocate = point => point.column >= range.start.column && point.column <= range.end.column && destination.has(point.row)
+            ? {...point,row:destination.get(point.row)} : point;
+        const links = new Map();
+        for (const link of model.hyperlinks ?? []) {
+            if (!intersects(link.reference)) continue;
+            const {start,end} = parseXlsxCellRangeReference(link.reference);
+            if (start.row !== end.row || start.column < range.start.column || end.column > range.end.column)
+                throw Object.assign(new Error('排序会拆分超链接范围。'), {code:'XLSX_SPLIT_HYPERLINK',range:link.reference});
+            const left = formatXlsxCellReference(relocate(start)), right = formatXlsxCellReference(relocate(end));
+            links.set(link.reference,left === right ? left : left+':'+right);
+        }
+        const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
         compactXlsxNativeRows(entries,{ sheetId:sheet.id, range:range.reference, first, retained, styles:{} });
+        if (links.size) {
+            const tree = readXlsxPartTree(entries,sheet.partPath);
+            for (const node of findOoxmlElements(tree,ns,'hyperlink')) {
+                const reference = getOoxmlAttribute(node,undefined,'ref');
+                if (links.has(reference)) setOoxmlAttribute(node,ooxmlName('','ref',''),links.get(reference));
+            }
+            writeXlsxPartTree(entries,sheet.partPath,tree);
+        }
+        if ([...model.comments,...model.threadedComments].some(note=>note.reference && intersects(note.reference)))
+            remapXlsxNotes(entries,model,'row',relocate,ns);
     }
     const sortState = {
             reference:range.reference,

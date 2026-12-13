@@ -1,12 +1,13 @@
 // @ts-nocheck
 const maximumFormulaPasses=200_000;
 
-export function calculateXlsxNumericIterations(settings,active,graph,reverseGraph,formulas,initial,evaluate,commit) {
+export function calculateXlsxNumericIterations(settings,active,graph,reverseGraph,formulas,initial,evaluate,commit,diagnose,signal) {
   if (!settings?.iterate || !active.length) return;
   const keys = new Set();
   const order = [];
   // Walk the actual referenced formula graph without consuming the JavaScript call stack.
   for (const root of active) {
+    signal?.throwIfAborted();
     if(keys.has(root)) continue;
     keys.add(root);
     const stack=[{key:root,index:0,edges:graph.get(root)??[]}];
@@ -45,13 +46,17 @@ export function calculateXlsxNumericIterations(settings,active,graph,reverseGrap
   for(const group of cycles.reverse()) {
     if(group.some(key=>!formulas.get(key)?.ast || !['normal','shared'].includes(formulas.get(key).cell.formula.kind))) continue;
     const count=Math.min(maxIteration,Math.floor(budget/group.length));
-    if (!Number.isSafeInteger(count)||count<1) continue;
+    if (!Number.isSafeInteger(count)||count<1) {
+      diagnose?.({kind:'iteration-limit',cell:group[0],code:'XLSX_ITERATION_BUDGET',iterations:0});
+      continue;
+    }
     let previous=new Map(group.map(key=>{
       const value=initial.get(key);
       return [key,value?.kind==='number'?value:{kind:'number',value:0}];
     }));
-    let valid=true;
+    let valid=true,converged=false,lastDelta;
     for(let iteration=0;iteration<count;iteration++){
+      signal?.throwIfAborted();
       const output=new Map();
       let change=0;
       budget-=group.length;
@@ -63,8 +68,12 @@ export function calculateXlsxNumericIterations(settings,active,graph,reverseGrap
       }
       if(!valid) break;
       previous=output;
-      if(change<=tolerance) break;
+      lastDelta=change;
+      if(change<=tolerance) {converged=true;break;}
     }
+    if(valid && !converged) diagnose?.({kind:'iteration-limit',cell:group[0],
+      code:count<maxIteration?'XLSX_ITERATION_BUDGET':'XLSX_ITERATION_LIMIT',
+      iterations:count,delta:lastDelta,tolerance,members:group.length});
     if(valid) for(const [key,value] of previous) commit(key,value);
   }
 }

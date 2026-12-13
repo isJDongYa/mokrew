@@ -58,6 +58,8 @@ export function retainWorkbookCompatibilityLexicals(original: ReadonlyMap<string
     for (const [part, bytes] of next) {
       const authored = original.get(part);
       if (!authored || !part.endsWith('.xml') || Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).equals(authored)) continue;
+      if (!Buffer.from(authored.buffer,authored.byteOffset,authored.byteLength).includes(compatibility)
+          && !authored.includes(0)) continue;
       let drafts = parsed.get(part);
       if (!drafts) {
         drafts = draftsFrom(decodeOoxmlXmlSource(authored), part);

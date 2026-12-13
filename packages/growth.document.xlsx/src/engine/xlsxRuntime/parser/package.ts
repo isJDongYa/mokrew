@@ -1,21 +1,28 @@
 import type { WorkbookPackageRelationship, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
+import { createHash } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { opcPartComparisonKey, readOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { opcPartComparisonKey, readOoxmlArchive, ooxmlResourceStatus } from '@mokrew/document/opc/opc/package';
 import type { XlsxPackageSource, XlsxPartRepresentation, XlsxSourceRelationship, XlsxWorkbookSourceRoot } from '../ast/packageSource.js';
 import { readonlyXlsxXmlParts, xlsxXmlPartLocations, type XlsxSourceSpan, type XlsxXmlPart } from '../ast/xmlPart.js';
 import { readXlsxXmlPart } from './xmlPart.js';
 
-export function openXlsxPackage(input: Uint8Array) {
+export function openXlsxPackage(input: Uint8Array, limits = {}, signal?:AbortSignal, deferResources=false) {
+  signal?.throwIfAborted();
   const physicalEntries: WorkbookZipEntry[] = [];
-  const entries = readOoxmlArchive(input, {}, (entry: WorkbookZipEntry) => physicalEntries.push(Object.freeze(entry))) as Map<string, Uint8Array>;
+  const entries = readOoxmlArchive(input, limits, (entry: WorkbookZipEntry) => {
+    signal?.throwIfAborted();
+    physicalEntries.push(Object.freeze(entry));
+  },undefined,deferResources ? (name:string,size:number)=>size>=128*1024 &&
+    /\.(?:png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|mp[34]|wav|bin)$/iu.test(name) : undefined) as Map<string, Uint8Array>;
   return { entries, physicalEntries: Object.freeze(physicalEntries) };
 }
 
 export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, workbook: XlsxWorkbookSourceRoot,
-  parsedParts: ReadonlyMap<string, XlsxXmlPart> = new Map()): XlsxPackageSource {
+  parsedParts: ReadonlyMap<string, XlsxXmlPart> = new Map(), prior?:XlsxPackageSource): XlsxPackageSource {
+  const baseline = new Map(prior?.parts.map(part=>[part.path,part]));
   const xmlParts = new Map(parsedParts);
   const read = (path: string) => {
     let part = xmlParts.get(path);
@@ -53,8 +60,13 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
     const contentType = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
     const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys.has(opcPartComparisonKey(path))
       ? 'Override' : contentType ? 'Default' : 'missing';
+    const compressedSha256 = prior ? baseline.get(path)?.compressedSha256 :
+      ooxmlResourceStatus(entries,path,(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex'))?.compressedSha256;
+    const sourceSha256 = prior ? baseline.get(path)?.sourceSha256 : compressedSha256 || xmlParts.get(path)?.modified ? undefined
+      : createHash('sha256').update(entries.get(path)!).digest('hex');
     return Object.freeze({
       path,
+      ...(sourceSha256 && {sourceSha256}),...(compressedSha256 && {compressedSha256}),
       contentType,
       declaration,
       incoming: incoming.get(path) ?? 0,

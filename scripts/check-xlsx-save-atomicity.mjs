@@ -83,7 +83,7 @@ test('XLSX-C010 stale compilation cannot publish and the next save uses the newe
     await assertOutdated;
     assert.deepEqual(fs.readFileSync(path), original);
     assert.deepEqual(persisted(), baseline);
-    assert.equal(documents.status(id).dirty, true);
+    assert.equal((await documents.status(id)).dirty, true);
     assert.equal(native().state().dirty, true);
     const saved = await save();
     assert.equal(saved.dirty, false);
@@ -131,7 +131,7 @@ test('XLSX-C011 serialization and publication failures preserve the last valid p
     provider.serialize = serialize;
     assert.deepEqual(fs.readFileSync(path), first);
     assert.equal(persisted().C3, 801);
-    assert.equal(documents.status(id).dirty, true);
+    assert.equal((await documents.status(id)).dirty, true);
 
     let attempted = false;
     files.atomicWrite = (destination, bytes, mode) => {
@@ -145,19 +145,19 @@ test('XLSX-C011 serialization and publication failures preserve the last valid p
     files.atomicWrite = atomicWrite;
     assert.equal(attempted, true);
     assert.deepEqual(fs.readFileSync(path), first);
-    assert.equal(documents.status(id).dirty, true);
+    assert.equal((await documents.status(id)).dirty, true);
     assert.equal(native().state().dirty, true);
     assert.equal(documents.store.read().documents[0].pending, undefined);
     assert.equal(fs.readdirSync(root).some(name => name.endsWith('.tmp')), false);
     await save();
     assert.equal(persisted().C3, 802);
-    assert.equal(documents.status(id).dirty, false);
+    assert.equal((await documents.status(id)).dirty, false);
     saveEvidence('xlsx-66-publication-recovery.xlsx');
 
     await edit('C4', 803);
     const copy = join(root, 'native-copy.xlsx');
     await save(copy);
-    assert.equal(documents.status(id).path, copy);
+    assert.equal((await documents.status(id)).path, copy);
     assert.equal(persisted(copy).C4, 803);
     assert.notEqual(persisted().C4, 803);
     await edit('C4', 804);

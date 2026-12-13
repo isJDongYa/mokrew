@@ -28,6 +28,14 @@ export function sheetTextFamily(family = 'Calibri') {
   return Array.from(new Set(names), name => JSON.stringify(name)).join(', ') + ', sans-serif';
 }
 
+// Resolve for this measurement only. Keep the requested family on the
+// document so a machine with the original font can lay it out again.
+export function resolveSheetFont(requested:string, has:(name:string)=>boolean, fallback:readonly string[]=['Arial','Liberation Sans','DejaVu Sans']) {
+  const candidates=[requested,...(requested.toLowerCase()==='calibri'?['Carlito']:[]),...fallback];
+  const family=candidates.find(has)??'sans-serif';
+  return Object.freeze({requested,family,substituted:family!==requested});
+}
+
 export function sheetTextFont(style: SheetTextStyle) {
   return `${style.fontStyle === 'italic' ? 'italic ' : ''}${(style.fontWeight ?? 400) >= 600 ? 'bold ' : ''}${(style.fontSize ?? 11) * 4 / 3}px ${sheetTextFamily(style.fontFamily)}`;
 }

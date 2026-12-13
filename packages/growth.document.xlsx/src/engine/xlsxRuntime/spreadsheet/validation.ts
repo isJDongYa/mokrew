@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/validation.mjs
+import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { indexedGrid } from './gridSource.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, } from '@mokrew/document/opc/ooxml/packageModel';
 import { inspectOoxmlRelationshipGraph } from '@mokrew/document/opc/ooxml/relationships';
 import { inspectXlsxPackage, XLSX_MACROSHEET_CONTENT_TYPES } from './package.js';
@@ -23,8 +25,12 @@ export function validateXlsxPackageForSave(entries) {
         const workbook = parseXlsxWorkbookModel(entries);
         parseXlsxSharedStringTable(entries);
         for (const sheet of workbook.sheets) {
-            if (sheet.kind === 'worksheet')
-                parseXlsxWorksheetModel(entries, sheet.id);
+            if (sheet.kind === 'worksheet') {
+                const grid=indexedGrid(entries.get(sheet.partPath));
+                parseXlsxWorksheetModel(entries, sheet.id, undefined, {workbook,...(grid && {
+                    readXmlPart: path => path===sheet.partPath ? grid.header() : inspectXlsxPartTree(entries,path),
+                })});
+            }
         }
         const relationshipGraph = inspectOoxmlRelationshipGraph(entries);
         if (relationshipGraph.issues.length > 0) {

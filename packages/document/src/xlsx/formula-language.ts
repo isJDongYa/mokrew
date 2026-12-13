@@ -33,7 +33,7 @@ export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
     definition('IFNA', 'logical', 2, 2, 'Replace an #N/A value'),
     definition('IFS', 'logical', 2, 254, 'Return the result for the first true condition'),
     definition('HLOOKUP', 'lookup-reference', 3, 4, 'Look up a value in the first row of a table'),
-    definition('INDEX', 'lookup-reference', 2, 3, 'Return a value by row and column position'),
+    definition('INDEX', 'lookup-reference', 2, 4, 'Return a value by row and column position'),
     definition('INT', 'math', 1, 1, 'Round down to an integer'),
     definition('ISBLANK', 'information', 1, 1, 'Test whether a value is blank'),
     definition('ISERROR', 'information', 1, 1, 'Test whether a value is an error'),

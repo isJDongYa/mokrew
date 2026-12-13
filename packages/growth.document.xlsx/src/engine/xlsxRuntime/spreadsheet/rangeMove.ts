@@ -1,3 +1,4 @@
+import { rewriteFormulaHost } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
   setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -109,13 +110,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       return sheetName;
     };
     const rewrite = (formula: ReturnType<typeof firstOoxmlElement>, previous?: string) => {
-      for (const node of formula?.children ?? []) {
-        if (node.kind !== 'text' && node.kind !== 'cdata') continue;
-        const updated = rewriteXlsxMovedFormulaReferences(node.value,movement,previous,sheetName ?? previous);
-        if (updated === node.value) continue;
-        node.value = updated;
-        changed = true;
-      }
+      changed=rewriteFormulaHost(formula,text=>rewriteXlsxMovedFormulaReferences(text,movement,previous,sheetName ?? previous)) || changed;
     };
     visitOoxmlElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
       if (sheetName && element.name.namespaceUri===XLSX_DATA_VALIDATION_X14_NAMESPACE) {
@@ -136,13 +131,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       if (sheetName && element.name.localName === 'c') {
         rewrite(firstOoxmlElement(element,namespace,'f'),previousAt(getOoxmlAttribute(element,undefined,'r')));
       } else if (sheetName && element.name.localName==='hyperlink') {
-        const previous=getOoxmlAttribute(element,undefined,'location');
-        if (!previous) return;
-        const next=rewriteXlsxMovedFormulaReferences(previous,movement,previousAt(getOoxmlAttribute(element,undefined,'ref')),sheetName);
-        if (next!==previous) {
-          setOoxmlAttribute(element,ooxmlName('','location',''),next);
-          changed=true;
-        }
+        rewrite(element,previousAt(getOoxmlAttribute(element,undefined,'ref')));
       } else if (!sheetName && element.name.localName === 'definedName') {
         const name = getOoxmlAttribute(element, undefined, 'name');
         if (name?.toLowerCase().startsWith('_xlnm.')) return;

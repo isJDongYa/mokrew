@@ -205,3 +205,50 @@ export type SheetPageBoundary = {
 };
 
 export type SheetPrintPage = { number: number; top: number; bottom: number; left: number; right: number };
+
+type DrawingPoint = {row?:number; column?:number; rowOffset?:number; columnOffset?:number};
+type DrawingAnchor = {kind?:string; from?:DrawingPoint; to?:DrawingPoint; x?:number; y?:number; width?:number; height?:number};
+type FrozenAxes = {row:number;column:number};
+type LayoutAxes = ReturnType<typeof sheetAxes>;
+const distance=(value:unknown)=>typeof value==='number' && Number.isFinite(value)?value:0;
+
+export function sheetDrawingBox(axes:LayoutAxes, anchor:DrawingAnchor, frozen:FrozenAxes={row:0,column:0}) {
+  const position=(point?:DrawingPoint)=>({
+    x:axes.columns.offset(distance(point?.column)||1)+distance(point?.columnOffset),
+    y:axes.rows.offset(distance(point?.row)||1)+distance(point?.rowOffset),
+  });
+  const start=anchor.kind==='absolute'?{x:distance(anchor.x),y:distance(anchor.y)}:position(anchor.from);
+  const end=position(anchor.to);
+  const width=anchor.kind==='twoCell'?end.x-start.x:distance(anchor.width);
+  const height=anchor.kind==='twoCell'?end.y-start.y:distance(anchor.height);
+  return {start,width,height,fixedRow:frozen.row>0 && start.y<axes.rows.offset(frozen.row+1),
+    fixedColumn:frozen.column>0 && start.x<axes.columns.offset(frozen.column+1)};
+}
+
+export type SheetDrawingViewport = {zoom:number; width:number; height:number; scrollX:number; scrollY:number;
+  frozen:FrozenAxes; rightToLeft?:boolean};
+
+// CSS pixels relative to the grid content area. Scroll offsets are in unscaled
+// sheet units. Invert rotation around the same center as the drawing layer.
+export function sheetDrawingHit(axes:LayoutAxes,anchor:DrawingAnchor,rotation:number,
+    viewport:SheetDrawingViewport,point:{x:number;y:number}) {
+  const {zoom,width,height,frozen,scrollX,scrollY,rightToLeft}=viewport;
+  if (![zoom,width,height,scrollX,scrollY,point.x,point.y,rotation].every(Number.isFinite)
+    || zoom<=0 || width<=0 || height<=0 || scrollX<0 || scrollY<0
+    || !Number.isInteger(frozen.row) || !Number.isInteger(frozen.column) || frozen.row<0 || frozen.column<0
+    || frozen.row>sheetLimits.rows || frozen.column>sheetLimits.columns) throw new RangeError('Invalid drawing viewport');
+  if(point.x<0 || point.y<0 || point.x>=width || point.y>=height) return;
+  const box=sheetDrawingBox(axes,anchor,frozen);
+  const x=(rightToLeft?width-point.x:point.x)/zoom, y=point.y/zoom;
+  if (!box.fixedColumn && x<axes.columns.offset(frozen.column+1)
+    || !box.fixedRow && y<axes.rows.offset(frozen.row+1)) return;
+  const w=Math.max(18,box.width||280), h=Math.max(18,box.height||170);
+  const dx=x+(box.fixedColumn?0:scrollX)-box.start.x-w/2;
+  const dy=y+(box.fixedRow?0:scrollY)-box.start.y-h/2;
+  const angle=(rightToLeft?-1:1)*rotation*Math.PI/180;
+  const localX=dx*Math.cos(angle)+dy*Math.sin(angle)+w/2;
+  const localY=dy*Math.cos(angle)-dx*Math.sin(angle)+h/2;
+  if (localX<0 || localX>=w || localY<0 || localY>=h) return;
+  return {localX,localY,column:axes.columns.at(box.start.x),row:axes.rows.at(box.start.y),
+    fixedRow:box.fixedRow,fixedColumn:box.fixedColumn};
+}

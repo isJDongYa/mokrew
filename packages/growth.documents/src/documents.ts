@@ -13,6 +13,8 @@ import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
 import { WorkbookPresence } from './sheet-presence.js';
 import { randomUUID } from 'node:crypto';
+import { WorkbookRequests } from './xlsx-requests.js';
+import { readWorkbookAst } from './xlsx-read.js';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { now, optionalString, record, string } from '@mokrew/contracts/schema';
@@ -127,14 +129,16 @@ const xlsxAgentSelectorSchema = {
   additionalProperties: false,
   description: '读取 XLSX 当前工作副本。先读 overview 获取工作表节点 ID，再指定工作表、区域或搜索条件。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package'] },
+    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact'] },
     sheetId: { type: 'string', maxLength: 128, description: '工作表节点 ID，例如 workbook:sheet:1。' },
-    range: { type: 'string', maxLength: 48, description: 'range 范围的 A1 或 A1:B6 地址。' },
+    range: { type: 'string', maxLength: 48, description: 'range 范围支持 A1、A1:B6、B:B 或 3:5，只返回已有节点。' },
     cell: { type: 'string', maxLength: 48, description: 'cell 范围的单个 A1 地址。' },
     query: { type: 'string', maxLength: 512, description: 'search 需要的字面文本，或 names 的可选名称筛选。' },
     target: { type: 'string', enum: ['value', 'formula', 'both'], description: 'search 查找单元格值、公式文本或两者。' },
     part: { type: 'string', maxLength: 2048, description: 'package 范围中的部件路径，取上一级索引项的 path。' },
-    offset: { type: 'integer', minimum: 0, description: '读取下一页时传入上次返回的 nextOffset。' },
+    cursor: { type: 'string', maxLength: 80, description: '保持查询条件不变，传入上次返回的 nextCursor。版本发生变化须重新读取。' },
+    snapshot: { type: 'string', maxLength: 64, description: '按同一版本继续读取，传回上次 xlsx.snapshot。' },
+    offset: { type: 'integer', minimum: 0, description: '按位置取数时需带上 snapshot。连续翻页用 cursor。' },
     limit: { type: 'integer', minimum: 1, maximum: 100, description: '每页返回的项目数。' },
   },
 };
@@ -182,6 +186,8 @@ export interface DocumentEntry {
   format: Format;
   version: string;
   history: Fields[];
+  xlsxJournal?: {version:1;digest:string;baseline?:string};
+  xlsxAudit?: {revision:number;actor:'agent'|'human';kind:string;time:string;approved:boolean;nodes:number;parts:number}[];
   protectedHistory?: { credential: string; length: number };
   cursor: number;
   cleanCursor: number;
@@ -201,6 +207,7 @@ export class Documents {
   private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
   private readonly originals = new Map<string, Buffer>();
   private readonly presence = new WorkbookPresence();
+  private readonly workbookRequests = new WorkbookRequests();
   sheetPresence(id: string, args: Fields) {
     const entry = this.get(id);
     if (entry.format !== 'xlsx') throw new Error('请选择工作簿');
@@ -231,7 +238,12 @@ export class Documents {
     const loaded = this.originals.get(entry.id);
     if (loaded) return loaded;
     if (!entry.liveSource) return this.files.readFileSync(join(this.folder, entry.id));
-    if (entry.recoveryBase) return this.files.readFileSync(join(this.folder, entry.recoveryBase));
+    if (entry.recoveryBase) {
+      const data=this.files.readFileSync(join(this.folder, entry.recoveryBase));
+      if (entry.format==='xlsx' && 'base-'+versionOf(data)!==entry.recoveryBase)
+        throw Object.assign(new Error('工作簿恢复基线损坏，已保留原文件'),{code:'XLSX_RECOVERY_BASE'});
+      return data;
+    }
     if (entry.path) return this.files.readFileSync(entry.path);
     if (entry.resourceId) return this.resources.bytes(entry.resourceId);
     throw new Error('文档来源已不可用');
@@ -266,6 +278,7 @@ export class Documents {
           entry.recoveryBase ??= retained.get(entry.id);
           if (reset.has(entry.id)) {
             entry.history = [];
+            delete entry.xlsxJournal;
             delete entry.protectedHistory;
             delete entry.recoveryBase;
             entry.cursor = entry.cleanCursor = 0;
@@ -292,7 +305,7 @@ export class Documents {
     const length = this.historyLength(entry);
     if ((entry.schema !== undefined && entry.schema !== 1) || !Array.isArray(entry.history)
       || entry.recoveryBase && !/^base-[a-f0-9]{64}$/u.test(entry.recoveryBase)
-      || sealed && (entry.format !== 'pdf' || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
+      || sealed && (!['pdf','xlsx'].includes(entry.format) || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
       || entry.pdfXrefCompanions && (entry.format !== 'pdf' || !Array.isArray(entry.pdfXrefCompanions)
         || entry.pdfXrefCompanions.length > xrefCompanionLimit || entry.pdfXrefCompanions.some(item =>
           !xrefStorageId.test(item.id) || !pdfExternalXrefName.test(item.name) || !isAbsolute(item.path)
@@ -311,11 +324,25 @@ export class Documents {
   }
   private history(entry: DocumentEntry): Fields[] {
     const sealed = entry.protectedHistory;
-    if (!sealed) return entry.history;
-    const saved = record(JSON.parse(this.credentials.get(sealed.credential)), '受保护的 PDF 编辑历史');
-    if (saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length)
-      throw new Error('受保护的 PDF 编辑历史无效');
-    return saved.commands;
+    const saved = sealed && record(JSON.parse(this.credentials.get(sealed.credential)), '受保护的文档编辑历史');
+    if (sealed && (!saved || saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length))
+      throw new Error('受保护的文档编辑历史无效');
+    const commands = (saved ? saved.commands : entry.history) as Fields[];
+    if (entry.format==='xlsx' && entry.xlsxJournal) {
+      const journal=entry.xlsxJournal;
+      if (journal.version!==1 || journal.digest!==this.xlsxDigest(entry.id,journal.baseline,entry.cursor,commands)
+          || entry.recoveryBase && entry.recoveryBase!==journal.baseline)
+        throw Object.assign(new Error('工作簿恢复记录不完整，已保留原文件'),{code:'XLSX_RECOVERY_HISTORY'});
+    }
+    return commands;
+  }
+  private xlsxDigest(id:string,base:string|undefined,cursor:number,commands:Fields[]) {
+    return versionOf(Buffer.from(JSON.stringify([1,id,base,cursor,commands])));
+  }
+  workbookAuditTrail(id:string) {
+    const item=this.get(id);
+    if(item.format!=='xlsx') throw new Error('请选择工作簿');
+    return structuredClone(item.xlsxAudit ?? []);
   }
   private input(entry: DocumentEntry): OpenDocument {
     this.checkState(entry);
@@ -438,6 +465,7 @@ export class Documents {
         // A clean editor refreshes automatically. Keep the peer notice for the version it just loaded.
         if (item.peerDiskVersion !== version) delete item.peerDiskVersion;
         item.history = [];
+        delete item.xlsxJournal;
         item.cursor = item.cleanCursor = 0;
         delete item.protectedHistory;
         delete item.recoveryBase;
@@ -491,7 +519,7 @@ export class Documents {
   }
 
   private view(entry: DocumentEntry) {
-    const { history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
+    const { history: _history, xlsxAudit: _audit, xlsxJournal: _journal, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
       recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, ...display } = entry;
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
@@ -943,7 +971,7 @@ export class Documents {
     if (!provider.probe(name, signature)) throw new Error('引擎不支持此文档格式');
     const id = randomUUID();
     try {
-      await provider.open({ id, name, path, bytes, history: [], cursor: 0, cleanCursor: 0 });
+      await provider.open({ id, name, path, bytes, history: [], cursor: 0, cleanCursor: 0, isolatedRead:true });
       signal.throwIfAborted();
       return await read({ id, name, path, format, version: versionOf(bytes) }, provider);
     } finally {
@@ -990,6 +1018,13 @@ export class Documents {
     });
   }
   async command(id: string, args: Fields, fromAgent = false): Promise<unknown> {
+    if (this.get(id).format === 'xlsx') {
+      const input = structuredClone(args);
+      if (input.requestId !== undefined) {
+        return this.workbookRequests.apply(id,fromAgent,input,() => this.changeDocument(id,input,fromAgent),() => this.get(id).revision);
+      }
+      return this.changeDocument(id,input,fromAgent);
+    }
     return this.changeDocument(id, args, fromAgent);
   }
 
@@ -1024,16 +1059,18 @@ export class Documents {
       && args.editOnApply === true && args.command && typeof args.command === 'object'
       && 'kind' in args.command && args.command.kind === 'workbook.copyWorksheetFrom';
     if (entry.mode !== 'edit' && !fromAgent && !editOnCopy) throw new Error('文档处于只读模式');
-    if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
+    if (args.revision !== undefined && args.revision !== entry.revision) throw Object.assign(new Error('请先读取当前文档版本'),
+      {code:entry.format === 'xlsx' ? 'XLSX_STALE_REVISION' : 'STALE_REVISION',currentRevision:entry.revision});
     const native = await this.engine(entry);
     if (editOnCopy) native.editable(id);
     const sealed = entry.protectedHistory;
-    const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
+    const protectHistory = entry.format === 'xlsx' && (!!sealed || !!entry.password) || entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
     if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
     let cursor = entry.cursor;
     const history = [...this.history(entry)];
     const verb = args.direction;
+    let xlsxChange:unknown;
     let applied = verb === 'undo' ? history[cursor-1] : history[cursor];
     let clean = entry.cleanCursor;
     if (verb === 'undo') {
@@ -1051,8 +1088,15 @@ export class Documents {
       const interaction = change.xlsxInteraction;
       if (entry.format === 'xlsx' && interaction && typeof interaction === 'object' && 'replace' in interaction
           && interaction.replace === true && args.revision !== entry.revision) throw new Error('请先读取当前工作簿版本');
+      if (entry.format === 'xlsx' && args.revision === undefined) {
+        const operations = change.kind === 'document.batch' && Array.isArray(change.commands) ? change.commands : [change];
+        if (operations.some(item=>item?.kind === 'sheet.mergeCells' && item.discardCoveredContent === true))
+          throw Object.assign(new Error('请读取当前工作簿版本再确认合并范围'),{code:'XLSX_STALE_REVISION',currentRevision:entry.revision});
+      }
       const result = native.apply(id, change);
-      if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
+      if (entry.format === 'xlsx' && result && typeof result === 'object' && 'summary' in result) xlsxChange = {...(result.summary as object),status:'status' in result ? result.status : undefined,historyPosition:'revision' in result ? result.revision : cursor};
+      if (result && typeof result === 'object' && 'changed' in result && result.changed === false)
+        return xlsxChange ? {...this.view(entry),xlsxChange} : this.view(entry);
       applied = change;
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
@@ -1081,6 +1125,15 @@ export class Documents {
         item.cleanCursor = clean;
         item.history = next ? [] : history;
         item.recoveryBase = recoveryBase;
+        if (entry.format==='xlsx') {
+          item.xlsxJournal={version:1,baseline:recoveryBase,digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
+          const summary=xlsxChange as {nodeCount?:number;partCount?:number}|undefined;
+          const action=verb==='undo'||verb==='redo'?verb:String(applied?.kind ?? 'edit');
+          const audit= item.xlsxAudit ??= [];
+          audit.push({revision:item.revision+1,time:now(),actor:fromAgent?'agent':'human',
+            kind:action,approved:!!applied?.validationApproval,nodes:summary?.nodeCount??0,parts:summary?.partCount??0});
+          if(audit.length>1024) audit.splice(0,audit.length-1024);
+        }
         if (next) item.protectedHistory = next;
       });
     } catch (error) {
@@ -1095,7 +1148,7 @@ export class Documents {
     }
     if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
     if (recoveryBase !== entry.recoveryBase) this.releaseBase(entry.recoveryBase);
-    return updated;
+    return xlsxChange ? {...updated,xlsxChange} : updated;
   }
 
   private async copyWorkbookSheet(destination: DocumentEntry, command: Fields): Promise<Fields> {
@@ -1458,6 +1511,7 @@ export class Documents {
     this.engines.delete(id);
     this.originals.delete(id);
     this.sourceStamps.delete(id);
+    this.workbookRequests.discard(id);
     const modifyPasswordCredential = this.store.write(next => {
       const current = next.documents?.find(item => item.id === id);
       if (!current || current.revision !== entry.revision) throw new Error('文档已被另一个操作修改');
@@ -1478,6 +1532,7 @@ export class Documents {
     this.engines.clear();
     this.originals.clear();
     this.sourceStamps.clear();
+    this.workbookRequests.clear();
   }
   private async closeLive(id: string): Promise<void> {
     const record = this.engines.get(id);
@@ -1514,7 +1569,14 @@ export class Documents {
     const withTarget = async <T>(view: ReturnType<typeof target>['view'], execute: () => Promise<T>) => {
       try { return await execute() }
       catch (error) {
-        throw new ToolExecutionError(error, { ok: false, text: error instanceof Error ? error.message : String(error), views: [view] });
+        const failure=error as {code?:unknown;commandIndex?:number;commandKind?:string;sheetId?:string;cell?:string;currentRevision?:number;severity?:string;offset?:number;endOffset?:number;fields?:string[];partPath?:string;range?:string}|undefined;
+        const detail=typeof failure?.code==='string' && /^XLSX_[A-Z_]+$/u.test(failure.code)
+          ? {code:failure.code,commandIndex:failure.commandIndex,kind:failure.commandKind,sheetId:failure.sheetId,
+              cell:failure.cell,currentRevision:failure.currentRevision,severity:failure.severity,
+              offset:failure.offset,endOffset:failure.endOffset,fields:failure.fields,partPath:failure.partPath,range:failure.range}
+          : undefined;
+        throw new ToolExecutionError(error, { ok: false, text: error instanceof Error ? error.message : String(error),
+          ...(detail && {value:{error:detail}}),views:[view] });
       }
     };
     const createDocument = (args: Record<string, unknown>, context: ToolContext) => {
@@ -1555,19 +1617,37 @@ export class Documents {
         const expected = format === 'docx' ? 'word' : format;
         const requested = ['word', 'pdf', 'pptx', 'xlsx'].filter(key => args[key] !== undefined);
         if (requested.length > 1 || requested.some(kind => kind !== expected)) throw new Error('请选择与文档格式一致的 AST 范围');
-        const officeDefault = request.view === undefined && (format === 'pptx' || format === 'xlsx' && request.sheet === undefined);
+        const officeDefault = request.view === undefined && format === 'pptx';
         const kind = requested[0] ?? (officeDefault ? expected : undefined);
         return kind ? {
           view: kind + '-agent-ast',
-          selector: kind === 'xlsx' && args.xlsx === undefined ? { scope: 'overview' } : args[kind],
+          selector: args[kind],
           ...(kind === 'pptx' ? { page: args.page } : {}),
         } : { ...request, page: args.page ?? 1 };
       };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
-          const content = entry ? await this.preview(entry.id, readRequest(entry.format), context.signal)
+          const activeWorkbook = async () => {
+            const now = document(args, context);
+            const { id, revision, version } = now;
+            const engine = await this.engine(now);
+            const content = await readWorkbookAst(args, now, request => engine.project(id, request, context.signal));
+            const latest = document(args, context);
+            if (latest.id !== id || latest.revision !== revision || latest.version !== version)
+              throw Object.assign(new Error('工作簿版本已更改，请重新读取'), { code:'XLSX_STALE_READ' });
+            return { document: this.view(now), content };
+          };
+          const content = entry ? entry.format === 'xlsx' ? await activeWorkbook()
+            : await this.preview(entry.id, readRequest(entry.format), context.signal)
             : await this.withSavedDocument(path!, context.signal, async ({ id, ...document }, provider) => ({
-              document, content: await provider.project(id, readRequest(document.format), context.signal),
+              document, content: document.format === 'xlsx'
+                ? await readWorkbookAst(args, { id, ...document }, async request => {
+                  const result = await provider.project(id, request, context.signal);
+                  if (versionOf(this.files.readFileSync(path!)) !== document.version)
+                    throw Object.assign(new Error('已保存的工作簿已更改，请重新读取'), { code:'XLSX_STALE_READ' });
+                  return result;
+                })
+                : await provider.project(id, readRequest(document.format), context.signal),
             }));
           return { ok: true, text: JSON.stringify(content), value: content, views: [view] };
         }),
@@ -1591,19 +1671,20 @@ export class Documents {
       if ((args.command === undefined) === (args.edit === undefined)) throw new Error('请选择一种文档编辑操作');
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
-      if ((context.callId !== undefined || command === undefined || revision !== undefined)
+      if ((value.format === 'xlsx' || context.callId !== undefined || command === undefined || revision !== undefined)
         && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('请提交当前文档 revision');
       const target = value.path ? this.tools.path(context, value.path, { mode: 'write' }) : undefined;
       const view = documentView(value);
       return this.tools.plan(context, false, () => withTarget(view, async () => {
         const result = command === undefined
           ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
-          : await this.command(value.id, { command, revision }, true);
+          : await this.command(value.id, { command, revision, requestId:args.requestId }, true);
         return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
       }), [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      requestId: { type:'string', minLength:1, maxLength:128, description:'XLSX 操作的唯一请求标识。重试时保留同一 ID、revision 和命令。' },
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'revision'], editDocument));
     this.tools.register(tool('document_save', '核对版本后写回本机原文件，或另存为同格式本地文件，并返回保存路径。', {

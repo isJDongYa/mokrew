@@ -16,18 +16,23 @@ export type FormulaIssue = {
 };
 type Reason = {code:string; name?:string; source?:string; dependency?:string; volatile?:boolean};
 type Result = ReturnType<typeof calculateXlsxModel>;
-const snapshots = new WeakMap<SnapshotSource,Result>();
+// The same immutable workbook can be evaluated under different local contexts.
+export function formulaContextKey(environment?: XlsxFormulaEnvironment) {
+  return JSON.stringify([environment?.documentPath, environment?.locale, environment?.release, environment?.openWorksheetCount?.(),
+    environment?.externalVersion,environment?.clockVersion,environment?.randomVersion]);
+}
+const snapshots = new WeakMap<SnapshotSource,{key:string; result:Result; rtd?:XlsxFormulaEnvironment['rtd']}>();
 
 // Asts are immutable. One read-only evaluation serves the grid, audit, inventory and wizard.
 export function formulaSnapshot(ast:SnapshotSource, formulaEnvironment?:XlsxFormulaEnvironment):Result {
-  let snapshot = snapshots.get(ast);
-  if (!snapshot) {
-    snapshot = calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
-      skipDataTables:true,preserveUnavailable:true,snapshot:true,formulaEnvironment,
-    });
-    snapshots.set(ast,snapshot);
-  }
-  return snapshot;
+  const key = formulaContextKey(formulaEnvironment);
+  const cached = snapshots.get(ast);
+  if (cached && cached.key === key && cached.rtd === formulaEnvironment?.rtd) return cached.result;
+  const result = calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
+    skipDataTables:true,preserveUnavailable:true,snapshot:true,formulaEnvironment,
+  });
+  snapshots.set(ast,{key,result,rtd:formulaEnvironment?.rtd});
+  return result;
 }
 
 export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<string,{name?:string}>):FormulaIssue|undefined {

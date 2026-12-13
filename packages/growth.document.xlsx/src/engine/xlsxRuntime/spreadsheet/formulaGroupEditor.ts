@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { groupedFormulas } from '../ast/gridIndex.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {readArchiveText,writeArchiveText} from '@mokrew/document/opc/opc/package';
 import {firstOoxmlElement,ooxmlName,parseOoxmlXml,serializeOoxmlXml,setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
@@ -29,7 +30,7 @@ export function assertXlsxArrayWriteRange(ast,command) {
   const start = parseXlsxCellReference(reference);
   const end = {row:start.row+height-1,column:start.column+width-1};
   const write = {start,end};
-  for (const {formula} of sheet.cells) {
+  for (const {formula} of groupedFormulas(sheet.cells)) {
     if (formula?.kind!=='array' || !overlaps(formula.range,write)) continue;
     if (contains(write,formula.range.start) && contains(write,formula.range.end)) continue;
     throw new Error('不能修改传统数组公式的一部分 '+formula.range.reference+'。请打开“编辑公式组”或选择整个结果区域。');

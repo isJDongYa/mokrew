@@ -2,6 +2,8 @@ import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
 import { bindPageKeys, createPageControls, pageMode, pageNumber } from './document-pages.js';
 import { button, element } from './dom.js';
+import { paintWorksheetPicture,paintWorksheetShape } from './sheet-drawing-source.js';
+import { renderOfficeChart } from './office-chart.js';
 import { applySheetCell } from './sheet-cell.js';
 import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from './web.js';
@@ -13,6 +15,8 @@ type PrintRuns = Record<'left' | 'center' | 'right', { text?: string; name?: str
 
 type PrintPage = {
   index: number; count: number; number: number; width: number; height: number; scale: number;
+  objects?:Array<{id:string;name?:string;resourceId?:string;tree?:Record<string,unknown>;chart?:Record<string,unknown>;
+    crop?:unknown;left:number;top:number;width:number;height:number;sourceWidth:number;sourceHeight:number;clipX:number;clipY:number}>;
   gridStart?: { row: number; column: number };
   gridEnd?: { row: number; column: number };
   rows: { index: number; size: number }[]; columns: { index: number; size: number }[]; cells: SheetRows;
@@ -27,6 +31,7 @@ type Read = (page: number, signal: AbortSignal, reference?: string) => Promise<R
 export async function resolveSheetPaper(page: PrintPage, pictureUrl: (resource: string) => Promise<string>): Promise<HTMLElement> {
   const images = new Set([...Object.values(page.headerSections ?? {}), ...Object.values(page.footerSections ?? {})]
     .flat().flatMap(run => run.image ? [run.image.resourceId] : []));
+  for(const item of page.objects??[]) if(item.resourceId) images.add(item.resourceId);
   const cells = [...page.cells.flatMap(row => row.cells), ...(page.mergeAnchors ?? [])];
   for (const cell of cells) if (cell.cellImage) images.add(cell.cellImage.resourceId);
   const assets = new Map(await Promise.all([...images].map(async id => [id, await pictureUrl(id).catch(() => '')] as const)));
@@ -99,7 +104,42 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
     body.append(row);
   }
   table.append(body);
-  content.append(table);
+  if (!page.objects?.length) content.append(table);
+  else {
+    const grid=element('div');
+    Object.assign(grid.style,{position:'relative',flex:'none'});
+    grid.append(table);
+    for(const item of page.objects){
+      const clip=element('div');
+      clip.dataset.drawingId=item.id;
+      Object.assign(clip.style,{position:'absolute',overflow:'hidden',pointerEvents:'none',
+        left:(item.left+(page.headings&&!page.rightToLeft?38:0))+'px',top:(item.top+(page.headings?20:0))+'px',
+        width:item.width+'px',height:item.height+'px'});
+      const frame=element('div');
+      Object.assign(frame.style,{position:'absolute',left:-item.clipX+'px',top:-item.clipY+'px',
+        width:item.sourceWidth+'px',height:item.sourceHeight+'px'});
+      const url=item.resourceId&&assets.get(item.resourceId);
+      if(item.chart){
+        const canvas=renderOfficeChart(item.chart);
+        Object.assign(canvas.style,{width:'100%',height:'100%'});
+        frame.append(canvas);
+      }else if(url){
+        const image=element('img');
+        image.src=url;
+        image.alt=item.name??'';
+        Object.assign(image.style,{width:'100%',height:'100%',position:'absolute',objectFit:'fill'});
+        frame.append(paintWorksheetPicture(item,image));
+      }else if(item.tree){
+        frame.append(paintWorksheetShape(item.tree,undefined,{width:item.sourceWidth,height:item.sourceHeight}));
+      }else{
+        frame.textContent=item.name??item.id;
+        frame.style.border='1px dashed currentColor';
+      }
+      clip.append(frame);
+      grid.append(clip);
+    }
+    content.append(grid);
+  }
   surface.append(content);
   if (page.header || Object.values(page.headerSections ?? {}).some(runs => runs.length)) {
     const header = printHeading(page.header, page.headerSections, 'header', page, assets);

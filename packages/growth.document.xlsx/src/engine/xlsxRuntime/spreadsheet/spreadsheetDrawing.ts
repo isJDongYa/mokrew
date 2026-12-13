@@ -53,7 +53,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
             || relationship.targetMode!=='Internal' || !entries.has(relationship.resolvedTarget)) return [];
         return [[id,relationship.resolvedTarget]];
     }));
-    const pkg = officePackageFromArchive(entries);
+    const pkg = { ...officePackageFromArchive(entries), readXmlPart: path => inspectXlsxPartTree(entries, path) };
     const ids = new Set();
     const identities = new Set();
     const identityNamespace = root.name.namespaceUri === OOXML_NAMESPACE.spreadsheetDrawing

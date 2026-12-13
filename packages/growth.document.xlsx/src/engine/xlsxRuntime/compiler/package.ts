@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -14,11 +15,12 @@ type WorkbookSnapshot = {
 };
 type CompilationOptions = {
   mode?: 'incremental' | 'full';
+  inspect?: (output: ReadonlyMap<string,Uint8Array>) => void;
   preserveCompatibility?: (entries: Map<string, Uint8Array>) => Map<string, Uint8Array>;
 };
 
 export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: ReadonlyMap<string, Uint8Array>,
-  options = {}, { mode = 'incremental', preserveCompatibility }: CompilationOptions = {}) {
+  options = {}, { mode = 'incremental', preserveCompatibility, inspect }: CompilationOptions = {}) {
   if (ast?.kind !== 'xlsx.workbook-ast' || !ast.source) throw new TypeError('XLSX workbook AST is invalid');
   const signatureOrigin = 'http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin';
   const signed = ast.source.signatureParts.length > 0
@@ -46,9 +48,33 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   if (signed && !isDeepStrictEqual(inspectOoxmlDigitalSignatures(indexed), inspectOoxmlDigitalSignatures(output))) {
     throw new Error('XLSX digital signature coverage or integrity would change on save');
   }
+  inspect?.(output);
   return writeOoxmlArchive(output) as Buffer;
 }
 
 function equalBytes(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
   return left !== undefined && right !== undefined && Buffer.from(left).equals(right);
+}
+
+// Byte-level evidence is an explicit compiler product. Never run this during
+// editing, planning or an Agent content query.
+export function xlsxCompileReport(original: ReadonlyMap<string,Uint8Array>, output: ReadonlyMap<string,Uint8Array>,
+  planned:ReadonlySet<string>, mode:'incremental'|'full') {
+  const digest = (bytes:Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+  const parts = [];
+  let reusedBytes = 0;
+  for (const path of [...new Set([...original.keys(), ...output.keys(), ...planned])].sort()) {
+    const before = original.get(path), after = output.get(path);
+    const identical = before === after || equalBytes(before,after);
+    if (identical) reusedBytes += after?.length ?? 0;
+    const status = identical ? 'unchanged' : !before ? 'created' : !after ? 'removed' : 'modified';
+    const expected = planned.has(path);
+    parts.push(Object.freeze({path,expected,status,bytes:after?.length ?? 0,
+      ...(before && {before:digest(before)}), ...(after && {after:digest(after)}),
+      ...(identical && expected && {reason:'candidate produced no net byte change'})}));
+  }
+  const changed = parts.filter(part => part.status !== 'unchanged');
+  return Object.freeze({mode,parts:Object.freeze(parts),reusedBytes,
+    changed:Object.freeze(changed.map(part => part.path)),
+    unplanned:Object.freeze(changed.filter(part => !part.expected).map(part => part.path))});
 }

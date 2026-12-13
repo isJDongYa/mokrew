@@ -1,18 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaReferences.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { transformXlsxGridCoordinate, transformXlsxGridInterval, validateXlsxGridMutation } from './referenceTransform.js';
-const FORMULA_ELEMENT_NAMES = new Set([
-    'f',
-    'formula',
-    'formula1',
-    'formula2',
-    'definedName',
-    'calculatedColumnFormula',
-    'totalsRowFormula',
-]);
+import { rewriteFormulaHost } from './formulaHosts.js';
+export { internalHyperlinkLocation } from './formulaHosts.js';
 /** Returns the sole A1 cell reference for assignment formulas such as A1 or 'Data 1'!$B$2. */
 export function parseXlsxDirectFormulaReference(formula) {
     let value = formula.trim();
@@ -445,18 +438,7 @@ export function rewriteXlsxSheetReferences(entries, oldName, newName, partPaths)
         const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
-            if (FORMULA_ELEMENT_NAMES.has(element.name.localName)) {
-                changed = rewriteFormulaElement(element, oldName, newName) || changed;
-            }
-            for (const attribute of element.attributes) {
-                if (attribute.name.localName !== 'formula')
-                    continue;
-                const rewritten = rewriteXlsxFormulaSheetReference(attribute.value, oldName, newName);
-                if (rewritten !== attribute.value) {
-                    setOoxmlAttribute(element, ooxmlName(attribute.name.prefix, attribute.name.localName, attribute.name.namespaceUri), rewritten);
-                    changed = true;
-                }
-            }
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaSheetReference(text, oldName, newName)) || changed;
         });
         if (!changed)
             continue;
@@ -476,26 +458,7 @@ export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedInde
         const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
-            if (FORMULA_ELEMENT_NAMES.has(element.name.localName)) {
-                for (const child of element.children) {
-                    if (child.kind !== 'text' && child.kind !== 'cdata')
-                        continue;
-                    const rewritten = rewriteXlsxFormulaExternalReferenceIndex(child.value, removedOneBasedIndex);
-                    if (rewritten !== child.value) {
-                        child.value = rewritten;
-                        changed = true;
-                    }
-                }
-            }
-            for (const attribute of element.attributes) {
-                if (attribute.name.localName !== 'formula')
-                    continue;
-                const rewritten = rewriteXlsxFormulaExternalReferenceIndex(attribute.value, removedOneBasedIndex);
-                if (rewritten !== attribute.value) {
-                    attribute.value = rewritten;
-                    changed = true;
-                }
-            }
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaExternalReferenceIndex(text, removedOneBasedIndex)) || changed;
         });
         if (!changed)
             continue;
@@ -588,19 +551,6 @@ export function rewriteXlsxFormulaSheetReference(formula, oldName, newName) {
         index += 1;
     }
     return output;
-}
-function rewriteFormulaElement(element, oldName, newName) {
-    let changed = false;
-    for (const child of element.children) {
-        if (child.kind !== 'text' && child.kind !== 'cdata')
-            continue;
-        const rewritten = rewriteXlsxFormulaSheetReference(child.value, oldName, newName);
-        if (rewritten !== child.value) {
-            child.value = rewritten;
-            changed = true;
-        }
-    }
-    return changed;
 }
 function rewriteSheetToken(value, oldName, newName, wasQuoted) {
     if (value.startsWith('['))

@@ -54,9 +54,7 @@ test('F001 F003 F004 F006 F009 F010 F011 F017 F026 F033 F065 — WPS 04, all 51 
       assert.equal(anchor.range.reference,range);
     }
     assert.equal(cells.O10.formulaBarValue,'=SUM(O4#)');
-    for(const ref of ['P4','Q4','P10']) assert.equal(cells[ref].calculationIssue.source,'Review!P4');
-    assert.equal(cells.P4.calculationIssue.state,'cached');
-    assert.equal(cells.P10.calculationIssue.name,'TEXTSPLIT');
+    for(const ref of ['P4','Q4','P10','H32','H33','H34','H36','H37','H38']) assert.equal(cells[ref].calculationIssue,undefined,ref);
   };
   set(doc,'C5',20);
   verify(doc);
@@ -244,7 +242,8 @@ test('F038 F039 F042 F043 F061 — read-only trials, clean formulas and capabili
   const extensions=inspect(new Map(),[],{},q.ast());
   const entries=ref=>extensions.filter(row=>row.reference===ref);
   for(const k of ['H5','H12','H13','H75']) assert.equal(entries(k)[0].functionSupport,'recalculate',k);
-  assert.equal(entries('H32')[0].functionSupport,'preserve-only');
+  assert.equal(entries('H32')[0].functionSupport,'recalculate');
+  assert.equal(entries('H61')[0].functionSupport,'preserve-only');
   assert.equal(entries('H133')[0].functionSupport,'unknown');
   assert.equal(entries('H139')[0].functionSupport,'unknown');
   assert.deepEqual(entries('H75').map(row=>row.title),['_xlfn.REDUCE','_xlfn.LAMBDA']);

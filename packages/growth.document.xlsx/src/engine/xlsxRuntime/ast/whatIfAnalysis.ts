@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { groupedFormulas } from '../ast/gridIndex.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { formatXlsxCellReference as address, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEditor.js';
@@ -118,7 +119,7 @@ export function recalculateXlsxWhatIfTables(ast,selection,options) {
   if (selection.references!==undefined && ast.workbook.calculation?.mode==='autoNoTable') return updated;
   for (const [sheetId,sheet] of ast.worksheets) {
     if (selection.sheetId && selection.sheetId!==sheetId) continue;
-    for (const cell of sheet.cells) {
+    for (const cell of groupedFormulas(sheet.cells)) {
       const formula=cell.formula;
       if (formula?.kind!=='dataTable' || formula.text || !formula.inputCell1 || formula.input1Deleted || formula.input2Deleted) continue;
       const {start,end}=formula.range;

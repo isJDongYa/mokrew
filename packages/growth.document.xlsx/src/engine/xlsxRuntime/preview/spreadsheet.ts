@@ -18,8 +18,11 @@ import { firstOoxmlElement, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xml
 import { parseXlsxWorksheetDrawings } from '../spreadsheet/spreadsheetDrawing.js';
 import { parsePositiveInteger } from '@mokrew/document/opc/projection/pathUtils';
 import { findDescendant, getAttribute, getChild, getChildren, getRelationshipId, localName, parseRelationships, projectOoxmlXmlDocument, textContent } from '@mokrew/document/opc/projection/xml';
+// Resource registrations belong to one projection, not to the package.
+const sheetResources = new WeakMap();
 export function parseWorkbookPreview(entries, addResource = () => '', parsed = {}) {
-    const pkg = officePackageFromArchive(entries);
+    const archive = officePackageFromArchive(entries);
+    const pkg = parsed.readXmlPart ? { ...archive, readXmlPart: parsed.readXmlPart } : archive;
     const inspection = inspectXlsxPackage(entries);
     const workbookPart = inspection.parts.workbook;
     const workbookDocument = parseXlsxSemanticPart(pkg, workbookPart, parsed.readXmlPart);
@@ -35,6 +38,11 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
             return [];
         }
         const workbookSheet = workbookModel.sheets.find(({ partPath }) => partPath === relationship.target);
+        const existing = parsed.reuse?.get(workbookSheet?.id);
+        if (existing && sheetResources.has(existing)) {
+            for (const path of sheetResources.get(existing)) addResource(path);
+            return [existing];
+        }
         const worksheetModel = workbookSheet?.kind === 'worksheet'
             ? parsed.worksheets?.get(workbookSheet.id) ?? parseXlsxWorksheetModel(entries, workbookSheet.id, undefined, {
                 workbook: workbookModel, readXmlPart: parsed.readXmlPart,
@@ -57,7 +65,8 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
             spreadsheetNamespace: namespace, relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
             documentRelationshipNamespace: inspection.profile.documentRelationships,
         }) : worksheetModel?.drawings;
-        return [parseWorksheet(pkg, relationship.target, {
+        const paths = new Set();
+        const projected = parseWorksheet(pkg, relationship.target, {
                 id: workbookSheet?.id ?? relationshipId,
                 sheetId: workbookSheet?.sheetId ?? parsePositiveInteger(getAttribute(sheetNode, 'sheetId')),
                 name: getAttribute(sheetNode, 'name') ?? relationship.target,
@@ -69,10 +78,12 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
                 drawings,
                 kind: workbookSheet?.kind,
                 tabColor,
-                addResource,
+                addResource(path) { paths.add(path); return addResource(path); },
                 readXmlPart: parsed.readXmlPart,
                 advancedData: workbookModel.advancedData,
-            })];
+            });
+        sheetResources.set(projected, paths);
+        return [projected];
     });
     return {
         sheets,
@@ -105,19 +116,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
     const semanticCells = new Map(options.worksheetModel?.cells.map((cell) => [cell.reference, cell]) ?? []);
     const cellPresentations = options.worksheetModel?.cellPresentations ?? new Map();
     const semanticHyperlinks = options.worksheetModel?.hyperlinks ?? [];
-    const hyperlinks = semanticHyperlinks.flatMap((hyperlink) => {
-        const range = parseSpreadsheetRange(hyperlink.reference);
-        return range ? [{
-                ref: hyperlink.reference,
-                ...range,
-                kind: hyperlink.kind,
-                ...(hyperlink.target !== undefined ? { target: hyperlink.target } : {}),
-                ...(hyperlink.location !== undefined ? { location: hyperlink.location } : {}),
-                ...(hyperlink.tooltip !== undefined ? { tooltip: hyperlink.tooltip } : {}),
-                ...(hyperlink.display !== undefined ? { display: hyperlink.display } : {}),
-                activation: hyperlink.activation,
-            }] : [];
-    });
+    const hyperlinks = projectWorksheetHyperlinks(semanticHyperlinks);
     const threadIds = new Set((options.worksheetModel?.reviewConversations ?? [])
         .map(conversation => conversation.messages[0].id.toUpperCase()));
     const comments = (options.worksheetModel?.comments ?? [])
@@ -504,7 +503,7 @@ function previewConditionalVisual(visual) {
         ...(visual.color ? { color: { ...visual.color } } : {}),
     };
 }
-export function applyConditionalFormattingToCells(rows, rules, formula) {
+export function applyConditionalFormattingToCells(rows, rules, formula, valueList) {
     if (!rules.length) return;
     const cells = rows.flatMap(({ cells: rowCells }) => rowCells);
     const stopped = new Set();
@@ -513,7 +512,8 @@ export function applyConditionalFormattingToCells(rows, rules, formula) {
         const ranges = rule.ranges.map(parseSpreadsheetRange).filter(Boolean);
         const covered = cells.filter(cell => ranges.some(range => cell.row >= range.startRow && cell.row <= range.endRow
             && cell.column >= range.startColumn && cell.column <= range.endColumn));
-        const values = covered.map(conditionalCellValue);
+        const values = valueList && (rule.visual || ['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type))
+            ? valueList(rule) : covered.map(conditionalCellValue);
         for (const cell of covered) {
             const value = conditionalCellValue(cell);
             const evaluateFormula = formula ? expression => formula(rule, cell, expression) : undefined;
@@ -981,4 +981,20 @@ function spreadsheetColumnNameToNumber(name) {
         value = value * 26 + char.charCodeAt(0) - 64;
     }
     return value;
+}
+
+export function projectWorksheetHyperlinks(semanticHyperlinks) {
+    return semanticHyperlinks.flatMap((hyperlink) => {
+        const range = parseSpreadsheetRange(hyperlink.reference);
+        return range ? [{
+                ref: hyperlink.reference,
+                ...range,
+                kind: hyperlink.kind,
+                ...(hyperlink.target !== undefined ? { target: hyperlink.target } : {}),
+                ...(hyperlink.location !== undefined ? { location: hyperlink.location } : {}),
+                ...(hyperlink.tooltip !== undefined ? { tooltip: hyperlink.tooltip } : {}),
+                ...(hyperlink.display !== undefined ? { display: hyperlink.display } : {}),
+                activation: hyperlink.activation,
+            }] : [];
+    });
 }

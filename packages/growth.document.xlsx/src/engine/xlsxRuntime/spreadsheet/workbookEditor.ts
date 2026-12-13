@@ -293,7 +293,7 @@ function requiredSheet(context, sheetId) {
         throw new Error(`XLSX sheet was not found: ${sheetId}`);
     return sheet;
 }
-function assertAvailableSheetName(context, name, excludedId) {
+export function assertAvailableSheetName(context, name, excludedId) {
     validateXlsxSheetName(name);
     const duplicate = context.model.sheets.find(({ id, name: candidate }) => id !== excludedId && candidate.toLocaleLowerCase('und') === name.toLocaleLowerCase('und'));
     if (duplicate)

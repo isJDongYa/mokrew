@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula, serializeXlsxFormula } from './formulaLanguage.js';
 import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
@@ -12,7 +13,7 @@ export function prepareXlsxSpillCommand(ast, command) {
     const inspect = (identifier, first, size = { rows:1, cols:1 }) => {
         const model = ast.worksheets.get(sheet(identifier)?.id);
         if (!model) return undefined;
-        const anchors = model.cells.filter(cell => cell.formula?.kind === 'dynamicArray');
+        const anchors = groupedFormulas(model.cells).filter(cell => cell.formula?.kind === 'dynamicArray');
         if (!anchors.length) return undefined;
         const start = parseXlsxCellReference(first);
         const end = { row: start.row + size.rows - 1, column: start.column + size.cols - 1 };
@@ -42,7 +43,7 @@ export function prepareXlsxSpillCommand(ast, command) {
         const area = {rows:height,cols:width};
         const target = inspect(destinationSheetId,formatXlsxCellReference(destination.start),area);
         if (target) throw new Error(`XLSX spill anchor ${target.reference} must be edited individually`);
-        const original = axis && command.paste==='values' ? undefined : inspect(sourceSheetId,formatXlsxCellReference(source.start),area);
+        const original = command.paste==='values' ? undefined : inspect(sourceSheetId,formatXlsxCellReference(source.start),area);
         if (original) throw new Error(`XLSX spill range ${original.formula.range.reference} contains a dynamic array. Copy its results with Values only.`);
     } else if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell' && ['all','formulas','values',undefined].includes(command.paste)) {
         const touched = inspect(command.destinationSheetId,command.destinationCell);

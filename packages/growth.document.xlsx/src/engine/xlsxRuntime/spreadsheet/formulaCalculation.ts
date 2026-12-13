@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { cellAt } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
@@ -34,6 +35,7 @@ import { xlsxAddress, xlsxIndexAxes, xlsxLookupCoordinate, xlsxR1C1ToA1 } from '
 
 import { xlsxCellInformation, xlsxEnvironmentInformation } from './formulaInformation.js';
 import { resolveXlsxPivotResult } from './formulaPivot.js';
+import { localizedText,evaluateLocalizedText } from './formulaLocalizedText.js';
 import { dynamicXlsxFunctions, evaluateXlsxDynamicArray, valueRows } from './formulaDynamicArrays.js';
 
 const MAX_DENSE_CELLS = 1_000_000;
@@ -72,7 +74,46 @@ export function calculateXlsxWorkbook(input, options = {}) {
     return calculateXlsxModel(workbook, models, sharedStrings, options);
 }
 
+// A reusable plan stores only expression trees, coordinates and edges. Rebind
+// each consulted formula to this revision instead of retaining old workbooks.
+function bindFormulaPlan(plan, sheetById) {
+    const bound = new Map();
+    return {
+        has: key => plan.has(key),
+        get(key) {
+            if (bound.has(key)) return bound.get(key);
+            const binding = plan.get(key);
+            if (!binding) return;
+            const item = sheetById.get(binding.sheetId);
+            const cell = cellAt(item.model.cells,binding);
+            const formula = { item,cell,text:binding.text,ast:binding.ast,error:binding.error };
+            bound.set(key,formula);
+            return formula;
+        },
+    };
+}
+
+// Version tokens are supplied by the host. Looking up a cached graph must
+// never sample a clock, generate randomness or contact a data provider.
+const contextCalls=new Map([
+    ['locale',new Set(['NUMBERVALUE','DOLLAR','RMB','USDOLLAR','TEXT','VALUE','FIXED','DATEVALUE'])],
+    ['file',new Set(['CELL','INFO'])],
+    ['clock',new Set(['TODAY','NOW','DATEVALUE','VALUE'])],
+    ['random',new Set(['RAND','RANDBETWEEN'])],
+    ['external',new Set(['RTD',...localCubeFunctions])],
+]);
+function dependencyContext(environment={}) {
+    return {locale:environment.locale, file:JSON.stringify([environment.documentPath,environment.release,environment.openWorksheetCount?.()]),
+        clock:environment.clockVersion,random:environment.randomVersion,external:environment.externalVersion};
+}
+
 export function calculateXlsxModel(workbook, models, sharedStrings, options = {}) {
+    const { signal, onProgress } = options;
+    signal?.throwIfAborted();
+    const progress = (phase,completed,total) => {
+        onProgress?.({phase,completed,total});
+        signal?.throwIfAborted();
+    };
     const sheets = workbook.sheets.flatMap(sheet => {
         const model = models.get(sheet.id);
         return model && !model.opaqueSource ? [{ sheet, model }] : [];
@@ -80,19 +121,26 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const sheetById = new Map(sheets.map((item) => [item.sheet.id, item]));
     const referenceContext = createXlsxReferenceContext(workbook, sheets);
     const cells = new Map();
-    const formulas = new Map();
-    const graph = new Map();
-    const reverseGraph = new Map();
-    const dependencyAreas = new Map();
-    const wideRanges = new Map();
-    const volatileReferences = [];
-    const diagnostics = [];
-    for (const item of sheets) {
+    const reuse = options.references && options.bindingPlan;
+    const formulas = reuse ? bindFormulaPlan(reuse.formulas,sheetById) : new Map();
+    const graph = reuse?.graph ?? new Map();
+    const reverseGraph = reuse?.reverseGraph ?? new Map();
+    const dependencyAreas = reuse?.dependencyAreas ?? new Map();
+    const wideRanges = reuse?.wideRanges ?? new Map();
+    const volatileReferences = reuse?.volatileReferences ?? [];
+    const versions=dependencyContext(options.formulaEnvironment);
+    const sensitive=reuse?.sensitive ?? new Map([...contextCalls.keys()].map(k=>[k,[]]));
+    const diagnostics = reuse ? [...reuse.diagnostics] : [];
+    let parsedFormulas = 0;
+    let scalarOnly = !workbook.localCubes?.length && !workbook.calculation?.iterate;
+    if (!reuse) for (const item of sheets) {
         for (const cell of item.model.cells) {
+            if ((cells.size & 1023) === 0) progress('index',cells.size);
             const key = cellKey(item.sheet.id, cell.reference);
             cells.set(key, contentValue(cell.content, sharedStrings, workbook.properties.dateSystem));
             if (!cell.formula)
                 continue;
+            if (cell.formula.kind !== 'normal') scalarOnly = false;
             const text = formulaText(cell);
             if (text === undefined) {
                 formulas.set(key, { item, cell, error: error('#BLOCKED!') });
@@ -100,7 +148,17 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
                 continue;
             }
             try {
+                parsedFormulas++;
                 const ast = parseXlsxFormula(text);
+                if (options.captureBindings) {
+                    const tags=new Set();
+                    visitXlsxFormula(ast,node=>{
+                        if (node.kind==='call') for(const [topic,calls] of contextCalls) if(calls.has(node.name)) tags.add(topic);
+                        if (node.scope?.workbook) tags.add('external');
+                        return true;
+                    });
+                    for(const topic of tags) sensitive.get(topic).push([item.sheet.id,cell.reference]);
+                }
                 let volatile = false;
                 const areas = collectXlsxReferenceAreas(ast, item, cell, referenceContext, () => { volatile = true; });
                 if (volatile) volatileReferences.push([item.sheet.id, cell.reference]);
@@ -132,7 +190,39 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             }
         }
     }
+    // During an incremental pass only affected cells need values. Read
+    // unmodified precedents from the current sparse grid on demand.
     const results = new Map(cells);
+    const storedValue = key => {
+        if (!reuse || results.has(key)) return results.get(key);
+        const split = key.lastIndexOf('!');
+        const item = sheetById.get(key.slice(0,split));
+        if (!item) return;
+        const cell = cellAt(item.model.cells,parseXlsxCellReference(key.slice(split+1)));
+        if (!cell) return;
+        const value = contentValue(cell.content,sharedStrings,workbook.properties.dateSystem);
+        results.set(key,value);
+        return value;
+    };
+    // Some local WPS saves remove XLDAPR metadata but retain an array
+    // ref and explicit ANCHORARRAY consumers. Match both pieces of evidence
+    // without changing the source formula kind or promoting ordinary CSE.
+    const requestedSpills = new Set();
+    if (!reuse) for (const {item,cell,ast,text} of formulas.values()) {
+        if (!ast || !/(?:ANCHORARRAY|#)/iu.test(text)) continue;
+        visitXlsxFormula(ast,node=>{
+            const operand = node.kind==='spill' ? node.operand :
+                node.kind==='call' && node.name==='ANCHORARRAY' && node.arguments.length===1 ? node.arguments[0] : undefined;
+            if (operand?.kind==='reference' && !operand.workbook) {
+                const areas=resolveXlsxReference(operand,item,cell,referenceContext);
+                if(Array.isArray(areas) && areas.length===1 && xlsxAreaSize(areas[0])===1){
+                    const {sheetId,top,left}=areas[0];
+                    requestedSpills.add(cellKey(sheetId,formatXlsxCellReference({row:top,column:left})));
+                }
+            }
+            return true;
+        });
+    }
     const legacyArrayMembers = new Map();
     const legacyArrays = new Map();
     const dynamicArrays = new Map();
@@ -140,8 +230,10 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const spillBlockers = new Map();
     const spillSources = new Map();
     const arrayFollowers = new Map();
-    for (const [key, formula] of formulas) {
-        const dynamic = formula.cell.formula.kind === 'dynamicArray';
+    if (!reuse) for (const [key, formula] of formulas) {
+        const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
+            formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
+            formula.ast?.kind==='call' && dynamicXlsxFunctions.has(formula.ast.name);
         const legacy = formula.cell.formula.kind === 'array' && formula.ast?.kind === 'call' && matrixFunctions.has(formula.ast.name);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;
@@ -167,22 +259,31 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             graph.set(member.key, [key]);
         }
     }
-    for (const [formulaKey, dependencies] of graph) {
+    if (!reuse) for (const [formulaKey, dependencies] of graph) {
         for (const dependency of dependencies) {
             const dependents = reverseGraph.get(dependency) ?? [];
             dependents.push(formulaKey);
             reverseGraph.set(dependency, dependents);
         }
     }
-    for (const [key, dependents] of reverseGraph)
+    if (!reuse) for (const [key, dependents] of reverseGraph)
         reverseGraph.set(key, Object.freeze([...new Set(dependents)].sort()));
+    if (reuse && options.captureBindings) options.captureBindings({...reuse,versions,sensitive});
+    if (!reuse && scalarOnly && options.captureBindings) {
+        const bindings = new Map();
+        for (const [key,{item,cell,text,ast,error}] of formulas) {
+            bindings.set(key,{sheetId:item.sheet.id,row:cell.row,column:cell.column,text,ast,error});
+        }
+        options.captureBindings({formulas:bindings,versions,sensitive,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,
+            diagnostics:diagnostics.slice()});
+    }
     const state = new Map();
     const order = [];
     let calculationTime;
     const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock.now() } : undefined;
     const hyperlinkTargets = new Map();
     const context = {
-        workbook, sharedStrings, formulas, results, state, order, diagnostics, sheetById, referenceContext,
+        workbook, sharedStrings, formulas, results, storedValue, state, order, diagnostics, sheetById, referenceContext,
         snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
@@ -210,6 +311,8 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     }) : undefined;
     const changed = options.references === undefined ? undefined : [...options.references, ...volatileReferences];
     if (changed) {
+        if (reuse?.versions) for(const [topic,cells] of sensitive)
+            if (versions[topic]!==reuse.versions[topic]) for (const address of cells) changed.push(address);
         const touchesCube = [...localCubeSources.values()].some(({definition, source}) => options.references
             .some(([sheetId, reference]) => sheetId === source.sheet.id && containsSourceCell(definition.source, parseXlsxCellReference(reference))));
         if (touchesCube) {
@@ -224,7 +327,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             }
         }
         const touchedSheets = new Set(options.references.map(([sheet]) => sheet));
-        for (const { item, cell } of formulas.values()) {
+        if (!reuse) for (const { item, cell } of formulas.values()) {
             if (cell.formula.kind === 'dynamicArray' && cell.content?.code === '#SPILL!' && touchedSheets.has(item.sheet.id)) {
                 changed.push([item.sheet.id, cell.reference]);
             }
@@ -241,9 +344,15 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         context.results.set(key,result);
         context.state.set(key,'done');
         context.order.push(key);
-    });
-    for (const key of active) if (dynamicArrays.has(key)) evaluateCell(key, context);
-    for (const key of active) evaluateCell(key, context);
+    },issue=>context.diagnostics.push(Object.freeze(issue)),signal);
+    progress('calculate',0,active.length);
+    const schedule = executionOrder(active,graph,signal);
+    for (const key of schedule) if (dynamicArrays.has(key)) evaluateCell(key, context);
+    for (let i = 0; i < schedule.length; i++) {
+        if ((i & 255) === 255) progress('calculate',i,active.length);
+        evaluateCell(schedule[i], context);
+    }
+    progress('calculate',active.length,active.length);
     return Object.freeze({
         results,
         arrayFollowers,
@@ -256,6 +365,8 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         dependencyAreas,
         order: Object.freeze([...order]),
         targets: Object.freeze(active),
+        metrics: Object.freeze({ reusedBindings: Boolean(reuse), parsedFormulas, indexedCells:cells.size,
+            targetedFormulas:active.length, evaluatedFormulas:order.length }),
         unavailable: Object.freeze([...context.unavailable]),
         unavailableDetails: context.unavailableDetails,
         previewAt(sheetId, reference, formula) {
@@ -279,11 +390,38 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             }
         },
         readAt: (sheetId, reference) => evaluateCell(cellKey(sheetId, canonicalCell(reference)), context),
-        value: (sheetId, reference) => results.get(cellKey(sheetId, canonicalCell(reference))) ?? blank(),
+        value: (sheetId, reference) => storedValue(cellKey(sheetId, canonicalCell(reference))) ?? blank(),
         dependencies: (sheetId, reference) => graph.get(cellKey(sheetId, canonicalCell(reference))) ?? Object.freeze([]),
         dependents: (sheetId, reference) => formulaDependents(cellKey(sheetId, canonicalCell(reference)), reverseGraph, wideRanges),
         affectedBy: (references) => affectedFormulaCells(references, reverseGraph, wideRanges),
     });
+}
+
+// Topologically visit *requested* formulas, never pre-evaluate the unused
+// side of a lazy branch on another sheet. Cycles still use the evaluator's
+// dynamic branch check or the configured numerical iteration policy.
+function executionOrder(active, graph, signal) {
+    if (active.length < 64) return active;
+    const pending = new Set(active);
+    const output = [];
+    for (const root of active) {
+        if (!pending.delete(root)) continue;
+        const stack = [{key:root,index:0,edges:graph.get(root) ?? []}];
+        while (stack.length) {
+            const current = stack.at(-1);
+            if (current.index === current.edges.length) {
+                output.push(current.key);
+                stack.pop();
+                continue;
+            }
+            const child = current.edges[current.index++];
+            if (pending.delete(child)) {
+                if ((pending.size & 1023) === 0) signal?.throwIfAborted();
+                stack.push({key:child,index:0,edges:graph.get(child) ?? []});
+            }
+        }
+    }
+    return output;
 }
 
 function containsSourceCell(range, cell) {
@@ -346,7 +484,7 @@ function readCalculatedCell(key, context) {
     if (!context.formulas.has(key)) {
         const owner = context.legacyArrayMembers.get(key);
         if (owner && context.state.get(owner) !== 'done') evaluateCell(owner, context);
-        return context.results.get(key) ?? blank();
+        return context.storedValue(key) ?? blank();
     }
     if (context.state.get(key) === 'done')
         return context.results.get(key);
@@ -354,14 +492,18 @@ function readCalculatedCell(key, context) {
         context.diagnostics.push(Object.freeze({ kind: 'circular-reference', cell: key }));
         return error('#NUM!');
     }
+    if (context.callDepth >= 96) {
+        context.diagnostics.push(Object.freeze({kind:'depth-limit',cell:key}));
+        return error('#CALC!');
+    }
     context.state.set(key, 'visiting');
     const formula = context.formulas.get(key);
     let result;
     const pending = {};
-    const local = { ...context, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
+    const local = { ...context, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
     if (formula.error) result = formula.error;
     else result = evaluateAst(formula.ast, formula.item, local);
-    if (pending.volatile) result = context.results.get(key) ?? blank();
+    if (pending.volatile) result = context.storedValue(key) ?? blank();
     if (pending.reason) result = error(pending.reason.code);
     if (result.kind === 'lambda') result = evaluatedError('#CALC!');
     if (context.dynamicArrays.has(key) && !unavailableError(result)) result = stageDynamicSpill(key, formula, result, context);
@@ -383,10 +525,7 @@ function readCalculatedCell(key, context) {
     if (result.kind === 'blank' && formula.ast?.kind === 'reference')
         result = number(0);
     if (result.kind === 'error' && result.code === '#NUM!' && context.state.get(key) === 'visiting') {
-        for (const [candidate, state] of context.state) {
-            if (state === 'visiting')
-                context.results.set(candidate, result);
-        }
+        context.results.set(key,result);
     }
     if (result.kind === 'error') context.hyperlinkTargets.delete(key);
     if (result.kind === 'error' && result.code === '#BLOCKED!') {
@@ -473,11 +612,16 @@ function stageDynamicSpill(anchor, formula, value, context) {
     return blocked ? evaluatedError('#SPILL!') : value;
 }
 
-function readReferenceAreas(areas, context, cellOnly = false) {
+function readReferenceAreas(areas, context, cellOnly = false, sparseAggregate = false) {
     const read = (area, row, column) => evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
     const area = areas[0];
     if (cellOnly && areas.length === 1) return read(area, area.top, area.left);
-    if (areas.length === 1 && xlsxAreaSize(area) <= MAX_DENSE_CELLS) {
+    // Numeric aggregates ignore absent cells. Avoid allocating an array of
+    // a million blanks, but retain the shape for array operations and any
+    // cells which can be produced by dynamic or legacy array calculations.
+    const sparse = sparseAggregate && !context.dynamicArrays.size && !context.legacyArrayMembers.size
+        && xlsxAreaSize(area)>4096 && xlsxAreaSize(area)>context.sheetById.get(area.sheetId).model.cells.length*2;
+    if (!sparse && areas.length === 1 && xlsxAreaSize(area) <= MAX_DENSE_CELLS) {
         return array(Array.from({ length: area.bottom - area.top + 1 }, (_, row) =>
             Array.from({ length: area.right - area.left + 1 }, (_, column) => read(area, area.top + row, area.left + column))));
     }
@@ -510,7 +654,7 @@ function spillReference(operand, current, context, names) {
     const area = areas[0];
     const key = cellKey(area.sheetId, formatXlsxCellReference({ row: area.top, column: area.left }));
     const anchor = context.formulas.get(key)?.cell.formula;
-    if (anchor?.kind !== 'dynamicArray') return '#REF!';
+    if (anchor?.kind !== 'dynamicArray' && !context.dynamicArrays.has(key)) return '#REF!';
     const result = evaluateCell(key, context);
     if (result.kind === 'error') return result.code === '#SPILL!' ? '#REF!' : result.code;
     const range = context.dynamicRanges.get(key) ?? anchor.range;
@@ -573,7 +717,7 @@ function evaluateAstNode(ast, current, context) {
         const areas = calculationReference(ast, current, context);
         if (typeof areas === 'string') return error(areas);
         if (!areas?.length) return error('#CALC!');
-        return readReferenceAreas(areas, context, ast.kind === 'reference');
+        return readReferenceAreas(areas, context, ast.kind === 'reference',context.sparseOperand===ast);
     }
     if (ast.kind === 'percent') {
         const operand = scalar(evaluateAst(ast.operand, current, context));
@@ -667,6 +811,12 @@ function evaluateCall(ast, current, context) {
     if (['MAP','BYROW','BYCOL'].includes(ast.name)) return evaluateLambdaArray(ast,current,context);
     const local = context.lexical?.get(lexicalXlsxName(ast.name));
     if (local) return invokeLambda(local,ast.arguments.map(argument => evaluateAst(argument,current,context)),context);
+    if (localizedText.has(ast.name)) {
+        const args=ast.arguments.map(arg=>evaluateAst(arg,current,ast.name==='TEXTSPLIT'?{...context,arrayMode:true}:context));
+        if (args.some(value=>value.kind==='sparse')) return evaluatedError('#CALC!');
+        return evaluateLocalizedText(ast.name,args,{number,text,error:evaluatedError,array,numeric:toNumber,string:toText,
+            maximumCells:MAX_DENSE_CELLS},context.formulaEnvironment?.locale);
+    }
     if (dynamicXlsxFunctions.has(ast.name)) {
         const args = ast.arguments.map(argument => evaluateAst(argument, current, { ...context, arrayMode: true }));
         if (args.some(value => value.kind === 'sparse')) return evaluatedError('#CALC!');
@@ -786,7 +936,9 @@ function evaluateCall(ast, current, context) {
     if (probabilityTests.has(ast.name)) return evaluateProbabilityTest(probabilityTests.get(ast.name), ast.arguments, current, context);
     if (cashFlowFunctions.has(ast.name)) return evaluateCashFlow(ast.name, ast.arguments, current, context);
     if (['MATCH', 'XMATCH', 'LOOKUP', 'VLOOKUP', 'HLOOKUP', 'XLOOKUP'].includes(ast.name)) return evaluateLookupFunction(ast, current, context);
-    const args = ast.arguments.map((argument) => evaluateAst(argument, current, context));
+    const args = ast.arguments.map((argument) => evaluateAst(argument, current,
+        aggregateFunctions.has(ast.name) && ['range','axisRange'].includes(argument.kind)
+            ? {...context,sparseOperand:argument} : context));
     if (matrixFunctions.has(ast.name)) return evaluateMatrixFunction(ast, args);
     if (['ISBLANK', 'ISERR', 'ISERROR', 'ISLOGICAL', 'ISNA', 'ISNONTEXT', 'ISNUMBER', 'ISTEXT', 'TYPE', 'ISREF', 'ERROR.TYPE', 'N'].includes(ast.name)) {
         if (args.length !== 1) return error('#VALUE!');

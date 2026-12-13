@@ -6,7 +6,7 @@ import { fallbackText, previewDataType } from '../preview/spreadsheet.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { describeXlsxMergeRange, validateMergedRange } from '../spreadsheet/mergedCellEditor.js';
 
-export function editXlsxAstMergedRanges(ast, command) {
+export function editXlsxAstMergedRanges(ast, command, review) {
   if (!['sheet.mergeCells', 'sheet.unmergeCells'].includes(command.kind)) return undefined;
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
@@ -28,10 +28,16 @@ export function editXlsxAstMergedRanges(ast, command) {
     });
   }
   const { range, covered, destructive } = describeXlsxMergeRange(worksheet, command.range);
-  if (destructive.length > 0 && command.discardCoveredContent !== true) {
-    throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
+  if (destructive.length > 0) {
+    const issue = {code:'XLSX_MERGE_CONFIRMATION',severity:'warning',sheet:command.sheetId,
+      range:range.reference,cell:destructive[0].reference,count:destructive.length,
+      cells:destructive.slice(0,32).map(cell=>cell.reference)};
+    if (review) review.push(issue);
+    else if (command.discardCoveredContent !== true) throw Object.assign(
+      new Error('XLSX merged-cell range covers cell content ('+issue.cells.join(', ')+'); set discardCoveredContent to merge'),issue);
   }
   const metadata = planXlsxMergedMetadata(ast.metadataCatalog, worksheet, range, covered, false);
+  const clearedCells=new Set(destructive);
   const value = Object.freeze({
     id: `${command.sheetId}:merge:${range.reference}`,
     reference: range.reference,
@@ -47,11 +53,15 @@ export function editXlsxAstMergedRanges(ast, command) {
     ranges: Object.freeze(ranges),
     edit: Object.freeze({
       kind: command.kind, sheetId: command.sheetId,
-      range: range.reference, discardCoveredContent: command.discardCoveredContent === true,
+      range: range.reference, discardCoveredContent: destructive.length > 0 || command.discardCoveredContent === true,
     }),
     changedRange: value,
     structuralKind: 'insert',
-    removedContent: destructive,
+    // The compiler also removes empty, unstyled covered cells. Retire
+    // those nodes in the candidate so a saved selection cannot change
+    // from an explicit blank to an absent cell only on the next open.
+    removedContent: covered.filter(cell => clearedCells.has(cell) ||
+      cell.styleIndex===undefined && !cell.phonetic && !cell.metadata),
     inverse: mergeInverse(command.sheetId, range.reference, destructive),
   });
 }

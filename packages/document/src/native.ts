@@ -11,6 +11,7 @@ export type NativeSession = {
   serializeEncrypted?(options: DocumentFields): Promise<Uint8Array> | Uint8Array;
   readWorkbookPage?(request: DocumentFields): unknown;
   readWorkbookView?(request: DocumentFields): unknown;
+  readWorkbookWindow?(request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   readPreviewResource?(id: string): DocumentAsset;
   preview?(options?: DocumentFields): unknown;
   ast?(): { model?: unknown };

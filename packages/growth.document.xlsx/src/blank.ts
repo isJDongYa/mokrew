@@ -2,6 +2,11 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 
 export function createBlankXlsx(): Uint8Array {
+  return writeOoxmlArchive(createBlankXlsxParts());
+}
+
+// Fresh sessions bind these parts directly. A ZIP is only needed at the file boundary.
+export function createBlankXlsxParts() {
   const parts = new Map<string, Uint8Array>();
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
   const ns = OOXML_NAMESPACE;
@@ -28,5 +33,5 @@ export function createBlankXlsx(): Uint8Array {
     <sheetFormatPr defaultRowHeight="15"/>
     <sheetData/>
   </worksheet>`);
-  return writeOoxmlArchive(parts);
+  return parts;
 }

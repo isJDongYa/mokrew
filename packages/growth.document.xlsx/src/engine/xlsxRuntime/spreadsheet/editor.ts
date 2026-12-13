@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/editor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { inspectXlsxPackage } from './package.js';
@@ -46,7 +46,9 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
     const active = compatible ? activeGrid(root, namespace) : undefined;
     const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
     let changedCoordinates = false;
-    for (const mutation of mutations) {
+    if (validated && !compatible && !nativeMetadata) {
+        changedCoordinates = writeScalarGrid(sheetData, namespace, mutations, workbook.properties.dateSystem);
+    } else for (const mutation of mutations) {
         if (applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active)) changedCoordinates = true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
@@ -86,6 +88,7 @@ function usesAlternateGrid(node) {
         || node.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
 }
 function worksheetMutations(edit) {
+    if (edit.kind === 'scalarWrites') return edit.writes.flatMap(write => worksheetMutations({...write,kind:'setCell'}));
     if (edit.kind === 'setCell') {
         validateCellValue(edit.value);
         return Object.freeze([Object.freeze({
@@ -180,6 +183,61 @@ function ensureSheetData(root, namespaceUri) {
     root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, sheetData);
     return sheetData;
 }
+// A single merge over the existing elements and sorted pending coordinates.
+// Preserve comments, extension nodes, unknown attributes and implicit addresses.
+function mergeGridElements(parent, namespace, tag, positions, updates, address, apply) {
+    const pending = [...updates.keys()].sort((a,b) => a-b);
+    const output = [];
+    let index = 0;
+    let previous = 0;
+    function emit(key, element) {
+        const result = updates.has(key) ? apply(element,updates.get(key),key) : element;
+        if (!result) return;
+        if (!element || (key !== previous + 1 && getOoxmlAttribute(result,undefined,'r') === undefined))
+            setOoxmlAttribute(result,ooxmlName('','r',''),address(key));
+        previous = key;
+        output.push(result);
+    }
+    function insertUntil(end) {
+        while (index < pending.length && pending[index] < end) emit(pending[index++]);
+    }
+    for (const child of parent.children) {
+        const key = positions.get(child);
+        if (key === undefined) {
+            if (child.kind === 'element' && child.name.namespaceUri === namespace && child.name.localName !== tag)
+                insertUntil(Infinity);
+            output.push(child);
+            continue;
+        }
+        insertUntil(key);
+        if (pending[index] === key) index++;
+        emit(key,child);
+    }
+    insertUntil(Infinity);
+    parent.children = output;
+}
+
+function writeScalarGrid(data, namespace, mutations, dateSystem) {
+    const rows = new Map(resolveXlsxRows(data,namespace).map(row => [row.element,row.index]));
+    const grouped = Map.groupBy(mutations,m => m.reference.row);
+    let changed = false;
+    mergeGridElements(data,namespace,'row',rows,grouped,String,(existing,writes,index) => {
+        const row = existing ?? ooxmlElement(ooxmlName(data.name.prefix,'row',namespace));
+        const cells = new Map(resolveXlsxCells(row,index,namespace).map(cell => [cell.element,cell.reference.column]));
+        const columns = new Map(writes.map(write => [write.reference.column,write]));
+        const address = column => formatXlsxCellReference({row:index,column});
+        mergeGridElements(row,namespace,'c',cells,columns,address,(prior,write,column) => {
+            const cell = prior ?? ooxmlElement(ooxmlName(row.name.prefix,'c',namespace));
+            writeXlsxTypedCellContent(cell,namespace,write.content,write.formula,dateSystem,address(column));
+            const remove = xlsxCellHasNoSemanticContent(cell);
+            if (prior ? remove : !remove) changed = true;
+            return remove ? undefined : cell;
+        });
+        return xlsxRowHasNoSemanticContent(row) ? undefined : row;
+    });
+    return changed;
+}
+
 function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
     const reference = formatXlsxCellReference(mutation.reference);
     const row = active?.rows.get(mutation.reference.row) ?? ensureXlsxRow(sheetData, namespace, mutation.reference.row);

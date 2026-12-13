@@ -17,6 +17,7 @@ import { applyXlsxDeleteHyperlinkEdit } from './hyperlinkEditor.js';
 import { applyXlsxDeleteCommentEdit } from './commentEditor.js';
 import { applyXlsxDeleteTableEdit } from './tableEditor.js';
 import { applyXlsxWorksheetTypedCellEdit } from './worksheetGridEditor.js';
+import { relatedFormulaOwners, rewriteFormulaHost } from './formulaHosts.js';
 import { findXlsxVmlNoteClients } from './comments.js';
 import { XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, } from './dataValidation.js';
 import { resolveXlsxCells, resolveXlsxRows, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
@@ -66,13 +67,13 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
     writeXlsxPartTree(entries, sheet.partPath, document);
     rewriteCommentParts(entries, model, edit);
-    if (edit.mutation === 'move') rewriteThreadedReview(entries,model,edit);
+    rewriteThreadedReview(entries,model,edit);
     rewriteDrawingAnchors(entries, model, edit);
     rewriteTableAxisParts(entries, model, inspection.profile.spreadsheetml, edit);
     rewriteCrossPartFormulaReferences(entries, workbook, sheet, inspection.profile.spreadsheetml, edit);
     // Moved formulas no longer occupy the addresses listed in the old calculation chain.
     if (workbook.calculationChain) invalidateXlsxCalculationChain(entries);
-    compactXlsxSharedStrings(entries);
+    if (edit.mutation !== 'insert') compactXlsxSharedStrings(entries);
     if (parseXlsxMetadataModel(entries)) {
         compactXlsxCellMetadata(entries);
         const metadata = parseXlsxMetadataModel(entries);
@@ -105,7 +106,11 @@ function rewriteThreadedReview(entries, model, edit) {
         visitOoxmlElements(xml,node => {
             if (node.name.localName !== 'threadedComment') return;
             const reference = getOoxmlAttribute(node,undefined,'ref');
-            if (reference) setOoxmlAttribute(node,ooxmlName('','ref',''),transformAnchorReference(reference,edit).startCell);
+            if (reference) {
+                const next = transformAnchorReference(reference,edit);
+                if (!next) throw Object.assign(new Error('不能移除仍有关联讨论的单元格'),{code:'XLSX_BOUND_OBJECT',cell:reference,partPath:part});
+                setOoxmlAttribute(node,ooxmlName('','ref',''),next.startCell);
+            }
         });
         writeXlsxPartTree(entries,part,xml);
     }
@@ -184,22 +189,13 @@ function relocateDeletedFormulaMasters(sheetData, namespaceUri, model, edit) {
         }
     }
 }
-const FORMULA_TEXT_ELEMENT_NAMES = new Set([
-    'f', 'formula', 'formula1', 'formula2', 'definedName', 'calculatedColumnFormula', 'totalsRowFormula',
-]);
+
 function rewriteWorksheetFormulaReferences(root, spreadsheetNamespace, sheetName, edit) {
     const mutation = referenceTransform(edit).mutation;
     visitOoxmlElements(root, (element) => {
-        if (FORMULA_TEXT_ELEMENT_NAMES.has(element.name.localName)) {
-            for (const child of element.children) {
-                if (child.kind !== 'text' && child.kind !== 'cdata')
-                    continue;
-                child.value = rewriteXlsxFormulaGridReferences(child.value, mutation, {
-                    targetSheetName: sheetName,
-                    transformUnqualified: true,
-                });
-            }
-        }
+        rewriteFormulaHost(element, text => rewriteXlsxFormulaGridReferences(text, mutation, {
+            targetSheetName: sheetName, transformUnqualified: true,
+        }));
         if (element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'f') {
             for (const name of ['ref', 'r1', 'r2']) {
                 const value = getOoxmlAttribute(element, undefined, name);
@@ -207,14 +203,6 @@ function rewriteWorksheetFormulaReferences(root, spreadsheetNamespace, sheetName
                     continue;
                 setOoxmlAttribute(element, ooxmlName('', name, ''), rewriteXlsxFormulaGridReferences(value, mutation, { targetSheetName: sheetName, transformUnqualified: true }));
             }
-        }
-        for (const attribute of element.attributes) {
-            if (attribute.name.localName !== 'formula')
-                continue;
-            attribute.value = rewriteXlsxFormulaGridReferences(attribute.value, mutation, {
-                targetSheetName: sheetName,
-                transformUnqualified: true,
-            });
         }
     });
 }
@@ -741,6 +729,7 @@ function rewriteTableAxisParts(entries, model, namespace, edit) {
 }
 function rewriteCrossPartFormulaReferences(entries, workbook, sheet, spreadsheetNamespace, edit) {
     const targetSheetIndex = workbook.sheets.indexOf(sheet);
+    const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map(item => [item.partPath,item.name])));
     const mutation = referenceTransform(edit).mutation;
     for (const partPath of [...entries.keys()].sort()) {
         if (partPath === sheet.partPath || partPath === '[Content_Types].xml'
@@ -749,35 +738,12 @@ function rewriteCrossPartFormulaReferences(entries, workbook, sheet, spreadsheet
         const document = readXlsxPartTree(entries, partPath);
         let changed = false;
         visitOoxmlElements(document, (element) => {
-            if (FORMULA_TEXT_ELEMENT_NAMES.has(element.name.localName)) {
-                const scope = partPath === workbook.partPath && element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'definedName'
-                    ? getOoxmlAttribute(element, undefined, 'localSheetId')?.trim() : undefined;
-                const localName = Boolean(scope) && Number(scope) === targetSheetIndex;
-                for (const child of element.children) {
-                    if (child.kind !== 'text' && child.kind !== 'cdata')
-                        continue;
-                    const rewritten = rewriteXlsxFormulaGridReferences(child.value, mutation, {
-                        targetSheetName: sheet.name,
-                        transformUnqualified: localName,
-                    });
-                    if (rewritten !== child.value) {
-                        child.value = rewritten;
-                        changed = true;
-                    }
-                }
-            }
-            for (const attribute of element.attributes) {
-                if (attribute.name.localName !== 'formula')
-                    continue;
-                const rewritten = rewriteXlsxFormulaGridReferences(attribute.value, mutation, {
-                    targetSheetName: sheet.name,
-                    transformUnqualified: false,
-                });
-                if (rewritten !== attribute.value) {
-                    attribute.value = rewritten;
-                    changed = true;
-                }
-            }
+            const scope = partPath === workbook.partPath && element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'definedName'
+                ? getOoxmlAttribute(element, undefined, 'localSheetId')?.trim() : undefined;
+            const local = owners.get(partPath)===sheet.name || (Boolean(scope) && Number(scope)===targetSheetIndex);
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaGridReferences(text, mutation, {
+                targetSheetName: sheet.name, transformUnqualified: local,
+            })) || changed;
         });
         if (changed)
             writeXlsxPartTree(entries, partPath, document);

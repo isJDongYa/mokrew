@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/extensions.mjs
-import { readXlsxPackageGraph } from '../opc/partTrees.js';
+import { indexedGrid } from './gridSource.js';
+import { readXlsxPackageGraph, xlsxXmlPartReader } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { decodeOoxmlXmlSource, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
@@ -21,22 +22,39 @@ export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
     extension('http://schemas.microsoft.com/office/spreadsheetml/2022/featurepropertybag', 2022, 'feature-property-bag'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2023/python', 2023, 'python', 'blocked-never-execute'),
 ]);
+// Source node snapshots are immutable. Avoid walking unmodified sheets on
+// every unrelated note, chart or workbook metadata change.
+const usedNamespaces = new WeakMap();
 export function inspectXlsxExtensions(entries) {
     const packageModel = readXlsxPackageGraph(entries);
     const namespaces = new Set();
     for (const partPath of [...entries.keys()].sort()) {
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
-        const document = parseOoxmlXml(decodeOoxmlXmlSource(entries.get(partPath)), partPath);
+        const tree = entries[xlsxXmlPartReader]?.(partPath);
+        const source = tree ?? entries.get(partPath);
+        if (!tree && indexedGrid(source)) {
+            namespaces.add('http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+            continue;
+        }
+        const prior = usedNamespaces.get(source);
+        if (prior) {
+            for (const namespace of prior) namespaces.add(namespace);
+            continue;
+        }
+        const local = new Set();
+        const document = tree ?? parseOoxmlXml(decodeOoxmlXmlSource(source), partPath);
         visitOoxmlElements(document, (element) => {
             if (element.name.namespaceUri)
-                namespaces.add(element.name.namespaceUri);
+                local.add(element.name.namespaceUri);
             for (const attribute of element.attributes) {
                 if (attribute.name.namespaceUri && attribute.name.namespaceUri !== 'http://www.w3.org/2000/xmlns/') {
-                    namespaces.add(attribute.name.namespaceUri);
+                    local.add(attribute.name.namespaceUri);
                 }
             }
         });
+        if (tree || entries[xlsxXmlPartReader]) usedNamespaces.set(source, local);
+        for (const namespace of local) namespaces.add(namespace);
     }
     const knownUris = new Set(XLSX_EXTENSION_NAMESPACE_REGISTRY.map(({ namespaceUri }) => namespaceUri));
     const features = XLSX_EXTENSION_NAMESPACE_REGISTRY.filter(({ namespaceUri }) => namespaces.has(namespaceUri));

@@ -1,5 +1,5 @@
 import type { SheetParticipant } from '@mokrew/contracts/document-engine';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetColumn, sheetColumnWidth, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetColumnWidth, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis, sheetSplitPanes } from '@mokrew/document/sheet-layout';
 import type { SheetLayout, SheetMerge, SheetPageBoundary, SheetPaneName, SheetPrintPage, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
 import { cycleXlsxFormulaReference, xlsxFormulaPointSpan } from '@mokrew/document/xlsx/formula-entry';
 import type { FormulaSpan } from '@mokrew/document/xlsx/formula-entry';
@@ -1556,7 +1556,31 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     summaryTimer = setTimeout(() => {
       const controller = new AbortController();
       summaryRequest = controller;
-      void options.read({ view: 'selection-summary', sheet, ranges, formats:options.editable }, controller.signal).then(result => {
+      const collect=async ():Promise<Fields>=>{
+        let count=0, numericCount=0, unavailable=0, sum=0, correction=0;
+        let first:Fields|undefined, nextRow:number|undefined;
+        do {
+          controller.signal.throwIfAborted();
+          options.signal.throwIfAborted();
+          const page:Fields=await options.read({view:'selection-summary',sheet,ranges,formats:options.editable,
+            windowed:true,nextRow,expected:first?.expected},controller.signal);
+          first??=page;
+          count+=numeric(page.count);
+          numericCount+=numeric(page.numeric);
+          unavailable+=numeric(page.unavailable);
+          const value=typeof page.sum==='number'?page.sum:NaN;
+          const total=sum+value;
+          correction+=Math.abs(sum)>=Math.abs(value)?(sum-total)+value:(value-total)+sum;
+          sum=total;
+          if(typeof page.nextRow!=='number') break;
+          if(nextRow!==undefined && page.nextRow<=nextRow) throw new Error('Invalid selection cursor');
+          nextRow=page.nextRow;
+        } while(true);
+        const total=sum+correction;
+        return {...first,count,numeric:numericCount,unavailable,sum:Number.isFinite(total)?total:undefined,
+          average:numericCount && Number.isFinite(total)?total/numericCount:undefined};
+      };
+      void collect().then(result => {
         if (controller.signal.aborted || options.signal.aborted || key !== summaryKey) return;
         summaryValues = result;
         showSummary();
@@ -3210,12 +3234,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const frozen = frozenPanes();
     for (const drawing of current?.sheet.drawings ?? []) {
       const anchor = object(drawing.anchor);
-      const position = (target: Fields) => ({ x: axes.columns.offset(numeric(target.column) || 1) + numeric(target.columnOffset),
-        y: axes.rows.offset(numeric(target.row) || 1) + numeric(target.rowOffset) });
-      const start = anchor.kind === 'absolute' ? { x: numeric(anchor.x), y: numeric(anchor.y) } : position(object(anchor.from));
-      const end = position(object(anchor.to));
-      const width = anchor.kind === 'twoCell' ? end.x - start.x : numeric(anchor.width);
-      const height = anchor.kind === 'twoCell' ? end.y - start.y : numeric(anchor.height);
+      const {start,width,height,fixedRow,fixedColumn} = sheetDrawingBox(axes,anchor,frozen);
       const node = element('div', 'worksheet-drawing');
       const tree = object(drawing.tree), transform = object(tree.transform);
       const rotation = numeric(drawing.rotation ?? transform.rotation);
@@ -3228,8 +3247,6 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       node.style.width = Math.max(18, width || 280) + 'px';
       node.style.height = Math.max(18, height || 170) + 'px';
       if (rotation) node.style.transform = 'rotate('+rotation+'deg)';
-      const fixedRow = frozen.row>0 && start.y<axes.rows.offset(frozen.row+1);
-      const fixedColumn = frozen.column>0 && start.x<axes.columns.offset(frozen.column+1);
       const zoneKey = Number(fixedRow)+':'+Number(fixedColumn);
       let zone = zones.get(zoneKey);
       if (!zone) {

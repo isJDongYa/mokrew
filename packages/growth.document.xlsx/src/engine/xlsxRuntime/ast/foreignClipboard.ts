@@ -1,3 +1,6 @@
+import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
+import { formulaIssue, formulaSnapshot } from '../spreadsheet/formulaSnapshot.js';
+import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
@@ -15,13 +18,13 @@ type Presentation = { effectiveStyleIndex?: number; resolvedStyle?: DocumentFiel
   temporal?: { kind?: string; value?: DocumentFields } };
 type ValidationRule = DocumentFields & { id?:string; ranges:readonly string[]; formula1?:string; formula2?:string };
 type Rectangle = {start:Address;end:Address};
-type Worksheet = { opaqueSource?: boolean; cells: SemanticCell[]; cellPresentations: ReadonlyMap<string,Presentation>;
+type Worksheet = { name?:string; opaqueSource?: boolean; cells: SemanticCell[]; cellPresentations: ReadonlyMap<string,Presentation>;
   rows: { index: number; styleIndex?: number; customFormat?: boolean }[]; columnRanges: { min:number; max:number; styleIndex?:number }[];
   dataValidations?: readonly ValidationRule[] };
-type Workbook = { worksheets: ReadonlyMap<string,Worksheet>; workbook: { properties: { dateSystem: DateSystem } };
+type Workbook = { worksheets: ReadonlyMap<string,Worksheet>; workbook: { calculation?:{mode?:string;calculationCompleted?:boolean}; properties: { dateSystem: DateSystem } };
   textResources?: { styles?: unknown; theme?: unknown }; sharedStrings: readonly unknown[];
   numberFormatRanges?: readonly {sheetId:string; range:{start:Address;end:Address};format:{source:string}}[] };
-type TransferCell = Address & { content: Content; formula?: string; style: DocumentFields; date?: DocumentFields; display?: string };
+type TransferCell = Address & { unavailable?:string;content: Content; formula?: string; style: DocumentFields; date?: DocumentFields; display?: string };
 type Transfer = { start: Address; height: number; width: number; dateSystem: DateSystem; cells: TransferCell[]; validations?:readonly ValidationRule[] };
 
 const maximumCells = 500;
@@ -88,21 +91,47 @@ export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields 
   };
 }
 
-export function readForeignClipboardSource(ast: Workbook, request: DocumentFields): Transfer | undefined {
+function pasteIssue(ast:Workbook,sheetId:string,cell:SemanticCell,environment?:XlsxFormulaEnvironment) {
+  if (!cell.formula) return;
+  const calculation = ast.workbook.calculation;
+  if (calculation?.mode==='manual' && calculation.calculationCompleted===false) return 'manual';
+  const issue = formulaIssue(formulaSnapshot(ast,environment),sheetId+'!'+cell.reference,ast.worksheets);
+  return issue?.code ?? (!cell.content || cell.content.kind==='blank' ? 'missing-result' : undefined);
+}
+function unavailableValue(reference:string,reason:string) {
+  return Object.assign(new Error('公式尚无可用的计算结果 · '+reference),{code:'XLSX_VALUE_UNAVAILABLE',cell:reference,reason});
+}
+export function assertXlsxPasteValues(ast:Workbook,sheetId:string,area:Rectangle,environment?:XlsxFormulaEnvironment) {
+  const sheet=ast.worksheets.get(sheetId);
+  if (!sheet || !area) return;
+  for (let i=cellOffset(sheet.cells,area.start);i<sheet.cells.length;i++) {
+    const cell=sheet.cells[i]!;
+    if (cell.row>area.end.row) break;
+    if (cell.column<area.start.column || cell.column>area.end.column) continue;
+    const error=pasteIssue(ast,sheetId,cell,environment);
+    if (error) throw unavailableValue(cell.reference,error);
+  }
+}
+
+export function readForeignClipboardSource(ast: Workbook, request: DocumentFields,environment?:XlsxFormulaEnvironment): Transfer | undefined {
   const sheet = typeof request.sheet === 'string' ? ast.worksheets.get(request.sheet) : undefined;
   const range = typeof request.range === 'string' ? sheetRange(request.range) : undefined;
   if (!sheet || sheet.opaqueSource || !range || range.sheet !== undefined) throw new RangeError('The copied worksheet range is unavailable');
   const {start,end}=range;
   const height=end.row-start.row+1,width=end.column-start.column+1;
   if (height*width>maximumCells) return;
-  const source = new Map(sheet.cells.filter(cell=>cell.row>=start.row && cell.row<=end.row&&cell.column>=start.column&&cell.column<=end.column)
-    .map(cell=>[cell.reference,cell]));
-  const rowFormats = new Map(sheet.rows.filter(row=>row.customFormat&&row.styleIndex!==undefined).map(row=>[row.index,row.styleIndex]));
+  const rowFormats = new Map<number,number>();
+  for (let index=rowOffset(sheet.rows,start.row);index<sheet.rows.length;index++) {
+    const row=sheet.rows[index]!;
+    if (row.index>end.row) break;
+    if (row.customFormat && row.styleIndex!==undefined) rowFormats.set(row.index,row.styleIndex);
+  }
   const formats = ast.numberFormatRanges?.filter(range=>range.sheetId===request.sheet) ?? [];
   const cells: TransferCell[]=[];
   for(let row=start.row;row<=end.row;row++) for(let column=start.column;column<=end.column;column++){
     const id=reference(row,column);
-    const sourceCell=source.get(id);
+    const sourceCell=cellAt(sheet.cells,{row,column});
+    const unavailable=sourceCell && pasteIssue(ast,String(request.sheet),sourceCell,environment);
     const paint=sheet.cellPresentations.get(id);
     const defaultStyle=()=>resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,rowFormats.get(row)
       ?? sheet.columnRanges.find(group=>column>=group.min && column<=group.max)?.styleIndex ?? 0);
@@ -119,7 +148,7 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const date = temporal && 'value' in temporal && (temporal.kind==='calendar' || temporal.kind==='excel1900LeapDay')
       ? temporal.value : undefined;
     const display = typeof displayValue==='string' ? displayValue : undefined;
-    cells.push({row,column,content,style,
+    cells.push({row,column,content,style,...(unavailable ? {unavailable}:{}),
       ...(sourceCell?.formula?.kind==='normal' && sourceCell.formula.text ? {formula:sourceCell.formula.text} : {}),
       ...(date?{date}:{}),...(display?{display}:{})});
   }
@@ -229,6 +258,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
     const rowOffset=Math.floor(index/copied.width),columnOffset=index%copied.width;
     if(!cell||cell.row!==copied.start.row+rowOffset||cell.column!==copied.start.column+columnOffset
       || !cell.content||typeof cell.content.kind!=='string'||!cell.style||typeof cell.style!=='object') throw new RangeError('Invalid native clipboard cell');
+    if (cell.unavailable && values && !(formulas && cell.formula)) throw unavailableValue(reference(cell.row,cell.column),cell.unavailable);
     if (skipBlanks && cell.content.kind==='blank' && !cell.formula) continue;
     const row=rows?.[rowOffset] ?? target.row+(transpose?columnOffset:rowOffset);
     const column=columns?.[columnOffset] ?? target.column+(transpose?rowOffset:columnOffset);

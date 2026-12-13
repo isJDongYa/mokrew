@@ -6,7 +6,7 @@ import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
 type Rectangle = Pick<Range,'start'|'end'>;
-type Value = { row: number; column: number; occupied?: boolean; formula?: string; textKind?: string; value?: unknown; rawValue?: unknown };
+type Value = { calculationIssue?:unknown;row: number; column: number; occupied?: boolean; formula?: string; textKind?: string; value?: unknown; rawValue?: unknown };
 type Row = { index: number; cells: Value[] };
 type Axis = { size(index: number): number; at(distance: number): number; offset(index: number): number;
   visibleSpans(first:number,last:number): {first:number;last:number}[] };
@@ -132,7 +132,8 @@ export function xlsxSelectionTransferConflicts(rows: readonly Row[], request: Do
   return { count };
 }
 
-export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFields) {
+export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFields, manual=false) {
+  let unavailable=0;
   const ranges = selectionRanges(request.ranges);
   const first = Math.min(...ranges.map(range => range.start.row));
   const last = Math.max(...ranges.map(range => range.end.row));
@@ -149,6 +150,7 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
       if (!occupied(cell)) continue;
       if (!relevant.some(range => cell.column >= range.start.column && cell.column <= range.end.column)) continue;
       count++;
+      if(cell.calculationIssue || (manual&&cell.formula)){unavailable++;continue;}
       const raw = cell.rawValue;
       const value = typeof raw === 'number' ? raw : cell.textKind === 'number' && typeof raw === 'string' && raw.length ? Number(raw) : NaN;
       if (!Number.isFinite(value)) continue;
@@ -160,7 +162,7 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
     }
   }
   const total = sum + correction;
-  return { count, numeric, sum: Number.isFinite(total) ? total : undefined,
+  return { count, numeric, ...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
     average: numeric && Number.isFinite(total) ? total / numeric : undefined };
 }
 

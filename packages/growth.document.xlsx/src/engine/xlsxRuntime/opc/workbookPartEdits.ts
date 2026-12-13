@@ -32,11 +32,47 @@ const NULLABLE_CALCULATION_FIELDS = new Set([
   'calculationId', 'concurrentManualCount',
 ]);
 
+import { xlsxPartDrafts } from './partTrees.js';
+
 export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
+  return projectDomainEdits(entries, ast, options, keepMetadataIndexBase);
+}
+
+// Only a command which needs the same mutable source can consume pending
+// domain patches. This target accepts XML trees and does not emit an archive.
+export function bindXlsxDomainEdits(entries, ast, options) {
+  if (!xlsxPartDrafts(entries)) throw new TypeError('Expected XLSX source node drafts');
+  if (!ast.sheetOrderDirty && !Object.keys(ast).some(key =>
+    (key.startsWith('dirty') || key.endsWith('Edits') || key === 'numberFormatRanges')
+    && (Array.isArray(ast[key]) ? ast[key].length : Object.keys(ast[key] ?? {}).length))) return;
+  projectDomainEdits(entries, ast, options, false);
+}
+
+function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
   assertAst(ast);
   const metadataIndexBase = ast.metadataCatalog?.indexBase;
   setXlsxMetadataIndexBaseHint(entries, metadataIndexBase);
-  for (const edit of ast.gridEdits) applyXlsxMaterializedGridEdit(entries, edit, options);
+  // Each structural edit is an ordering barrier. Compile the intervening
+  // scalar writes once per run without re-opening the sheet for every cell.
+  for (let i = 0; i < ast.gridEdits.length;) {
+    const first = ast.gridEdits[i];
+    let end = i + 1;
+    if (first.kind === 'sheet.setCell' && !first.metadataPlan) {
+      while (end < ast.gridEdits.length) {
+        const next = ast.gridEdits[end];
+        if (next.kind !== first.kind || next.sheet !== first.sheet || next.metadataPlan) break;
+        end++;
+      }
+    }
+    if (end === i + 1) applyXlsxMaterializedGridEdit(entries, first, options);
+    else {
+      const changed = applyXlsxWorksheetEdit(entries, {
+        kind:'scalarWrites', sheet:first.sheet, writes:ast.gridEdits.slice(i,end),
+      }, undefined, true);
+      if (changed.length) invalidateXlsxCalculationChain(entries);
+    }
+    i = end;
+  }
   for (const { index, style } of ast.differentialStyleEdits) appendXlsxConditionalStyle(entries,index,style);
   for (const { edit, uid } of ast.conditionalEdits) applyXlsxSetConditionalFormattingRuleEdit(entries, edit, undefined, uid);
   for (const { edit, uid } of ast.validationEdits) {

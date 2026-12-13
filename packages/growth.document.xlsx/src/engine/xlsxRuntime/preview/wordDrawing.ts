@@ -37,10 +37,8 @@ const CHARTEX_PLOTS = new Map([
     ['waterfall', 'waterfall'],
 ]);
 export function parseWordChartContent(pkg, partPath) {
-    const xml = pkg.readText(partPath);
-    if (!xml)
-        return undefined;
-    const root = firstElement(parseOoxmlXml(xml));
+    const root = parsePartRoot(pkg, partPath);
+    if (!root) return undefined;
     if (root?.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
         return parseChartExContent(root);
     }
@@ -627,6 +625,7 @@ function booleanLexical(value) {
     return value !== '0' && value !== 'false' && value !== 'off';
 }
 function parsePartRoot(pkg, partPath) {
+    if (pkg.readXmlPart && pkg.hasPart(partPath)) return firstElement(pkg.readXmlPart(partPath));
     const xml = pkg.readText(partPath);
     return xml ? firstElement(parseOoxmlXml(xml)) : undefined;
 }

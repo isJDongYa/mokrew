@@ -20,7 +20,7 @@ import { applyXlsxDeleteCommentEdit } from './commentEditor.js';
 import { applyXlsxDeleteThreadedCommentEdit } from './threadedCommentEditor.js';
 import { retainXlsxRuleIdentities, shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
 import { findXlsxVmlNoteClients } from './comments.js';
-import { XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
+import { relatedFormulaOwners, rewriteFormulaHost } from './formulaHosts.js';
 
 type Axis = 'row' | 'column';
 type Point = { row: number; column: number };
@@ -29,7 +29,6 @@ type Shift = { axis: Axis; mutation: 'insert' | 'delete'; start: number; count: 
 const opposite = (axis: Axis): Axis => axis === 'row' ? 'column' : 'row';
 const limit = (axis: Axis) => axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
 const key = (name: string) => ooxmlName('',name,'');
-const formulaNames = new Set(['f','formula','formula1','formula2','definedName','calculatedColumnFormula','totalsRowFormula']);
 const address = ({start,end}:Rectangle) => {
   const first = formatXlsxCellReference(start);
   const last = formatXlsxCellReference(end);
@@ -130,7 +129,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     setOoxmlAttribute(link,key('ref'),address(shifted[0]!));
   }
   writeXlsxPartTree(entries, rootPart, xml);
-  rewriteNotesAndThreads(entries,remaining,shift,ns);
+  remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
   rewriteFormulas(entries,workbook,sheet,shift,ns);
   compactXlsxSharedStrings(entries);
   if (parseXlsxMetadataModel(entries)) {
@@ -142,7 +141,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   return diffXlsxPartState(before, entries);
 }
 
-function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnType<typeof parseXlsxWorksheetModel>, shift: Shift, ns: string) {
+export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnType<typeof parseXlsxWorksheetModel>, axis: Axis, locate:(point:Point)=>Point|undefined, ns: string) {
   const parts = new Map<string,string>();
   if (model.commentsPartPath) parts.set(model.commentsPartPath,'comment');
   for (const thread of model.reviewConversations) for (const msg of thread.messages) if (msg.partPath) parts.set(msg.partPath,'threadedComment');
@@ -152,7 +151,7 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
       if (node.name.localName !== kind || kind === 'comment' && node.name.namespaceUri !== ns) return;
       const ref = getOoxmlAttribute(node,undefined,'ref');
       if (!ref) return;
-      const moved = addressAfter(shift,parseXlsxCellReference(ref));
+      const moved = locate(parseXlsxCellReference(ref));
       if (moved) setOoxmlAttribute(node,key('ref'),formatXlsxCellReference(moved));
     });
     writeXlsxPartTree(entries, part, xml);
@@ -164,16 +163,16 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
     const value=(node: ReturnType<typeof firstOoxmlElement>)=>node?.children.find((child:{kind:string})=>child.kind==='text')?.value;
     const row=field('Row'),column=field('Column');
     const position={row:Number(value(row))+1,column:Number(value(column))+1};
-    const next=addressAfter(shift,position);
-    if (!next || next[shift.axis]===position[shift.axis]) continue;
-    const coordinate=shift.axis==='row' ? row : column;
-    coordinate.children=[{kind:'text',value:String(next[shift.axis]-1)}];
+    const next=locate(position);
+    if (!next || next[axis]===position[axis]) continue;
+    const coordinate=axis==='row' ? row : column;
+    coordinate.children=[{kind:'text',value:String(next[axis]-1)}];
     const anchor=field('Anchor');
     const values=value(anchor)?.split(',').map((part:string)=>Number(part.trim()));
     if (anchor && values?.length===8 && values.every(Number.isSafeInteger)) {
-      const delta=next[shift.axis]-position[shift.axis];
-      for (const index of shift.axis==='row' ? [2,6] : [0,4]) {
-        values[index]=Math.max(0,Math.min(limit(shift.axis)-1,values[index]+delta));
+      const delta=next[axis]-position[axis];
+      for (const index of axis==='row' ? [2,6] : [0,4]) {
+        values[index]=Math.max(0,Math.min(limit(axis)-1,values[index]+delta));
       }
       anchor.children=[{kind:'text',value:values.join(', ')}];
     }
@@ -184,7 +183,7 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
 function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>,
   target: {name:string;partPath:string}, shift: Shift, ns: string) {
   const targetIndex=workbook.sheets.findIndex((sheet:{partPath:string})=>sheet.partPath===target.partPath);
-  const formulaNamespaces = new Set([ns,OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart,XLSX_DATA_VALIDATION_XM_NAMESPACE]);
+  const owners=relatedFormulaOwners(entries,new Map(workbook.sheets.map((s:{partPath:string;name:string})=>[s.partPath,s.name])));
   for (const part of [...entries.keys()].filter(part=>part.endsWith('.xml') && part!=='[Content_Types].xml')) {
     const xml=readXlsxPartTree(entries, part);
     if (firstOoxmlElement(xml,ns,'externalLink')) continue;
@@ -193,19 +192,9 @@ function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<t
       targetSheetName:target.name, transformUnqualified:local, orthogonal:shift.orthogonal,
     });
     visitOoxmlElements(xml,(node:ReturnType<typeof firstOoxmlElement>)=>{
-      if (!formulaNamespaces.has(node.name.namespaceUri)) return;
-      const local=part===target.partPath || part===workbook.partPath
+      const local=owners.get(part)===target.name || part===target.partPath || part===workbook.partPath
         && node.name.localName==='definedName' && getOoxmlAttribute(node,undefined,'localSheetId')===String(targetIndex);
-      for (const child of node.children) if (formulaNames.has(node.name.localName) && (child.kind==='text' || child.kind==='cdata')) {
-        const next=rewrite(child.value,local);
-        if (next!==child.value) { changed=true; child.value=next; }
-      }
-      if (node.name.localName==='cfvo' && getOoxmlAttribute(node,undefined,'type')==='formula') {
-        const raw=getOoxmlAttribute(node,undefined,'val');
-        if (!raw) return;
-        const next=rewrite(raw,local);
-        if (next!==raw) { changed=true; setOoxmlAttribute(node,key('val'),next); }
-      }
+      changed=rewriteFormulaHost(node,text=>rewrite(text,local)) || changed;
     });
     if (changed) writeXlsxPartTree(entries, part, xml);
   }

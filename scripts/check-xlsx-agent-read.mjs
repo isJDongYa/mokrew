@@ -80,7 +80,14 @@ test('XLSX Agent reads a targeted native AST selection and observes live edits a
     const page = await read({ scope: 'overview', limit: 1 });
     assert.equal(page.view.total, 2);
     assert.equal(page.view.nextOffset, 1);
-    assert.equal((await read({ scope: 'overview', offset: page.view.nextOffset, limit: 1 })).view.items[0].id, second);
+    assert.equal(page.view.origin.kind,'session');
+    assert.equal(page.view.origin.documentId,document.id);
+    assert.equal(page.view.origin.revision,document.revision);
+    assert.ok(page.view.nextCursor);
+    await assert.rejects(read({scope:'names',limit:1,cursor:page.view.nextCursor}),/重新读取第一页/u);
+    await assert.rejects(read({scope:'overview',limit:1,offset:1}),/重新读取第一页/u);
+    await assert.rejects(invoke('document_read',{view:'workbench'}),/AST/u);
+    assert.equal((await read({ scope: 'overview', cursor: page.view.nextCursor, limit: 1 })).view.items[0].id, second);
     const area = await read({ scope: 'range', sheetId: first, range: '$B$4:$C$5', limit: 2 });
     assert.equal(area.view.range, 'B4:C5');
     assert.equal(area.view.sparse, true);
@@ -123,6 +130,19 @@ test('XLSX Agent reads a targeted native AST selection and observes live edits a
     assert.deepEqual([totals.view.cell.formula.text, totals.view.cell.value], ['SUM(Inputs!B4:B6)', 43]);
     assert.equal(totals.document.revision, pending.document.revision);
     assert.equal(totals.view.cell.resultSource, 'calculated');
+    assert.equal(totals.view.origin.dirty,true);
+    assert.equal(totals.view.snapshot,pending.view.snapshot);
+    await assert.rejects(read({scope:'overview',limit:1,cursor:page.view.nextCursor}),/重新读取第一页/u);
+    await assert.rejects(read({scope:'cell',sheetId:first,cell:'C4',snapshot:page.view.snapshot}),/重新读取第一页/u);
+    const disk = await invoke('document_read',{id:undefined,path,xlsx:{scope:'cell',sheetId:first,cell:'C4'}});
+    assert.equal(disk.content.kind,'xlsx.ast-selection');
+    assert.equal(disk.content.xlsx.origin.kind,'saved');
+    assert.equal(disk.content.xlsx.cell.value,55);
+    assert.equal(disk.content.xlsx.origin.version,disk.document.version);
+    assert.equal(disk.document.id,undefined);
+    assert.equal(disk.document.revision,undefined);
+    assert.notEqual(disk.content.xlsx.snapshot,pending.view.snapshot);
+    assert.equal((await cell(first,'C4')).document.revision,pending.document.revision);
     await assert.rejects(edit(document.revision, { kind: 'sheet.setCell', sheet: second, cell: 'B4', value: 100 }), /读取当前文档版本/u);
     const insertedFormula = { kind: 'normal', text: 'SUM(B4:C4)' };
     await edit(pending.document.revision, { kind: 'document.batch', commands: [
@@ -137,6 +157,8 @@ test('XLSX Agent reads a targeted native AST selection and observes live edits a
 
     const manualView = await invoke('document_read', { sheet: second });
     assert.equal(manualView.content.sheet.id, second);
+    assert.equal(manualView.content.kind,'xlsx.ast-selection');
+    assert.equal(manualView.content.xlsx.scope,'sheet');
     await reopen('xlsx-05-agent-live-ast-reopened.xlsx');
     const reopenedZero = (await cell(second, 'B4')).view.cell;
     const reopenedEmpty = (await cell(first, 'Z1')).view.cell;
@@ -158,7 +180,7 @@ test('XLSX Agent reads authored structures, Strict identity and shared formula g
     const objects = await read({ scope: 'objects', sheetId: first, limit: 1 });
     assert.equal(objects.view.items[0].reference, 'A1:G1');
     assert.equal(objects.view.items[0].topLeftCell, 'A1');
-    const next = await read({ scope: 'objects', sheetId: first, limit: 1, offset: objects.view.nextOffset });
+    const next = await read({ scope: 'objects', sheetId: first, limit: 1, offset: objects.view.nextOffset, snapshot: objects.view.snapshot });
     assert.equal(next.view.items[0].reference, 'F8:G8');
   });
 
@@ -421,6 +443,7 @@ test('XLSX-E510/E511 Agent revision advances for undo and the replacement edit, 
     const status = () => tree.dispatch('document.status', { id });
     const history = direction => tree.dispatch('document.command', { id, direction });
     const initial = await status();
+    const older = (await read({scope:'overview',limit:1})).view;
     await history('undo');
     await history('redo');
     assert.equal((await status()).revision, initial.revision);
@@ -437,6 +460,8 @@ test('XLSX-E510/E511 Agent revision advances for undo and the replacement edit, 
     assert.equal(afterUndo.revision, firstEdit.revision + 1);
     assert.equal(afterUndo.dirty, false);
     assert.equal(afterUndo.canRedo, true);
+    await assert.rejects(read({scope:'overview',limit:1,cursor:older.nextCursor}),/重新读取第一页/u);
+    assert.equal((await cell(second,'B4')).view.cell.value,12);
     await assert.rejects(edit(firstEdit.revision, { ...command, value: 20 }), /读取当前文档版本/u);
     await edit(afterUndo.revision, { ...command, value: 20 });
     const replacement = await status();
@@ -449,5 +474,71 @@ test('XLSX-E510/E511 Agent revision advances for undo and the replacement edit, 
     await reopen('xlsx-05-agent-replacement-branch-reopened.xlsx');
     assert.equal((await cell(second, 'B4')).view.cell.value, 20);
     assert.equal((await cell(first, 'C4')).view.cell.value, 63);
+  });
+});
+
+test('XLSX-K-015/016/156 retries repeat the receipt, never the insertion', async () => {
+  await workbook('xlsx-05-formula-references-and-errors.xlsx', async ({invoke,read,cell,path,original}) => {
+    const {document,view} = await read({scope:'overview',limit:1});
+    const edit = { revision:document.revision, requestId:'rows-5', command:{
+      kind:'sheet.insertRows',sheetId:second,beforeRow:5,count:3,
+    } };
+    const prior = (await cell(second,'B5')).view.cell.value;
+    await assert.rejects(invoke('document_edit',{command:edit.command}),/revision/u);
+    const committed = await invoke('document_edit',edit);
+    const retry = await invoke('document_edit',edit);
+    assert.equal(retry.replayed,true);
+    assert.equal(retry.revision,committed.revision);
+    assert.equal(retry.currentRevision,committed.revision);
+    assert.equal((await cell(second,'B8')).view.cell.value,prior);
+    await assert.rejects(invoke('document_edit',{...edit,command:{...edit.command,count:2}}),/requestId/u);
+    await assert.rejects(read({scope:'overview',limit:1,cursor:view.nextCursor}),/重新读取第一页/u);
+    const saved = await invoke('document_read',{id:undefined,path,xlsx:{scope:'overview',limit:1}});
+    const next = await invoke('document_read',{id:undefined,path,xlsx:{
+      scope:'overview',limit:1,cursor:saved.content.xlsx.nextCursor,
+    }});
+    assert.equal(next.content.xlsx.items[0].id,second);
+    await assert.rejects(read({scope:'overview',limit:1,cursor:saved.content.xlsx.nextCursor}),/重新读取第一页/u);
+    assert.deepEqual(readFileSync(path),original);
+    const oldPath = {id:undefined,path,xlsx:{scope:'overview',limit:1,cursor:saved.content.xlsx.nextCursor}};
+    const secondPath=join(path,'..','another.xlsx');
+    copyFileSync(path,secondPath);
+    await assert.rejects(invoke('document_read',{...oldPath,path:secondPath}),/重新读取第一页/u);
+    copyFileSync(join(fixtureDir,'xlsx-04-tables-validation-review.xlsx'),path);
+    await assert.rejects(invoke('document_read',oldPath),/重新读取第一页/u);
+    assert.equal((await cell(second,'B8')).view.cell.value,prior);
+    const revised = await invoke('document_edit',{revision:committed.revision,command:{
+      kind:'sheet.setCell',sheet:second,cell:'B5',value:99,
+    }});
+    const delayed = await invoke('document_edit',edit);
+    assert.equal(delayed.revision,committed.revision);
+    assert.equal(delayed.currentRevision,revised.revision);
+    assert.equal((await cell(second,'B5')).view.cell.value,99);
+  });
+});
+
+test('XLSX-K-155 failed and cached formulas are visible in AST cell, range and search results',async () => {
+  await workbook('xlsx-05-formula-references-and-errors.xlsx',async ({read,cell,edit})=>{
+    const {document} = await read();
+    await edit(document.revision,{kind:'document.batch',commands:[
+      {kind:'sheet.setCell',sheet:first,cell:'Z1',value:33,formula:{kind:'normal',text:'_xlfn.NOLOCAL(22)'}},
+      {kind:'sheet.setCell',sheet:first,cell:'Z2',value:null,formula:{kind:'normal',text:'Z1+2'}},
+      {kind:'sheet.setCell',sheet:first,cell:'Z3',value:null,formula:{kind:'normal',text:'1/0'}},
+    ]});
+    const single = await cell(first,'Z1');
+    assert.equal(single.view.cell.calculationIssue.state,'cached');
+    assert.equal(single.view.cell.value,33);
+    const area = await read({scope:'range',sheetId:first,range:'Z1:Z3'});
+    assert.deepEqual(area.view.items[0].calculationIssue,single.view.cell.calculationIssue);
+    assert.equal(area.view.items[1].calculationIssue.state,'pending');
+    assert.equal(area.view.items[2].value,'#DIV/0!');
+    assert.equal(area.view.items[2].calculationIssue,undefined);
+    const hits = await read({scope:'search',sheetId:first,query:'NOLOCAL',target:'formula'});
+    assert.deepEqual(hits.view.items[0].calculationIssue,single.view.cell.calculationIssue);
+    assert.equal(hits.document.revision,single.document.revision);
+    const issues=await read({scope:'diagnostics',sheetId:first});
+    assert.ok(issues.view.items.some(item=>item.cell==='Z1' && item.state==='cached'));
+    assert.ok(issues.view.items.some(item=>item.cell==='Z2' && item.state==='pending'));
+    assert.equal(issues.document.revision,single.document.revision);
   });
 });

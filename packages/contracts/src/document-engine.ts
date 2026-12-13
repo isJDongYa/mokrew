@@ -22,6 +22,8 @@ export interface OpenDocument {
   bytes: Uint8Array;
   password?: string;
   modifyPassword?: string;
+  /** A saved-file query must not participate in live workbook calculations. */
+  isolatedRead?: boolean;
   pdfRecipient?: { bundle: Uint8Array; password: string };
   pdfExternalXrefFiles?: ReadonlyMap<string, Uint8Array>;
   history: readonly DocumentFields[];

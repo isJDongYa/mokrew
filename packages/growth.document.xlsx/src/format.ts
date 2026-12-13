@@ -6,8 +6,7 @@ import type { WorkbookPackageView, WorkbookSourceView } from '@mokrew/contracts/
 import type { NativeSession } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
-import { sheetTextFont } from '@mokrew/document/xlsx/text-layout';
-import { readXlsxAgentView } from './engine/xlsxRuntime/ast/agentView.js';
+import { resolveSheetFont, sheetTextFont } from '@mokrew/document/xlsx/text-layout';
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
@@ -16,7 +15,7 @@ export function create(drawing?: CanvasEnvironment) {
   const openWorksheetCount = () => [...workbookSessions.values()].reduce((total, count) => total + count(), 0);
   return new NativeFormat('xlsx', {
     originalIfUnchanged: true,
-    async open({ id, name, path, bytes, password }) {
+    async open({ id, name, path, bytes, password, isolatedRead }) {
       const compound = inspectOfficeCompoundContainer(bytes);
       if (compound?.kind === 'other-compound' && compound.legacySpreadsheet || hasLegacySpreadsheetBof(bytes)) {
         throw new Error('此文件使用旧版 XLS 二进制格式，请在 Excel 中另存为 XLSX。');
@@ -26,15 +25,23 @@ export function create(drawing?: CanvasEnvironment) {
       const engine = await import('./engine/xlsxRuntime/session.js');
       const canvas = drawing && await drawing.context();
       const measure = canvas?.createCanvas(1, 1).getContext('2d');
-      const layoutMetrics = measure && { measureText: ({ text, font }: {
+      const families=new Map<string,ReturnType<typeof resolveSheetFont>>();
+      const layoutMetrics = measure && canvas && {
+        substitutions:()=>[...families.values()].filter(item=>item.substituted),
+        measureText: ({ text, font }: {
         text: string; font: { family: string; sizePoints: number; bold: boolean; italic: boolean };
       }) => {
-        measure.font = sheetTextFont({ fontFamily: font.family, fontSize: font.sizePoints,
+        let resolution=families.get(font.family);
+        if (!resolution) {
+          resolution=resolveSheetFont(font.family,name=>canvas.GlobalFonts?.has(name) ?? true);
+          if(families.size<512) families.set(font.family,resolution);
+        }
+        measure.font = sheetTextFont({ fontFamily: resolution.family, fontSize: font.sizePoints,
           fontWeight: font.bold ? 700 : 400, fontStyle: font.italic ? 'italic' : 'normal' });
         return measure.measureText(text).width;
       } };
       const options = { layoutMetrics, clock: { now: () => new Date() }, random: Math.random,
-        formulaEnvironment: { documentPath: path, openWorksheetCount, release } };
+        formulaEnvironment: { documentPath: path, openWorksheetCount:isolatedRead ? undefined : openWorksheetCount, release } };
       const openWorkbook = async () => {
         if (compound?.kind !== 'encrypted') return engine.createXlsxDocumentSession(name, bytes, options);
         if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
@@ -47,17 +54,23 @@ export function create(drawing?: CanvasEnvironment) {
         }
       };
       const native = await openWorkbook();
-      const count = () => native.ast().workbook.sheets.filter((sheet: { kind: string; state?: string }) =>
-        sheet.kind === 'worksheet' && !['hidden', 'veryHidden'].includes(sheet.state ?? '')).length;
-      workbookSessions.set(id, count);
+      const count = () => native.visibleWorksheetCount();
+      if (!isolatedRead) workbookSessions.set(id, count);
       return { ...native, close() {
         if (workbookSessions.get(id) === count) workbookSessions.delete(id);
         native.close();
       } } as unknown as NativeSession;
     },
     projection(value, request, signal) {
-      if (request.view === 'xlsx-agent-ast') return readXlsxAgentView(value.native?.ast?.(), request.selector);
-      if (request.view === 'selection-reference' || request.view === 'selection-locate' || request.view === 'print-break-preview') {
+      if (value.native?.readWorkbookWindow && (request.view==='grid' || request.view==='selection-summary' ||
+        request.view==='drawing-hit' || request.view==='xlsx-agent-ast')) {
+        return value.native.readWorkbookWindow(request,signal);
+      }
+      if (request.view === 'xlsx-agent-ast' || request.view === 'selection-reference') {
+        if (!value.native?.readWorkbookView) throw new Error('当前工作簿 AST 不可用');
+        return value.native.readWorkbookView(request);
+      }
+      if (request.view === 'selection-locate' || request.view === 'print-break-preview') {
         return value.native?.readWorkbookView?.(request);
       }
       if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
@@ -70,7 +83,7 @@ export function create(drawing?: CanvasEnvironment) {
         const sheet = value.native as (NativeSession & { inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): WorkbookPackageView | WorkbookSourceView }) | undefined;
         return sheet?.inspectPackage(request, signal);
       }
-      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formula-preview', 'auto-sum-plan', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
+      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'drawing-hit', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formula-preview', 'auto-sum-plan', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
         return value.native?.readWorkbookView?.(request);
       }
       const page = request.sheet ? value.native?.readWorkbookPage?.({

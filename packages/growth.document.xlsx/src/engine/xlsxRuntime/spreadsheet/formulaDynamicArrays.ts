@@ -10,7 +10,7 @@ type Values = {
   maximumCells: number;
 };
 
-const arities: Record<string, readonly [number,number]> = { FILTER:[2,3], SEQUENCE:[1,4], SORT:[1,4], UNIQUE:[1,3],
+const arities: Record<string, readonly [number,number]> = { TEXTSPLIT:[2,6], FILTER:[2,3], SEQUENCE:[1,4], SORT:[1,4], UNIQUE:[1,3],
   SORTBY:[2,255], TAKE:[2,3], CHOOSECOLS:[2,255], VSTACK:[1,255], HSTACK:[1,255],
   TOCOL:[1,3], TOROW:[1,3], WRAPROWS:[2,3], WRAPCOLS:[2,3], EXPAND:[2,4] };
 export const dynamicXlsxFunctions = new Set(Object.keys(arities));

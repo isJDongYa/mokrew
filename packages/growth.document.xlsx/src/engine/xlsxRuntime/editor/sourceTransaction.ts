@@ -1,3 +1,4 @@
+import { cloneOoxmlResources } from '@mokrew/document/opc/opc/package';
 import { isDeepStrictEqual } from 'node:util';
 import { createXlsxXmlPartDraft, type XlsxXmlPart } from '../ast/xmlPart.js';
 import { readXlsxXmlPart } from '../parser/xmlPart.js';
@@ -26,7 +27,7 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
   constructor(parts: SourceParts, entries: SourceEntries, allocateObjectIdentity?: () => string) {
     super();
     this.parts = new Map(parts);
-    this.resources = new Map(entries);
+    this.resources = cloneOoxmlResources(entries);
     this[xlsxXmlPartDrafts] = {
       allocateObjectIdentity,
       has: path => this.has(path),
@@ -73,8 +74,9 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
   }
 
   override set(path: string, bytes: Uint8Array) {
-    const previous = this.get(path);
-    if (previous === bytes || previous && Buffer.from(previous).equals(bytes)) return this;
+    const prior = this.parts.get(path);
+    const previous = this.resources.get(path);
+    if (!prior?.modified && (previous === bytes || previous && Buffer.from(previous).equals(bytes))) return this;
     const xml = this.parts.has(path) || /\.(?:xml|rels|vml)$/iu.test(path);
     this.resources.set(path, bytes);
     this.parts.delete(path);
@@ -107,7 +109,7 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
   }
 
   result() {
-    return { parts: new Map(this.parts) as SourceParts, resources: new Map(this.resources) as SourceEntries };
+    return { parts: new Map(this.parts) as SourceParts, resources: cloneOoxmlResources(this.resources) as SourceEntries };
   }
 
   private paths() { return new Set([...this.resources.keys(), ...this.parts.keys()]); }

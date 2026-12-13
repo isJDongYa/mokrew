@@ -34,7 +34,7 @@ const rangeText = ({start,end}:Rectangle) => {
 export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Record<string,unknown>): readonly string[] {
   const transfer = xlsxRangeMoveBounds(command);
   const { sourceSheetId,destinationSheetId,source,destination,height,width,axis } = transfer;
-  const paste = axis ? command.paste ?? 'all' : 'all';
+  const paste = command.paste ?? 'all';
   if (!['all','values','formulas','formats','validation','column-widths'].includes(String(paste))) {
     throw new Error('请选择适用于整行列的粘贴选项。');
   }
@@ -84,8 +84,8 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
   }
   if (axis) {
     if (paste==='all' || paste==='formats') copyAxisProperties(entries,origin,target,transfer,paste);
-    if (paste==='all' || paste==='validation') copyRangeValidation(entries,origin,target,transfer,shiftRange);
   }
+  if (paste==='validation' || axis && paste==='all') copyRangeValidation(entries,origin,target,transfer,shiftRange);
   for (const range of merges) applyXlsxMergeCellsEdit(entries,{sheetId:destinationSheetId,range},undefined);
   if (paste!=='all') return diffXlsxPartState(before,entries);
   let priority = Math.max(0,...target.conditionalFormattingRules.map((rule: {priority:number})=>rule.priority));

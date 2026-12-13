@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { independentPages, recalculatePages } from './pagedWorkbook.js';
+import { cellOffset, rowOffset, inheritGroups } from './gridIndex.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -7,7 +9,7 @@ import { applyXlsxNumberFormatToPreviewCell } from './numberFormatView.js';
 
 /** Recover modern spill errors when SpreadsheetML omitted their legacy-incompatible caches. */
 export function deriveUncachedXlsxSpillErrors(ast) {
-  if (!ast.workbook.calculation?.forceFullCalculation) return ast;
+  if (independentPages(ast) || !ast.workbook.calculation?.forceFullCalculation) return ast;
   const references = [];
   const uncached = new Map();
   for (const [sheetId, sheet] of ast.worksheets) {
@@ -59,7 +61,12 @@ export function deriveUncachedXlsxSpillErrors(ast) {
   }) });
 }
 
+const dependencyPlans = new WeakMap();
+
 export function recalculateXlsxAst(ast, selection, options) {
+  if(independentPages(ast)) return recalculatePages(ast,selection,options);
+  let plan = selection.references && selection.previousScalarAst
+    ? dependencyPlans.get(selection.previousScalarAst) : undefined;
   const whatIfTables = recalculateXlsxWhatIfTables(ast,selection,options);
   const inputWorksheets = new Map(ast.worksheets);
   for (const [id,outputs] of whatIfTables) {
@@ -72,9 +79,13 @@ export function recalculateXlsxAst(ast, selection, options) {
   }
   const calculation = calculateXlsxModel(ast.workbook, inputWorksheets, ast.sharedStrings, {
     ...options, ...selection, preserveUnavailable: true,
+    bindingPlan: plan, captureBindings: next => { plan = next; },
     skipDataTables: (selection.automatic || selection.references !== undefined) && ast.workbook.calculation?.mode === 'autoNoTable',
   });
+  if (plan) dependencyPlans.set(ast,plan);
+  const metrics = calculation.metrics;
   const targets = new Set(calculation.targets);
+  const targeted = metrics.reusedBindings ? Map.groupBy(calculation.targets,key => key.slice(0,key.lastIndexOf('!'))) : undefined;
   const unavailable = new Set(calculation.unavailable);
   const changes = new Map();
   const worksheets = new Map(ast.worksheets);
@@ -88,7 +99,10 @@ export function recalculateXlsxAst(ast, selection, options) {
     const ranges = new Map();
     const whatIfEdits=whatIfTables.get(sheetId);
     const followerEdits = new Map([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result])]);
+    const subset = targeted?.get(sheetId);
+    if (targeted && !subset) continue;
     const originals = sheet.cells.slice();
+    const indices = subset?.map(key => cellOffset(originals,parseXlsxCellReference(key.slice(key.lastIndexOf('!')+1))));
     if (followerEdits.size) {
       const retained = new Set(originals.map(cell => cell.reference));
       for (const reference of followerEdits.keys()) {
@@ -98,7 +112,7 @@ export function recalculateXlsxAst(ast, selection, options) {
       }
       if (originals.length !== sheet.cells.length) originals.sort((a, b) => a.row - b.row || a.column - b.column);
     }
-    for (const cell of originals) {
+    for (const cell of indices ? indices.map(index => originals[index]) : originals) {
       const key = sheetId + '!' + cell.reference;
       const follower = followerEdits.has(cell.reference);
       const dynamicRange = calculation.dynamicRanges.get(key);
@@ -124,9 +138,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     if (!cells.size) continue;
     changes.set(sheetId, cells);
     changedParts.push(sheet.partPath);
-    worksheets.set(sheetId, Object.freeze({
-      ...sheet, meta: dirty(sheet.meta),
-      cells: Object.freeze(originals.map(cell => {
+    const update = cell => {
         const value = cells.get(cell.reference);
         if (!value) return cell;
         const content = value.kind === 'text' ? Object.freeze({ kind: 'formulaString', value: value.value })
@@ -136,11 +148,18 @@ export function recalculateXlsxAst(ast, selection, options) {
         const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
         return Object.freeze({ ...cell, content, storageType, formulaResultSource: 'calculated',
           ...(formula ? { formula } : {}) });
-      })),
-    }));
+    };
+    if (indices) {
+      for (const index of indices) originals[index] = update(originals[index]);
+    } else {
+      for (let i=0; i<originals.length; i++) originals[i] = update(originals[i]);
+    }
+    const updated = Object.freeze(originals);
+    inheritGroups(sheet.cells, updated);
+    worksheets.set(sheetId, Object.freeze({ ...sheet, meta:dirty(sheet.meta), cells:updated }));
   }
   const calculationFinished = unavailable.size === 0;
-  if (!changes.size) return { ast, changed: false, changedParts: [], calculationFinished };
+  if (!changes.size) return { ast, changed: false, changedParts: [], calculationFinished, metrics };
   const dateSystem = ast.workbook.properties.dateSystem;
   const projectCell = (cell, result, model) => {
     let value = result.value ?? result.code ?? '';
@@ -161,11 +180,16 @@ export function recalculateXlsxAst(ast, selection, options) {
     if (!cells) return sheet;
     const model = worksheets.get(sheet.id);
     if (!arraysBySheet.has(sheet.id) && !whatIfTables.has(sheet.id)) {
-      return Object.freeze({ ...sheet, rows: Object.freeze(sheet.rows.map(row => {
-        if (!row.cells.some(cell => cells.has(cell.ref))) return row;
-        return Object.freeze({ ...row, cells: Object.freeze(row.cells.map(cell => cells.has(cell.ref)
+      const rows = sheet.rows.slice();
+      const dirtyRows = new Set([...cells.keys()].map(ref => parseXlsxCellReference(ref).row));
+      for (const index of dirtyRows) {
+        const at = rowOffset(rows,index);
+        const row = rows[at];
+        if (row?.index !== index) continue;
+        rows[at] = Object.freeze({ ...row, cells: Object.freeze(row.cells.map(cell => cells.has(cell.ref)
           ? projectCell(cell, cells.get(cell.ref), model) : cell)) });
-      })) });
+      }
+      return Object.freeze({ ...sheet, rows: Object.freeze(rows) });
     }
     const rows = new Map(sheet.rows.map(row => [row.index, { ...row, cells: [...row.cells] }]));
     const existing = new Set();
@@ -189,14 +213,15 @@ export function recalculateXlsxAst(ast, selection, options) {
   });
   const meta = dirty(ast.meta);
   const changedNodeIds = Object.freeze([...new Set(structuralChanges.map(change => change.nodeId))]);
-  return Object.freeze({
-    ast: Object.freeze({
+  const next = Object.freeze({
       ...ast, meta, workbook: Object.freeze({ ...ast.workbook, meta }), worksheets,
       formulaCacheEdits: Object.freeze([...pending.values()].map(Object.freeze)),
       preview: Object.freeze({ ...ast.preview, workbook: Object.freeze({ ...workbookPreview, sheets: Object.freeze(sheets) }) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
-    }),
-    changed: true,
+    });
+  if (plan) dependencyPlans.set(next,plan);
+  return Object.freeze({
+    ast:next, changed: true, metrics,
     calculationFinished,
     changedParts: Object.freeze(changedParts),
     changedNodeIds,

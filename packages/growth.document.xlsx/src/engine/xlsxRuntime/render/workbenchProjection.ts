@@ -1,6 +1,7 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingHit, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { pageObjects } from '../ast/pageObjects.js';
 import { createSheetPrintLayout, createSheetSelectionImage } from '../ast/printLayout.js';
 import { cameraSourceRange } from '../spreadsheet/cameraDrawing.js';
 import { availableXlsxCellStyles } from '../spreadsheet/styles.js';
@@ -11,7 +12,7 @@ import { describeXlsxMergeRange } from '../spreadsheet/mergedCellEditor.js';
 import { projectXlsxWorksheetOutline } from '../spreadsheet/worksheetOutline.js';
 import { editableXlsxFormula } from '@mokrew/document/xlsx/formula-entry';
 import { planAutoSum } from '../ast/autoSum.js';
-import { formulaSnapshot, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
+import { formulaSnapshot, formulaContextKey, formulaIssue, previewFormula, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
 import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
 import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
@@ -25,7 +26,7 @@ import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
 import { previewXlsxSmartFill } from '../ast/smartFill.js';
-import { copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, selectionRanges, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
+import { selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
   summarizeXlsxSelectionStyles, xlsxSelectionTransferConflicts } from '../ast/selectionView.js';
 import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
@@ -84,7 +85,7 @@ interface WorkbookAst {
     documentProperties?: DocumentFields;
     customWorkbookViews?: DocumentFields[];
     properties: { dateSystem?: '1900' | '1904' };
-    calculation?: { mode?: string };
+    calculation?: { mode?: string; calculationCompleted?:boolean };
     definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean }[];
   };
   worksheets: Map<string, { name?:string; properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
@@ -166,11 +167,27 @@ function sheetSparklines(ast: WorkbookAst, sheet: Sheet, values: PreviewSheet['s
       ...(Number.isFinite(min) ? { groupMinimum: min, groupMaximum: max } : {}) }));
   });
 }
+import { XlsxRowPages } from '../ast/rowPages.js';
+import { rowOffset } from '../ast/gridIndex.js';
+
+class IndexedViewRows extends Map<number,Row> {
+  constructor(private pages:XlsxRowPages,private source:Row[]){ super(); }
+  override get(index:number){
+    const at=rowOffset(this.pages.rows,index);
+    return this.pages.number(at)===index?this.source[at]:undefined;
+  }
+  override has(index:number){return !!this.get(index);}
+}
+
 function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: ReturnType<typeof workbookFormulaProjection>, sourcePath?: string) {
   const preview = ast.preview.workbook.sheets.find(source => source.id === sheet.id);
   const model = ast.worksheets.get(sheet.id);
+  const pages=model && 'pages' in model && model.pages instanceof XlsxRowPages ? model.pages : undefined;
   const rowEntries = new Map((!model || model.opaqueSource ? preview?.layout?.rows ?? [] : []).map(row => [row.row, row]));
-  for (const row of model?.rows ?? []) rowEntries.set(row.index, {
+  if(pages?.filter) {
+    for (const row of pages.rows) if(pages.hidden(row.index)) rowEntries.set(row.index,{row:row.index,hidden:true});
+  }
+  if(!pages) for (const row of model?.rows ?? []) rowEntries.set(row.index, {
     row: row.index, height: row.height ?? model?.format?.defaultRowHeight, hidden: row.hidden,
   });
   const layout: SheetLayout = {
@@ -184,9 +201,9 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   };
   const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
   const sourceRows: Row[] = preview?.rows ?? [];
-  const numberRows: Row[] = model ? projectXlsxNumberFormatRows(ast, model, sourceRows, ranges) : sourceRows;
-  const paintedRows: Row[] = projectXlsxConditionalRows(ast, model, numberRows);
-  const displayRows = !formula ? paintedRows : paintedRows.map(row => {
+  const numberRows: Row[] = model && !pages ? projectXlsxNumberFormatRows(ast, model, sourceRows, ranges) : sourceRows;
+  const paintedRows: Row[] = pages ? sourceRows : projectXlsxConditionalRows(ast, model, numberRows);
+  const displayRows = pages || !formula ? paintedRows : paintedRows.map(row => {
     const cells = row.cells.map(cell => {
       const key = sheet.id + '!' + cell.ref;
       const target = formula.hyperlinks.get(key);
@@ -202,8 +219,8 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     });
     return { ...row, cells };
   });
-  const rows = displayRows.filter(row => row.cells.length).slice().sort((a, b) => a.index - b.index);
-  for (const [row, height] of projectImplicitXlsxRowHeights(model, rows, ast.columnDigitWidth, metrics)) {
+  const rows = pages ? displayRows : displayRows.filter(row => row.cells.length).slice().sort((a, b) => a.index - b.index);
+  if(!pages) for (const [row, height] of projectImplicitXlsxRowHeights(model, rows, ast.columnDigitWidth, metrics)) {
     rowEntries.set(row, { ...rowEntries.get(row), row, height });
   }
   layout.rows = [...rowEntries.values()];
@@ -212,9 +229,9 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const sparkLimits = sparklines.reduce((limit, line) => ({ row: Math.max(limit.row, line.target?.row ?? 0),
     column: Math.max(limit.column, line.target?.column ?? 0) }), { row: 1, column: 1 });
   const maxRow = merges.reduce((last, merge) => Math.max(last, merge.endRow), Math.max(sparkLimits.row, preview?.maxRow ?? 0, rows.at(-1)?.index ?? 0));
-  const lastColumn = rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), Math.max(1, preview?.maxColumn ?? 0));
+  const lastColumn = pages?.last ?? rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), Math.max(1, preview?.maxColumn ?? 0));
   const maxColumn = merges.reduce((last, merge) => Math.max(last, merge.endColumn), Math.max(lastColumn, sparkLimits.column));
-  const filterVisibility = model && (model.autoFilter || model.filterVisibility || preview?.tables?.length) ? xlsxFilterVisibility(model) : undefined;
+  const filterVisibility = !pages && model && (model.autoFilter || model.filterVisibility || preview?.tables?.length) ? xlsxFilterVisibility(model) : undefined;
   const manualHiddenRows = filterVisibility ? [...filterVisibility.manual] : undefined;
   const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
     const { criteria } = column;
@@ -224,15 +241,15 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     return color ? { ...column, criteria:{ ...criteria,displayColor:'#'+color } } : column;
   }) };
   const usedCell = merges.reduce((index, merge) => ({ row: Math.max(index.row, merge.endRow), column: Math.max(index.column, merge.endColumn) }),
-    { row: Math.max(1, rows.at(-1)?.index ?? 0), column: rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), 1) });
+    { row: Math.max(1, rows.at(-1)?.index ?? 0), column: pages?.last ?? rows.reduce((last, row) => Math.max(last, row.cells.at(-1)?.column ?? 0), 1) });
   const axes = sheetAxes(layout);
   const view = model?.views?.[0];
-  const byIndex = new Map(rows.map(row => [row.index, row]));
+  const byIndex = pages ? new IndexedViewRows(pages,rows) : new Map(rows.map(row => [row.index, row]));
   const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables: preview?.tables ?? [],
     tabColor: preview?.tabColor, tabColorRgb: preview?.tabColorRgb, backgroundResourceId: preview?.backgroundResourceId,
     customProperties: model?.customProperties, customViews: model?.customViews,
     drawings: sheetDrawings(ast, sheet, preview?.drawings ?? []), sparklines, review: preview?.review,
-    spills: model?.cells.flatMap(cell => {
+    spills: pages ? [] : model?.cells.flatMap(cell => {
       const formula = cell.formula as { kind: string; range?: { reference: string } } | undefined;
       if (formula?.kind !== 'dynamicArray' || !formula.range) return [];
       const anchor = byIndex.get(cell.row)?.cells.find(item => item.ref === cell.reference);
@@ -241,7 +258,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     protection: model?.protection, protectedRanges: model?.protectedRanges, printSettings: preview?.printSettings, view, autoFilter, sortState:model?.sortState,
     paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
     manualHiddenRows, unattributedHiddenRows: filterVisibility ? [...filterVisibility.unattributed] : undefined,
-    outlineGroups: projectXlsxWorksheetOutline(model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
+    outlineGroups: projectXlsxWorksheetOutline(pages ? undefined : model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
     ignoredErrors: preview?.ignoredErrors,
     conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
@@ -279,14 +296,20 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     print: (selection?: string, image = false) => selection ? print(selection, image) : (printLayout ??= print()) };
 }
 
-const formulaProjections = new WeakMap<WorkbookAst,FormulaProjection|undefined>();
+const formulaProjections = new WeakMap<WorkbookAst,{
+  key:string; rtd?: XlsxFormulaEnvironment['rtd']; projection?:FormulaProjection
+}>();
 
 function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFormulaEnvironment): FormulaProjection|undefined {
-  if (formulaProjections.has(ast)) return formulaProjections.get(ast);
+  const key = formulaContextKey(formulaEnvironment);
+  const rtd = formulaEnvironment?.rtd;
+  const cached = formulaProjections.get(ast);
+  if (cached && cached.key === key && cached.rtd === rtd) return cached.projection;
   const offline = new Map<string,FormulaCacheState>();
   const shared = new Map<string,string>();
   let hasFormulas=false;
   for (const [sheetId,worksheet] of ast.worksheets) {
+    if('pages' in worksheet) continue;
     for (const cell of worksheet.cells) {
       if (!cell.formula) continue;
       const lexical = formulaText(cell) ?? '';
@@ -300,7 +323,7 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
     }
   }
   if (!hasFormulas) {
-    formulaProjections.set(ast,undefined);
+    formulaProjections.set(ast,{key,rtd});
     return;
   }
   const result = formulaSnapshot(ast,formulaEnvironment);
@@ -313,7 +336,7 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   const blocked = new Set(diagnostics.filter(item=>item.kind==='blocked').map(item=>item.sheetId+'!'+item.cell));
   for (const key of offline.keys()) if (!blocked.has(key)) offline.delete(key);
   const projection = {hyperlinks:result.hyperlinkTargets as Map<string,string>,shared,offline,issues};
-  formulaProjections.set(ast,projection);
+  formulaProjections.set(ast,{key,rtd,projection});
   return projection;
 }
 
@@ -453,13 +476,54 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'search') return searchXlsxWorkbook(views, ast.worksheets, ast.sharedStrings ?? [], request);
   const view = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
   if (!view) throw new Error('找不到工作表');
+  if (request.view==='drawing-hit') {
+    const viewport=request.viewport as Parameters<typeof sheetDrawingHit>[3];
+    const point=request.point as Parameters<typeof sheetDrawingHit>[4];
+    if (!viewport?.frozen || !point) throw new RangeError('Missing drawing viewport');
+    const drawings=view.outline.drawings;
+    for(let i=drawings.length-1;i>=0;i--) {
+      const drawing=drawings[i]!;
+      if (!drawing.anchor || drawing.hidden) continue;
+      const tree=drawing.tree as {transform?:{rotation?:number}}|undefined;
+      const hit=sheetDrawingHit(view.axes,drawing.anchor as Parameters<typeof sheetDrawingHit>[1],
+        Number(drawing.rotation??tree?.transform?.rotation??0),viewport,point);
+      if(hit) return {hit:{...hit,id:drawing.id,kind:drawing.kind,index:i,resourceDiagnostic:drawing.resourceDiagnostic}};
+    }
+    return {hit:null};
+  }
   if (request.view==='print-break-preview') return view.printBreakPreview(request);
   if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)),request.columnId,
     ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
     ast.workbook.properties.dateSystem, request.tableId);
   if (request.view === 'selection-summary') {
-    const summary = summarizeXlsxSelection(view.rows,request);
+    const manual=ast.workbook.calculation?.mode==='manual' && ast.workbook.calculation?.calculationCompleted===false;
     const model = ast.worksheets.get(view.outline.id);
+    if(request.windowed===true) {
+      const ranges=selectionRanges(request.ranges);
+      const start=Math.min(...ranges.map(r=>r.start.row));
+      const last=Math.max(...ranges.map(r=>r.end.row));
+      const from=Number(request.nextRow??start);
+      if (!Number.isInteger(from) || from<start || from>last) throw new RangeError('Invalid selection cursor');
+      let index=firstRowAt(view.rows,from),scanned=0,nextRow:number|undefined;
+      const window:Row[]=[];
+      while(index<view.rows.length) {
+        const row=view.rows[index++]!;
+        if(row.index>last) break;
+        if(window.length>=2048 || scanned+row.cells.length>16384) { nextRow=row.index; break; }
+        scanned+=row.cells.length;
+        window.push(row);
+      }
+      const totals=summarizeXlsxSelection(window,request,manual);
+      const resources=ast.textResources;
+      const formats=request.formats===true && model && resources && from===start;
+      const plain=model && 'pages' in model && model.pages instanceof XlsxRowPages;
+      const small=model && model.rows.length<=16384 && model.cells.length<=16384;
+      const styles=!formats?{}:plain?{mixedStyles:[]}:small?
+        {mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,sheetNumberFormatRanges(ast,view.outline.id))}
+        :{styleStatus:'deferred'};
+      return {...totals,...styles,scanned,nextRow};
+    }
+    const summary = summarizeXlsxSelection(view.rows,request,manual);
     const resources = ast.textResources;
     return request.formats===true && model && resources
       ? {...summary,mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,
@@ -504,13 +568,6 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'selection-fill') return planXlsxFill(view.byIndex,view.axes,ast.workbook.properties.dateSystem ?? '1900',request);
   if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);
   if (request.view === 'selection-copy') return copyXlsxSelection(view.byIndex, view.axes, request);
-  if (request.view === 'selection-reference') {
-    const count = selectionRanges(request.ranges).reduce((total, { start, end }) =>
-      total + (end.row - start.row + 1) * (end.column - start.column + 1), 0);
-    if (request.materialize !== true || count > 4000) return {};
-    const ranges = request.ranges as string[];
-    return { text: ranges.map(range => copyXlsxSelection(view.byIndex, view.axes, { ranges: [range], includeHidden: true }).text).join('\n\n') };
-  }
   if (request.view === 'print') {
     const selection = typeof request.range === 'string' ? request.range : undefined;
     if (selection && !sheetRange(selection)) throw new RangeError('Invalid XLSX print selection');
@@ -526,7 +583,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const mergeAnchors = merges.flatMap(merge => rowSet.has(merge.startRow) && page.columnSet.has(merge.startColumn)
       ? [] : anchorOf(view.byIndex, merge));
     const { columnSet, ...surface } = page;
-    return { ...surface, cells, merges, mergeAnchors, count: layout.count };
+    const objects=request.image===true ? [] : pageObjects(page,view.axes,view.outline.drawings);
+    return { ...surface, cells, merges, mergeAnchors, ...(objects.length && {objects}), count: layout.count };
   }
   function coordinate(field: string, maximum: number): number {
     const value = request[field];
@@ -540,9 +598,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   const columnEnd = Math.min(sheetLimits.columns, columnStart + coordinate('columnCount', sheetLimits.columns) - 1);
   const rows: Row[] = [];
   const textNeighbors: Cell[] = [];
-  let returned = 0;
+  let returned = 0, scanned = 0;
   for (let index = firstRowAt(view.rows,rowStart); index < view.rows.length && view.rows[index]!.index <= rowEnd; index++) {
     const row = view.rows[index]!;
+    scanned+=row.cells.length;
+    if(scanned>1048576) throw Object.assign(new RangeError('工作表窗口扫描量超过上限，请缩小窗口'),{code:'XLSX_GRID_SCAN_LIMIT'});
     const cells = row.cells.filter(cell => cell.column >= columnStart && cell.column <= columnEnd);
     returned += cells.length;
     if (returned > 100_000) throw new RangeError('工作表窗口超过单次读取上限');
@@ -568,7 +628,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ? compareGridRows(rows,peer.rows,rowStart,rowEnd,columnStart,columnEnd) : [];
   const pagination = request.includePageBreaks===true ? view.print() : undefined;
   const pageWindow = {top:rowStart,bottom:rowEnd,left:columnStart,right:columnEnd};
-  return { rows: appendBlankFormats(rows, view.ranges, rowStart, rowEnd, columnStart, columnEnd, returned + mergeAnchors.length),
+  return { ...(request.measured===true && {scanned,returned}), rows: appendBlankFormats(rows, view.ranges, rowStart, rowEnd, columnStart, columnEnd, returned + mergeAnchors.length),
     ...(differences.length ? { differences } : {}),
     ...(mergeAnchors.length ? { mergeAnchors } : {}), ...(textNeighbors.length ? { textNeighbors } : {}),
     ...(pagination ? {pageBreaks:pagination.boundaries(pageWindow),printPages:pagination.pageRegions(pageWindow)} : {}),

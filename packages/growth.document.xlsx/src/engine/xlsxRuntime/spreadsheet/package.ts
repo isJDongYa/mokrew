@@ -5,7 +5,8 @@ import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart, } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { indexedGrid } from './gridSource.js';
+import { inspectXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
 const TRANSITIONAL_DOCUMENT_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const STRICT_DOCUMENT_RELATIONSHIPS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const MICROSOFT_OFFICE_RELATIONSHIPS = 'http://schemas.microsoft.com/office/2006/relationships';
@@ -74,7 +75,8 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
         const relationship = matches[0];
         const kind = sheetKindForRelationship(relationship.type, profile, name);
         const partPath = requiredInternalPart(entries, relationship, `${kind} ${name}`);
-        assertSheetPartRoot(readPart, partPath, kind, profile);
+        const grid = kind === 'worksheet' && !entries[xlsxXmlPartReader]?.(partPath) && indexedGrid(entries.get(partPath));
+        assertSheetPartRoot(grid ? () => grid.header() : readPart, partPath, kind, profile);
         if (kind !== 'macroSheet') return Object.freeze({ relationshipId, name, kind, partPath });
         const macroLocale = relationship.type.endsWith('/xlIntlMacrosheet') ? 'international' : 'local';
         if (ooxmlContentTypeForPart(packageModel.contentTypes, partPath) !== XLSX_MACROSHEET_CONTENT_TYPES[macroLocale]) {
