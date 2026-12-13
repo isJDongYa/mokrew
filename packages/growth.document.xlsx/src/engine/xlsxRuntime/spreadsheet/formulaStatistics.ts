@@ -34,9 +34,12 @@ export function distributionStatistic(name: string, values: readonly number[]): 
   }
   const minimum = name === 'KURT' ? 4 : name.startsWith('SKEW') ? 3 : 1;
   if (count < minimum) return '#DIV/0!';
-  const scale = scaleOf(values);
-  const mean = values.reduce((sum, value) => sum + value / scale, 0) / count;
-  const delta = (value: number) => value / scale - mean;
+  // Subtract a nearby origin *before* scaling. Dividing a tightly clustered
+  // series by a large common offset first destroys its low-order differences.
+  const origin=values.every(value=>Number.isFinite(value-values[0]!)) ? values[0]! : 0;
+  const scale=values.reduce((m,value)=>Math.max(m,Math.abs(value-origin)),0)||1;
+  const mean=values.reduce((sum,value)=>sum+(value-origin)/scale,0)/count;
+  const delta=(value:number)=>(value-origin)/scale-mean;
   if (name === 'AVEDEV') return values.reduce((sum, value) => sum + Math.abs(delta(value)), 0) / count * scale;
   if (values.every(value => value === values[0])) return '#DIV/0!';
   const population = name === 'SKEW.P';

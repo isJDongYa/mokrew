@@ -13,6 +13,9 @@ const SPILL_PRECEDENCE = 110;
 const TABLE_SECTIONS = new Map([['#all', 'all'], ['#data', 'data'], ['#headers', 'headers'], ['#totals', 'totals'], ['#this row', 'thisRow']]);
 
 export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
+    definition('MIDB', 'text', 3, 3, 'Substring by East Asian byte position'),
+    definition('RIGHTB', 'text', 1, 2, 'Rightmost characters by East Asian byte length'),
+    definition('PHONETIC', 'text', 1, 1, 'Phonetic guides from a local reference'),
     definition('ABS', 'math', 1, 1, 'Absolute value'),
     definition('AND', 'logical', 1, 255, 'True when every argument is true'),
     definition('AVERAGE', 'statistical', 1, 255, 'Arithmetic mean'),

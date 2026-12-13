@@ -12,7 +12,7 @@ const base=new URL('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/
 const guarded = [
   'parseXlsxWorkbookAst','compileXlsxArchive','materializeXlsxWorkbookAst',
   'writeXlsxWorkbookChanges','writeXlsxPartTree','readWorkbookView','xlsxXmlPartBytes','serializeXlsxXmlTree',
-  'readXlsxAgentView','readXlsxAgentSelection','applyXlsxTransaction',
+  'readXlsxAgentView','readXlsxAgentSelection','applyXlsxTransaction','compatibilityPage','sheetDependencies',
 ];
 const instrumented = new Set();
 const trace = [];
@@ -23,7 +23,7 @@ let action = '';
 // disk patch, mocked workbook or replacement parser is involved.
 globalThis.traceXlsxBoundary = name => {
   trace.push([phase,action,name]);
-  if (phase === 'read' && !['readXlsxAgentView','readXlsxAgentSelection'].includes(name) ||
+  if (phase === 'read' && !['readXlsxAgentView','readXlsxAgentSelection','compatibilityPage','sheetDependencies'].includes(name) ||
       phase === 'edit' && name !== 'applyXlsxTransaction') {
     throw new Error([phase,action,name].join(' / '));
   }
@@ -56,7 +56,16 @@ test('XLSX-K-006/007/009/151 reads and domain edits cannot reparse, render or em
     action=args.xlsx?.scope ?? (args.sheet ? 'legacy sheet' : 'default');
     const at=trace.length;
     const result=await readWorkbookAst(args,source,request=>format.project(source.id,request));
-    assert.deepEqual(trace.slice(at),[['read',action,'readXlsxAgentView']]);
+    // The change journal lives inside the active session and reads no document contents.
+    if (action==='changeLog') {
+      assert.deepEqual(trace.slice(at),[]);
+      assert.equal(result.xlsx.scope,action);
+      assert.equal(result.xlsx.gap,false);
+    } else {
+      const reader=action==='compatibility'?'compatibilityPage':
+        action==='dependencies'&&!args.xlsx.cell?'sheetDependencies':'readXlsxAgentView';
+      assert.deepEqual(trace.slice(at),[['read',action,reader]]);
+    }
     return result.xlsx;
   };
   phase='read';
@@ -66,6 +75,9 @@ test('XLSX-K-006/007/009/151 reads and domain edits cannot reparse, render or em
     {scope:'overview'},{scope:'sheet',sheetId:first},{scope:'range',sheetId:first,range:'B:C'},
     {scope:'cell',sheetId:first,cell:'C4'},{scope:'search',query:'SUM',target:'formula'},
     {scope:'names'},{scope:'tables',sheetId:first},{scope:'objects',sheetId:second},
+    {scope:'compatibility'},{scope:'dependencies',sheetId:first},{scope:'dependencies',sheetId:first,cell:'C4'},
+    {scope:'changeLog',since:0},
+    {scope:'calculation',sheetId:first,cell:'C4'},
     {scope:'extensions'},{scope:'diagnostics'},{scope:'package'},{scope:'package',part:'xl/workbook.xml'},
   ]) await read({xlsx});
   await assert.rejects(read({view:'workbench'}),/AST/u);

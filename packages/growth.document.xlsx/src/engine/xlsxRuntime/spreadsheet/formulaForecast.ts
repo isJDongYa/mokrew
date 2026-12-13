@@ -1,9 +1,10 @@
+import { xlsxSerialToDateTime } from './dateSerial.js';
 import { gaussianQuantile } from './distributionMath.js';
 import { sumNumbers } from '../ast/accumulator.js';
 
 // Local additive exponential smoothing. Missing observations are interpolated
 // only after duplicate timestamps have been collapsed.
-export type ForecastInput={values:number[];times:number[];target?:number;metric?:number;
+export type ForecastInput={dateSystem?:'1900'|'1904';values:number[];times:number[];target?:number;metric?:number;
   level?:number;period:number;fill:number;aggregation:number;signal?:AbortSignal;cache?:ForecastCache};
 type Fit={level:number;trend:number;season:number[];errors:number[];loss:number;alpha:number;beta:number;gamma:number};
 type ForecastEntry={grid:number[];requested:number;period:number;result?:Fit};
@@ -78,6 +79,32 @@ function fit(values:number[],period:number,signal?:AbortSignal) {
   }
   return best;
 }
+// Calendar axes cannot be inferred from a constant number of days. Only
+// normalize strictly monthly, quarterly or annual observations anchored
+// either to the same day of month or consistently to the last day.
+function calendarAxis(ordered:number[],target:number|undefined,dateSystem:'1900'|'1904'){
+  if(ordered.length<3||ordered[1]!-ordered[0]!<28||!ordered.every(Number.isInteger))return;
+  const month=(t:number)=>{
+    const d=xlsxSerialToDateTime(t,dateSystem);
+    if(d.kind==='timeOnly'||!d.year||!d.month||!d.day)throw new RangeError('Invalid month');
+    const leap=d.year===1900&&dateSystem==='1900'||(d.year%4===0&&d.year%100!==0||d.year%400===0);
+    const last=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31][d.month-1];
+    return {index:d.year*12+d.month,day:d.day,end:d.day===last};
+  };
+  try{
+    const points=ordered.map(month);
+    const end=points.every(p=>p.end);
+    if(!end&&!points.every(p=>p.day===points[0]!.day))return;
+    const indexes=points.map(p=>p.index);
+    if(!indexes.some((x,i)=>i>0&&[1,3,12].includes(x-indexes[i-1]!)))return;
+    if(target===undefined)return {indexes};
+    if(!Number.isInteger(target))return;
+    const goal=month(target);
+    if(end?!goal.end:goal.day!==points[0]!.day)return;
+    return {indexes,target:goal.index};
+  }catch{return;}
+}
+
 export function forecastSeries(input:ForecastInput):number|string {
   const {times,values,fill,aggregation,signal}=input;
   signal?.throwIfAborted();
@@ -93,14 +120,16 @@ export function forecastSeries(input:ForecastInput):number|string {
   });
   const ordered=[...groups.keys()].sort((a,b)=>a-b);
   if(ordered.length<2)return '#NUM!';
+  const calendar=input.dateSystem&&calendarAxis(ordered,input.target,input.dateSystem);
+  const axis=calendar?.indexes??ordered;
   let step=Infinity;
-  for(let i=1;i<ordered.length;i++)step=Math.min(step,ordered[i]!-ordered[i-1]!);
-  const length=Math.round((ordered.at(-1)!-ordered[0]!)/step)+1;
+  for(let i=1;i<ordered.length;i++)step=Math.min(step,axis[i]!-axis[i-1]!);
+  const length=Math.round((axis.at(-1)!-axis[0]!)/step)+1;
   if(!Number.isFinite(length)||length>100000||ordered.length<length*0.7)return '#NUM!';
   const grid:number[]=[];
-  for(const t of ordered){
+  for(const [index,t] of ordered.entries()){
     if((grid.length&1023)===0)signal?.throwIfAborted();
-    const slot=(t-ordered[0]!)/step, at=Math.round(slot);
+    const slot=(axis[index]!-axis[0]!)/step, at=Math.round(slot);
     if(Math.abs(slot-at)>1e-6)return '#NUM!';
     const end=aggregate(groups.get(t)!,aggregation), last=grid.at(-1)??end;
     const start=grid.length-1;
@@ -135,7 +164,7 @@ export function forecastSeries(input:ForecastInput):number|string {
     }))/errors.length;
     return [0,alpha,beta,gamma,scale?mae/scale:0,smape,mae,rmse][input.metric]??'#NUM!';
   }
-  const h=(input.target!-ordered.at(-1)!)/step;
+  const h=((calendar?.target??input.target)!-axis.at(-1)!)/step;
   if(!(h>=0))return '#NUM!';
   if(input.level!==undefined){
     if(!(input.level>=0&&input.level<1))return '#NUM!';

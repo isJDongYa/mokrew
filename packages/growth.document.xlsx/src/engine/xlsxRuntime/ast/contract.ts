@@ -1,3 +1,4 @@
+import { checkArgumentProfile,commandProfiles } from './commandProfiles.js';
 import { XLSX_COMMAND_CATALOG } from '../spreadsheet/commandProtocol.js';
 
 const additions = [
@@ -23,7 +24,7 @@ export const xlsxOwnership = Object.freeze({
   readOnly: Object.freeze(['sourceEntries','sourceParts','rawXml','xmlParts','workbookAst','sourceTree','gridEdits',
     'resourceHandle','sourceSpan','sourceSha256','changedNodeIds','dirtyNodeIds','changedParts','linkIndex','xml']),
 });
-const features = Object.freeze(['typedCells','astQueries','cellPreconditions','atomicBatches','preparedEdits','changePages','ruleDetails','objectFields','commandAvailability']);
+const features = Object.freeze(['typedCells','astQueries','cellPreconditions','atomicBatches','preparedEdits','changePages','ruleDetails','objectFields','commandAvailability','argumentProfiles','changeLog','calculation','compatibility','dependencies']);
 export const xlsxProtocol = Object.freeze({
   modelVersion:1, commandVersion:1, ownership:xlsxOwnership, accepts:Object.freeze([0,1]), features,
   limits:Object.freeze({ batch:1000, read:100, summary:32 }),
@@ -33,7 +34,8 @@ export const xlsxProtocol = Object.freeze({
 export function commandReadPolicy(kind:string) {
   if (['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(kind)) return 'replace' as const;
   if (['sheet.sortRange','sheet.filterRange','sheet.removeDuplicates','sheet.textToColumns',
-    'sheet.setAutoFilterColumn','sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable'].includes(kind)) return 'current' as const;
+    'sheet.setAutoFilterColumn','sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable',
+    'sheet.refreshPivotCache','sheet.revisePivotFields','sheet.filterPivotField','sheet.filterPivotSlicer','sheet.filterPivotTimeline'].includes(kind)) return 'current' as const;
   if (['sheet.copyCell','sheet.copyRange'].includes(kind)) return 'by-paste-mode' as const;
   if (['sheet.recalculate','workbook.recalculate','workbook.captureRtd'].includes(kind)) return 'recompute' as const;
   return 'checkpoint' as const;
@@ -42,6 +44,8 @@ export function commandReadPolicy(kind:string) {
 function validateFields(command:Record<string,unknown>) {
   const fail=(field:string):never=>{throw Object.assign(new TypeError('Invalid XLSX command field '+field),
     {code:'XLSX_INVALID_ARGUMENT',field,commandKind:command.kind})};
+  if(command.argumentProfile!==undefined || Array.isArray(command.requires)&&command.requires.includes('argumentProfiles'))
+    checkArgumentProfile(command,fail);
   const text=(key:string)=>{if(typeof command[key]!=='string'||!command[key])fail(key)};
   const scalar=(value:unknown)=>value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value);
   for (const key of xlsxOwnership.readOnly) {
@@ -104,21 +108,29 @@ export const xlsxCommands = Object.freeze([...new Set([
 ])].sort().map(kind => {
   const service = kind === 'workbook.copyWorksheetFrom';
   const restricted = kind === 'workbook.importWorksheet';
-  return Object.freeze({kind, readPolicy:commandReadPolicy(kind), headless: !service, human: !restricted, agent: !restricted,
+  const descriptor=XLSX_COMMAND_CATALOG.find((entry:{kind:string})=>entry.kind===kind);
+  const policy=commandReadPolicy(kind);
+  return Object.freeze({kind, readPolicy:policy, ...commandProfiles(kind),
+    versions:xlsxProtocol.accepts,permission:service?'read-source/write-target':restricted?'internal':'write',
+    calculation:descriptor?.invalidatesCalculation||policy==='recompute'?'invalidate':'check-dependencies',
+    writes:kind.startsWith('sheet.')?'worksheet-and-dependents':'workbook-and-dependents',
+    inverse:'transaction-snapshot',precondition:service?'source-and-target-revisions':'active-revision',
+     headless: !service, human: !restricted, agent: !restricted,
     ...(restricted ? {reason:'The document service resolves an authorized copyWorksheetFrom source.'}
       : service ? {reason:'Requires two authorized document sessions.'} : {})});
 }));
 
 // Version zero is the unversioned local history format. Both versions use
 // the same cell and range addressing. Never guess at required extensions.
-export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown},parentVersion?:number) {
+export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown; argumentProfile?:unknown},parentVersion?:number) {
   if (!command || typeof command.kind !== 'string') throw new TypeError('Invalid XLSX command');
   if (command.commandVersion !== undefined && command.commandVersion !== 0 && command.commandVersion !== 1 ||
     command.requires !== undefined && (!Array.isArray(command.requires) ||
       command.requires.some(x => typeof x !== 'string' || !features.includes(x)))) {
     throw Object.assign(new Error('Unsupported XLSX command version or required feature'), {code:'XLSX_UNSUPPORTED_PROTOCOL'});
   }
-  if (command.commandVersion===1 || parentVersion===1) validateFields(command);
+  if (command.commandVersion===1 || parentVersion===1 || command.argumentProfile!==undefined ||
+      Array.isArray(command.requires)&&command.requires.includes('argumentProfiles')) validateFields(command);
 }
 
 export function summarizeXlsxChange(change:{changed:boolean; changedParts?:string[]; changedNodeIds?:string[];referenceChanges?:readonly unknown[];imports?:readonly unknown[]}) {

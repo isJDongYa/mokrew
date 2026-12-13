@@ -93,6 +93,10 @@ function multiply([a, b]: Coordinates, [c, d]: Coordinates): Coordinates {
 }
 
 function squareRoot([x, y]: Coordinates): Coordinates {
+    if (x===0 && y!==0) {
+        const component=Math.sqrt(Math.abs(y))*Math.SQRT1_2;
+        return [component,Math.sign(y)*component];
+    }
     const scale = Math.max(Math.abs(x), Math.abs(y));
     if (!scale) return [0, 0];
     const root = Math.sqrt(scale) * Math.sqrt((Math.hypot(x / scale, y / scale) + Math.abs(x) / scale) / 2);

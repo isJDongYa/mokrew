@@ -296,11 +296,13 @@ define('ERFC ERFC.PRECISE', 1, erfc);
 
 export function isProbabilityFunction(name: string): boolean { return functions.has(name); }
 
-export function evaluateProbabilityFunction(name: string, values: (number | undefined)[]): number | '#VALUE!' | '#NUM!' {
+export function evaluateProbabilityFunction(name: string, values: (number | undefined)[]): number | '#VALUE!' | '#NUM!' | '#DIV/0!' {
     const spec = functions.get(name)!;
     if (values.length < spec.required || values.length > spec.required + spec.defaults.length) return '#VALUE!';
     const required = values.slice(0, spec.required);
     if (required.includes(undefined)) return '#VALUE!';
+    if (name==='CONFIDENCE.T' && interiorProbability(required[0]!) && required[1]!>0 && Math.trunc(required[2]!)===1)
+        return '#DIV/0!';
     const optional = spec.defaults.map((fallback, index) => values[spec.required + index] ?? fallback);
     const value = spec.calculate(...required as number[], ...optional);
     return Number.isFinite(value) ? value : '#NUM!';

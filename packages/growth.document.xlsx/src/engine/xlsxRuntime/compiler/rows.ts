@@ -8,12 +8,23 @@ function escapeXml(text:string){
 // Leave unmodified runs in their original lexical form. Only materialize
 // the affected rows when the caller explicitly requests output bytes.
 export function compileGrid(pages:XlsxRowPages, signal?:AbortSignal) {
-  const chunks:Buffer[]=[];
+  // Keep byte offsets for the unchanged runs. Decoding a 150 MiB run into
+  // a JS string, joining it and encoding it again doubles the peak RSS.
+  const chunks:(string|{from:number;to:number})[]=[];
+  let size=0;
   let text=pages.source.prefix;
+  function emit(){
+    if(!text)return;
+    size+=Buffer.byteLength(text);
+    chunks.push(text);
+    text='';
+  }
   let run=-1;
   function flush(end:number){
     if(run<0) return;
-    text+=pages.source.raw(run,end);
+    emit();
+    size+=pages.source.runLength(run,end);
+    chunks.push({from:run,to:end});
     run=-1;
   }
   for(let at=0;at<pages.rowCount;at++){
@@ -38,7 +49,7 @@ export function compileGrid(pages:XlsxRowPages, signal?:AbortSignal) {
       } else throw new TypeError('Unsupported XLSX grid content at '+cell.reference);
     }
     text+='</row>';
-    if(text.length>=1024*1024){chunks.push(Buffer.from(text));text='';}
+    if(text.length>=1024*1024)emit();
   }
   flush(pages.rowCount);
   const filter=pages.filter;
@@ -51,6 +62,13 @@ export function compileGrid(pages:XlsxRowPages, signal?:AbortSignal) {
     }
     text+='</worksheet>';
   } else text+=pages.source.suffix;
-  chunks.push(Buffer.from(text));
-  return chunks.length===1 ? chunks[0]! : Buffer.concat(chunks);
+  emit();
+  const output=Buffer.allocUnsafe(size);
+  let offset=0;
+  for(const chunk of chunks){
+    signal?.throwIfAborted();
+    offset+=typeof chunk==='string'?output.write(chunk,offset):pages.source.copyRun(chunk.from,chunk.to,output,offset);
+  }
+  if(offset!==size)throw new Error('XLSX row byte count mismatch');
+  return output;
 }

@@ -24,32 +24,38 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
     throw Object.assign(new Error('无法识别 XLSX 查询版本'),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
   if(includeCost!==undefined && typeof includeCost!=='boolean')throw new TypeError('includeCost 必须是布尔值');
   const saved = source.revision === undefined;
-  if(saved && (selector.scope==='changes'||selector.locator===true)) throw Object.assign(new Error('已保存文件没有活动会话变更记录'),{code:'XLSX_NO_SESSION'});
+  if(saved && (['changes','changeLog'].includes(String(selector.scope))||selector.locator===true)) throw Object.assign(new Error('已保存文件没有活动会话变更记录'),{code:'XLSX_NO_SESSION'});
   const origin = saved ? { kind: 'saved', version: source.version } :
     { kind: 'session', documentId: source.id, revision: source.revision, dirty: source.cursor !== source.cleanCursor };
-  const identity = digest(saved ? ['saved',source.path,source.version] : ['session',source.id,source.revision]);
+  const owner = saved ? ['saved',source.path,source.version] : ['session',source.id,source.revision];
   const stale = () => Object.assign(new Error('工作簿版本或查询条件已更改，请重新读取第一页'), { code: 'XLSX_STALE_READ' });
-  if (snapshot !== undefined && snapshot !== identity) throw stale();
   const query = Object.keys(selector).sort().map(key => [key,selector[key]]);
-  const token = (index: number) => index + '.' + digest([identity,query,index]);
+  // Validate the owner and selector before doing work. The second digest pins
+  // the native session across same-revision undo/replace and session reopen.
+  const prefix = (index:number) => index + '.' + digest([owner,query,index]).slice(0,22) + '.';
   let index = offset;
   if (cursor !== undefined) {
     if (typeof cursor !== 'string' || cursor.length > 80 || offset !== undefined) throw stale();
     const start = Number(cursor.split('.')[0]);
-    if (!Number.isSafeInteger(start) || start < 1 || token(start) !== cursor) throw stale();
+    if (!Number.isSafeInteger(start) || start < 1 || !cursor.startsWith(prefix(start))) throw stale();
     index = start;
   } else if (offset !== undefined && offset !== 0 && snapshot === undefined) {
     throw stale();
   }
-  const result = await project({ view: 'xlsx-agent-ast', selector: {
+  const result = await project({ view: 'xlsx-agent-ast', pinAst:!saved, selector: {
     ...selector, ...(index !== undefined ? { offset: index } : {}),
-  } }) as { kind?: string; xlsx?: Fields };
+  } }) as { kind?: string; xlsx?: Fields; astStamp?: unknown };
   if (result?.kind !== 'xlsx.ast-selection' || !result.xlsx) throw new Error('当前工作簿 AST 不可用');
+  const identity=digest([owner,result.astStamp]);
+  const token=(index:number)=>prefix(index)+digest([identity,query,index]).slice(0,32);
+  if(snapshot!==undefined && snapshot!==identity || cursor!==undefined && cursor!==token(Number(index)))throw stale();
   const page = result.xlsx;
   const cost=includeCost?{
     payloadBytes:Buffer.byteLength(JSON.stringify(page)),
     scanned:page.scanned??null,
-    dependencyQuery:['precedents','dependents','impact'].includes(String(selector.scope)),
+    scanLimit:selector.scanLimit??null,
+    measurement:page.scanned===undefined?'payload-only':'input-cells',
+    dependencyQuery:['precedents','dependents','impact','dependencies'].includes(String(selector.scope)),
     continuation:page.nextOffset===undefined?null:page.continuation??'page',
     truncated:page.truncated===true || page.nextOffset!==undefined,
   }:undefined;

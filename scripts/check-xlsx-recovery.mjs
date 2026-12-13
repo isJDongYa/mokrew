@@ -13,16 +13,16 @@ import {Store,atomicWrite,atomicWriteNew} from '../dist/tree/node_modules/@mokre
 const sample=join(resolve(process.argv[2]??'../../test_echo_code/test1'),'__echoink_document_fixtures__/xlsx/xlsx-05-formula-references-and-errors.xlsx');
 const localPassword='local-roundtrip-only';
 const sheet='workbook:sheet:2';
-function initialize(dir) {
+function initialize(dir,intercept={}) {
   const store=new Store(join(dir,'profile'));
   const tools=new Map(),native=create();
   const path=join(dir,'work.xlsx');
   const context={session:{id:'local',workspaceId:'xlsx-test',turns:[]},signal:new AbortController().signal};
   const docs=new Documents(store,{},{
-    path:(_,target)=>{assert.equal(target,path);return path;},
+    path:(_,target)=>{assert.equal(target,path);intercept.authorize?.();return path;},
     register:tool=>tools.set(tool.name,tool),
     plan:(_,retry,execute)=>({execute}),
-  },{...fs,atomicWrite,atomicWriteNew},store.vault,()=>native,()=>context);
+  },{...fs,atomicWrite:intercept.write??atomicWrite,atomicWriteNew},store.vault,()=>native,()=>context);
   const read=async id=>(await (await tools.get('document_read').prepare({id,xlsx:{scope:'cell',sheetId:sheet,cell:'B4'}},context)).execute()).value;
   return {path,context,store,docs,read,native,close:async()=>{await docs.close();store.close();}};
 }
@@ -137,6 +137,7 @@ for(const stage of ['compiled','staged','replaced','recorded','accepted']){
     const app=initialize(dir);
     try {
       app.docs.recover();
+      assert.deepEqual(fs.readdirSync(dir).filter(n=>/^\.[a-f0-9-]+\.tmp$/u.test(n)),[]);
       const [{id,pending}]=app.store.read().documents;
       assert.equal(pending,undefined);
       const restored=await app.read(id);
@@ -192,8 +193,7 @@ for(const variant of ['protected-copy','external'])for(const stage of ['compiled
         const data=fs.readFileSync(copy);
         assert.equal(data.subarray(0,8).toString('hex'),'d0cf11e0a1b11ae1');
         assert.deepEqual(fs.readFileSync(file),original);
-        for(const name of fs.readdirSync(dir).filter(n=>n.endsWith('.tmp')))
-          assert.equal(fs.readFileSync(join(dir,name)).subarray(0,8).toString('hex'),'d0cf11e0a1b11ae1');
+        assert.deepEqual(fs.readdirSync(dir).filter(n=>n.endsWith('.tmp')),[]);
         await app.docs.discard(id);
         assert.equal(fs.readdirSync(vault).length,0);
         const other=initializeReader(copy,data);
@@ -226,3 +226,79 @@ async function initializeReader(path,bytes,encrypted=true){
   try{return doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell:'B4'}}).xlsx.cell.value}
   finally{doc.close()}
 }
+
+test('K3-030 an existing or replaced staging file is never removed',t=>{
+ const dir=fs.mkdtempSync(join(tmpdir(),'mokrew-stage-test-'));
+ t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+ const stagingId='0d6c59bb-430f-4926-9ee5-4a3ffd67a6d4';
+ const tmp=join(dir,'.'+stagingId+'.tmp'),dest=join(dir,'out.xlsx');
+ fs.writeFileSync(tmp,'unrelated');
+ assert.throws(()=>atomicWrite(dest,'new',0o600,{stagingId,beforePublish(){}}),{code:'EEXIST'});
+ assert.equal(fs.readFileSync(tmp,'utf8'),'unrelated');
+ fs.unlinkSync(tmp);
+ assert.throws(()=>atomicWrite(dest,'new',0o600,{stagingId,beforePublish(){
+   fs.renameSync(tmp,tmp+'.moved');
+   fs.writeFileSync(tmp,'replacement');
+ }}),/Staged file changed/);
+ assert.equal(fs.readFileSync(tmp,'utf8'),'replacement');assert.equal(fs.existsSync(dest),false);
+});
+
+for(const fault of ['conflict','denied','ENOSPC']){
+ test('K3-030 final publish rechecks the target and permission · '+fault,async t=>{
+  const dir=fs.mkdtempSync(join(tmpdir(),'mokrew-publish-test-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const original=fs.readFileSync(sample),other=createXlsxDocumentSession('work.xlsx',original);
+  other.apply({kind:'sheet.setCell',sheet,cell:'B4',value:99});
+  const external=Buffer.from(other.serialize());other.close();
+  let permission=true;
+  const app=initialize(dir,{
+    authorize(){if(!permission)throw new Error('permission withdrawn');},
+    write(path,bytes,mode,guard){
+      if(!guard)return atomicWrite(path,bytes,mode);
+      return atomicWrite(path,bytes,mode,{...guard,beforePublish(identity){
+        if(fault==='conflict')atomicWrite(path,external,mode);
+        if(fault==='denied')permission=false;
+        if(fault==='ENOSPC')throw Object.assign(new Error('ENOSPC'),{code:'ENOSPC'});
+        guard.beforePublish(identity);
+      }});
+    }
+  });
+  try{
+   fs.writeFileSync(app.path,original);
+   const {id}=await app.docs.open({path:app.path},app.context);
+   await app.docs.mode(id,true);
+   await app.docs.command(id,{command:{kind:'sheet.setCell',sheet,cell:'B4',value:71}});
+   await assert.rejects(app.docs.save(id,undefined,app.context),fault==='conflict'?/外部修改/:fault==='denied'?/permission withdrawn/:/ENOSPC/);
+   permission=true;
+   assert.deepEqual(fs.readFileSync(app.path),fault==='conflict'?external:original);
+   assert.deepEqual(fs.readdirSync(dir).filter(item=>item.endsWith('.tmp')),[]);
+   const active=await app.read(id);
+   assert.equal(active.content.xlsx.cell.value,71);
+   assert.equal(active.content.xlsx.origin.dirty,true);
+  }finally{await app.close();}
+ });
+}
+
+test('K3-032 opening an old journal beyond the undo budget restores the exact cursor and a usable redo tail',async t=>{
+ const {createBlankXlsx}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/blank.js');
+ const format=create(),id='history-boundary',sheetId='workbook:sheet:1';
+ const set=value=>({kind:'sheet.setCell',sheet:sheetId,cell:'A1',value});
+ const history=Array.from({length:1029},(_,i)=>set(i+1));
+ const source={id,name:'bound.xlsx',path:'bound.xlsx',bytes:createBlankXlsx(),version:'test',revision:1029,cleanCursor:0,history};
+ const get=async()=> (await format.project(id,{view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell:'A1'}})).xlsx.cell.value;
+ t.after(()=>format.close(id));
+ await format.open({...source,cursor:2});
+ assert.equal(await get(),2);
+ assert.deepEqual(format.historyInfo(id),{undo:2,redo:1027,discarded:0});
+ assert.ok(format.redo(id));assert.equal(await get(),3);
+ assert.ok(format.undo(id));assert.equal(await get(),2);
+ assert.ok(format.redo(id));assert.ok(format.redo(id));assert.equal(await get(),4);
+ format.apply(id,set(2048));
+ assert.equal(format.redo(id),false);assert.equal(await get(),2048);
+ format.close(id);
+ await format.open({...source,cursor:1029});
+ assert.deepEqual(format.historyInfo(id),{undo:1024,redo:0,discarded:5});
+ for(let i=0;i<1024;i++)assert.ok(format.undo(id));
+ assert.equal(format.undo(id),false);assert.equal(await get(),5);
+ assert.deepEqual(format.historyInfo(id),{undo:0,redo:1024,discarded:5});
+});

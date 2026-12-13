@@ -1,9 +1,16 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/opc/package.mjs
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
+import { createHash } from 'node:crypto';
 import { constants, crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { zipCompressedPayload, zipDirectory } from './zipCentralDirectory.js';
+// Only verified, whole ZIP members from this process are eligible. Weak keys
+// let the original archive go with its session. Check both digests again at
+// output because callers can hold mutable views of either byte sequence.
+const payloadCache = new WeakMap();
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+const largePart = 16 * 1024 * 1024;
 const DEFAULT_ARCHIVE_LIMITS = Object.freeze({
     maxEntries: 20_000,
     maxCompressedBytes: 512 * 1024 * 1024,
@@ -171,7 +178,12 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             entries.set(normalized, bytes);
             if (onCompressedPart && physical?.compressedSize === compressedBytes && physical.compression === compression) {
                 const payload = zipCompressedPayload(input, physical);
-                if (payload) onCompressedPart(normalized, { payload, size: length, compression, crc: checksum });
+                if (payload && onCompressedPart === 'reuse-large') {
+                    if (length >= largePart && compression === 8 && payload.length < length) {
+                        payloadCache.set(bytes, { part: normalized, original: sha256(bytes), packed: sha256(payload),
+                          member: { payload, size: length, compression, crc: checksum } });
+                    }
+                } else if (payload) onCompressedPart(normalized, { payload, size: length, compression, crc: checksum });
             }
         }
     }
@@ -283,10 +295,13 @@ export function createOoxmlPartLookup(entries) {
     };
 }
 // Sampling bounds the extra work independently of the part's size. Only
-// omit the DEFLATE match search when it brings no compression benefit at
-// multiple locations (already-compressed media or high-entropy text).
-function fastArchivePart(bytes: Uint8Array) {
-    if (bytes.length < 16 * 1024 * 1024) return;
+// skip match search for near-incompressible data. On text with very little
+// repetition allow a bounded size tradeoff, otherwise keep normal DEFLATE.
+function fastArchivePart(bytes: Uint8Array, filename: string) {
+    if (bytes.length < largePart) return;
+    const prior = payloadCache.get(bytes);
+    if (prior?.part === filename && prior.original === sha256(bytes) && prior.packed === sha256(prior.member.payload))
+        return prior.member;
     const options = {level:1, strategy:constants.Z_HUFFMAN_ONLY};
     const size = 64 * 1024;
     let store = true;
@@ -295,7 +310,10 @@ function fastArchivePart(bytes: Uint8Array) {
         const sample = bytes.subarray(start,start+size);
         const reference = deflateRawSync(sample,{level:6}).length;
         const simple = deflateRawSync(sample,options).length;
-        if (simple > 1.02 * reference) return;
+        if (simple > (reference > size*.68 ? 1.10 : 1.02) * reference) {
+            const compressed = deflateRawSync(bytes,{level:3});
+            return {size:bytes.length, crc:crc32(bytes), compression:8, payload:compressed};
+        }
         if (simple < size || reference < size) store = false;
     }
     const payload = store ? bytes : deflateRawSync(bytes,options);
@@ -306,7 +324,7 @@ export function writeOoxmlArchive(entries, {adaptive=false}={}) {
     if (adaptive) {
         const prepared = new Map();
         for (const [filename, bytes] of entries) {
-            const part = fastArchivePart(bytes);
+            const part = fastArchivePart(bytes, filename);
             if (part) prepared.set(filename,part);
         }
         if (prepared.size) return writeArchiveWithPayloads(entries,prepared);

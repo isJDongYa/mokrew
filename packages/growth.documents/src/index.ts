@@ -8,7 +8,7 @@ import type { Trait } from '@mokrew/trait';
 import type { Wiring } from '@mokrew/growth';
 import type { GrowthContext } from '@mokrew/growth/module';
 export function start(wiring: Wiring, { store }: GrowthContext) {
-  const owner = new Documents(store, wiring.use(resources), wiring.use(toolkit), wiring.use({ ...file, operations: [...file.operations, 'atomicWriteNew'] }), wiring.use(managedCredential),
+  const owner = new Documents(store, wiring.use(resources), wiring.use(toolkit), wiring.use({ ...file, operations: [...file.operations, 'atomicWriteNew', 'lstatSync'] }), wiring.use(managedCredential),
     format => wiring.optional(documentEngine(format)), wiring.use(context).context, () => wiring.optional(scanPdfEngine), () => wiring.optional(printPdfEngine),
     () => wiring.optional(pdfSigningEngine), () => wiring.optional(pdfProtectionEngine), () => wiring.optional(createDocxEngine), () => wiring.optional(createXlsxEngine),
     () => wiring.optional(createPptxEngine), () => wiring.optional(createPdfEngine));

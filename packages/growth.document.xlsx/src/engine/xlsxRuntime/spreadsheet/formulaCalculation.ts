@@ -57,6 +57,14 @@ const pairedSquares = new Map([
 const probabilityTests = new Map([['CHITEST', 'chi'], ['CHISQ.TEST', 'chi'], ['FTEST', 'f'], ['F.TEST', 'f'],
     ['TTEST', 't'], ['T.TEST', 't'], ['ZTEST', 'z'], ['Z.TEST', 'z']]);
 const cashFlowFunctions = new Set(['NPV', 'IRR', 'MIRR', 'XIRR', 'XNPV', 'FVSCHEDULE']);
+// Only explicit legacy owners may populate a fixed rectangle. A plain
+// formula with the same expression keeps its scalar context. IF returns
+// one branch directly, so its array-producing branches matter here too.
+function fixedMatrixExpression(node,depth=0){
+    if(node?.kind!=='call'||depth>32)return false;
+    if(node.name==='IF')return node.arguments.slice(1).some(arg=>fixedMatrixExpression(arg,depth+1));
+    return node.name==='MUNIT'||matrixFunctions.has(node.name);
+}
 const matrixFunctions = new Set(['TRANSPOSE', 'FREQUENCY', 'MDETERM', 'MINVERSE', 'MMULT', 'PROB', 'LINEST', 'LOGEST', 'TREND', 'GROWTH']);
 const databaseAggregates = new Map([
     ['DAVERAGE', 'AVERAGE'], ['DMAX', 'MAX'], ['DMIN', 'MIN'], ['DPRODUCT', 'PRODUCT'],
@@ -243,7 +251,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
             formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
             formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','MODE.MULT'].includes(formula.ast.name));
-        const legacy = formula.cell.formula.kind === 'array' && formula.ast?.kind === 'call' && matrixFunctions.has(formula.ast.name);
+        const legacy = formula.cell.formula.kind === 'array' && fixedMatrixExpression(formula.ast);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;
         const { start, end } = typeof sourceRange === 'string' ? parseXlsxCellRangeReference(sourceRange) : sourceRange;
@@ -294,7 +302,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock.now() } : undefined;
     const hyperlinkTargets = new Map();
     const context = {
-        workbook, sharedStrings, formulas, results, storedValue, state, order, diagnostics, sheetById, referenceContext,
+        workbook, sharedStrings, formulas, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(),
         forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
@@ -374,6 +382,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         graph,
         reverseGraph,
         dependencyAreas,
+        solverReports: context.solverReports,
         order: Object.freeze([...order]),
         targets: Object.freeze(active),
         metrics: Object.freeze({ reusedBindings: Boolean(reuse), parsedFormulas, indexedCells:cells.size,
@@ -862,6 +871,10 @@ function createFormulaArray({name,arguments:args},current,context) {
 }
 
 const seriesNames=new Set(['FORECAST.ETS','FORECAST.ETS.CONFINT','FORECAST.ETS.STAT','FORECAST.ETS.SEASONALITY']);
+function recordSolver(current,context,details) {
+    if(context.solverReports?.size<65536 && context.cell?.reference)
+        context.solverReports.set(cellKey(current.sheet.id,context.cell.reference),Object.freeze(details));
+}
 function calculateSeries(ast,current,context) {
     const stat=ast.name==='FORECAST.ETS.STAT', period=ast.name==='FORECAST.ETS.SEASONALITY';
     const interval=ast.name==='FORECAST.ETS.CONFINT';
@@ -876,10 +889,12 @@ function calculateSeries(ast,current,context) {
     const times=vector(data+1), values=vector(data);
     if(times.some(Number.isNaN)||values.some(Number.isNaN))return error('#VALUE!');
     if(stat&&!(arg(2)>=1&&arg(2)<=8))return error('#NUM!');
-    const result=forecastSeries({times,values,target:stat||period?undefined:arg(0),
+    const result=forecastSeries({times,values,dateSystem:context.workbook.properties.dateSystem,target:stat||period?undefined:arg(0),
         metric:period?0:stat?arg(2):undefined,level:interval?arg(3,0.95):undefined,
         period:period?1:arg(options,1),fill:arg(options+(period?0:1),1),
         aggregation:arg(options+(period?1:2),1),signal:context.signal,cache:context.forecastCache});
+    recordSolver(current,context,{name:ast.name,model:'additive-ETS-v2',status:typeof result==='number'?'computed':result,
+      period:context.forecastCache?.entry?.period,observations:values.length});
     return typeof result==='number'?finiteNumber(result):error(result);
 }
 
@@ -1175,7 +1190,7 @@ function evaluateCall(ast, current, context) {
         if (parameters.some((value, index) => value === undefined && ast.arguments[index].kind !== 'missing')) return error('#VALUE!');
         if (isBondFunction(ast.name)) return numericStatistic(evaluateBondFunction(ast.name, parameters, context.workbook.properties.dateSystem));
         if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, context.workbook.properties.dateSystem));
-        if (isFinanceFunction(ast.name)) return numericStatistic(evaluateFinanceFunction(ast.name, parameters));
+        if (isFinanceFunction(ast.name)) return numericStatistic(evaluateFinanceFunction(ast.name, parameters,details=>recordSolver(current,context,details)));
         return numericStatistic(evaluateProbabilityFunction(ast.name, parameters));
     }
     const math = evaluateXlsxMath(ast.name, numbers);
@@ -1778,6 +1793,8 @@ function evaluatePhonetic(arguments_, current, context) {
     const string = content?.kind === 'sharedString' ? context.sharedStrings[content.index]
         : content?.kind === 'inlineString' ? content.value : undefined;
     if (string?.phoneticRuns?.length) return text(string.phoneticRuns.map(run => run.text).join(''));
+    // Numeric cells have no phonetic text. Preserve an actual error value.
+    if (!cell?.formula && content?.kind === 'number') return text('');
     const value = evaluateCell(cellKey(sheetId, reference), context);
     return value.kind === 'error' ? value : text(toText(value));
 }

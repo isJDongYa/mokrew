@@ -15,7 +15,7 @@ export function openXlsxPackage(input: Uint8Array, limits = {}, signal?:AbortSig
   const entries = readOoxmlArchive(input, limits, (entry: WorkbookZipEntry) => {
     signal?.throwIfAborted();
     physicalEntries.push(Object.freeze(entry));
-  },undefined,deferResources ? (name:string,size:number)=>size>=128*1024 &&
+  },'reuse-large',deferResources ? (name:string,size:number)=>size>=128*1024 &&
     /\.(?:png|jpe?g|gif|bmp|webp|emf|wmf|tiff?|mp[34]|wav|bin)$/iu.test(name) : undefined) as Map<string, Uint8Array>;
   return { entries, physicalEntries: Object.freeze(physicalEntries) };
 }

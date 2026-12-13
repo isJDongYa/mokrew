@@ -83,6 +83,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     skipDataTables: (selection.automatic || selection.references !== undefined) && ast.workbook.calculation?.mode === 'autoNoTable',
   });
   if (plan) dependencyPlans.set(ast,plan);
+  options.traceCalculation?.(calculation, selection);
   const metrics = calculation.metrics;
   const targets = new Set(calculation.targets);
   const targeted = metrics.reusedBindings ? Map.groupBy(calculation.targets,key => key.slice(0,key.lastIndexOf('!'))) : undefined;

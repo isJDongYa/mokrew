@@ -129,8 +129,11 @@ const xlsxAgentSelectorSchema = {
   additionalProperties: false,
   description: '读取 XLSX 当前工作副本。先读 overview 获取工作表节点 ID，再指定工作表、区域或搜索条件。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact', 'changes', 'details', 'field', 'object', 'availability'] },
+    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact', 'changes', 'details', 'field', 'object', 'availability', 'changeLog', 'calculation', 'compatibility', 'dependencies'] },
     section: { type: 'string', enum: ['nodes','parts','references','imports'], description: 'changes 查询当前已发布变更的明细类型。' },
+    since: {type:'integer',minimum:0,description:'changeLog 从指定的 AST 发布代次之后开始读取，超出保留范围时重新获取完整快照。'},
+    scanLimit: {type:'integer',minimum:1,maximum:16384},
+    maxBytes: {type:'integer',minimum:1024,maximum:1048576},
     locator: {type:'boolean',description:'活动文档单格查询可返回当前代次的 precondition。将它放入下一条命令的 preconditions 数组，变更后重新读取。'},
     parameters: {type:'object',description:'availability 的单格或区域参数，用于估计本次命令需要展开多少单元格。'},
     includeCost: {type:'boolean',description:'返回本页负载字节数、可测的扫描量和截断信息。'},
@@ -203,7 +206,7 @@ export interface DocumentEntry {
   password?: string;
   modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
-  pending?: { hash: string; path: string; cursor: number; wordBackup?: string };
+  pending?: { hash: string; path: string; cursor: number; wordBackup?: string; staging?: {id:string; dev:number; ino:number} };
 }
 
 export class Documents {
@@ -424,6 +427,13 @@ export class Documents {
     const written = historyFormat(entry.format) ? readWordVersion(pending.path, this.files) : undefined;
     const saved = written ? written.state === 'available' && written.file.version === pending.hash
       : this.files.existsSync(pending.path) && versionOf(this.files.readFileSync(pending.path)) === pending.hash;
+    const stage = pending.staging;
+    if (entry.format === 'xlsx' && stage && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(stage.id)) {
+      const file = join(dirname(pending.path), '.' + stage.id + '.tmp');
+      const stat = this.files.lstatSync(file, {throwIfNoEntry:false});
+      if (stat?.isFile() && stat.dev === stage.dev && stat.ino === stage.ino &&
+          versionOf(this.files.readFileSync(file)) === pending.hash) this.files.unlinkSync(file);
+    }
     if (pending.wordBackup) this.wordBackups.settle(pending.path, pending.wordBackup, saved);
     const result = this.store.write(next => {
       const document = next.documents!.find(item => item.id === entry.id)!;
@@ -533,7 +543,11 @@ export class Documents {
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
       saved: Boolean(peerDiskVersion),
     } : undefined;
-    return { ...display, dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
+    const window = entry.format === 'xlsx' ? this.engines.get(entry.id)?.provider.historyInfo?.(entry.id) : undefined;
+    return { ...display, dirty: entry.cleanCursor !== entry.cursor,
+      canUndo: entry.cursor > 0 && (!window || window.undo > 0),
+      canRedo: entry.cursor < this.historyLength(entry) && (!window || window.redo > 0),
+      ...(window?.discarded ? { historyWindow: window } : {}),
       ...(peerChanges ? { peerChanges } : {}) };
   }
 
@@ -1332,11 +1346,27 @@ export class Documents {
       if (wordBackup) this.wordBackups.settle(path, wordBackup, false);
       throw error;
     }
+    // Keep the temporary file identity in the crash record. A late editor or
+    // withdrawn grant must stop the publish even when serialization succeeded.
+    const stagingId = randomUUID();
+    const guard = entry.format !== 'xlsx' ? undefined : {
+      stagingId, beforePublish: (identity:{dev:number; ino:number}) => {
+        this.store.write(next => {
+          const request = next.documents!.find(item => item.id === id)?.pending;
+          if (!request || request.hash !== hash || request.cursor !== pending.cursor || request.path !== path)
+            throw externalChange();
+          request.staging = {id:stagingId, ...identity};
+        });
+        if (context && this.tools.path(context, destination, {mode:'write'}) !== path) throw externalChange();
+        if (entry.path === path && (!this.files.existsSync(path) ||
+            versionOf(this.files.readFileSync(path)) !== entry.version)) throw externalChange();
+      },
+    };
     try {
       if (path === entry.path) {
         const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
-        this.files.atomicWrite(path, bytes, mode);
-      } else this.files.atomicWriteNew(path, bytes, 0o644);
+        this.files.atomicWrite(path, bytes, mode, guard);
+      } else this.files.atomicWriteNew(path, bytes, 0o644, guard);
     } catch (error) {
       this.get(id);
       throw error;
@@ -1344,6 +1374,8 @@ export class Documents {
     const result = this.get(id);
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
+    if (entry.format === 'xlsx' && (result.path !== path || result.version !== hash || result.cleanCursor !== pending.cursor))
+      throw externalChange();
     if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id,output);
     return this.view(result);
   }

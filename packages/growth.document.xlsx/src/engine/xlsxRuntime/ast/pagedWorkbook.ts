@@ -49,6 +49,7 @@ export function recalculatePages(ast,selection,options) {
       // Eligibility is established when indexing. Every referenced coordinate
       // is on this row and therefore in the same calculation block.
       const block=calculateXlsxModel(ast.workbook,model,ast.sharedStrings,{...options,preserveUnavailable:true});
+      options.traceCalculation?.(block,selection);
       for (const key of ['targetedFormulas','evaluatedFormulas','parsedFormulas','indexedCells']) metrics[key]+=block.metrics[key];
       for(const cell of cells){
         if(!cell.formula) continue;
@@ -88,6 +89,7 @@ export function recalculatePages(ast,selection,options) {
       value=input?.value??0;
     }
     metrics.targetedFormulas++;metrics.evaluatedFormulas++;metrics.parsedFormulas++;
+    options.traceCalculation?.({targets:[],order:[id+'!'+cell.reference],unavailable:[],metrics:{evaluatedFormulas:1}},selection);
     if(cell.content?.kind==='number' && cell.content.value===value)continue;
     const content=Object.freeze({kind:'number',value});
     const nodeId='xlsx:cell:'+id+':'+cell.reference;

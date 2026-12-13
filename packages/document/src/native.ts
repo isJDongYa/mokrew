@@ -5,6 +5,7 @@ export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
   apply(command: DocumentFields): unknown;
   replay?(command: DocumentFields): unknown;
+  historyInfo?(): { undo: number; redo: number; discarded: number };
   undo(): boolean;
   redo(): boolean;
   serialize(): Uint8Array;
@@ -20,7 +21,7 @@ export type NativeSession = {
   outputReceipt?():unknown;
   close(): void;
 };
-interface LiveDocument { source: OpenDocument; native?: NativeSession }
+interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
 export type FormatDriver = {
   open(source: OpenDocument): Promise<NativeSession | undefined>;
   projection?(value: LiveDocument, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
@@ -53,7 +54,19 @@ export class NativeFormat implements DocumentEngine {
           else native.apply(command);
         }
         if (source.history.length === source.cleanCursor) (native.restoreCleanCursor ?? native.acceptSaved).call(native);
-        for (let i = source.history.length; i > source.cursor; i--) native.undo();
+        // Older journals can contain a redo tail larger than the live XLSX
+        // undo budget. Never silently reopen at a later position. Restore
+        // the prefix, then replay one journal record per explicit redo.
+        if (this.format==='xlsx' && native.historyInfo && native.replay && source.cursor>=0 &&
+            native.historyInfo().undo < source.history.length - source.cursor) {
+          native.close();
+          const prefix = await this.load({...source, history:source.history.slice(0,source.cursor)});
+          return {source, native:prefix.native, deferredRedo:source.cursor};
+        }
+        for (let i = source.history.length; i > source.cursor; i--) {
+          if (!native.undo() && this.format==='xlsx')
+            throw new Error('XLSX journal cannot restore the requested position');
+        }
       } catch (error) { native.close(); throw error }
     }
     return { source, native };
@@ -91,7 +104,17 @@ export class NativeFormat implements DocumentEngine {
   apply(id: string, command: DocumentFields): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
-    return native.apply(command);
+    const result = native.apply(command);
+    if (this.format==='xlsx' && result && typeof result==='object' && 'changed' in result && result.changed)
+      delete this.get(id).deferredRedo;
+    return result;
+  }
+  historyInfo(id:string) {
+    const current=this.live.get(id);
+    const info=current?.native?.historyInfo?.();
+    if(!info || !current)return;
+    const deferred=current.deferredRedo===undefined?0:current.source.history.length-current.deferredRedo;
+    return {undo:info.undo,redo:info.redo+deferred,discarded:info.discarded};
   }
   undo(id: string): boolean {
     const native = this.requireNative(id);
@@ -101,7 +124,13 @@ export class NativeFormat implements DocumentEngine {
   redo(id: string): boolean {
     const native = this.requireNative(id);
     native.assertEditable?.();
-    return native.redo();
+    if (native.redo()) return true;
+    const current=this.get(id);
+    const index=current.deferredRedo;
+    if(index===undefined || !native.replay || index>=current.source.history.length)return false;
+    native.replay(current.source.history[index]!);
+    current.deferredRedo=index+1;
+    return true;
   }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();

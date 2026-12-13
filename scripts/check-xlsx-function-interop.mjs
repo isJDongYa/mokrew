@@ -30,7 +30,8 @@ const sheet='workbook:sheet:1';
 const set=(cell,value,text)=>({kind:'sheet.setCell',sheet,cell,value,...(text && {formula:{kind:'normal',text}})});
 const options={clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};
 const path=file('WPS-函数复算.xlsx'),input=file('Mokrew-函数输入.xlsx');
-const local=xlsxFunctionInventory.filter(item=>item.support==='recalculate');
+// Freeze the historical 477-row fixture. New names have separate round-three vectors.
+const local=xlsxFunctionInventory.filter(item=>item.support==='recalculate' && !item.introduced);
 const grid=book=>new Map(book.ast().worksheets.get(sheet).cells.map(c=>[c.reference,c]));
 const value=(map,cell)=>{
   const v=map.get(cell)?.content;
@@ -90,7 +91,8 @@ if(mode==='prepare'){
   for(const [name,cell,formula] of rows){
     const a=value(actual,cell),b=value(w,cell);
     const difference=typeof a==='number' && typeof b==='number' ? Math.abs(a-b) : null;
-    const same=!!w.get(cell)?.formula && a!==null && (a===b || difference!==null && difference<=1e-9*Math.max(1,Math.abs(a),Math.abs(b)));
+    const same=!!w.get(cell)?.formula && actual.get(cell)?.content?.kind===w.get(cell)?.content?.kind &&
+      a!==null && (a===b || difference!==null && difference<=1e-9*Math.max(1,Math.abs(a),Math.abs(b)));
     if(!same) delta.push([name,a,b]);
     lines.push([name,cell,formula,value(before,cell),JSON.stringify(a),JSON.stringify(b),same?'是':'否',difference]);
   }

@@ -109,10 +109,8 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   function visit(name:string):void {
     if (parts.has(name)) return;
     const contentType=ooxmlContentTypeForPart(pack.contentTypes,name);
-    const payload=entries.get(name);
-    if (!payload || !contentType) throw new Error('工作表关联部件不可读取。');
-    bytes+=payload.length;
-    if (parts.size>=limits.parts || bytes>limits.bytes) throw new Error('工作表及其关联部件超出单次复制大小。');
+    if (!entries.has(name) || !contentType) throw new Error('工作表关联部件不可读取。');
+    if (parts.size>=limits.parts) throw new Error('工作表及其关联部件超出单次复制大小。');
     const part:TransferPart={name,contentType,base64:'',relationships:[]};
     parts.set(name,part);
     if (name.endsWith('.xml')) {
@@ -168,8 +166,16 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
           differentials[key]=serializeOoxmlXml({children:[copy]});
         }
       });
-      part.base64=Buffer.from(serializeOoxmlXml(document)).toString('base64');
-    } else part.base64=Buffer.from(payload).toString('base64');
+      const payload=Buffer.from(serializeOoxmlXml(document));
+      bytes+=payload.length;
+      if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
+      part.base64=payload.toString('base64');
+    } else {
+      const payload=entries.get(name)!;
+      bytes+=payload.length;
+      if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
+      part.base64=Buffer.from(payload).toString('base64');
+    }
     const set=rels.get(name) as {relationships:{id:string;type:string;targetMode:string;target:string;resolvedTarget:string}[]} | undefined;
     for (const relation of set?.relationships ?? []) {
       const kind=relation.type.slice(relation.type.lastIndexOf('/')+1);

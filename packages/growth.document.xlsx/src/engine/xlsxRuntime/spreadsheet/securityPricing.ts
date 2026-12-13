@@ -160,7 +160,8 @@ function annualSecurity(name: string, numbers: (number | undefined)[], system: D
     const basis = Math.trunc(numbers[basisIndex] ?? 0);
     if (start.serial >= end.serial || basis < 0 || basis > 4) return '#NUM!';
     const year = daysInYear(start, end, basis, system);
-    const time = countDays(start, end, basis, system) / year;
+    const days = countDays(start, end, basis, system);
+    const time = days / year;
     if (interestAtMaturity) {
         const issue = securityDate(numbers[2]!, system);
         const rate = numbers[3]!;
@@ -179,7 +180,12 @@ function annualSecurity(name: string, numbers: (number | undefined)[], system: D
         case 'DISC': return (second - first) / second / time;
         case 'INTRATE': case 'YIELDDISC': return (second - first) / first / time;
         case 'PRICEDISC': return second * (1 - first * time);
-        case 'RECEIVED': return second * time < 1 ? first / (1 - second * time) : '#NUM!';
+        case 'RECEIVED': {
+            // Form the denominator in days, before dividing. For 365/100
+            // the rounded year fraction can leave a false positive residual.
+            const remaining=year-second*days;
+            return remaining>0 ? first/(remaining/year) : '#NUM!';
+        }
         default: return '#VALUE!';
     }
 }

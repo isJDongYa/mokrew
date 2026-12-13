@@ -218,6 +218,9 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
   checkXlsxProtocol(command);
   if (command.kind === 'document.batch') assertXlsxOwnership(initial.ast,command);
   const mergeReview = [];
+  // A late observation can be rebased through one semantic operation without
+  // re-running volatile formulas or changing the reviewed candidate.
+  let handleStep, handleSteps = 0;
   options={...options,replaying,mergeReview:planValidation ? mergeReview : undefined};
   options.signal?.throwIfAborted();
   if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map(),options.cellLocator);
@@ -312,6 +315,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       working = prepareGrid(working,nested,filePath,options);
       const handles = working.handles;
       working = applyOne(working, nested, { filePath, options, calculateFeed, allocateObjectIdentity });
+      if (planValidation && working.result.changed) { handleStep=nested; handleSteps++; }
       if (handles?.size && working.result.changed) working.handles = advanceHandles(handles,nested,working.ast);
     } catch (error) {
       if (error && typeof error === 'object' && Object.isExtensible(error) && error.name !== 'AbortError') {
@@ -353,7 +357,9 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     }
     if (working.result.changed && ['workbook.moveDefinedNameScope','workbook.deleteDefinedName'].includes(nested.kind))
       retiredDefinedNames.add(nested.name.toLocaleLowerCase('und'));
-    if (working.result.changed && ['sheet.manageStructuredTable','sheet.sortRange','sheet.setPivotGroupCollapsed','sheet.filterPivotField','sheet.applyWhatIfScenario','sheet.applyGoalSeek','sheet.editFormulaGroup','workbook.upsertDefinedName',
+    if (working.result.changed && ['sheet.manageStructuredTable','sheet.sortRange','sheet.setPivotGroupCollapsed','sheet.filterPivotField',
+      'sheet.refreshPivotCache','sheet.revisePivotFields','sheet.filterPivotSlicer','sheet.filterPivotTimeline',
+      'sheet.createPivotTable','sheet.applyWhatIfScenario','sheet.applyGoalSeek','sheet.editFormulaGroup','workbook.upsertDefinedName',
       'workbook.moveDefinedNameScope','workbook.deleteDefinedName'].includes(nested.kind)
       && !String(nested.name ?? '').toLowerCase().startsWith('_xlnm.')) recalculateAll = true;
     if (working.result.changed && (['sheet.setAutoFilterColumn','sheet.setAutoFilter','sheet.filterRange'].includes(nested.kind)
@@ -426,7 +432,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     }
   }
   options.signal?.throwIfAborted();
-  return { working,result,validationIssues };
+  return { working,result,validationIssues,handleStep,handleSteps };
 }
 
 export function validateDocumentBatch(command) {

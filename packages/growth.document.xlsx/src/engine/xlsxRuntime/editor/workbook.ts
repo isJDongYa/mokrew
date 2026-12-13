@@ -1311,6 +1311,13 @@ function normalizeMutation(sheet, cell, content, formula, materializeKind, value
   });
 }
 
+// Shared with the read-only availability projection. Never build an edit draft here.
+export function validateScalarInput(ast, command) {
+  const [mutation] = cellMutations(ast, command);
+  validateXlsxTypedCellContent(mutation.content, mutation.formula, ast.sharedStrings.length,
+    ast.workbook.properties.dateSystem, mutation.cell);
+}
+
 function typedContent(value, formula) {
   if (value === null) return Object.freeze({ kind: 'blank' });
   if (typeof value === 'number') {

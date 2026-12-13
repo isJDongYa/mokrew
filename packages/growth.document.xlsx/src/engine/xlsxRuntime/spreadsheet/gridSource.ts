@@ -157,6 +157,15 @@ export class PlainGridSource {
   get count(){return this.#offsets[this.rowCount]!;}
   number(index:number){return this.#numbers[index]!;}
   offset(index:number){return this.#offsets[index]!;}
+  runLength(from:number,to:number){
+    if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||from>to||to>this.rowCount)throw new RangeError('Invalid row span');
+    return this.#positions[to]!-this.#positions[from]!;
+  }
+  copyRun(from:number,to:number,target:Buffer,offset:number){
+    const size=this.runLength(from,to);
+    if(offset<0||offset+size>target.byteLength)throw new RangeError('Invalid output buffer');
+    return this.#bytes.copy(target,offset,this.#positions[from],this.#positions[to]);
+  }
   raw(from:number,to:number){return this.#bytes.toString('utf8',this.#positions[from],this.#positions[to]);}
   get prefix(){return this.#bytes.toString('utf8',0,this.#positions[0]);}
   get suffix(){return this.#bytes.toString('utf8',this.#positions[this.rowCount]);}

@@ -179,7 +179,17 @@ export function planXlsxPivotRevision(ast,command,scope) {
       return item>=0&&field.sharedItemTypes?.[item]==='d'?{kind:'date',value}:scalar(value);
     })),
   });
-  const data=refresh ? captureXlsxPivotSource(ast,{sourceSheetId:source.id,range:cache.source.reference}) : fromCache();
+  let reference=cache.source.reference;
+  if(command.sourceRange!==undefined){
+    if(!refresh||scope||typeof command.sourceRange!=='string'||cache.source.definedName)
+      throw new Error('只能在工作表区域型缓存的完整刷新中调整源行数');
+    const prior=bounds(reference),next=bounds(command.sourceRange);
+    if(!next||!prior||next.start.row!==prior.start.row||next.start.column!==prior.start.column||
+      next.end.column!==prior.end.column||next.end.row<=prior.start.row)
+      throw new Error('调整透视源时请保留原表头、全部字段和至少一行数据');
+    reference=next.reference;
+  }
+  const data=refresh ? captureXlsxPivotSource(ast,{sourceSheetId:source.id,range:reference}) : fromCache();
   if(JSON.stringify(data.headers)!==JSON.stringify(cache.fields.map(field=>field.name)))
     throw new Error('The current source header row does not match this shared cache');
   if(data.records.some(record=>record.length!==data.headers.length)) throw new Error('The pivot cache records no longer match the source fields');

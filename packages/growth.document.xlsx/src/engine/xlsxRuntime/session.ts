@@ -13,7 +13,12 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/documen
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { checkXlsxProtocol, summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
-import { lookupCell } from './editor/handles.js';
+import { lookupCell, advanceHandles } from './editor/handles.js';
+import { validateScalarInput } from './editor/workbook.js';
+import { compatibilityPage,planCompatibility } from './ast/compatibility.js';
+import { analyzeWpsFormula } from './spreadsheet/wpsCompatibility.js';
+import { historyBudget, historyCharge } from './ast/historyBudget.js';
+import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
 import { openXlsxPackage } from './parser/package.js';
 import { gridExpansionPlan, applyXlsxTransaction, validateDocumentBatch, validationFingerprint } from './editor/transaction.js';
 import { parseXlsxWorkbookAst } from './parser/workbook.js';
@@ -26,6 +31,9 @@ import { readXlsxAgentSelection, readXlsxAgentView } from './ast/agentView.js';
 import { readXlsxRangeSharing } from './ast/shareRange.js';
 import { readXlsxSurveyIntake } from './editor/surveyIntake.js';
 import { readXlsxXmlMap } from './spreadsheet/xmlMappedFields.js';
+import { editXlsxSourceParts } from './editor/sourceTransaction.js';
+import { bindXlsxDomainEdits } from './opc/workbookPartEdits.js';
+import { sheetDependencies } from './ast/sheetDependencies.js';
 import { exportXlsxWorksheetCopy } from './spreadsheet/worksheetTransfer.js';
 import { readForeignClipboardSource, planForeignClipboardPaste } from './ast/foreignClipboard.js';
 import { auditXlsxWorkbook } from './spreadsheet/workbookAudit.js';
@@ -95,18 +103,26 @@ function openSession(filePath,originalBytes,options) {
     for(const id of next.keys()) expiredHandles.delete(id);
     handles=next;
   };
-  let pending;
+  let pending, observationConflict;
+  let verified;
+  let evaluationEpoch=0;
+  const publications=changeLog();
   const audit = [];
-  const historyLimit = options.historyLimit ?? Infinity;
+  const historyLimit = options.historyLimit ?? 1024;
   if (historyLimit !== Infinity && (!Number.isSafeInteger(historyLimit) || historyLimit < 1)) throw new RangeError('Invalid XLSX history limit');
-  const byteLimit = options.historyByteLimit ?? Infinity;
+  const byteLimit = options.historyByteLimit ?? 64 * 1024 * 1024;
   if (byteLimit !== Infinity && (!Number.isSafeInteger(byteLimit) || byteLimit < 0)) throw new RangeError('Invalid XLSX history byte limit');
   let restoringHistory = true;
   let historyBytes = 0;
+  const budget = historyBudget(options.historyBudgets);
+  const releaseHistory = item => {
+    historyBytes -= item.bytes;
+    budget.update(item.charge,-1);
+  };
   // The budget measures the actual binary encoding of replay inputs, including
   // image buffers. AST nodes are structurally shared and not charged per snapshot.
   const discardRedo = () => {
-    while (history.length > cursor) historyBytes -= history.pop().bytes;
+    while (history.length > cursor) releaseHistory(history.pop());
   };
   let historyOffset = 0;
   const retainedParts = new Set();
@@ -126,6 +142,8 @@ function openSession(filePath,originalBytes,options) {
   let saveEpoch=0;
   const publish = (result,direction) => {
     publication = {direction,result};
+    publications.append(validationGeneration,direction,result);
+    verified = undefined;
     receipt = undefined;
   };
   const approvalKey = randomBytes(32);
@@ -161,6 +179,16 @@ function openSession(filePath,originalBytes,options) {
   const updateHistorySnapshot = () => {
     if (history[cursor - 1]) history[cursor - 1] = Object.freeze({ ...history[cursor - 1], after: snapshot() });
     if (history[cursor]) history[cursor] = Object.freeze({ ...history[cursor], before: snapshot() });
+  };
+  // Read through a private source AST draft. Discard it after projecting;
+  // never compile the workbook as a side effect of a query.
+  const withSourceView = project => {
+    let result;
+    editXlsxSourceParts(documentAst.source.xmlParts, sourceEntries, draft => {
+      bindXlsxDomainEdits(draft,documentAst,options);
+      result = project(draft);
+    });
+    return result;
   };
   const materializedEntries = () => preserveCompatibility(materializeXlsxWorkbookAst(documentAst, sourceEntries, options));
   const restore = (value) => {
@@ -254,9 +282,10 @@ function openSession(filePath,originalBytes,options) {
     const ceiling = Math.max(issuedSheetIdCeiling, savedSheetIdCeiling);
     const baseAst = reserveXlsxWorkbookSheetIds(before.ast, ceiling);
     const objectIdentities = candidate?.objectIdentities ?? xlsxObjectIdentityAllocation(savedObjectSeed);
+    const calculation=candidate?.calculation ?? createCalculationRecord();
     const transaction = candidate?.transaction ?? applyXlsxTransaction({
       ...before, ast: baseAst,
-    }, command, { filePath, options:{...options,cellLocator}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
+    }, command, { filePath, options:{...options,cellLocator,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
       replaying, planValidation:planOnly });
     checkRevision({id:sessionId,generation});
     const { working, result: change, validationIssues } = transaction;
@@ -266,7 +295,8 @@ function openSession(filePath,originalBytes,options) {
         for (const action of command.kind==='document.batch' ? command.commands : [command])
           if (action.kind==='sheet.mergeCells') action.discardCoveredContent=true;
       }
-      pending = { token, command, generation, objectIdentities, transaction, actor };
+      pending = { token, command, generation, objectIdentities, transaction, actor, calculation };
+      observationConflict=undefined;
       return Object.freeze({token,generation,revision:historyOffset+cursor,
         status:validationIssues.some(item=>item.severity==='stop') ? 'blocked' : validationIssues.length ? 'confirmation' : change.changed ? 'ready':'unchanged',
         summary:summarizeXlsxChange(change),
@@ -285,10 +315,11 @@ function openSession(filePath,originalBytes,options) {
     }
     pending = undefined;
     if (!change.changed) {
+      if(calculation.ran)verified=calculation.finish(validationGeneration,++evaluationEpoch);
       if (replacement) {
         restore(before);
-        publish(replacement.result,'undo');
         validationGeneration += 1;
+        publish(replacement.result,'undo');
         cursor -= 1;
         discardRedo();
         return Object.freeze({ changed:true, changedParts:replacement.result.changedParts,
@@ -297,6 +328,7 @@ function openSession(filePath,originalBytes,options) {
       return Object.freeze({ changed: false, status:'unchanged',generation:validationGeneration,changedParts: Object.freeze([]), revision: historyOffset+cursor, summary:summarizeXlsxChange(change),
         ...(derived ? { rollback: () => undefined } : {}) });
     }
+    const charge = !derived && historyCharge(command,change);
     documentAst = working.ast;
     issuedSheetIdCeiling = Math.max(ceiling, xlsxWorkbookSheetIdCeiling(documentAst));
     validationGeneration += 1;
@@ -308,23 +340,25 @@ function openSession(filePath,originalBytes,options) {
       changedParts: Object.freeze([...new Set([...change.changedParts, baseAst.source.workbookPart])].sort()),
     });
     publish(result, derived ? 'derived' : 'apply');
+    if(calculation.ran)verified=calculation.finish(validationGeneration,++evaluationEpoch);
     if (!derived) {
       let stored = command;
       if (replacement) {
         stored = {...command,xlsxInteraction:{id:command.xlsxInteraction.id}};
         if (approval) stored.validationApproval = {...approval,command:validationFingerprint(stored)};
-        historyBytes -= history[cursor - 1].bytes;
-        history[cursor - 1] = Object.freeze({ before,after:snapshot(),command:stored,result,bytes:commandBytes });
+        releaseHistory(history[cursor - 1]);
+        history[cursor - 1] = Object.freeze({ before,after:snapshot(),command:stored,result,charge,bytes:commandBytes });
       } else {
         if (cleanCursor > cursor) cleanCursor = -1;
         discardRedo();
-        history.push(Object.freeze({ before, after: snapshot(), command, result, bytes:commandBytes }));
+        history.push(Object.freeze({ before, after: snapshot(), command, result, charge, bytes:commandBytes }));
         cursor += 1;
       }
       historyBytes += commandBytes;
-      while (history.length > historyLimit || historyBytes > byteLimit) {
+      budget.update(charge,1);
+      while (history.length > historyLimit || historyBytes > byteLimit || budget.exceeded()) {
         const expired = history.shift();
-        historyBytes -= expired.bytes;
+        releaseHistory(expired);
         for (const part of expired.result.changedParts) retainedParts.add(part);
         cursor--;
         historyOffset++;
@@ -352,8 +386,8 @@ function openSession(filePath,originalBytes,options) {
         active = false;
         if (!documentAst || pin !== validationGeneration || epoch !== saveEpoch) return;
         restore(before);
-        publish(result,'rollback');
         validationGeneration += 1;
+        publish(result,'rollback');
         history = historyBefore;
       },
     });
@@ -366,13 +400,49 @@ function openSession(filePath,originalBytes,options) {
     return Object.freeze({...state(),receiptVersion:1,outputHash,token});
   }
 
-  function compileSnapshot({mode='incremental',strict=true}={}) {
+  // An explicit compatibility export is an isolated AST transaction. It cannot
+  // mark the editable workbook saved or replace an existing save receipt.
+  function compileSnapshot({mode='incremental',strict=true,target,inspectCompatibility=false,
+      acceptFormulaTextChange=false}={}) {
+      const copy=target==='wps';
+      if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
       if (!['incremental','full'].includes(mode)) throw new TypeError('Invalid XLSX compilation mode');
       const planned = new Set(retainedParts);
       for (let i=0; i<cursor; i++) for (const part of history[i].result.changedParts) planned.add(part);
-      const ast = serializableAst();
+      let ast = serializableAst();
+      let inputs=sourceEntries;
       if (ast !== documentAst) planned.add(ast.source.workbookPart);
+      const compatibility=(copy||inspectCompatibility) ? planCompatibility(ast,options.formulaEnvironment?.locale,options.signal):undefined;
+      if(copy){
+        const {commands,report}=compatibility;
+        if (ast.source.signatureParts.length)throw Object.assign(new Error('Signed XLSX'),{code:'XLSX_SIGNED'});
+        if (report.blocked || report.incomplete || commands.length && report.readsFormula && !acceptFormulaTextChange)
+          throw Object.assign(new Error('兼容副本可能丢失公式或改变公式文本。请检查兼容性报告。'),
+            {code:'XLSX_WPS_UNSAFE_COPY',report});
+        if(commands.length){
+          const plan=applyXlsxTransaction({...snapshot(),ast},{kind:'document.batch',commands},{
+            filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
+            allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
+          if(plan.validationIssues.length) throw Object.assign(new Error('兼容转换需要重新验证输入'),{code:'XLSX_VALIDATION'});
+          // An independent evaluation of both ASTs is required even if the original
+          // cached value happens to agree with the proposed replacement.
+          const base=recalculateXlsxAst(ast,{},options).ast;
+          const variant=recalculateXlsxAst(plan.working.ast,{},options).ast;
+          for(const command of commands){
+            const key={sheetId:command.sheet,cell:command.cell};
+            const a=lookupCell(base,key),b=lookupCell(variant,key);
+            if(!a?.formula||!b?.formula||!a.content||a.content.kind!==b.content?.kind||
+                (a.content.value!==b.content.value&&!(a.content.kind==='number' && Number.isFinite(b.content.value)&&
+                 a.content.value!==0 && Math.abs((b.content.value-a.content.value)/a.content.value)<1e-12))||
+                a.content.code!==b.content.code)
+              throw Object.assign(new Error('兼容转换后的公式与原式结果不同'),{code:'XLSX_WPS_UNSAFE_COPY',...key});
+          }
+          ast=plan.working.ast;
+          inputs=plan.working.sourceEntries;
+          for(const path of plan.result.changedParts)planned.add(path);
+        }
+      }
       let report;
       const inspect = output => {
         report = xlsxCompileReport(originalEntries,output,planned,mode);
@@ -386,13 +456,15 @@ function openSession(filePath,originalBytes,options) {
           .filter(path=>parts.get(path)!==savedParts.get(path)).sort() : report.changed;
         report=Object.freeze({...report,baseline:'opened',savedGeneration,
           changedSinceSaved:Object.freeze(sinceSaved)});
-        return {bytes,report,revision:bindOutput(bytes,parts)};
+        if(compatibility)report=Object.freeze({...report,compatibility:{...compatibility.report,
+          rewritten:copy?compatibility.commands.map(c=>({sheetId:c.sheet,cell:c.cell})):[]}});
+        return copy ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts)};
       };
       if (originalBytes && mode === 'incremental' && ast === originalAst && sourceEntries === originalEntries) {
         inspect(originalEntries);
         return finish(Buffer.from(originalBytes));
       }
-      const bytes = compileXlsxArchive(ast,sourceEntries,options,{mode,preserveCompatibility,inspect});
+      const bytes = compileXlsxArchive(ast,inputs,options,{mode,preserveCompatibility,inspect});
       return finish(bytes);
     }
 
@@ -437,8 +509,19 @@ function openSession(filePath,originalBytes,options) {
       for (const [id,prior] of handles) if (sheetId === prior.sheetId && cell === prior.cell) return id;
       if (handles.size >= 4096) throw new RangeError('XLSX observed cell limit exceeded');
       const handle = nextDocumentGuid();
+      if (pending) {
+        const plan=pending.transaction;
+        if (plan.handleSteps>1 || pending.command.xlsxInteraction?.replace) {
+          // A batch may delete a cell and then create another one at its address.
+          observationConflict=pending.token;
+          pending=undefined;
+        } else {
+          const observed=new Map([[handle,address]]);
+          const next=plan.handleStep ? advanceHandles(observed,plan.handleStep,plan.working.ast) : observed;
+          plan.working={...plan.working,handles:new Map([...plan.working.handles,...next])};
+        }
+      }
       handles = new Map(handles).set(handle,address);
-      pending = undefined;
       updateHistorySnapshot();
       return handle;
     },
@@ -460,6 +543,8 @@ function openSession(filePath,originalBytes,options) {
     },
     commit(token, {approved=false}={}) {
       checkRevision();
+      if (token && token===observationConflict) throw Object.assign(new Error('新的跟踪单元格需要重新预演批量操作'),{
+        code:'XLSX_STALE_PLAN',cause:'observation-registered',retryable:true});
       if (!pending || token !== pending.token || pending.generation !== validationGeneration)
         throw Object.assign(new Error('XLSX edit plan has expired'),{code:'XLSX_STALE_PLAN'});
       return mutate(pending.command,{candidate:pending,approved:approved === true,actor:pending.actor});
@@ -467,8 +552,8 @@ function openSession(filePath,originalBytes,options) {
     layoutDiagnostics() {
       return structuredClone(options.layoutMetrics?.substitutions?.() ?? []);
     },
-    historyInfo() {
-      return Object.freeze({bytes:historyBytes,byteLimit,undo:cursor,redo:history.length-cursor,discarded:historyOffset});
+    historyInfo({breakdown=false}={}) {
+      return Object.freeze({...(breakdown && budget.inspect()),bytes:historyBytes,byteLimit,historyLimit,undo:cursor,redo:history.length-cursor,discarded:historyOffset});
     },
     auditTrail() {
       return audit.slice();
@@ -632,6 +717,40 @@ function openSession(filePath,originalBytes,options) {
         return {...page,expected:{id:sessionId,generation:validationGeneration,environmentRevision}};
       }
       if (request.view === 'xlsx-agent-ast') {
+        const selector=request.selector;
+        if(request.pinAst || selector?.maxBytes!==undefined) {
+          const {maxBytes,...inner}=selector??{};
+          if(maxBytes!==undefined&&(!Number.isSafeInteger(maxBytes)||maxBytes<1024||maxBytes>1048576))
+            throw new RangeError('Invalid XLSX page byte budget');
+          const view=session.readWorkbookView({...request,pinAst:false,selector:inner});
+          if(maxBytes!==undefined && Buffer.byteLength(JSON.stringify(view.xlsx))>maxBytes)
+            throw Object.assign(new RangeError('本页超出字节预算，请减少 limit 或缩小范围'),{code:'XLSX_READ_BUDGET'});
+          // Only the calculation report changes on a same-value explicit calculation.
+          // Transient RTD display state never participates in a persistent AST page.
+          return request.pinAst ? {...view,astStamp:[sessionId,validationGeneration,
+            selector?.scope==='calculation'?evaluationEpoch:0]}:view;
+        }
+        if(selector?.scope==='dependencies'){
+          if(selector.cell!==undefined){
+            const response=readXlsxAgentView(documentAst,{...selector,scope:'precedents'},options.formulaEnvironment);
+            return {...response,xlsx:{...response.xlsx,scope:'dependencies'}};
+          }
+          return {kind:'xlsx.ast-selection',xlsx:sheetDependencies(documentAst,selector,request.signal??options.signal)};
+        }
+        if(selector?.scope==='compatibility')
+          return {kind:'xlsx.ast-selection',xlsx:compatibilityPage(documentAst,selector,options.formulaEnvironment?.locale,request.signal??options.signal)};
+        if(selector?.scope==='changeLog')
+          return {kind:'xlsx.ast-selection',xlsx:publications.read(selector,validationGeneration)};
+        if(selector?.scope==='calculation'){
+          const {scope,sheetId,cell,...other}=selector;
+          if(Object.keys(other).length || typeof sheetId!=='string'|| typeof cell!=='string' || !sheetAddress(cell))
+            throw new TypeError('Invalid calculation selector');
+          const view=readXlsxAgentView(documentAst,{scope:'cell',sheetId,cell},options.formulaEnvironment).xlsx.cell;
+          const key=sheetId+'!'+view.reference;
+          return {kind:'xlsx.ast-selection',xlsx:{scope,sheetId,cell:view.reference,generation:validationGeneration,
+            evaluationEpoch,source:view.resultSource,issue:view.calculationIssue,
+            ...verified?.summary, ...verified?.entry(key) ?? {execution:'unverified'}}};
+        }
         if (request.selector?.scope==='cell' && request.selector.locator!==undefined) {
           const {locator,...selection}=request.selector;
           if(typeof locator!=='boolean') throw new TypeError('Invalid cell locator option');
@@ -647,6 +766,9 @@ function openSession(filePath,originalBytes,options) {
             sheetId!==undefined && typeof sheetId!=='string') throw new TypeError('Invalid command availability selector');
           const entry=xlsxCommands.find(item=>item.kind===commandKind);
           const sheet=sheetId===undefined?undefined:documentAst.worksheets.get(sheetId);
+          if(!entry?.agent || options.authorize&&!options.authorize(commandKind))
+            return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,status:!entry?.agent?'unsupported':'forbidden',
+              ...(entry?.reason && {reason:entry.reason}),...(entry?.agent && {code:'XLSX_FORBIDDEN'})}};
           const signature=!!documentAst.source.signatureParts.length;
           const paged=[...documentAst.worksheets.values()].filter(s=>s.pages);
           const cells=paged.reduce((n,s)=>n+s.cells.length,0);
@@ -665,17 +787,23 @@ function openSession(filePath,originalBytes,options) {
           // An absent cell can inherit an unlocked style from either axis.
           // Do not decode a style part or claim a denial without evidence.
           const uncertain=restricted && cellEdit && !style;
+          let invalid;
+          if (cellEdit && !restricted && !signature && !sheet.opaqueSource && commandKind==='sheet.setCell' &&
+              parameters.value!==undefined && parameters.formula===undefined) {
+            try { validateScalarInput(documentAst,probe); }
+            catch (e) { invalid={code:e.code??'XLSX_INVALID_ARGUMENT',field:e.field??'value'}; }
+          }
           const status=!entry?.agent?'unsupported':options.authorize&&!options.authorize(commandKind)?'forbidden':
             signature&&commandKind!=='document.removeDigitalSignatures'?'signed':
             sheetId!==undefined&&!sheet?'unknown-sheet':sheet?.opaqueSource?'unreadable':
-            uncertain?'requires-command-check':restricted?'protected':
+            invalid||uncertain?'requires-command-check':restricted?'protected':
             expansionCells&&!['workbook.recalculate','sheet.recalculate','workbook.setCalculation'].includes(commandKind)
               ?expansionCells>limit?'limited':'may-expand':
               cellEdit && commandKind==='sheet.setCell' && parameters.value!==undefined && !parameters.formula
                 && !sheet.mergedRanges?.length && !sheet.dataValidations?.length && !sheet.pivotTables?.length &&
                 !summaryCell(sheet.cells,address)?.formulaMembership ? 'available' : 'requires-command-check';
           return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,sheetId,generation:validationGeneration,
-            status,loadMode:sheet?.pages?'paged':cells?'mixed':'full',pagedCells:cells,expansionCells,limit,
+            status,...invalid,loadMode:sheet?.pages?'paged':cells?'mixed':'full',pagedCells:cells,expansionCells,limit,
             ...(status==='limited'&&{code:'XLSX_GRID_NEEDS_FULL_LOAD',alternative:'Use a local scalar edit or reopen with a higher expansion budget.'}),
             ...(status==='forbidden'&&{code:'XLSX_FORBIDDEN'}),...(status==='protected'&&{code:'XLSX_PROTECTED'}),
             ...(status==='signed'&&{code:'XLSX_SIGNED'}),
@@ -707,18 +835,18 @@ function openSession(filePath,originalBytes,options) {
       }
       if (request.view === 'worksheet-attachment') {
         const drawing = documentAst.worksheets.get(request.sheet)?.drawings.find(item=>item.id===request.drawingId && item.kind==='attachment');
-        const bytes = drawing?.attachmentPartPath && materializedEntries().get(drawing.attachmentPartPath);
+        const bytes = drawing?.attachmentPartPath && sourceEntries.get(drawing.attachmentPartPath);
         const attachment = bytes && readOfficeFileAttachment(bytes);
         if(!attachment) throw new Error('The selected attachment is unavailable');
         return { name:attachment.name,base64:Buffer.from(attachment.bytes).toString('base64') };
       }
       if (request.view === 'sheet-copy-package') {
         if (encryptedSource) throw new Error('请先另存一份已解除加密的工作簿，再复制其中的工作表。');
-        return exportXlsxWorksheetCopy(materializedEntries(),documentAst,request.sheet);
+        return withSourceView(entries=>exportXlsxWorksheetCopy(entries,documentAst,request.sheet));
       }
       if (request.view === 'shareRange') return readXlsxRangeSharing(documentAst,request,createEmptyXlsxDocumentSession);
-      if (request.view === 'surveyIntake') return readXlsxSurveyIntake(materializedEntries(),documentAst,request);
-      if (request.view === 'xmlMap') return readXlsxXmlMap(materializedEntries(),documentAst,request);
+      if (request.view === 'surveyIntake') return withSourceView(entries=>readXlsxSurveyIntake(entries,documentAst,request));
+      if (request.view === 'xmlMap') return withSourceView(entries=>readXlsxXmlMap(entries,documentAst,request));
       if (request.view === 'foreign-clipboard') return { content: readForeignClipboardSource(documentAst,request,options.formulaEnvironment) };
       if (request.view === 'foreign-paste') return planForeignClipboardPaste(documentAst.workbook.properties.dateSystem,request,
         typeof request.sheet==='string' ? documentAst.worksheets.get(request.sheet) : undefined);
@@ -751,11 +879,15 @@ function openSession(filePath,originalBytes,options) {
         live === documentAst ? options.formulaEnvironment ?? { documentPath: filePath } : feedEnvironment(rtd));
       if(request.view==='grid' && projected.rows) {
         const sheet=live.worksheets.get(request.sheet);
-        if(sheet && live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false) {
+        if(sheet) {
           return {...projected,rows:projected.rows.map(row=>({...row,cells:row.cells.map(c=>{
             if(!c.formula) return c;
             const source=summaryCell(sheet.cells,c);
-            return source?{...c,...calculationStatus(live,sheet,source,options.formulaEnvironment)}:c;
+            if(!source)return c;
+            const manual=live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false;
+            const issues=source.formula?.text && analyzeWpsFormula(source.formula.text).issues;
+            return {...c,...(manual&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
+              ...(issues?.length&&{compatibility:issues})};
           })}))};
         }
       }
@@ -822,6 +954,8 @@ function openSession(filePath,originalBytes,options) {
       pending = undefined;
       handles = new Map();
       expiredHandles.clear();
+      verified=observationConflict=undefined;
+      publications.clear();
       audit.length = 0;
       originalAst = undefined;
       originalEntries = undefined;
@@ -833,6 +967,7 @@ function openSession(filePath,originalBytes,options) {
       retainedParts.clear();
       historyOffset = 0;
       historyBytes = 0;
+      budget.reset();
       sourceEntries = new Map();
       packageSnapshot = undefined;
       rtd = undefined;

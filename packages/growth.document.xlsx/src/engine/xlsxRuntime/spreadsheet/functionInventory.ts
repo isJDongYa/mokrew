@@ -9,7 +9,7 @@ import { offlineProviderFunctions } from './offlineFormulaSources.js';
 // the autocomplete list, a stored value, or a recognized function prefix.
 const evaluated = new Set(`
 ACOT ACOTH ARABIC BASE BINOM.DIST.RANGE BITAND BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHOOSEROWS COMBINA CONFIDENCE.T COT COTH CSC CSCH DECIMAL DROP FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORMULATEXT GAMMA GAUSS IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOMITTED MAKEARRAY MODE.MULT MUNIT PERMUTATIONA PHI RANDARRAY SEC SECH SHEET SHEETS XOR
-ABS ACCRINT ACCRINTM ACOS ACOSH ADDRESS AGGREGATE ANCHORARRAY AND AREAS ASC ASIN ASINH ATAN ATAN2
+MIDB RIGHTB PHONETIC ABS ACCRINT ACCRINTM ACOS ACOSH ADDRESS AGGREGATE ANCHORARRAY AND AREAS ASC ASIN ASINH ATAN ATAN2
 ATANH AVEDEV AVERAGE AVERAGEA AVERAGEIF AVERAGEIFS BAHTTEXT BETA.DIST BETA.INV BETADIST BETAINV
 BIN2DEC BIN2HEX BIN2OCT BINOM.DIST BINOM.INV BINOMDIST BYCOL BYROW CEILING CELL CHAR CHIDIST CHIINV
 CHISQ.DIST CHISQ.DIST.RT CHISQ.INV CHISQ.INV.RT CHISQ.TEST CHITEST CHOOSE CHOOSECOLS CLEAN CODE COLUMN
@@ -59,5 +59,7 @@ export const xlsxFunctionInventory = Object.freeze([...new Set([
   const support = source === 'blocked' ? 'preserve-only' : source !== 'local' ? 'conditional'
     : tested || name === 'NA' ? 'recalculate' : entry?.support ?? 'unverified';
   return Object.freeze({...entry,...hints.get(name),...xlsxFunctionSignature(name,hints.get(name)),name,support,source,volatile:volatile.has(name),
-    observedResult:tested,network:false});
+    observedResult:tested,network:false,
+    ...(tested && ['MIDB','RIGHTB','PHONETIC'].includes(name) && {coverage:'local-text',introduced:3}),
+    ...(source!=='local' && {capture:source==='local-feed'?'explicit':'never'})});
 }));

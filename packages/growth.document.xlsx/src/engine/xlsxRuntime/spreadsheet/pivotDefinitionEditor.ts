@@ -162,6 +162,12 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
   if(!revision.preserveCache) {
     const first=plans[0];
     const {document:cacheFile,root:cacheRoot}=sourceTree(entries,cache.partPath);
+    if(first.sourceRange!==cache.source.reference){
+      const source=firstOoxmlElement(cacheRoot,ns,'cacheSource');
+      const sheet=source&&firstOoxmlElement(source,ns,'worksheetSource');
+      if(!sheet||!first.sourceRange)throw new Error('无法安全更新透视缓存的来源区域');
+      setOoxmlAttribute(sheet,attr('ref'),first.sourceRange);
+    }
     const cachedFields=firstOoxmlElement(cacheRoot,ns,'cacheFields');
     const generated=parseOoxmlXml(cacheDefinition(first,ns,relations),cache.partPath).children.find(node=>node.kind==='element');
     const newFields=childOoxmlElements(firstOoxmlElement(generated,ns,'cacheFields'),ns,'cacheField');

@@ -41,6 +41,19 @@ export function assertCommandBoundary(command,check) {
   const key=command.kind+'~'+signature;
   if(verified.has(key))return verified.get(key);
   const bad=invalid(command);
+  const profile=keys.filter(k=>!['requires','preconditions','commandVersion','revisionIdentity','argumentProfile'].includes(k))
+    .map(k=>k+'='+shape(command[k],k)).join(',')||'default';
+  const strict={...command,argumentProfile:profile,commandVersion:1};
+  check(strict);
+  const first=profile.split('=')[0];
+  const missing={...strict};
+  delete missing[profile==='default'?'kind':first];
+  assert.throws(()=>check(missing));
+  assert.throws(()=>check({...strict,unrecognizedField:1}),{code:'XLSX_INVALID_ARGUMENT'});
+  assert.throws(()=>check({...strict,argumentProfile:'?' }),{code:'XLSX_INVALID_ARGUMENT'});
+  assert.throws(()=>check({...strict,commandVersion:2}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
+  for(const field of keys.filter(k=>enumFields.has(k)))
+    assert.throws(()=>check({...strict,[field]:'WrongEnum'}),{code:'XLSX_INVALID_ARGUMENT'});
   for(const patch of [bad,{sourceEntries:[]}]){
     assert.throws(()=>check({...command,...patch,commandVersion:1}),{code:'XLSX_INVALID_ARGUMENT'});
   }
