@@ -37,7 +37,11 @@ export async function checkPptxVendorInteropDesktop(context) {
     assert.match(Buffer.from(archive['docProps/app.xml']).toString(), /<Application>Microsoft Office PowerPoint<\/Application>/u);
     return archive;
   };
-  const nativeEdit = () => hit('show native presentation authoring', '.document-mode[aria-label="编辑"]');
+  const nativeEdit = async () => {
+    const status = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+    if (status.mode !== 'edit') await hit('show native presentation authoring', '.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui(ribbon) + ')'), 'render the native presentation ribbon');
+  };
   const tab = label => hit('show ' + label, ribbon + ' [role=tab][aria-label=' + JSON.stringify(label) + ']');
   const chooseSecond = async () => {
     await hit('select the vendor-authored second slide', '.office-nav [data-slide-number="2"]');

@@ -29,6 +29,12 @@ test('PPTX-E030 and E031 create a valid blank deck, write native content and sav
     const invoke = () => call('tool.invoke', { name: 'document_create', input: { path } });
     const result = await invoke();
     assert.ok(result.ok, JSON.stringify(result));
+    const emptyPath = join(workspacePath, 'Empty native dispatch.pptx');
+    const emptyResult = await call('tool.invoke', { name: 'document_create', input: { path: emptyPath, pptxInitialSlides: 0 } });
+    assert.ok(emptyResult.ok, JSON.stringify(emptyResult));
+    const empty = createPptxDocumentSession(emptyPath, readFileSync(emptyPath));
+    assert.equal(empty.ast().presentation.slides.length, 0);
+    empty.close();
     const blank = readFileSync(path);
     const original = createPptxDocumentSession(name, blank);
     try {
@@ -48,7 +54,7 @@ test('PPTX-E030 and E031 create a valid blank deck, write native content and sav
     const { id } = await call('document.open', { path });
     await call('document.mode', { id, edit: true });
     const authored = 'Quay inspection completed.';
-    await call('document.command', { id, command: { kind: 'presentation.addTextShape', slideId: '256',
+    await call('document.command', { id, revision: (await call('document.status', { id })).revision, command: { kind: 'presentation.addTextShape', slideId: '256',
       bounds: { x: 1_015_000, y: 932_000, width: 5_800_000, height: 700_000 },
       text: authored } });
     const draft = (await call('document.preview', { id })).content.presentation;

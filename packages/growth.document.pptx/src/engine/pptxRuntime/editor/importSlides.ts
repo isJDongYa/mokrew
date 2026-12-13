@@ -6,13 +6,14 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import {
   cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml,
-  setOoxmlAttribute, visitOoxmlElements,
+  setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  allocateRelationshipId, attribute, elementChildrenInNamespace, findParent, firstChildInNamespace,
-  insertionPosition, relativeTarget, relationshipPart, removeNode, root,
+  allocateRelationshipId, attribute, elementChildrenInNamespace, firstChildInNamespace,
+  insertionPosition, relativeTarget, relationshipPart, root,
 } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
+import { removeImportedLinks } from '../presentation/selectionLinks.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
@@ -365,26 +366,6 @@ function selectSlides(slides, numbers) {
     throw new RangeError('PPTX import slide numbers must be unique and within the source presentation');
   }
   return numbers.map(page => slides[page - 1]);
-}
-
-function removeImportedLinks(document, ids, slideIds, namespace) {
-  const remove = [];
-  visitOoxmlElements(document, node => {
-    const omitted = node.attributes.filter(({ name, value }) => name.namespaceUri === namespace && ids.has(value));
-    if (!omitted.length) return;
-    if (['hlinkClick', 'hlinkHover', 'hlinkMouseOver'].includes(node.name.localName)) {
-      if (!omitted.some(({ value }) => slideIds.has(value))) {
-        remove.push(node);
-        return;
-      }
-      setOoxmlAttribute(node, ooxmlName('', 'action', ''), 'ppaction://hlinksldjump');
-    }
-    for (const { name } of omitted) setOoxmlAttribute(node, name, undefined);
-  });
-  for (const node of remove) {
-    const parent = findParent(document, node);
-    if (parent) removeNode(parent, node);
-  }
 }
 
 function useDestinationColorMapping(document, profile) {

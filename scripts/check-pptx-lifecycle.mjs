@@ -26,7 +26,13 @@ async function inWorkspace(run) {
   const runtime = new RunningTree(join(root, 'state'));
   try {
     const { id: workspaceId } = await runtime.dispatch('workspace.add', { path: workspace, name: 'PPTX draft review' });
-    const call = (action, data, scope = {}) => runtime.dispatch(action, { workspace: workspaceId, ...scope, ...data });
+    const call = async (action, data, scope = {}) => {
+      const args = { workspace: workspaceId, ...scope, ...data };
+      if (action === 'document.command' && args.revision === undefined) {
+        args.revision = (await runtime.dispatch('document.status', { workspace: workspaceId, ...scope, id: args.id })).revision;
+      }
+      return runtime.dispatch(action, args);
+    };
     const { id } = await call('document.open', { path });
     await call('document.mode', { id, edit: true });
     await run({ call, id, path, workspace, workspaceId, runtime });
@@ -150,7 +156,7 @@ test('PPTX-C010 acknowledges the persisted revision while subsequent edits remai
     atomicWrite(target, bytes, mode, beforePublish) {
       writeFiles.atomicWrite(target, bytes, mode, beforePublish);
       if (target === path && !editDuringWrite) {
-        editDuringWrite = documents.command(id, revision(id, proposal, other));
+        editDuringWrite = documents.command(id, { ...revision(id, proposal, other), revision: documents.get(id).revision });
       }
     },
   };

@@ -50,6 +50,7 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
     bytes: archive.bytes,
     archiveMode: archive.reusedParts.length ? 'incremental' : 'full',
     reusedParts: Object.freeze(archive.reusedParts),
+    regeneratedCount: entries.size - archive.reusedParts.length,
     conformance: validated.conformance as Snapshot['presentation']['conformance'],
     changedParts: changes,
     signatureState,

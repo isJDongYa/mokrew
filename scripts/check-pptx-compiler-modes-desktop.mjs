@@ -155,7 +155,10 @@ export async function checkPptxCompilerModesDesktop({ activeDocument, call, eval
   const result = await compare(reference, bytes, first.partPath);
   reference.close();
   await saveDocument();
-  assert.deepEqual(readFileSync(join(project, original)), result.full.bytes);
+  // The production save path should emit precisely the reuse-enabled archive.
+  const saved = readFileSync(join(project, original));
+  assert.equal(hash(saved), hash(result.local.bytes));
+  assert.deepEqual(readOoxmlArchive(saved), readOoxmlArchive(result.full.bytes));
   await reopenSavedOffice(original, surface);
   await painted(title);
   passed('PPTX-V510');

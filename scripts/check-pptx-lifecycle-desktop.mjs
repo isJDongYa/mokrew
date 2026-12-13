@@ -239,7 +239,7 @@ export async function checkPptxLifecycleDesktop(context) {
   const rival = await host.runtime.dispatch('document.open', { ...rivalScope, path });
   assert.notEqual(rival.id, id);
   await host.runtime.dispatch('document.mode', { ...rivalScope, id: rival.id, edit: true });
-  await host.runtime.dispatch('document.command', { ...rivalScope, ...command(rival.id, title, competingText) });
+  await host.runtime.dispatch('document.command', { ...rivalScope, revision: (await host.runtime.dispatch('document.status', { ...rivalScope, id: rival.id })).revision, ...command(rival.id, title, competingText) });
   await host.runtime.dispatch('document.save', { ...rivalScope, id: rival.id });
   await activate(alternatePath);
   await seen(first, otherDraft);
@@ -248,7 +248,7 @@ export async function checkPptxLifecycleDesktop(context) {
   assert.equal(await evaluate('!' + ui(first)), true);
   assert.equal((await status(id)).version, initial.version);
   await evaluate('window.pptxFirstDraftGate = ' + ui(gate));
-  await host.runtime.dispatch('document.command', { ...rivalScope, ...command(rival.id, competingText, latestCompetingText) });
+  await host.runtime.dispatch('document.command', { ...rivalScope, revision: (await host.runtime.dispatch('document.status', { ...rivalScope, id: rival.id })).revision, ...command(rival.id, competingText, latestCompetingText) });
   await host.runtime.dispatch('document.save', { ...rivalScope, id: rival.id });
   const winningDisk = readFileSync(path);
   await hit('acknowledge the first observed changed disk version', gate + ' button[aria-label="打开本地草稿"]');
@@ -360,8 +360,11 @@ export async function checkPptxLifecycleDesktop(context) {
       try {
         chmodSync(project, mode & ~0o222);
         await hit('try to write without permission to replace the destination', saveButton);
-        await until(() => evaluate('/EACCES|EPERM|permission denied|operation not permitted/iu.test(document.querySelector("#notice").textContent)'),
-          'the editor reports the actual operating system write failure');
+        const error = '.editor-status .slide-activity-status[data-slide-task-error]:not([hidden])';
+        const message = await until(() => evaluate(ui(error) + '?.textContent'),
+          'the presentation status bar reports the actual operating system write failure');
+        assert.match(message, /^保存失败/u);
+        assert.match(message, /EACCES|EPERM|permission denied|operation not permitted/iu);
         assert.deepEqual(readFileSync(target), agentSaved);
         assert.equal(statSync(target).ino, before.ino);
         assert.equal((await status(savedId)).dirty, true);

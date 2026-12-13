@@ -236,10 +236,10 @@ test('The current master roster and newly authored layout placeholders are direc
     const firstPage = read({ limit: 1 }).masters;
     assert.equal(firstPage.items[0].partPath, dispatch.partPath);
     assert.equal(firstPage.nextOffset, 1);
-    assert.equal(read({ offset: 1, limit: 1 }).masters.items[0].partPath, calibration.partPath);
+    assert.equal(read({ snapshot: source.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 }).masters.items[0].partPath, calibration.partPath);
     assert.equal(read({ masterPartPath: calibration.partPath, limit: 1 }).layouts.total, 2);
     source.apply(withLayout('addLayoutPlaceholder', { type: 'chart', bounds }));
-    const extra = read({ layoutPartPath: worksheet.partPath, offset: 1, limit: 1 }).shapes.items[0];
+    const extra = read({ layoutPartPath: worksheet.partPath, snapshot: source.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 }).shapes.items[0];
     assert.deepEqual([extra.placeholder.type, extra.bounds], ['chart', bounds]);
     assert.equal(read({ layoutPartPath: worksheet.partPath, shapeId: extra.shapeId }).shape.nodeId, extra.nodeId);
     assert.throws(() => read({ masterPartPath: dispatch.partPath, layoutPartPath: worksheet.partPath }), /版式不属于该母版/u);

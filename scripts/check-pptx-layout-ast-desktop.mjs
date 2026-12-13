@@ -115,6 +115,9 @@ export async function checkPptxLayoutAstDesktop(context) {
     const bounds = readTitle(await state(), 2).bounds;
     return bounds.x !== oldBounds.x && bounds.y !== oldBounds.y ? bounds : undefined;
   }, 'commit the real canvas drag as an unsaved local transform');
+  const changed = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+  await until(() => evaluate(ui(page(2)) + '?.dataset.documentRevision === ' + JSON.stringify(String(changed.revision))),
+    'present the post-drag revision before opening the layout gallery');
   await hit('show the Home layout control again', ribbon + '[role=tab][aria-label="开始"]');
   await until(() => evaluate(ui(selectLayout) + '?.dataset.layoutPart === ' + JSON.stringify(layout14)), 'render the layout control for the edited second slide');
   await chooseLayout(layout6);

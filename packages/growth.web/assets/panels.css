@@ -4199,3 +4199,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 }
 .office-slide-recording-bar::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: #ee3f4a }
 .office-slideshow-controls > .office-slide-recording-bar { position: static; padding-block: 0; box-shadow: none }
+
+.slide-quality .slide-comparison-body { max-height: 46vh; overflow: auto }
+.slide-quality .office-row { gap: 10px; flex-wrap: wrap }
+.slide-quality .office-row:last-child { justify-content: center; margin-top: 10px }
+.slide-quality .slide-comparison-row { align-items: center; grid-template-columns: minmax(100px, 1fr) 1fr 1.25fr }
+.slide-quality .slide-comparison-row button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.slide-quality [data-severity="error"] strong { color: var(--danger, #c43932) }

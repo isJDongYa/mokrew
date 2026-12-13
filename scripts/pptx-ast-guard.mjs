@@ -5,18 +5,20 @@ import { appendFileSync } from 'node:fs';
 
 let working;
 const observed = new Set();
+const preflight = new Set();
 const violations = new Set();
 const exportsSeen = new Set();
-const forbidden = new Set(['materializePptxPresentationAst', 'compilePptxArchive', 'applyPptxCommand', 'parsePptxPresentationAst']);
+const forbidden = new Set(['pptxClipboardParts', 'compilePptxSlideFragment', 'materializePptxPresentationAst', 'compilePptxArchive', 'applyPptxCommand', 'parsePptxPresentationAst']);
 globalThis.__mokrewPptxEditGuard = {
   run(transaction, args) {
-    const [snapshot, command] = args;
+    const [snapshot, command, options] = args;
     const commands = command?.kind === 'document.batch' && Array.isArray(command.commands) ? command.commands : [command];
     const previous = working;
     working = { source: snapshot.sourceEntries, donor: commands.some(item => item?.kind === 'presentation.importSlides') };
     try {
       const result = transaction(...args);
-      for (const nested of [command, ...commands]) observed.add(nested.kind);
+      const destination = options?.dryRun ? preflight : observed;
+      for (const nested of [command, ...commands]) destination.add(nested.kind);
       return result;
     } finally { working = previous; }
   },
@@ -45,10 +47,10 @@ registerHooks({
   },
 });
 process.on('exit', () => {
-  if (observed.size) {
+  if (observed.size || preflight.size) {
     for (const name of forbidden) if (name !== 'applyPptxCommand' && !exportsSeen.has(name)) violations.add('missing probe ' + name);
     if (process.env.MOKREW_PPTX_GUARD_REPORT) appendFileSync(process.env.MOKREW_PPTX_GUARD_REPORT,
-      JSON.stringify({ script: process.argv[1], commands: [...observed].sort() }) + '\n');
+      JSON.stringify({ script: process.argv[1], commands: [...observed].sort(), preflight: [...preflight].sort() }) + '\n');
   }
   if (violations.size) {
     console.error('PPTX Editor boundary violations', [...violations]);

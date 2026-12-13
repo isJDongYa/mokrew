@@ -68,9 +68,9 @@ import { writePptxImportedSlides } from './importSlides.js';
 import { writePptxTableCellPaint } from '../presentation/editorImagesTables.js';
 import { PPTX_PRINT_PROPERTIES_NODE } from '../ast/printProperties.js';
 
-export function materializePptxPresentationAst(ast, sourceEntries) {
-  assertAst(ast);
-  let entries = cloneEntries(sourceEntries);
+// Commands that allocate slides, themes and parts have to run in their
+// original order. Both output paths need the same identity mapping.
+function materializeStructure(ast, sourceEntries, entries) {
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   const copiedAssets = new Set(Object.keys(ast.transitionSoundAssets ?? {}));
   const retiredTransitionParts = new Set();
@@ -108,6 +108,35 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   if (dirtyNodeIds.has('pptx:presentation:sections')) applyPptxShowOrganizationEdit(entries, {
     kind: 'presentation.writeSectionRoster', sections: ast.presentation.sections,
   });
+  return { entries, dirtyNodeIds, copiedAssets, retiredTransitionParts, retiredDesignParts };
+}
+
+// Project only the selected pages into a private part overlay. Unchanged
+// archive entries are shared by reference. Part writers replace buffers in
+// the overlay and must never mutate the source. No document output, history
+// metadata, print setup, signature processing or archive is produced here.
+export function pptxClipboardParts(ast, sourceEntries, slideIds) {
+  assertAst(ast);
+  const selected = new Set(slideIds);
+  const slides = ast.presentation.slides.filter(slide => selected.has(slide.id));
+  if (!slides.length || slides.length !== selected.size) throw new Error('复制的页面已失效。');
+  const { entries, dirtyNodeIds, retiredTransitionParts } = materializeStructure(ast, sourceEntries, new Map(sourceEntries));
+  const subset = edits => (edits ?? []).filter(edit => !edit.slideId || selected.has(edit.slideId));
+  const pageAst = {
+    ...ast, presentation: { ...ast.presentation, slides },
+    shapeStructureEdits: subset(ast.shapeStructureEdits), tableEdits: subset(ast.tableEdits),
+    commentEdits: subset(ast.commentEdits), modernCommentEdits: subset(ast.modernCommentEdits),
+    chartDataEdits: subset(ast.chartDataEdits), drawingEffectEdits: subset(ast.drawingEffectEdits),
+  };
+  materializeSlideChanges(entries, pageAst, dirtyNodeIds, retiredTransitionParts);
+  retainPptxCompatibilityBranches(sourceEntries, entries);
+  return entries;
+}
+
+export function materializePptxPresentationAst(ast, sourceEntries) {
+  assertAst(ast);
+  let { entries, dirtyNodeIds, copiedAssets, retiredTransitionParts, retiredDesignParts } =
+    materializeStructure(ast, sourceEntries, cloneEntries(sourceEntries));
   materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts);
   for (const edit of retiredDesignParts) entries = writePptxMasterDesign(entries, ast, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);

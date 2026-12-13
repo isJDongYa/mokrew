@@ -1,6 +1,8 @@
 import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
 import { drawingShapeHandleAxes } from '@mokrew/document/drawing/shape-geometry';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry';
+import { inspectTextStyles, objectCapabilities, slideTemplate } from './inspection.js';
+import { inspectPptxQuality } from './quality.js';
 import { pptxSearchMatches } from './search.js';
 import { pptxTimingRecords } from './timingStructure.js';
 import type { TimingSlide } from './timingStructure.js';
@@ -26,9 +28,9 @@ type Cell = Fields & {
   readonly id: string; readonly row: number; readonly column: number; readonly text?: string;
   readonly textBody?: TextBody; readonly rowSpan?: number; readonly columnSpan?: number;
 };
-type Shape = Fields & {
+export type Shape = Fields & {
   readonly workbookAst?: import('@mokrew/document/drawing/chart-workbook').ChartWorkbookAst;
-  readonly bounds?: { readonly width: number; readonly height: number };
+  readonly bounds?: import('@mokrew/document/drawing/drawing-frame').DrawingBounds;
   readonly geometry?: DrawingGeometrySource & { readonly handles?: readonly unknown[] };
   readonly id: string;
   readonly type: string;
@@ -60,7 +62,8 @@ type Comment = Fields & {
   readonly replies?: readonly Comment[];
   readonly reactions?: readonly Fields[];
 };
-type Slide = TimingSlide & {
+export type Slide = TimingSlide & {
+  readonly directElements?: readonly Shape[];
   readonly id: string;
   readonly name?: string;
   readonly partPath: string;
@@ -75,7 +78,7 @@ type Slide = TimingSlide & {
   readonly notes?: { readonly partPath?: string; readonly text?: string };
   readonly layout?: { readonly partPath: string; readonly name?: string; readonly type?: string };
   readonly master?: { readonly partPath: string; readonly name?: string };
-  readonly theme?: { readonly partPath: string; readonly name?: string };
+  readonly theme?: { readonly partPath: string; readonly name?: string; readonly fonts?: Fields };
   readonly background?: Fields;
   readonly backgroundOrigin?: string;
   readonly directBackground?: Fields;
@@ -103,7 +106,9 @@ type SlideDesign = {
 };
 type SlideMaster = SlideDesign & { readonly layoutPartPaths: readonly string[] };
 type SlideDesignLayout = SlideDesign & { readonly master?: { readonly partPath: string }; readonly effectiveElements?: readonly Shape[] };
-type Presentation = {
+export type Presentation = {
+  readonly package?: { readonly properties?: { readonly custom?: readonly Fields[] };
+    readonly specialParts?: { readonly signatures?: readonly unknown[] } };
   readonly conformance: 'strict' | 'transitional';
   readonly partPath: string;
   readonly slideSize: { readonly width: number; readonly height: number };
@@ -180,14 +185,14 @@ function slideSummary(slide: Slide, position: number) {
   };
 }
 
-function shapeSummary(slide: Slide, { shape, parentShapeId, groupPath, position }: LocatedShape) {
+function shapeSummary(slide: Slide, { shape, parentShapeId, groupPath, position }: LocatedShape, includeText = true) {
   return {
     slideId: slide.id, shapeId: shape.id, nodeId: shape.meta?.nodeId ?? `pptx:shape:${slide.id}:${shape.id}`,
     sourcePart: slide.partPath, sourceAnchor: shape.meta?.sourceAnchor, parentShapeId, groupPath, position, type: shape.type, name: shape.name, bounds: shape.bounds,
     ...(typeof shape.title === 'string' ? { title: excerpt(shape.title, 480).text } : {}),
     ...(typeof shape.description === 'string' ? { description: excerpt(shape.description, 1000).text } : {}),
     ...(typeof shape.decorative === 'boolean' ? { decorative: shape.decorative } : {}),
-    ...(shape.text !== undefined ? excerpt(shape.text) : {}),
+    ...(includeText && shape.text !== undefined ? excerpt(shape.text) : {}),
   };
 }
 
@@ -396,7 +401,11 @@ function richTextSelection(body: TextBody | undefined, options: Fields, offset: 
     if (end - start > 8000) throw new RangeError('单次文字范围超过 8000 个 UTF-16 单元，请缩小范围。');
     const selected = paragraphs.flatMap((_p, i) => runsFor(i).filter(item =>
       start < end && item.range.end > start && item.range.start < end));
-    return { offsets, range: { start, end }, text: text.slice(start, end), runs: window(selected, offset, limit, describe) };
+    return { offsets, range: { start, end }, text: text.slice(start, end), runs: window(selected, offset, limit, item => {
+      const range = { start: Math.max(start, item.range.start), end: Math.min(end, item.range.end) };
+      const { text: _original, ...style } = item.run;
+      return describe({ ...item, range, run: { ...style, text: text.slice(range.start, range.end) } });
+    }) };
   }
   if (options.paragraph !== undefined) {
     const paragraph = integer(options.paragraph, 0, 'PPTX 段落序号必须为非负整数。');
@@ -520,7 +529,13 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   if (scope === 'auxiliary-master') return result(auxiliaryMasterSelection(presentation, options, offset, limit));
   if (scope === 'master') return result(slideDesignSelection(presentation, options, offset, limit));
-  if (!['slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'model3d', 'diagram'].includes(String(scope))) {
+  if (scope === 'quality' && options.page === undefined && options.slideId === undefined && fallbackPage === undefined) {
+    return result(inspectPptxQuality(presentation, ast.resourcePaths, undefined, offset, limit, options.issueKind));
+  }
+  if (scope === 'styles' && options.page === undefined && options.slideId === undefined && fallbackPage === undefined) {
+    return result(inspectTextStyles(presentation, undefined, offset, limit));
+  }
+  if (!['quality', 'styles', 'capabilities', 'template', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'model3d', 'diagram'].includes(String(scope))) {
     throw new TypeError('不支持的 PPTX AST 查询范围。');
   }
   const requestedSlideId = options.slideId === undefined ? undefined : identifier(options.slideId, '需要有效的 PPTX 幻灯片 ID。');
@@ -534,7 +549,15 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   if (options.page !== undefined && position + 1 !== options.page ||
       fallbackPage !== undefined && position + 1 !== fallbackPage) throw new Error('PPTX 页码与幻灯片 ID 不匹配。');
+  if (scope === 'styles') return result(inspectTextStyles(presentation, position, offset, limit));
+  if (scope === 'quality') return result(inspectPptxQuality(presentation, ast.resourcePaths, position, offset, limit, options.issueKind));
   const info = slideSummary(slide, position);
+  if (scope === 'template') {
+    const layout = options.layoutPartPath === undefined ? undefined : identifier(options.layoutPartPath, '需要有效的版式路径。');
+    const master = options.masterPartPath === undefined ? undefined : identifier(options.masterPartPath, '需要有效的母版路径。');
+    const { slots, ...design } = slideTemplate(presentation, slide, layout, master);
+    return result({ slide: info, ...design, slots: window(slots, offset, limit, value => value) });
+  }
   if (scope === 'model3d') {
     const shapeId = options.shapeId === undefined ? undefined : identifier(options.shapeId, '需要有效的 PPTX 三维模型形状 ID。');
     const models = slide.models3d ?? [];
@@ -569,7 +592,15 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   const located = locatedShapes[0];
   if (!located) throw new Error('PPTX 形状已失效或不存在，请重新读取幻灯片。');
   const shape = located.shape;
-  const target = shapeSummary(slide, located);
+  const target = shapeSummary(slide, located, scope !== 'text' || options.range === undefined);
+  if (scope === 'capabilities') {
+    if (options.seriesIndex !== undefined) integer(options.seriesIndex, 0, '图表系列序号必须为非负整数。');
+    if (options.pointIndex !== undefined) integer(options.pointIndex, 0, '图表数据点序号必须为非负整数。');
+    const cell = options.cellId === undefined ? undefined : tableCell(shape, options.cellId);
+    const parents = [...shapes(slide.elements)].filter(item => located.groupPath.includes(item.shape.id)).map(item => item.shape);
+    return result({ slide: info, shape: target,
+      capabilities: objectCapabilities(presentation, shape, options, ast.signatureRemoval === true, cell, parents) });
+  }
   if (scope === 'diagram') {
     const diagram = shape.diagram;
     if (!diagram) throw new Error('选中的形状没有原生 PPTX 图示。');

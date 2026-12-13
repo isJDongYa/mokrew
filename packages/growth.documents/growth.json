@@ -148,6 +148,7 @@
           "open",
           "project",
           "editable",
+          "preflight",
           "apply",
           "undo",
           "redo",

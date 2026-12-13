@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -94,6 +95,49 @@ export async function checkPptxPackageEditingDesktop(context) {
   await openOffice(strict, surface);
   await text(surface, 'Strict channel survey');
   await edit();
+  const quality = '.slide-quality[open]';
+  const status = async () => context.host.runtime.dispatch('document.status', { id: await context.activeDocument() });
+  const docId = await context.activeDocument();
+  const draft = await context.host.runtime.dispatch('document.preview', { id: docId, view: 'workbench' });
+  const page = draft.content.presentation.slides[0];
+  const title = page.elements.find(shape => shape.text === 'Strict channel survey');
+  await context.host.runtime.dispatch('document.command', { id: docId, revision: draft.document.revision, command: {
+    kind: 'presentation.setShapeTransform', slideId: page.id, shapeId: title.id, bounds: { ...title.bounds, x: -180000 },
+  } });
+  await until(() => present('.editor-status .slide-dirty-status:not([hidden])'), 'publish the unsaved slide change');
+  const beforeReview = await status();
+  await fileMenu('检查演示文稿内容');
+  await text(quality, '按页面对象边界检查');
+  await until(() => present(quality + ' select[aria-label="问题类型"]'), 'offer issue filters');
+  assert.ok(await present(quality + ' button[aria-label="导出检查结果"]'));
+  await valueOf(quality + ' select[aria-label="问题类型"]', 'overflow');
+  const issue = quality + ' [data-issue="overflow"]';
+  await text(issue, '0.50 cm');
+  await shot('pptx-k248-slide-bounds-review');
+  const downloads = mkdtempSync(join(tmpdir(), 'mokrew-pptx-review-'));
+  try {
+    await context.call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await hit('export the filtered report for the unsaved revision', quality + ' button[aria-label="导出检查结果"]');
+    const reportPath = join(downloads, strict + '.review.json');
+    await until(() => existsSync(reportPath), 'write a local content inspection report');
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    assert.equal(report.filter, 'overflow');
+    assert.equal(report.issues.total, 1);
+    assert.equal(report.issues.items[0].shapeId, title.id);
+    assert.equal(report.issues.items[0].excess.left, 180000);
+    assert.ok(report.unchecked.includes('glyph-coverage'));
+  } finally {
+    await context.call('Page.setDownloadBehavior', { behavior: 'default' });
+    rmSync(downloads, { recursive: true, force: true });
+  }
+  await hit('locate the reported title on its slide', issue + ' button');
+  await until(() => present(surface + ' [data-slide-shape="' + title.id + '"].office-active-object'), 'select the inspected shape');
+  const afterReview = await status();
+  assert.equal(beforeReview.revision, afterReview.revision);
+  assert.equal(beforeReview.cursor, afterReview.cursor);
+  await context.host.runtime.dispatch('document.command', { id: docId, revision: afterReview.revision, direction: 'undo' });
+  await until(() => evaluate('!' + ui('.editor-status .slide-dirty-status:not([hidden])')), 'undo the temporary out-of-bounds move');
+  assert.equal((await status()).dirty, false);
   const enterProperty = async (name, value, kind = 'lpwstr') => {
     await fileMenu('自定义属性');
     await valueOf(properties + ' input[aria-label="属性名称"]', name);

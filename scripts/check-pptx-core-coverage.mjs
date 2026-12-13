@@ -27,12 +27,16 @@ const suites = [
   'diagram-split', 'drawing-insertions', 'format-brush', 'masters', 'media-relationships', 'native-chart-series',
   'picture-batch', 'picture-lifecycle', 'picture-processing', 'presentation-graph', 'scene3d', 'shape-appearance',
   'import-slides', 'lifecycle', 'preview-revisions', 'chart-ownership', 'transitions',
+  'timing', 'table-style-ast', 'new-and-view', 'modify-verifier-lifecycle',
 ];
 const scripts = join(root, 'scripts');
 async function run(suite) {
   const report = join(output, suite + '.jsonl');
-  const input = ['ast-io', 'core-ast', 'preview-revisions'].includes(suite) ? test1 : fixtures;
   const artifact = join(output, suite);
+  const input = ['ast-io', 'core-ast', 'preview-revisions'].includes(suite) ? test1
+    : suite === 'new-and-view' ? artifact
+    : suite === 'modify-verifier-lifecycle' ? join(fixtures, 'regressions/xsd-modify-verifier/pptx-strict-portable-modify-verifier.pptx')
+    : fixtures;
   mkdirSync(artifact);
   const child = spawn(process.execPath, ['--import', pathToFileURL(join(scripts, 'pptx-ast-guard.mjs')).href,
     join(scripts, 'check-pptx-' + suite + '.mjs'), input, artifact], {
@@ -64,7 +68,52 @@ const coverage = catalog.map(({ kind, scope }) => {
   return { kind, scope, scripts: [...new Set(scripts)].sort() };
 });
 const missing = coverage.filter(row => !row.scripts.length).map(row => row.kind);
-writeFileSync(join(output, 'report.json'), JSON.stringify({ suites, failures, missing, coverage }, null, 2) + '\n');
+// The design directory may live outside the worktree. Opt into reconciliation
+// with MOKREW_PPTX_CORE_CHECKLIST. Never infer feature acceptance from a
+// command's presence in the transaction log.
+function reconcileChecklist(file, catalog) {
+  const source = readFileSync(file, 'utf8');
+  const tasks = [...source.matchAll(/^- \[([ x])\] \*\*PPTX-K-(\d+) · (P[012]) · .+?<a id="k-(\d+)"><\/a>$/gmu)];
+  const errors = [];
+  const header = source.match(/\*\*(\d+) 个实现目标\*\*.*?P0 有 (\d+) 项.*?P1 有 (\d+) 项.*?P2 有 (\d+) 项/u);
+  if (!header || Number(header[1]) !== tasks.length || !tasks.length) errors.push('checklist count mismatch');
+  const priorities = {};
+  for (const [index, [, , id, priority, anchor]] of tasks.entries()) {
+    if (id !== anchor || Number(id) !== index + 1) errors.push('invalid item or anchor ' + id);
+    priorities[priority] = (priorities[priority] ?? 0) + 1;
+  }
+  for (const [i, priority] of ['P0', 'P1', 'P2'].entries()) {
+    if (Number(header?.[i + 2]) !== priorities[priority]) errors.push(priority + ' count mismatch');
+  }
+  const table = source.split('### 当前公开命令')[1]?.split('\n### ')[0] ?? '';
+  const documented = new Map();
+  for (const [, scope, count, names] of table.matchAll(/^\| ([a-z-]+) \| (\d+) \| (.+) \|$/gmu)) {
+    const entries = [...names.matchAll(/\x60([a-zA-Z0-9.]+)\x60/gu)];
+    if (entries.length !== Number(count)) errors.push('scope count mismatch ' + scope);
+    for (const [, name] of entries) {
+      const kind = name.includes('.') ? name : 'presentation.' + name;
+      if (documented.has(kind)) errors.push('duplicate command ' + kind);
+      documented.set(kind, scope);
+    }
+  }
+  for (const { kind, scope } of catalog) {
+    if (documented.get(kind) !== scope) errors.push('missing or incorrect scope ' + kind);
+    documented.delete(kind);
+  }
+  for (const kind of documented.keys()) errors.push('unregistered command ' + kind);
+  return { file: basename(file), tasks: tasks.length, priorities, checked: tasks.filter(item => item[1] === 'x').length, errors };
+}
+const checklistPath = process.env.MOKREW_PPTX_CORE_CHECKLIST;
+const checklist = checklistPath ? reconcileChecklist(checklistPath, catalog) : undefined;
+const passed = results.filter(item => item.status === 0).flatMap(item => item.evidence);
+const preflight = [...new Set(passed.flatMap(row => row.preflight ?? []))].sort();
+const registered = new Set(catalog.map(row => row.kind));
+const unregistered = [...new Set(passed.flatMap(row => row.commands).filter(kind => !registered.has(kind)))].sort();
+const build = readFileSync(join(tree, 'tree-lock.sha256'), 'utf8').trim();
+writeFileSync(join(output, 'report.json'), JSON.stringify({ build, suites, failures, missing, coverage, preflight, unregistered, checklist }, null, 2) + '\n');
+if (checklist) console.log('PPTX checklist ' + checklist.tasks + ' items, ' + checklist.errors.length + ' discrepancies');
 console.log('PPTX transaction coverage ' + (coverage.length - missing.length) + '/' + coverage.length);
 assert.deepEqual(failures, []);
 assert.deepEqual(missing, []);
+assert.deepEqual(unregistered, []);
+assert.deepEqual(checklist?.errors ?? [], []);

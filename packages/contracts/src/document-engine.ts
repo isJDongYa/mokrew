@@ -26,6 +26,7 @@ export interface DocumentEngine {
   open(source: OpenDocument): Promise<void>;
   project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   editable(id: string, modifyPassword?: string): boolean | void;
+  preflight?(id: string, command: DocumentFields, signal?: AbortSignal): unknown;
   apply(id: string, command: DocumentFields): unknown;
   undo(id: string): boolean;
   redo(id: string): boolean;
@@ -36,7 +37,7 @@ export interface DocumentEngine {
   close(id: string): void;
 }
 export const documentEngine = (format: Format) => trait<DocumentEngine>('mokrew.document.engine.' + format, 'mixed',
-  'probe', 'open', 'project', 'editable', 'apply', 'undo', 'redo', 'serialize', 'asset', 'render', 'saved', 'close');
+  'probe', 'open', 'project', 'editable', ...(format === 'pptx' ? ['preflight'] as const : []), 'apply', 'undo', 'redo', 'serialize', 'asset', 'render', 'saved', 'close');
 
 export type ScanImage = { name: string; bytes: Uint8Array };
 export type ScanPaper = 'image' | 'a4' | 'letter';
@@ -56,7 +57,7 @@ export interface CreateXlsxEngine {
 }
 export const createXlsxEngine = trait<CreateXlsxEngine>('mokrew.document.create-xlsx', 'call', 'createBlankXlsx');
 export interface CreatePptxEngine {
-  createBlankPptx(): Uint8Array;
+  createBlankPptx(initialSlides?: 0 | 1): Uint8Array;
 }
 export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-pptx', 'call', 'createBlankPptx');
 

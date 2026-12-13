@@ -3,6 +3,7 @@ import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocumen
 
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
+  preflight?(command: DocumentFields, options?: { signal?: AbortSignal }): unknown;
   apply(command: DocumentFields): unknown;
   replay?(command: DocumentFields): unknown;
   undo(): boolean;
@@ -82,6 +83,12 @@ export class NativeFormat implements DocumentEngine {
       throw new Error('此演示文稿引擎不支持修改密码');
     }
     return native.assertEditable?.(modifyPassword);
+  }
+  preflight(id: string, command: DocumentFields, signal?: AbortSignal): unknown {
+    const native = this.requireNative(id);
+    if (!native.preflight) throw new Error('当前格式不支持命令预检。');
+    native.assertEditable?.();
+    return native.preflight(command, signal ? { signal } : {});
   }
   apply(id: string, command: DocumentFields): unknown {
     const native = this.requireNative(id);

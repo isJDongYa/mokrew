@@ -146,7 +146,7 @@ test('PPTX-A006 A007 E026 reads and edits one live document revision through the
     assert.equal(body.content.pptx.paragraphs.items[0].text, 'Native shape order');
     const command = { kind: 'presentation.replaceText', slideId: body.content.pptx.slide.slideId,
       search: body.content.pptx.paragraphs.items[0].text, replacement: 'Updated native shape order' };
-    await tool('document_edit', { revision: body.document.revision, command });
+    await tool('document_edit', { enterEdit: true, revision: body.document.revision, command });
     const changed = await read({ scope: 'text', slideId: '256', shapeId: '2' });
     assert.equal(changed.content.pptx.paragraphs.items[0].text, command.replacement);
     assert.equal(changed.content.pptx.shape.nodeId, body.content.pptx.shape.nodeId);
@@ -189,14 +189,14 @@ test('Agent document_read observes staged PPTX auxiliary-paper size and placehol
       return data;
     };
     const first = await query({ limit: 1 });
-    const handout = await query({ offset: first.content.pptx.masters.nextOffset, limit: 1 });
+    const handout = await query({ snapshot: first.content.snapshot, offset: first.content.pptx.masters.nextOffset, limit: 1 });
     assert.equal(first.content.pptx.masters.items[0].kind, 'notes');
     const { kind, masterPartPath } = handout.content.pptx.masters.items[0];
     assert.equal(kind, 'handout');
     const target = await query({ masterPartPath, limit: 1 });
     const drawing = target.content.pptx.shapes.items[0];
     const size = { width: 9_144_000, height: 6_858_000 };
-    await invoke('document_edit', { revision: target.document.revision,
+    await invoke('document_edit', { enterEdit: true, revision: target.document.revision,
       command: { kind: 'presentation.setHandoutPaper', masterPartPath, ...size } });
     const revision = await query({ masterPartPath, shapeId: drawing.shapeId });
     assert.ok(revision.document.revision > target.document.revision);
@@ -241,9 +241,9 @@ test('PPTX Agent document_read shows the current chart range, bounded cache, and
     assert.equal(old.source.kind, 'embedded');
     assert.notEqual(old.series.valueFormula, "'Review Data'!$D$2:$D$4");
     assert.equal(old.series.sources.values.cache.points.nextOffset, 2);
-    await invoke('document_edit', { revision: before.document.revision,
+    await invoke('document_edit', { enterEdit: true, revision: before.document.revision,
       command: { kind: 'presentation.setChartSeriesSource', slideId, shapeId, seriesIndex: 0, sourceRange: "'Review Data'!$D$2:$D$4" } });
-    const staged = await query({ ...selector, offset: 2 });
+    const staged = await query({ ...selector, snapshot: (await query(selector)).content.snapshot, offset: 2 });
     const changed = staged.content.pptx.chart;
     assert.ok(staged.document.revision > before.document.revision);
     assert.deepEqual(changed.source, old.source);
@@ -291,7 +291,7 @@ test('PPTX Agent reads and edits chart markers and the native value axis at the 
       { kind: 'presentation.setChartMinorGridlines', slideId, shapeId, axisId, visible: false },
       { kind: 'presentation.setChartDataTable', slideId, shapeId, visible: true, keys: false },
     ];
-    await invoke('document_edit', { revision: before.document.revision, command: { kind: 'document.batch', commands } });
+    await invoke('document_edit', { enterEdit: true, revision: before.document.revision, command: { kind: 'document.batch', commands } });
     const staged = await query(request);
     const appearance = staged.content.pptx.chart;
     assert.ok(staged.document.revision > before.document.revision);

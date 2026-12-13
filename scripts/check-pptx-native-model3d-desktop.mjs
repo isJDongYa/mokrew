@@ -24,7 +24,7 @@ export async function checkPptxNativeModel3dDesktop(context) {
     const response=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
       selector:{scope:'model3d',page,...selector}});
     assert.equal(response.content.revision,response.document.astRevision);
-    return response.content.pptx.models;
+    return { ...response.content.pptx.models, snapshot: response.content.snapshot };
   };
   const decoded=(index)=>until(()=>evaluate(`(() => {
     const images=[...document.querySelectorAll(${JSON.stringify(pictures(index))})];
@@ -63,7 +63,7 @@ export async function checkPptxNativeModel3dDesktop(context) {
   await rasterPixels(1,source[raster]);
   const limited=await readModel(1,{limit:1});
   assert.deepEqual([limited.total,limited.nextOffset,limited.items[0].primaryDrawingId],[2,1,'77']);
-  assert.equal((await readModel(1,{offset:1,limit:1})).items[0].sources.linked.target,'https://assets.example.invalid/survey-prism.glb');
+  assert.equal((await readModel(1,{offset:1,limit:1,snapshot:limited.snapshot})).items[0].sources.linked.target,'https://assets.example.invalid/survey-prism.glb');
   assert.deepEqual(await readModel(1,{shapeId:'77'}),await readModel(1,{shapeId:'87'}));
   await shot('checklist-pptx-81-native-rasterized-model-previews');
   await hit('enable the native PPTX editor','.document-mode[aria-label="编辑"]');

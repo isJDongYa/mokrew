@@ -71,7 +71,7 @@ test('PPTX-E213 edits the matched DrawingML semantic and cached label and preser
     assert.strictEqual(diagramAt(session,0).diagramMarkup.layout,shape.diagramMarkup.layout);
     assert.notStrictEqual(diagramAt(session,0).diagramMarkup.data,shape.diagramMarkup.data);
     assert.equal(shape.diagram.nodes.find(item => item.id === node.id).text,'Gate review');
-    const current = readDiagram(session,1,{ limit:1,offset:1,detail:true });
+    const current = readDiagram(session,1,{ limit:1,snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset:1,detail:true });
     assert.equal(current.pptx.nodes.items[0].text,revised);
     assert.equal(current.pptx.nodes.nextOffset,2);
     assert.equal(current.pptx.connections.items.length,1);

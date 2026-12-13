@@ -137,7 +137,7 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
     assert.ok(batch.changedParts.includes(inserted.mediaCaptions[0].resourceId));
     assert.equal(session.preview().presentation.slides[1].elements.find(item => item.id === inserted.id).resourceId, inserted.resourceId);
     const agentView = session.preview({ view: 'pptx-agent-ast',
-      selector: { scope: 'shape', slideId: first.id, shapeId: changed.id, offset: 1, limit: 1 } });
+      selector: { scope: 'shape', slideId: first.id, shapeId: changed.id, snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 } });
     assert.equal(agentView.revision, session.state().revision);
     assert.equal(agentView.pptx.shape.resourceId, changed.resourceId);
     assert.equal(agentView.pptx.shape.media.mimeType, changed.mimeType);

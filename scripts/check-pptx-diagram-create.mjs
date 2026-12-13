@@ -183,7 +183,7 @@ test('PPTX-E263 converts a pending replacement, crop and clipboard picture and e
     assert.deepEqual(previewImageSources(created).map(item=>item.resourceId),[updated.resourceId,pasted.resourceId]);
     const sourceBounds={l:crop.left,t:crop.top,r:crop.right,b:crop.bottom};
     assert.deepEqual(previewImageSources(created)[0].sourceBounds,sourceBounds);
-    const nodeId=readNodes(native,slideId,created.id,{offset:1,limit:1}).items[0].id;
+    const nodeId=readNodes(native,slideId,created.id,{snapshot: native.preview({ view: 'pptx-agent-ast' }).snapshot, offset:1,limit:1}).items[0].id;
     native.apply({kind:'presentation.setDiagramNodeText',slideId,shapeId:created.id,nodeId,text:'Clipboard image verified'});
     const live=diagramsBySlide(native,slideId);
     assert.equal(live.diagram.labels[1],'Clipboard image verified');

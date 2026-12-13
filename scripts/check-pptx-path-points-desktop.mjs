@@ -44,8 +44,9 @@ export async function checkPptxPathPointsDesktop(context) {
   const paths = () => evaluate(`[...${ui(vector)}.querySelectorAll(':scope > path')].map(path => path.getAttribute('d'))`);
   const readGeometry = async options => {
     const id = await activeDocument();
+    const { snapshot } = (await host.runtime.dispatch('document.preview', { id, view: 'pptx-agent-ast' })).content;
     const { document, content } = await host.runtime.dispatch('document.preview', {
-      id, view: 'pptx-agent-ast', selector: { scope: 'shape', detail: true, page: 1, shapeId: '4', limit: 1, ...options },
+      id, view: 'pptx-agent-ast', selector: { snapshot, scope: 'shape', detail: true, page: 1, shapeId: '4', limit: 1, ...options },
     });
     assert.equal(document.id, id);
     assert.equal(content.kind, 'pptx.ast-selection');

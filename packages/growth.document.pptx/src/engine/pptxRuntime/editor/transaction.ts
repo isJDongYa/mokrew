@@ -33,10 +33,17 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   // Keep caller-owned objects out of both the published snapshot and its undo records.
   command = structuredClone(command);
   const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
+  const isFinal = ast => ast.presentation.package.properties.custom.some(
+    property => property.name === '_MarkAsFinal' && property.value === true);
+  const resume = command.kind === 'presentation.setCustomProperty'
+    && command.name === '_MarkAsFinal' && command.remove === true && !options.derived;
   let working = { ast: snapshot.ast, sourceEntries: snapshot.sourceEntries };
   const results = [];
   for (const nested of commands) {
     assertPptxEditKind(nested.kind);
+    if (isFinal(working.ast) && !resume && command.kind !== 'document.removeDigitalSignatures') {
+      throw new Error('文稿已定稿，请先单独恢复编辑。');
+    }
     options.signal?.throwIfAborted();
     const next = applyOne(working, nested, options);
     working = next;

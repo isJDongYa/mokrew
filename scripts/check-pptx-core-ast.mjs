@@ -448,6 +448,9 @@ test('Agent | every PPTX query scope reads both live and saved snapshots, includ
       ['49', { scope: 'math', page: 1, shapeId: '4' }], ['67', { scope: 'diagram', page: 1, shapeId: '31' }],
       ['81', { scope: 'model3d', page: 1 }], ['05', { scope: 'notes', page: 1 }],
       ['52', { scope: 'comments', page: 1 }], ['55', { scope: 'timing', page: 1, detail: true }],
+      ['07', { scope: 'styles' }], ['07', { scope: 'quality' }], ['07', { scope: 'template', page: 1 }],
+      ['07', { scope: 'capabilities', ...tableTarget }],
+      ['31', { scope: 'capabilities', page: 2, shapeId: '6', seriesIndex: 0, pointIndex: 1 }],
       ['07', { scope: 'master' }], ['57', { scope: 'auxiliary-master' }],
       ['07', { scope: 'search', query: 'North Pier' }], ['23', { scope: 'resources' }],
     ];
@@ -488,7 +491,7 @@ test('Agent | every PPTX query scope reads both live and saved snapshots, includ
       await render({ path, snapshot: saved.content.snapshot });
       await assert.rejects(() => render({ id, snapshot: saved.content.snapshot }), /快照/u);
       await assert.rejects(() => invoke('document_render', { id, resource: 'ppt/presentation.xml' }), /图像/u);
-      await invoke('document_edit', { id, revision: live.document.revision, command: {
+      await invoke('document_edit', { id, enterEdit: true, revision: live.document.revision, command: {
         kind: 'presentation.setShapeName', slideId: '256', shapeId: '5', name: 'Updated image',
       } });
       await assert.rejects(() => render({ id, snapshot: live.content.snapshot }), /快照/u);
@@ -501,4 +504,471 @@ test('Agent | every PPTX query scope reads both live and saved snapshots, includ
     else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = home;
     rmSync(area, { recursive: true, force: true });
   }
+});
+
+test('K240–241 | continuation is bound to one AST and ranges include only matching run content', () => {
+  const d = doc('07');
+  astOnly(() => {
+    const first = read(d, { scope: 'slides', limit: 1 });
+    const selectors = [{ scope: 'slides' }, { scope: 'table', slideId: '256', shapeId: '5' },
+      { scope: 'comments', page: 1 }, { scope: 'search', query: 'station' }];
+    for (const selector of selectors) {
+      assert.throws(() => read(d, { ...selector, offset: 1 }), /快照/u);
+      read(d, { ...selector, offset: 1, snapshot: first.snapshot });
+    }
+    d.apply({ kind: 'presentation.addSlide', position: 0 });
+    for (const selector of selectors) {
+      assert.throws(() => read(d, { ...selector, offset: 1, snapshot: first.snapshot }), /快照/u);
+    }
+    const { snapshot } = read(d, { scope: 'slides', limit: 1 });
+    assert.deepEqual([0, 1, 2, 3].map(offset =>
+      read(d, { scope: 'slides', snapshot, offset, limit: 1 }).pptx.slides.items[0].slideId), ['259', '256', '257', '258']);
+    const range = (start, end, target = heading) => read(d, { scope: 'text', ...target, range: { start, end } }).pptx;
+    const title = range(9, 16);
+    assert.equal(title.text, 'station');
+    assert.deepEqual(title.runs.items.map(run => run.text), ['station']);
+    assert.doesNotMatch(JSON.stringify(title), /Editable|station table/u);
+    assert.equal(range(9, 9).runs.total, 0);
+    assert.throws(() => range(0, 23), RangeError);
+    assert.doesNotMatch(JSON.stringify(range(0, 5, tableTarget)), /Pier/u);
+    d.apply({ kind: 'presentation.setTableCellText', ...tableTarget, paragraphs: [
+      { runs: [{ text: 'North ' }, { text: 'Harbor', bold: true }] }, { runs: [{ text: 'e\u0301书' }] },
+    ] });
+    const cell = range(4, 15, tableTarget);
+    assert.equal(cell.text, 'h Harbor\ne\u0301');
+    assert.deepEqual(cell.runs.items.map(({ text, range }) => [text, range.start, range.end]),
+      [['h ', 4, 6], ['Harbor', 6, 12], ['e\u0301', 13, 15]]);
+    assert.equal(cell.runs.items[1].bold, true);
+    assert.throws(() => range(13, 14, tableTarget), RangeError);
+  });
+});
+
+const markFinal = { kind: 'presentation.setCustomProperty', name: '_MarkAsFinal', valueType: 'bool', value: true };
+const resumeEditing = { kind: 'presentation.setCustomProperty', name: '_MarkAsFinal', remove: true };
+test('K238 | final status survives reload and cannot be bypassed by a derived change or batch', () => {
+  const d = doc('07');
+  const edit = replace(original, 'Protected revision');
+  const seal = d.apply(markFinal);
+  const context = { parentTransactionId: seal.transactionId, baseRevision: seal.revision };
+  const sealed = d.ast();
+  astOnly(() => {
+    for (const command of [edit, resumeEditing]) assert.throws(() => d.applyDerived(command, context), /定稿/u);
+    assert.throws(() => d.apply({ kind: 'document.batch', commands: [resumeEditing, edit] }), /定稿/u);
+    assert.equal(d.ast(), sealed);
+    assert.equal(d.state().revision, seal.revision);
+  });
+  const restored = reopen(d);
+  assert.throws(() => restored.apply(edit), /定稿/u);
+  restored.apply(resumeEditing);
+  restored.undo();
+  assert.throws(() => restored.apply(edit), /定稿/u);
+  restored.redo();
+  restored.apply(edit);
+  assert.equal(text(reopen(restored)), edit.replacement);
+  const fresh = doc('07');
+  assert.throws(() => fresh.apply({ kind: 'document.batch', commands: [markFinal, edit] }), /定稿/u);
+  assert.equal(fresh.state().revision, 0);
+});
+
+test('K238–239, K242, K245 | GUI and tool share mode, version, structural receipt and real incremental save', async () => {
+  const { RunningTree } = await from('tree', 'startup.js');
+  const area = mkdtempSync(join(tmpdir(), 'mokrew-pptx-service-'));
+  const path = join(area, 'sample.pptx');
+  const home = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(area, 'home');
+  writeFileSync(path, bytes('07'));
+  const engine = new RunningTree(join(area, 'state'));
+  try {
+    const { id: workspace } = await engine.dispatch('workspace.add', { path: area });
+    const { id } = await engine.dispatch('document.open', { workspace, path });
+    const session = engine.tree.startById('mokrew.document.pptx').get(id).native;
+    const status = () => engine.dispatch('document.status', { id });
+    const manual = args => engine.dispatch('document.command', { id, ...args });
+    const agent = async args => {
+      let reply = await engine.dispatch('tool.invoke', { workspace, name: 'document_edit', input: { id, ...args } });
+      if (reply.detailResource) reply = JSON.parse(engine.resources.bytes(reply.detailResource).toString());
+      if (!reply.ok) throw new Error(reply.text);
+      return JSON.parse(reply.text);
+    };
+    const savedRead = async selector => {
+      const input = { path, pptx: { scope: 'slides', limit: 1, ...selector } };
+      const reply = await engine.dispatch('tool.invoke', { workspace, name: 'document_read', input });
+      if (!reply.ok) throw new Error(reply.text);
+      return JSON.parse(reply.text).content;
+    };
+    const diskFirst = await savedRead();
+    assert.equal((await savedRead({ offset: 1, snapshot: diskFirst.snapshot })).pptx.slides.items[0].slideId, '257');
+    const command = { kind: 'presentation.setTableCellText', ...tableTarget, paragraphs: [{ runs: [{ text: 'Harbor' }] }] };
+    const first = { command, revision: (await status()).revision };
+    await assert.rejects(() => manual(first), /只读/u);
+    await assert.rejects(() => agent(first), /只读/u);
+    await assert.rejects(() => agent({ ...first, revision: first.revision + 1, enterEdit: true }));
+    await assert.rejects(() => agent({ ...first, enterEdit: true, command: { ...command, cellId: 'absent' } }));
+    assert.equal((await status()).mode, 'read');
+    const before = session.ast();
+    const trial = await agent({ ...first, dryRun: true, enterEdit: true });
+    assert.equal(trial.preflight.valid, true);
+    assert.equal(trial.preflight.requiresEdit, true);
+    assert.equal(trial.preflight.wouldChange, true);
+    assert.equal(trial.receipt, undefined);
+    assert.equal(session.ast(), before);
+    assert.equal((await status()).mode, 'read');
+    assert.equal((await status()).cursor, 0);
+    await assert.rejects(() => agent({ ...first, command: { ...command, cellId: 'absent' }, enterEdit: true, dryRun: true }));
+    await assert.rejects(() => manual({ revision: first.revision, direction: 'undo', dryRun: true }));
+    const request = { ...first, enterEdit: true, requestId: 'cell-1' };
+    const written = await agent(request);
+    assert.equal(written.mode, 'edit');
+    assert.deepEqual(await agent(request), written);
+    assert.equal(written.cursor, 1);
+    const { receipt, revision } = written;
+    assert.deepEqual(receipt.affectedSlideIds, ['256']);
+    assert.deepEqual(trial.preflight.changes, receipt.changes);
+    const nodeId = 'pptx:table-cell:256:5:5:cell:1:0';
+    assert.deepEqual(receipt.changedNodeIds, ['pptx:shape:256:5', nodeId]);
+    assert.deepEqual(receipt.changes, [{ kind: 'replace', nodeId, field: 'textBody' }]);
+    assert.doesNotMatch(JSON.stringify(receipt), /Harbor|North Pier|inverse|base64/iu);
+    for (const args of [first, { command }, { direction: 'undo' }, { direction: 'redo' }]) {
+      await assert.rejects(() => manual(args), /版本|变更|更新/u);
+    }
+    await assert.rejects(() => agent({ revision, command: { kind: 'document.batch', commands: [
+      replace(original, 'uncommitted'), { kind: 'presentation.deleteShape', slideId: '256', shapeId: 'missing' },
+    ] } }));
+    assert.equal(text(session), original);
+    assert.equal((await status()).revision, revision);
+    const same = await agent({ revision, command });
+    assert.equal(same.receipt.changed, false);
+    assert.equal(same.revision, revision);
+    const sealed = await manual({ revision, command: markFinal });
+    const blocked = { revision: sealed.revision, command: replace(original, 'Changed') };
+    await assert.rejects(() => manual(blocked), /定稿/u);
+    await assert.rejects(() => manual({ ...blocked, dryRun: true }), /定稿/u);
+    await assert.rejects(() => agent(blocked), /定稿/u);
+    assert.equal((await status()).cursor, 2);
+    const resumed = await manual({ revision: sealed.revision, command: resumeEditing });
+    await manual({ revision: resumed.revision, command: blocked.command });
+    assert.deepEqual(readFileSync(path), bytes('07'));
+    assert.equal(session.lastCompilation(), undefined);
+    await engine.dispatch('document.save', { id });
+    const saved = readFileSync(path);
+    const stats = session.lastCompilation();
+    await assert.rejects(() => savedRead({ offset: 1, snapshot: diskFirst.snapshot }), /快照/u);
+    assert.notEqual((await savedRead()).snapshot, diskFirst.snapshot);
+    assert.equal(stats.archiveMode, 'incremental');
+    assert.ok(stats.regeneratedCount > 0);
+    assert.ok(stats.reusedCount > 0);
+    assert.ok(stats.changedParts.includes('ppt/slides/slide1.xml'));
+    assert.deepEqual(unzipSync(saved), unzipSync(session.serialize({ archiveMode: 'full' })));
+    assert.equal(text(open('saved.pptx', saved)), 'Changed');
+    assert.equal((await status()).dirty, false);
+    await engine.dispatch('document.discard', { id });
+    const reopened = await engine.dispatch('document.open', { workspace, path });
+    assert.notEqual(reopened.id, id);
+    await assert.rejects(() => manual(request));
+    const latest = await engine.dispatch('document.status', { id: reopened.id });
+    assert.equal(latest.dirty, false);
+    assert.equal(latest.cursor, 0);
+    assert.deepEqual(readFileSync(path), saved);
+  } finally {
+    await engine.close();
+    if (home === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = home;
+    rmSync(area, { recursive: true, force: true });
+  }
+});
+
+test('K243 | copy stays local, detached clipboard contains only selected pages from copy time', async () => {
+  const { PptxSlideClipboard } = await runtime('slideClipboard.js');
+  const slideClipboard = new PptxSlideClipboard();
+  const d = open('copy.pptx', bytes('07'), { slideClipboard });
+  const second = open('new.pptx', bytes('07'), { slideClipboard });
+  const copy = (owner, args) => owner.preview({ view: 'slide-clipboard', ...args });
+  const ids = ['256'];
+  const { token } = astOnly(() => {
+    d.apply(replace(original, 'Captured at copy time'));
+    const selection = copy(d, { slideIds: ids });
+    assert.deepEqual(Object.keys(selection).sort(), ['count', 'token']);
+    ids.push('257');
+    const plan = copy(d, { token: selection.token, sameDocument: true });
+    assert.deepEqual(plan.duplicateIds, ['256']);
+    assert.equal(plan.dataBase64, undefined);
+    d.apply({ kind: 'presentation.duplicateSlide', slideId: plan.duplicateIds[0], position: 1 });
+    assert.equal(shape(d, '2', 1).text, 'Captured at copy time');
+    d.undo();
+    d.apply(replace('Captured at copy time', 'Modified after copy'));
+    d.apply({ kind: 'presentation.deleteSlide', slideId: '256' });
+    return selection;
+  });
+  assert.throws(() => copy(second, { token: 'expired' }));
+  const clip = astOnly(() => copy(d, { token, sameDocument: true }));
+  assert.equal(d.lastCompilation(), undefined);
+  const data = Buffer.from(clip.dataBase64, 'base64');
+  const parts = unzipSync(data);
+  for (const path of ['ppt/slides/slide2.xml', 'ppt/slides/slide3.xml', 'docProps/core.xml', 'docProps/thumbnail.jpeg']) {
+    assert.equal(parts[path], undefined);
+  }
+  const selected = open('fragment.pptx', data);
+  assert.equal(text(selected), 'Captured at copy time');
+  assert.equal(selected.ast().presentation.slides.length, 1);
+  calls.length = 0;
+  d.apply({ kind: 'presentation.importSlides', ...clip, position: 0, theme: 'destination', preferExistingLayout: true });
+  // Parse the detached input once. No target compilation or target reload.
+  assert.deepEqual(calls, ['parsePptxPresentationAst']);
+  assert.equal(shape(reopen(d), '2').text, 'Captured at copy time');
+  d.close();
+  assert.throws(() => copy(d, { token }), /closed/u);
+  const detached = copy(second, { token });
+  assert.deepEqual(detached.slideNumbers, [1]);
+  assert.equal(text(open('detached.pptx', Buffer.from(detached.dataBase64, 'base64'))), 'Captured at copy time');
+  const next = copy(second, { slideIds: ['258', '256'] });
+  assert.throws(() => copy(second, { token }));
+  const pair = open('pair.pptx', Buffer.from(copy(second, next).dataBase64, 'base64'));
+  assert.deepEqual(pair.ast().presentation.slides.map(page => page.id), ['258', '256']);
+  second.close();
+});
+
+test('K264 | trial and commit share validation, without reserving IDs or affecting undo/redo', () => {
+  const d = doc('07');
+  const add = { kind: 'presentation.addSlide', position: 1 };
+  astOnly(() => {
+    const origin = d.ast();
+    const proposed = d.preflight(add);
+    assert.equal(d.ast(), origin);
+    assert.equal(d.state().canUndo, false);
+    assert.deepEqual(d.apply(add).changedNodeIds, proposed.changedNodeIds);
+    assert.ok(d.undo());
+    assert.throws(() => d.preflight(add, { baseRevision: 0 }), /stale/u);
+    for (const invalid of [
+      { kind: 'presentation.deleteShape', slideId: '256', shapeId: 'missing' },
+      { kind: 'presentation.setTableCellText', ...tableTarget, cellId: 'absent', paragraphs: [] },
+      { kind: 'document.batch', commands: [add, { ...add, position: -1 }] },
+    ]) {
+      let message;
+      assert.throws(() => d.preflight(invalid), error => { message = error.message; return true });
+      assert.throws(() => d.apply(invalid), error => error.message === message);
+    }
+    assert.equal(d.state().canRedo, true);
+    assert.equal(d.state().revision, 2);
+    assert.equal(d.lastCompilation(), undefined);
+  });
+});
+
+test('K248/250/273 | geometry uses transformed frames, clips overlaps and separates delivery warnings', async () => {
+  const { inspectPptxQuality } = await runtime('ast/quality.js');
+  const drawing = (id, x, y, width, height, extra = {}) => ({ id, type: 'shape', bounds: { x, y, width, height }, ...extra });
+  const slide = { id: 'page', hidden: true, comments: [{}], elements: [
+    drawing('partial', -10, -5, 20, 20),
+    drawing('outside', 105, 30, 5, 20),
+    drawing('rotation', 5, 18, 10, 30, { rotation: 90 }),
+    drawing('art', -1, -1, 102, 102, { decorative: true }),
+    drawing('line', 0, 10, 20, 0, { type: 'connector' }),
+    drawing('empty', 25, 25, 0, 0),
+    drawing('hidden', -400, -400, 30, 30, { hidden: true }),
+    drawing('group', 60, 40, 40, 40, { childBounds: { x: 10, y: 10, width: 20, height: 20 }, children: [
+      drawing('child', 20, 10, 10, 10, { flipHorizontal: true, children: [drawing('nested', -5, 2, 10, 6)] }),
+    ] }),
+    drawing('lower', 5, 5, 30, 30, { text: 'one' }),
+    drawing('upper', 20, 5, 30, 30, { text: 'two' }),
+    drawing('cover', 10, 10, 5, 5, { text: 'three' }),
+    drawing('transparent', 5, 5, 30, 30, { text: 'invisible', opacity: 0 }),
+    drawing('frame', 5, 5, 30, 30, { text: 'decoration', decorative: true }),
+    drawing('object', 45, 45, 30, 30, { type: 'image', resourceId: 'lost.png',
+      clickAction: { kind: 'slide', targetSlideId: 'lost' } }),
+  ] };
+  const inspect = filter => inspectPptxQuality({ slides: [slide], slideSize: { width: 100, height: 100 } }, [], undefined, 0, 100, filter);
+  const report = inspect();
+  assert.deepEqual(report.totals, { 'invalid-frame': 1, 'hidden-slide': 1, comments: 1, overflow: 3, outside: 1, bleed: 1, 'text-overlap': 2,
+    'missing-resource': 1, 'broken-link': 1 });
+  const at = id => report.issues.items.find(i => i.shapeId === id);
+  assert.deepEqual(at('partial').excess, { left: 10, top: 5, right: 0, bottom: 0 });
+  assert.equal(at('partial').visibleRatio, 0.375);
+  assert.equal(at('rotation').excess.left, 5);
+  assert.equal(at('nested').excess.right, 10);
+  assert.deepEqual(at('nested').groupPath, ['group', 'child']);
+  assert.equal(at('line'), undefined);
+  assert.equal(at('hidden'), undefined);
+  assert.equal(inspect('text-overlap').issues.items.find(item => item.otherShapeId === 'upper').ratio, 0.5);
+  assert.equal(inspect('text-overlap').issues.items.find(item => item.otherShapeId === 'cover').ratio, 1);
+  assert.ok(report.unchecked.includes('glyph-coverage'));
+});
+
+test('K248/253 | check live AST, undo and recheck, reject stale quality pagination', () => {
+  const d = doc('07');
+  const inspect = options => read(d, { scope: 'quality', ...options });
+  astOnly(() => {
+    assert.equal(inspect().pptx.issues.total, 0);
+    const moved = id => ({ kind: 'presentation.setShapeTransform', slideId: '256', shapeId: id,
+      bounds: { ...shape(d, id).bounds, x: -19000 } });
+    d.apply({ kind: 'document.batch', commands: [moved('2'), moved('3')] });
+    const { pptx, snapshot } = inspect({ slideId: '256', issueKind: 'overflow', limit: 1 });
+    assert.equal(pptx.issues.total, 2);
+    assert.equal(pptx.issues.items[0].excess.left, 19000);
+    assert.equal(inspect({ page: 1, offset: 1, snapshot, issueKind: 'overflow' }).pptx.issues.items[0].shapeId, '3');
+    assert.equal(inspect({ page: 2 }).pptx.issues.total, 0);
+    assert.throws(() => inspect({ issueKind: 'unrecognized' }));
+    assert.equal(d.undo(), true);
+    assert.throws(() => inspect({ offset: 1, snapshot }), /快照/u);
+    assert.equal(inspect().pptx.issues.total, 0);
+    assert.equal(d.state().dirty, false);
+  });
+});
+
+test('K012/071 | initial AST supports zero or one slide, native first slide and cold reload', async () => {
+  const { createInitialPptxAst } = await runtime('ast/initial.js');
+  const { compileInitialPptx } = await runtime('compiler/initial.js');
+  const { readPptxAgentView } = await runtime('ast/agentView.js');
+  assert.throws(() => createInitialPptxAst(2), RangeError);
+  const seed = astOnly(() => createInitialPptxAst(0));
+  const overview = readPptxAgentView(seed).pptx;
+  assert.deepEqual([overview.masterCount, overview.layoutCount, overview.slides.total], [1, 2, 0]);
+  assert.throws(() => { seed.presentation.layouts[1].elements[0].bounds.width = 1 }, TypeError);
+  const empty = compileInitialPptx(seed);
+  assert.ok(!Object.keys(unzipSync(empty)).some(part => part.startsWith('ppt/slides/')));
+  const d = open('start.pptx', empty);
+  assert.equal(d.ast().presentation.slideCount, 0);
+  assert.equal((await d.validateSchema({})).invalidParts, 0);
+  const layoutPartPath = seed.presentation.layouts[1].partPath;
+  astOnly(() => {
+    d.apply({ kind: 'presentation.addSlide', layoutPartPath, position: 0, name: 'First' });
+    assert.equal(d.ast().presentation.slides[0].layout.partPath, layoutPartPath);
+    d.undo();
+    assert.equal(read(d, { scope: 'overview' }).pptx.slides.total, 0);
+    d.redo();
+    d.apply({ kind: 'presentation.addTextShape', slideId: d.ast().presentation.slides[0].id, text: 'First title',
+      bounds: { x: 762000, y: 457200, width: 10668000, height: 1066800 } });
+  });
+  const restored = reopen(d);
+  const { slides } = restored.ast().presentation;
+  assert.equal(slides.length, 1);
+  assert.equal(slides[0].layout.partPath, layoutPartPath);
+  assert.equal(slides[0].master.partPath, seed.presentation.masters[0].partPath);
+  assert.ok(slides[0].elements.some(s => s.text === 'First title'));
+  assert.equal((await restored.validateSchema({})).invalidParts, 0);
+  const ordinary = open('ordinary.pptx', compileInitialPptx(createInitialPptxAst()));
+  assert.equal(ordinary.ast().presentation.slides.length, 1);
+  assert.deepEqual(ordinary.ast().presentation.slideSize, seed.presentation.slideSize);
+});
+
+test('K254–255/263–265 | template and native limits follow the live object, not its display name', async () => {
+  const d = doc('07');
+  const c = doc('31');
+  const { slideTemplate, objectCapabilities } = await runtime('ast/inspection.js');
+  const cap = (owner, ids) => read(owner, { scope: 'capabilities', ...ids }).pptx.capabilities;
+  const operation = (caps, kind) => caps.operations.find(item => item.command === 'presentation.' + kind);
+  const current = d.ast().presentation;
+  const template = current.layouts.find(l => l.elements.filter(e => e.placeholder?.type === 'body').length === 2);
+  const { master, partPath } = template;
+  astOnly(() => {
+    const result = read(d, { scope: 'template', page: 1, layoutPartPath: partPath, masterPartPath: master.partPath }).pptx;
+    assert.ok(result.roles.includes('content'));
+    assert.deepEqual(result.slots.items.filter(s => s.type === 'body').map(s => s.index), [1, 2]);
+    assert.throws(() => read(d, { scope: 'template', page: 1, layoutPartPath: partPath, masterPartPath: 'other' }));
+    assert.ok(read(d, { scope: 'template', page: 1 }).pptx.reasons.includes('freeform-content'));
+    const slot = template.elements[1];
+    const repeated = { ...template, effectiveElements: [slot, { ...slot, id: 'copy' }] };
+    const ambiguous = slideTemplate({ ...current, layouts: [repeated] }, current.slides[0], partPath, undefined);
+    assert.ok(ambiguous.slots.every(s => s.status === 'ambiguous' && !s.shapeId));
+    const table = cap(d, tableTarget);
+    assert.equal(operation(table, 'setTableCellText').target.cellId, tableTarget.cellId);
+    const point = { page: 2, shapeId: '6', seriesIndex: 0, pointIndex: 1 };
+    const fill = operation(cap(c, point), 'setChartElementFill');
+    assert.equal(fill.status, 'candidate');
+    const edit = { kind: fill.command, ...fill.target, slideId: c.ast().presentation.slides[1].id, shapeId: '6', color: '#BACDEF' };
+    assert.equal(c.preflight(edit).changed, true);
+    assert.equal(operation(cap(c, { ...point, pointIndex: 4000 }), 'setChartElementFill').reason, 'missing-point');
+    assert.throws(() => c.preflight({ ...edit, pointIndex: 4000 }));
+    assert.throws(() => cap(d, { ...tableTarget, pointIndex: 1 }));
+    const inspect = shape => objectCapabilities(current, shape, {}, false);
+    assert.equal(inspect({ type: 'unknown' }).editing, 'preserve-only');
+    assert.equal(inspect({ type: 'image', locks: { noSelect: true } }).editing, 'blocked');
+    assert.equal(inspect({ type: 'video', externalSource: 'clip.mp4' }).preview, 'external-dependency');
+    d.apply(markFinal);
+    assert.equal(cap(d, tableTarget).reason, 'marked-final');
+    d.undo();
+    assert.equal(cap(d, tableTarget).editing, 'partial');
+  });
+});
+
+test('K244 | staged drawings, trigger and connector copy do not materialize a presentation', () => {
+  const d = doc('19');
+  const titles = ['Transfer trigger', 'Transfer destination', 'Transfer path', 'Transfer diagram'];
+  const drawings = page => titles.map(name => page.elements.find(el => el.name === name));
+  const [origin, dest] = d.ast().presentation.slides;
+  const originalIds = drawings(origin).map(item => item.id);
+  astOnly(() => {
+    d.apply(replace('Release', 'First copy'));
+    d.apply({ ...replace('Station', 'Other page'), slideId: dest.id });
+    const { dataBase64, hasTiming } = d.preview({ view: 'shape-clipboard', slideId: origin.id, shapeIds: originalIds });
+    assert.equal(hasTiming, true);
+    const parts = unzipSync(Buffer.from(dataBase64, 'base64'));
+    assert.equal(parts[dest.partPath], undefined);
+    d.apply(replace('First copy', 'Later edits'));
+    d.apply({ kind: 'presentation.pasteShapes', slideId: dest.id, dataBase64, sameDocument: true });
+    const pasted = d.ast().presentation.slides[1];
+    const [trigger, target, connector] = drawings(pasted);
+    assert.equal(trigger.text, 'First copy');
+    assert.equal(drawings(d.ast().presentation.slides[0])[0].text, 'Later edits');
+    assert.equal(connector.startConnection.shapeId, trigger.id);
+    assert.equal(connector.endConnection.shapeId, target.id);
+    assert.equal(pasted.animations.find(item => item.targetShapeId === target.id).triggerShapeId, trigger.id);
+    assert.equal(d.lastCompilation(), undefined);
+  });
+  const cold = reopen(d);
+  assert.equal(drawings(cold.ast().presentation.slides[1])[0].text, 'First copy');
+});
+
+test('K245 | repeated incremental saves keep the original compressed media payload', async () => {
+  const { readOoxmlArchive } = await from('document', 'opc/opc/package.js');
+  function compressed(input) {
+    let image;
+    readOoxmlArchive(input, {}, undefined, (path, record) => {
+      if (path === 'ppt/media/image.png') image = Buffer.from(record.payload);
+    });
+    assert.ok(image?.length);
+    return image;
+  }
+  const original = bytes('23');
+  const image = compressed(original);
+  const d = open('picture.pptx', original, { archiveMode: 'incremental' });
+  for (const name of ['Photo 1', 'Photo 2']) {
+    d.apply({ kind: 'presentation.setShapeName', slideId: '256', shapeId: '5', name });
+    const output = d.save();
+    assert.equal(d.lastCompilation().archiveMode, 'incremental');
+    assert.deepEqual(compressed(output), image);
+    assert.equal(d.state().dirty, false);
+    assert.equal(shape(open('saved.pptx', output), '5').name, name);
+  }
+});
+
+test('K260 | live text-run inventory distinguishes slide, table and theme references', async () => {
+  const d = doc('07');
+  const { inspectTextStyles } = await runtime('ast/inspection.js');
+  const styles = selector => read(d, { scope: 'styles', page: 1, ...selector });
+  astOnly(() => {
+    const first = styles({ limit: 2 });
+    const all = styles({ limit: 100 }).pptx;
+    assert.equal(all.runs.total, all.counts.slide + all.counts.table);
+    assert.ok(all.runs.items.some(item => item.cellId === tableTarget.cellId && item.text === 'North Pier'));
+    const rows = [...first.pptx.runs.items];
+    while (rows.length < all.runs.total) {
+      const page = styles({ snapshot: first.snapshot, offset: rows.length, limit: 2 }).pptx;
+      assert.deepEqual(page.counts, all.counts);
+      assert.ok(page.runs.items.length);
+      rows.push(...page.runs.items);
+    }
+    assert.deepEqual(rows, all.runs.items);
+    const title = report => report.runs.items.find(item => item.shapeId === '2');
+    assert.equal(title(all).effective.fontSize, 34);
+    d.apply({ kind: 'presentation.formatTextRange', slideId: '256', shapeId: '2', style: { fontSize: 26 } });
+    const now = styles({}).pptx;
+    assert.equal(title(now).effective.fontSize, 26);
+    assert.notDeepEqual(now.sizes, all.sizes);
+    const source = { id: 's', theme: { fonts: { majorLatin: 'Example' } }, elements: [
+      { id: 'a', textBody: { paragraphs: [{ runs: [{ text: 'A', fontFamily: '+mj-lt' }] }] } },
+    ] };
+    const theme = inspectTextStyles({ slides: [source] }, 0, 0, 20);
+    assert.equal(theme.themeReferences, 1);
+    assert.equal(theme.unresolvedFonts, 0);
+    assert.equal(theme.runs.items[0].effective.fontFamily, 'Example');
+  });
 });

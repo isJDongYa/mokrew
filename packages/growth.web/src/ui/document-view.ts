@@ -76,6 +76,7 @@ import type { SlidePathFocus } from './slide-path-point-controls.js';
 import { openSlideShapeMerge } from './slide-shape-merge.js';
 import type { SlideMergeOperation, SlideMergePreview } from './slide-shape-merge.js';
 import { isSlideLineShape, mountSlideConnectorHandles } from './slide-connector-controls.js';
+import { openSlideQualityReview } from './slide-quality-review.js';
 import { clearsFinal, compareSlideText, finalCommand, finalPresentation } from './slide-local-review.js';
 import { openSlideRecording } from './slide-recording.js';
 import { openSlideCountdown, slideDisplayPicker } from './slide-show-controls.js';
@@ -1819,6 +1820,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (document && request) await openPptxDependencyBundle(app,scope,request.signal,downloadOfficeAsset);
         }),
       }, {
+        label: local(['检查演示文稿内容', 'Check presentation contents']), icon: 'clipboard-check', run: () => app.act(async () => {
+          await commitInput(true);
+          await pendingMutation;
+          if (!document || !request) return;
+          const revision = document.revision;
+          await openSlideQualityReview(app, viewEvents.signal, document.name,
+            async selector => (await get({ view: 'pptx-agent-ast', selector }, viewEvents.signal)).content,
+            (page, shapeId) => {
+              if (document?.revision !== revision) {
+                app.alert(local(['文稿已变化，请重新检查', 'The presentation changed. Run the check again.']));
+                return;
+              }
+              openPage?.(page);
+              if (shapeId) requestAnimationFrame(() => {
+                if (slide + 1 !== page || document?.revision !== revision) return;
+                setSlideSelection([shapeId], currentSlideSurface());
+                syncRibbon();
+              });
+            }, downloadOfficeAsset);
+        }),
+      }, {
         label: local(['检查演示文稿封装', 'Inspect presentation package']), icon: 'clipboard-check', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
@@ -2732,12 +2754,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       pages: list(base.slides).map(item => ({ id: text(item.id), label: slideTitle(item), hidden: item.hidden === true })),
       sections: list(base.sections) };
   }
-  async function editSlideRoster(commands: Fields[], expected: string, intent?: SlideNavigationEdit): Promise<boolean> {
+  async function editSlideRoster(commands: Fields[], expected: string, intent?: SlideNavigationEdit, baseRevision?: number): Promise<boolean> {
     await commitInput(true);
     await pendingMutation;
     if (disposed || document?.format !== 'pptx' || document.mode !== 'edit') return false;
     const base = obj(snapshot.presentation);
-    if (expected !== slideRosterSignature(list(base.slides).map(page => text(page.id)), list(base.sections))) {
+    if (baseRevision !== undefined && baseRevision !== document.revision || expected !== slideRosterSignature(list(base.slides).map(page => text(page.id)), list(base.sections))) {
       throw new Error(local(['幻灯片顺序已改变，请重新选择落点', 'The slide order changed. Choose the destination again.']));
     }
     const cursor = document.cursor;
@@ -2827,10 +2849,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await commitInput(true);
       await pendingMutation;
       const { content } = await get({ view: 'slide-clipboard', slideIds });
-      const dataBase64 = text(content.dataBase64);
-      const slideNumbers = Array.isArray(content.slideNumbers) ? content.slideNumbers.map(number) : [];
-      if (dataBase64 && slideNumbers.length === slideIds.length) {
-        return { kind: 'slides', origin: id, dataBase64, slideNumbers, slideIds, active: slideIds.includes(active) ? active : slideIds[0]! };
+      const token = text(content.token);
+      if (token && content.count === slideIds.length) {
+        return { kind: 'slides', origin: id, token, slideIds, active: slideIds.includes(active) ? active : slideIds[0]! };
       }
     });
     if (!native) app.alert(local(['已复制标题文字，可在画布粘贴', 'Slide titles copied. Paste them onto the canvas.']));
@@ -2854,8 +2875,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       } else app.alert(local(['请先复制需要粘贴的幻灯片', 'Copy the slides you want to paste first']));
       return;
     }
-    const { active, origin, dataBase64, slideNumbers, slideIds } = source.native;
+    const { active, origin, token, slideIds } = source.native;
     const sameDocument = origin === id;
+    await commitInput(true);
+    await pendingMutation;
+    const plan = await get({ view: 'slide-clipboard', token, sameDocument });
+    const { dataBase64, slideNumbers, duplicateIds } = plan.content;
+    if (sameDocument && Array.isArray(duplicateIds)) {
+      const commands = duplicateIds.map((slideId, index) => ({
+        kind: 'presentation.duplicateSlide', slideId, position: position + index,
+      }));
+      await editSlideRoster(commands, expected, { kind: 'copy', active, slideIds }, plan.document.revision);
+      return;
+    }
+    if (typeof dataBase64 !== 'string' || !Array.isArray(slideNumbers)) {
+      throw new Error(local(['复制的页面已失效，请重新复制', 'The copied slides have expired. Copy them again.']));
+    }
     await editSlideRoster([{ kind: 'presentation.importSlides', position, dataBase64, slideNumbers,
       theme: sameDocument ? 'destination' : 'source', preferExistingLayout: sameDocument }], expected,
     { kind: 'copy', active, slideIds });

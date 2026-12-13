@@ -74,7 +74,7 @@ try {
   assert.equal(record(id).history.length,0);
   assert.deepEqual(readdirSync(credentials()).sort(),previousCredentials);
   const fromAgent = command(candidate.text,titleAfterAgentEdit);
-  await assert.rejects(tool('document_edit',{revision:first.revision,command:fromAgent}),locked);
+  await assert.rejects(tool('document_edit',{enterEdit:true,revision:first.revision,command:fromAgent}),locked);
   assert.equal((await call('document.status')).revision,first.revision);
   assert.equal(await title(),candidate.text);
 
@@ -110,12 +110,13 @@ try {
   assert.equal(userEdit.dirty,true);
   assert.equal(await title(),titleAfterUserEdit);
   const readMode = await call('document.mode',{edit:false});
-  const authorizedAgent = await tool('document_edit',{revision:readMode.revision,command:command(titleAfterUserEdit,titleAfterAgentEdit)});
+  await assert.rejects(tool('document_edit',{revision:readMode.revision,command:command(titleAfterUserEdit,titleAfterAgentEdit)}),/只读/u);
+  const authorizedAgent = await tool('document_edit',{enterEdit:true,revision:readMode.revision,command:command(titleAfterUserEdit,titleAfterAgentEdit)});
   assert.equal(authorizedAgent.ok,true,authorizedAgent.text);
   assert.equal(await title(),titleAfterAgentEdit);
   const editingAgain = await call('document.mode',{edit:true});
   assert.equal(editingAgain.mode,'edit');
-  await call('document.command',{direction:'undo'});
+  await call('document.command',{revision:(await call('document.status')).revision,direction:'undo'});
   assert.equal(await title(),titleAfterUserEdit);
   assert.equal((await call('document.status')).canRedo,true);
   assert.deepEqual(readFileSync(file),original);
@@ -140,7 +141,7 @@ try {
   await provider.release();
   provider = undefined;
 
-  await call('document.command',{direction:'redo'});
+  await call('document.command',{revision:(await call('document.status')).revision,direction:'redo'});
   assert.equal(await title(),titleAfterAgentEdit);
   const stored = await call('document.save');
   assert.equal(stored.dirty,false);

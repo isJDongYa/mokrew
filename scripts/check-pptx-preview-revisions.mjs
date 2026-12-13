@@ -50,10 +50,10 @@ test('PPTX A012 A014 workbench, search, timing and Agent coherently project the 
     const search = async () => (await preview('search', { query: replacement })).content;
     assert.equal((await search()).kind, 'pptx.search-projection');
     assert.equal((await search()).matches[0].shape, '2');
-    await dispatch('document.command', { direction: 'undo' });
+    await dispatch('document.command', { revision: (await dispatch('document.status')).revision, direction: 'undo' });
     assert.deepEqual((await search()).matches, []);
     assert.equal((await search()).revision, 2);
-    await dispatch('document.command', { direction: 'redo' });
+    await dispatch('document.command', { revision: (await dispatch('document.status')).revision, direction: 'redo' });
     assert.equal((await search()).matches.length, 1);
     assert.equal((await search()).revision, 3);
     await dispatch('document.save');

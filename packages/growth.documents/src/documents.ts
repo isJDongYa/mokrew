@@ -96,13 +96,16 @@ const pdfEditSchema = {
 };
 const pptxReadSelectorSchema = {
   type: 'object',
-  description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。公式子式、表格、文本、图表数据、图示、单页批注、母版和版式可翻页读取。',
+  description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。公式子式、表格、文本、图表数据、图示、单页批注、母版和版式可翻页读取。template 查询版式槽位和匹配状态，capabilities 查询对象限制，quality 检查页面，styles 按非空文字段统计字体、字号和颜色。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search'] },
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search', 'quality', 'capabilities', 'template', 'styles'] },
+    pointIndex: { type: 'integer', minimum: 0, description: 'capabilities 查询图表原生数据点索引，可搭配 seriesIndex。返回候选命令，正式执行前可传 dryRun 预检。' },
+    issueKind: { type: 'string', description: 'quality 默认检查所有页面，也可指定 slideId 或 page。重叠只表示文字框相交，实际字形、字体和外部依赖仍需另行检查。',
+      enum: ['hidden-slide', 'comments', 'invalid-frame', 'outside', 'overflow', 'bleed', 'text-overlap', 'missing-resource', 'broken-link', 'unsupported', 'incomplete'] },
     range: { type: 'object', description: 'text 查询可传文字范围。按整框或单元格的 UTF-16 偏移，含 start、不含 end，段间换行占一位。',
       properties: { start: { type: 'integer', minimum: 0 }, end: { type: 'integer', minimum: 0 } },
       required: ['start', 'end'], additionalProperties: false },
-    snapshot: { type: 'string', description: '继续读取时回传上次的 snapshot，以防分页期间文稿被修改。' },
+    snapshot: { type: 'string', description: 'offset 大于 0 时必须回传上次的 snapshot。文稿变化后从第一页重新读取。' },
     cellId: { type: 'string', description: 'table 查询返回单元格及合并归属，text 查询可按主格 ID 读取富文本。' },
     slideId: { type: 'string', description: '演示 AST 返回的幻灯片 ID。' },
     shapeId: { type: 'string', description: '当前幻灯片、母版或版式中的形状 ID。model3d 范围可按原生模型 ID 或兼容预览形状 ID 查找源关系。' },
@@ -996,8 +999,12 @@ export class Documents {
   }
   async command(id: string, args: Fields, fromAgent = false, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
-    if (entry.format === 'pptx' && fromAgent && !Number.isSafeInteger(args.revision)) {
+    if (entry.format === 'pptx' && !Number.isSafeInteger(args.revision)) {
       throw new Error('请先读取当前演示文稿版本');
+    }
+    if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') throw new TypeError('dryRun 必须是布尔值。');
+    if (args.dryRun && (entry.format !== 'pptx' || args.direction !== undefined || args.requestId !== undefined)) {
+      throw new Error('预检只接受 PPTX 编辑命令，不能附带撤销、重做或请求标识。');
     }
     const perform = () => this.changeDocument(id, args, fromAgent, false, signal);
     const request = args.requestId;
@@ -1005,7 +1012,7 @@ export class Documents {
     if (entry.format !== 'pptx' || typeof request !== 'string' || !request.trim() || request.length > 128
         || !Number.isSafeInteger(args.revision)) throw new TypeError('演示文稿重试需要请求标识和基准版本');
     const requests = this.pptxRequests.get(id) ?? new Map();
-    const hash = createHash('sha256').update(JSON.stringify([fromAgent, args.revision, args.direction, args.command])).digest('hex');
+    const hash = createHash('sha256').update(JSON.stringify([fromAgent, args.revision, args.enterEdit === true, args.direction, args.command])).digest('hex');
     const prior = requests.get(request);
     if (prior) {
       if (prior.hash !== hash) throw new Error('该请求标识已用于其他操作');
@@ -1051,7 +1058,12 @@ export class Documents {
     signal?.throwIfAborted();
     let receipt: Fields | undefined;
     const entry = this.get(id);
-    if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
+    // The write-authorized tool can explicitly enter edit mode. Publish that
+    // transition together with its edit, never on a stale or rejected request.
+    const entering = entry.format === 'pptx' && fromAgent && entry.mode === 'read' && args.enterEdit === true;
+    if (entry.mode !== 'edit' && (!fromAgent || entry.format === 'pptx' && !entering)) {
+      throw new Error('文档处于只读模式，请先进入编辑模式。');
+    }
     if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
     const native = await this.engine(entry);
     const sealed = entry.protectedHistory;
@@ -1076,12 +1088,26 @@ export class Documents {
       }
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
       signal?.throwIfAborted();
-      const result = native.apply(id, change);
+      if (args.dryRun && !native.preflight) throw new Error('当前引擎不支持命令预检。');
+      const result = args.dryRun ? native.preflight!(id, change, signal) : native.apply(id, change);
       if (entry.format === 'pptx' && result && typeof result === 'object') {
-        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId } = result as Fields;
-        receipt = { changed, baseRevision: entry.revision, changedNodeIds, affectedSlideIds, resourceChanges, transactionId };
+        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges } = result as Fields;
+        // Return semantic locations, never old/new text, undo snapshots or embedded files.
+        const changes = (Array.isArray(structuralChanges) ? structuralChanges : []).flatMap(item => {
+          if (!item || typeof item.nodeId !== 'string' || typeof item.kind !== 'string') return [];
+          return [{ kind: item.kind, nodeId: item.nodeId, ...(typeof item.field === 'string' ? { field: item.field } : {}) }];
+        });
+        const nodes = new Set<string>(Array.isArray(changedNodeIds) ? changedNodeIds : []);
+        for (const change of changes) nodes.add(change.nodeId);
+        receipt = { changed, baseRevision: entry.revision, revision: entry.revision + (changed ? 1 : 0),
+          changedNodeIds: [...nodes], changes, affectedSlideIds, resourceChanges, transactionId };
+        if (args.dryRun) return { ...this.view(entry), preflight: {
+          valid: true, wouldChange: changed, baseRevision: entry.revision, requiresEdit: entering,
+          changedNodeIds: receipt.changedNodeIds, changes, affectedSlideIds, resourceChanges,
+        } };
         if (changed === false) return { ...this.view(entry), receipt };
       }
+      if (args.dryRun) throw new Error('引擎未返回可用的预检结果。');
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
@@ -1098,6 +1124,7 @@ export class Documents {
         next = {credential:this.credentials.put(JSON.stringify({id,commands:history})),length:history.length};
       }
       updated = this.update(id, entry.revision, item => {
+        if (entering) item.mode = 'edit';
         item.cursor = cursor;
         item.cleanCursor = clean;
         item.history = next ? [] : history;
@@ -1548,10 +1575,14 @@ export class Documents {
     const createDocument = (args: Record<string, unknown>, context: ToolContext) => {
       const path = this.tools.path(context, args.path, { mode: 'write' });
       const format = extname(path).slice(1).toLowerCase();
+      const initial = args.pptxInitialSlides;
+      if (initial !== undefined && (format !== 'pptx' || initial !== 0 && initial !== 1)) {
+        throw new Error('只有 PPTX 可指定初始页数，支持 0 或 1。');
+      }
       const templates = {
         docx: () => this.createDocx?.()?.createBlankDocx(),
         xlsx: () => this.createXlsx?.()?.createBlankXlsx(),
-        pptx: () => this.createPptx?.()?.createBlankPptx(),
+        pptx: () => this.createPptx?.()?.createBlankPptx(initial ?? 1),
         pdf: () => this.createPdf?.()?.createBlankPdf(),
       };
       if (!Object.hasOwn(templates, format)) throw new Error('请选择 DOCX、XLSX、PPTX 或 PDF 文件名');
@@ -1564,7 +1595,9 @@ export class Documents {
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       }, [{ kind: 'file', value: path }]);
     };
-    this.tools.register(tool('document_create', '按本地目标路径创建空白 DOCX、XLSX、PPTX 或 PDF。', { path: text }, ['path'], createDocument));
+    this.tools.register(tool('document_create', '按本地目标路径创建空白 DOCX、XLSX、PPTX 或 PDF。', {
+      path: text, pptxInitialSlides: { type: 'integer', enum: [0, 1], description: '仅 PPTX，默认一张空白页。选择 0 时保留主题、母版和版式，按需添加首张幻灯片。' },
+    }, ['path'], createDocument));
     this.tools.register(tool('document_open', '打开实际 DOCX、XLSX、PPTX 或 PDF，返回文档会话 ID。', {
       path: text, resource: text,
     }, [], (args, context) => {
@@ -1619,6 +1652,9 @@ export class Documents {
     const editDocument = (args: Record<string, unknown>, context: ToolContext) => {
       const value = document(args, context);
       if ((args.command === undefined) === (args.edit === undefined)) throw new Error('请选择一种文档编辑操作');
+      if (args.dryRun !== undefined && (typeof args.dryRun !== 'boolean' || args.command === undefined && args.dryRun)) {
+        throw new Error('预检必须提供 PPTX 命令和有效的 dryRun 参数。');
+      }
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
       if ((context.callId !== undefined || command === undefined || revision !== undefined)
@@ -1628,12 +1664,14 @@ export class Documents {
       return this.tools.plan(context, false, () => withTarget(view, async () => {
         const result = command === undefined
           ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
-          : await this.command(value.id, { command, revision, requestId: args.requestId }, true, context.signal);
+          : await this.command(value.id, { command, revision, requestId: args.requestId, enterEdit: args.enterEdit, dryRun: args.dryRun }, true, context.signal);
         return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
       }), [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      dryRun: { type: 'boolean', description: '仅 PPTX。以相同权限和版本校验试运行命令或批处理，返回预计变化，不进入编辑、不修改历史。预检不能带 requestId。' },
+      enterEdit: { type: 'boolean', description: 'PPTX 在阅读模式下修改时须明确选择进入编辑模式。仍要提供 revision 并通过文稿保护校验。' },
       requestId: { type: 'string', maxLength: 128, description: 'PPTX 编辑可指定请求标识。超时重试时原样提交标识、版本和命令。' },
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'revision'], editDocument));
