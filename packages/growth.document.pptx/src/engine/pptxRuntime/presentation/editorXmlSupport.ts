@@ -451,7 +451,8 @@ function runHyperlinkElement(run, profile) {
   const hyperlinkRelationshipId = run.hyperlink?.relationshipId;
   if (hyperlinkRelationshipId == null && run.action == null && run.tooltip == null) return undefined;
   const attributes = [];
-  if (hyperlinkRelationshipId != null) attributes.push({
+  if (hyperlinkRelationshipId != null) attributes.push(
+    { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes }, {
     name: ooxmlName('r', 'id', profile.relationshipAttributes),
     value: nonemptyString(hyperlinkRelationshipId, 'hyperlink.relationshipId'),
   });
@@ -499,6 +500,7 @@ function bulletElement(bullet, profile) {
   if (bullet.kind === 'picture') {
     return ooxmlElement(ooxmlName('a', 'buBlip', profile.drawingml), [], [
       ooxmlElement(ooxmlName('a', 'blip', profile.drawingml), [
+        { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes },
         { name: ooxmlName('r', 'embed', profile.relationshipAttributes), value: nonemptyString(bullet.relationshipId, 'bullet relationshipId') },
       ]),
     ]);

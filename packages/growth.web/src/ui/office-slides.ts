@@ -1846,8 +1846,13 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
               ? shapeCommand('mergeTableCells', { startCellId: cellId, endCellId: target.cellEnd }) : undefined)
             : tools.form(['合并到单元格', 'Merge to cell'], 'combine', [field('end', ['目标行 × 列', 'Destination row × column'], peers[0]?.[0], 'text', peers)],
               activeCell && peers.length ? values => shapeCommand('mergeTableCells', { startCellId: cellId, endCellId: values.end })! : undefined),
-          tools.command(['拆分合并单元格', 'Split merged cell'], 'split', !tableRange && (numeric(cell?.rowSpan) > 1 || numeric(cell?.columnSpan) > 1)
-            ? activeCell && cellCommand('splitTableCell', {}) : undefined),
+          numeric(cell?.rowSpan) > 1 || numeric(cell?.columnSpan) > 1
+            ? tools.command(['拆分合并单元格', 'Split merged cell'], 'split',
+              !tableRange && activeCell ? cellCommand('splitTableCell', {}) : undefined)
+            : tools.form(['拆分单元格', 'Split cell'], 'split', [
+              field('rows', ['行数', 'Rows'], '1', 'number'), field('columns', ['列数', 'Columns'], '2', 'number'),
+            ], !tableRange && activeCell ? values => cellCommand('splitTableCell',
+              { rows: Number(values.rows), columns: Number(values.columns) })! : undefined),
           tools.form(['单元格边距', 'Cell margins'], 'panel-top', margins.map(([key, label]) =>
             field(key, label, activeCell?.[key] == null ? '' : String(activeCell[key]), 'number')),
           activeCell ? values => selectionCommand('setTableCellStyle', Object.fromEntries(margins.map(([key]) =>

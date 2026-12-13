@@ -11,7 +11,7 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wo
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { now, optionalString, record, string } from '@mokrew/contracts/schema';
@@ -98,7 +98,12 @@ const pptxReadSelectorSchema = {
   type: 'object',
   description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。公式子式、表格、文本、图表数据、图示、单页批注、母版和版式可翻页读取。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram'] },
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search'] },
+    range: { type: 'object', description: 'text 查询可传文字范围。按整框或单元格的 UTF-16 偏移，含 start、不含 end，段间换行占一位。',
+      properties: { start: { type: 'integer', minimum: 0 }, end: { type: 'integer', minimum: 0 } },
+      required: ['start', 'end'], additionalProperties: false },
+    snapshot: { type: 'string', description: '继续读取时回传上次的 snapshot，以防分页期间文稿被修改。' },
+    cellId: { type: 'string', description: 'table 查询返回单元格及合并归属，text 查询可按主格 ID 读取富文本。' },
     slideId: { type: 'string', description: '演示 AST 返回的幻灯片 ID。' },
     shapeId: { type: 'string', description: '当前幻灯片、母版或版式中的形状 ID。model3d 范围可按原生模型 ID 或兼容预览形状 ID 查找源关系。' },
     masterPartPath: { type: 'string', description: 'master 或 auxiliary-master 范围可选。省略时列出对应母版，传入返回的路径可读取该母版的形状。' },
@@ -106,14 +111,14 @@ const pptxReadSelectorSchema = {
     commentId: { type: 'string', description: '在 comments 范围传入批注列表的 nodeId 或 commentId，可读取此批注和分页回复。' },
     nodeId: { type: 'string', description: '在 diagram 范围按原生图示节点 ID 读取。省略时按图示顺序分页读取可编辑内容。' },
     page: { type: 'integer', minimum: 1 },
-    paragraph: { type: 'integer', minimum: 0, description: 'math 范围的形状段落序号，从 0 开始。' },
+    paragraph: { type: 'integer', minimum: 0, description: 'math 或 text 范围的段落序号，从 0 开始。text 可对该段的文字片段分页。' },
     equation: { type: 'integer', minimum: 0, description: 'math 范围的段内公式序号，从 0 开始。省略时列出公式。' },
-    address: { type: 'string', maxLength: 447, description: 'math 范围使用返回的子式地址读取单个节点。节点的 expected 可用于 presentation.setMathSlot。' },
+    address: { type: 'string', maxLength: 447, description: 'chart 范围可传工作表名和地址（如 Review Data!B3）读取嵌入源格。math 范围使用返回的子式地址读取单个节点。节点的 expected 可用于 presentation.setMathSlot。' },
     offset: { type: 'integer', minimum: 0, description: '使用上一页结果的 nextOffset 继续读取。' },
     limit: { type: 'integer', minimum: 1, maximum: 100 },
     detail: { type: 'boolean', description: 'timing 范围分页读取时间轴节点。shape 范围分页读取当前几何。diagram 范围分页读取原生节点关系。' },
     pathIndex: { type: 'integer', minimum: 0, description: 'shape 范围读取这一条自定义路径的原生命令和坐标。使用路径摘要返回的序号，从 0 开始。' },
-    query: { type: 'string', maxLength: 512, description: 'timing 范围按节点名、原生类型或结构路径搜索，并返回匹配节点。' },
+    query: { type: 'string', maxLength: 512, description: 'search 搜索正文、表格和备注并返回可定位的命中，timing 按节点名、原生类型或结构路径搜索。' },
     seriesIndex: { type: 'integer', minimum: 0, description: '要读取的数据系列序号，从 0 开始。' },
     cacheLevel: { type: 'integer', minimum: 0, description: 'chart 范围可选。多级分类缓存的层级序号，从 0 开始。' },
   },
@@ -199,6 +204,7 @@ export class Documents {
   private readonly wordBackups: WordFileBackups;
   private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
   private readonly originals = new Map<string, Buffer>();
+  private readonly pptxRequests = new Map<string, Map<string, { hash: string; result: Promise<unknown> }>>();
   private readonly sourceStamps = new Map<string, string>();
 
   constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
@@ -725,7 +731,8 @@ export class Documents {
       const after = this.get(id);
       if (before.revision === after.revision && this.engines.get(id)?.provider === provider) {
         const revision = content && typeof content === 'object' && 'revision' in content ? content.revision : undefined;
-        return { document: { ...this.view(after), ...(typeof revision === 'number' ? { astRevision: revision } : {}) }, content };
+        return { document: { ...this.view(after), ...(typeof revision === 'number' ? { astRevision: revision } : {}),
+          ...(request.view === 'pptx-agent-ast' ? { readSource: 'live' } : {}) }, content };
       }
     }
     throw new Error('演示文稿在读取期间持续更改，请重试。');
@@ -900,8 +907,20 @@ export class Documents {
     return this.renderImage(entry, await this.engine(entry), args, context);
   }
 
-  private async renderImage({ id, name, format }: Pick<DocumentEntry, 'id' | 'name' | 'format'>,
+  private async renderImage({ id, name, format, revision }: Pick<DocumentEntry, 'id' | 'name' | 'format'> & { revision?: number },
     provider: DocumentEngine, args: Fields, context: ToolContext) {
+    if (format === 'pptx') {
+      const resource = string(args.resource, '图像资源');
+      const asset = await provider.project(id, { view: 'pptx-agent-resource', resource,
+        selector: { snapshot: args.snapshot }, savedSource: revision === undefined }, context.signal) as
+        { bytes: Uint8Array; mimeType: string };
+      context.signal.throwIfAborted();
+      if (revision !== undefined && (this.get(id).revision !== revision || this.engines.get(id)?.provider !== provider)) {
+        throw new Error('演示文稿版本已更改，请重新读取资源。');
+      }
+      if (!asset?.mimeType.startsWith('image/')) throw new Error('所选资源不是图像');
+      return this.resources.create(name + '-image', asset.bytes, this.tools.scope(context), asset.mimeType);
+    }
     if (format === 'pdf') {
       const policy = await provider.project(id, { view: 'security' }, context.signal) as { access?: { copy: boolean } };
       if (policy.access?.copy === false) throw new Error('当前 PDF 的用户权限不允许导出图像。');
@@ -975,8 +994,32 @@ export class Documents {
       return this.view(entry);
     });
   }
-  async command(id: string, args: Fields, fromAgent = false): Promise<unknown> {
-    return this.changeDocument(id, args, fromAgent);
+  async command(id: string, args: Fields, fromAgent = false, signal?: AbortSignal): Promise<unknown> {
+    const entry = this.get(id);
+    if (entry.format === 'pptx' && fromAgent && !Number.isSafeInteger(args.revision)) {
+      throw new Error('请先读取当前演示文稿版本');
+    }
+    const perform = () => this.changeDocument(id, args, fromAgent, false, signal);
+    const request = args.requestId;
+    if (request === undefined) return perform();
+    if (entry.format !== 'pptx' || typeof request !== 'string' || !request.trim() || request.length > 128
+        || !Number.isSafeInteger(args.revision)) throw new TypeError('演示文稿重试需要请求标识和基准版本');
+    const requests = this.pptxRequests.get(id) ?? new Map();
+    const hash = createHash('sha256').update(JSON.stringify([fromAgent, args.revision, args.direction, args.command])).digest('hex');
+    const prior = requests.get(request);
+    if (prior) {
+      if (prior.hash !== hash) throw new Error('该请求标识已用于其他操作');
+      return structuredClone(await prior.result);
+    }
+    const result = perform();
+    if (requests.size >= 128) requests.delete(requests.keys().next().value!);
+    requests.set(request, { hash, result });
+    this.pptxRequests.set(id, requests);
+    try { return structuredClone(await result); }
+    catch (error) {
+      if (requests.get(request)?.result === result) requests.delete(request);
+      throw error;
+    }
   }
 
   async editPdf(id: string, args: Fields, fromAgent = false): Promise<unknown> {
@@ -1004,7 +1047,9 @@ export class Documents {
     return proposed;
   }
 
-  private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
+  private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
+    signal?.throwIfAborted();
+    let receipt: Fields | undefined;
     const entry = this.get(id);
     if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
     if (args.revision !== undefined && args.revision !== entry.revision) throw new Error('请先读取当前文档版本');
@@ -1013,6 +1058,7 @@ export class Documents {
     const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
     if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+    signal?.throwIfAborted();
     let cursor = entry.cursor;
     const history = [...this.history(entry)];
     const verb = args.direction;
@@ -1029,7 +1075,13 @@ export class Documents {
         throw new Error('请选择 PDF Editor 操作');
       }
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+      signal?.throwIfAborted();
       const result = native.apply(id, change);
+      if (entry.format === 'pptx' && result && typeof result === 'object') {
+        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId } = result as Fields;
+        receipt = { changed, baseRevision: entry.revision, changedNodeIds, affectedSlideIds, resourceChanges, transactionId };
+        if (changed === false) return { ...this.view(entry), receipt };
+      }
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
@@ -1061,7 +1113,7 @@ export class Documents {
     }
     if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
     if (recoveryBase !== entry.recoveryBase) this.releaseBase(entry.recoveryBase);
-    return updated;
+    return receipt ? { ...updated, receipt } : updated;
   }
 
   private async copyWorkbookSheet(destination: DocumentEntry, command: Fields): Promise<Fields> {
@@ -1229,7 +1281,15 @@ export class Documents {
     try {
       if (path === entry.path) {
         const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
-        this.files.atomicWrite(path, bytes, mode);
+        this.files.atomicWrite(path, bytes, mode, entry.format === 'pptx' ? () => {
+          // A large presentation can take time to stage. Recheck after fsync,
+          // immediately before rename. Reading via get() would settle pending.
+          const latest = this.store.read().documents?.find(item => item.id === id);
+          if (latest?.revision !== entry.revision + 1 || latest.pending?.hash !== hash || latest.path !== path
+              || latest.cursor !== entry.cursor || latest.version !== entry.version) throw new Error('当前文档已变更，请重新保存');
+          const disk = readWordVersion(path, this.files);
+          if (disk.state !== 'available' || disk.file.version !== entry.version) throw externalChange();
+        } : undefined);
       } else this.files.atomicWriteNew(path, bytes, 0o644);
     } catch (error) {
       this.get(id);
@@ -1421,6 +1481,7 @@ export class Documents {
     await this.closeLive(id);
     this.engines.delete(id);
     this.originals.delete(id);
+    this.pptxRequests.delete(id);
     this.sourceStamps.delete(id);
     const modifyPasswordCredential = this.store.write(next => {
       const current = next.documents?.find(item => item.id === id);
@@ -1477,7 +1538,11 @@ export class Documents {
     const withTarget = async <T>(view: ReturnType<typeof target>['view'], execute: () => Promise<T>) => {
       try { return await execute() }
       catch (error) {
-        throw new ToolExecutionError(error, { ok: false, text: error instanceof Error ? error.message : String(error), views: [view] });
+        const failure = new ToolExecutionError(error, { ok: false, text: error instanceof Error ? error.message : String(error), views: [view] });
+        if (error instanceof Error && 'code' in error && typeof error.code === 'string') {
+          Object.assign(failure, { code: error.code });
+        }
+        throw failure;
       }
     };
     const createDocument = (args: Record<string, unknown>, context: ToolContext) => {
@@ -1519,18 +1584,19 @@ export class Documents {
         const requested = ['word', 'pdf', 'pptx', 'xlsx'].filter(key => args[key] !== undefined);
         if (requested.length > 1 || requested.some(kind => kind !== expected)) throw new Error('请选择与文档格式一致的 AST 范围');
         const officeDefault = request.view === undefined && (format === 'pptx' || format === 'xlsx' && request.sheet === undefined);
-        const kind = requested[0] ?? (officeDefault ? expected : undefined);
+        const kind = requested[0] ?? (officeDefault || format === 'pptx' ? expected : undefined);
         return kind ? {
           view: kind + '-agent-ast',
           selector: kind === 'xlsx' && args.xlsx === undefined ? { scope: 'overview' } : args[kind],
-          ...(kind === 'pptx' ? { page: args.page } : {}),
+          ...(kind === 'pptx' ? { page: args.page, savedSource: !entry } : {}),
         } : { ...request, page: args.page ?? 1 };
       };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
           const content = entry ? await this.preview(entry.id, readRequest(entry.format), context.signal)
             : await this.withSavedDocument(path!, context.signal, async ({ id, ...document }, provider) => ({
-              document, content: await provider.project(id, readRequest(document.format), context.signal),
+              document: document.format === 'pptx' ? { ...document, readSource: 'saved' } : document,
+              content: await provider.project(id, readRequest(document.format), context.signal),
             }));
           return { ok: true, text: JSON.stringify(content), value: content, views: [view] };
         }),
@@ -1538,6 +1604,7 @@ export class Documents {
     }, true));
     this.tools.register(tool('document_render', '按 id 或本地 path 渲染 PDF 页或 Office 文档内的图像资源。', {
       id: text, path: text, page: { type: 'integer' }, resource: text,
+      snapshot: { type: 'string', description: 'PPTX 可回传 document_read 的 content.snapshot，防止误取其他会话或版本的图像。' },
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
       return { canRetry: true, execute: () => withTarget(view, async () => {
@@ -1561,12 +1628,13 @@ export class Documents {
       return this.tools.plan(context, false, () => withTarget(view, async () => {
         const result = command === undefined
           ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
-          : await this.command(value.id, { command, revision }, true);
+          : await this.command(value.id, { command, revision, requestId: args.requestId }, true, context.signal);
         return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
       }), [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      requestId: { type: 'string', maxLength: 128, description: 'PPTX 编辑可指定请求标识。超时重试时原样提交标识、版本和命令。' },
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'revision'], editDocument));
     this.tools.register(tool('document_save', '核对版本后写回本机原文件，或另存为同格式本地文件，并返回保存路径。', {
@@ -1621,7 +1689,7 @@ export const documentOperations = {
   'document.resource': (owner, args, signal) => owner.previewResource(documentId(owner, args, signal), string(args.resource, '文档资源'), args.revision),
   'document.mode': (owner, args, signal) => owner.mode(documentId(owner, args, signal), args.edit === true,
     args.modifyPassword, args.revision, signal),
-  'document.command': (owner, args, signal) => owner.command(documentId(owner, args, signal), args),
+  'document.command': (owner, args, signal) => owner.command(documentId(owner, args, signal), args, false, signal),
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);

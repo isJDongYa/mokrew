@@ -11,7 +11,7 @@ import {
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback) {
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links) {
   const context = slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
   const namespace = context.inspection.profile.presentationml;
@@ -35,8 +35,22 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, m
   }
   if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  writeTextRelationships(context, written, oldRelationships, pictures, links);
+}
+
+export function writeTextRelationships(context, written, oldRelationships, pictures, links) {
+  const { entries, slide } = context;
+  const slideId = slide.id;
   const nextRelationships = referencedPptxRelationshipIds(written);
   const additions = [];
+  for (const link of Object.values(links ?? {})) {
+    if (!nextRelationships.has(link.id)) continue;
+    const previous = slide.relationships.find(rel => rel.id === link.id);
+    if (!previous) additions.push(link);
+    else if (previous.target !== link.target || previous.targetMode !== link.targetMode || previous.type !== link.type) {
+      throw new Error('PPTX text hyperlink conflicts with an existing relationship: ' + link.id);
+    }
+  }
   const overrides = {};
   const type = context.inspection.profile.documentRelationships + '/image';
   for (const [part, asset] of Object.entries(pictures ?? {})) {

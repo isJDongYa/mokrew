@@ -85,7 +85,11 @@ export function applyPptxChartDataEdit(entries, command) {
     setChartTitle(chart, command.title);
   }
   const markup = serializeOoxmlXml(document);
-  const cells = [...assignments.values()].filter(item => item.changed);
+  const cells = command.workbookChanges ?? [...assignments.values()].filter(item => item.changed);
+  for (const cell of cells) {
+    const mapped = assignments.get(cell.sheet.toLowerCase() + '!' + cell.cell);
+    if (!mapped || mapped.value !== cell.value) throw new Error('Chart data no longer matches its worksheet address: ' + cell.cell);
+  }
   if (markup === originalMarkup && !cells.length) return;
   const output = isolateChartDataTarget(context, chartReference, reference, relationship, workbook, cells.length > 0);
   if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart), cells));
@@ -164,7 +168,7 @@ function assignWorkbookCells(assignments, source, values) {
   }
 }
 
-function validateChartSeries(value) {
+export function validateChartSeries(value) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
   const seen = new Set();
   return value.map((item, position) => {

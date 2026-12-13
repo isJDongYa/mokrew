@@ -21,10 +21,15 @@ const tables = font => new Map(Array.from({ length: font.readUInt16BE(4) }, (_, 
   const size = font.readUInt32BE(directory + 12);
   return [font.toString('ascii',directory,directory+4), font.subarray(start,start+size)];
 }));
+// The original and renamed fixtures have the same font tables but distinct
+// display names. Both memory and cold reopen must retain the authored label.
+const referenceName = Buffer.from(archive.get('ppt/presentation.xml')).toString('utf8')
+  .match(/typeface="((?:Echo Ink|mokrew) Metric Icon Reference)"/u)?.[1];
+assert.ok(referenceName);
 function assertCompressedFont(session) {
   const fonts = session.ast().presentation.embeddedFonts;
   assert.deepEqual(fonts.map(font => [font.typeface,font.variants.regular.encoding]), [
-    ['FontAwesome','eot-mtx'], ['mokrew Metric Icon Reference','sfnt'],
+    ['FontAwesome','eot-mtx'], [referenceName,'sfnt'],
   ]);
   const [mtx, ttf] = fonts.map(font => {
     const variant = font.variants.regular;

@@ -17,7 +17,8 @@ import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
 import { freezePptxTiming } from '../ast/timingModel.js';
-import { writePptxImportedSlides } from '../compiler/importSlides.js';
+import { projectPptxSlideDesign } from './slideLayout.js';
+import { bindImportedPresentation } from './importBindings.js';
 
 export const maxPptxSlideImportBytes = 20 * 1024 * 1024;
 const MASTER_ID_START = 2_147_483_648;
@@ -40,41 +41,43 @@ export function importPptxAstSlides(entries, previousAst, command) {
   const source = readOoxmlArchive(input, { maxCompressedBytes: maxPptxSlideImportBytes });
   validatePptxPackageForSave(source);
   const from = inspectPptxPackage(source);
-  const into = inspectPptxPackage(entries);
-  if (from.profile.conformance !== into.profile.conformance) {
+  const live = previousAst.presentation;
+  const priorImports = previousAst.structuralEdits.filter(e => e.kind === 'presentation.importSlides');
+  if (from.profile.conformance !== live.conformance) {
     throw new Error('PPTX slide import requires matching Strict or Transitional packages');
   }
   const slides = selectSlides(from.parts.slides, command.slideNumbers);
-  const position = insertionPosition(command.position, into.parts.slides.length);
+  const position = insertionPosition(command.position, live.slides.length);
   const anchorSlide = previousAst.presentation.slides[position - 1] ?? previousAst.presentation.slides[position];
   const useDestination = command.theme === 'destination';
   const destinationLayouts = previousAst.presentation.layouts;
   const preferred = destinationLayouts.filter(layout => layout.master?.partPath === anchorSlide?.master?.partPath);
   if (useDestination && !destinationLayouts.length) throw new Error('PPTX destination has no slide layout');
 
-  const currentPart = into.parts.presentation;
-  const { presentationml, documentRelationships, relationshipAttributes } = into.profile;
-  const document = load(entries, currentPart);
-  const presentation = root(document);
-  const mainRelationships = [...pptxRelationshipsFor(into.packageModel, currentPart)];
+  const currentPart = live.partPath;
+  const { presentationml, documentRelationships, relationshipAttributes } = from.profile;
+  const mainRelationships = [
+    ...(previousAst.source.relationshipSets.find(set => set.sourcePart === currentPart)?.relationships ?? []),
+    ...priorImports.flatMap(e => e.relationships),
+    ...[...live.slides, ...live.masters].map(item => ({ id: item.relationshipId })),
+  ];
   const upsert = [];
   const imported = new Map();
   const importParts = new Map();
   const copyQueue = [];
   const offsets = new Map();
-  const usedPaths = new Set([...entries.keys()].map(partKey));
+  const occupied = [
+    ...previousAst.source.parts, ...live.slides, ...live.masters, ...live.layouts, ...live.themes,
+    ...priorImports.flatMap(e => e.parts),
+  ];
+  const usedPaths = new Set([...occupied.map(item => item.partPath), ...previousAst.resourcePaths].map(partKey));
   const unselected = new Set(from.parts.slides.map(slide => slide.partPath));
-  const notesMaster = into.parts.notesMasters[0]?.partPath;
+  const notesMaster = live.notesMasters[0]?.partPath;
   const copiedMasters = new Set();
-  const masterIds = new Set(elementChildrenInNamespace(
-    firstChildInNamespace(presentation, 'sldMasterIdLst', presentationml), 'sldMasterId', presentationml,
-  ).map(node => Number(getOoxmlAttribute(node, '', 'id'))));
-  if (!useDestination) for (const { partPath } of into.parts.slideMasters) {
-    const list = firstChildInNamespace(root(load(entries, partPath)), 'sldLayoutIdLst', presentationml);
-    for (const layout of elementChildrenInNamespace(list, 'sldLayoutId', presentationml)) masterIds.add(Number(getOoxmlAttribute(layout, '', 'id')));
-  }
+  const masterIds = new Set(live.masters.flatMap(master =>
+    [master.id, ...master.layoutDeclarations.map(layout => layout.id)].map(Number)));
   const namedLayouts = new Map();
-  const slideIds = new Set([...into.parts.slides.map(slide => slide.id), ...into.retiredSlideIds]);
+  const slideIds = new Set([...live.slides.map(slide => slide.id), ...previousAst.retiredIdentities.slides]);
   let nextMasterId = MASTER_ID_START;
   let importedNotesMaster;
   let legacyAuthorIds;
@@ -103,7 +106,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
 
   function addPresentationRelationship(kind, destination) {
     const id = allocateRelationshipId(mainRelationships);
-    const relationship = { id, type: documentRelationships + '/' + kind, target: relativeTarget(currentPart, destination), targetMode: 'Internal' };
+    const relationship = { id, type: documentRelationships + '/' + kind, target: relativeTarget(currentPart, destination), targetMode: 'Internal', resolvedTarget: destination };
     mainRelationships.push(relationship);
     upsert.push(relationship);
     return id;
@@ -163,7 +166,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
       else destination = reserve(target);
       if (kind === 'notesMaster' && !notesMaster) importedNotesMaster = destination;
       if (kind === 'slideMaster' && !useDestination) copiedMasters.add(destination);
-      relationships.push({ ...relationship, target: relativeTarget(copied, destination) + suffix });
+      relationships.push({ ...relationship, target: relativeTarget(copied, destination) + suffix, resolvedTarget: destination + suffix });
     }
     const record = importParts.get(copied);
     record.relationships = relationships;
@@ -173,7 +176,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
     if (omittedLinks.size || isLegacyComments || (useDestination && isSlide)) {
       const copiedDocument = load(source, part);
       if (omittedLinks.size) removeImportedLinks(copiedDocument, omittedLinks, omittedSlides, relationshipAttributes);
-      if (useDestination && isSlide) useDestinationColorMapping(copiedDocument, into.profile);
+      if (useDestination && isSlide) useDestinationColorMapping(copiedDocument, from.profile);
       if (isLegacyComments) {
         legacyAuthorIds ??= importLegacyAuthors();
         for (const comment of elementChildrenInNamespace(root(copiedDocument), 'cm', presentationml)) {
@@ -188,7 +191,8 @@ export function importPptxAstSlides(entries, previousAst, command) {
   function importLegacyAuthors() {
     const sourcePart = from.parts.commentAuthors?.partPath;
     if (!sourcePart) return new Map();
-    const existingPart = into.parts.commentAuthors?.partPath;
+    const existingPart = live.commentAuthors[0]?.partPath ?? mainRelationships.find(
+      rel => rel.type?.endsWith('/commentAuthors'))?.resolvedTarget;
     const authorsPart = existingPart ?? reserve(sourcePart);
     const authors = load(source, sourcePart);
     const ids = new Map();
@@ -196,10 +200,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
       addPresentationRelationship('commentAuthors', authorsPart);
       return ids;
     }
-    const target = load(entries, authorsPart);
-    const targetRoot = root(target);
-    const authored = elementChildrenInNamespace(targetRoot, 'cmAuthor', presentationml);
-    let next = Math.max(-1, ...authored.map(author => Number(attribute(author, 'id'))).filter(Number.isSafeInteger)) + 1;
+    let next = Math.max(-1, ...live.commentAuthors.map(author => Number(author.id)).filter(Number.isSafeInteger)) + 1;
     const additions = [];
     for (const author of elementChildrenInNamespace(root(authors), 'cmAuthor', presentationml)) {
       const id = String(next++);
@@ -239,12 +240,33 @@ export function importPptxAstSlides(entries, previousAst, command) {
     }))),
   });
   const owner = previousAst.presentation.sections.find(section => section.slideIds.includes(anchorSlide?.id));
-  const newSlideIds = new Set(insertedSlides);
-  // Resolve the imported batch against its chosen native masters and relationships. The
-  // current target AST and its source package remain the snapshot used by the transaction.
-  const staged = new Map(entries);
-  writePptxImportedSlides(staged, edit);
-  const imports = parsePptxPresentationAst(staged, undefined, newSlideIds);
+
+  // Parse only the donor. Bind its selected slides and retained syntax directly
+  // to allocated identities. No target entries are constructed or written here.
+  const syntax = new Map([...importParts.values()].filter(part => part.syntax)
+    .map(part => [part.sourcePart, part.syntax]));
+  const donor = parsePptxPresentationAst(source, { ...from, parts: { ...from.parts,
+    slides: slides.map((slide, index) => ({ ...slide, ...declarations[index] })),
+  } }, new Set(insertedSlides), syntax);
+  const imports = bindImportedPresentation(donor, edit, imported, legacyAuthorIds);
+  if (useDestination) {
+    imports.presentation.slides = imports.presentation.slides.map((page, i) => {
+      const previous = slides[i].layout?.partPath;
+      if (!previous) return page;
+      const layout = destinationLayouts.find(item => item.partPath === layoutFor(previous));
+      const master = live.masters.find(item => item.partPath === layout.master?.partPath);
+      const themeSource = { ...page.themeSource, override: undefined, overridePart: undefined,
+        useMasterMapping: true, mapping: undefined };
+      const sourceSlide = donor.presentation.slides[i];
+      const projected = projectPptxSlideDesign({ ...donor, presentation: live },
+        { ...sourceSlide, themeSource }, layout, master,
+        donor.presentation.layouts.find(item => item.partPath === previous),
+        donor.presentation.masters.find(item => item.partPath === sourceSlide.master?.partPath), source);
+      return { ...page, ...imports.rebind(projected.nextSlide), master: projected.nextSlide.master,
+        layout: projected.nextSlide.layout, theme: projected.nextSlide.theme,
+        inheritedElements: projected.nextSlide.inheritedElements };
+    });
+  }
   const slidesWithMeta = [...previousAst.presentation.slides];
   slidesWithMeta.splice(position, 0, ...imports.presentation.slides.map(slide =>
     Object.freeze({ ...slide, meta: createNodeMeta({ ...slide.meta, dirtyState: 'created' }) })));
@@ -312,8 +334,11 @@ function importResources(current, imported, parts) {
   return {
     resourcePaths: Object.freeze([...new Set([...current.resourcePaths, ...imported.resourcePaths])].sort()),
     resourceMimeTypes: Object.freeze({ ...imported.resourceMimeTypes, ...current.resourceMimeTypes }),
+    importedRelationships: Object.freeze({ ...current.importedRelationships,
+      ...Object.fromEntries(parts.map(part => [part.partPath, part.relationships])) }),
     importedSlideAssets: Object.freeze({ ...current.importedSlideAssets,
       ...Object.fromEntries(assets.map(part => [part.partPath, Object.freeze({ dataBase64: part.bytes })])) }),
+    drawingWrappers: Object.freeze({ ...current.drawingWrappers, ...imported.drawingWrappers }),
     authoredShapeIdsBySlide: Object.freeze({ ...current.authoredShapeIdsBySlide, ...imported.authoredShapeIdsBySlide }),
     authoredGroupShapeIdsBySlide: Object.freeze({ ...current.authoredGroupShapeIdsBySlide, ...imported.authoredGroupShapeIdsBySlide }),
     textBodiesBySlide: Object.freeze({ ...current.textBodiesBySlide, ...imported.textBodiesBySlide }),

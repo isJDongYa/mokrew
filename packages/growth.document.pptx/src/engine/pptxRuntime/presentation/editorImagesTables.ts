@@ -3,7 +3,7 @@
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { replaceTextBodyCharacters } from './editorXmlSupport.js';
+import { replaceTextBodyCharacters, referencedPptxRelationshipIds } from './editorXmlSupport.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -95,7 +95,8 @@ export function applyPptxImageFillModeEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxTableCellTextEdit(entries, command) {
+
+export function applyPptxTableCellTextEdit(entries, command, writeLinks) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
@@ -108,6 +109,7 @@ export function applyPptxTableCellTextEdit(entries, command) {
   if (!target) throw new Error(`PPTX table cell was not found: ${cellId}`);
   const textBody = firstChild(target, 'txBody');
   if (!textBody) throw new Error(`PPTX table cell has no text body: ${cellId}`);
+  const oldLinks = referencedPptxRelationshipIds(textBody);
   if (command.kind === 'presentation.setTableCellCharacters' && command.replacements !== undefined) {
     assertShapeUnlocked(frame, 'noSelect', 'table text editing');
     assertShapeUnlocked(frame, 'noTextEdit', 'table text editing');
@@ -117,6 +119,7 @@ export function applyPptxTableCellTextEdit(entries, command) {
   else if (command.kind === 'presentation.setTableCellCharacters') replaceTextBodyCharacters(textBody, command.paragraphs);
   else replaceTextBodyParagraphs(textBody, validateParagraphs(command.paragraphs), context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  writeLinks?.(context, textBody, oldLinks, command.textPictureAssets, command.textLinks);
 }
 
 export function applyPptxTableCellStyleEdit(entries, command) {

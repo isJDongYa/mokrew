@@ -147,7 +147,12 @@ export function editPptxAstTableStructure(ast, command) {
       throw new Error('PPTX table split requires the top-left origin cell of a merged range');
     }
     const rangeIndex = ranges.findIndex(({ top, left }) => top === origin.row && left === origin.column);
-    if (rangeIndex < 0) throw new Error('PPTX table cell is not merged');
+    if (rangeIndex < 0) {
+      return subdivideCell(ast, context, command, origin, ranges);
+    }
+    if (command.rows !== undefined || command.columns !== undefined) {
+      throw new Error('Unmerge the PPTX table range before subdividing one cell');
+    }
     const [range] = ranges.splice(rangeIndex, 1);
     structuralChange = { kind: 'split', top: range.top, left: range.left, height: range.height, width: range.width };
   }
@@ -163,6 +168,64 @@ export function editPptxAstTableStructure(ast, command) {
     frameHeight: table.bounds.height === previousTable.bounds.height ? undefined : table.bounds.height,
   });
   return tableChange(ast, context, table, command, structuralChange, previousTable, [...ast.tableEdits, delta]);
+}
+
+// Splitting one ordinary cell refines the native tracks. Every other cell
+// that crossed a refined track must retain its previous visual rectangle.
+function subdivideCell(ast, context, command, origin, ranges) {
+  const { table, slide } = context;
+  const { rows: height = 1, columns: width = 2 } = command;
+  if (![height, width].every(n => Number.isSafeInteger(n) && n >= 1 && n <= 100)
+      || (height === 1 && width === 1)) throw new RangeError('PPTX split needs 1–100 rows and columns and at least two cells');
+  if ((table.rows.length + height - 1) * (table.columns.length + width - 1) > 1_000_000) {
+    throw new RangeError('The resulting PPTX table grid is too large');
+  }
+  const changes = [];
+  function refine(tracks, collection, index, count, field) {
+    const template = tracks[index];
+    const total = positiveSafeInteger(template[field], 'table track size');
+    if (total < count) throw new RangeError('PPTX table track is too small to subdivide');
+    const trackIds = tracks.map(track => track.nativeId);
+    const result = tracks.slice();
+    for (let n = 0; n < count; n++) {
+      const size = Math.floor(total / count) + (n < total % count ? 1 : 0);
+      if (n === 0) {
+        result[index] = { ...template, [field]: size };
+        continue;
+      }
+      const nativeTrackId = allocatePptxTableTrackId(trackIds);
+      trackIds.push(nativeTrackId);
+      const clone = field === 'height' ? blankRow(template, nativeTrackId) : { ...template, nativeId: nativeTrackId };
+      result.splice(index + n, 0, { ...clone, [field]: size });
+      changes.push({ kind: 'insert', collection, position: index + n, template: index, nativeTrackId });
+    }
+    return result;
+  }
+  const { row, column } = origin;
+  const columns = refine(table.columns, 'columns', column, width, 'width');
+  const rows = refine(table.rows, 'rows', row, height, 'height').map(track => {
+    const cells = [...track.cells];
+    for (let n = 1; n < width; n++) cells.splice(column + n, 0, blankCell(track.cells[column]));
+    return { ...track, cells };
+  });
+  const span = (start, extent, axis, count) => extent + (start <= axis && axis < start + extent ? count - 1 : 0);
+  const adjusted = ranges.map(r => ({
+    ...r, top: r.top > row ? r.top + height - 1 : r.top, left: r.left > column ? r.left + width - 1 : r.left,
+    height: span(r.top, r.height, row, height), width: span(r.left, r.width, column, width),
+  }));
+  for (const track of table.rows) for (const cell of track.cells) {
+    if (cell.row === row && cell.column === column || continuingCell(cell)
+        || cell.rowSpan > 1 || cell.columnSpan > 1) continue;
+    if (cell.row === row && height > 1) adjusted.push({ top: row, height, width: 1,
+      left: cell.column > column ? cell.column + width - 1 : cell.column });
+    if (cell.column === column && width > 1) adjusted.push({ left: column, width, height: 1,
+      top: cell.row > row ? cell.row + height - 1 : cell.row });
+  }
+  const clearedCells = [];
+  const revised = normalizeTable(table, rows, columns, adjusted, clearedCells);
+  const delta = pptxTableGridDelta(slide.id, revised, { gridChanges: changes, mergeChanged: true, clearedCells });
+  return tableChange(ast, context, revised, command, { kind: 'split', top: row, left: column, height, width },
+    table, [...ast.tableEdits, delta]);
 }
 
 function distributeTracks(ast, command, context) {

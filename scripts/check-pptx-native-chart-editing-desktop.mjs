@@ -166,4 +166,8 @@ export async function checkPptxNativeChartEditingDesktop(context) {
   assert.equal(labels.series.pointLabels.items[0].index, 2);
   assert.equal(labels.series.pointLabels.items[0].text, 'Witness check');
   passed('PPTX-E244');
+  if (await evaluate("document.querySelectorAll('.dock').length === 1")) {
+    await toggleMax(false);
+    await until(() => evaluate("document.querySelectorAll('.dock').length > 1"), 'restore the project tree after chart edits');
+  }
 }

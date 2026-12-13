@@ -8,7 +8,7 @@ import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { officeMathLinearSource } from '@mokrew/document/opc/ooxml/office-math';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRange } from '@mokrew/document/sheet-layout';
-import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
+import { chartWorkbook, parseChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
 import { readDrawingShapeGeometry, readDrawingTextWarpProperties } from '@mokrew/document/drawing/shape-geometry';
 import { editablePptxPlotType } from './chartTypes.js';
 import { readPptxChartAppearance } from './chartAppearance.js';
@@ -1431,8 +1431,14 @@ function parseChart(entries, partPath, packageModel) {
         const range = sheetRange(formula);
         return range?.sheet && (range.end.row === range.start.row || range.end.column === range.start.column);
       }));
+  let workbookAst;
+  if (editableWorkbook) {
+    try { workbookAst = parseChartWorkbookAst(entries.get(workbook.partPath)); }
+    catch { /* A broken or unsupported child must not prevent viewing the chart cache. */ }
+  }
   return Object.freeze({
     chartType,
+    ...(workbookAst ? { workbookAst } : {}),
     chartAppearance: readPptxChartAppearance(root,plotArea),
     ...styles,
     ...(compatibility ? { compatibility } : {}),
@@ -1442,7 +1448,7 @@ function parseChart(entries, partPath, packageModel) {
     title: chartText(titleNode),
     ...(titleFormula ? { titleFormula } : {}),
     ...(workbook ? { sourceWorkbook: workbook } : {}),
-    editableData: (!workbook || editableWorkbook)
+    editableData: (!workbook || !!workbookAst && !workbookAst.signed)
       && ['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d', 'radar', 'stock', 'surface', 'surface-3d', 'of-pie'].includes(chartType),
     series,
   });

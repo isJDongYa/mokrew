@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
+import { assertPptxEditKind } from '../presentation/commandProtocol.js';
 import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
@@ -9,42 +9,60 @@ import { pruneUnusedPptxMediaAssets } from '../ast/mediaResources.js';
 import { pruneUnusedPptxAttachmentAssets } from '../ast/attachmentCreation.js';
 import { editPptxMediaResource, isPptxMediaResourceEdit } from './mediaResources.js';
 import { editPptxShapePictureFill } from './shapePictureFill.js';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
-import { materializePptxPresentationAst } from '../compiler/presentationMaterializer.js';
 import { importPptxAstSlides } from './importSlides.js';
 import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
-import { isPptxShapeGeometryEdit } from './shapeAdjustment.js';
-import { pptxShapeNudges } from './nudgeShapes.js';
-import { duplicatePptxAstShapes } from './clipboardPaste.js';
+import { planPptxEdit } from './changePlan.js';
+import { freezePptxSnapshot } from '../ast/immutable.js';
+import { pptxShapeCopyPlacements, pptxShapeNudges } from './nudgeShapes.js';
 import { planPptxPictureBatch } from './pictureBatch.js';
 import { editPptxTransitionSound } from './transitionSound.js';
-import { applyPptxCommand } from '../presentation/commandProtocol.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
 
 /** Prepares a candidate from a committed snapshot. The caller publishes it only after the entire batch succeeds. */
 export function applyPptxTransaction(snapshot, command, options = {}, baseRevision) {
   if (baseRevision !== undefined && baseRevision !== snapshot.revision) {
     throw new Error('PPTX AST revision is stale; read the current document version before editing');
   }
+  if (!command || typeof command !== 'object' || Array.isArray(command) || typeof command.kind !== 'string') {
+    throw new TypeError('A PPTX edit must be a command object');
+  }
   if (command.kind !== 'document.removeDigitalSignatures' && !snapshot.ast.signatureRemoval
-      && discoverOoxmlDigitalSignatureParts(snapshot.sourceEntries).length > 0) {
+      && snapshot.ast.presentation.package.specialParts.signatures.length > 0) {
     throw new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed');
   }
+  // Keep caller-owned objects out of both the published snapshot and its undo records.
+  command = structuredClone(command);
   const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
-  let working = { ast: snapshot.ast, sourceEntries: snapshot.sourceEntries, fallbackCount: snapshot.legacyFallbackCount ?? 0 };
+  let working = { ast: snapshot.ast, sourceEntries: snapshot.sourceEntries };
   const results = [];
   for (const nested of commands) {
+    assertPptxEditKind(nested.kind);
+    options.signal?.throwIfAborted();
     const next = applyOne(working, nested, options);
-    const assets = pruneUnusedPptxMediaAssets(pruneUnusedPptxTextPictures(pruneUnusedPictureFillAssets(next.ast)));
-    working = { ...next, ast: retainPptxNodeIdentities(working.ast, pruneUnusedPptxAttachmentAssets(assets)) };
+    working = next;
     results.push(working.result);
   }
+  const previous = new Map(snapshot.ast.presentation.slides.map(slide => [slide.id, slide]));
+  const affectedSlideIds = [];
+  for (const slide of working.ast.presentation.slides) {
+    if (previous.get(slide.id) !== slide) affectedSlideIds.push(slide.id);
+    previous.delete(slide.id);
+  }
+  const oldPaths = new Set(snapshot.ast.resourcePaths);
+  const newPaths = new Set(working.ast.resourcePaths);
   return Object.freeze({
-    ast: working.ast,
+    ast: freezePptxSnapshot(working.ast),
     sourceEntries: working.sourceEntries,
-    legacyFallbackCount: working.fallbackCount,
-    result: mergeChangeResults(command, results),
+    legacyFallbackCount: 0,
+    result: freezePptxSnapshot({
+      ...mergeChangeResults(command, results),
+      baseRevision: snapshot.revision,
+      affectedSlideIds: [...affectedSlideIds, ...previous.keys()],
+      resourceChanges: {
+        added: [...newPaths].filter(path => !oldPaths.has(path)),
+        removed: [...oldPaths].filter(path => !newPaths.has(path)),
+      },
+    }),
   });
 }
 
@@ -69,114 +87,55 @@ function applyOne(working, command, options) {
     return { ...current, result: mergeChangeResults(command, changes) };
   }
   if (command.kind === 'presentation.duplicateShapes') {
-    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const copied = duplicatePptxAstShapes(working.ast, command, working.sourceEntries, before);
-    if (!copied) return { ...working, result: mergeChangeResults(command, []) };
-    const entries = materializePptxPresentationAst(copied.ast, working.sourceEntries);
-    validatePptxPackageForSave(entries);
-    return { ...working, ast: copied.ast, result: { ...copied, changedParts: changedArchiveParts(before, entries) } };
+    let current = working;
+    const changes = [];
+    for (const { shapeId, bounds } of pptxShapeCopyPlacements(working.ast, command)) {
+      current = applyOne(current, { kind: 'presentation.duplicateShape', slideId: command.slideId, shapeId },
+        { ...options, copyBounds: bounds });
+      changes.push(current.result);
+    }
+    return { ...current, result: mergeChangeResults(command, changes) };
   }
-  if (isPptxMediaResourceEdit(command.kind)) {
-    const edited = editPptxMediaResource(working.ast, command);
-    if (!edited) return { ...working, result: legacyChangeResult(command, []) };
-    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const next = pruneUnusedPptxMediaAssets(edited.ast);
-    const entries = materializePptxPresentationAst(next, working.sourceEntries);
-    validatePptxPackageForSave(entries);
-    const changedParts = changedArchiveParts(before, entries);
-    const ast = removeDeletedResources(next, entries, changedParts);
-    return { ...working, ast, result: { ...edited, changedParts } };
-  }
-  if (command.kind === 'presentation.setShapePictureFill') {
-    const edited = editPptxShapePictureFill(working.ast, command);
-    if (!edited) return { ...working, result: legacyChangeResult(command, []) };
-    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const entries = materializePptxPresentationAst(edited.ast, working.sourceEntries);
-    validatePptxPackageForSave(entries);
-    return { ...working, ast: edited.ast, result: { ...edited, changedParts: changedArchiveParts(before, entries) } };
-  }
-  if (isPptxConnectorAnchorEdit(working.ast, command)) {
-    const { ast, changes } = editPptxConnectorAnchors(working.ast, command);
-    if (changes.length) validatePptxPackageForSave(materializePptxPresentationAst(ast, working.sourceEntries));
-    return { ...working, ast, result: mergeChangeResults(command, changes) };
+  const native = editSnapshot(working, command, options);
+  if (!native?.changed) return { ...working, result: mergeChangeResults(command, []) };
+  const assets = pruneUnusedPptxMediaAssets(pruneUnusedPptxTextPictures(pruneUnusedPictureFillAssets(native.ast)));
+  const candidate = retainPptxNodeIdentities(working.ast, pruneUnusedPptxAttachmentAssets(assets));
+  const { ast, changedParts } = planPptxEdit(working.ast, candidate, command, native);
+  return { ...working, ast, result: { ...native, changedParts } };
+}
+
+function editSnapshot({ ast, sourceEntries }, command, options) {
+  if (isPptxMediaResourceEdit(command.kind)) return editPptxMediaResource(ast, command);
+  if (command.kind === 'presentation.setShapePictureFill') return editPptxShapePictureFill(ast, command);
+  if (isPptxConnectorAnchorEdit(ast, command)) {
+    const applied = editPptxConnectorAnchors(ast, command);
+    return { ast: applied.ast, ...mergeChangeResults(command, applied.changes) };
   }
   if (command.kind === 'presentation.importSlides') {
-    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const imported = importPptxAstSlides(before, working.ast, command);
-    const entries = materializePptxPresentationAst(imported.ast, working.sourceEntries);
-    validatePptxPackageForSave(entries);
-    return { ...working, ast: imported.ast, result: { ...imported.result, changedParts: changedArchiveParts(before, entries) } };
+    const imported = importPptxAstSlides(sourceEntries, ast, command);
+    return { ...imported.result, ast: imported.ast };
   }
-  if (command.kind === 'presentation.setCustomProperty') {
-    const edited = editPptxCustomProperty(working.ast, command);
-    if (!edited) return { ...working, result: legacyChangeResult(command, []) };
-    const before = materializePptxPresentationAst(working.ast, working.sourceEntries);
-    const entries = materializePptxPresentationAst(edited.ast, working.sourceEntries);
-    validatePptxPackageForSave(entries);
-    return {
-      ...working, ast: edited.ast,
-      result: { ...edited, changedParts: changedArchiveParts(before, entries) },
-    };
-  }
+  if (command.kind === 'presentation.setCustomProperty') return editPptxCustomProperty(ast, command);
   if (command.kind === 'document.removeDigitalSignatures') {
-    const { ast, sourceEntries } = working;
-    if (ast.signatureRemoval) return { ...working, result: legacyChangeResult(command, []) };
+    if (ast.signatureRemoval) return;
+    const signatures = ast.presentation.package.specialParts.signatures;
+    if (!signatures.length) return;
     const { presentation } = ast;
     const pkg = presentation.package;
-    const next = Object.freeze({
-      ...ast, signatureRemoval: true,
-      presentation: Object.freeze({ ...presentation, package: Object.freeze({
-        ...pkg, specialParts: Object.freeze({ ...pkg.specialParts, signatures: Object.freeze([]) }),
-      }) }),
-    });
-    const before = materializePptxPresentationAst(ast, sourceEntries);
-    const entries = materializePptxPresentationAst(next, sourceEntries);
-    const changedParts = changedArchiveParts(before, entries);
-    const result = legacyChangeResult(command, changedParts);
-    if (!result.changed) return { ...working, result };
-    return { ...working, ast: removeDeletedResources(next, entries, changedParts), result: Object.freeze({
-      ...result, changedNodeIds: Object.freeze(['pptx:presentation:package-signatures']),
-    }) };
-  }
-  const localEntries = working.sourceEntries;
-  const soundEdit = command.kind === 'presentation.setSlideTransitionSound';
-  const native = soundEdit ? editPptxTransitionSound(working.ast, command)
-    : pptxGroupCommands.has(command.kind) ? editPptxShapeGroups(working.ast, command)
-      : applyPptxAstCommand(working.ast, command, { ...options, sourceEntries: localEntries });
-  if (!native && soundEdit) return { ...working, result: legacyChangeResult(command, []) };
-  if (native) {
-    if (isPptxShapeGeometryEdit(command.kind)) return { ...working, ast: native.ast, result: native };
-    const validationEntries = materializePptxPresentationAst(native.ast, localEntries);
-    validatePptxPackageForSave(validationEntries);
-    const removedSlide = command.kind === 'presentation.deleteSlide';
-    const result = native.textRelationshipsRemoved || native.reportChangedParts || removedSlide ? Object.freeze({
-      ...native,
-      changedParts: Object.freeze(changedArchiveParts(
-        materializePptxPresentationAst(working.ast, localEntries), validationEntries,
-      )),
-    }) : native;
     return {
-      ast: removedSlide || soundEdit || ['presentation.deleteShape', 'presentation.eraseInk', 'presentation.mergeShapes',
-        'presentation.setSlideFooter', 'presentation.replaceImage', 'presentation.setSvgPaint', 'presentation.paintShapeFormat',
-        'presentation.setSlideTransition', 'presentation.applySlideTransition',
-        'presentation.setSlideBackground', 'presentation.setSlideBackgroundImage'].includes(command.kind)
-        ? removeDeletedResources(native.ast, validationEntries, result.changedParts ?? []) : native.ast,
-      sourceEntries: localEntries,
-      fallbackCount: working.fallbackCount,
-      result,
+      changed: true,
+      ast: { ...ast, signatureRemoval: true, presentation: { ...presentation, package: {
+        ...pkg, specialParts: { ...pkg.specialParts, signatures: [] },
+      } } },
+      changedParts: signatures, changedNodeIds: ['pptx:presentation:package-signatures'],
+      inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
     };
   }
-  const entries = materializePptxPresentationAst(working.ast, working.sourceEntries);
-  const before = cloneEntries(entries);
-  applyPptxCommand(entries, command, options);
-  validatePptxPackageForSave(entries);
-  const changedParts = changedArchiveParts(before, entries);
-  return {
-    ast: parsePptxPresentationAst(entries),
-    sourceEntries: entries,
-    fallbackCount: working.fallbackCount + 1,
-    result: legacyChangeResult(command, changedParts),
-  };
+  if (command.kind === 'presentation.setSlideTransitionSound') return editPptxTransitionSound(ast, command);
+  if (pptxGroupCommands.has(command.kind)) return editPptxShapeGroups(ast, command);
+  const result = applyPptxAstCommand(ast, command, { ...options, sourceEntries });
+  if (!result) throw new Error(`PPTX does not support edit command ${command.kind}`);
+  return result;
 }
 
 function validateDocumentBatch(command) {
@@ -191,16 +150,6 @@ function validateDocumentBatch(command) {
     if (nested.kind === 'document.removeDigitalSignatures') throw new TypeError('Digital signature removal must be an explicit standalone command');
   }
   return command.commands;
-}
-
-function legacyChangeResult(command, changedParts) {
-  return Object.freeze({
-    changed: changedParts.length > 0,
-    changedParts: Object.freeze(changedParts),
-    changedNodeIds: Object.freeze([]),
-    structuralChanges: Object.freeze([]),
-    inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
-  });
 }
 
 function mergeChangeResults(command, results) {
@@ -224,28 +173,4 @@ function mergeChangeResults(command, results) {
       ? Object.freeze({ kind: 'document.batch', commands: Object.freeze(changed.map(({ inverse }) => inverse).reverse()) })
       : changed[0].inverse,
   });
-}
-
-function removeDeletedResources(ast, entries, changedParts) {
-  const removed = new Set(changedParts.filter(part => !entries.has(part)));
-  if (!removed.size) return ast;
-  return Object.freeze({
-    ...ast,
-    resourcePaths:Object.freeze(ast.resourcePaths.filter(path => !removed.has(path))),
-    resourceMimeTypes:Object.freeze(Object.fromEntries(Object.entries(ast.resourceMimeTypes).filter(([path]) => !removed.has(path)))),
-    ...(ast.transitionSoundAssets ? { transitionSoundAssets: Object.freeze(Object.fromEntries(
-      Object.entries(ast.transitionSoundAssets).filter(([path]) => !removed.has(path)))) } : {}),
-  });
-}
-
-function changedArchiveParts(before, after) {
-  return [...new Set([...before.keys(), ...after.keys()])].filter((entryPath) => {
-    const left = before.get(entryPath);
-    const right = after.get(entryPath);
-    return !left || !right || !Buffer.from(left).equals(Buffer.from(right));
-  }).sort();
-}
-
-function cloneEntries(entries) {
-  return new Map([...entries].map(([partPath, bytes]) => [partPath, Buffer.from(bytes)]));
 }

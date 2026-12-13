@@ -22,8 +22,13 @@ export function chartWorkbook(root: ChartNode | undefined, relationships: readon
 
 type CellChange = { sheet: string; cell: string; value: string | number };
 export type ChartWorkbookCellValues = Readonly<Record<string, CellChange['value']>>;
-function readChartWorkbook(bytes: Uint8Array) {
-  const entries = readOoxmlArchive(bytes);
+function readChartWorkbook(bytes: Uint8Array, embedded = false) {
+  // A nested archive is expanded in addition to its parent. Keep the chart
+  // cache viewable when the editable worksheet exceeds this memory budget.
+  const entries = readOoxmlArchive(bytes, embedded ? {
+    maxCompressedBytes: 32 * 1024 * 1024, maxPartUncompressedBytes: 32 * 1024 * 1024,
+    maxTotalUncompressedBytes: 64 * 1024 * 1024,
+  } : {});
   const model = parseOoxmlPackageModel(entries);
   const workbookPart = resolveOoxmlOfficeDocumentPart(entries, {
     label: 'XLSX',
@@ -63,14 +68,15 @@ export type ChartSourceSheet = (name: string) =>
   (row: number, column: number, edited?: string | number) => ChartSourceCell | undefined;
 type ChartWorkbookSource = Uint8Array | ChartSourceSheet;
 
-function workbookSourceSheet(source: ChartWorkbook): ChartSourceSheet {
+function workbookSourceSheet(source: ChartWorkbook, loaded?: ReturnType<typeof chartSheet>): ChartSourceSheet {
   const { namespace, relations, entries } = source;
   const text = (node: XmlElement | undefined) => node?.children.map(item => item.value ?? '').join('') ?? '';
   const richText = (item: XmlElement | undefined) => item ? childOoxmlElements(item, namespace, undefined)
     .map((child: XmlElement) => child.name.localName === 't' ? text(child)
       : child.name.localName === 'r' ? text(firstOoxmlElement(child, namespace, 't')) : '').join('') : '';
   return name => {
-    const { cells } = chartSheet(source, name);
+    const { cells } = loaded ?? chartSheet(source, name);
+    let strings: XmlElement[] | undefined;
     return (row, column, edited) => {
       const cell = cells.get(sheetColumn(column) + row);
       if (!cell) return undefined;
@@ -82,8 +88,11 @@ function workbookSourceSheet(source: ChartWorkbook): ChartSourceSheet {
       if (type === 's' && /^\d+$/u.test(value)) {
         const part = relations.find(item => item.targetMode === 'Internal' && item.type.endsWith('/sharedStrings'))?.resolvedTarget;
         if (part && entries.has(part)) {
-          const table = parseOoxmlXml(readArchiveText(entries, part), part).children.find((node: XmlChild) => node.kind === 'element');
-          if (table) return { value: richText(childOoxmlElements(table, namespace, 'si')[Number(value)]) };
+          if (!strings) {
+            const table = parseOoxmlXml(readArchiveText(entries, part), part).children.find((node: XmlChild) => node.kind === 'element');
+            strings = table ? childOoxmlElements(table, namespace, 'si') : [];
+          }
+          return { value: richText(strings?.[Number(value)]) };
         }
       }
       if ((!type || type === 'n') && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(value) && Number.isFinite(Number(value))) {
@@ -92,6 +101,87 @@ function workbookSourceSheet(source: ChartWorkbook): ChartSourceSheet {
       return {};
     };
   };
+}
+
+export type ChartWorkbookAst = Readonly<{
+  kind: 'xlsx.chart-source';
+  signed: boolean;
+  sheets: readonly Readonly<{
+    name: string;
+    protected: boolean;
+    cells: Readonly<Record<string, Readonly<{ value?: number | string; formula: boolean }>>>;
+  }>[];
+}>;
+
+/** The native worksheet subset needed by an embedded chart. Package bytes,
+ * XML, caches and other workbook features stay outside this value tree. */
+export function parseChartWorkbookAst(bytes: Uint8Array): ChartWorkbookAst {
+  const source = readChartWorkbook(bytes, true);
+  const { namespace } = source;
+  let remaining = 250_000;
+  const names = new Set<string>();
+  const sheets = source.sheets.map((node: XmlElement) => {
+    const name = getOoxmlAttribute(node, undefined, 'name');
+    if (!name || names.has(name.toLowerCase())) throw new Error('The embedded chart worksheet name is ambiguous');
+    names.add(name.toLowerCase());
+    const loaded = chartSheet(source, name);
+    remaining -= loaded.cells.size;
+    if (remaining < 0) throw new RangeError('The embedded chart worksheet exceeds the editable cell limit');
+    const lookup = workbookSourceSheet(source, loaded)(name);
+    const guard = firstOoxmlElement(loaded.sheetRoot, namespace, 'sheetProtection');
+    const cells = Object.create(null);
+    for (const [address, cell] of loaded.cells) {
+      const range = sheetRange(address);
+      if (!range) continue;
+      const { row, column } = range.start;
+      cells[address] = Object.freeze({ ...lookup(row, column), formula: !!firstOoxmlElement(cell, namespace, 'f') });
+    }
+    return Object.freeze({ name, protected: ['1', 'true'].includes(getOoxmlAttribute(guard, undefined, 'sheet')),
+      cells: Object.freeze(cells) });
+  });
+  return Object.freeze({ kind: 'xlsx.chart-source', sheets: Object.freeze(sheets),
+    signed: discoverOoxmlDigitalSignatureParts(source.entries).length > 0 });
+}
+
+export function chartWorkbookAstSource(book: ChartWorkbookAst): ChartSourceSheet {
+  return name => {
+    const sheet = book.sheets.find(item => item.name.toLowerCase() === name.toLowerCase());
+    if (!sheet) throw new Error('Cannot find the chart worksheet: ' + name);
+    return (row, column, edited) => {
+      const cell = sheet.cells[sheetColumn(column) + row];
+      return cell && edited !== undefined ? { value: edited } : cell;
+    };
+  };
+}
+
+export function editChartWorkbookAst(book: ChartWorkbookAst, values: ChartWorkbookCellValues) {
+  const pending = new Map<string, CellChange[]>();
+  const changes: CellChange[] = [];
+  for (const [key, value] of Object.entries(values)) {
+    const split = key.lastIndexOf('!');
+    const name = key.slice(0, split);
+    const cell = key.slice(split + 1);
+    const sheet = book.sheets.find(item => item.name.toLowerCase() === name);
+    const original = sheet?.cells[cell];
+    if (original && original.value === value) continue;
+    if (book.signed) throw new Error('The chart workbook is digitally signed');
+    if (sheet?.protected) throw new Error('The chart worksheet is protected: ' + name);
+    if (!sheet || !original || original.formula) throw new Error('The chart source is not a writable data cell: ' + cell);
+    const change = Object.freeze({ sheet: sheet.name, cell, value });
+    changes.push(change);
+    let batch = pending.get(name);
+    if (!batch) pending.set(name, batch = []);
+    batch.push(change);
+  }
+  if (!changes.length) return { ast: book, changes };
+  const sheets = book.sheets.map(sheet => {
+    const updated = pending.get(sheet.name.toLowerCase());
+    if (!updated) return sheet;
+    const cells = { ...sheet.cells };
+    for (const { cell, value } of updated) cells[cell] = Object.freeze({ formula: false, value });
+    return Object.freeze({ ...sheet, cells: Object.freeze(cells) });
+  });
+  return { ast: Object.freeze({ ...book, sheets: Object.freeze(sheets) }), changes: Object.freeze(changes) };
 }
 
 function readChartSourceName(sheet: ChartSourceSheet, formula: string, pending: ChartWorkbookCellValues): string {

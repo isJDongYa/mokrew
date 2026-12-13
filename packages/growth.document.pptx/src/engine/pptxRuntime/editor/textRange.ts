@@ -359,7 +359,7 @@ function insertToken(map, range, command, context) {
   return true;
 }
 
-function textMarkupProfile(ast) {
+export function textMarkupProfile(ast) {
   const strict = ast.source.conformance === 'strict';
   return strict ? {
     drawingml: OOXML_NAMESPACE.strictDrawingml, presentationml: OOXML_NAMESPACE.strictPresentationml,
@@ -432,7 +432,8 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
   const native = nativeSlide?.boxes[element.id];
   const pending = new Set(ast.dirtyFields[nodeId] ?? []);
   const profile = textMarkupProfile(ast);
-  const body = editableTextMarkup(native, element, pending, profile);
+  const body = command.kind === 'presentation.setShapeText' && !native?.syntax
+    ? createTextBody([], profile) : editableTextMarkup(native, element, pending, profile);
   const beforeMarkup = cloneOoxmlNode(body);
   const context = { inspection: { profile }, partPath: slide.partPath, body };
   const picture = preparePptxTextPictures(ast, slide, nativeSlide?.sourcePart ?? slide.partPath,

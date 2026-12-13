@@ -288,6 +288,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   return Object.freeze({
     ast: Object.freeze({
       ...ast,
+      ...(ast.textLinks?.[source.id] ? { textLinks: { ...ast.textLinks, [slideId]: ast.textLinks[source.id] } } : {}),
       ...(textPictures && Object.keys(textPictures).length ? {
         textPictureAssets: Object.freeze({ ...ast.textPictureAssets, ...textPictures }),
       } : {}),
@@ -395,6 +396,7 @@ function captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts) 
     dirtyFields, dirtyNodeIds,
     shapeStructureEdits, tableEdits, commentEdits, modernCommentEdits, chartDataEdits, drawingEffectEdits,
     textBodiesBySlide: Object.freeze({ [copy.id]: ast.textBodiesBySlide?.[source.id] }),
+    textLinks: { [copy.id]: ast.textLinks?.[source.id] },
     textPictureAssets,
     pictureFillAssets: pick(ast.pictureFillAssets, picturePaths),
     mediaResourceChanges: Object.freeze({ [copy.id]: mediaChanges }),

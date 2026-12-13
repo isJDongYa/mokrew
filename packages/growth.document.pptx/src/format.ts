@@ -34,7 +34,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     },
     projection({ native }, request, signal) {
       const presentation = native as PresentationSession | undefined;
-      if (request.view === 'pptx-agent-ast') return native?.preview?.(request);
+      if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'selection-reference') return native?.preview?.(request);
       if (request.view === 'presentation-export-pictures') return native?.preview?.(request);
       if (request.view === 'presentation-attachment') return native?.preview?.(request);
       if (request.view === 'presentation-shape-merge') return native?.preview?.(request);

@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { officeChartSeriesReferences } from '@mokrew/document/drawing/chart-creation';
+import { newChartWorkbookAst, officeChartSeriesReferences } from '@mokrew/document/drawing/chart-creation';
 import type { OfficeChartSeriesData } from '@mokrew/document/drawing/chart-creation';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { canUsePptxLogScale } from './chartAppearance.js';
@@ -64,7 +64,7 @@ export function createPptxChartDrawing(insertion: PptxChartInsertion) {
     plot: chartType === 'bar' ? 'column' : 'line', valueAxisId: '100002', valueAxisHasScaling: true,
     titlePresent: true, titleEditable: true,
     canAddSeries: seed.series.length === 1, canSetStyle: true, canFilterSeries: !seed.strict && seed.series.length > 1,
-    axisTitles, axisTitleTargets, scale, logScaleAllowed: canUsePptxLogScale(series, scale),
+    axisTitles, axisTitleLayouts: Object.freeze({}), axisTitleTargets, scale, logScaleAllowed: canUsePptxLogScale(series, scale),
     series: Object.freeze(series.map(item => Object.freeze({
       index: item.index, indices: Object.freeze(item.values.map((_, index) => index)), points: Object.freeze([]),
     }))),
@@ -81,7 +81,7 @@ export function createPptxChartDrawing(insertion: PptxChartInsertion) {
       kind: 'embedded', relationshipId: workbookRelationshipId, partPath: workbookPart,
     }),
     chartAppearance: appearance, ...axes, series, editableData: true, canChangeChartType: chartType !== 'pie',
-    chartSeed: seed,
+    chartSeed: seed, workbookAst: newChartWorkbookAst(seed.series),
     meta: createNodeMeta({ nodeId: `pptx:shape:${slideId}:${shapeId}`, dirtyState: 'created' }),
   });
 }

@@ -4,7 +4,6 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
-import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { parsePptxDocument } from './parser/document.js';
@@ -17,10 +16,11 @@ import { previewPptxShapeMerge } from './editor/mergeShapes.js';
 import { maxPptxSlideImportBytes, pptxSlideImportBytes } from './editor/importSlides.js';
 import { createPptxModificationGate } from './editor/modifyVerifier.js';
 import { inspectPptxTimingAst } from './ast/timingStructure.js';
+import { freezePptxSnapshot } from './ast/immutable.js';
 import { retainPptxNodeIdentities } from './ast/nodeIdentity.js';
 import { readPptxResourceBytes } from './ast/resourceBytes.js';
 import { exportPptxPictureSelection } from './render/pictureExport.js';
-import { readPptxAgentView } from './ast/agentView.js';
+import { readPptxAgentView, readPptxSelection } from './ast/agentView.js';
 import { capturePptxShapes } from './editor/shapeClipboard.js';
 import { previewPptxSvgPaint } from './editor/iconPaint.js';
 import { isPptxPreviewFontMime, readPptxEmbeddedFont } from './presentation/embeddedFonts.js';
@@ -40,23 +40,24 @@ function embeddedSlideObject(shapes, id) {
 
 export function createPptxDocumentSession(filePath, input, options = {}) {
   if (!/\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(filePath)) throw new Error('PPTX document session requires a PowerPoint OOXML file');
+  input = Buffer.from(input);
   const { ast: initialAst, entries: initialEntries, physicalEntries: sourcePhysicalEntries } = parsePptxDocument(input);
   const assertEditable = createPptxModificationGate(initialAst.modifyVerifier);
   let sourceEntries = initialEntries;
-  let documentAst = initialAst;
+  let documentAst = freezePptxSnapshot(initialAst);
   const slideImportPreviews = new Map();
   let branchIdentityAst;
   let history = [];
   let cursor = 0;
   let revision = 0;
   let cleanCursor = 0;
-  let legacyFallbackCount = 0;
-  let digitalSignatureParts = discoverOoxmlDigitalSignatureParts(sourceEntries);
+  const legacyFallbackCount = 0;
+  const liveSignatureParts = () => documentAst.presentation.package.specialParts.signatures;
+  let digitalSignatureParts = liveSignatureParts();
   const sourceSigned = digitalSignatureParts.length > 0;
-  const liveSignatureParts = () => documentAst.signatureRemoval ? Object.freeze([]) : discoverOoxmlDigitalSignatureParts(sourceEntries);
   let savedSigned = sourceSigned;
   let encryptedSource = options.encryptedSource === true;
-  const sessionId = `pptx:${nextDocumentGuid()}`;
+  const sessionId = 'pptx:' + randomBytes(16).toString('hex');
   const sourceDigest = sha256Hex(input);
 
   const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries, legacyFallbackCount, revision });
@@ -64,8 +65,6 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     const lineage = retainPptxNodeIdentities(branchIdentityAst ?? documentAst, value.ast);
     branchIdentityAst = lineage === value.ast ? undefined : lineage;
     documentAst = value.ast;
-    sourceEntries = value.sourceEntries;
-    legacyFallbackCount = value.legacyFallbackCount;
     digitalSignatureParts = liveSignatureParts();
   };
   const state = () => Object.freeze({
@@ -87,39 +86,79 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     return compilePptxArchive(documentAst, sourceEntries, initialEntries,
       archiveMode === 'incremental' ? { incrementalFrom: input } : {}).bytes;
   };
-  const mutate = (command, { derived = false, baseRevision } = {}) => {
+  const receipts = new Map();
+  const mutate = (command, { derived = false, baseRevision, parentTransactionId, requestId, signal } = {}) => {
+    if (!documentAst) throw new Error('PPTX session is closed');
     assertEditable();
+    const parent = history[cursor - 1];
+    if (derived && (!parent || baseRevision === undefined || parentTransactionId !== parent.transactionId)) {
+      throw new Error('PPTX derived edit requires the current parent transaction and base revision');
+    }
+    let fingerprint;
+    if (requestId !== undefined) {
+      if (derived || typeof requestId !== 'string' || !requestId.trim() || requestId.length > 128 || !Number.isSafeInteger(baseRevision)) {
+        throw new TypeError('PPTX retry requires a request ID and base revision');
+      }
+      fingerprint = createHash('sha256').update(JSON.stringify([baseRevision, command])).digest('hex');
+      const prior = receipts.get(requestId);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) throw new Error('PPTX request ID already used for another edit');
+        return prior.receipt;
+      }
+    }
+    const remember = receipt => {
+      if (requestId !== undefined) {
+        if (receipts.size >= 128) receipts.delete(receipts.keys().next().value);
+        receipts.set(requestId, { fingerprint, receipt });
+      }
+      return receipt;
+    };
+    signal?.throwIfAborted();
     const before = snapshot();
-    const historyBefore = derived ? [...history] : undefined;
+    const historyBefore = history;
+    const cleanBefore = cleanCursor;
     // A discarded undo branch reserves its IDs for the next real edit without dirtying a clean snapshot.
+    const branch = branchIdentityAst?.retiredIdentities;
     const working = branchIdentityAst ? { ...before, ast: branchIdentityAst } : before;
-    const candidate = applyPptxTransaction(working, command, options, baseRevision);
+    const candidate = applyPptxTransaction(working, command, { ...options, signal }, baseRevision);
+    signal?.throwIfAborted();
     const { result } = candidate;
     if (!result.changed) {
-      return Object.freeze({ ...result, revision, ...(derived ? { rollback: () => undefined } : {}) });
+      return remember(Object.freeze({ ...result, revision, ...(derived ? { rollback: () => undefined } : {}) }));
     }
+    // The service truncates redo commands when a branch is replaced. Replay
+    // must still reserve identities that only those discarded commands issued.
+    const replayCommand = branch && !derived ? freezePptxSnapshot({
+      kind: 'pptx.internal.branch', retiredIdentities: branch, command: structuredClone(command),
+    }) : undefined;
     documentAst = candidate.ast;
     branchIdentityAst = undefined;
-    sourceEntries = candidate.sourceEntries;
-    legacyFallbackCount = candidate.legacyFallbackCount;
     revision += 1;
     digitalSignatureParts = liveSignatureParts();
     if (!derived) {
       if (cleanCursor > cursor) cleanCursor = -1;
       history = history.slice(0, cursor);
-      history.push(Object.freeze({ before, after: snapshot(), command, result }));
+      const transactionId = sessionId + '/' + revision;
+      history.push(Object.freeze({ before, after: snapshot(), transactionId }));
       cursor += 1;
-      return Object.freeze({ ...result, revision });
+      return remember(Object.freeze({ ...result, revision, transactionId, ...(replayCommand ? { replayCommand } : {}) }));
     }
+    if (cleanCursor >= cursor) cleanCursor = -1;
+    history = history.slice(0, cursor);
+    history[cursor - 1] = Object.freeze({ ...parent, after: snapshot() });
+    const appliedRevision = revision;
     let active = true;
     return Object.freeze({
       ...result,
       revision,
+      parentTransactionId,
       rollback() {
         if (!active) return;
+        if (revision !== appliedRevision) throw new Error('PPTX derived rollback revision is stale');
         active = false;
         restore(before);
         history = historyBefore;
+        cleanCursor = cleanCursor === cursor ? -1 : cleanBefore;
         revision += 1;
       },
     });
@@ -156,8 +195,21 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       const page = typeof previewOptions.page === 'number' ? previewOptions.page : undefined;
       return { kind: 'pptx.search-projection', revision, matches: searchPptxPresentation(documentAst.presentation, query, page) };
     }
-    if (previewOptions.view === 'pptx-agent-ast') {
+    if (previewOptions.view === 'selection-reference') {
+      return Object.freeze({ revision, text: readPptxSelection(documentAst, previewOptions.anchor) });
+    }
+    if (previewOptions.view === 'pptx-agent-ast' || previewOptions.view === 'pptx-agent-resource') {
+      const snapshot = previewOptions.savedSource && revision === 0 ? 'source@' + sourceDigest : sessionId + '@' + revision;
+      const expected = previewOptions.selector?.snapshot;
+      if (expected !== undefined && expected !== snapshot) throw new Error('PPTX 快照版本已变更，请从第一页重新读取。');
+      if (previewOptions.view === 'pptx-agent-resource') {
+        const path = previewOptions.resource;
+        const descriptor = typeof path === 'string' && pptxPreviewResource(documentAst, path);
+        if (!descriptor || !descriptor.mimeType.startsWith('image/')) throw new Error('当前快照中找不到该图像资源。');
+        return Object.freeze({ snapshot, revision, ...session.readPreviewResource(path) });
+      }
       return Object.freeze({
+        snapshot,
         ...readPptxAgentView(documentAst, previewOptions.selector, previewOptions.page),
         revision,
       });
@@ -197,7 +249,9 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     }
     return projectPptxPresentationAst({ ast: documentAst, filePath, revision, resourceUrlBuilder: previewOptions.resourceUrlBuilder });
   };
-  const acceptSaved = () => {
+  const acceptSaved = (expectedRevision = revision) => {
+    if (!documentAst) throw new Error('PPTX session is closed');
+    if (revision !== expectedRevision) throw new Error('PPTX saved revision is stale');
     cleanCursor = cursor;
     savedSigned = digitalSignatureParts.length > 0;
   };
@@ -206,8 +260,17 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
     state,
     assertEditable,
     ast: () => documentAst,
-    apply: (command, { baseRevision } = {}) => mutate(command, { baseRevision }),
-    applyDerived: (command) => mutate(command, { derived: true }),
+    apply: (command, { baseRevision, requestId, signal } = {}) => mutate(command, { baseRevision, requestId, signal }),
+    replay(record) {
+      if (record.kind !== 'pptx.internal.branch') return mutate(record);
+      const { retiredIdentities, command } = record;
+      const previous = branchIdentityAst;
+      branchIdentityAst = retainPptxNodeIdentities({ ...documentAst, retiredIdentities }, documentAst);
+      try { return mutate(command, { baseRevision: revision }); }
+      catch (error) { branchIdentityAst = previous; throw error; }
+    },
+    applyDerived: (command, { baseRevision, parentTransactionId, signal } = {}) =>
+      mutate(command, { derived: true, baseRevision, parentTransactionId, signal }),
     undo() {
       if (cursor === 0) return false;
       assertEditable();
@@ -280,8 +343,9 @@ export function createPptxDocumentSession(filePath, input, options = {}) {
       const font = isPptxPreviewFontMime(resource.mimeType) ? readPptxEmbeddedFont(source) : undefined;
       return Object.freeze({ bytes: Buffer.from(font?.bytes ?? source), mimeType: resource.mimeType });
     },
-    entries: () => materializedEntries(),
+    entries: () => new Map([...materializedEntries()].map(([path, bytes]) => [path, Buffer.from(bytes)])),
     close() {
+      receipts.clear();
       slideImportPreviews.clear();
       sourceEntries = new Map();
       documentAst = undefined;

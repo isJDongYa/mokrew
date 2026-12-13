@@ -67,6 +67,10 @@
       "types": "./src/drawing/drawing-frame.ts",
       "default": "./dist/drawing/drawing-frame.js"
     },
+    "./drawing/pptx-transition": {
+      "types": "./src/drawing/pptx-transition.ts",
+      "default": "./dist/drawing/pptx-transition.js"
+    },
     "./drawing/pptx-placeholders": {
       "types": "./src/drawing/pptx-placeholders.ts",
       "default": "./dist/drawing/pptx-placeholders.js"

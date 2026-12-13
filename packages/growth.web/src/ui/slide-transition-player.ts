@@ -1,8 +1,8 @@
+import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
 import { numeric, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 
 const playing = new WeakMap<HTMLElement, () => void>();
-const speedDuration: Record<string, number> = { fast: 250, med: 500, slow: 1_000 };
 const supportedTransitions = new Set(['none', 'cut', 'fade', 'push', 'cover', 'pull', 'wipe', 'split', 'wheel', 'zoom']);
 
 function activeTransition(authored: Fields, fallback: Fields): Fields {
@@ -20,9 +20,7 @@ export function playSlideTransition(surface: HTMLElement, authored: Fields, fall
   const type = stringValue(transition.type);
   if (!type || type === 'none' || (type === 'cut' && transition.throughBlack !== true)
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const duration = transition.durationMs === undefined
-    ? speedDuration[stringValue(transition.speed)] ?? speedDuration.fast!
-    : Math.max(0, numeric(transition.durationMs));
+  const duration = pptxTransitionDuration(transition);
   if (duration === 0) return;
   const direction = stringValue(transition.direction) || 'l';
   const x = direction.includes('l') ? -100 : direction.includes('r') ? 100 : 0;

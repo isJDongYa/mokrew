@@ -45,34 +45,6 @@ async function wordSelection(project: Project, anchor: Extract<OfficeAnchor, { f
     .filter(Boolean).join('\n');
 }
 
-function slideShapes(elements: Fields[]): Fields[] {
-  return elements.flatMap(item => [item, ...slideShapes(list(item.children))]);
-}
-
-async function slideSelection(project: Project, anchor: Extract<OfficeAnchor, { format: 'pptx' }>): Promise<string> {
-  const presentation = fields(fields(await project({ view: 'workbench' })).presentation);
-  const slide = list(presentation.slides).find(item => item.id === anchor.slideId);
-  if (!slide) throw unavailable();
-  const shapes = slideShapes(list(slide.elements));
-  const selected = anchor.shapes.map(id => shapes.find(shape => shape.id === id));
-  if (selected.some(shape => !shape)) throw unavailable();
-  if (anchor.range) {
-    const source = text(selected.find(shape => shape?.id === anchor.range!.shapeId)?.text);
-    if (anchor.range.end > source.length) throw unavailable();
-    return source.slice(anchor.range.start, anchor.range.end);
-  }
-  if (anchor.cell) {
-    const shape = selected[0];
-    const rows = list(fields(shape?.table).rows);
-    const cell = rows.flatMap((row, y) => list(row.cells).map((cell, x) =>
-      ({ ...cell, id: cell.id || `${shape?.id}:cell:${y}:${x}` }))).find(item => item.id === anchor.cell);
-    if (!cell) throw unavailable();
-    return text(fields(cell).text) || list(fields(cell).paragraphs).map(paragraph =>
-      text(paragraph.text) || list(paragraph.runs).map(run => text(run.text)).join('')).join('\n');
-  }
-  return selected.map(shape => text(shape?.text)).filter(Boolean).join('\n');
-}
-
 function pdfTargetIndex(items: Fields[], address: Fields): number {
   return items.findIndex(item => {
     const source = { ...item, ...fields(item.source), ...fields(item.astSelection), ...fields(item.editTarget) };
@@ -129,7 +101,12 @@ export async function readOfficeSelection(project: Project, anchor: OfficeAnchor
   let excerpt: string;
   switch (anchor.format) {
     case 'docx': excerpt = await wordSelection(project, anchor); break;
-    case 'pptx': excerpt = await slideSelection(project, anchor); break;
+    case 'pptx': {
+      const result = fields(await project({ view: 'selection-reference', anchor }));
+      if (typeof result.text !== 'string') throw unavailable();
+      excerpt = result.text;
+      break;
+    }
     case 'pdf': excerpt = await pdfSelection(project, anchor); break;
     case 'xlsx': excerpt = text(fields(await project({ view: 'selection-reference', sheet: anchor.sheet, ranges: anchor.ranges, materialize })).text); break;
   }

@@ -4,12 +4,12 @@ import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/no
 import { copyPptxTextBodies } from './textRange.js';
 import { capturePptxGroupMedia, registerPptxGroupMedia } from './groupCopyMedia.js';
 
-export function duplicatePptxAstGroup(ast, command) {
+export function duplicatePptxAstDrawing(ast, command, copyBounds) {
   const slide = ast.presentation.slides.find(item => item.id === command.slideId);
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const nodes = indexShapes(slide.elements);
   const source = nodes.get(command.shapeId);
-  if (source?.shape.type !== 'group') return undefined;
+  if (!source) throw new Error('PPTX shape was not found: ' + command.shapeId);
   const members = indexShapes([source.shape]);
   const authoredIds = ast.authoredShapeIdsBySlide?.[slide.id] ?? [];
   const authoredGroups = ast.authoredGroupShapeIdsBySlide?.[slide.id] ?? {};
@@ -33,13 +33,14 @@ export function duplicatePptxAstGroup(ast, command) {
   const name = command.name ?? (source.shape.name || 'Object') + ' (Copy)';
   if (typeof name !== 'string' || name.length === 0) throw new TypeError('PPTX copy name must be non-empty text');
   const copyId = ids.get(source.shape.id);
+  const bounds = copyBounds ?? (offsetX || offsetY ? offsetBounds(source.shape.bounds, offsetX, offsetY) : undefined);
   const media = capturePptxGroupMedia(ast, slide, members, ids);
   const nodeKey = id => `pptx:shape:${slide.id}:${id}`;
   const slideKey = `pptx:slide:${slide.id}`;
   const patch = (shape, includeMeta) => {
     const id = ids.get(shape.id);
     const position = shape.id === source.shape.id
-      ? { name, ...(offsetX || offsetY ? { bounds: offsetBounds(shape.bounds, offsetX, offsetY) } : {}) } : {};
+      ? { name, ...(bounds ? { bounds, transformExplicit: true } : {}) } : {};
     const endpoint = value => {
       if (!value || !nodes.has(value.shapeId)) return undefined;
       const target = ids.get(value.shapeId) ?? value.shapeId;
@@ -105,7 +106,7 @@ export function duplicatePptxAstGroup(ast, command) {
         slideId: slide.id,
         shapeId: source.shape.id,
         identities: Object.freeze(Object.fromEntries(ids)),
-        ...(offsetX || offsetY ? { offsetX, offsetY } : {}),
+        bounds,
         name,
         snapshot: media ? Object.freeze({ ...snapshot, mediaChanges: media.changes, mediaAssets: media.assets }) : snapshot,
         availableShapeIds: Object.freeze([...nodes.keys()]),
@@ -139,7 +140,7 @@ function captureShapeCopy(ast, slide, copy, directCopy, ids, nodeKey, boxes) {
   }));
   const fills = new Set([...indexShapes([copy]).values()].map(({ shape }) => shape.fill?.partPath));
   return Object.freeze({
-    copy, directCopy, dirtyFields, boxes,
+    copy, directCopy, dirtyFields, boxes, textLinks: ast.textLinks?.[slide.id],
     textPictureAssets: Object.freeze(Object.fromEntries(Object.entries(ast.textPictureAssets ?? {})
       .filter(([, asset]) => asset.slideIds.includes(slide.id)))),
     pictureFillAssets: Object.freeze(Object.fromEntries(Object.entries(ast.pictureFillAssets ?? {}).filter(([part]) => fills.has(part)))),
@@ -151,7 +152,7 @@ function captureShapeCopy(ast, slide, copy, directCopy, ids, nodeKey, boxes) {
 
 function copyPictureRelationship(ast, slide, shapeId) {
   const authoredPart = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
-  const original = ast.source.relationshipSets.find(set => set.sourcePart === authoredPart)?.relationships ?? [];
+  const original = ast.importedRelationships?.[authoredPart] ?? ast.source.relationshipSets.find(set => set.sourcePart === authoredPart)?.relationships ?? [];
   const occupied = new Set(original.map(link => link.id));
   const stem = 'rIdMokrewCopiedFill' + shapeId;
   let candidate = stem;

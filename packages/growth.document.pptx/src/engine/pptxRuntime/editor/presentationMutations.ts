@@ -1,5 +1,8 @@
 // @ts-nocheck
-import { duplicatePptxAstGroup } from './duplicateShape.js';
+import { editChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
+import { validateChartSeries } from '../presentation/editorChart.js';
+import { planWholeText, replaceDrawingText } from './wholeText.js';
+import { duplicatePptxAstDrawing } from './duplicateShape.js';
 import { editPptxAstMergeShapes } from './mergeShapes.js';
 import { addPptxAstTable } from './addTable.js';
 import { addPptxAstDrawing } from './addDrawing.js';
@@ -70,7 +73,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.addSlide') return addPptxAstLayoutSlide(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.importPictureSlides') return importPptxPictureSlides(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
-  if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstGroup(ast, command);
+  if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstDrawing(ast, command, options.copyBounds);
   if (command.kind === 'presentation.mergeShapes') return editPptxAstMergeShapes(ast, command);
   if (command.kind === 'presentation.addInk') return addPptxAstInk(ast, command);
   if (command.kind === 'presentation.deleteShape' || command.kind === 'presentation.eraseInk') return deletePptxAstShape(ast, command);
@@ -137,7 +140,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.applySlideTransition') return applyPptxAstSlideTransition(ast, command);
   if (command.kind === 'presentation.setShowProperties') return setShowProperties(ast, command);
   if (command.kind === 'presentation.setSlideSize') return setSlideSize(ast, command);
-  if (command.kind === 'presentation.setShapeText') return setShapeText(ast, command);
+  if (command.kind === 'presentation.setShapeText') return setShapeText(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setShapeAction') return setShapeAction(ast, command);
   if (command.kind === 'presentation.setShapeAltText') return setShapeAltText(ast, command);
   if (command.kind === 'presentation.setShapeTransform') return setShapeTransform(ast, command);
@@ -158,7 +161,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.setPictureEffect' || command.kind === 'presentation.setShapeEffect') {
     return setDrawingEffect(ast, command);
   }
-  if (command.kind === 'presentation.setTableCellText' || command.kind === 'presentation.setTableCellCharacters') return setTableCellText(ast, command);
+  if (command.kind === 'presentation.setTableCellText' || command.kind === 'presentation.setTableCellCharacters') return setTableCellText(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setTableCellStyle') return setTableCellStyle(ast, command);
   if (command.kind === 'presentation.setTableCellPaint' || command.kind === 'presentation.clearTableDirectStyle') return setTablePaint(ast, command);
   if (command.kind === 'presentation.setTableStyle') return setTableStyle(ast, command);
@@ -170,7 +173,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.addChart') return addPptxAstChart(ast, command);
   if (command.kind === 'presentation.setChartSeriesSource' || command.kind === 'presentation.addChartSeries') {
     const target = shapeContext(ast, command.slideId, command.shapeId);
-    const update = editPptxAstChartSeries(target.element, command, options.sourceEntries);
+    const update = editPptxAstChartSeries(target.element, command);
     if (!update) return noChange(ast);
     const property = command.kind === 'presentation.setChartSeriesSource' ? 'chartSeriesSource' : 'chartSeries';
     const result = updateChartDrawing(ast, target, update.drawing, update.edit, property, {
@@ -344,7 +347,7 @@ function setSlideSize(ast, command) {
   });
 }
 
-function setShapeText(ast, command) {
+function setShapeText(ast, command, entries) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   if (!Array.isArray(command.paragraphs) || command.paragraphs.length === 0) throw new TypeError('PPTX paragraphs must be a non-empty array');
@@ -357,34 +360,10 @@ function setShapeText(ast, command) {
   if (existing.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.math))) {
     throw new Error('Use the native equation editor to change formulas in a text box');
   }
-  if (paragraphsOwnRelationships(command.paragraphs)
-    || paragraphsOwnRelationships(existing.textBody?.paragraphs ?? [])) return undefined;
-  const paragraphs = freezeParagraphs(command.paragraphs);
-  const text = paragraphs.map(({ text: paragraphText }) => paragraphText).join('\n');
-  if (JSON.stringify(existing.textBody?.paragraphs ?? []) === JSON.stringify(paragraphs)) {
-    return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
+  if (!['shape', 'connector'].includes(existing.type) && !existing.textBody) {
+    throw new Error('PPTX object cannot contain editable drawing text');
   }
-  const nodeId = `pptx:shape:${slide.id}:${existing.id}`;
-  const elements = updateElement(slide.elements, existing.id, (element) => Object.freeze({
-    ...element,
-    text,
-    textBody: Object.freeze({ ...(element.textBody ?? {}), paragraphs, text }),
-    meta: dirtyNodeMeta(element.meta),
-  }));
-  const slides = [...ast.presentation.slides];
-  slides[slideIndex] = Object.freeze({ ...slide, elements });
-  return rootChange(ast, {
-    nodeId,
-    dirtyFields: ['textBody'],
-    structuralChange: { kind: 'replace', nodeId, field: 'paragraphs' },
-    inverse: {
-      kind: 'presentation.setShapeText',
-      slideId: slide.id,
-      shapeId: existing.id,
-      paragraphs: existing.textBody?.paragraphs ?? [{ runs: [{ text: existing.text ?? '' }] }],
-    },
-    presentation: { ...ast.presentation, slides: Object.freeze(slides) },
-  });
+  return replaceDrawingText(ast, slide, command, entries);
 }
 
 function setShapeAction(ast, command) {
@@ -595,7 +574,7 @@ function setShapesHidden(ast, command) {
   });
 }
 
-function setTableCellText(ast, command) {
+function setTableCellText(ast, command, entries) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
   if (target.element.type !== 'table') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
   const previous = findTableCell(target.element, command.cellId);
@@ -604,11 +583,20 @@ function setTableCellText(ast, command) {
   if (!Array.isArray(command.paragraphs) || command.paragraphs.length === 0) {
     throw new TypeError('PPTX table cell paragraphs must be a non-empty array');
   }
-  if (paragraphsOwnRelationships(command.paragraphs)
-    || paragraphsOwnRelationships(previous.textBody?.paragraphs ?? [])) return undefined;
-  const paragraphs = freezeParagraphs(command.paragraphs);
+  if (target.element.locks?.noSelect || target.element.locks?.noTextEdit || previous.horizontalMerge || previous.verticalMerge) {
+    throw new Error('PPTX table cell text is not editable: ' + command.cellId);
+  }
+  if (previous.textBody?.paragraphs.some(p => p.runs.some(run => run.math))) {
+    throw new Error('Use the native equation editor to change formulas in a table');
+  }
+  const prepared = planWholeText(ast, target.slide, command.paragraphs, entries);
+  const paragraphs = freezeParagraphs(prepared.paragraphs);
   if (JSON.stringify(previous.textBody?.paragraphs ?? []) === JSON.stringify(paragraphs)) return noChange(ast);
-  return updateTableCellText(ast, target, previous, paragraphs, command.kind);
+  const edit = { kind: command.kind, slideId: command.slideId, shapeId: command.shapeId, cellId: command.cellId,
+    paragraphs, textLinks: prepared.links, textPictureAssets: prepared.assets };
+  const update = updateTableCellText(prepared.pending, target, previous, paragraphs, command.kind, edit);
+  return { ...update, textRelationshipsRemoved: paragraphsOwnRelationships(previous.textBody?.paragraphs ?? []),
+    textRelationshipsAdded: paragraphsOwnRelationships(paragraphs) };
 }
 
 function setTableCellCharacters(ast, target, previous, command) {
@@ -910,6 +898,9 @@ function setChartData(ast, command) {
   if (!Array.isArray(command.series) || command.series.length !== target.element.series.length) {
     throw new TypeError(`PPTX chart data must address every existing series (${target.element.series.length})`);
   }
+  if (target.element.editableData === false) throw new Error('PPTX chart requires an editable workbook inside the presentation');
+  if (command.title !== undefined && typeof command.title !== 'string') throw new TypeError('PPTX chart title must be text');
+  command = { ...command, series: validateChartSeries(command.series) };
   const previousByIndex = new Map(target.element.series.map((series) => [series.index, series]));
   if (target.element.sourceWorkbook?.kind === 'embedded') {
     const fields = [['name', 'nameFormula'], ['categories', 'categoryFormula'], ['values', 'valueFormula']];
@@ -952,10 +943,14 @@ function setChartData(ast, command) {
   const title = command.title === undefined ? target.element.title : command.title;
   if (title === target.element.title && JSON.stringify(series) === JSON.stringify(target.element.series)) return noChange(ast);
   const nextSeries = Object.freeze(series);
-  const sourceCellValues = capturePptxChartWorkbookCells(target.element, command.series, target.element.titleFormula,
+  const changes = capturePptxChartWorkbookCells(target.element, command.series, target.element.titleFormula,
     title === target.element.title ? undefined : title);
+  const workbook = target.element.workbookAst;
+  if (changes && !workbook) throw new Error('PPTX chart requires an editable workbook inside the presentation');
+  const child = changes && editChartWorkbookAst(workbook, changes);
   const drawing = {
-    ...target.element, title, series: nextSeries, ...(sourceCellValues ? { sourceCellValues } : {}),
+    ...target.element, title, series: nextSeries,
+    ...(child ? { workbookAst: child.ast } : {}),
     ...(target.element.chartAppearance ? { chartAppearance: Object.freeze({ ...target.element.chartAppearance,
       logScaleAllowed: canUsePptxLogScale(nextSeries, target.element.chartAppearance.scale),
     }) } : {}),
@@ -965,6 +960,7 @@ function setChartData(ast, command) {
   };
   const edit = Object.freeze({
     ...command,
+    workbookChanges: child?.changes ?? [],
     series: Object.freeze(command.series.map((item) => Object.freeze({
       ...item,
       ...(item.categories === undefined ? {} : { categories: Object.freeze([...item.categories]) }),
@@ -1570,5 +1566,5 @@ function freezeParagraphs(paragraphs) {
 
 function paragraphsOwnRelationships(paragraphs) {
   return paragraphs.some((paragraph) => paragraph?.bullet?.kind === 'picture'
-    || paragraph?.runs?.some((run) => run?.hyperlink !== undefined));
+    || paragraph?.runs?.some((run) => run?.hyperlink !== undefined || run?.textPaint?.kind === 'image'));
 }

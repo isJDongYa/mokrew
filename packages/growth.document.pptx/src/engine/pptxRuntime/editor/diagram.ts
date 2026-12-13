@@ -92,7 +92,7 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries) {
     }
   }
   group.attributes.push(...declarations.values());
-  const slideRelations = ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships ?? [];
+  const slideRelations = ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships ?? [];
   const { dependencies } = rebasePptxDiagramSplitRelationships(group, drawing.relationships, slideRelations, slide.partPath);
   const syntax = freezePptxTextMarkup(group);
   const textBoxes = {};

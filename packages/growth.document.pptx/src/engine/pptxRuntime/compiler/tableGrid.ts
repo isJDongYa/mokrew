@@ -13,6 +13,7 @@ export function writePptxTableGrid(entries, edit) {
   if (frame.name.localName !== 'graphicFrame' || !native) throw new Error(`PPTX shape is not a table: ${shapeId}`);
   const { profile } = context.inspection;
   const grid = firstChild(native, 'tblGrid');
+  for (const change of edit.gridChanges ?? []) changeTrackMarkup(native, grid, change, [], profile);
   if (gridChange) changeTrackMarkup(native, grid, gridChange, promotions, profile);
   const rows = elementChildren(native, 'tr');
   const columns = elementChildren(grid, 'gridCol');

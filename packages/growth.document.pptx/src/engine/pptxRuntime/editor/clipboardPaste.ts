@@ -13,25 +13,14 @@ import { mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboard
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { decodePptxShapeClipboard, parsePptxClipboardDrawings, pptxShapeClipboardManifestPath } from '../parser/shapeClipboard.js';
-import { allDescendants, attribute, ensureChild, ensureTransform, firstChild, relativeTarget, relationshipPart, validateBounds } from '../presentation/editorXmlSupport.js';
+import { allDescendants, attribute, firstChild, relativeTarget, relationshipPart } from '../presentation/editorXmlSupport.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
-import { capturePptxShapes, copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey,
+import { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey,
   pruneShapeLinks, relationTarget, remapRelationshipAttributes, trackParts, usedRelationships } from './shapeClipboard.js';
-import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
-import { pptxShapeCopyPlacements } from './nudgeShapes.js';
 
 const contentTypesSeed = Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
 
-export function duplicatePptxAstShapes(ast, command, sourceEntries, materialized) {
-  const placements = pptxShapeCopyPlacements(ast, command);
-  if (!placements.length) return undefined;
-  const { slideId } = command;
-  const { dataBase64 } = capturePptxShapes(materialized, ast, { slideId, shapeIds: placements.map(item => item.shapeId) }, true);
-  return pastePptxAstShapes(ast, { slideId, sameDocument: true, dataBase64 }, sourceEntries,
-    new Map(placements.map(item => [item.shapeId, item])));
-}
-
-export function pastePptxAstShapes(ast, command, sourceEntries, placements) {
+export function pastePptxAstShapes(ast, command, sourceEntries) {
   const slideIndex = ast.presentation.slides.findIndex(item => item.id === command.slideId);
   if (slideIndex < 0) throw new Error('PPTX slide was not found: ' + command.slideId);
   const slide = ast.presentation.slides[slideIndex];
@@ -50,7 +39,7 @@ export function pastePptxAstShapes(ast, command, sourceEntries, placements) {
   const parents = {};
   const used = new Set(['1', ...(ast.authoredShapeIdsBySlide?.[slide.id] ?? []), ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
   for (const shape of flattenDrawings(slide.elements)) used.add(shape.id);
-  for (const shape of drawings) for (const [index, identity] of identityNodes(shape).entries()) {
+  for (const shape of drawings) for (const identity of identityNodes(shape)) {
     const previous = attribute(identity, 'id');
     if (!pptxNativeId(previous, 1, PPTX_MAX_SHAPE_ID) || ids.has(previous)) {
       throw new Error('PPTX clipboard drawing identities must be unique integers');
@@ -59,17 +48,6 @@ export function pastePptxAstShapes(ast, command, sourceEntries, placements) {
     ids.set(previous, id);
     used.add(id);
     setOoxmlAttribute(identity, ooxmlName('', 'id', ''), id);
-    if (index === 0 && placements) {
-      const placement = placements.get(previous);
-      if (!placement) throw new Error('PPTX drawing copy placement was not found');
-      if (placement.parentId) parents[id] = placement.parentId;
-      const preset = attribute(firstChild(firstChild(shape, 'spPr'), 'prstGeom'), 'prst');
-      const bounds = validateBounds(placement.bounds, shape.name.localName === 'cxnSp' || isStraightDrawingLinePreset(preset));
-      const transform = ensureTransform(shape, profile);
-      const offset = ensureChild(transform, 'off', transform.name.prefix, transform.name.namespaceUri);
-      setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(bounds.x));
-      setOoxmlAttribute(offset, ooxmlName('', 'y', ''), String(bounds.y));
-    }
   }
   if (!ids.size) throw new Error('PPTX clipboard contains no native drawing identities');
   const timing = firstChild(source, 'timing');

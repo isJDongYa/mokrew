@@ -244,44 +244,63 @@ export async function checkPptxAstRenderDesktop({
 
     const reopened = await activeDocument();
     const native = createPptxDocumentSession(path, readFileSync(path));
+    // Give the detached tree an image absent from the on-disk document and
+    // the reader cache. Rendering must resolve its live handle through Editor.
+    const source = native.ast().resourcePaths.find(path => path.endsWith('.png'));
+    const image = native.readPreviewResource(source);
+    const receipt = native.apply({ kind:'presentation.addImage', slideId:native.ast().presentation.slides[0].id,
+      name:'Detached image', bounds:{ x:200000, y:200000, width:1200000, height:900000 },
+      mimeType:image.mimeType, dataBase64:image.bytes.toString('base64') });
     const ast = native.ast();
+    const inserted = ast.presentation.slides[0].elements.find(item => item.name === 'Detached image');
+    assert.ok(receipt.resourceChanges.added.includes(inserted.resourceId));
     const usable = new Map(ast.resourcePaths.map(id => {
       const resource = native.readPreviewResource(id);
       return [id, { mime:resource.mimeType, base64:resource.bytes.toString('base64') }];
     }));
     native.close();
     const oldPath = path + '.render-ast-fixture';
-    const dispatchOriginal = host.runtime.dispatch;
+    // Desktop HTTP actions resolve the Documents service directly. Intercept
+    // the same boundary for the canvas and the resource loader.
+    const service = host.runtime.tree.startById('mokrew.documents');
+    const originalPreview = service.preview;
+    const originalResource = service.previewResource;
     const requests = { projections:0, resources:[] };
     let removed = false;
-    host.runtime.dispatch = async function(action, args, ...rest) {
-      if (args?.id === reopened) {
-        if (action === 'document.preview' && (!args.view || args.view === 'workbench')) {
-          const document = await dispatchOriginal.call(this, 'document.status', {id:reopened});
-          if (!removed) { renameSync(path, oldPath); removed = true }
-          requests.projections++;
-          return { document, content:projectPptxPresentationAst({ ast, filePath:missing, revision:document.astRevision }) };
-        }
-        if (action === 'document.resource') {
-          assert.ok(usable.has(args.resource), 'resource handle belongs to the supplied AST');
-          const document = await dispatchOriginal.call(this, 'document.status', { id:reopened });
-          assert.equal(args.revision, document.revision);
-          requests.resources.push(args.resource);
-          return usable.get(args.resource);
-        }
+    service.preview = async function(id, args, ...rest) {
+      if (id !== reopened || (args.view && args.view !== 'workbench')) {
+        return originalPreview.call(this, id, args, ...rest);
       }
-      return dispatchOriginal.call(this, action, args, ...rest);
+      const document = await dispatch('document.status', {id:reopened});
+      if (!removed) { renameSync(path, oldPath); removed = true }
+      requests.projections++;
+      return { document, content:projectPptxPresentationAst({ ast, filePath:missing, revision:document.astRevision,
+        resourceUrlBuilder: (_file, part) => 'echo-resource:' + part }) };
+    };
+    service.previewResource = async function(id, resource, revision) {
+      if (id !== reopened) return originalResource.call(this, id, resource, revision);
+      assert.ok(usable.has(resource), 'resource handle belongs to the supplied AST');
+      const document = await dispatch('document.status', { id:reopened });
+      assert.equal(revision, document.revision);
+      requests.resources.push(resource);
+      return usable.get(resource);
     };
     try {
-      const changed = await dispatchOriginal.call(host.runtime, 'document.mode', {id:reopened, edit:true});
+      await hit('request the detached presentation in the editor', edit);
+      await until(async () => (await status()).mode === 'edit', 'enter the editor for the detached AST');
+      const changed = await status();
       await until(() => requests.projections, 'new render is served by the detached AST');
+      await until(() => evaluate('!(' + ui(reading) + ') && Boolean(' + ui(mini(1)) + ')'),
+        'the editor has replaced the reader navigation');
       await jump(1);
       await loaded(page(1), changed.revision);
       await picture(page(1) + ' img');
-      assert.ok(requests.resources.length);
+      await until(() => requests.resources.includes(inserted.resourceId), 'a new image handle was read from the detached AST');
+      await picture(shape(1, inserted.id) + ' img');
       await shot('pptx-69-detached-ast-and-resource-handles');
     } finally {
-      host.runtime.dispatch = dispatchOriginal;
+      service.previewResource = originalResource;
+      service.preview = originalPreview;
       if (removed) renameSync(oldPath, path);
     }
     writeProof('pptx-69-source-free-render.json', { resourcePaths: ast.resourcePaths, ...requests, sourceUnavailableDuringRender: removed });
@@ -548,7 +567,9 @@ export async function checkPptxAstRenderDesktop({
 
   async function checkSlideLineage() {
     const sameName = 'Same authored page name';
-    const drawingId = '9';
+    // The previous identity scenario retires shape 9 in this same saved file.
+    // Track the title, which retains its ID in both isolated and combined runs.
+    const drawingId = '2';
     const inspect = async (slideId, shapeId) => (await dispatch('document.preview', {
       id: await activeDocument(), view: 'pptx-agent-ast',
       selector: { scope: shapeId ? 'shape' : 'slide', slideId, ...(shapeId ? { shapeId } : {}) },

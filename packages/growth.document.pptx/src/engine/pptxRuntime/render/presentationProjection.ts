@@ -4,7 +4,7 @@ import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast
 import { pptxGroupCompensationReason } from '../ast/groupCompensation.js';
 
 type ProjectableShape = Parameters<typeof pptxGroupCompensationReason>[0] & Parameters<typeof pptxGroupCompensationReason>[1] & {
-  pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
+  workbookAst?: unknown; pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
   diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
 type ProjectableSlide = {
   timing?: unknown;
@@ -51,9 +51,9 @@ function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly
     const children = renderShapes(shape.children);
     const groupCompensation = shape.type === 'group' && children?.length === 1
       ? pptxGroupCompensationReason(shape, children[0]!) : undefined;
-    if (!('pictureEffectMarkup' in shape) && !('pictureFillMarkup' in shape)
+    if (!('workbookAst' in shape) && !('pictureEffectMarkup' in shape) && !('pictureFillMarkup' in shape)
       && !('diagramMarkup' in shape) && !groupCompensation && children === shape.children) return shape;
-    const { pictureEffectMarkup: _effects, pictureFillMarkup: _picture,
+    const { workbookAst: _book, pictureEffectMarkup: _effects, pictureFillMarkup: _picture,
       diagramMarkup: _diagram, diagramChangedSlots: _diagramSlots, ...renderable } = shape;
     return { ...renderable, ...(children ? { children } : {}), ...(groupCompensation ? { groupCompensation } : {}) };
   });

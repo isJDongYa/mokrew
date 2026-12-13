@@ -2,7 +2,7 @@ import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
 import { ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
 import { sheetColumn } from '../sheet-layout.js';
-import type { ChartSourceSheet } from './chartWorkbook.js';
+import type { ChartSourceSheet, ChartWorkbookAst } from './chartWorkbook.js';
 
 export const CHART_WORKBOOK_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const WORKSHEET_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
@@ -30,6 +30,21 @@ export function officeChartSeriesReferences(index: number, pointCount: number) {
     categories: SHEET + '!$' + labels + '$2:$' + labels + '$' + last,
     values: SHEET + '!$' + measures + '$2:$' + measures + '$' + last,
   };
+}
+
+export function newChartWorkbookAst(series: readonly OfficeChartSeriesData[]): ChartWorkbookAst {
+  const cells: Record<string, { value: string | number; formula: boolean }> = {};
+  for (const [index, item] of series.entries()) {
+    const labels = sheetColumn(index * 2 + 1);
+    const measures = sheetColumn(index * 2 + 2);
+    cells[labels + '1'] = { value: 'Category', formula: false };
+    cells[measures + '1'] = { value: item.name, formula: false };
+    for (const [i, value] of item.values.entries()) {
+      cells[labels + (i + 2)] = { value: item.categories[i]!, formula: false };
+      cells[measures + (i + 2)] = { value, formula: false };
+    }
+  }
+  return { kind: 'xlsx.chart-source', signed: false, sheets: [{ name: SHEET, protected: false, cells }] };
 }
 
 export function stagedOfficeChartWorksheet(series: readonly OfficeChartSeriesData[]): ChartSourceSheet {

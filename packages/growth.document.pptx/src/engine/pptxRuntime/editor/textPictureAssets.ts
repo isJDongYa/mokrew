@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { readPptxResourceBytes } from '../ast/resourceBytes.js';
+import { opcPartComparisonKey } from '@mokrew/document/opc/opc/package';
 import { posix } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
@@ -6,8 +8,10 @@ import { imageBytes } from '../presentation/editorSlideLifecycle.js';
 import { pptxNaturalPictureSize } from '../presentation/pictureResources.js';
 
 export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries, paint, profile) {
-  const authored = ast.source.relationshipSets.find(set => set.sourcePart === sourcePart)?.relationships ?? [];
+  const authored = ast.importedRelationships?.[sourcePart]
+    ?? ast.source.relationshipSets.find(set => set.sourcePart === sourcePart)?.relationships ?? [];
   const relationships = new Map(authored.map(relation => [relation.id, relation]));
+  for (const link of Object.values(ast.textLinks?.[slide.id] ?? {})) relationships.set(link.id, link);
   const staged = ast.textPictureAssets;
   let assets = staged;
   const imageType = profile.relationshipAttributes + '/image';
@@ -27,7 +31,7 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
       if (mimeType !== undefined || dataBase64 !== undefined) throw new TypeError('PPTX text image requires either a relationshipId or image data');
       const link = relationships.get(relationshipId);
       if (link?.type !== imageType || link.targetMode !== 'Internal'
-          || (!resourceEntries?.has(link.resolvedTarget) && !staged?.[link.resolvedTarget])) {
+          || (!resourceEntries?.has(link.resolvedTarget) && !staged?.[link.resolvedTarget] && !ast.importedSlideAssets?.[link.resolvedTarget])) {
         throw new Error('PPTX text image relationship is stale or mismatched: ' + relationshipId);
       }
       prepared = { ...properties, relationshipId };
@@ -43,7 +47,7 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
         const id = freeIdentifier('rIdMokrewText' + digest, '', candidate => relationships.has(candidate));
         const folder = posix.join(posix.dirname(ast.presentation.partPath), 'media');
         const stem = posix.join(folder, 'mokrew-text-' + slide.id + '-' + digest);
-        const part = freeIdentifier(stem, '.' + IMAGE_FORMATS[mimeType], candidate => resourceEntries?.has(candidate) || Object.hasOwn(staged ?? {}, candidate));
+        const part = freeIdentifier(stem, '.' + IMAGE_FORMATS[mimeType], candidate => resourceEntries?.has(candidate) || ast.resourcePaths.includes(candidate) || Object.hasOwn(staged ?? {}, candidate));
         const asset = Object.freeze({ slideIds: Object.freeze([slide.id]), relationshipId: id, mimeType, dataBase64: base64 });
         relate(part, asset);
         assets = Object.freeze({ ...staged, [part]: asset });
@@ -52,8 +56,14 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
     }
   }
 
-  const entries = assets ? new Map(resourceEntries) : resourceEntries ?? new Map();
+  const entries = assets || ast.importedRelationships?.[sourcePart] ? new Map(resourceEntries) : resourceEntries ?? new Map();
   const overrides = { ...ast.source.contentTypes.overrides };
+  for (const relation of authored) {
+    const part = relation.resolvedTarget;
+    if (relation.type !== imageType || !ast.importedSlideAssets?.[part]) continue;
+    entries.set(part, readPptxResourceBytes(ast, resourceEntries, part));
+    if (ast.resourceMimeTypes[part]) overrides['/' + part] = ast.resourceMimeTypes[part];
+  }
   for (const [part, asset] of Object.entries(assets ?? {})) {
     if (!asset.slideIds.includes(slide.id)) continue;
     entries.set(part, Buffer.from(asset.dataBase64, 'base64'));
@@ -61,7 +71,8 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
   }
   return {
     prepared, assets, entries, relationshipMap: relationships,
-    contentTypes: { ...ast.source.contentTypes, overrides },
+    contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map(
+      Object.entries(overrides).map(([part, mime]) => [opcPartComparisonKey(part.slice(1)), mime])) },
   };
 }
 

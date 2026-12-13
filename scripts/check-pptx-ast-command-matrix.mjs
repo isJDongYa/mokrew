@@ -1,0 +1,238 @@
+import './pptx-ast-guard.mjs';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
+const { createPptxDocumentSession: open } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+const fixture = n => open(n + '.pptx', readFileSync(join(fixtures,
+  readdirSync(fixtures).find(file => file.startsWith('pptx-' + n + '-') && file.endsWith('.pptx')))));
+const deck = session => session.ast().presentation;
+const shape = (session, id, page = 0) => deck(session).slides[page].elements.find(e => e.id === id);
+const view = (session, selector) => session.preview({ view: 'pptx-agent-ast', selector }).pptx;
+function edit(d, suffix, input) {
+  const revision = d.state().revision;
+  const prior = d.ast();
+  const cmd = { kind: 'presentation.' + suffix, ...input };
+  let result;
+  try { result = d.apply(cmd, { baseRevision: revision }); }
+  catch (error) { throw new Error(suffix + ' failed ' + error.message, { cause: error }); }
+  assert.equal(result.changed, true, suffix);
+  const current = d.ast();
+  assert.equal(current.source, prior.source);
+  assert.notEqual(current, prior);
+  assert.throws(() => d.apply(cmd, { baseRevision: revision }), /stale/u);
+  assert.equal(d.ast(), current);
+  d.undo();
+  assert.equal(d.ast(), prior);
+  d.redo();
+  assert.equal(d.ast(), current);
+  return result;
+}
+function verify(d, project) {
+  const expected = project(d);
+  const cold = open('compiled.pptx', d.serialize());
+  assert.deepEqual(project(cold), expected);
+  assert.equal(d.state().legacyFallbackCount, 0);
+  cold.close();
+  d.close();
+}
+const first = { slideId: '256' };
+const table = { ...first, shapeId: '5' };
+const cell = { ...table, cellId: '5:cell:1:0' };
+const chars = (expected, text) => [{ paragraphIndex: 0, runIndex: 0, expected, text }];
+const grid = d => {
+  const t = shape(d, '5');
+  return [t.columns.map(c => c.width), t.rows.map(r => [r.height, ...r.cells.map(c => [c.text, c.rowSpan, c.columnSpan])])];
+};
+
+test('Table structure | resize, distribute, insert and delete in the same native grid', () => {
+  const d = fixture('07');
+  edit(d, 'setTableRowHeight', { ...table, rowId: '5:row:1', height: 600000 });
+  edit(d, 'setTableColumnWidth', { ...table, columnId: '5:column:0', width: 2270000 });
+  edit(d, 'distributeTableRows', { ...table, startId: '5:row:0', endId: '5:row:2' });
+  edit(d, 'distributeTableColumns', { ...table, startId: '5:column:0', endId: '5:column:2' });
+  edit(d, 'setTableTrackSizes', { ...table, widths: [2200000, 2300000, 1800000, 2400000] });
+  edit(d, 'insertTableRow', { ...table, referenceRowId: '5:row:1', position: 'after' });
+  edit(d, 'insertTableColumn', { ...table, referenceColumnId: '5:column:0', position: 'after' });
+  assert.equal(shape(d, '5').rows[1].cells[2].text, '42');
+  edit(d, 'deleteTableRow', { ...table, rowId: '5:row:2' });
+  edit(d, 'deleteTableColumn', { ...table, columnId: '5:column:1' });
+  assert.equal(shape(d, '5').rows[1].cells[1].text, '42');
+  verify(d, grid);
+});
+
+test('Table text | range, runs, direct overrides and merged ownership', () => {
+  const d = fixture('07');
+  edit(d, 'setTableCellCharacters', { ...cell, replacements: chars('North Pier', 'Main Pier') });
+  edit(d, 'pasteTableRange', { ...table, startCellId: '5:cell:2:1', values: [['31', '32']] });
+  edit(d, 'setTableCellStyle', { ...cell, marginLeft: 114300 });
+  edit(d, 'setTableCellPaint', { ...cell, fill: { color: '#447799' } });
+  edit(d, 'clearTableDirectStyle', table);
+  edit(d, 'setTableStyle', { ...table, bandedRows: true });
+  edit(d, 'mergeTableCells', { ...table, startCellId: cell.cellId, endCellId: '5:cell:1:1' });
+  const read = (s, cellId) => view(s, { scope: 'table', ...table, cellId }).cell;
+  const summary = s => {
+    const owner = read(s, cell.cellId), covered = read(s, '5:cell:1:1');
+    assert.equal(owner.text, 'Main Pier\n42');
+    assert.equal(covered.ownerCellId, owner.id);
+    assert.equal(covered.text, undefined);
+    assert.equal(view(s, { scope: 'text', ...cell, paragraph: 1 }).text, '42');
+    return [grid(s), owner.rowId, owner.columnId, shape(s, '5').bandedRows];
+  };
+  verify(d, summary);
+});
+
+test('Text | use absolute AST offsets across linked runs and break tokens', () => {
+  const d = fixture('13');
+  const target = { ...first, shapeId: '3' };
+  const selection = { scope: 'text', ...target, range: { start: 21, end: 32 } };
+  const selected = view(d, selection);
+  assert.equal(selected.offsets.unit, 'utf16');
+  assert.equal(selected.text, 'Calibration');
+  assert.equal(selected.runs.items[0].range.start, 21);
+  const linked = view(d, { ...selection, range: { start: 7, end: 18 } }).runs.items;
+  assert.equal(linked.length, 2);
+  const link = linked[1].hyperlink.target;
+  edit(d, 'replaceTextMatch', { ...target, paragraph: 0, offset: 21, length: 11, search: 'Calibration', replacement: 'Review' });
+  edit(d, 'setShapeTextCharacters', { ...target, replacements: chars('Before ', 'Check ') });
+  edit(d, 'clearTextFormatting', { ...target, range: { start: 6, end: 10 } });
+  edit(d, 'insertTextToken', { ...target, token: { kind: 'symbol', text: '★' }, range: { start: 0, end: 0 } });
+  verify(d, s => {
+    const p = view(s, { scope: 'text', ...target, paragraph: 0 });
+    assert.match(p.text, /^★Check Calibration \/ Review after/u);
+    assert.equal(p.runs.items.find(r => r.hyperlink)?.hyperlink.target, link);
+    return p.text;
+  });
+});
+
+test('Drawings | transforms, visibility and locks', () => {
+  const d = fixture('02');
+  const selection = { ...first, shapeIds: ['3', '4', '5'] };
+  edit(d, 'nudgeShapes', { ...selection, dx: 5000, dy: -2000 });
+  edit(d, 'translateShapes', { ...selection, deltaX: 12000, deltaY: 3600 });
+  edit(d, 'scaleShapes', { ...selection, bounds: { x: 240000, y: 990000, width: 6700000, height: 3600000 } });
+  edit(d, 'rotateShapes', { ...selection, deltaDegrees: 12 });
+  edit(d, 'alignShapes', { ...selection, alignment: 'top' });
+  edit(d, 'distributeShapes', { ...selection, direction: 'horizontal' });
+  edit(d, 'setShapeHidden', { ...first, shapeId: '3', hidden: true });
+  edit(d, 'setShapesHidden', { ...selection, hidden: true });
+  edit(d, 'setShapeLocks', { ...first, shapeId: '4', locks: { noMove: true } });
+  verify(d, s => selection.shapeIds.map(id => {
+    const item = shape(s, id);
+    return [item.bounds, item.rotation, item.hidden, item.locks?.noMove];
+  }));
+});
+
+test('Show order | move slides, custom show membership and sections', () => {
+  const d = fixture('07');
+  edit(d, 'moveSlides', { slideIds: ['257', '258'], position: 0 });
+  edit(d, 'addCustomShow', { name: 'Review', slideIds: ['256', '258'] });
+  const customShowId = deck(d).customShows[0].id;
+  edit(d, 'updateCustomShow', { customShowId, name: 'Main' });
+  assert.equal(deck(d).customShows[0].name, 'Main');
+  edit(d, 'deleteCustomShow', { customShowId });
+  verify(d, s => [deck(s).customShows, deck(s).slides.map(x => x.id)]);
+  const sections = fixture('15');
+  edit(sections, 'deleteSection', { sectionId: deck(sections).sections.at(-1).id });
+  verify(sections, s => deck(s).sections.map(({ id, slideIds }) => [id, slideIds]));
+});
+
+test('Chart | native title updates alongside the data cache', () => {
+  const d = fixture('31');
+  edit(d, 'setChartTitle', { slideId: '257', shapeId: '6', text: 'Native data' });
+  verify(d, s => shape(s, '6', 1).title);
+});
+
+test('Comments | author edits survive saving and a new AST', () => {
+  const d = fixture('52');
+  edit(d, 'updateCommentAuthor', { authorId: '0', name: 'Reviewer', initials: 'RV' });
+  verify(d, s => deck(s).commentAuthors.map(a => [a.id, a.name, a.initials]));
+});
+
+test('Geometry | edit an authored curve', () => {
+  const d = fixture('43');
+  edit(d, 'editShapePath', { ...first, shapeId: '4', action: 'move', path: 0, step: 1, point: 0, x: 2000, y: 1000 });
+  verify(d, s => shape(s, '4').geometry.source.paths[0].commands[1]);
+});
+
+test('Diagram | remove one node while preserving its siblings', () => {
+  const d = fixture('67');
+  const nodeId = shape(d, '31').diagram.semanticOrder.at(-1);
+  edit(d, 'deleteDiagramNode', { ...first, shapeId: '31', nodeId });
+  verify(d, s => shape(s, '31').diagram.semanticOrder);
+});
+
+test('Media | bookmarks, picture size restoration and fill mode', () => {
+  const d = fixture('55');
+  edit(d, 'setMediaBookmarks', { ...first, shapeId: '90', bookmarks: [{ name: 'Start', timeMs: 800 }] });
+  verify(d, s => shape(s, '90').mediaBookmarks);
+  const pic = fixture('23');
+  edit(pic, 'setImageFillMode', { ...first, shapeId: '5', fillMode: 'tile' });
+  const locked = pic.ast();
+  assert.throws(() => pic.apply({ kind: 'presentation.restoreImageSize', ...first, shapeId: '6' }), /noChangeAspect/u);
+  assert.equal(pic.ast(), locked);
+  edit(pic, 'setShapeLocks', { ...first, shapeId: '6', locks: { noChangeAspect: false } });
+  edit(pic, 'restoreImageSize', { ...first, shapeId: '6' });
+  verify(pic, s => [shape(s, '5').fillMode, shape(s, '6').bounds]);
+});
+
+test('Vector | verify source and painted hashes, then isolate one instance of a shared SVG', () => {
+  const d = fixture('26');
+  const icon = shape(d, '6');
+  const resourceId = icon.pictureSources.vector.resourceId;
+  const prior = d.readPreviewResource(resourceId).bytes;
+  const sourceHash = createHash('sha256').update(prior).digest('hex');
+  const source = { ...first, shapeId: '6', resourceId, sourceHash,
+    paint: { channel: 'fill', color: '#224466' }, targets: [15] };
+  const prepared = d.preview({ view: 'svg-paint', ...source });
+  // Exercise the native SVG transaction using the fixture's compatible PNG;
+  // producing a matching raster preview is the responsibility of the UI.
+  const dataBase64 = d.readPreviewResource(icon.resourceId).bytes.toString('base64');
+  const input = { ...source, paintedHash: prepared.hash, mimeType: 'image/png', dataBase64 };
+  assert.throws(() => d.apply({ kind: 'presentation.setSvgPaint', ...input, sourceHash: 'stale' }), /changed/u);
+  edit(d, 'setSvgPaint', input);
+  verify(d, s => {
+    const path = shape(s, '6').pictureSources.vector.resourceId;
+    assert.notEqual(path, resourceId);
+    assert.equal(shape(s, '9').pictureSources.vector.resourceId, resourceId);
+    assert.deepEqual(s.readPreviewResource(resourceId).bytes, prior);
+    assert.equal(s.readPreviewResource(path).bytes.toString('base64'), prepared.svgBase64);
+    return path;
+  });
+});
+
+test('55 | Authored timing, effective duration and auto-advance are independent', () => {
+  const d = fixture('55');
+  const timing = (s, page) => view(s, { scope: 'timing', page });
+  assert.equal(timing(d, 1).transition.durationMs, undefined);
+  assert.equal(timing(d, 1).effectiveDurationMs, 750);
+  assert.equal(timing(d, 2).transition.advanceAfterMs, 3500);
+  edit(d, 'setSlideTransition', { ...first, transition: { durationMs: 1200 }, patch: true });
+  verify(d, s => {
+    assert.equal(timing(s, 1).effectiveDurationMs, 1200);
+    assert.equal(timing(s, 2).transition.advanceAfterMs, 3500);
+    return [timing(s, 1).transition, timing(s, 2).transition];
+  });
+});
+
+test('Import | re-use a donor hyperlink from the current AST before the first export', () => {
+  const d = fixture('07');
+  const donor = fixture('13');
+  edit(d, 'importSlides', { dataBase64: donor.serialize().toString('base64'), slideNumbers: [1], theme: 'source', position: 0 });
+  const page = deck(d).slides[0];
+  const hyperlink = shape(d, '3').textBody.paragraphs[0].runs[2].hyperlink;
+  assert.notEqual(page.partPath, deck(donor).slides[0].partPath);
+  edit(d, 'setShapeText', { slideId: page.id, shapeId: '3', paragraphs: [{ runs: [{ text: 'Imported', hyperlink }] }] });
+  verify(d, s => {
+    const frame = shape(s, '3');
+    assert.equal(frame.text, 'Imported');
+    assert.equal(frame.textBody.paragraphs[0].runs[0].hyperlink.target, hyperlink.target);
+    return deck(s).slides.map(p => [p.id, p.partPath]);
+  });
+});

@@ -2,7 +2,7 @@
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  allDescendants, allShapeNodes, attribute, directShapeIdentity, findParent, firstChild, removeNode,
+  allDescendants, allShapeNodes, attribute, directShapeIdentity, ensureTransform, findParent, firstChild, removeNode,
   requiredShape, slideEditContext,
 } from '../presentation/editorXmlSupport.js';
 
@@ -10,7 +10,7 @@ export function writePptxGroupCopy(entries, edit) {
   const context = slideEditContext(entries, edit.slideId);
   const source = requiredShape(context.slideRoot, edit.shapeId);
   const parent = findParent(context.slideRoot, source);
-  if (source.name.localName !== 'grpSp' || !parent || !['spTree', 'grpSp', 'Choice', 'Fallback'].includes(parent.name.localName)) {
+  if (!parent || !['spTree', 'grpSp', 'Choice', 'Fallback'].includes(parent.name.localName)) {
     throw new Error(`PPTX copied group has no native drawing parent: ${edit.shapeId}`);
   }
   const duplicate = cloneOoxmlNode(source);
@@ -38,11 +38,14 @@ export function writePptxGroupCopy(entries, edit) {
     else if (!liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
   }
   setOoxmlAttribute(directShapeIdentity(duplicate), plain('name'), edit.name);
-  if (edit.offsetX || edit.offsetY) {
-    const offset = firstChild(firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm'), 'off');
-    if (!offset) throw new Error('PPTX duplicated group requires an explicit transform');
-    setOoxmlAttribute(offset, plain('x'), String(Number(attribute(offset, 'x') ?? 0) + edit.offsetX));
-    setOoxmlAttribute(offset, plain('y'), String(Number(attribute(offset, 'y') ?? 0) + edit.offsetY));
+  if (edit.bounds) {
+    const transform = source.name.localName === 'grpSp'
+      ? firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm') : ensureTransform(duplicate, context.inspection.profile);
+    const offset = firstChild(transform, 'off'), extent = firstChild(transform, 'ext');
+    if (!offset || !extent) throw new Error('PPTX duplicated drawing requires an explicit transform');
+    for (const field of ['x','y']) setOoxmlAttribute(offset, plain(field), String(edit.bounds[field]));
+    setOoxmlAttribute(extent, plain('cx'), String(edit.bounds.width));
+    setOoxmlAttribute(extent, plain('cy'), String(edit.bounds.height));
   }
   parent.children.splice(parent.children.indexOf(source) + 1, 0, duplicate);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));

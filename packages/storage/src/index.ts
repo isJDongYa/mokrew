@@ -33,8 +33,13 @@ function stageWrite(path: string, data: string | Uint8Array, mode: number, publi
   }
 }
 
-export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600): void {
-  stageWrite(path, data, mode, renameSync);
+export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600, beforePublish?: () => void): void {
+  stageWrite(path, data, mode, (temporary, target) => {
+    // The staged bytes are durable. A failed version check still runs
+    // stageWrite's cleanup without replacing the destination.
+    beforePublish?.();
+    renameSync(temporary, target);
+  });
 }
 
 export function atomicWriteNew(path: string, data: Uint8Array, mode = 0o600): void {

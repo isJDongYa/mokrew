@@ -40,7 +40,7 @@ import { writePptxDrawingObjectEffect } from '../presentation/pictureShapeEffect
 import { retainPptxCompatibilityBranches } from '../presentation/compatibilityWriteback.js';
 import { writePptxTiming } from './timing.js';
 import { writePptxSlideTransition } from './slideTransition.js';
-import { writePptxTextBody } from './textBody.js';
+import { writePptxTextBody, writeTextRelationships } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
 import { writePptxCustomProperties } from './customProperties.js';
 import { writePptxShapePictureFill, writePptxSlideBackground } from './shapePictureFill.js';
@@ -194,6 +194,7 @@ function materializeGroupCopy(entries, edit) {
   const properties = {
     dirtyFields,
     textBodiesBySlide: { [slideId]: { boxes: snapshot.boxes } },
+    textLinks: { [slideId]: snapshot.textLinks },
     textPictureAssets: Object.fromEntries(Object.entries(snapshot.textPictureAssets).map(([part, asset]) =>
       [part, { ...asset, slideIds: [slideId] }])),
     pictureFillAssets: snapshot.pictureFillAssets,
@@ -246,7 +247,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
   if (fields.has('nativeTextBody')) {
     const body = ast.textBodiesBySlide[slide.id].boxes[element.id];
     writePptxTextBody(entries, slide.id, element.id, body.syntax, ast.textPictureAssets,
-      fields.has('mathFallback') ? body.mathFallback : undefined);
+      fields.has('mathFallback') ? body.mathFallback : undefined, ast.textLinks?.[slide.id]);
   }
   if (fields.has('textBody')) applyPptxShapeTextEdit(entries, {
     kind: 'presentation.setShapeText', slideId: slide.id, shapeId: element.id,
@@ -323,7 +324,7 @@ function materializeTableEdit(entries, edit) {
   if (edit.kind === 'writeTableGrid') writePptxTableGrid(entries, edit);
   else if (edit.kind === 'writeTableCellPaint') writePptxTableCellPaint(entries, edit);
   else if (edit.kind === 'presentation.setTableCellText' || edit.kind === 'presentation.setTableCellCharacters'
-    || edit.kind === 'writeTableCellTextRange') applyPptxTableCellTextEdit(entries, edit);
+    || edit.kind === 'writeTableCellTextRange') applyPptxTableCellTextEdit(entries, edit, writeTextRelationships);
   else if (edit.kind === 'writeTableCellStyle') applyPptxTableCellStyleEdit(entries, edit);
   else if (edit.kind === 'presentation.pasteTableRange') applyPptxTableRangeEdit(entries, edit);
   else if (edit.kind === 'writeTableStyle') applyPptxTableStyleEdit(entries, edit);

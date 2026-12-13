@@ -1,3 +1,4 @@
+import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { preparePptxPictureInput } from '../ast/pictureCreation.js';
 import { PPTX_SVG_MIME, pptxPictureMeasurements } from '../presentation/pictureResources.js';
@@ -61,8 +62,7 @@ function preparePptxSvgPaint(ast: IconSnapshot, sourceEntries: SourceEntries, se
   if (!resourceId || resourceId !== selector.resourceId || vector.targetMode !== 'Internal' || vector.mimeType !== PPTX_SVG_MIME) {
     throw new Error('PPTX graphic must reference the current embedded SVG');
   }
-  const staged = ast.pictureAssets?.[resourceId];
-  const original = staged ? Buffer.from(staged.dataBase64, 'base64') : sourceEntries.get(resourceId);
+  const original = readPptxResourceBytes(ast, sourceEntries, resourceId);
   if (!original) throw new Error('PPTX graphic SVG bytes are missing');
   const bytes = paintPptxSvg(original, selector);
   return { original, bytes, hash: sha256Hex(bytes) };

@@ -34,7 +34,13 @@ export async function checkPptxImportSlidesDesktop(context) {
     reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf, waitForFolder } = context;
   const deck = async () => (await host.runtime.dispatch('document.preview', { id:await activeDocument() })).content.presentation;
   const state = async () => host.runtime.dispatch('document.status', { id:await activeDocument() });
-  const edit = () => hit('enter the existing native presentation editor', 'button.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    if ((await state()).mode !== 'edit') {
+      await hit('enter the existing native presentation editor', 'button.document-mode[aria-label="编辑"]');
+    }
+    await until(async () => (await state()).mode === 'edit' &&
+      await evaluate('Boolean(' + ui(ribbon + ' [role=tab][aria-label="开始"]') + ')'), 'open the native slide ribbon');
+  };
   const expectContent = async (number, title) => until(() => evaluate(ui(page(number)) + '?.textContent.includes('
     + JSON.stringify(title) + ')'), 'render ' + title + ' on page ' + number);
 
