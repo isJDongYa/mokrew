@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part06.mjs
 import * as path from 'node:path';
 import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
@@ -829,6 +830,7 @@ function insertWordTableRow(context, table, rowIndex) {
     }
     const row = wordElement(context, 'tr', [], added);
     assignNewStructuralIdentity(row);
+    docxStage('object-allocated','row');
     const insertionPoint = index < rows.length
         ? table.children.indexOf(rows[index])
         : rows.length > 0

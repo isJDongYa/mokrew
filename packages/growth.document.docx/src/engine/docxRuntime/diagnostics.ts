@@ -3,7 +3,7 @@ import { channel } from 'node:diagnostics_channel';
 // Opt-in local instrumentation. Never emit content, file paths, credentials or resource bytes.
 const events = channel('mokrew.docx.engine');
 type Stage = 'parse-input' | 'read-xml' | 'project-document' | 'project-paragraph'
-  | 'read-start' | 'read-end' | 'resource-input-start' | 'resource-input-end' | 'external-source-start' | 'external-source-end' | 'native-operation' | 'command-changed' | 'command-noop' | 'command-rejected' | 'command-start' | 'command-end' | 'reuse-parts' | 'encode-xml' | 'compile-parts' | 'compile-archive' | 'publish' | 'read-resource' | 'read-query' | 'index-nodes' | 'query-hit';
+  | 'read-start' | 'read-end' | 'resource-input-start' | 'resource-input-end' | 'external-source-start' | 'external-source-end' | 'object-allocated' | 'native-operation' | 'command-changed' | 'command-noop' | 'command-rejected' | 'command-start' | 'command-end' | 'reuse-parts' | 'encode-xml' | 'compile-parts' | 'compile-archive' | 'publish' | 'read-resource' | 'read-query' | 'index-nodes' | 'query-hit';
 export function docxStage(stage: Stage, detail?: string | number) {
   if (events.hasSubscribers) events.publish({ stage, detail });
 }

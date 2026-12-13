@@ -5,7 +5,7 @@ import { freezeDocxTree } from '../ast/documentAst.js';
 import { bindDocxProjection } from '../ast/projectionBinding.js';
 import { inlineParagraphId, inlineParagraphInput, projectEditedInlineParagraph } from '../parser/word.part01.js';
 import { writeWordTextSelectionEdit } from './native/wordTextSelection.js';
-import { shareParagraphAddresses } from '../ast/documentTree.js';
+import { stripBlockMetadata, shareParagraphAddresses } from '../ast/documentTree.js';
 import { patchParagraphFormat } from './native/wordDocumentEditor.part05.js';
 import { replaceEditableParagraphContent } from './native/wordDocumentEditor.part04.js';
 import { formatWordRunRange } from './native/runFormatting.js';
@@ -48,6 +48,20 @@ function indexOf(ast: any) {
   return index;
 }
 
+// Only the inline transaction reuses the native/semantic address index. Its
+// ancestor links, stories, resources and all other paragraph IDs are stable.
+export function inlineParagraphProjection(before: any, after: any, id: string) {
+  const index = indexes.get(after.mainPart.tree);
+  if (!index || index !== indexes.get(before.mainPart.tree) || before.preview !== after.preview) return;
+  const path = index.get(id.toLowerCase())?.semantic;
+  if (!path?.length) return;
+  const block = path.reduce<any>((node, key) => node[key], after.word.blocks);
+  if (block.type !== 'paragraph' || block.id !== id) return;
+  const [paragraph] = stripBlockMetadata([block]);
+  return Object.freeze({ path: Object.freeze([...path]), paragraph: Object.freeze(paragraph),
+    schemaFamilies: after.word.schemaFamilies });
+}
+
 // Only inline text may take this path. Range markers, fields, revision markup,
 // drawing/numbering changes and alternative content need their dependent indexes.
 const textParts = new Set(['rPr', 't', 'br', 'cr', 'tab', 'noBreakHyphen', 'softHyphen']);
@@ -72,6 +86,50 @@ function adjustCounts(counts: Record<string, number>, node: any, sign: number) {
   const family = classifyOoxmlName(node.name).family;
   counts[family] = (counts[family] ?? 0) + sign;
   for (const child of node.children) adjustCounts(counts, child, sign);
+}
+
+const controlText: Readonly<Record<string, string>> = Object.freeze({
+  br:'\n', cr:'\n', tab:'\t', softHyphen:'\u00ad', noBreakHyphen:'\u2011',
+});
+
+// Only a literal w:t may take this path. Do not split runs or move markers.
+// A run boundary, formatting command, special XML character or a change to
+// xml:space is left to the normal selection writer. Offsets are UTF-16.
+function textLeaf(source: any, previous: any, command: any) {
+  const { text, startOffset: start, endOffset: end } = command;
+  if (command.kind !== 'word.editTextSelection' || command.runs !== undefined || command.styleMode !== undefined
+    || command.paragraphFormat || typeof text !== 'string' || text.length > 1_000_000
+    || /[\x00-\x1f\u00ad\u2011\ufffe\uffff]/u.test(text)
+    || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
+    || end > previous.text.length || (command.expectedLength !== undefined && command.expectedLength !== previous.text.length)) return;
+  let offset = 0, hit;
+  for (const [i, run] of source.children.entries()) {
+    if (run.kind !== 'element' || run.name.localName === 'pPr') continue;
+    if (run.name.localName !== 'r') return;
+    const j = run.children[0]?.name?.localName === 'rPr' ? 1 : 0;
+    if (run.children.length !== j + 1) return;
+    const t = run.children[j], node = t.children?.[0];
+    // Skip an untouched break/tab run only when its native and projected
+    // lengths agree. Edits across it still use the full range writer.
+    const marker = controlText[t.name?.localName];
+    if (marker) {
+      if (t.children?.length || previous.text[offset] !== marker) return;
+      offset += marker.length;
+      continue;
+    }
+    if (t.name?.localName !== 't' || t.children?.length !== 1 || node?.kind !== 'text') return;
+    const value: string = node.value;
+    const limit = offset + value.length;
+    if (!value || !previous.text.startsWith(value, offset)) return;
+    if (start >= offset && end <= limit) {
+      if ((start === offset && offset !== 0) || (end === limit && limit !== previous.text.length)) return;
+      const result = value.slice(0,start-offset) + text + value.slice(end-offset);
+      if (!result || /^\s|\s$/u.test(result)) return;
+      hit = { path: [i,j,0], result, unchanged: result === value };
+    }
+    offset = limit;
+  }
+  if (offset === previous.text.length) return hit;
 }
 
 const localProperties = new Set(['alignment','leftIndent','rightIndent','firstLineIndent','hangingIndent',
@@ -100,7 +158,11 @@ export function editInlineParagraph(ast: any, command: any) {
   const root = mainPart.tree.children[target.xml[0]!];
   const context = { wordNamespace: root.name.namespaceUri, wordPrefix: root.name.prefix || 'w', partPath: mainPart.path };
   let updated: any;
-  const next = editDocxSubtree(mainPart, target.xml, draft => {
+  const leaf = textLeaf(source, previous, command);
+  if (leaf?.unchanged) return ast;
+  const next = leaf
+    ? editDocxSubtree(mainPart, [...target.xml, ...leaf.path], node => { node.value = leaf.result })
+    : editDocxSubtree(mainPart, target.xml, draft => {
     updated = draft;
     if (command.kind === 'word.setRunFormat') formatWordRunRange(context, draft, command, false);
     else if (command.kind === 'word.editTextSelection') writeWordTextSelectionEdit(context, command, draft);
@@ -109,13 +171,19 @@ export function editInlineParagraph(ast: any, command: any) {
       if (properties) patchParagraphFormat(context, draft, properties);
     }
   });
-  if (isDeepStrictEqual(source, updated)) return ast;
-  if (!local(updated, source.name.namespaceUri)) return;
+  if (leaf) updated = target.xml.reduce<any>((node, key) => node.children[key], next.tree);
+  else {
+    if (isDeepStrictEqual(source, updated)) return ast;
+    if (!local(updated, source.name.namespaceUri)) return;
+  }
   const projected = projectEditedInlineParagraph(updated, input, !!properties);
   const replacement = freezeDocxTree({ ...previous, ...projected });
-  const schemaFamilies = { ...word.schemaFamilies };
-  adjustCounts(schemaFamilies, source, -1);
-  adjustCounts(schemaFamilies, updated, 1);
+  let schemaFamilies = word.schemaFamilies;
+  if (!leaf) {
+    schemaFamilies = { ...schemaFamilies };
+    adjustCounts(schemaFamilies, source, -1);
+    adjustCounts(schemaFamilies, updated, 1);
+  }
   const blocks = replace(word.blocks, target.semantic, 0, replacement);
   const result = Object.freeze({ ...ast, mainPart: next,
     xmlParts: Object.freeze(ast.xmlParts.map((part: any) => part === mainPart ? next : part)),

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part02.mjs
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
@@ -126,6 +127,7 @@ function addWordComment(entries, documentPartPath, context, command, clock) {
     const id = String(existingIds.length > 0 ? Math.max(...existingIds) + 1 : 0);
     const commentContext = wordCommentContext(context, commentsDocument, commentsRoot);
     const commentParagraph = createWordCommentParagraph(commentContext, commentText);
+    docxStage('object-allocated','comment');
     const comment = wordElement(commentContext, 'comment', [
         wordAttribute(commentContext, 'id', id),
         wordAttribute(commentContext, 'author', author),

@@ -1,4 +1,5 @@
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { storySource } from './wordStories.js';
 import { findParagraphLocation } from './documentTree.js';
 import { graphemePageEnd, splitsCharacter } from './textPositions.js';
 import type { DocxReadAst } from './agentView.js';
@@ -6,7 +7,7 @@ import type { DocxReadAst } from './agentView.js';
 type Point = { paragraphId: string; offset: number };
 type Range = { start: Point; end: Point; backward?: boolean };
 type Span = { paragraphId: string; start: number; end?: number; repeated?: boolean };
-type Page = { label: string; sectionId?:string; width?:number; height?:number; spans: Span[] };
+type Page = { label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
 type Layout = { key: string; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
 const layouts = new WeakMap<DocxReadAst, Layout>();
 // Undo can restore the very same immutable root at a newer revision. Keep
@@ -40,7 +41,9 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
     if (typeof page.label !== 'string' || !Array.isArray(page.spans)) throw new Error('Word 页面信息无效');
     const dimensions = Number.isFinite(page.width) && Number.isFinite(page.height) && page.width!>0 && page.height!>0
       ? { width:page.width, height:page.height } : {};
-    return { label: page.label, ...dimensions, ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
+    if (page.storyType !== undefined && !['default','first','even'].includes(page.storyType))
+      throw new Error('Word 页眉页脚类型无效');
+    return { label: page.label, ...dimensions, ...(page.storyType ? {storyType:page.storyType} : {}), ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
       spans: page.spans.map(({ paragraphId, start, end, repeated }: Span) => {
       if (typeof paragraphId !== 'string' || !bounded(start) || end !== undefined && (!bounded(end) || end < start))
         throw new Error('Word 分页片段无效');
@@ -64,6 +67,22 @@ export function currentDocxLayout(ast: DocxReadAst, key?: string) {
   const layout = layouts.get(ast);
   if (!layout || layout.key !== key) throw new Error('当前 Word 版本没有可用的纸面布局，请等待重新分页');
   return layout;
+}
+
+// Page variants are selected by the paginator. Only the logical address comes
+// from the layout. Resolve all content and relationships from this snapshot.
+function pageStories(ast:DocxReadAst,page:Page) {
+  const section = ast.word.sections.find(candidate=>candidate.id===page.sectionId);
+  if (!section || !page.storyType) return {};
+  const stories = [];
+  for (const kind of ['header','footer'] as const) {
+    const value = (kind === 'header' ? section.headers : section.footers)?.find(item=>item.type===page.storyType);
+    if (!value) continue;
+    const sourceSectionId=storySource(ast.word.sections,section.id,kind,page.storyType);
+    stories.push({kind,sourceSectionId,storyId:'word:story:'+kind+':'+value.partPath,partPath:value.partPath,
+      inherited:value.inherited===true,slot:page.storyType});
+  }
+  return {storyType:page.storyType,stories};
 }
 
 export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' | 'selection',
@@ -121,5 +140,6 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   return { offset, items, nextOffset, pageCount: layout.pages.length, environment: layout.environment,
     layoutId: layout.fingerprint, offsetUnit: 'utf-16', interval: 'half-open',
     ...(selected ? { backward: !!selection?.backward } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
+      ...pageStories(ast,pages[0]!),
       ...(pages[0]!.width ? {paper:{width:pages[0]!.width,height:pages[0]!.height,unit:'css-px'}} : {}) }) };
 }

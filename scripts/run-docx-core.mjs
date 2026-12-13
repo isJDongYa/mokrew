@@ -1,6 +1,8 @@
 // After npm run build, set MOKREW_TEST1_DIR and run:
 // node scripts/run-docx-core.mjs [smoke|objects|ranges|stress|desktop|full|replay]
 // "ranges" runs after changing shared range, story or hit-testing code.
+// Optional desktop scenario names limit only the Electron portion, e.g.
+// node scripts/run-docx-core.mjs ranges coreColumns coreClusters
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +13,7 @@ const root=fileURLToPath(new URL('../',import.meta.url));
 const testRoot=process.env.MOKREW_TEST1_DIR;
 const profile=process.argv[2] ?? 'smoke';
 const smoke='agent-read boundary command-catalog core direct-ast layer-dependencies shared-command versions'.split(' ');
-const ranges='agent-read comment-ast control-design core direct-ast field-pagination page-stories-ast positions text-boxes'.split(' ');
+const ranges='agent-read boundaries comment-ast control-design core direct-ast field-pagination page-stories-ast positions projection-edges story-edges structure-edges text-boxes'.split(' ');
 const groups={smoke, ranges, stress:['core','corpus'], objects:[], desktop:[], full:[], replay:[]};
 if(!Object.hasOwn(groups,profile)) throw new Error('Choose '+Object.keys(groups).join(', '));
 if(!testRoot) throw new Error('Set MOKREW_TEST1_DIR to your local test1 directory');
@@ -89,11 +91,21 @@ if(desktop){
   const electron=env.MOKREW_ELECTRON;
   if(!electron||!existsSync(electron))skipped.push({suite:'desktop',reason:'Missing MOKREW_ELECTRON for this worktree'});
   else {
-    for(const [name,group] of Object.entries({coreRoundtrip:'42',coreHistory:'42',coreComposition:'42',coreReflow:'42',coreDependencies:'42',sharedCommand:'42',paperInput:'38',paperCellEditing:'38',
+    const scenarios={coreRoundtrip:'42',coreHistory:'42',coreComposition:'42',coreReflow:'42',coreDependencies:'42',sharedCommand:'42',paperInput:'38',paperCellEditing:'38',
       paperContentWidgets:'38',paperBox:'38',paperCommentCards:'38',paperReflow:'38',localImeReflow:'38',paperGraphemes:'38',
       coreActors:'38',coreNested:'38',localSplit:'38',paperInputLoad:'38',protectedCommands:'42',paperRepeatedHeader:'38',
-      corePageTyping:'38',corePageAnchor:'38',paperGlyphHits:'38'}))
-      await run(name,group);
+      coreInputBurst:'38',corePageTyping:'38',corePageAnchor:'38',paperGlyphHits:'38',
+      paperPlaceholder:'38',paperTrackedEditing:'38',localFooterLinks:'38',auxiliary:'38',paperAuthoredTheme:'38',
+      localControlBoundaries:'38',localFontSources:'38',corePageStories:'38',corePictureGeometry:'38',
+      themes:'41',numbering:'41',controls:'41',paperList:'38',
+      coreOverlayTargets:'38',coreThemePrint:'38',paperOverlayTheme:'38',localPagePaint:'38',localOverlayModes:'38',coreSectionInstances:'38',coreVisualDiff:'38',coreDetachedPages:'38',coreLineBreaks:'38',localCjk:'38',localCjkBreaks:'38',localAutoFitWidths:'38',
+      paperCleanup:'38',paperCaretBoundaries:'38',paperAnchorReflow:'38',paperLigature:'38',paperSectionColumns:'38',
+      localUnequalColumns:'38',coreColumns:'38',coreClusters:'38',coreTextBoxEdges:'38',
+      paperExistingBox:'38',textboxes:'41',nativeNotes:'42',localNoteScope:'38'};
+    const requested=new Set(process.argv.slice(3));
+    for(const name of requested)if(!Object.hasOwn(scenarios,name))throw new Error('Unknown DOCX desktop scenario '+name);
+    for(const [name,group] of Object.entries(scenarios))
+      if(!requested.size||requested.has(name))await run(name,group);
   }
 }
 const problems=[];

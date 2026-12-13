@@ -3,7 +3,7 @@ import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocumen
 
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
-  apply(command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean }): unknown;
+  apply(command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown;
   replay?(command: DocumentFields): unknown;
   undo(): boolean;
   redo(): boolean;
@@ -32,16 +32,19 @@ export class NativeFormat implements DocumentEngine {
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
   probe(name: string, signature?: Uint8Array): boolean { return documentFormat(name, signature) === this.format }
-  private async load({ modifyPassword, ...source }: OpenDocument): Promise<LiveDocument> {
-    const native = await this.driver.open(source);
+  private async load({ modifyPassword, signal, ...source }: OpenDocument): Promise<LiveDocument> {
+    signal?.throwIfAborted();
+    const native = await this.driver.open(signal ? { ...source, signal } : source);
     if (native) {
       try {
+        signal?.throwIfAborted();
         if (this.format === 'pptx' && modifyPassword !== undefined) {
           if (!native.assertEditable) throw new Error('此演示文稿引擎不支持修改密码');
           native.assertEditable(modifyPassword);
         }
         if (source.history.length) native.assertEditable?.();
         for (let i = 0; i < source.history.length; i++) {
+          signal?.throwIfAborted();
           if (i === source.cleanCursor) native.acceptSaved();
           const command = source.history[i]!;
           if (native.replay) native.replay(command);
@@ -83,7 +86,7 @@ export class NativeFormat implements DocumentEngine {
     }
     return native.assertEditable?.(modifyPassword);
   }
-  apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean }): unknown {
+  apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
     return this.format === 'docx' ? native.apply(command, context) : native.apply(command);

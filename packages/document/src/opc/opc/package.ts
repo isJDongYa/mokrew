@@ -19,6 +19,17 @@ export function hasOoxmlZipSignature(input: Uint8Array): boolean {
     return input[2] === 3 && input[3] === 4 || input[2] === 5 && input[3] === 6;
 }
 
+function checkCompressedSize(input, budget) {
+    if (input.byteLength > budget.maxCompressedBytes) {
+        throw new Error(`OOXML compressed package size limit exceeded: ${input.byteLength} > ${budget.maxCompressedBytes}`);
+    }
+}
+
+export function copyOoxmlArchiveInput(input: Uint8Array, limits = {}) {
+    checkCompressedSize(input, archiveBudget(limits));
+    return Buffer.from(input);
+}
+
 export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?) {
     if (input.byteLength >= 8
         && input[0] === 0xD0
@@ -32,9 +43,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
         throw new Error('Encrypted Office package detected; decrypt the document before opening it in mokrew');
     }
     const budget = archiveBudget(limits);
-    if (input.byteLength > budget.maxCompressedBytes) {
-        throw new Error(`OOXML compressed package size limit exceeded: ${input.byteLength} > ${budget.maxCompressedBytes}`);
-    }
+    checkCompressedSize(input, budget);
     const canonicalParts = new Map();
     const directory = zipDirectory(input);
     let physicalIndex = 0;

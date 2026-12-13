@@ -143,14 +143,15 @@ const wordTrackedCommands = new Set([
   'word.applyComparisonEdits', 'word.replaceTextAsRevision',
 ]);
 
-function withWordCommandDates(command: Fields): Fields {
+function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
   const date = now();
   const stamp = (operation: Fields): Fields => {
     if ((operation.kind === 'word.addComment' || operation.kind === 'word.replyComment') && operation.date === undefined) {
       return { ...operation, date };
     }
-    return typeof operation.kind === 'string' && wordTrackedCommands.has(operation.kind) && operation.revisionDate === undefined
-      ? { ...operation, revisionDate: date } : operation;
+    if (typeof operation.kind !== 'string' || !wordTrackedCommands.has(operation.kind)) return operation;
+    return { ...operation, revisionDate: operation.revisionDate ?? date,
+      ...(fromAgent && operation.revisionAuthor === undefined ? {revisionAuthor:'Mokrew Agent'} : {}) };
   };
   if (command.kind !== 'document.batch' || !Array.isArray(command.commands)) return stamp(command);
   return { ...command, commands: command.commands.map(operation =>
@@ -173,6 +174,7 @@ export interface DocumentEntry {
   version: string;
   history: Fields[];
   docxSelections?: DocxSelection[];
+  docxRecovery?: { source?:string; parts:{part:string; detail:string; retained:true}[] };
   protectedHistory?: { credential: string; length: number };
   cursor: number;
   cleanCursor: number;
@@ -529,7 +531,7 @@ export class Documents {
       const id = randomUUID();
       const provider = this.provider(format);
       if (!provider.probe(name, signature)) throw new Error('引擎不支持此文档格式');
-      const input = { id, name, path, bytes, password, ...(format === 'pdf' && recipient ? { pdfRecipient: recipient } : {}),
+      const input = { id, name, path, bytes, password, ...(format === 'docx' ? {signal:context.signal} : {}), ...(format === 'pdf' && recipient ? { pdfRecipient: recipient } : {}),
         history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
       const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context);
       const entry: DocumentEntry = {
@@ -540,6 +542,10 @@ export class Documents {
       };
       try {
         context.signal.throwIfAborted();
+        if (format === 'docx') {
+          const parts = await provider.project(id,{view:'word-recovery-parts'},context.signal) as NonNullable<DocumentEntry['docxRecovery']>['parts'];
+          if (Array.isArray(parts) && parts.length) entry.docxRecovery = {source:path,parts};
+        }
         const concurrent = this.store.read().documents?.find(sameDocument);
         if (concurrent) { provider.close(id); return this.view(this.get(concurrent.id)) }
         for (const { info, bytes } of companions) this.files.atomicWriteNew(join(this.folder, info.id), bytes, 0o600);
@@ -1031,7 +1037,7 @@ export class Documents {
     return this.changeDocument(id, args, fromAgent, true);
   }
 
-  private async legacyEdit(entry: DocumentEntry, input: unknown): Promise<Fields> {
+  private async legacyEdit(entry: DocumentEntry, input: unknown, fromAgent: boolean): Promise<Fields> {
     const supplied = nativeDocumentCommand(input);
     const nested = supplied.kind === 'document.batch' && Array.isArray(supplied.commands) ? supplied.commands : [supplied];
     if (nested.some(item => item && typeof item === 'object' && item.kind === 'word.applyComparisonEdits')) {
@@ -1043,7 +1049,7 @@ export class Documents {
     const proposed = supplied.kind === 'word.mergeComparison'
       ? record((await this.compareDocx(entry, supplied, true)).content, 'DOCX 比对合并命令')
       : supplied.kind === 'workbook.copyWorksheetFrom' ? await this.copyWorkbookSheet(entry,supplied) : supplied;
-    if (entry.format === 'docx') return withWordCommandDates(resolveDocxReferences(proposed, JSON.stringify([entry.id,entry.revision])));
+    if (entry.format === 'docx') return withWordCommandDates(resolveDocxReferences(proposed, JSON.stringify([entry.id,entry.revision])),fromAgent);
     if (entry.format === 'xlsx' && proposed.kind === 'document.batch') return { ...proposed, revisionIdentity: {
       guid: '{' + randomUUID().toUpperCase() + '}', dateTime: now(), author: 'mokrew',
     } };
@@ -1080,7 +1086,7 @@ export class Documents {
       if (selections) receipt={selection:selections[cursor]?.after};
       cursor += 1;
     } else {
-      const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command);
+      const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command,fromAgent);
       if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
         throw new Error('请选择 PDF Editor 操作');
       }
@@ -1097,7 +1103,8 @@ export class Documents {
       let result: unknown;
       const typingGroup=!fromAgent && !replaceWordPaste && typeof args.typingGroup==='string' ? args.typingGroup : undefined;
       try { result = entry.format === 'docx' ? native.apply(id, change, {
-        signal, typingGroup, mergeTyping: cursor>0 && cursor===history.length && clean!==cursor,
+        signal, typingGroup, typingCount:typingGroup && typeof args.typingCount === 'number' ? args.typingCount : undefined,
+        wordParagraphUpdate: !fromAgent && args.wordParagraphUpdate === true, mergeTyping: cursor>0 && cursor===history.length && clean!==cursor,
       }) : native.apply(id, change) }
       catch (error) {
         if (replaceWordPaste) native.redo(id);
@@ -1108,8 +1115,9 @@ export class Documents {
         return this.view(entry);
       }
       if (entry.format === 'docx' && result && typeof result === 'object') {
-        const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup } = result as Fields;
-        receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup };
+        const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result as Fields;
+        receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup,
+          ...(paragraphUpdate && !fromAgent ? {paragraphUpdate} : {}) };
       }
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
@@ -1300,6 +1308,11 @@ export class Documents {
     // A clean DOCX needs only the external-version guard below. In particular,
     // repeating Save must not trigger a package compile or create a backup.
     const unchanged = entry.format === 'docx' && entry.path === path && entry.cursor === entry.cleanCursor;
+    if (!unchanged && entry.format === 'docx' && entry.docxRecovery?.source === path) {
+      throw Object.assign(new Error('文档含有损坏的导入部件，已保留原始内容。请另存副本，原件不会被覆盖。'), {
+        code:'docx-recovery-copy-required', action:'save-as', parts:entry.docxRecovery.parts,
+      });
+    }
     const bytes = unchanged ? undefined : Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {

@@ -503,7 +503,9 @@ function requireParagraph(context, id) {
     const normalized = id.toLowerCase();
     const candidates = paragraphs.filter((element, index) => paragraphId(element, index).toLowerCase() === normalized);
     const active = candidates.length > 1 && activeWordElements(context);
-    const paragraph = active ? candidates.find(element => active.has(element)) : candidates[0];
+    const visible = active ? candidates.filter(element=>active.has(element)) : candidates;
+    if (visible.length > 1) throw Object.assign(new Error('Ambiguous DOCX paragraph ID'),{code:'docx-ambiguous-reference'});
+    const paragraph = visible[0];
     if (!paragraph)
         throw new Error(`DOCX paragraph was not found: ${id}`);
     return paragraph;
@@ -769,6 +771,47 @@ function replaceEditableParagraphContent(context, paragraph, runs, options = {})
     });
 }
 
+// Preserve earlier authors' native revision wrappers when typing beside them.
+// Only the unmarked interval may be changed. In particular, never split a
+// prior change into two elements with the same revision ID.
+function editBesideTrackedText(context, paragraph, runs, metadata) {
+    const properties = directWordChild(paragraph, 'pPr');
+    const nodes = childOoxmlElements(paragraph).filter(node => node !== properties);
+    const marked = node => isWord(node,'ins') || isWord(node,'del');
+    const simple = node => isWord(node,'r') && childOoxmlElements(node).every(child =>
+        ['rPr','t','delText','tab','br','cr','noBreakHyphen','softHyphen'].some(name => isWord(child,name)));
+    if (!nodes.some(marked) || !nodes.every(node => simple(node) || marked(node) && childOoxmlElements(node).every(simple))
+        || findOoxmlElements(paragraph, context.wordNamespace, 'rPrChange').length
+        || findOoxmlElements(paragraph, context.wordNamespace, 'pPrChange').length) return false;
+    const source = nodes.map(wordVisibleTextValue).join('');
+    const target = runs.map(run => run.text).join('');
+    if (source === target) return false;
+    const {prefix,suffix} = commonTextAffixes(source,target);
+    const end = source.length-suffix;
+    let cursor = 0;
+    for (const node of nodes) {
+        const limit = cursor+wordVisibleTextValue(node).length;
+        if (marked(node) && prefix < limit && end > cursor) return false;
+        cursor = limit;
+    }
+    const {before,after} = splitWordChildrenAtOffset(context,nodes,prefix);
+    const tail = splitWordChildrenAtOffset(context,after,end-prefix);
+    if (tail.before.some(marked)) return false;
+    const {author,date} = validatedRevisionMetadata(metadata);
+    const used = usedWordRevisionIds(context);
+    const output = [...(properties ? [properties] : []), ...before];
+    const record = (kind,content) => {
+        if (!content.length) return;
+        const id = nextNumericId(used,0);
+        used.add(id);
+        output.push(wordRevisionElement(context,kind,id,author,date,content));
+    };
+    record('del',revisionRuns(tail.before).map(run=>deletedWordRun(context,run)));
+    record('ins',sliceWordTextRunEdits(runs,prefix,target.length-suffix).map(run=>createEditableRunNode(context,run)));
+    paragraph.children = [...output,...tail.after];
+    return true;
+}
+
 function replaceTrackedParagraphContent(context, paragraph, runs, metadata, options = {}) {
     if (runs.length > 10_000)
         throw new TypeError('DOCX paragraph run count exceeds 10,000');
@@ -782,6 +825,10 @@ function replaceTrackedParagraphContent(context, paragraph, runs, metadata, opti
     const protectedRuns = runs.filter((run) => (run.noteReference || run.storyReferenceMark || run.noteSeparatorMark || run.lastRenderedPageBreak));
     const textRuns = runs.filter((run) => (!run.noteReference && !run.storyReferenceMark && !run.noteSeparatorMark && !run.lastRenderedPageBreak));
     const oldNodes = paragraph.children.filter((node) => (isEditableTextContainer(node) || isWordDynamicBlockContainer(node)));
+    if (!protectedRuns.length && childOoxmlElements(paragraph).some(node=>isWord(node,'ins') || isWord(node,'del'))) {
+        if (editBesideTrackedText(context,paragraph,textRuns,metadata)) return;
+        throw new Error('DOCX paragraph contains unresolved revisions; accept or reject them before editing tracked text');
+    }
     const oldText = oldNodes.map(wordVisibleTextValue).join('');
     const newText = textRuns.map(({ text }) => text).join('');
     if (oldText === newText) {

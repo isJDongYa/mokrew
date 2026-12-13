@@ -179,7 +179,8 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
   for (const [kind, type, text] of [['header', 'first', relayPageStoryText.first], ['footer', 'even', relayPageStoryText.even]]) {
     const pageStory = variant(word.sections[1], kind, type);
     const story = word.stories.find(value => value.kind === kind && value.partPath === pageStory.partPath);
-    assert.deepEqual(story.references, [{ sectionId: word.sections[1].id, slot: type, inherited: false }]);
+    assert.deepEqual(story.references, [{ sectionId: word.sections[1].id, sourceSectionId: word.sections[1].id,
+      slot: type, inherited: false }]);
     assert.ok(story.blockIds.every(id => !body.blockIds.includes(id)));
     assert.equal(pageStory.textParagraphs[0][0], text);
   }

@@ -1673,7 +1673,8 @@
 .document-body :is(input, select) { max-inline-size: 100% }
 .document-body input[type="number"] { inline-size: 64px }
 :root {
-  --word-paper-bg: #e9e6df;
+  /* DOCX pages without an authored background use the same paper as print. */
+  --word-paper-bg: #fff;
   --word-paper-ink: #202126;
   --word-paper-edge: rgb(215 218 223 / .22);
   --word-paper-shadow: 0 2px 10px rgb(0 0 0 / .32);
@@ -1695,7 +1696,6 @@
   --word-crop-scrim: rgb(0 0 0 / .43);
 }
 :root[data-theme="light"] {
-  --word-paper-bg: #fdfcf9;
   --word-paper-edge: rgb(31 36 43 / .22);
   --word-paper-shadow: 0 2px 10px rgb(0 0 0 / .14);
   --word-caret: #542908;

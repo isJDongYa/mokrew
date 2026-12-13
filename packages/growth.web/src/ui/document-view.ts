@@ -15,6 +15,7 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { openPathPicker } from './path-picker.js';
+import { patchWordProjection } from './word/word-paragraph-update.js';
 import { createWordParagraphLayout } from './word-paragraph-layout.js';
 import { createOfficeRibbon, OfficeTools, officeLabel } from './office-ribbon.js';
 import type { Caption } from './office-ribbon.js';
@@ -360,6 +361,7 @@ type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistoryS
 type WordPaperChange = {
   command: Fields;
   typingGroup?:string;
+  typingCount?:number;
   selection: WordSelectionChange;
   canRestore: () => boolean;
   committed: (revision: number) => void;
@@ -615,6 +617,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const scope = { id, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
   let document: View | undefined;
   let snapshot: Fields = {};
+  let wordMarkupRevision: number | undefined;
   let wordTypography: WordTypography | undefined;
   let slideTypography: SlideTypography | undefined;
   let wordPapers: HTMLElement[] = [];
@@ -640,6 +643,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const pages = wordPapers.map((page, i) => ({
         label: page.dataset.pageLabel || String(i + 1),
         sectionId: page.dataset.wordSection,
+        storyType: page.dataset.wordStoryType,
         width: parseFloat(page.style.inlineSize),
         height: parseFloat(page.style.minBlockSize),
         spans: Array.from((roots[i] ?? page).querySelectorAll<HTMLElement>('p[data-paragraph]')).filter(p =>
@@ -1053,7 +1057,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (makePaperChange && !paperChange) return;
       if (paperChange) {
         const { command, selection } = paperChange;
-        data = { command, typingGroup:paperChange.typingGroup };
+        data = { command, typingGroup:paperChange.typingGroup, typingCount:paperChange.typingCount,
+          wordParagraphUpdate: command.kind === 'word.editTextSelection' && wordReview.mode === 'markup'
+            && wordMarkupRevision === document.revision };
         wordSelection = selection;
         beforeSelection = selection.before;
       }
@@ -1158,7 +1164,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         commandData={...commandData,beforeSelection,afterSelection:wordSelection?.after};
       }
       const previousCursor = document.cursor;
-      const update = await app.api<View & {change?:{historyMerged?:boolean;selection?:WordHistorySelection}}>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
+      const update = await app.api<View & {change?:{historyMerged?:boolean;selection?:WordHistorySelection;documentId?:string;baseRevision?:number;revision?:number;paragraphUpdate?:unknown}}>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
       if (pdfEdit && !data.direction && update.revision === document.revision) return;
       if (document.format === 'docx' && update.revision === document.revision) return;
       const revisedWordPaste = document.format === 'docx' && data.replaceWordPaste === true && update.revision !== document.revision;
@@ -1242,7 +1248,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       const textUpdate = paperChange && {
-        revision: update.revision,
+        revision: update.revision, update,
         paragraph: mutation.kind === 'word.editTextSelection' && paperChange.canRestore()
           ? text(mutation.paragraphId) : undefined,
       };
@@ -1538,6 +1544,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await pendingMutation;
     const paperRange = document?.format === 'docx' ? wordPaperSelection(documentRoot) : undefined;
     const source = document;
+    if (source?.format === 'docx' && source.dirty && source.path && source.docxRecovery?.source === source.path) {
+      const name = source.name.replace(/(\.[^.]+)$/u, '-recovered$1');
+      app.saveDocumentAs(scope, {name, path:source.path}, load);
+      return;
+    }
     let saved: View;
     try { saved = await app.api<View>('document.save', scope) }
     catch (error) {
@@ -7846,6 +7857,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }), linked ? 'link' : 'unlink');
       changeLink.setAttribute('aria-pressed', String(linked));
+      if (!linked && sectionIndex > 0) {
+        const excerpt = list(story?.blocks).map(block=>text(block.text)).join(' ').trim().slice(0,80);
+        changeLink.title = local(['链接后将用上一节内容替换本节'+(excerpt?'“'+excerpt+'”':''),
+          'Linking replaces this section’s content'+(excerpt?' “'+excerpt+'”':'')]);
+      }
       if (sectionIndex <= 0) {
         changeLink.disabled = true;
         changeLink.title = local(['首节没有前一节','No previous section']);
@@ -8055,15 +8071,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const first = siblings?.findIndex(item => item.id === start.paragraphId) ?? -1;
       const last = siblings?.findIndex(item => item.id === end.paragraphId) ?? -1;
       const selected = first >= 0 && last > first && siblings?.slice(first, last + 1);
-      if (!selected || selected.some(item => item.type !== 'paragraph' || !clipboardText(item))
+      if (!selected || selected.some(item => item.type === 'table' ? !input.type.startsWith('delete')
+        : item.type !== 'paragraph' || !clipboardText(item))
         || obj(snapshot.word).trackChanges === true) {
         throw new Error(local(['所选范围跨越了无法合并的文档结构。', 'The selection crosses document structures that cannot be joined.']));
       }
       commands.push(replace(start.paragraphId, start.offset, text(selected[0]?.text).length, insert));
+      let tables: string[] = [];
       for (const item of selected.slice(1)) {
         const id = text(item.id);
+        if (item.type === 'table') { tables.push(id); continue }
         commands.push(replace(id, 0, id === end.paragraphId ? end.offset : text(item.text).length, ''),
-          { kind: 'word.joinParagraphs', paragraphId: start.paragraphId, nextParagraphId: id });
+          { kind: 'word.joinParagraphs', paragraphId: start.paragraphId, nextParagraphId: id,
+            ...(tables.length ? {deleteTableIds:tables} : {}) });
+        tables = [];
       }
     } else if (input.type !== 'insertParagraph') {
       if (!insert && start.offset === end.offset) return;
@@ -8097,6 +8118,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const typingSession = crypto.randomUUID();
   let paperInteraction = 0;
   let paperReceipt: { revision: number; interaction: number; range: WordHistorySelection; editedParagraph?: string } | undefined;
+  // Accumulate only keys waiting behind an outstanding commit, at the same
+  // collapsed caret. No timer, no speculative DOM. Seal before the AST edit.
+  let waitingKeys: {input:WordPaperInput; tail:Promise<void>; interaction:number; revision:number} | undefined;
   function applyWordPaperInput(input: WordPaperInput): void {
     const canType = () => wordEditable() || wordFormsProtected() && wordControlParagraphs.has(input.range.start.paragraphId);
     if (document?.format !== 'docx' || document.mode !== 'edit' || !canType()
@@ -8110,9 +8134,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (wordStoryEdit && !wordPageStoryParagraphs.has(input.range.start.paragraphId)) return;
     const interaction = paperInteraction;
     const anchor = input.range.start.paragraphId;
+    const sameCaret = (range:WordPaperRange) => [range.start,range.end].every(point =>
+      point.paragraphId === anchor && point.offset === input.range.start.offset && !point.inlinePicture
+      && point.repeatedOnPage === input.range.start.repeatedOnPage && point.fragmentEnd === input.range.start.fragmentEnd);
+    const plainKey = input.type === 'insertText' && !input.composed && !wordTyping && !wordStoryEdit
+      && !protection.enforcement && !obj(snapshot.word).trackChanges && !wordControlParagraphs.has(anchor)
+      && !wordNoteParagraphs.has(anchor) && !wordTextBoxParagraphs.has(anchor)
+      && input.text.length === 1 && /^[\p{L}\p{N}]$/u.test(input.text)
+      && sameCaret(input.range) && (!input.targetRange || sameCaret(input.targetRange));
+    if (plainKey && waitingKeys?.tail === pendingMutation && waitingKeys.revision === revision
+        && waitingKeys.interaction === interaction && sameCaret(waitingKeys.input.range) && waitingKeys.input.text.length < 64) {
+      waitingKeys.input.text += input.text;
+      return;
+    }
+    const queuedKeys = plainKey ? {input,tail:pendingMutation,interaction,revision} : undefined;
+    waitingKeys = queuedKeys;
     const textAtInput = anchor === input.range.end.paragraphId ? wordNodes.get(anchor)?.text : undefined;
     let confirmedRange: WordHistorySelection | undefined;
     const makeChange = (): WordPaperChange | undefined => {
+      if (waitingKeys?.input === input) waitingKeys = undefined;
       if (!document || !canType()) return;
       const original = document.revision === revision;
       const receipt = paperReceipt?.revision === document.revision ? paperReceipt : undefined;
@@ -8127,6 +8167,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!edit || !before) return;
       return {
         command: edit.command, selection: { before, after: edit.after },
+        ...(plainKey && input.text.length > 1 ? {typingCount:input.text.length} : {}),
         ...(input.type==='insertText' && !input.composed ? {typingGroup:typingSession+':'+interaction} : {}),
         canRestore: () => interaction === paperInteraction && documentRoot.contains(window.document.activeElement),
         committed: revision => {
@@ -8165,7 +8206,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return makeChange();
     };
     app.act(async () => {
-      try { await applyCommand({}, undefined, undefined, undefined, input.composed ? finishComposition : makeChange) }
+      try {
+        const commit = applyCommand({}, undefined, undefined, undefined, input.composed ? finishComposition : makeChange);
+        if (queuedKeys) queuedKeys.tail = pendingMutation;
+        await commit;
+      }
       catch (error) {
         if (input.text) {
           unsentWordText.set(tab, (unsentWordText.get(tab) ?? '') + input.text);
@@ -11980,7 +12025,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slidePreviewRetryDelay = Math.min(2_000, slidePreviewRetryDelay * 2);
   }
 
-  async function load(preservePdfTextDraft = false, textUpdate?: { revision: number; paragraph?: string },
+  async function load(preservePdfTextDraft = false, textUpdate?: { revision: number; paragraph?: string; update: View & {change?: Parameters<typeof patchWordProjection>[5]} },
     movement?: {from:number; to:number; changes:readonly WordPositionChange[]}): Promise<void> {
     if (disposed) return;
     const generation = ++sequence;
@@ -11992,7 +12037,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!document) await officePendingPanels.get(app)?.get(id);
       if (disposed || controller.signal.aborted) return;
       const merge = document?.format === 'docx' ? wordMailMerge?.request() : undefined;
-      const fetched = await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
+      const markup = !merge && wordReview.mode === 'markup';
+      const patch = markup && document?.format === 'docx' && wordMarkupRevision === document.revision && textUpdate?.paragraph
+        ? patchWordProjection(snapshot, id, document.revision, textUpdate.revision, textUpdate.paragraph, textUpdate.update.change)
+        : undefined;
+      const fetched = patch && textUpdate
+        ? { document: textUpdate.update, content: patch }
+        : await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
       if (preservePdfTextDraft && value.document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
@@ -12073,6 +12124,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       document = value.document;
       snapshot = value.content;
+      wordMarkupRevision = document.format === 'docx' && markup ? document.revision : undefined;
+      if (patch) documentRoot.dataset.wordParagraphRevision = String(document.revision);
+      else delete documentRoot.dataset.wordParagraphRevision;
       if (document.format === 'pptx') {
         observeSlideRevision(document);
         documentRoot.dataset.previewDocumentRevision = String(document.revision);

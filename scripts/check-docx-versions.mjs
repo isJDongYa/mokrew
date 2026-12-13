@@ -560,7 +560,8 @@ test('DOCX-K-237 staged write, read-back, rename and late conflict fail without 
   }));
 
 for(const name of ['docx-04-multilingual-formatting.docx','docx-16-character-formatting.docx',
-  'docx-43-east-canal-shift-register.docx','docx-54-editable-ranges.docx','docx-76-protected-inspection-form.docx']){
+  'docx-43-east-canal-shift-register.docx','docx-54-editable-ranges.docx','docx-76-protected-inspection-form.docx',
+  'docx-06-content-controls.docx']){
   test('DOCX-K-043/212/258 matching allowed and rejected requests through editor, tool, native and derived edits '+name,
     ()=>withDocument(name,async({call,runtime,id,path,project})=>{
       const {createDocxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')).href);
@@ -600,11 +601,23 @@ for(const name of ['docx-04-multilingual-formatting.docx','docx-16-character-for
         await same({kind:'word.setDocumentProtection',protection:{edit:'readOnly',enforcement:true,formatting:false}});
         valid=edit(start,end,'Dwell time verified');
         bad=[edit(0,9,'错'),edit(start,end+2,'跨界'),{kind:'word.setRunFormat',paragraphId,startOffset:0,endOffset:5,format:{bold:true}}];
+      }else if(code==='06'){
+        const [site,date,list]=w.contentControls;
+        const fill=(c,value)=>({kind:'word.updateContentControl',contentControlId:c.contentControlId,value});
+        valid=fill(site,'站点 A06');
+        bad=[fill(date,'2026-02-31'),fill(date,'2025-02-29'),fill(date,'2026-08-04T24:61:30Z'),fill(list,'不允许的值')];
       }else if(code==='76'){
         const [field,,locked]=w.contentControls;
+        const host=w.blocks.find(p=>p.text?.includes(field.text));
+        const edge=host.text.indexOf(field.text);
+        assert.ok(edge>0);
         valid={kind:'word.updateContentControl',contentControlId:field.contentControlId,value:'韩力'};
         bad=[{...valid,contentControlId:locked.contentControlId},{kind:'word.setParagraph',paragraphId,runs:[{text:'错'}]},
-          edit(0,4,'改'),{kind:'word.updateContentControlOptions',contentControlId:field.contentControlId,options:[]}];
+          edit(0,4,'改'),{kind:'word.updateContentControlOptions',contentControlId:field.contentControlId,options:[]},
+          {kind:'word.deleteParagraph',paragraphId:host.id},
+          {...edit(edge-1,edge+2,'跨控件'),paragraphId:host.id,expectedLength:host.text.length},
+          {kind:'word.pasteParagraphs',paragraphId:host.id,startOffset:0,endOffset:host.text.length,
+            paragraphs:[{runs:[{text:'整段粘贴'}]},{runs:[{text:'第二段'}]}]}];
       }
       for(const command of bad) {
         const original=native.ast(),prior=native.state(),left=await status(editor),right=await status(id);
@@ -631,7 +644,7 @@ for(const name of ['docx-04-multilingual-formatting.docx','docx-16-character-for
           const result=await call('document.preview',{id:doc,view:'word-agent-ast',selector:{scope:'paragraph',id:paragraphId}});
           const target=ast.word.blocks.find(b=>b.id===paragraphId);
           assert.equal(result.content.word.text,target.text);
-          if(code==='76'){
+          if(code==='76'||code==='06'){
             const response=await call('document.preview',{id:doc,view:'word-agent-ast',selector:{scope:'controls'}});
             assert.equal(response.content.word.items[0].text,ast.word.contentControls[0].text);
           }
@@ -652,6 +665,7 @@ for(const name of ['docx-04-multilingual-formatting.docx','docx-16-character-for
         const cold=open(name,saved);
         assert.equal(cold.read({scope:'paragraph',id:paragraphId}).word.text,native.read({scope:'paragraph',id:paragraphId}).word.text);
         if(code==='76')assert.equal(cold.ast().word.contentControls[0].text,'韩力');
+        if(code==='06')assert.equal(cold.ast().word.contentControls[0].text,'站点 A06');
         cold.close();
       }
       report.saved=hash(bytes);
@@ -861,4 +875,56 @@ test('DOCX-K-077 composing two inserts and a split matches one transaction and r
       cold.close();
     }
     writeFileSync(join(output,'08-mapped-selection.json'),JSON.stringify({positions,updates,together},null,2));
+  }));
+
+
+test('DOCX-K-201 typed and Agent insertions in the same tracked paragraph stay independently attributable',()=>
+  withDocument('docx-04-multilingual-formatting.docx',async({id,call,preview,runtime,path})=>{
+    await call('document.mode',{id,edit:true});
+    const status=()=>call('document.status',{id});
+    const apply=async command=>call('document.command',{id,revision:(await status()).revision,command});
+    const invoke=async command=>{
+      let reply=await call('tool.invoke',{name:'document_edit',input:{id,revision:(await status()).revision,command}});
+      if(reply.detailResource)reply=JSON.parse(runtime.resources.bytes(reply.detailResource).toString());
+      assert.ok(reply.ok,reply.text);
+      return JSON.parse(reply.text);
+    };
+    const word=async target=>(await preview(target??id)).word;
+    const first=(await word()).blocks[0];
+    const write=text=>({kind:'word.setParagraph',paragraphId:first.id,runs:[{text}]});
+    await apply({kind:'word.setTrackChanges',enabled:true});
+    const human=await apply(write('甲'+first.text));
+    const agent=await invoke(write('甲'+first.text+'乙'));
+    assert.equal(human.change.origin,'editor');
+    assert.equal(agent.change.origin,'agent');
+    const after=await word();
+    const [a,b]=after.revisions;
+    assert.equal(after.revisions.length,2);
+    assert.equal(a.text,'甲');
+    assert.equal(b.text,'乙');
+    assert.equal(b.author,'Mokrew Agent');
+    assert.notEqual(a.author,b.author);
+    const previous=await status();
+    for (const commands of [
+      [{...write('绕过'),materializeDirect:true}],
+      [{kind:'word.setTrackChanges',enabled:false},write('不留记录')],
+      [write('替换原修订'+first.text+'乙')],
+    ]){
+      await assert.rejects(apply({kind:'document.batch',commands}),/tracking|unresolved revisions/u);
+      assert.equal((await status()).revision,previous.revision);
+      assert.deepEqual((await word()).revisions,after.revisions);
+    }
+    await apply({kind:'word.resolveRevision',resolution:'reject',revisionId:a.id});
+    await call('document.command',{id,direction:'undo'});
+    assert.deepEqual((await word()).revisions,after.revisions);
+    await call('document.command',{id,direction:'redo'});
+    const check=w=>{
+      assert.equal(w.blocks[0].text,first.text+'乙');
+      assert.deepEqual(w.revisions.map(r=>[r.author,r.id,r.text]),[[b.author,b.id,'乙']]);
+    };
+    check(await word());
+    await call('document.save',{id});
+    await call('document.discard',{id});
+    check(await word((await call('document.open',{path})).id));
+    writeFileSync(join(output,'k201-authors.json'),JSON.stringify(after.revisions));
   }));

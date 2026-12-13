@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { newWordPart } from './wordNodes.js';
 import {posix} from 'node:path';
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {readOoxmlArchive} from '@mokrew/document/opc/opc/package';
 import {resolveOoxmlInternalRelationshipTarget} from '@mokrew/document/opc/ooxml/packageModel';
 import {childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
@@ -19,12 +21,21 @@ const xmlns='http://www.w3.org/2000/xmlns/';
 const rootOf=doc=>childOoxmlElements(doc)[0];
 const children=(parent,kind)=>parent?childOoxmlElements(parent).filter(node=>isWord(node,kind)):[];
 // Decode only the supplied document here. Destination edits always use its current draft.
-function readDonor(base64) {
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+function readDonor(base64,cache) {
+  const bytes=Buffer.from(base64,'base64');
+  const key=digest(bytes);
+  if (cache?.has(key)) return cache.get(key);
   docxStage('external-source-start');
   try {
-    const archive=readOoxmlArchive(Buffer.from(base64,'base64'));
+    const archive=readOoxmlArchive(bytes);
     const ast=parseDocxDocumentAst(archive,'import.docx');
-    return {archive, ast};
+    const donor={archive,ast,key};
+    if (cache) {
+      cache.clear();
+      cache.set(key,donor);
+    }
+    return donor;
   } finally {
     docxStage('external-source-end');
   }
@@ -39,7 +50,9 @@ function clone(node,owner) {
 // Resolve references in the source package and allocate new identities in the destination, including nested style dependencies.
 export function insertWordDocument(entries,dest,context,command) {
   if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
-  const {archive,ast}=readDonor(command.base64);
+  const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache);
+  const styleKey=key.slice(0,20);
+  const stagedStyles=[];
   const pkg=ast.container;
   const relationships=new Map(pkg.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
   const donorParts=new Map(ast.xmlParts.map(part=>[part.path,part.tree]));
@@ -78,15 +91,15 @@ export function insertWordDocument(entries,dest,context,command) {
     const styles=part('styles');
     const def=children(styles?.original,'style').find(s=>read(s,'styleId')===old);
     if (!def) return old;
-    const id='Import'+token+'_'+styleIds.size;
+    const id='Import'+styleKey+'_'+styleIds.size;
     styleIds.set(old,id);
     const copy=clone(def,styles.original);
     write(copy,'styleId',id);
     const name=directWordChild(copy,'name');
-    if (name) write(name,'val',(read(name,'val')||old).slice(0,215)+' · '+token);
+    if (name) write(name,'val',(read(name,'val')||old).slice(0,215)+' · '+styleKey.slice(0,8));
     copy.attributes=copy.attributes.filter(a=>a.name.localName!=='default');
     walk(copy,styles.source,styles.target);
-    styles.destination.children.push(copy);
+    stagedStyles.push(copy);
     return id;
   }
   const pictureBullets=new Map();
@@ -138,9 +151,14 @@ export function insertWordDocument(entries,dest,context,command) {
       const media=resolveOoxmlInternalRelationshipTarget(owner,relation.target);
       const mime=pkg.parts.find(p=>p.path===media)?.contentType;
       if (!mime?.startsWith('image/')||!archive.has(media)) throw new Error('原稿图片关系不完整');
-      const file=uniquePartPath(entries,posix.join(posix.dirname(dest),'media'),'import-'+token+posix.extname(media));
-      entries.set(file,archive.get(media));
-      ensureContentTypeOverride(entries,'/'+file,mime,draft);
+      const bytes=archive.get(media), folder=posix.join(posix.dirname(dest),'media');
+      const basename='import-'+digest(bytes).slice(0,32)+posix.extname(media);
+      let file=posix.join(folder,basename);
+      if (!entries.has(file) || !Buffer.from(bytes).equals(entries.get(file))) {
+        file=uniquePartPath(entries,folder,basename);
+        entries.set(file,bytes);
+        ensureContentTypeOverride(entries,'/'+file,mime,draft);
+      }
       address=posix.relative(posix.dirname(target),file);
     } else if (relation?.type===rel+'/hyperlink'&&relation.targetMode==='External') address=relation.target;
     else throw new Error('正文含有暂不支持的关联部件，可改为插入附件');
@@ -186,6 +204,37 @@ export function insertWordDocument(entries,dest,context,command) {
     walk(copy,src,dest);
     return copy;
   });
+  if (stagedStyles.length) {
+    const {destination}=parts.get('styles');
+    const existing=new Map(children(destination,'style').map(s=>[read(s,'styleId'),s]));
+    const collided=stagedStyles.some(style=>{
+      const prior=existing.get(read(style,'styleId'));
+      return prior && !isDeepStrictEqual(prior,style);
+    });
+    // The user may have customized an imported base style. Never overwrite
+    // it or attach fresh text to a dependency graph with a changed meaning.
+    if (collided) {
+      const renamed=new Map();
+      for (const style of stagedStyles) {
+        const old=read(style,'styleId');
+        let id=old+'_'+token;
+        while (existing.has(id)) id+='_';
+        renamed.set(old,id);
+        write(style,'styleId',id);
+      }
+      function remap(node) {
+        if (node.name.namespaceUri===ns && styleRefs.has(node.name.localName)) {
+          const next=renamed.get(read(node,'val'));
+          if (next) write(node,'val',next);
+        }
+        for (const child of childOoxmlElements(node)) remap(child);
+      }
+      for (const item of [...imported,...stagedStyles]) remap(item);
+    }
+    const missing=stagedStyles.filter(style=>!existing.has(read(style,'styleId')));
+    if (missing.length) destination.children.push(...missing);
+    else parts.delete('styles');
+  }
   for (const {target,tree} of parts.values()) draft.write(target,tree);
   const anchor=command.afterParagraphId?requireParagraph(context,command.afterParagraphId):directWordChild(context.body,'sectPr');
   const index=anchor?context.body.children.indexOf(anchor):context.body.children.length;

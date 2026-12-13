@@ -1,5 +1,5 @@
 type StoryKind = 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'comment' | 'text-box' | 'note-separator';
-type StoryUse = { sectionId: string; slot: string; inherited: boolean };
+type StoryUse = { sectionId: string; sourceSectionId?: string; slot: string; inherited: boolean };
 type StoryFrame = { drawingId: string; paragraphId?: string; sequence?: number };
 type WordStory = {
   id: string;
@@ -31,6 +31,35 @@ type Block = {
 };
 type SeparateStory = { id: string; blocks: Block[]; paragraphId?: string; startParagraphId?: string };
 type PageStory = { partPath: string; type: string; inherited?: boolean; blocks: Block[] };
+type Slot = Pick<PageStory, 'type' | 'inherited' | 'partPath'>;
+type Sections = readonly {id:string; headers?:readonly Slot[]; footers?:readonly Slot[]}[];
+const origins = new WeakMap<Sections, Map<string, string>>();
+
+// A reused part can be explicitly selected again in a later section. Follow
+// contiguous inherited slots only, keeping the current AST's sections as key.
+export function storySource(sections: Sections, sectionId: string, kind: 'header' | 'footer', slot: string) {
+  let owners = origins.get(sections);
+  if (!owners) {
+    owners = new Map();
+    let prior = new Map<string,string>();
+    for (const section of sections) {
+      const next = new Map<string,string>();
+      for (const side of ['header','footer'] as const) {
+        for (const use of (side==='header'?section.headers:section.footers) ?? []) {
+          const id = side+':'+use.type+':'+use.partPath;
+          const source = use.inherited ? prior.get(id) : section.id;
+          if (!source) continue;
+          owners.set(section.id+':'+side+':'+use.type,source);
+          next.set(id,source);
+        }
+      }
+      prior = next;
+    }
+    origins.set(sections,owners);
+  }
+  return owners.get(sectionId+':'+kind+':'+slot);
+}
+
 type Word = {
   blocks: Block[];
   sections: { id: string; headers: PageStory[]; footers: PageStory[] }[];
@@ -115,7 +144,8 @@ export function wordStories(word: Word, container: Package, blocksByStory?: Map<
           story.references = [];
           pageStories.set(key, story);
         }
-        story.references!.push({ sectionId: section.id, slot: data.type, inherited: data.inherited === true });
+        story.references!.push({ sectionId: section.id, sourceSectionId:storySource(word.sections,section.id,kind,data.type),
+          slot: data.type, inherited: data.inherited === true });
       }
     }
   }

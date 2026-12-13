@@ -54,7 +54,7 @@ export function checkTextTarget(word: Word, command: Command) {
   if (expectedText !== undefined && (typeof expectedText !== 'string' || start === undefined || end === undefined
     || text.slice(start, end) !== expectedText)) throw new Error('Word selection text changed');
   if (typeof command.text === 'string' && /[\uD800-\uDFFF]/u.test(command.text)) throw new Error('Unpaired UTF-16 surrogate');
-  for (const offset of [start, end]) {
+  for (const offset of start === end ? [start] : [start, end]) {
     if (offset === undefined || offset <= 0 || offset >= text.length) continue;
     if (splitsCharacter(text, offset)) throw new RangeError('Word range splits a UTF-16 character');
     if (kind !== 'word.setRunFormat' && !graphemeBoundary(text,offset))

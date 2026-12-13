@@ -9,7 +9,7 @@ import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { withWordIdentifiers } from './editor/native/wordIdentifiers.js';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createOoxmlPartLookup, readOoxmlArchive, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { createOoxmlPartLookup, readOoxmlArchive, copyOoxmlArchiveInput, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { extname } from 'node:path';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
@@ -19,7 +19,7 @@ import { prepareDocxCommand } from './editor/commands.js';
 import { compileDocxArchive, compileDocxPackageEntries, compileDocxWorkbook } from './compiler/package.js';
 import { projectWordReviewNodes } from './editor/native/wordDocumentEditor.js';
 import { joinsTyping, typingRun } from './editor/typing.js';
-import { editInlineParagraph } from './editor/inlineTransaction.js';
+import { editInlineParagraph, inlineParagraphProjection } from './editor/inlineTransaction.js';
 import { editDocxParts, supportsDocxPartEdit } from './editor/transaction.js';
 import { docxArchiveView } from './opc/archiveView.js';
 import { readDocxXmlPart } from './parser/xmlPart.js';
@@ -37,16 +37,47 @@ const officeEntropy = { bytes: randomBytes };
 
 export function createDocxDocumentSession(filePath, input, options = {}) {
   if (documentFormat(filePath) !== 'docx') throw new Error('Word document session requires a Word document extension');
-  const bytes = Buffer.from(input);
-  const { entries, compressed } = readSource(bytes);
-  return sessionFromAst(filePath, parseDocxDocumentAst(entries, filePath), entries, compressed, bytes, options);
+  const {signal, archiveLimits, ...settings} = options;
+  signal?.throwIfAborted();
+  const { entries, compressed, bytes } = readSource(input, {signal, archiveLimits});
+  signal?.throwIfAborted();
+  let ast;
+  try { ast = parseDocxDocumentAst(entries, filePath, [], undefined, [], undefined, signal) }
+  catch (error) {
+    signal?.throwIfAborted();
+    throw openFailure(error, 'parse');
+  }
+  signal?.throwIfAborted();
+  return sessionFromAst(filePath, ast, entries, compressed, bytes, settings);
 }
 
-function readSource(bytes) {
+function openFailure(error, stage) {
+  const detail = String(error?.message ?? error);
+  const code = /limit exceeded/u.test(detail) ? 'docx-resource-limit'
+    : stage === 'archive' ? 'docx-invalid-archive' : 'docx-invalid-document';
+  // Preserve a more specific OPC failure (including its byte offset). Clients
+  // can use the broader category to decide whether recovery is appropriate.
+  if (error instanceof Error && typeof error.code === 'string') {
+    return Object.assign(error,{category:code,stage});
+  }
+  return Object.assign(new Error(detail,{cause:error}), {code,category:code,stage});
+}
+
+function readSource(input, {signal, archiveLimits} = {}) {
   docxStage('parse-input');
+  signal?.throwIfAborted();
   const compressed = new Map();
-  const entries = readOoxmlArchive(bytes, {}, undefined, (part, record) => compressed.set(part, record));
-  return { entries, compressed };
+  try {
+    // The ZIP reader can return views of its input for compressed payloads.
+    // Pin a private buffer after checking the budget, before parsing entries.
+    const bytes = copyOoxmlArchiveInput(input, archiveLimits);
+    const entries = readOoxmlArchive(bytes, archiveLimits ?? {}, signal ? () => signal.throwIfAborted() : undefined,
+      (part, record) => compressed.set(part, record));
+    return { entries, compressed, bytes };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw openFailure(error,'archive');
+  }
 }
 
 // Start an unsaved document without manufacturing a backing ZIP. Templates
@@ -54,7 +85,7 @@ function readSource(bytes) {
 export function createDocxDraftSession(filePath = 'Untitled.docx', template = undefined, options = {}) {
   if (extname(filePath).toLowerCase() !== '.docx') throw new Error('A new DOCX draft needs a .docx destination');
   if (template === undefined) return sessionFromAst(filePath, createBlankDocxAst(), new Map(), new Map(), undefined, options);
-  const { entries, compressed } = readSource(Buffer.from(template));
+  const { entries, compressed } = readSource(template, options);
   const input = parseDocxDocumentAst(entries, 'Template.dotx');
   if (input.container.identity !== 'template' || input.container.signatureInspection.signatures.length)
     throw new Error('A DOCX draft requires an unsigned, macro-free DOTX template');
@@ -142,6 +173,8 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   let encryptedSource = options.encryptedSource === true;
   let sourceByteLength = options.sourceByteLength ?? originalBytes?.length ?? 0;
   let lastSerialized;
+  // Keep one parsed donor for consecutive inserts in this session only.
+  const importCache = new Map();
   const sessionId = `docx:${randomUUID()}`;
   const snapshotKey = () => JSON.stringify([sessionId,revision]);
   const sourceDigest = originalBytes ? sha256Hex(originalBytes) : undefined;
@@ -168,7 +201,6 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     });
   };
   const applyOne = (working, command) => {
-    assertWordReadOnlyRangeEdit(working.ast.word, command);
     checkTextTarget(working.ast.word, command);
     const wordCommand = command.kind.startsWith('word.');
     if (!wordCommand && !supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
@@ -183,7 +215,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       const result = { ...partChangeResult(command, [local.mainPart.path]), ...metadata, changed: true, ast: local };
       return { ...working, ast: local, result: Object.freeze(result) };
     }
-    const edit = editDocxParts(working.ast, working.sourceEntries, writeCommand, options.clock);
+    const edit = editDocxParts(working.ast, working.sourceEntries, writeCommand, options.clock, importCache);
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
     const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts, working.ast.sourceMissingTargets, edit.embeddedWorkbooks, working.ast.sourceReferenceProblems);
     const result = { ...partChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
@@ -200,6 +232,10 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       docxStage('command-start', operation);
       try {
         const before = working.ast;
+        assertWordReadOnlyRangeEdit(before.word, nested);
+        if (nested.materializeDirect === true || (before.word.trackChanges && commands.length > 1
+          && nested.kind === 'word.setTrackChanges' && nested.enabled === false))
+          throw new Error('Turn off change tracking explicitly before editing untracked text');
         working = withWordIdentifiers(before, operation, () => applyOne(working, nested));
         docxStage(working.result.changed ? 'command-changed' : 'command-noop');
         results.push(working.result.changed ? { ...working.result,
@@ -228,7 +264,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   };
   const conflict = expectedRevision => Object.assign(new Error('DOCX revision conflict'),
     { code:'docx-revision-conflict', expectedRevision, revision, action:'refresh' });
-  const mutate = (command, { derived = false, signal, prepared, typingGroup, mergeTyping } = {}) => {
+  const mutate = (command, { derived = false, signal, prepared, typingGroup, mergeTyping, wordParagraphUpdate, typingCount } = {}) => {
     checkWritable(command);
     const before = snapshot();
     const historyBefore = derived ? [...history] : undefined;
@@ -239,7 +275,9 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (revision !== baseRevision) throw conflict(baseRevision);
     if (!result.changed) return Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
       ...(derived ? { rollback: () => undefined } : {}) });
-    const next = !derived && !prepared ? typingRun(command,typingGroup,baseRevision+1,outputSequence) : undefined;
+    const paragraphUpdate = wordParagraphUpdate && command.kind === 'word.editTextSelection'
+      ? inlineParagraphProjection(documentAst, working.ast, command.paragraphId) : undefined;
+    const next = !derived && !prepared ? typingRun(command,typingGroup,baseRevision+1,outputSequence,typingCount) : undefined;
     const merge = mergeTyping !== false && cursor > 0 && cursor === history.length && stateIds.get(documentAst) !== savedStateId
       && joinsTyping(typing,next,command.startOffset);
     if (merge) next.count+=typing.count;
@@ -248,6 +286,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     sourceEntries = working.sourceEntries;
     publish(documentAst);
     const receipt = Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
+      ...(paragraphUpdate ? {paragraphUpdate} : {}),
       ...(next ? {typingGroup:next.id,historyMerged:merge} : {}) });
     if (!derived) {
       if (merge) {
@@ -255,7 +294,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
         if (maxResourceBytes !== Infinity) historyUsage(true);
         return receipt;
       }
-      history = history.slice(0, cursor);
+      if (cursor < history.length) history.length = cursor;
       history.push(Object.freeze({ before, after: snapshot() }));
       cursor += 1;
       if (maxResourceBytes !== Infinity) historyUsage(true);
@@ -277,14 +316,20 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       publish(documentAst);
     } });
   };
-  const serializePackage = () => {
+  const serializePackage = (encrypt?) => {
     const { ast, sourceEntries: resources } = snapshot();
-    return originalBytes && ast === originalAst ? Buffer.from(originalBytes) : compileDocxArchive(ast, resources, 'incremental', originals);
-  };
-
-  const recordSerialized = output => {
-    lastSerialized = { stateId: stateIds.get(documentAst), byteLength: output.length, sequence: ++outputSequence };
-    outputs.set(output, lastSerialized);
+    // A compiler listener or an encryption provider can re-enter the editor.
+    // Bind the acknowledgement to the *input* and order requests by start,
+    // even when a newer serialization completes before this one.
+    const stateId = stateIds.get(ast);
+    const sequence = ++outputSequence;
+    const plain = originalBytes && ast === originalAst ? Buffer.from(originalBytes)
+      : compileDocxArchive(ast, resources, 'incremental', originals);
+    const output = encrypt ? encrypt(plain) : plain;
+    requireOpen();
+    const token = Object.freeze({ stateId, byteLength: output.length, sequence });
+    outputs.set(output, token);
+    if (sequence > confirmedSequence && (!lastSerialized || lastSerialized.sequence < sequence)) lastSerialized = token;
     return output;
   };
   const acceptSaved = (output?) => {
@@ -310,7 +355,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     let digest;
     if (requestId !== undefined) {
       if (derived || typeof requestId !== 'string' || !requestId || requestId.length > 256) throw new TypeError('Invalid DOCX request ID');
-      digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command, context.typingGroup])));
+      digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command, context.typingGroup,context.typingCount,context.wordParagraphUpdate])));
       const previous = retries.get(requestId);
       if (previous) {
         if (previous.digest !== digest) throw new Error('DOCX request ID conflict');
@@ -321,7 +366,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       throw conflict(expectedRevision);
     }
     const result = mutate(resolveDocxReferences(command,snapshotKey()), { signal, derived, prepared,
-      typingGroup:context.typingGroup, mergeTyping:context.mergeTyping });
+      typingGroup:context.typingGroup, mergeTyping:context.mergeTyping, wordParagraphUpdate:context.wordParagraphUpdate, typingCount:context.typingCount });
     const receipt = Object.freeze({ ...result, sessionId, ...(requestId ? { requestId } : {}) });
     if (requestId !== undefined) {
       if (retries.size >= 128) retries.delete(retries.keys().next().value);
@@ -397,16 +442,16 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     },
     serialize() {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use serializeEncrypted to avoid exposing plaintext');
-      return recordSerialized(serializePackage());
+      return serializePackage();
     },
     save() {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
-      const output = recordSerialized(serializePackage());
-      acceptSaved();
+      const output = serializePackage();
+      acceptSaved(output);
       return output;
     },
     serializeEncrypted(encryptionOptions = {}) {
-      return recordSerialized(encryptOfficeOpenXmlPackage(serializePackage(), {
+      return serializePackage(plain => encryptOfficeOpenXmlPackage(plain, {
         ...encryptionOptions,
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
@@ -414,7 +459,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     },
     saveEncrypted(encryptionOptions = {}) {
       const output = session.serializeEncrypted(encryptionOptions);
-      acceptSaved();
+      acceptSaved(output);
       encryptedSource = true;
       return output;
     },
@@ -536,6 +581,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     },
     entries: () => materializedEntries(),
     close() {
+      importCache.clear();
       originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();
       sourceEntries = new Map(); documentAst = undefined; history = []; cursor = 0; retries.clear(); lastSerialized = undefined; typing=undefined;
     },
@@ -545,6 +591,7 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
 
 export async function createDocxDocumentSessionWithPassword(filePath, input, options = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
+  rest.signal?.throwIfAborted();
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
     password, cryptography,
     ...(maxDecryptedBytes === undefined ? {} : { maxDecryptedBytes }),

@@ -933,7 +933,39 @@ export async function checkDocxPaperInputLoad(context) {
   const { evaluate, mouseClick, project, reopenSavedOffice, resize, saveDocument, shot, until, ui, passed } = context;
   const { scenario, clickGlyph, typing, text, expect, cursor, history, record } = driver(context);
   await resize(1490, 960);
+  // Use a single renderer clock from the file-tree action until save. The
+  // mutation and the next animation frame are distinct from physical scan-out.
+  await evaluate(`(()=>{
+    const milestones=window.docxOpenTiming={start:performance.now()};
+    function observe(){
+      const time=performance.now()-milestones.start;
+      const page=document.querySelector('.document-body .office-page[data-document-page="1"]');
+      if(!page?.querySelector('p[data-paragraph]'))return;
+      milestones.firstPage??=time;
+      if(page.closest('[data-word-paper-editor]'))milestones.editable??=time;
+    }
+    const observer=new MutationObserver(observe);
+    observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-word-paper-editor']});
+    window.docxStopTiming=()=>{observe();observer.disconnect()};
+  })()`);
   await scenario(fixture);
+  await evaluate(`(async()=>{
+    let previous=0,stable=0;
+    for(let i=0;i<120;i++){
+      await new Promise(r=>requestAnimationFrame(r));
+      const pages=document.querySelectorAll('.document-body .office-page').length;
+      stable=pages>100 && pages===previous?stable+1:0;
+      previous=pages;
+      if(stable===3){
+        docxOpenTiming.stablePages=performance.now()-docxOpenTiming.start;
+        docxOpenTiming.pages=pages;
+        docxStopTiming();
+        return;
+      }
+    }
+    docxStopTiming();
+    throw new Error('Long register pagination did not stabilize');
+  })()`);
   const target = await evaluate(`Array.from(document.querySelectorAll('.office-page[data-document-page="1"] p'))
     .find(p => /^Review station RG-001/u.test(p.textContent)).dataset.paragraph`);
   const line = paper + ' p[data-paragraph=' + JSON.stringify(target) + ']';
@@ -944,7 +976,7 @@ export async function checkDocxPaperInputLoad(context) {
   const other = paper + '[data-document-page="80"]';
   await evaluate(`(() => {
     const surface = ${ui(root)};
-    const witness = window.docxInputLoad = { surface, page: ${ui(page)}, other: ${ui(other)}, start: [], painted: [], pageMutations: [] };
+    const witness = window.docxInputLoad = { surface, page: ${ui(page)}, other: ${ui(other)}, start: [], painted: [], frames: [], pageMutations: [] };
     surface.addEventListener('beforeinput', event => {
       if (event.inputType === 'insertText') witness.start.push(performance.now());
     });
@@ -952,6 +984,7 @@ export async function checkDocxPaperInputLoad(context) {
       const current = ${ui(line)};
       if (current.textContent === witness.expected) {
         witness.painted.push(performance.now());
+        requestAnimationFrame(()=>witness.frames.push(performance.now()));
         witness.expected = undefined;
       }
       witness.pageMutations.push(records.some(record => [...record.removedNodes].some(node =>
@@ -967,16 +1000,29 @@ export async function checkDocxPaperInputLoad(context) {
     await typing(key);
     await expect(line, content);
     await until(async () => (await cursor())?.offset === offset + 1, 'typing in the long register retains the insertion point');
+    await until(()=>evaluate('docxInputLoad.frames.length === '+(index+1)), 'first frame after text mutation');
     const timing = await evaluate(`(() => {
       const witness = docxInputLoad;
-      return { elapsedMs: witness.painted.at(-1) - witness.start.at(-1), totalPages: ${ui(root)}.querySelectorAll('.office-page').length,
+      return { paragraphRevision: Number(witness.surface.dataset.wordParagraphRevision),
+        frameMs:witness.frames.at(-1)-witness.start.at(-1),
+        elapsedMs: witness.painted.at(-1) - witness.start.at(-1), totalPages: ${ui(root)}.querySelectorAll('.office-page').length,
         samePage: witness.page === ${ui(page)}, sameDistantPage: witness.other === ${ui(other)},
         replacedPages: witness.pageMutations.filter(Boolean).length };
     })()`);
     assert.ok(Number.isFinite(timing.elapsedMs) && timing.totalPages > 100);
+    assert.ok(timing.paragraphRevision>0,'typing must transfer the committed paragraph only');
+    assert.ok(timing.frameMs>=timing.elapsedMs);
+    if (samples.length) assert.equal(timing.paragraphRevision,samples.at(-1).paragraphRevision+1);
+    assert.ok(timing.samePage && timing.sameDistantPage && !timing.replacedPages);
     samples.push(timing);
   }
-  record('paper-input-latency', undefined, { fixture, target, samples });
+  const docId=await context.activeDocument();
+  const agentStart=performance.now();
+  const response=await context.host.runtime.dispatch('document.preview',{id:docId,view:'word-agent-ast',selector:{scope:'paragraph',id:target}});
+  const readMs=performance.now()-agentStart;
+  assert.equal(response.content.word.text,content);
+  const open=await evaluate('docxOpenTiming');
+  assert.ok(open.firstPage>0 && open.editable>=open.firstPage && open.stablePages>=open.editable);
   const changed = content;
   await history('撤销');
   // These three adjacent, unformatted keyboard events share a single history entry.
@@ -984,7 +1030,10 @@ export async function checkDocxPaperInputLoad(context) {
   await until(async () => (await cursor())?.offset === 7, 'undo returns to the start of QAZ');
   await history('重做');
   await expect(line, changed);
+  const saveStart=performance.now();
   await saveDocument();
+  const saveMs=performance.now()-saveStart;
+  record('paper-input-latency', undefined, {fixture,target,samples,open,readMs,saveMs});
   const xml = strFromU8(unzipSync(readFileSync(join(project, fixture)))['word/document.xml']);
   // The second paragraph has no native w14:paraId. Its E… key belongs to the
   // live session. Check its exact position after the authored header.
@@ -1268,7 +1317,7 @@ export async function checkDocxPaperDock(context) {
   passed('DOCX-UI-014-1280px-split-dock-resize-fold-focus');
 }
 
-async function chooseWorkbenchTheme({ hit, until, evaluate }, theme) {
+export async function chooseWorkbenchTheme({ hit, until, evaluate }, theme) {
   await hit('open appearance settings', '#activity [data-rail-view=account]');
   await hit('open general settings', '.management-home button[aria-label="设置"]');
   const label = theme === 'light' ? '浅色' : '深色';
@@ -3217,10 +3266,9 @@ export async function checkDocxPaperTableScroll(context) {
 }
 
 export const corePageTypingFixtures=['docx-08-long-document-breaks.docx'];
-async function pageTypingDriver(context){
+async function pageTypingDriver(context,name=corePageTypingFixtures[0]){
   const {resize,evaluate,until,host,workspace,activeDocument}=context;
   const driver=localDocxDriver(context);
-  const [name]=corePageTypingFixtures;
   await resize(1530,955);
   await driver.scenario(name);
   const id=await activeDocument();
@@ -3270,6 +3318,58 @@ async function pageTypingDriver(context){
     return observed;
   };
   return {...driver,name,id,invoke,steps,inspect};
+}
+
+export async function checkDocxCoreInputBurst(context) {
+  const {until,evaluate,shot,saveDocument,reopenSavedOffice,passed}=context;
+  const {name,clickGlyph,history,word,line,status,record,steps,invoke,inspect,cursor}=await pageTypingDriver(context);
+  const target=line('E0000003'), p=(await word()).blocks.find(p=>p.id.endsWith('E0000003'));
+  await clickGlyph(target,6);
+  const before=await status(), probes=[];
+  let inserted='';
+  for(let round=0;round<4;round++) {
+    const keys=Array.from({length:256},(_,i)=>'甲乙丙丁戊己庚辛壬癸'[i%10]).join('');
+    const observed=await evaluate(`(()=>{
+      const root=document.querySelector('.document-body[data-word-paper-editor]');
+      let consumed=0;
+      const start=performance.now();
+      for (const key of ${JSON.stringify(keys)}) {
+        const event=new InputEvent('beforeinput',{data:key,inputType:'insertText',bubbles:true,cancelable:true});
+        if(!root.dispatchEvent(event)) consumed++;
+      }
+      const y=root.scrollTop;
+      root.scrollTop+=140;
+      const moved=root.scrollTop-y;
+      root.scrollTop=y;
+      return {consumed,moved,pages:root.querySelectorAll('.office-page').length,start};
+    })()`);
+    assert.equal(observed.consumed,keys.length);
+    assert.ok(observed.moved>0 && observed.pages>1);
+    inserted+=keys;
+    await until(async()=>(await cursor())?.offset===6+inserted.length,'drain rapid keyboard input');
+    const elapsed=await evaluate('performance.now()-'+observed.start);
+    const current=await status();
+    const search=await invoke('document_read',{word:{scope:'search',query:'甲乙丙丁戊己庚辛壬癸'}});
+    assert.equal(search.document.revision,current.revision);
+    assert.ok(search.content.word.items.some(hit=>hit.paragraphId===p.id));
+    await inspect('burst-'+round,p.id,6+inserted.length,p.text.slice(0,6)+inserted+p.text.slice(6));
+    probes.push({...observed,elapsed,revision:current.revision,offset:6+inserted.length});
+  }
+  const expected=p.text.slice(0,6)+inserted+p.text.slice(6);
+  const end=await status();
+  assert.equal(end.revision-before.revision,16);
+  assert.equal(end.cursor-before.cursor,2);
+  await shot('docx-rapid-input');
+  for(const [direction,offset] of [['撤销',960],['撤销',0],['重做',960],['重做',1024]]){
+    await history(direction);
+    await until(async()=>(await cursor())?.offset===6+offset,'burst history offset '+offset);
+    assert.equal((await word()).blocks.find(b=>b.id===p.id).text,p.text.slice(0,6)+inserted.slice(0,offset)+p.text.slice(6));
+  }
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  assert.equal((await word()).blocks.find(b=>b.id===p.id).text,expected);
+  record('input-burst',name,{probes,steps,events:inserted.length,commits:end.revision-before.revision});
+  passed('DOCX-K-248');
 }
 
 export async function checkDocxCorePageTyping(context){
@@ -11562,6 +11662,21 @@ export async function checkDocxLocalCjk(context) {
   await clickGlyph(paragraph,4);
   await mouseClick(action('段落设置'));
   const keys=['autoSpaceEastAsianLatin','autoSpaceEastAsianNumber','wordWrap'];
+  const probeWidth=()=>evaluate(`(()=>{
+    const p=document.querySelector(${JSON.stringify(paragraph)});
+    const tree=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+    const r=document.createRange();
+    let offset=0;
+    while(tree.nextNode()){
+      const n=tree.currentNode;
+      if(!n.length||n.parentElement.closest('[aria-hidden=true],button'))continue;
+      if(offset===0)r.setStart(n,0);
+      if(offset+n.length>=5){r.setEnd(n,5-offset);break}
+      offset+=n.length;
+    }
+    return {text:r.toString(),width:r.getBoundingClientRect().width};
+  })()`);
+  const widths=[await probeWidth()];
   const historyValues=[];
   for (const [i,key] of keys.entries()) {
     await fill(key,true);
@@ -11569,6 +11684,7 @@ export async function checkDocxLocalCjk(context) {
     await roundtrip(w=>!get(w)[key],w=>!!get(w)[key]);
     const state=await evaluate('(()=>{const p=document.querySelector('+JSON.stringify(paragraph)+');const r=document.createRange();r.selectNodeContents(p);const width=r.getBoundingClientRect().width;const markers=Array.from(p.querySelectorAll("[data-word-autospace]"),n=>n.dataset.wordAutospace);return [getComputedStyle(p).getPropertyValue("text-autospace"),getComputedStyle(p).wordBreak,markers,width]})()');
     historyValues.push(state);
+    widths.push(await probeWidth());
     assert.equal((await word()).blocks[1].text,original.blocks[1].text);
     const updated=await word();
     assert.ok(keys.every((k,j)=>!!get(updated)[k]===(j<=i)));
@@ -11593,7 +11709,9 @@ export async function checkDocxLocalCjk(context) {
   await reopenSavedOffice(name,paper);
   assert.ok(applied(await word()));
   assert.equal((await word()).blocks[1].text,original.blocks[1].text);
-  record('docx-cjk-wrap',name,{keys,historyValues,expected,authored,probe});
+  record('docx-cjk-wrap',name,{keys,historyValues,widths,expected,authored,probe});
+  assert.ok(widths.every(p=>p.text===probe.trim()&&p.width>0),JSON.stringify(widths));
+  assert.ok(widths[0].width<widths[1].width && widths[1].width<widths[2].width,JSON.stringify(widths));
   passed('DOCX-L2-039');
 }
 
@@ -13944,8 +14062,8 @@ export async function checkDocxLocalOverlayModes(context) {
   const a=line('E0000004');
   await scenario(handbook);
   const original=(await status()).revision;
-  // Doc 01 has no explicit page color. The default screen paper and edge shadow
-  // are theme tokens. Only authored paper, text and source images must stay fixed.
+  // With no authored paper colour the page stays white. The paragraph
+  // controls, crop mask and handles follow the workbench theme.
   const content=async()=>[await appearance(a),await evaluate('document.querySelector('+JSON.stringify(paper)+').style.backgroundColor'),
     await evaluate('document.querySelector('+JSON.stringify(image+' img')+').currentSrc')];
   const screen=async()=>evaluate('(()=>{const page=document.querySelector(".document-body .office-page");const s=getComputedStyle(page);return {bg:s.backgroundColor,token:s.getPropertyValue("--word-paper-bg").trim()}})()');
@@ -13958,7 +14076,7 @@ export async function checkDocxLocalOverlayModes(context) {
   await marker(paper);
   assert.equal((await word()).blocks[8].listMarker.text,'\uf0b7');
   const darkPaper=await screen();
-  assert.equal(darkPaper.bg,'rgb(233, 230, 223)');
+  assert.equal(darkPaper.bg,'rgb(255, 255, 255)');
   const source=await content();
   await clickGlyph(a,3);
   const entry='.word-paragraph-overlay:not([hidden]) .word-paragraph-grip:not([hidden])';
@@ -13972,7 +14090,7 @@ export async function checkDocxLocalOverlayModes(context) {
   await observe(band);
   const light=await appearance(band);
   const lightPaper=await screen();
-  assert.equal(lightPaper.bg,'rgb(253, 252, 249)');
+  assert.deepEqual(lightPaper,darkPaper);
   assert.notEqual(light[0],dark[0]);
   assert.deepEqual(await content(),source);
   await shot('docx-layout-theme-light');
@@ -16273,7 +16391,12 @@ export async function checkDocxLocalAutoFitWidths(context) {
   assert.ok(fixed(after) && after.alignment==='center');
   assert.deepEqual(after.rows.flatMap(r=>r.cells.map(c=>c.blocks.map(p=>p.text))),start.rows.flatMap(r=>r.cells.map(c=>c.blocks.map(p=>p.text))));
   await shot('docx-autofit-reopened');
-  record('docx-autofit',tableIme,{user,windowSize,shares,natural,pinned,restored:await inspect()});
+  const restored=await inspect();
+  for(const stage of [windowSize,natural,pinned,restored]){
+    assert.ok(Math.min(...stage.cells)>0 && Math.abs(stage.cells.reduce((a,b)=>a+b,0)-stage.width)<3,JSON.stringify(stage));
+  }
+  assert.ok(restored.cells.every((x,i)=>Math.abs(x-pinned.cells[i])<2),JSON.stringify({pinned,restored}));
+  record('docx-autofit',tableIme,{user,windowSize,shares,natural,pinned,restored});
   passed('DOCX-L2-094-autofit-column-proportions-and-measurement');
 }
 
@@ -21417,7 +21540,8 @@ export async function checkDocxPaperPlaceholder(context) {
   await expect(control, entered);
   await saveDocument();
   const xml = strFromU8(unzipSync(readFileSync(join(project, fixture)))['word/document.xml']);
-  assert.match(xml, /<w:id w:val="901211"\/><w:text\/>[\s\S]*?West intake/u);
+  assert.match(xml, /<w:id w:val="901211"\/><w:placeholder><w:docPart w:val="MokrewPlaceholder901211"\/><\/w:placeholder><w:text\/>[\s\S]*?West intake/u);
+  assert.match(strFromU8(unzipSync(readFileSync(join(project,fixture)))['word/glossary/document.xml']),/Type a location here/u);
   assert.doesNotMatch(xml, /showingPlcHdr|Type a location here/u);
   await reopenSavedOffice(fixture, '.word-paper-control');
   await expect(paper + ' .word-paper-control', entered);
@@ -21951,4 +22075,534 @@ export async function checkDocxPaperMacIme(context) {
   await expect(boundary, tail.expected);
   record('native-ime-selection-and-reflow', source, { landed, formatted, replacement, tail });
   passed('DOCX-026-macOS-Pinyin-body-cell-control-text-box-replacement-reflow', 'DOCX-UI-037-macOS-composition-mode-switch');
+}
+
+export const corePageStoryFixtures=['docx-22-relay-cabinet-stories.docx','docx-69-tidal-intake-headers.docx'];
+export async function checkDocxCorePageStories(context){
+  const {until,evaluate,shot,passed}=context;
+  for(const [i,name] of corePageStoryFixtures.entries()){
+    const {invoke,word,record,status}=await pageTypingDriver(context,name);
+    const w=await word(), start=await status();
+    const pages=await until(async()=>{
+      const list=await evaluate(`[...document.querySelectorAll('.document-body .office-page[data-document-page]')].map(p=>({
+        section:p.dataset.wordSection,slot:p.dataset.wordStoryType,
+        header:p.querySelector('header.word-page-story')?.textContent,footer:p.querySelector('footer.word-page-story')?.textContent
+      }))`);
+      if(new Set(list.map(p=>p.section)).size===w.sections.length)return list;
+    },'all page sections');
+    const cases=[],seen=new Set();
+    for(const [index,page] of pages.entries()){
+      const section=w.sections.find(s=>s.id===page.section);
+      assert.ok(section,page.section);
+      const expected=!seen.has(page.section)&&section.differentFirstPage?'first':
+        (index%2===1&&w.evenAndOddHeaders?'even':'default');
+      seen.add(page.section);
+      assert.equal(page.slot,expected);
+      const reply=await until(async()=>{
+        try {return await invoke('document_read',{word:{scope:'page',page:index+1}})}
+        catch(error){
+          if(!String(error.message).includes('请等待重新分页'))throw error;
+        }
+      },'Agent receives committed paper layout');
+      const region=reply.content.word;
+      assert.equal(region.physical,index+1);
+      assert.equal(region.sectionId,page.section);
+      assert.equal(region.pageCount,pages.length);
+      assert.equal(region.storyType,expected);
+      for(const kind of ['header','footer']){
+        const source=section[kind+'s']?.find(v=>v.type===expected);
+        const instance=region.stories.find(v=>v.kind===kind);
+        if(!source){assert.equal(instance,undefined);continue}
+        assert.equal(instance.partPath,source.partPath);
+        assert.equal(instance.inherited,source.inherited===true);
+        assert.equal(instance.sourceSectionId,source.inherited?w.sections[0].id:section.id);
+        assert.equal(instance.slot,expected);
+        assert.equal(instance.storyId,'word:story:'+kind+':'+source.partPath);
+        const prefix=source.blocks[0]?.text?.trim().slice(0,8);
+        if(prefix&&kind==='header')assert.ok(page.header.includes(prefix),JSON.stringify(page));
+      }
+      cases.push({page:index+1,...page,stories:region.stories,layout:region.layoutId});
+    }
+    assert.ok(cases.some(c=>c.stories.some(st=>st.inherited)));
+    if(i===1) assert.ok(cases.some(c=>c.slot==='first'));
+    assert.equal((await status()).revision,start.revision);
+    record('k189-'+name.slice(5,7),name,cases);
+    await shot('docx-k189-'+name.slice(5,7));
+    await context.toggleMax(false);
+  }
+  passed('DOCX-K-189');
+}
+
+export async function checkDocxCorePictureGeometry(context){
+  const {until,evaluate,shot,passed,saveDocument,reopenSavedOffice}=context;
+  const {invoke,status,history,record,name}=await pageTypingDriver(context,paperPictureFixtures[0]);
+  const selector=paper+' [data-word-picture="1"]';
+  const states=[];
+  async function inspect(label,expectedWidth,angle,crop){
+    const measured=await until(async()=>{
+      const m=await evaluate(`(()=>{
+        const frame=document.querySelector(${JSON.stringify(selector)});
+        const rot=frame?.querySelector('.word-picture-surface'), img=rot?.querySelector('img');
+        if(!img?.naturalWidth)return;
+        const box=frame.getBoundingClientRect(), layer=rot.getBoundingClientRect();
+        const matrix=new DOMMatrix(getComputedStyle(rot).transform);
+        const corners=[[0,0],[box.width,0],[box.width,box.height],[0,box.height]].map(([x,y])=>{
+          const p=matrix.transformPoint({x:x-box.width/2,y:y-box.height/2});
+          return [p.x+box.width/2,p.y+box.height/2];
+        });
+        return {width:parseFloat(frame.style.width),height:parseFloat(frame.style.height),angle:rot.style.transform,
+          bounds:[box.width,box.height],layer:[layer.width,layer.height],corners,
+          crop:['left','top','width','height'].map(k=>parseFloat(img.style[k])),pixels:[img.naturalWidth,img.naturalHeight]};
+      })()`);
+      if(m && Math.abs(m.width-expectedWidth)<.01 && m.angle==='rotate('+angle+'deg)' &&
+        Math.abs(m.crop[0]-crop[0])<.01)return m;
+    },'picture geometry '+label);
+    const near=(a,b)=>assert.ok(Math.abs(a-b)<0.04,[label,a,b].join(' '));
+    near(measured.height,106.2);
+    measured.crop.forEach((v,i)=>near(v,crop[i]));
+    const [w,h]=measured.bounds;
+    near(measured.layer[0],angle?h:w);
+    near(measured.layer[1],angle?w:h);
+    const vertices=angle?[[1,-1],[1,1],[-1,1],[-1,-1]]:[[-1,-1],[1,-1],[1,1],[-1,1]];
+    for(const [i,[x,y]] of vertices.entries()){
+      near(measured.corners[i][0],w/2+x*(angle?h:w)/2);
+      near(measured.corners[i][1],h/2+y*(angle?w:h)/2);
+    }
+    const item=(await invoke('document_read',{id:await context.activeDocument(),word:{scope:'drawings',id:'1'}})).content.word.item;
+    near(item.width,expectedWidth);near(item.rotation??0,angle);
+    states.push({label,...measured,resource:item.resourceId,source:item.crop});
+  }
+  const rect=[-100*10/60,-100*20/75,10000/60,10000/75];
+  for(const [index,change] of [{crop:{left:10,top:20,right:30,bottom:5}},{rotation:90},{width:219}].entries()){
+    await invoke('document_edit',{revision:(await status()).revision,
+      command:{kind:'word.setImageProperties',drawingId:'1',...change}});
+    await inspect('step-'+index,index===2?219:169.92,index?90:0,rect);
+  }
+  await history('撤销');await inspect('undo',169.92,90,rect);
+  await history('重做');await inspect('redo',219,90,rect);
+  await saveDocument();
+  await reopenSavedOffice(name,selector);
+  await inspect('reopened',219,90,rect);
+  await shot('docx-k157-crop-rotate');
+  record('k157-picture',name,states);
+  passed('DOCX-K-157');
+}
+
+export const coreDetachedFixtures=['docx-03-repeated-table-headers.docx','docx-04-multilingual-formatting.docx'];
+export async function checkDocxCoreDetachedPages(context){
+  const {until,evaluate,shot,passed,saveDocument,reopenSavedOffice,toggleMax}=context;
+  // Serialize only the Agent's layout-backed selection of each physical page.
+  // Later compare the packet with the paper and use it after the tab is gone.
+  const a=await pageTypingDriver(context,coreDetachedFixtures[0]);
+  const visiblePages=()=>evaluate(`[...document.querySelectorAll('.document-body .office-page[data-document-page]')].map(p=>({
+    physical:Number(p.dataset.documentPage),label:p.dataset.pageLabel,
+    width:parseFloat(p.style.inlineSize),height:parseFloat(p.style.minBlockSize),
+    ids:[...p.querySelectorAll('p[data-paragraph]')].filter(x=>!x.closest('[data-word-story],.word-page-notes,.word-text-box-story')).map(x=>x.dataset.paragraph)
+  }))`);
+  const pages=await until(async()=>{const p=await visiblePages();if(p.length>1)return p},'table pages');
+  const models=[];
+  for(const page of pages){
+    let offset=0,packet;
+    do {
+      const data=await until(async()=>{
+        try{return (await a.invoke('document_read',{word:{scope:'page',page:page.physical,limit:100,offset}})).content.word}
+        catch(error){if(!String(error.message).includes('请等待重新分页'))throw error}
+      },'layout-backed page '+page.physical);
+      if(!packet)packet={physical:data.physical,label:data.label,paper:data.paper,layout:data.layoutId,items:[]};
+      assert.equal(data.layoutId,packet.layout);
+      packet.items.push(...data.items);
+      offset=data.nextOffset;
+    }while(offset!==undefined);
+    assert.equal(packet.label,page.label);
+    assert.equal(packet.physical,page.physical);
+    assert.deepEqual(packet.paper,{width:page.width,height:page.height,unit:'css-px'});
+    assert.deepEqual(packet.items.map(x=>x.paragraphId),page.ids);
+    models.push(packet);
+  }
+  const w=await a.word(),head=w.blocks.find(b=>b.rows).rows[0].cells[0].blocks[0];
+  const search=(await a.invoke('document_read',{word:{scope:'search',query:head.text}})).content.word;
+  assert.equal(search.items.filter(i=>i.paragraphId===head.id).length,1);
+  const headerHits=models.flatMap(p=>p.items.filter(i=>i.paragraphId===head.id));
+  assert.ok(headerHits.length>=2);
+  assert.equal(headerHits.filter(h=>!h.repeated).length,1);
+  assert.ok(headerHits.every(h=>h.text===head.text&&h.cellId===search.items.find(v=>v.paragraphId===head.id).cellId));
+  const frozen=JSON.stringify(models);
+  const original=w.blocks.flatMap(b=>b.rows?b.rows.flatMap(r=>r.cells.flatMap(c=>c.blocks)):b)
+    .filter(p=>p.type==='paragraph'&&p.text).map(p=>[p.id,p.text]);
+  a.record('k219-page-packet',a.name,{pages:models,headerHits,search:search.items});
+  await shot('docx-k219-table');
+  await toggleMax(false);
+  const b=await pageTypingDriver(context,coreDetachedFixtures[1]);
+  const rebuilt=JSON.parse(frozen).flatMap(p=>p.items).filter(v=>!v.repeated&&v.text).map(v=>[v.paragraphId,v.text]);
+  assert.deepEqual(rebuilt,original);
+  const initial=await visiblePages(),p=(await b.word()).blocks[7],steps=[];
+  async function inspect(label,count,breaks){
+    const list=await until(async()=>{
+      const current=await visiblePages();
+      if(current.length===count)return current;
+    },'physical page count '+count+' after '+label);
+    const q=(await b.word()).blocks.find(x=>x.id===p.id);
+    assert.equal(q.runs.filter(run=>run.break?.kind==='page').length,breaks);
+    assert.equal(q.text.replaceAll('\n',''),p.text);
+    steps.push({label,breaks,pages:list});
+  }
+  const change=async(command,count,breaks)=>{
+    const state=await b.status();
+    await b.invoke('document_edit',{revision:state.revision,command:{...command,paragraphId:p.id,breakType:'page'}});
+    await inspect(command.kind,initial.length+count,breaks);
+  };
+  await change({kind:'word.insertHardBreak',offset:1},1,1);
+  await change({kind:'word.insertHardBreak',offset:2},2,2);
+  await shot('docx-k133-two');
+  await change({kind:'word.deleteHardBreak',ordinal:1},1,1);
+  await change({kind:'word.deleteHardBreak',ordinal:0},0,0);
+  await b.history('撤销');await inspect('undo',initial.length+1,1);
+  await b.history('重做');await inspect('redo',initial.length,0);
+  await saveDocument();
+  await reopenSavedOffice(b.name,'.office-page');
+  await inspect('reopened',initial.length,0);
+  assert.deepEqual(steps.at(-1).pages,initial);
+  b.record('k133-breaks',b.name,{initial,steps});
+  await shot('docx-k133-restored');
+  passed('DOCX-K-022','DOCX-K-133','DOCX-K-219');
+}
+
+export const coreLineBreakFixtures=['docx-53-cedar-well-east-asian-typography.docx'];
+export async function checkDocxCoreLineBreaks(context){
+  const {until,evaluate,saveDocument,reopenSavedOffice,shot,passed}=context;
+  const {name,invoke,status,word,history,record,line}=await pageTypingDriver(context,coreLineBreakFixtures[0]);
+  const target=line('00005303'),p=(await word()).blocks[2];
+  const suffix='甲乙丙丁戊。（轮值）“核对”交接班组，留存校验清单。'.repeat(5)+'X'.repeat(156);
+  const sample=p.text+suffix;
+  const apply=async command=>invoke('document_edit',{revision:(await status()).revision,command:{...command,paragraphId:p.id}});
+  const settings=rightIndent=>({kind:'word.setParagraphFormat',paragraphFormat:{
+    rightIndent,wordWrap:true,kinsoku:true,topLinePunctuation:true,overflowPunctuation:false}});
+  await apply({kind:'word.editTextSelection',startOffset:p.text.length,endOffset:p.text.length,text:suffix});
+  const reports=[];
+  const probe=async label=>{
+    await until(async()=>(await word()).blocks[2].text===sample,'long text in native paragraph');
+    const right=(await word()).blocks[2].paragraphFormat.rightIndent??0;
+    await until(()=>evaluate(`(()=>{
+      const p=document.querySelector(${JSON.stringify(target)});
+      return p?.textContent.includes('XXXXXXXXXXXXXXXX') && Math.abs(parseFloat(getComputedStyle(p).marginRight)-${right}*96/72)<.1;
+    })()`),'paint current paragraph text and right indent '+right);
+    const observed=await evaluate(`(async()=>{
+      await document.fonts.ready;
+      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+      const paragraph=document.querySelector(${JSON.stringify(target)});
+      const tree=document.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
+      const lines=[],range=document.createRange();
+      const left=paragraph.getBoundingClientRect().left;
+      while(tree.nextNode()){
+        const node=tree.currentNode;
+        if(node.parentElement.closest('button,[aria-hidden=true]'))continue;
+        for(let index=0;index<node.length;index++){
+          range.setStart(node,index);range.setEnd(node,index+1);
+          const r=range.getBoundingClientRect();
+          let last=lines.at(-1);
+          if(!last||Math.abs(last.top-r.top)>3){
+            last={text:'',top:r.top,x:r.x-left,end:r.right-left};
+            lines.push(last);
+          }
+          last.text+=node.data[index];last.end=r.right-left;
+        }
+      }
+      return lines.map(({text,x,end})=>({text,x,end,beginning:text.slice(0,3),ending:text.slice(-3)}));
+    })()`);
+    assert.equal(observed.map(l=>l.text).join(''),sample);
+    assert.ok(observed.every(l=>l.text.length && l.end>l.x));
+    assert.ok(observed.filter(l=>l.text.includes('X')).length>=2);
+    reports.push({label,lines:observed});
+    return observed;
+  };
+  for (const width of [0,72,150,210,72,0]){
+    await apply(settings(width));
+    await until(async()=>((await word()).blocks[2].paragraphFormat.rightIndent??0)===width,'indent '+width);
+    await probe('indent-'+width);
+    if(width===210)await shot('docx-k119-narrow');
+  }
+  assert.ok(reports[3].lines.length>reports[0].lines.length);
+  assert.deepEqual(reports[0].lines,reports[5].lines);
+  assert.deepEqual(reports[1].lines,reports[4].lines);
+  await history('撤销');
+  await until(async()=>(await word()).blocks[2].paragraphFormat.rightIndent===72,'revert to 72 pt');
+  assert.deepEqual(await probe('undo'),reports[1].lines);
+  await history('重做');
+  await until(async()=>!(await word()).blocks[2].paragraphFormat.rightIndent,'restore original width');
+  assert.deepEqual(await probe('redo'),reports[0].lines);
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  assert.deepEqual(await probe('cold'),reports[0].lines);
+  await shot('docx-k119-restored');
+  record('k119-lines',name,{sample,reports});
+  passed('DOCX-K-119');
+}
+
+export async function checkDocxCoreColumns(context){
+  const {until,evaluate,shot,saveDocument,reopenSavedOffice,passed}=context;
+  const {invoke,status,word,record,history,name,line}=await pageTypingDriver(context,paperSectionColumnFixtures[0]);
+  const a=line('E0000004'),next=line('E000000A');
+  const initial=await word(),sectionId=initial.sections[1].id,section=initial.blocks.slice(4,10);
+  const specimen=section[0],suffix='中文补记';
+  const reports=[];
+  const change=async command=>invoke('document_edit',{revision:(await status()).revision,command});
+  const set=count=>change({kind:'word.setSectionLayout',sectionId,columns:{count,spacing:34,separator:false}});
+  const edit=add=>change({kind:'word.editTextSelection',paragraphId:specimen.id,startOffset:1,
+    endOffset:add?1:1+suffix.length,text:add?suffix:''});
+  const inspect=async(label,count,added)=>{
+    const data=await until(async()=>{
+      const q=await evaluate(`(()=>{
+        const anchor=document.querySelector(${JSON.stringify(a)});
+        const flow=anchor?.closest('.word-section-flow');
+        const later=document.querySelector(${JSON.stringify(next)});
+        if(!flow||!later)return;
+        const page=later.closest('.office-page');
+        return {next:[page.dataset.documentPage,later.getBoundingClientRect().top-page.getBoundingClientRect().top,later.textContent],
+          all:[...document.querySelectorAll('.office-page p[data-paragraph]')].filter(p=>
+            ${JSON.stringify(section.map(p=>p.id))}.includes(p.dataset.paragraph)).map(p=>[p.dataset.paragraph,p.textContent,
+              p.closest('.office-page').dataset.documentPage,p.closest('.word-column')?.getBoundingClientRect().x]),
+          columns:[...flow.querySelectorAll(':scope > .word-column')].map(col=>({
+            width:parseFloat(col.style.inlineSize),paragraphs:[...col.querySelectorAll('p[data-paragraph]')].map(p=>[p.dataset.paragraph,p.textContent]),
+            first:col.textContent.trim().slice(0,6),last:col.textContent.trim().slice(-6)
+          }))};
+      })()`);
+      if(q?.columns.length===count && JSON.stringify(q.columns).includes(suffix)===added)return q;
+    },'column fragments '+label);
+    const model=await word();
+    assert.equal(model.sections[1].pageLayout.columns.count,count);
+    // In a single-column section a native column break can continue onto
+    // a new page whose body has no column wrapper.
+    const observed=data.all.filter(row=>row[1].trim()).map(row=>row.slice(0,2));
+    const expected=model.blocks.slice(4,10).filter(p=>p.text.trim()).map(p=>[p.id,p.text]);
+    assert.deepEqual(observed,expected);
+    assert.equal(data.next[2],initial.blocks[10].text);
+    reports.push({label,...data});
+    return data;
+  };
+  await set(1);
+  const one=await inspect('single',1,false);
+  await set(2);
+  const two=await inspect('double',2,false);
+  await edit(true);
+  const extra=await inspect('insert',2,true);
+  assert.deepEqual(two.columns[1],extra.columns[1]);
+  await shot('docx-135-columns-insert');
+  await history('撤销');assert.deepEqual(await inspect('undo',2,false),two);
+  await history('重做');assert.deepEqual(await inspect('redo',2,true),extra);
+  await edit(false);await inspect('delete',2,false);
+  await set(1);assert.deepEqual(await inspect('single-again',1,false),one);
+  await saveDocument();await reopenSavedOffice(name,a);
+  assert.deepEqual(await inspect('cold',1,false),one);
+  record('k135-columns',name,reports);
+  await shot('docx-135-columns-reopened');
+  passed('DOCX-K-135');
+}
+
+export async function checkDocxCoreClusters(context){
+  const {until,evaluate,shot,saveDocument,reopenSavedOffice,passed}=context;
+  const {invoke,status,word,record,history,name,line}=await pageTypingDriver(context,paperLocaleFixtures[0]);
+  const blocks=(await word()).blocks;
+  const probes=[[1,'office ffi'],[2,'العربية'],[3,'Cafe\u0301Z']];
+  const measure=async(index,sample)=>{
+    const target=line(blocks[index].id.slice(-8));
+    const info=await until(()=>evaluate(`(()=>{
+      const p=document.querySelector(${JSON.stringify(target)});
+      if(!p)return;
+      const tree=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+      const sample=${JSON.stringify(sample)};
+      while(tree.nextNode()){
+        const n=tree.currentNode,at=n.data.indexOf(sample);
+        if(at<0)continue;
+        const bounds=[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(sample)].map(s=>s.index);
+        bounds.push(sample.length);
+        const r=new Range();
+        r.setStart(n,at);r.setEnd(n,at+sample.length);
+        const rect=r.getBoundingClientRect();
+        const xs=bounds.map(i=>{r.setStart(n,at+i);r.collapse(true);return r.getBoundingClientRect().x});
+        return {text:sample,bounds,xs,whole:rect.width,font:getComputedStyle(n.parentElement).fontFamily};
+      }
+    })()`),'runs laid out '+sample);
+    const advance=info.xs.slice(1).map((x,i)=>Math.abs(x-info.xs[i]));
+    assert.ok(info.whole>0&&Math.abs(advance.reduce((a,b)=>a+b,0)-info.whole)<1,JSON.stringify(info));
+    if(index===3)assert.ok(!info.bounds.includes(4));
+    const q=(await invoke('document_read',{id:await context.activeDocument(),word:{scope:'paragraph',id:blocks[index].id}})).content.word;
+    assert.equal(q.text,sample+' '+blocks[index].text);
+    return {...info,advance};
+  };
+  const reports=[];
+  for(const [index,sample] of probes){
+    const target=blocks[index];
+    await invoke('document_edit',{revision:(await status()).revision,
+      command:{kind:'word.editTextSelection',paragraphId:target.id,startOffset:0,endOffset:0,text:sample+' '}});
+    reports.push(await measure(index,sample));
+  }
+  await history('撤销');
+  await until(async()=>(await word()).blocks[3].text===blocks[3].text,'undo combining accent');
+  await history('重做');await measure(...probes[2]);
+  await saveDocument();await reopenSavedOffice(name,line('00006602'));
+  const cold=[];
+  for(const args of probes)cold.push(await measure(...args));
+  for(const [i,m] of cold.entries())assert.ok(Math.abs(m.whole-reports[i].whole)<.1);
+  record('k111-clusters',name,{reports,cold});
+  await shot('docx-k111-clusters');
+  passed('DOCX-K-111');
+}
+
+export const coreTextBoxEdgeFixtures=['docx-71-spillway-textbox-dispatch.docx'];
+export async function checkDocxCoreTextBoxEdges(context){
+  const {until,evaluate,shot,saveDocument,reopenSavedOffice,passed,activeDocument}=context;
+  const {clickGlyph,typing,history,record,invoke,name,cursor,press,observe}=await pageTypingDriver(context,coreTextBoxEdgeFixtures[0]);
+  const frame=paper+' .word-text-box[data-word-text-box="71"]';
+  const first=frame+' .word-text-box-paragraph';
+  const drawing=async()=>(await invoke('document_read',{id:await activeDocument(),word:{scope:'drawings',id:'71'}})).content.word.item;
+  await observe(first);
+  const initial=await drawing();
+  const samples=[];
+  const inspect=async(expected,label)=>{
+    const position=await until(async()=>{
+      const value=await evaluate(`(()=>{
+        const frame=document.querySelector(${JSON.stringify(frame)});
+        if(!frame)return;
+        const rect=frame.getBoundingClientRect(),styles=getComputedStyle(frame);
+        const row=frame.querySelector('.word-text-box-paragraph');
+        const content=row.getBoundingClientRect();
+        return {text:row.textContent,padding:parseFloat(styles.paddingLeft),width:rect.width,height:rect.height,
+          dx:content.left-rect.left,dy:content.top-rect.top,anchor:frame.dataset.textBoxStory};
+      })()`);
+      if(value?.text===expected)return value;
+    },'visible padded story '+label);
+    const item=await drawing();
+    assert.equal(item.paragraphId,initial.paragraphId);
+    assert.equal(item.drawingId,initial.drawingId);
+    assert.ok(Math.abs(position.padding-20)<.1 && position.dx>0 && position.dy>0,JSON.stringify(position));
+    // Drawing text is a flat accessibility label. Query the linked story
+    // for actual paragraph boundaries and owner/continuation anchors.
+    const id=await activeDocument();
+    const detail=(await invoke('document_read',{id,word:{scope:'stories',id:'word:story:body:text-box:thread:7'}})).content.word;
+    assert.deepEqual(detail.story.frames.map(f=>f.drawingId),['71','72']);
+    assert.equal(detail.story.frames[0].paragraphId,item.paragraphId);
+    const text=detail.items.map(p=>p.preview).join('\n');
+    samples.push({label,position,paragraphId:item.paragraphId,text});
+    return {...item,text};
+  };
+  const top='Valve clearance logged at intake.';
+  await inspect(top,'before');
+  await clickGlyph(first,5);
+  assert.equal((await cursor()).offset,5);
+  await press('ArrowLeft','ArrowLeft',37,8);
+  assert.equal(await evaluate('getSelection().toString()'),'e');
+  const changed=top.slice(0,4)+'甲。'+top.slice(5);
+  await typing('甲。');
+  const typed=await inspect(changed,'replace');
+  assert.ok(typed.text.includes(changed));
+  await press('Enter','Enter',13);
+  const left=changed.slice(0,6);
+  const split=await inspect(left,'enter');
+  assert.notEqual(split.text,typed.text);
+  assert.ok(split.text.includes(left+'\n'+changed.slice(6)),JSON.stringify(split.text));
+  await history('撤销');await inspect(changed,'undo');
+  await history('重做');await inspect(left,'redo');
+  await saveDocument();
+  record('k162-before-cold',name,samples);
+  await reopenSavedOffice(name,first);
+  await context.mouseClick('button.document-mode[aria-label="编辑"]');
+  await observe(first);
+  const pageText=await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(first)+'),p=>p.textContent)');
+  const after=(await invoke('document_read',{id:await activeDocument(),word:{scope:'stories',id:'word:story:body:text-box:thread:7'}})).content.word;
+  assert.equal(pageText[0],left,JSON.stringify({pageText,story:after.items.map(r=>r.preview)}));
+  assert.equal((await inspect(left,'cold')).text,split.text);
+  await clickGlyph(first,1);
+  assert.equal((await cursor()).offset,1);
+  await shot('docx-k162-edit-padded-box');
+  record('k162-box',name,samples);
+  passed('DOCX-K-162');
+}
+
+
+export async function checkDocxCoreOverlayTargets(context) {
+  const {mouseClick, mousePoint, evaluate, until, call, shot, resize, saveDocument, reopenSavedOffice, passed}=context;
+  const {scenario, clickGlyph, cursor, status, press, observe, typing, history, record, text}=driver(context);
+  const [name]=paperPictureFixtures;
+  const picture=id=>paper+' [data-word-picture="'+id+'"]';
+  const grip=picture(1)+' [data-word-resize="1,1"]';
+  const stale='.word-picture-handles,.word-picture-resize,[data-word-picture][data-selected]';
+  const cleared=()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(stale)})].every(e=>!e.getClientRects().length||getComputedStyle(e).visibility==='hidden')`);
+  const exists=selector=>evaluate('Boolean(document.querySelector('+JSON.stringify(selector)+'))');
+  const clickAt=async point=>{
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',
+      {type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+  };
+  const byId=id=>paper+' p[data-paragraph='+JSON.stringify(id)+']';
+  const pageAt=async selector=>evaluate(`(()=>{
+    const node=document.querySelector(${JSON.stringify(selector)}).closest('[data-document-page]');
+    const rect=node.getBoundingClientRect();
+    return {page:node.dataset.documentPage,x:rect.left,y:rect.top};
+  })()`);
+  const report={};
+  await resize(1560,960);
+  await scenario(name);
+  await mouseClick(picture(1));
+  await observe(picture(1)+'[data-selected]');
+  const previous=await mousePoint(grip);
+  const origin=await pageAt(grip);
+  const {body,cell}=await evaluate(`(()=>{
+    const p=document.querySelector(${JSON.stringify(picture(1))}).closest('[data-document-page]');
+    return {body:p.querySelector('p[data-paragraph]').dataset.paragraph,
+      cell:p.querySelector('td p[data-paragraph]').dataset.paragraph};
+  })()`);
+  await shot('docx-k222-selected');
+  for(const id of [body,cell]) {
+    await clickGlyph(byId(id),1);
+    await until(async()=>await cleared() && (await cursor())?.id===id,'switch to '+id);
+    report[id]=await cursor();
+  }
+  // Use the old corner in paper coordinates even if the table click scrolled.
+  const latest=await pageAt(picture(1));
+  assert.equal(origin.page,latest.page);
+  const retired={x:previous.x+latest.x-origin.x,y:previous.y+latest.y-origin.y};
+  const target=await evaluate(`(()=>{
+    const e=document.elementFromPoint(${retired.x},${retired.y});
+    return {paper:!!e?.closest('.office-page'),handle:!!e?.closest('[data-word-resize]'),role:e?.className};
+  })()`);
+  assert.ok(target.paper && !target.handle,JSON.stringify({target,retired}));
+  const revision=(await status()).revision;
+  await clickAt(retired);
+  assert.equal((await status()).revision,revision);
+  assert.ok(await cleared());
+  report.handle={retired,target,revision};
+  await shot('docx-k222-retired');
+  await evaluate(`document.querySelector(${JSON.stringify(picture(2))}).scrollIntoView({block:'center'})`);
+  await mouseClick(picture(2));
+  await observe(picture(2)+'[data-selected]');
+  const position=await mousePoint(picture(2)), anchor=await pageAt(picture(2));
+  await press('Delete','Delete',46);
+  const deleted=()=>until(async()=>!await exists(picture(2)) && await cleared(),'deleted drawing and handles');
+  await deleted();
+  await history('撤销');await observe(picture(2));
+  await history('重做');await deleted();
+  const page=paper+'[data-document-page="'+anchor.page+'"]';
+  const now=await pageAt(page);
+  const point={x:position.x+now.x-anchor.x,y:position.y+now.y-anchor.y};
+  assert.ok(await evaluate(`!!document.elementFromPoint(${point.x},${point.y})?.closest(${JSON.stringify(page)})`),JSON.stringify(point));
+  await clickAt(point);
+  const selected=await until(async()=>{
+    const at=await cursor();
+    return at?.visible && at.page===Number(anchor.page) && at;
+  },'old picture area accepts text');
+  const line=byId(selected.id), original=await text(line);
+  const marker='回填';
+  const changed=original.slice(0,selected.offset)+marker+original.slice(selected.offset);
+  await typing(marker);
+  await until(async()=>await text(line)===changed && await cleared(),'text at the retired anchor after reflow');
+  await history('撤销');await until(async()=>await text(line)===original,'undo text');
+  await history('重做');await until(async()=>await text(line)===changed,'redo text');
+  await saveDocument();
+  await reopenSavedOffice(name,line);
+  assert.equal(await text(line),changed);
+  assert.ok(!await exists(picture(2)) && await exists(picture(1)) && await cleared());
+  report.reopened={point,selected,original,changed};
+  await evaluate(`document.querySelector(${JSON.stringify(line)}).scrollIntoView({block:'center'})`);
+  await shot('docx-k222-reopened');
+  record('k222-targets',name,report);
+  passed('DOCX-K-222');
 }

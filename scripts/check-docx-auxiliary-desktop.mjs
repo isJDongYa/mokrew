@@ -56,7 +56,24 @@ export async function checkDocxAuxiliary(context) {
     await valueOf('.form-popover textarea', savedText);
     await click('.form-popover button[type=submit]');
     await waitForForm();
-    await saveDocument();
+    if (name === damaged) {
+      const before = readFileSync(entry(name));
+      const id = await context.activeDocument();
+      await assert.rejects(context.host.runtime.dispatch('document.save',{ id }),
+        {code:'docx-recovery-copy-required',action:'save-as'});
+      assert.deepEqual(readFileSync(entry(name)),before);
+      await hit('save a recovered DOCX separately','.office-quick-actions button[aria-label="保存"]');
+      const picker='.path-picker[open]', accept=picker+' .path-picker-accept:not(:disabled)';
+      await until(()=>evaluate('Boolean('+ui(accept)+')'),'show the recovery copy destination');
+      const copy=name.replace(/\.docx$/u,'-recovered.docx');
+      assert.equal(await evaluate(ui(picker+' .path-picker-details input')+'?.value'),copy);
+      await shot('docx-recovery-copy-destination');
+      await click(accept);
+      await until(async()=> (await context.host.runtime.dispatch('document.status',{id})).name===copy,
+        'switch the current tab to the retained copy');
+      assert.deepEqual(readFileSync(entry(name)),before);
+      name=copy;
+    } else await saveDocument();
     await reopenSavedOffice(name, paper);
     await visible(savedText);
     if (savedChecklistSamples) {
@@ -66,7 +83,7 @@ export async function checkDocxAuxiliary(context) {
   };
   const preserved = (name, paths) => {
     const before = readZip(original(name));
-    const after = readZip(entry(name));
+    const after = readZip(entry(name===damaged?name.replace(/\.docx$/u,'-recovered.docx'):name));
     for (const path of paths) assert.deepEqual(after[path], before[path], path);
     return after;
   };

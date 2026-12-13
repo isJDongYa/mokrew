@@ -79,7 +79,10 @@ export function wordStoryTab(tools:OfficeTools, target:WordPageStory, word:Field
     const value = records(section[story === 'header'?'headers':'footers']).find(v=>v.type === target.type);
     const inherited = index > 0 && (!value || value.inherited === true);
     const action = tools.command(name,inherited?'link':'unlink',index>0 ? command(inherited?'independent':'link',{story}) : undefined,{pressed:inherited});
-    action.title = tools.label(index<=0?['首节没有前一节','No previous section']:inherited?['继承上一节','Inherited from previous section']:['本节独立','Independent']);
+    const excerpt = records(value?.blocks).map(block=>String(block.text??'')).join(' ').trim().slice(0,80);
+    action.title = tools.label(index<=0?['首节没有前一节','No previous section']:inherited
+      ? ['取消链接并保留上一节内容的副本','Unlink and keep a copy of the previous section']
+      : ['链接后将用上一节内容替换本节'+(excerpt?'“'+excerpt+'”':''),'Linking replaces this section’s content'+(excerpt?' “'+excerpt+'”':'')]);
     return action;
   };
   const layout = object(section.pageLayout);

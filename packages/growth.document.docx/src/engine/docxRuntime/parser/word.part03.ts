@@ -636,7 +636,7 @@ function registerContentControl(element, context, sourcePartPath, location) {
         ...optional('title', wordAttribute(directWordChild(properties, 'alias'), 'val')),
         ...optional('tag', wordAttribute(directWordChild(properties, 'tag'), 'val')),
         type,
-        text: content ? type === 'rich-text' ? richWordControlText(content).replace(/\n$/u, '') : visibleText(content) : '',
+        text: content ? type === 'rich-text' ? controlStoryText(content) : visibleText(content) : '',
         ...location,
         ...optional('lock', lock === 'sdtLocked'
             ? 'control'
@@ -646,7 +646,7 @@ function registerContentControl(element, context, sourcePartPath, location) {
                     ? 'both'
                     : undefined),
         ...(textProperties && onOffAttribute(textProperties, 'multiLine') ? { multiline: true } : {}),
-        ...(directWordChild(properties, 'showingPlcHdr') ? { showingPlaceholder: true } : {}),
+        ...(wordToggleEnabled(directWordChild(properties, 'showingPlcHdr')) ? { showingPlaceholder: true } : {}),
         ...(date ? { date: {
             ...optional('fullDate', wordAttribute(date, 'fullDate')),
             ...optional('format', wordAttribute(directWordChild(date, 'dateFormat'), 'val')),
@@ -690,6 +690,14 @@ function registerContentControl(element, context, sourcePartPath, location) {
     };
     context.contentControls.push(control);
     return control;
+}
+
+function controlStoryText(content) {
+    const result=richWordControlText(content);
+    // Only the closing paragraph contributes a synthetic newline. An inline
+    // control ending in an authored break must expose that break to readers.
+    const last=childOoxmlElements(content).at(-1);
+    return last && isWord(last,'p') ? result.replace(/\n$/u,'') : result;
 }
 
 function richWordControlText(element) {

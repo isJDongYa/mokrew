@@ -5,6 +5,7 @@ import { docxReadingOrder } from './readingOrder.js';
 import { currentDocxLayout, matchingDocxLayout, readDocxLayout } from './layout.js';
 import { graphemeBoundary, graphemePageEnd, splitsCharacter } from './textPositions.js';
 import { docxRead, docxStage } from '../diagnostics.js';
+import { wordLogicalGrid } from './tableGrid.js';
 import { wordStories } from './wordStories.js';
 import { createHash } from 'node:crypto';
 import { docxObjectScopes, readDocxAgentObjects } from './agentObjects.js';
@@ -218,7 +219,9 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
 }
 
 function readTable(table: Table, offset: number, limit: number, column?: number) {
+  const {slots,problems} = wordLogicalGrid(table);
   return {
+    ...(problems.length ? { gridIssues:problems.slice(0,100), gridIssueCount:problems.length } : {}),
     table: summarizeBlock(table),
     ...arrayPage(table.rows, offset, limit, (row, index) => ({
       id: row.id, row: index + 1, gridBefore: row.gridBefore, gridAfter: row.gridAfter,
@@ -226,6 +229,7 @@ function readTable(table: Table, offset: number, limit: number, column?: number)
         || column > cell.gridColumnIndex && column <= cell.gridColumnIndex + (cell.colSpan ?? 1))
         .map(cell => ({
           id: cell.id, column: cell.gridColumnIndex + 1, colSpan: cell.colSpan, verticalMerge: cell.verticalMerge,
+          masterCellId: slots.get(cell.id)?.masterCellId, rowSpan: slots.get(cell.id)?.rowSpan,
           blockCount: cell.blocks.length, firstBlock: cell.blocks[0] && summarizeBlock(cell.blocks[0]),
         })),
     })),
@@ -264,10 +268,14 @@ function *walkSelected(ast: DocxReadAst, storyId?: string): Generator<LocatedNod
 // Index only the requested story. The index belongs to a single immutable
 // snapshot. A revision with new blocks cannot hit an old table or cell.
 type Lookup = Map<string,LocatedNode | null>;
-const addresses = new WeakMap<DocxReadAst,Map<string,Lookup>>();
+// Header/footer blocks can be shared across many immutable body edits. Their
+// lookup locations depend on the part and story ID, never on the body version.
+const addresses = new WeakMap<object,Map<string,Lookup>>();
 function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normalized:string, signal?:AbortSignal) {
   const storyKey = storyId ?? '';
-  const byStory = addresses.get(ast) ?? new Map<string,Lookup>();
+  const parts = storyId && /^word:story:(header|footer):/u.test(storyId) ? storyIndex(ast).blocks.get(storyId) : undefined;
+  const owner = parts && Object.isFrozen(parts) ? parts : ast;
+  const byStory = addresses.get(owner) ?? new Map<string,Lookup>();
   let nodes = byStory.get(storyKey);
   if (!nodes) {
     nodes = new Map();
@@ -280,11 +288,11 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
     signal?.throwIfAborted();
     if (Object.isFrozen(ast)) {
       byStory.set(storyKey,nodes);
-      addresses.set(ast,byStory);
+      addresses.set(owner,byStory);
     }
   } else docxStage('query-hit',kind);
   const result = nodes.get(kind + '/' + normalized);
-  if (result === null) throw new Error('当前 Word AST 的节点 ID 不唯一，请重新定位');
+  if (result === null) throw Object.assign(new Error('当前 Word AST 的节点 ID 不唯一，请重新定位'),{code:'docx-ambiguous-reference'});
   return result;
 }
 
@@ -302,6 +310,31 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
   if (scope === 'resources') {
     const preview = (ast as unknown as { preview: { resources: Record<string, Fields> } }).preview;
     for (const [path, resource] of Object.entries(preview.resources)) items.push({ ...resource, id: resource.id ?? path, path });
+  } else if (scope === 'revisions') {
+    const ownership = new Map<string,Fields[]>();
+    const add = (owner:Fields,location:Fields) => {
+      if (!Array.isArray(owner.reviewMarkers)) return;
+      for (const marker of owner.reviewMarkers) {
+        const key = marker.type + '/' + marker.id;
+        const locations = ownership.get(key) ?? [];
+        locations.push(location);
+        ownership.set(key,locations);
+      }
+    };
+    for (const entry of walkBody(ast.word)) {
+      if (entry.kind !== 'table') continue;
+      const tableId = entry.node.id;
+      add(entry.node,{tableId});
+      for (const row of entry.node.rows) {
+        const rowId = row.id;
+        add(row,{tableId,rowId});
+        for (const cell of row.cells) add(cell,{tableId,rowId,cellId:cell.id});
+      }
+    }
+    for (const revision of word.revisions ?? []) {
+      const locations = ownership.get(revision.type + '/' + revision.id);
+      items.push(locations ? {...revision,locations} : {...revision});
+    }
   } else if (scope === 'drawings' || scope === 'equations') {
     for (const entry of walkSelected(ast, '*')) {
       if (entry.kind !== 'paragraph') continue;
@@ -320,7 +353,8 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     return { item: selected[0] };
   }
   return arrayPage(items, offset, limit, item => pickProperties(item, ['id', 'name', 'type', 'mimeType', 'path', 'text',
-    'partPath', 'storyId', 'paragraphId', 'startParagraphId', 'endParagraphId', 'startOffset', 'endOffset', 'drawingKind', 'resourceId']));
+    'partPath', 'storyId', 'paragraphId', 'startParagraphId', 'endParagraphId', 'startOffset', 'endOffset', 'drawingKind', 'resourceId',
+    'author','date','pairedRevisionId','moveName','locations']));
 }
 
 const styleHashes = new WeakMap<object, string>();

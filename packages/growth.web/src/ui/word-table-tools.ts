@@ -250,7 +250,7 @@ export function wordTableMergeTarget(target: WordSelection) {
   if (grid[bottom + 1]?.some(item => item.cell.verticalMerge === 'continue' && tail.some(prior =>
     prior.start === item.start && prior.end === item.end && ['continue', 'restart'].includes(String(prior.cell.verticalMerge))))) return;
   const primary = head[0]?.cell.id;
-  if (typeof primary === 'string') return { primary, top, bottom, cells:rows.flat().map(item=>item.cell).filter(cell=>cell.verticalMerge!=='continue'), command: { kind: 'word.mergeTableCells', tableId, ...range } };
+  if (typeof primary === 'string') return { primary, top, bottom, cells:rows.flat().map(item=>item.cell).filter(cell=>cell.verticalMerge!=='continue'), command: { kind: 'word.mergeTableCells', tableId, ...range, cellIds:rows.flat().map(item=>item.cell.id) } };
 }
 
 export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelection, word: Fields,

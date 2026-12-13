@@ -2,7 +2,7 @@ import { wordPageAt, type WordPageFragment } from '@mokrew/document/docx/paginat
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
 import { records, stringValue, type Fields } from '../../office-ribbon.js';
 
-export function wordFieldPagination(pages: readonly HTMLElement[], sections: readonly Fields[]) {
+function pageSections(pages: readonly HTMLElement[], sections: readonly Fields[]) {
   const counts = new Map<string, number>();
   for (const page of pages) {
     const ids = new Set([page.dataset.wordSection ?? '', ...Array.from(page.querySelectorAll<HTMLElement>('.word-section-flow[data-word-section]'),
@@ -10,6 +10,14 @@ export function wordFieldPagination(pages: readonly HTMLElement[], sections: rea
     for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   const sectionIndices = new Map(sections.map((section, index) => [stringValue(section.id), index + 1]));
+  return { counts, sectionIndices };
+}
+
+export function wordFieldPagination(pages: readonly HTMLElement[], sections: readonly Fields[]) {
+  return paragraphPositions(pages, pageSections(pages, sections));
+}
+
+function paragraphPositions(pages: readonly HTMLElement[], { counts, sectionIndices }: ReturnType<typeof pageSections>) {
   type Position = { label: string; section: number; sectionPages: number; physical: number };
   const paragraphs: Record<string, Position> = Object.create(null);
   const fields: Record<string, Position> = Object.create(null);
@@ -39,7 +47,8 @@ export function paintWordReferencePageFields(pages: readonly HTMLElement[], word
   const markers = pages.flatMap(page => Array.from(page.querySelectorAll<HTMLElement>(
     '[data-word-page-field="PAGEREF"],[data-word-page-field="SECTION"],[data-word-page-field="SECTIONPAGES"]')));
   if (!markers.length) return;
-  const pagination = wordFieldPagination(pages, records(word.sections));
+  const sections = pageSections(pages, records(word.sections));
+  let pagination: ReturnType<typeof paragraphPositions> | undefined;
   const anchors = new Map(records(word.bookmarks).map(anchor => [stringValue(anchor.name).toLowerCase(), anchor]));
   for (const marker of markers) {
     const command = marker.dataset.wordPageField;
@@ -48,12 +57,17 @@ export function paintWordReferencePageFields(pages: readonly HTMLElement[], word
       if (/\\p(?:\s|$)/iu.test(instruction)) continue;
       const match = /^PAGEREF\s+(?:"([^"]+)"|([^\s\\]+))/iu.exec(instruction);
       const anchor = match && anchors.get((match[1] ?? match[2] ?? '').toLowerCase());
-      const position = anchor && wordPageAt(pagination, stringValue(anchor.startParagraphId), Number(anchor.startOffset ?? 0));
+      if (!anchor) continue;
+      pagination ??= paragraphPositions(pages, sections);
+      const position = wordPageAt(pagination, stringValue(anchor.startParagraphId), Number(anchor.startOffset ?? 0));
       if (position) marker.textContent = position.label;
     } else {
-      const id = marker.closest<HTMLElement>('p[data-paragraph]')?.dataset.paragraph;
-      const position = pagination.fields[marker.dataset.wordFieldId ?? ''] ?? (id && pagination.paragraphs[id]);
-      if (position) marker.textContent = String(command === 'SECTION' ? position.section : position.sectionPages);
+      // A shared header or footer has one AST field but a distinct rendering
+      // per physical page. The nearest section also covers continuous breaks.
+      const id = marker.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection;
+      if (id === undefined) continue;
+      const value = (command === 'SECTION' ? sections.sectionIndices : sections.counts).get(id);
+      if (value !== undefined) marker.textContent = String(value);
     }
   }
 }

@@ -282,3 +282,49 @@ test('Strict DOCX creates Strict chart and worksheet parts without adding new sc
   assert.deepEqual([schema.family, schema.checkedParts, schema.invalidParts, schema.issueCount], ['strict', 1, 0, 0], JSON.stringify(schema));
   save('docx-37-strict-chart-reopen', saved);
 });
+
+
+test('DOCX-K-169 cancelling workbook and relationship transactions never publishes a partial chart',async()=>{
+  const {channel}=await import('node:diagnostics_channel');
+  const engine=channel('mokrew.docx.engine'),evidence=[];
+  const add={kind:'word.insertChart',title:'Independent report',chartType:'pie',
+    series:[{name:'Amounts',categories:['West','East'],values:[3,8]}],
+    afterParagraphId:original().ast().word.blocks.find(block=>block.text?.startsWith('Batch 33')).id};
+  for(const [stage,command] of [['project-document',editSeries({values:[40,44,57]})],
+    ['project-document',add],['command-changed',add]]){
+    const controller=new AbortController(),s=original();
+    const before=s.ast(), state=s.state(),events=[];
+    const listen=e=>{events.push(e.stage);if(e.stage===stage)controller.abort()};
+    engine.subscribe(listen);
+    try {
+      assert.throws(()=>s.apply(command,{signal:controller.signal}),{name:'AbortError'});
+    } finally {engine.unsubscribe(listen)}
+    assert.ok(events.includes(stage)&&!events.includes('publish'));
+    assert.strictEqual(s.ast(),before);
+    assert.deepEqual(s.state(),state);
+    assert.deepEqual(s.serialize(),input);
+    const receipt=s.apply(command);
+    assert.ok(receipt.changed);
+    const changed=s.ast();
+    assert.ok(s.undo());assert.strictEqual(s.ast(),before);
+    assert.ok(s.redo());assert.strictEqual(s.ast(),changed);
+    const bytes=s.save();
+    s.close();
+    const cold=open(name,bytes);
+    if(command===add){
+      const fresh=drawings(cold).find(d=>d.chart.title===add.title);
+      assert.ok(fresh);
+      assert.deepEqual(fresh.chart.plots[0].series[0].values,[3,8]);
+      assert.ok(cold.readPart(fresh.partPath).length);
+      const workbook=fresh.chart.workbook.partPath;
+      assert.notEqual(workbook,workbookPart);
+      assert.deepEqual(readChartWorkbookValues(cold.readPart(workbook),fresh.chart.plots[0].series[0].valueFormula,2),[3,8]);
+    } else {
+      assert.deepEqual(series(cold).values,[40,44,57]);
+      assert.deepEqual(readChartWorkbookValues(cold.readPart(workbookPart),oldRange,3),[40,44,57]);
+    }
+    cold.close();
+    evidence.push({stage,command:command.kind,events,parts:receipt.changedParts});
+  }
+  if(output){mkdirSync(output,{recursive:true});writeFileSync(join(output,'cancellation.json'),JSON.stringify(evidence,null,2))}
+});

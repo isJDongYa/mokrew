@@ -155,6 +155,7 @@ export function editDocxParts(
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   command: { kind: string },
   clock?: { now: () => Date },
+  importCache?: Map<string, unknown>,
 ) {
   if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
   const resources = new Map(sourceEntries);
@@ -212,6 +213,7 @@ export function editDocxParts(
     return part;
   };
   const partChanges = {
+    importCache,
     documentPart: ast.mainPart.path,
     createWorkbook(path: string, series: readonly OfficeChartSeriesData[], strict: boolean) {
       if (entries.has(path)) throw new Error('Chart workbook path already exists');

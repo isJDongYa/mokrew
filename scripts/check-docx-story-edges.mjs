@@ -1,0 +1,463 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { readDocxAgentView } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/agentView.js';
+
+const input = join(resolve(process.argv[2] ?? process.env.MOKREW_TEST1_DIR), '__echoink_document_fixtures__', 'docx');
+const output = process.argv[3] && resolve(process.argv[3]);
+function artifact(name, value) {
+  if (!output) return;
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, name), name.endsWith('.json') ? JSON.stringify(value, null, 2) : value);
+}
+function* elements(node, name) {
+  if (node.name?.localName === name) yield node;
+  for (const child of node.children ?? []) yield* elements(child, name);
+}
+function* paragraphs(blocks) {
+  for (const block of blocks) {
+    if (block.type === 'paragraph') yield block;
+    for (const row of block.rows ?? []) for (const cell of row.cells) yield* paragraphs(cell.blocks);
+  }
+}
+const query = (session, selector, key) => readDocxAgentView(session.ast(), selector, key).word;
+const text = (session, id) => query(session, {scope:'paragraph', id}).text;
+
+const fixture = name => readFileSync(join(input,name));
+const load = name => open(name,fixture(name));
+const getParagraphs = s => Array.from(paragraphs(s.ast().word.blocks));
+const short = 'docx-04-multilingual-formatting.docx';
+const grid = 'docx-43-east-canal-shift-register.docx';
+function roundTrip(s,name,inspect) {
+  const after=s.ast();
+  inspect(s);
+  assert.equal(s.undo(),true);
+  assert.notStrictEqual(s.ast(),after);
+  assert.equal(s.redo(),true);
+  assert.strictEqual(s.ast(),after);
+  inspect(s);
+  const bytes=s.save();
+  assert.equal(s.state().dirty,false);
+  s.close();
+  artifact(name,bytes);
+  const cold=open(name,bytes);
+  try { inspect(cold) } finally { cold.close() }
+}
+import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
+import {createHash} from 'node:crypto';
+import { readDocxReference } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/selectionReference.js';
+import { rememberDocxLayout } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/layout.js';
+import { channel } from 'node:diagnostics_channel';
+const hash=obj=>createHash('sha256').update(JSON.stringify(obj)).digest('hex');
+const sections='docx-11-section-caret.docx';
+const reservoir='docx-20-reservoir-table-register.docx';
+const edit=(p,startOffset,endOffset,text)=>({kind:'word.editTextSelection',paragraphId:p.id,startOffset,endOffset,text});
+const picture=(p,offset)=>({kind:'word.insertImage',paragraphId:p.id,offset,fileName:'test-route.png',mimeType:'image/png',
+  width:32,height:18,base64:fixture('docx-72-berth-route.png').toString('base64')});
+const nextId='word:para:71310009';
+const split=(p,i)=>({kind:'word.splitAtSelection',paragraphId:p.id,startOffset:i,endOffset:i,newParagraphId:nextId});
+const joinParagraphs=p=>({kind:'word.joinParagraphs',paragraphId:p.id,nextParagraphId:nextId});
+const blocks=s=>s.ast().word.blocks;
+const native=(s,kind)=>Array.from(elements(s.ast().mainPart.tree,kind));
+const tableOf=s=>blocks(s).find(b=>b.rows);
+function checkpoint(s,command) {
+  const before=s.ast();
+  const receipt=s.apply(command);
+  assert.equal(receipt.changed,true);
+  const after=s.ast();
+  assert.equal(s.undo(),true);
+  assert.strictEqual(s.ast(),before);
+  assert.equal(s.redo(),true);
+  assert.strictEqual(s.ast(),after);
+  return receipt;
+}
+function denied(s,command,reason) {
+  const before=s.ast(), state=s.state();
+  assert.throws(()=>s.apply(command),reason);
+  assert.strictEqual(s.ast(),before);
+  assert.deepEqual(s.state(),state);
+}
+
+
+const separate='docx-90-spillway-separate-stories.docx';
+const reviewed='docx-81-spillway-review-count-and-anchors.docx';
+const cabinet='docx-22-relay-cabinet-stories.docx';
+const variants='docx-69-tidal-intake-headers.docx';
+const notes='docx-12-footnotes-across-pages.docx';
+const revisions=['docx-25-relief-valve-review.docx','docx-26-tide-gate-revision-batches.docx'];
+const timestamp='2026-12-13T08:00:00Z';
+const story=(doc,kind,slot)=>query(doc,{scope:'stories'}).items.find(v=>v.kind===kind&&(!slot||v.references.some(r=>r.slot===slot)));
+
+test('DOCX-K-022/072/095 one common text in body, cell, header and text box uses four distinct addresses',()=>{
+  const s=load(separate),body=blocks(s)[0],section=s.ast().word.sections[0];
+  checkpoint(s,{kind:'word.insertTable',afterParagraphId:body.id,rows:2,columns:2});
+  const cell=tableOf(s).rows[0].cells[0].blocks[0];
+  const header=story(s,'header'),box=story(s,'text-box');
+  const targets=[body,cell,...[header,box].map(st=>query(s,{scope:'stories',id:st.id}).items[0])];
+  const storyIds=['word:story:body','word:story:body',header.id,box.id];
+  const selectors=targets.map((t,i)=>({scope:'paragraph',storyId:storyIds[i],id:t.id}));
+  const read=doc=>selectors.map(q=>query(doc,q).text);
+  const replace=(index,startOffset,endOffset,text)=>{
+    const range={startOffset,endOffset,text};
+    if(index<2)return edit(targets[index],startOffset,endOffset,text);
+    if(index===2)return {kind:'word.editPageStory',sectionId:section.id,story:'header',type:'default',action:'editRange',paragraph:0,...range};
+    return {kind:'word.editTextBoxParagraph',drawingId:box.frames[0].drawingId,paragraphIndex:0,...range};
+  };
+  const same='唯一试词，中文。',originalCount=blocks(s).length;
+  const values=read(s);
+  for(let i=0;i<4;i++){
+    checkpoint(s,replace(i,0,values[i].length,same));
+    values[i]=same;
+    assert.deepEqual(read(s),values);
+  }
+  const hits=doc=>query(doc,{scope:'search',storyId:'*',query:same}).items;
+  const all=hits(s);
+  assert.equal(all.length,4);
+  assert.equal(new Set(all.map(h=>h.storyId+'/'+h.paragraphId)).size,4);
+  assert.ok(all.some(h=>h.cellId===tableOf(s).rows[0].cells[0].id));
+  assert.deepEqual(header.references.map(r=>r.inherited),[false,true]);
+  for(const storyId of new Set(storyIds))assert.equal(query(s,{scope:'search',storyId,query:same}).items.length,
+    storyIds.filter(id=>id===storyId).length);
+  for(let i=0;i<4;i++){
+    const n=same.length;
+    checkpoint(s,replace(i,n,n,'\n'));
+    assert.equal(read(s)[i],same+'\n');
+    checkpoint(s,replace(i,n,n+1,''));
+    checkpoint(s,replace(i,0,2,'区'+i));
+    values[i]='区'+i+same.slice(2);
+    assert.deepEqual(read(s),values);
+    assert.equal(hits(s).length,3-i);
+    assert.equal(blocks(s).length,originalCount);
+  }
+  roundTrip(s,'k072-targets.docx',doc=>{assert.deepEqual(read(doc),values);assert.equal(blocks(doc).length,originalCount)});
+  artifact('story-addresses.json',{selectors,all,values});
+});
+
+test('DOCX-K-042 a bold cell invalidates one paragraph and reuses the separate header index',()=>{
+  const s=load(cabinet),t=tableOf(s),p=t.rows[1].cells[0].blocks[0],h=story(s,'header');
+  const selector={scope:'paragraph',storyId:h.id,id:query(s,{scope:'stories',id:h.id}).items[0].id};
+  const prior=query(s,selector), old=s.ast(), events=[];
+  const engine=channel('mokrew.docx.engine'), watch=e=>events.push(e.stage);
+  engine.subscribe(watch);
+  try {
+    const result=s.apply({kind:'word.setRunFormat',paragraphId:p.id,startOffset:0,endOffset:1,format:{bold:true}});
+    assert.deepEqual(result.changedNodeIds,[p.meta.nodeId]);
+    assert.deepEqual(query(s,selector),prior);
+    assert.strictEqual(old.word.sections,s.ast().word.sections);
+    assert.equal(events.filter(e=>e==='project-paragraph').length,1);
+    assert.ok(events.includes('query-hit') && !events.includes('index-nodes') && !events.includes('project-document'));
+    const after=tableOf(s);
+    assert.strictEqual(t.rows[0],after.rows[0]);
+    assert.strictEqual(t.rows[1].cells[1],after.rows[1].cells[1]);
+  } finally {engine.unsubscribe(watch)}
+  roundTrip(s,'k042-cell.docx',doc=>{
+    assert.equal(tableOf(doc).rows[1].cells[0].blocks[0].runs[0].bold,true);
+    assert.equal(query(doc,selector).text,prior.text);
+  });
+  artifact('header-cache.json',{events,selector});
+});
+
+test('DOCX-K-074/203 bookmark and comment identity survive cold open, conflicting IDs never select the first match',()=>{
+  const s=load(reviewed),p=blocks(s)[1];
+  checkpoint(s,{kind:'word.addComment',startParagraphId:p.id,endParagraphId:p.id,startOffset:5,endOffset:9,
+    text:'核对',author:'QA',date:timestamp});
+  const anchored=(doc,value)=>{
+    const [comment]=doc.ast().word.comments;
+    assert.ok(comment && comment.referenceParagraphId===comment.endParagraphId);
+    assert.equal(text(doc,comment.startParagraphId).slice(comment.startOffset,comment.endOffset),value);
+    for(const tag of ['commentRangeStart','commentRangeEnd','commentReference']) {
+      const matches=native(doc,tag);
+      assert.equal(matches.length,1);
+      assert.equal(matches[0].attributes.find(a=>a.name.localName==='id').value,comment.id);
+    }
+  };
+  for(const [i,expect] of [[0,'blue'],[7,'bXlue'],[14,'bXlue']]){
+    checkpoint(s,edit(p,i,i,'X'));
+    anchored(s,expect);
+  }
+  const snapshot=s.serialize(),cold=open(reviewed,snapshot);
+  anchored(cold,'bXlue');
+  cold.close();
+  checkpoint(s,edit(p,0,text(s,p.id).length,''));
+  anchored(s,'');
+  checkpoint(s,{kind:'word.joinParagraphs',paragraphId:blocks(s)[0].id,nextParagraphId:p.id});
+  roundTrip(s,'k203-collapsed.docx',doc=>anchored(doc,''));
+  const book=load('docx-16-character-formatting.docx');
+  const mark=book.ast().word.bookmarks[0];
+  const quoted=text(book,mark.startParagraphId).slice(mark.startOffset,mark.endOffset);
+  assert.ok(quoted);
+  checkpoint(book,{kind:'word.insertParagraph',text:quoted});
+  roundTrip(book,'k074-bookmark.docx',doc=>{
+    const m=doc.ast().word.bookmarks.find(b=>b.name===mark.name && b.id===mark.id);
+    assert.equal(text(doc,m.startParagraphId).slice(m.startOffset,m.endOffset),quoted);
+  });
+  const files=unzipSync(fixture(reviewed)),key='word/document.xml';
+  const raw=strFromU8(files[key]),first=raw.match(/<w:p w14:paraId="00008101"[\s\S]*?<\/w:p>/u)[0];
+  files[key]=strToU8(raw.replace(first,first+first));
+  const duplicate=open(reviewed,zipSync(files)),a=blocks(duplicate)[0];
+  const point={paragraphId:a.id,offset:1},reason={code:'docx-ambiguous-reference'};
+  assert.equal(blocks(duplicate)[1].text,a.text);
+  assert.throws(()=>readDocxReference(duplicate.ast(),{format:'docx',start:point,end:point},true),reason);
+  assert.throws(()=>text(duplicate,a.id),reason);
+  denied(duplicate,edit(a,0,0,'误写'),reason);
+  duplicate.close();
+});
+
+test('DOCX-K-189/190 section slots resolve to a single source, detaching and relinking are reversible',()=>{
+  const s=load(cabinet), footer=doc=>doc.ast().word.sections.map(sec=>sec.footers.find(f=>f.type==='default'));
+  const base=footer(s)[0].blocks[0].text;
+  const action=(action,extra={})=>({kind:'word.editPageStory',action,story:'footer',sectionId:'word:section:1',type:'default',...extra});
+  assert.equal(footer(s)[1].inherited,true);
+  checkpoint(s,action('independent'));
+  assert.notEqual(footer(s)[0].partPath,footer(s)[1].partPath);
+  checkpoint(s,action('setText',{paragraph:0,slot:0,text:'第二节'}));
+  assert.equal(footer(s)[0].blocks[0].text,base);
+  const independent=footer(s)[1].blocks[0].text;
+  assert.ok(independent.startsWith('第二节'));
+  checkpoint(s,action('link'));
+  assert.ok(s.undo());
+  assert.equal(footer(s)[1].blocks[0].text,independent);
+  assert.ok(s.redo());
+  roundTrip(s,'k190-relinked.docx',doc=>{
+    assert.equal(footer(doc)[1].inherited,true);
+    assert.deepEqual(footer(doc).map(v=>v.blocks[0].text),[base,base]);
+  });
+  const d=load(variants), sec=d.ast().word.sections[0],sectionId=sec.id;
+  const headers=doc=>doc.ast().word.sections.map(sec=>sec.headers.map(h=>[h.type,h.partPath,h.blocks[0].text,h.inherited]));
+  const prior=headers(d);
+  for(const type of ['first','even','default'])assert.deepEqual(story(d,'header',type).references.map(r=>r.inherited),[false,true]);
+  const cases=[];
+  for(const enabled of [false,true]){
+    for(const action of ['firstPage','oddEven']) checkpoint(d,{kind:'word.editPageStory',action,sectionId,enabled});
+    assert.deepEqual(headers(d),prior);
+    assert.equal(d.ast().word.evenAndOddHeaders,enabled);
+    assert.equal(d.ast().word.sections[0].differentFirstPage,enabled);
+    const key=d.state().id+':'+d.state().revision;
+    const pages=d.ast().word.sections.flatMap(sec=>['first','even','default'].map((slot,i)=>({
+      label:String(i+1),sectionId:sec.id,spans:[],storyType:(i===0&&sec.differentFirstPage)||(i===1&&enabled)?slot:'default'})));
+    rememberDocxLayout(d.ast(),key,{serial:d.state().revision,environment:'stories',pages});
+    for(const [i,page] of pages.entries()){
+      const view=query(d,{scope:'page',page:i+1},key);
+      const h=view.stories.find(st=>st.kind==='header');
+      assert.equal(h.slot,page.storyType);
+      assert.equal(h.inherited,i>=3);
+      assert.equal(h.sourceSectionId,sectionId);
+      assert.equal(story(d,'header',page.storyType).references[i>=3?1:0].sourceSectionId,sectionId);
+      assert.equal(h.storyId,story(d,'header',page.storyType).id);
+      cases.push({enabled,page:i+1,...h});
+    }
+  }
+  roundTrip(d,'k189-restored.docx',doc=>assert.deepEqual(headers(doc),prior));
+  artifact('story-instances.json',cases);
+});
+
+
+test('DOCX-K-192 note anchor moves as one object without replacing the note or special IDs',()=>{
+  const s=load(notes), type='footnote',from=blocks(s)[1],target=blocks(s)[2], value='核对水位';
+  const ids=doc=>doc.ast().word.footnotes.map(n=>n.id);
+  const before=ids(s), special=s.ast().word.noteSpecialStories.map(n=>n.id);
+  checkpoint(s,{kind:'word.insertNote',noteType:type,paragraphId:from.id,offset:3,text:value});
+  const noteId=ids(s).find(id=>!before.includes(id));
+  assert.ok(noteId && !special.includes(noteId));
+  const check=(doc,expected)=>{
+    const refs=getParagraphs(doc).filter(p=>p.runs.some(r=>r.noteReference?.noteId===noteId && r.noteReference.noteType===type));
+    const stories=doc.ast().word.footnotes.filter(n=>n.id===noteId);
+    assert.deepEqual(refs.map(r=>r.id),expected?[expected]:[]);
+    assert.deepEqual(stories.map(n=>n.paragraphId),expected?[expected]:[]);
+    if(expected)assert.ok(stories[0].text.includes(value));
+    assert.deepEqual(doc.ast().word.noteSpecialStories.map(n=>n.id),special);
+  };
+  check(s,from.id);
+  const command={kind:'word.updateNote',noteType:type,noteId,moveTo:{paragraphId:target.id,offset:4}};
+  denied(s,{...command,moveTo:{paragraphId:target.id,offset:target.text.length+1}},/destination/u);
+  const content=s.readPart('word/footnotes.xml');
+  const moved=checkpoint(s,command);
+  assert.deepEqual(moved.changedParts,[s.ast().mainPart.path]);
+  assert.deepEqual(s.readPart('word/footnotes.xml'),content);
+  check(s,target.id);
+  const cold=open(notes,s.serialize());
+  check(cold,target.id);
+  cold.close();
+  checkpoint(s,{kind:'word.deleteNote',noteType:type,noteId});
+  assert.ok(s.undo());check(s,target.id);assert.ok(s.redo());
+  roundTrip(s,'k192-notes.docx',doc=>{check(doc);assert.deepEqual(ids(doc),before)});
+});
+
+test('DOCX-K-199/200/202 revision ownership, view-specific queries and independent resolution',()=>{
+  const evidence=[];
+  const content=word=>Array.from(paragraphs(word.blocks),p=>p.text);
+  for(const name of revisions) {
+    const s=load(name), source=s.ast(), w=source.word, state=s.state();
+    const summaries=query(s,{scope:'revisions',limit:100}).items;
+    assert.equal(summaries.length,w.revisions.length);
+    const nativeIds=new Set(['ins','del','moveFrom','moveTo','rPrChange','pPrChange'].flatMap(tag=>
+      native(s,tag).map(node=>node.attributes.find(a=>a.name.localName==='id')?.value)));
+    assert.equal(new Set(summaries.map(r=>r.id)).size,summaries.length);
+    for(const revision of w.revisions){
+      const r=summaries.find(item=>item.id===revision.id);
+      assert.ok(r.author && r.author===revision.author && r.type===revision.type && r.date===revision.date);
+      assert.ok(nativeIds.has(r.id));
+      assert.ok(r.paragraphId || r.locations?.every(l=>l.tableId && l.rowId));
+      if(r.pairedRevisionId)assert.equal(summaries.find(m=>m.id===r.pairedRevisionId).pairedRevisionId,r.id);
+    }
+    const deleted=w.revisions.find(r=>r.type==='delete').text.trim();
+    for(const mode of ['final','original','markup','original','final']) {
+      const expected=mode!=='final';
+      const view=s.reviewAst(mode);
+      const answer=s.read({scope:'search',query:deleted,reviewMode:mode}).word;
+      assert.equal(answer.items.length>0,expected);
+      assert.equal(content(view.word).join('\n').includes(deleted),expected);
+      assert.strictEqual(s.ast(),source);
+      assert.deepEqual(s.state(),state);
+    }
+    const ids=w.revisions.filter(r=>r.type!=='move-to'||!r.pairedRevisionId).map(r=>r.id);
+    for(const resolution of ['accept','reject']) {
+      const expected=content(s.reviewAst(resolution==='accept'?'final':'original').word);
+      for(const group of [true,false]){
+        const d=load(name),original=d.ast();
+        const commands=group?[{kind:'word.resolveRevisions',resolution,scope:{ids}}]:
+          ids.map(revisionId=>({kind:'word.resolveRevision',revisionId,resolution}));
+        for(const c of commands)checkpoint(d,c);
+        const check=doc=>{
+          assert.deepEqual(content(doc.ast().word),expected);
+          assert.equal(doc.ast().word.revisions.length,0);
+        };
+        check(d);
+        for(const c of commands)assert.ok(d.undo());
+        assert.strictEqual(d.ast(),original);
+        assert.deepEqual(d.ast().word.revisions,w.revisions);
+        for(const c of commands)assert.ok(d.redo());
+        roundTrip(d,'k202-'+resolution+'-'+(group?'group-':'single-')+name,check);
+        evidence.push({name,resolution,group,ids,expected:hash(expected),summaries});
+      }
+    }
+    checkpoint(s,{kind:'word.insertParagraph',text:'独立尾段'});
+    roundTrip(s,'k199-retained-'+name,doc=>{
+      assert.deepEqual(doc.ast().word.revisions.map(r=>[r.id,r.type,r.author,r.date,r.pairedRevisionId]),
+        w.revisions.map(r=>[r.id,r.type,r.author,r.date,r.pairedRevisionId]));
+    });
+  }
+  artifact('revision-ownership.json',evidence);
+});
+
+
+
+test('DOCX-K-210 an authored prompt is distinct from user content after saving and clearing',async()=>{
+  const name='mokrew-docx-visual-placeholder-20261210-01.docx',s=load(name);
+  const control=doc=>doc.ast().word.contentControls[0];
+  const {text:prompt,contentControlId}=control(s);
+  assert.equal(control(s).showingPlaceholder,true);
+  const fill=value=>({kind:'word.updateContentControl',contentControlId,value});
+  checkpoint(s,fill('中文输入'));
+  assert.equal(control(s).text,'中文输入');
+  assert.ok(!control(s).showingPlaceholder);
+  const file=s.save();s.close();
+  const cold=open(name,file);
+  const glossary=control(cold).placeholderDocumentPart;
+  assert.ok(glossary);
+  assert.equal(cold.ast().word.glossary.find(entry=>entry.name===glossary).blocks[0].text,prompt);
+  checkpoint(cold,fill(''));
+  assert.equal((await cold.validateSchema()).invalidParts,0);
+  roundTrip(cold,'k210-cleared.docx',doc=>{
+    assert.equal(control(doc).text,prompt);
+    assert.equal(control(doc).showingPlaceholder,true);
+    assert.equal(doc.ast().word.glossary.length,1);
+  });
+  const form=load('docx-06-content-controls.docx');
+  const [,date,menu]=form.ast().word.contentControls;
+  checkpoint(form,{...fill('2024-02-29'),contentControlId:date.contentControlId});
+  assert.equal(form.ast().word.contentControls[1].text,'2024-02-29');
+  checkpoint(form,{...fill(''),contentControlId:date.contentControlId});
+  checkpoint(form,{...fill(''),contentControlId:menu.contentControlId});
+  roundTrip(form,'k210-empty.docx',doc=>{
+    const [a,b,c]=doc.ast().word.contentControls;
+    assert.equal(a.text,'NB-012');
+    assert.equal(b.date?.fullDate,undefined);
+    assert.equal(b.text,'');
+    assert.equal(c.text,'');
+  });
+});
+
+test('DOCX-K-210 an explicit false placeholder flag never captures a previous user value in the glossary',()=>{
+  const name='mokrew-docx-visual-placeholder-20261210-01.docx',parts=unzipSync(fixture(name)),key='word/document.xml';
+  parts[key]=strToU8(strFromU8(parts[key]).replace('<w:showingPlcHdr/>','<w:showingPlcHdr w:val="0"/>')
+    .replace('Type a location here','Former private value'));
+  const s=open(name,zipSync(parts)),first=doc=>doc.ast().word.contentControls[0];
+  assert.equal(first(s).text,'Former private value');
+  assert.ok(!first(s).showingPlaceholder);
+  checkpoint(s,{kind:'word.updateContentControl',contentControlId:first(s).contentControlId,value:'Current'});
+  roundTrip(s,'k210-not-a-prompt.docx',doc=>{
+    assert.equal(first(doc).text,'Current');
+    assert.ok(!first(doc).placeholderDocumentPart);
+    assert.ok(!doc.ast().word.glossary?.length);
+  });
+});
+
+test('DOCX-K-095 body-adjacent regions share selection offsets without creating a body paragraph',()=>{
+  const s=load(separate),body=blocks(s).map(b=>[b.id,b.text]),evidence=[];
+  const sectionId=s.ast().word.sections[0].id;
+  for(const kind of ['footer','footnote','endnote']){
+    const st=story(s,kind),id=query(s,{scope:'stories',id:st.id}).items[0].id;
+    const address={scope:'paragraph',id,storyId:st.id};
+    const value=doc=>query(doc,address).text;
+    const initial=value(s);
+    const cmd=(startOffset,endOffset,text)=>({...(kind==='footer'?{kind:'word.editPageStory',sectionId,story:kind,
+      type:'default',action:'editRange'}:{kind:'word.editNoteRange',noteType:kind,noteId:st.id.split(':').at(-1)}),
+      paragraph:0,startOffset,endOffset,text});
+    const expected=initial.slice(0,1)+'汉。'+initial.slice(1);
+    checkpoint(s,cmd(1,1,'汉。'));assert.equal(value(s),expected);
+    checkpoint(s,cmd(3,3,'\n'));assert.equal(value(s),expected.slice(0,3)+'\n'+expected.slice(3));
+    checkpoint(s,cmd(3,4,''));assert.equal(value(s),expected);
+    evidence.push({address,expected});
+    assert.deepEqual(blocks(s).map(b=>[b.id,b.text]),body);
+  }
+  roundTrip(s,'k095-regions.docx',doc=>{
+    for(const {address,expected} of evidence)assert.equal(query(doc,address).text,expected);
+    assert.deepEqual(blocks(doc).map(b=>[b.id,b.text]),body);
+  });
+  artifact('k095-regions.json',evidence);
+});
+
+test('DOCX-K-095/210 block and inline control ranges preserve rich runs, literal line breaks and neighbors',()=>{
+  const name='docx-06-content-controls.docx',s=load(name);
+  checkpoint(s,{kind:'word.insertContentControl',controlType:'rich-text',title:'受控测试',value:'字号'});
+  const id=s.ast().word.contentControls.at(-1).contentControlId;
+  const cmd=(startOffset,endOffset,text,extra={})=>({kind:'word.updateContentControl',contentControlId:id,
+    range:{startOffset,endOffset,text,...extra}});
+  const current=doc=>query(doc,{scope:'controls',id}).control.text;
+  const bodyCount=blocks(s).length;
+  checkpoint(s,cmd(1,1,'汉。',{format:{bold:true}}));
+  assert.equal(current(s),'字汉。号');
+  checkpoint(s,cmd(1,3,'',{formatOnly:true,format:{color:'#BC330D'}}));
+  checkpoint(s,cmd(3,3,'\n'));assert.equal(current(s),'字汉。\n号');
+  checkpoint(s,cmd(3,4,''));assert.equal(current(s),'字汉。号');
+  const inspect=doc=>{
+    assert.equal(blocks(doc).length,bodyCount);
+    assert.equal(doc.ast().word.contentControls[0].text,'NB-012');
+    assert.equal(current(doc),'字汉。号');
+  };
+  inspect(s);
+  const buffer=s.save(), xml=unzipSync(buffer), path='word/document.xml';
+  const raw=strFromU8(xml[path]);
+  assert.match(raw,/BC330D/u);
+  assert.match(raw,/w:b[ />][\s\S]{0,145}汉。/u);
+  const at=raw.indexOf('</w:sdtContent>',raw.indexOf('受控测试'));
+  assert.ok(at>0);
+  xml[path]=strToU8(raw.slice(0,at)+'<w:p><w:r><w:t>下一段</w:t></w:r></w:p>'+raw.slice(at));
+  const multiple=open(name,zipSync(xml));
+  assert.equal(current(multiple),'字汉。号\n下一段');
+  denied(multiple,cmd(3,6,'跨段'),/within one/u);
+  checkpoint(multiple,cmd(6,6,'甲'));
+  roundTrip(multiple,'k095-two-blocks.docx',doc=>assert.equal(current(doc),'字汉。号\n下甲一段'));
+  roundTrip(s,'k095-control.docx',inspect);
+  const single=unzipSync(fixture(name));
+  const inline=strFromU8(single[path]).replace(/<w:text\s*\/>/u,'<w:richText/>');
+  single[path]=strToU8(inline);
+  const a=open(name,zipSync(single)),control=a.ast().word.contentControls[0];
+  assert.equal(control.type,'rich-text');
+  const n=control.text.length;
+  checkpoint(a,{...cmd(n,n,'\n'),contentControlId:control.contentControlId});
+  roundTrip(a,'k095-inline-newline.docx',doc=>assert.equal(doc.ast().word.contentControls[0].text,'NB-012\n'));
+});

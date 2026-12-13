@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { graphemeBoundary } from '../ast/textPositions.js';
 import { findParagraph } from '../ast/documentTree.js';
 
 const operations = new Set(['word.insertNote', 'word.updateNote', 'word.deleteNote']);
@@ -19,6 +20,20 @@ export function applyDocxNoteCommand(ast, command) {
   const previousReference = run => run.noteReference?.noteType === type && run.noteReference.noteId === command.noteId;
   const markerIndex = paragraph?.runs.findIndex(previousReference) ?? -1;
   if (deleting && markerIndex < 0) throw new Error('DOCX note reference could not be found in its paragraph');
+  if (command.kind === 'word.updateNote' && command.moveTo !== undefined) {
+    const {paragraphId:targetId,offset} = command.moveTo ?? {};
+    const target = typeof targetId === 'string' && findParagraph(ast.word.blocks,targetId)?.paragraph;
+    if (!paragraph || markerIndex < 0 || command.text !== undefined || !target || target.parentContentControlId
+      || paragraph.parentContentControlId || !Number.isSafeInteger(offset) || offset<0 || offset>target.text.length
+      || !graphemeBoundary(target.text,offset)) throw new Error('Invalid DOCX note destination');
+    const origin = paragraph.runs.slice(0,markerIndex).reduce((n,r)=>n+r.text.length,0);
+    const nodeId = 'docx:'+type+':'+before.id;
+    return Object.freeze({ast,changed:true,writeCommand:Object.freeze({...command,fromParagraphId:paragraphId}),
+      changedNodeIds:Object.freeze([...new Set([nodeId,paragraph.meta.nodeId,target.meta.nodeId])]),
+      structuralChanges:Object.freeze([Object.freeze({kind:'move',nodeId,from:paragraphId,to:targetId,offset})]),
+      inverse:Object.freeze({kind:'word.updateNote',noteType:type,noteId:before.id,
+        moveTo:Object.freeze({paragraphId,offset:origin})})});
+  }
   const noteText = deleting ? undefined : validatedNoteText(command.text);
   const noteId = inserting ? nextNoteId(notes, ast.word.noteSpecialStories, type) : before.id;
   const after = deleting ? undefined : noteStory(noteId, noteText, paragraphId, type);

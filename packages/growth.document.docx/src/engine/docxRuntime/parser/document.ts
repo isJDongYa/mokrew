@@ -10,11 +10,12 @@ import { docxXmlSourceCharacters, readDocxXmlPart } from './xmlPart.js';
 // Identical paths with replacement bytes get an independent parse.
 const retainedErrors = new WeakMap<Uint8Array, Map<string, string>>();
 export function parseDocxDocumentAst(entries, filePath, parsedParts: readonly import('../ast/xmlPart.js').DocxXmlPart[] = [], sourceMissingTargets,
-  embeddedWorkbooks: readonly import('../ast/chartWorkbook.js').DocxWorkbook[] = [], sourceReferenceProblems?: readonly import('../ast/nativeReferences.js').ReferenceProblem[]) {
+  embeddedWorkbooks: readonly import('../ast/chartWorkbook.js').DocxWorkbook[] = [], sourceReferenceProblems?: readonly import('../ast/nativeReferences.js').ReferenceProblem[], signal?: AbortSignal) {
   docxStage('project-document');
   const parts = new Map(parsedParts.map(part => [part.path, part]));
   const archive = docxArchiveView(entries, parts, embeddedWorkbooks);
   const readXmlPart = (path, maxSourceCharacters) => {
+    signal?.throwIfAborted();
     let part = parts.get(path);
     if (!part) {
       const source = entries.get(path);

@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentAst.mjs
+import { checkWordGridEdit } from '../ast/tableGrid.js';
 import { equivalentWordMathLinear } from '../wordMathLinear.js';
 import { wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
 import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
@@ -274,6 +275,21 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const found = findParagraph(ast.word.blocks, command.paragraphId);
     if (!found) throw new Error('Word paragraph was not found');
     const change = reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+    if (command.kind === 'word.joinParagraphs' && command.deleteTableIds !== undefined) {
+      if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement
+        || !Array.isArray(command.deleteTableIds) || !command.deleteTableIds.length)
+        throw new Error('Deleting a DOCX table requires an editable, unprotected range');
+      const first = ast.word.blocks.indexOf(found.paragraph);
+      const last = ast.word.blocks.findIndex(block=>block.id===command.nextParagraphId);
+      const tables = ast.word.blocks.slice(first+1,last);
+      if (first < 0 || last <= first || tables.length !== command.deleteTableIds.length
+        || tables.some((table,i)=>table.type!=='table' || table.id !== command.deleteTableIds[i]))
+        throw new Error('The selected DOCX tables have changed');
+      for (const table of tables) checkWordGridEdit(table,command);
+      const removed = [...tables,ast.word.blocks[last]].map(node=>node.meta.nodeId);
+      return Object.freeze({...change,changedNodeIds:Object.freeze([...change.changedNodeIds,...removed]),
+        structuralChanges:Object.freeze([...change.structuralChanges,...removed.map(nodeId=>Object.freeze({kind:'delete',nodeId}))])});
+    }
     if (command.kind !== 'word.splitAtSelection' || command.followNextStyle !== true) return change;
     const style = ast.word.styleSheet?.styles.find(style => style.id === found.paragraph.styleId && style.type === 'paragraph');
     const next = style?.nextStyle;
@@ -290,6 +306,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (TABLE_GRID_EDITS.has(command.kind) || isWordTableLayoutEdit(command)) {
     const table = typeof command.tableId === 'string' && findTable(ast.word.blocks, command.tableId);
     if (!table) throw new Error(`DOCX table was not found: ${command.tableId}`);
+    if (TABLE_GRID_EDITS.has(command.kind)) checkWordGridEdit(table,command);
     if (ast.word.trackChanges && isWordTableLayoutEdit(command)) throw new Error('Turn off change tracking before changing DOCX table layout');
     if (command.kind === 'word.reorderTableBand' && ast.word.settings?.documentProtection?.enforcement) {
       throw new Error('此 Word 文档已启用保护，无法拖动重排行列。');
@@ -303,6 +320,10 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const paragraph = command.paragraphId && findParagraph(ast.word.blocks, command.paragraphId)?.paragraph;
     if (command.paragraphId && !paragraph) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
     return reparseWordChange(ast, command, paragraph?.meta.nodeId ?? ast.meta.nodeId, 'replace');
+  }
+  if (command.kind === 'word.updateNote' && command.moveTo !== undefined
+    && (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement)) {
+    throw new Error('A protected or tracked note reference cannot be moved');
   }
   if (ast.word.trackChanges) return undefined;
   const note = applyDocxNoteCommand(ast, command);

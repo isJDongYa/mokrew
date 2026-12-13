@@ -104,6 +104,44 @@ export async function checkDocxControlDesign(context) {
   await key('Tab', 9, 8);
   await until(() => focus(operator), 'Shift+Tab returns to the first permitted control');
   const beforeLocked = await state();
+  const originalLine = await evaluate(ui(operator)+'.closest("p").textContent');
+  const blocked=[];
+  for(const attempt of ['delete','replace','paste']){
+    await mouseClick(operator);
+    const selected=await evaluate(`(()=>{
+      const node=${ui(operator)}, p=node.closest('p');
+      const range=new Range();
+      if(${q(attempt)}==='delete')range.selectNode(node);
+      else if(${q(attempt)}==='replace'){
+        const prefix=document.createTreeWalker(p,NodeFilter.SHOW_TEXT).nextNode();
+        const value=document.createTreeWalker(node,NodeFilter.SHOW_TEXT).nextNode();
+        range.setStart(prefix,Math.max(0,prefix.length-1));range.setEnd(value,2);
+      }else range.selectNodeContents(p);
+      const selection=getSelection();
+      selection.removeAllRanges();selection.addRange(range);
+      return {requested:range.toString(),visible:selection.toString()};
+    })()`);
+    assert.ok(selected.visible.length>0);
+    if(attempt==='replace')assert.equal(selected.requested,' In');
+    else assert.ok(selected.requested.includes('Initial operator'));
+    if(attempt==='delete')await key('Delete',46);
+    else if(attempt==='replace')await call('Input.insertText',{text:'跨边界'});
+    else await evaluate(`(()=>{
+      const data=new DataTransfer();
+      data.setData('text/plain','整段粘贴\\n第二段');
+      const target=${ui(operator)}.closest('p');
+      target.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+      target.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertFromPaste',dataTransfer:data,bubbles:true,cancelable:true}));
+    })()`);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    const now=await state();
+    assert.equal(now.cursor,beforeLocked.cursor,attempt);
+    assert.equal(now.revision,beforeLocked.revision,attempt);
+    assert.equal(await evaluate(ui(operator)+'.closest("p").textContent'),originalLine,attempt);
+    blocked.push({attempt,selected,revision:now.revision});
+  }
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'k211-form-boundaries.json'),JSON.stringify(blocked,null,2));
+  await shot('docx-76-cross-control-rejections');
   assert.ok(await evaluate(ui(locked) + '.title.includes("锁定")'));
   await mouseClick(locked);
   assert.equal(await evaluate(ui(locked) + '.isContentEditable'), false);

@@ -28,6 +28,14 @@ export function create() {
   return new NativeFormat('docx', {
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
+      if (request.view === 'word-recovery-parts' && native) {
+        return (native as WordSession).ast().word.blocks.flatMap(block => {
+          if (block.type !== 'alt-chunk' || !('recovery' in block) || !block.recovery) return [];
+          const report = block.recovery as { state?:string; detail?:string };
+          if (report.state !== 'source-retained') return [];
+          return [{ part: 'partPath' in block ? block.partPath : undefined, detail:report.detail, retained:true }];
+        });
+      }
       if (request.view === 'word-paper-positions') {
         if (!native || typeof request.snapshotKey !== 'string') throw new Error('Word 文稿未打开');
         const ast = (native as WordSession).reviewAst(request.reviewMode);
@@ -102,16 +110,17 @@ export function create() {
       return native?.preview?.({ resourceUrlBuilder: resourceUrl,
         ...((reviewMode === 'final' || reviewMode === 'original') ? { reviewMode } : {}) });
     },
-    async open({ name, bytes, password }) {
+    async open({ name, bytes, password, signal }) {
+      signal?.throwIfAborted();
       const engine = await import('./engine/docxRuntime/session.js');
       const container = engine.inspectDocxContainer(bytes);
       if (container.kind === 'legacy-word') throw new Error('此文件是旧版二进制 Word 文档（.doc），请在 Word 中转换成 OOXML 后打开。');
       if (container.kind === 'other-compound') throw new Error('文件是 OLE 复合文档，未发现 Word 正文或 Office 加密数据。');
-      if (container.kind !== 'encrypted') return engine.createDocxDocumentSession(name, bytes) as unknown as NativeSession;
+      if (container.kind !== 'encrypted') return engine.createDocxDocumentSession(name, bytes, { signal }) as unknown as NativeSession;
       if (container.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + container.version);
       const prompt = () => Object.assign(new Error('此 Word 文档需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createDocxDocumentSessionWithPassword(name, bytes, { password }) as unknown as NativeSession }
+      try { return await engine.createDocxDocumentSessionWithPassword(name, bytes, { password, signal }) as unknown as NativeSession }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;

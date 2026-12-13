@@ -37,6 +37,7 @@ export function readDocxReference(ast:DocxReadAst, anchor:Anchor, materialize:bo
   }
   const resolve=(id:string)=>{
     const node=nodes.get(id);
+    if (node === null) throw Object.assign(new Error('文档选区有多个候选位置，请重新选择'),{code:'docx-ambiguous-reference'});
     if (!node) throw unavailable();
     return node;
   };

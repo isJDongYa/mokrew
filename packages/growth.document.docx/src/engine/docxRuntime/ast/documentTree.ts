@@ -36,7 +36,7 @@ export function findParagraph(blocks, paragraphId) {
 export function findParagraphLocation(blocks, paragraphId) {
   if (typeof paragraphId !== 'string') return;
   const address = paragraphAddresses(blocks).get(paragraphId.toLowerCase());
-  if (address === null) throw new Error('Ambiguous DOCX paragraph ID');
+  if (address === null) throw Object.assign(new Error('Ambiguous DOCX paragraph ID'),{code:'docx-ambiguous-reference'});
   if (!address) return;
   let container = blocks;
   let tableId, rowId, cellId;

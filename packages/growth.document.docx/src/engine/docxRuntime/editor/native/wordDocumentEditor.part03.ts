@@ -781,6 +781,7 @@ function cloneWordElement(element, children) {
     return {
         kind: 'element',
         name: element.name,
+        ...(element.formerAnchor ? { formerAnchor: structuredClone(element.formerAnchor) } : {}),
         attributes: element.attributes.map(({ name, value }) => ({ name, value })),
         children,
     };

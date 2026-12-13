@@ -45,6 +45,7 @@ export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit
     return copy;
   }
   function clone(node: any): any {
+    if (node.kind === 'text') return remember(node, { ...node });
     const copy = structuredClone(node);
     function map(source: any, target: any) {
       remember(source, target);
@@ -57,12 +58,16 @@ export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit
     if (depth === path.length) {
       const draft = clone(node);
       edit(draft);
+      freezeXml(draft);
       return draft;
     }
     const i = path[depth]!;
     const children = node.children.slice();
     children[i] = descend(children[i], depth + 1);
-    return remember(node, { ...node, children });
+    // All siblings and the parent's attributes belong to the frozen input snapshot.
+    // Walking the entire body again here makes each keystroke visit every paragraph.
+    Object.freeze(children);
+    return remember(node, Object.freeze({ ...node, children }));
   }
   const tree = descend(part.tree, 0);
   if (locations) locationsByTree.set(tree, locations);
@@ -101,8 +106,9 @@ function snapshot(path: string, tree: XmlTree, modified: boolean): DocxXmlPart {
 }
 
 function freezeXml(value: object) {
+  if (Object.isFrozen(value)) return;
   for (const child of Object.values(value)) {
-    if (child && typeof child === 'object' && !Object.isFrozen(child)) freezeXml(child);
+    if (child && typeof child === 'object') freezeXml(child);
   }
   Object.freeze(value);
 }

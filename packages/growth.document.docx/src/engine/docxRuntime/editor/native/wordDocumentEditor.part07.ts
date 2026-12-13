@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { docxStage } from '../../diagnostics.js';
 import { wordPicture } from './wordDrawingFrame.js';
 import { wordNodes } from './wordNodes.js';
 import { wordSvgExtension, wordSvgMime, wordVectorIconBytes } from '../../wordVectorIcon.js';
@@ -673,11 +674,37 @@ function insertWordNote(entries, documentPartPath, context, command) {
     writeWordNotePart(context, notes);
 }
 
+function relocateNoteReference(context, command) {
+    const refs = findOoxmlElements(context.document,context.wordNamespace,command.noteType+'Reference')
+        .filter(node=>getOoxmlAttribute(node,context.wordNamespace,'id')===command.noteId);
+    const source = requireParagraph(context,command.fromParagraphId);
+    const target = requireParagraph(context,command.moveTo.paragraphId);
+    const ref = refs[0];
+    const run = ref && findParent(context.root,ref);
+    if (refs.length !== 1 || !run || !isWord(run,'r') || !source.children.includes(run)
+        || childOoxmlElements(run).some(child=>child!==ref && !isWord(child,'rPr'))
+        || ['1','true','on'].includes(getOoxmlAttribute(ref,context.wordNamespace,'customMarkFollows'))) {
+        throw new Error('DOCX note has an ambiguous or compound reference');
+    }
+    const offset = validatedTextOffset(command.moveTo.offset,wordVisibleTextLength(target),'offset');
+    const simple = node => isWord(node,'r') && childOoxmlElements(node).every(child =>
+        ['rPr','t','br','tab','cr','footnoteReference','endnoteReference'].some(name=>isWord(child,name)));
+    if (childOoxmlElements(target).some(node=>!isWord(node,'pPr') && !simple(node)))
+        throw new Error('Cannot move the note reference across protected inline objects');
+    removeNode(source,run);
+    const split = splitWordChildrenAtOffset(context,target.children,offset);
+    target.children = [...split.before,run,...split.after];
+}
+
 function updateWordNote(entries, documentPartPath, context, command) {
     const notes = openWordNotesPart(entries, documentPartPath, context, command.noteType);
     if (!notes)
         throw new Error(`DOCX ${command.noteType} part does not exist`);
     const note = requireWordNote(notes.root, context, command.noteType, command.noteId);
+    if (command.kind === 'word.updateNote' && command.moveTo !== undefined) {
+        relocateNoteReference(context,command);
+        return;
+    }
     const story = notePartContext(context, notes.root);
     if (command.kind === 'word.editNoteRange') {
         const paragraph = Number.isSafeInteger(command.paragraph) && directWordChildrenInEngine(note, 'p')[command.paragraph];
@@ -951,6 +978,7 @@ function addWordImage(entries, documentPartPath, context, command) {
         .map(node => getOoxmlAttribute(node, undefined, 'id')));
     let docPrId = Number.parseInt(nextDocumentIdentifierBytes(3).toString('hex'), 16) || 1;
     while (occupied.has(String(docPrId))) docPrId++;
+    docxStage('object-allocated','image');
     const drawingName = command.svgBase64 === undefined ? requestedName : sanitizeImageName(command.fileName, 'svg');
     const { node, declarations } = wordNodes({ w:context.wordNamespace, r:relationshipNamespace,
         wp:wordDrawingNamespace, a:drawingNamespace, pic:pictureNamespace });
@@ -1027,6 +1055,33 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     for (const id of replaced) retireWordPictureReference(entries, documentPartPath, context, id);
 }
 
+// Inline DrawingML cannot contain anchor children. Keep only the layout on
+// this AST node while inline. An undo, a deleted picture or another document
+// cannot reuse it via a colliding drawing ID. It is not part of serialized XML.
+const anchorAttributes = new Set(['simplePos','relativeHeight','behindDoc','locked','layoutInCell','allowOverlap',
+    'distT','distB','distL','distR']);
+const anchorNodes = new Set(['simplePos','positionH','positionV','wrapNone','wrapSquare','wrapTight','wrapThrough','wrapTopAndBottom']);
+function rememberAnchor(placement) {
+    const children = childOoxmlElements(placement, placement.name.namespaceUri)
+        .filter(child => anchorNodes.has(child.name.localName));
+    if (!['simplePos','positionH','positionV'].every(name=>children.some(child=>child.name.localName===name))
+        || !children.some(child=>child.name.localName.startsWith('wrap'))) return;
+    return {
+        attributes: placement.attributes.filter(a=>!a.name.namespaceUri && anchorAttributes.has(a.name.localName))
+            .map(({name,value})=>({name,value})),
+        children,
+    };
+}
+function restoreAnchor(placement, previous) {
+    for (const {name,value} of previous.attributes) setOoxmlAttribute(placement,name,value);
+    for (const child of previous.children) {
+        const index = placement.children.findIndex(node=>node.name?.namespaceUri===placement.name.namespaceUri &&
+            (node.name.localName===child.name.localName ||
+             (node.name.localName.startsWith('wrap') && child.name.localName.startsWith('wrap'))));
+        if (index>=0) placement.children[index]=child;
+    }
+}
+
 function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (!command.drawingId || command.drawingId.length > 512) {
         throw new TypeError('DOCX image drawingId is invalid');
@@ -1090,6 +1145,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             attributes: [...placement.attributes],
             children: [...placement.children],
         };
+        if (requestedPlacement === 'inline') replacement.formerAnchor = rememberAnchor(placement);
         parent.children.splice(parent.children.indexOf(placement), 1, replacement);
         placement = replacement;
         patchDrawingPlacementAttributes(placement, requestedPlacement);
@@ -1129,7 +1185,13 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             throw new Error(`DOCX image transform is missing: ${command.drawingId}`);
         setOoxmlAttribute(transforms[0], ooxmlName('', 'rot', ''), String(Math.round(command.rotation * 60_000)));
     }
-    if (changesPlacement) reorderDrawingPlacementChildren(placement, { placement: requestedPlacement });
+    if (changesPlacement) {
+        reorderDrawingPlacementChildren(placement, { placement: requestedPlacement });
+        if (requestedPlacement === 'floating' && placement.formerAnchor) {
+            restoreAnchor(placement, placement.formerAnchor);
+            delete placement.formerAnchor;
+        }
+    }
     patchWordAnchorOptions(placement, command);
 }
 
