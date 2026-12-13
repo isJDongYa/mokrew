@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {localFunctions,legacyNames,additions} from './xlsx-regression-contract.mjs';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
@@ -553,9 +554,7 @@ test('K061 K066 function signatures, localized numbers, Unicode and multiple lit
   for(let offset=0;offset<500;offset+=100)inventory.push(...query(s,{scope:'functions',limit:100,offset}).items);
   assert.equal(inventory.length,497);
   assert.equal(new Set(inventory.map(r=>r.name)).size,497);
-  assert.equal(inventory.filter(r=>r.support==='recalculate').length,480);
-  assert.equal(inventory.filter(r=>r.support==='recalculate' && !r.introduced).length,477);
-  assert.deepEqual(inventory.filter(r=>r.introduced===3).map(r=>r.name),['MIDB','PHONETIC','RIGHTB']);
+  assert.equal(localFunctions(inventory).length,legacyNames.length+additions.size);
   for(const row of inventory){
     if(row.parameters==='opaque-provider') {
       assert.equal(row.support,'preserve-only');

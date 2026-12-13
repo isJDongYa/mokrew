@@ -3,33 +3,69 @@
 import {createHash} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {join,resolve,relative} from 'node:path';
+import {join,resolve} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {checkMatrix,checkTrace,legacyNames,localFunctions,modes,sha} from './xlsx-regression-contract.mjs';
 import {negativeControls} from './xlsx-interop-gate.mjs';
 import {xlsxCommands} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js';
 import {xlsxFunctionInventory as inventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
 
 if(!process.argv[2])throw Error('Provide a local evidence directory');
 const dir=resolve(process.argv[2]);
+const release=process.argv.includes('--release');
+const indexOnly=process.argv.includes('--index');
+const docs=process.argv.includes('--check-docs');
+assert.ok(!indexOnly||(!release&&!docs),'review mode is read-only');
+const legacy=!existsSync(join(dir,'回归版本.json'));
+assert.ok(!legacy||(!release&&!indexOnly),'Historical evidence cannot certify a current release. Collect a fresh matrix.');
+if(indexOnly)for(const file of ['验收摘要.json','证据摘要.tsv','release-review.json']){
+  assert.ok(!existsSync(join(dir,file)),'Refusing to change a sealed run');
+}
 const read=path=>readFileSync(join(dir,path),'utf8');
 const lines=path=>read(path).trimEnd().split(/\r?\n/u);
 const table=path=>lines(path).slice(1).map(line=>line.split('\t'));
 const json=path=>JSON.parse(read(path));
 const hash=path=>createHash('sha256').update(readFileSync(join(dir,path))).digest('hex');
+const local=localFunctions(inventory);
+if(legacy){
+  // Do not infer a historical profile from a row count, a missing function or a flag.
+  // Only the original K2 snapshot can use the old catalog.
+  assert.equal(hash('证据摘要.tsv'),'90fda1a99b2012d38a3b859d60d683037ecdd753b26271c734865ca5286c6b07','unrecognized K2 archive');
+  const prefix='验收/2026-12-13-第二轮/';
+  for(const [name,digest] of table('证据摘要.tsv')){
+    const path=name.startsWith(prefix)?name.slice(prefix.length):join('../..',name);
+    assert.equal(hash(path),digest,name);
+  }
+}else{
+  assert.deepEqual(json('回归版本.json'),{version:3,fixture:true,input:hash('Mokrew-Core2.xlsx'),
+    matrix:hash('参数矩阵.json'),catalog:sha(JSON.stringify(inventory)),local:local.length,modes,rows:local.length*modes.length});
+}
+console.log(legacy?'Historical K2 snapshot only':'Current regression',legacy?legacyNames.length:local.length);
 for(const [area,count] of [['回归',87],['轨迹',87],['入口',44],['编译',39]]){
   const runs=table(area+'/结果.tsv');
   assert.ok(runs.length>=count,area);
-  for(const [cmd,log,status,,,sha] of runs){
+  assert.equal(new Set(runs.map(r=>r[0])).size,runs.length,area+' duplicate script');
+  assert.equal(new Set(runs.map(r=>r[1])).size,runs.length,area+' duplicate log');
+  for(const [cmd,log,status,passed,,digest] of runs){
+    assert.match(cmd,/^scripts\/check-(?:document-checklists|xlsx-[a-z-]+)\.mjs$/u);
+    assert.equal(log,cmd==='scripts/check-document-checklists.mjs'?'checklists.log':cmd.slice('scripts/check-xlsx-'.length,-4)+'.log',cmd);
     assert.equal(status,'0',area+cmd);
-    assert.equal(sha,hash(area+'/'+log),area+log);
+    const path=area+'/'+log;
+    assert.equal(digest,hash(path),path);
+    const text=read(path);
+    if(['layer-dependencies.log','extension-elements.log'].includes(log)){
+      assert.match(text,/passed|occurrences restored/u,path);
+    }else{
+      assert.ok(Number(passed)>0&&Number(text.match(/^(?:ℹ |# )pass (\d+)$/mu)?.[1])===Number(passed),path);
+      for(const k of ['fail','skipped','todo','cancelled'])assert.ok(text.includes('ℹ '+k+' 0')||text.includes('# '+k+' 0'),path+' '+k);
+    }
   }
   console.log(area,runs.length,runs.reduce((n,r)=>n+Number(r[3]||0),0));
 }
 assert.match(read('second.log'),/ℹ fail 0/u);
 assert.ok(Number(read('second.log').match(/ℹ pass (\d+)/u)?.[1])>=20);
 const trace=[...lines('transactions.tsv'),...lines('专项轨迹.tsv')].map(line=>line.split('\t'));
-assert.ok(!trace.some(r=>['forbidden','bytes'].includes(r[3])));
-const observed=new Set(trace.filter(r=>r[2]==='function').map(r=>r[1]));
-assert.deepEqual([...observed].sort(),inventory.filter(x=>x.observedResult).map(x=>x.name).sort());
+const observed=checkTrace(trace,inventory,legacy);
 const contract=new Map(readFileSync(new URL('xlsx-source-contract.tsv',import.meta.url),'utf8').trim().split('\n').slice(1)
   .map(line=>{const [kind,...rest]=line.split('\t');return [kind,rest]}));
 assert.equal(contract.size,123);
@@ -59,6 +95,10 @@ for(const row of actors){
   }
 }
 const index=[['命令','路径','读取策略','语义归属','读取出口','变更影响','保留理由','逆操作','实参分支','拒绝','无变化','三入口行','双编译行','测试文件']];
+// K2 declared the five pivot commands as checkpoints. Reconstruct the path
+// index using the historical policy column in the pinned archive.
+// New runs always take this field from the current command implementation.
+const previousPolicy=legacy?new Map(table('命令路径与覆盖.tsv').map(r=>[r[0],r[2]])):null;
 const sources=new Set();
 const replay=(items,name)=>items.flatMap((r,i)=>r.kinds.includes(name)?[i+1]:[]).join(',');
 for(const c of xlsxCommands){
@@ -76,7 +116,7 @@ for(const c of xlsxCommands){
   if(c.headless&&c.agent)assert.ok(entry,c.kind);
   const [_,owner,selector,impact,reason]=contract.get(c.kind)??[];
   const count=tag=>rows.filter(r=>r[3]===tag).reduce((sum,r)=>sum+Number(r[4]),0);
-  index.push([c.kind,paths.join(','),c.readPolicy,owner??'AST',selector??'changes',impact??'nodes / parts / references',
+  index.push([c.kind,paths.join(','),legacy?previousPolicy.get(c.kind):c.readPolicy,owner??'AST',selector??'changes',impact??'nodes / parts / references',
     reason??'领域节点或事务入口','同一事务前后快照',
     [...new Set(rows.filter(r=>r[2].startsWith('branch-')).map(r=>r[3]))].join(' | ')||'未采集独立参数分支',
     count('reject'),count('noop'),entry,output,[...new Set(rows.map(r=>r[0]))].join(',')]);
@@ -86,13 +126,7 @@ for(const row of trace)if(row[2]==='source'&&row[3]==='change')
   assert.ok(xlsxCommands.some(c=>c.kind===row[1]),'Unregistered source handler '+row[1]);
 console.log('commands',xlsxCommands.length,'source and mixed',sources.size,'compiled',compiled.length,'replays',actors.length);
 const matrix=json('参数矩阵.json');
-const local=inventory.filter(x=>x.support==='recalculate');
-assert.equal(local.length,477);
-for(const fn of local){
-  const rows=matrix.filter(row=>row.name===fn.name);
-  assert.equal(new Set(rows.map(r=>r.mode)).size,7,fn.name);
-  assert.ok(rows.every(r=>r.evaluation&&r.same&&r.saved===r.canonical),fn.name);
-}
+checkMatrix(matrix,local,{legacy});
 const ref=json('本轮对照.json');
 assert.equal(ref.input,hash('Mokrew-Core2.xlsx'));
 assert.equal(ref.native,hash('WPS-Core2.xlsx'));
@@ -101,7 +135,7 @@ assert.notEqual(ref.native,ref.input);
 assert.equal(ref.rows.length,656);
 assert.equal(ref.exhaustiveInput,hash('477函数/Mokrew-函数输入.xlsx'));
 assert.equal(ref.exhaustiveNative,hash('477函数/WPS-函数复算.xlsx'));
-assert.equal(ref.fullCatalog.length,477);
+assert.deepEqual(ref.fullCatalog.map(x=>x.name).sort(),legacyNames,'WPS sample names');
 assert.equal(json('名称样本/索引.json').length,46);
 for(const item of json('名称样本/索引.json'))assert.equal(hash('名称样本/'+item.name+'.xlsx'),item.sha256);
 const scenarios=json('性能/场景.json');
@@ -110,11 +144,11 @@ assert.equal(scenarios.filter(row=>row.ok).length,9);
 assert.ok(scenarios.at(-1).rejected);
 for(const stem of ['Mokrew','WPS'])assert.deepEqual(json(stem+'-AST.json').drift,[]);
 const native=table('477函数/WPS函数逐格.tsv');
-assert.deepEqual(native.map(r=>r[0]),local.map(x=>x.name));
+assert.deepEqual(native.map(r=>r[0]),legacyNames);
 assert.notEqual(hash('477函数/Mokrew-函数输入.xlsx'),hash('477函数/WPS-函数复算.xlsx'));
 const delta=json('477函数/函数复算.json').delta;
 assert.deepEqual(native.filter(r=>r[6]==='否').map(r=>r[0]),delta.map(r=>r[0]));
-console.log('calls',matrix.length,'non-error names',observed.size,'native',native.length,'different',delta.length,'negative controls',negativeControls(ref));
+console.log('calls',matrix.length,'non-error names in corpus',observed,'native',native.length,'different',delta.length,'negative controls',negativeControls(ref));
 assert.equal(lines('独立验包.log').filter(s=>s.includes(' rejected ')).length,10);
 for(const n of [10000,100000,1000000]){
   const bench=json('性能/sum-'+n+'.json');
@@ -201,7 +235,13 @@ const writeIndex=(file,rows)=>{
 };
 writeIndex('命令路径与覆盖.tsv',index);
 writeIndex('参数分支与边界.tsv',coverage);
-if(process.argv.includes('--release')||process.argv.includes('--check-docs')){
+if(!legacy){
+  execFileSync('python3',['scripts/check-xlsx-witnesses.py',dir],{stdio:'inherit'});
+}
+if((release||docs)&&!legacy){
+  execFileSync('python3',['scripts/verify-xlsx-acceptance.py',dir,...(release?['--release']:[])],{stdio:'inherit'});
+}
+if(legacy&&docs){
   const checklist=table('逐项验收.tsv');
   const tracker=table('../../XLSX_第二轮跟踪.tsv');
   const boxes=[...read('../../XLSX_核心引擎第二轮差距与实现清单.md').matchAll(/^- \[([x ])\] \*\*(XLSX-K2-\d+) · (P\d) · (.+)\*\*$/gmu)];
@@ -218,27 +258,6 @@ if(process.argv.includes('--release')||process.argv.includes('--check-docs')){
     assert.deepEqual([line[0],line[1],line[4],line[5],line[12],line[14]],[key,level,title,status,source,limits]);
     assert.deepEqual(files.split(';').map(name=>resolve(dir,name)),line[13].split('；').map(name=>resolve(dir,'../..',name)));
     for(const file of files.split(';'))assert.ok(readFileSync(join(dir,file)).length,key+' '+file);
-  }
-  if(process.argv.includes('--release')){
-    assert.ok(checklist.every(row=>row[2]==='通过'),'Outstanding checklist items');
-    const digests=table('证据摘要.tsv');
-    const root=resolve(dir,'../..');
-    const paths=new Set();
-    for(const [path,sha] of digests){
-      assert.ok(!paths.has(path)&&!path.split(/[/\\]/u).includes('..'));
-      paths.add(path);
-      assert.equal(createHash('sha256').update(readFileSync(join(root,path))).digest('hex'),sha,path);
-    }
-    for(const doc of ['XLSX_第二轮跟踪.tsv','XLSX_核心引擎第二轮差距与实现清单.md','README.md'])assert.ok(paths.has(doc));
-    for(const file of [...checklist.flatMap(row=>row[5].split(';')),'源码摘要.tsv','验收记录.md','逐项验收.tsv'])
-      assert.ok(paths.has(relative(root,join(dir,file))),file);
-    const changed=table('源码摘要.tsv');
-    assert.ok(changed.length);
-    for(const [file,sha] of changed){
-      assert.ok(!file.split(/[/\\]/u).includes('..'));
-      if(sha==='deleted')assert.ok(!existsSync(file),file);
-      else assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),sha,file);
-    }
   }
 }
 console.log('Verified measured results. Release approval is a separate check.');

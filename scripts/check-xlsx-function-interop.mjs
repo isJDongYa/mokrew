@@ -2,6 +2,7 @@ import {xlsxFutureFunctionCases} from './xlsx-future-function-cases.mjs';
 import {readFileSync, writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
+import {localFunctions,legacyNames,sha} from './xlsx-regression-contract.mjs';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import {xlsxFunctionInventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
 import {parseXlsxFormula,visitXlsxFormula} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/formula-language.js';
@@ -31,7 +32,7 @@ const set=(cell,value,text)=>({kind:'sheet.setCell',sheet,cell,value,...(text &&
 const options={clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};
 const path=file('WPS-函数复算.xlsx'),input=file('Mokrew-函数输入.xlsx');
 // Freeze the historical 477-row fixture. New names have separate round-three vectors.
-const local=xlsxFunctionInventory.filter(item=>item.support==='recalculate' && !item.introduced);
+const local=localFunctions(xlsxFunctionInventory).filter(item=>legacyNames.includes(item.name));
 const grid=book=>new Map(book.ast().worksheets.get(sheet).cells.map(c=>[c.reference,c]));
 const value=(map,cell)=>{
   const v=map.get(cell)?.content;
@@ -77,7 +78,12 @@ const s=open('check.xlsx',readFileSync(input),options);
 s.apply(set('A1',1));
 s.apply({kind:'workbook.recalculate'});
 const actual=grid(s);
-assert.deepEqual(rows.map(([name])=>name),local.map(row=>row.name));
+if(mode==='k1'){
+  assert.equal(sha(readFileSync(file('函数输入.json'))),'54ce317fb79b57f1d8050d00de0b0606e56f4257c72ae482a533ca3a97f68e46');
+  assert.equal(sha(readFileSync(input)),'17f3d06e739a1bb3acee6db3b869677b43bbfc1eb4485853271269d25eb118b8');
+  assert.equal(sha(readFileSync(path)),'87e3493409e99c913e77f1c986698efca503b33ff38c48304e54045b4852fbb4');
+  assert.ok(rows.length===424&&rows.every(([name])=>legacyNames.includes(name)));
+}else assert.deepEqual(rows.map(([name])=>name),local.map(row=>row.name));
 if(mode==='prepare'){
   const bad=rows.filter(([,cell])=>!actual.get(cell)?.content || actual.get(cell)?.content?.kind==='error');
   console.log('local',rows.length,'errors',bad.map(([name,ref])=>[name,value(actual,ref)]));

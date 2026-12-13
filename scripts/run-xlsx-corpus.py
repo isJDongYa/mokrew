@@ -1,14 +1,14 @@
 """Run the private XLSX suite locally. Requires a prebuilt tree and the fixture root."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import argparse, csv, hashlib, json, os, platform, re, subprocess
+import argparse, csv, hashlib, json, os, platform, re, subprocess, time
 
 CASES = [
     ('checklists', 'T', 409),
     ('agent-read', 'T', 10),
     ('core', 'T', 12),
     ('ast-boundaries', 'T', 1),
-    ('ast-concurrency', 'T', 6),
+    ('ast-concurrency', 'T', 12),
     ('layer-dependencies', 'Q', 0),
     ('ast-details', 'Q', 8),
     ('formula-priority', 'Q', 6),
@@ -66,7 +66,7 @@ CASES = [
     ('pivot-linked', 'Q', 3),
     ('pivot-metadata', 'Q', 5),
     ('pivot-rendering', 'Q', 5),
-    ('pivot-revision', 'Q', 1),
+    ('pivot-revision', 'Q', 2),
     ('pivot-slicer-filter', 'Q', 1),
     ('pivot-slicer-insertion', 'Q', 1),
     ('pivot-timeline', 'Q', 1),
@@ -85,13 +85,29 @@ CASES = [
     ('what-if', 'Q', 1),
     ('worksheet-attachments', 'Q', 2),
     ('worksheet-images', 'Q', 7),
-    ('worksheet-transfer', 'Q', 2),
+    ('worksheet-transfer', 'Q', 3),
     ('xml-maps', 'Q', 1),
     ('engine-contract', 'T', 10),
     ('command-matrix', 'T', 38),
     ('core-properties', 'Q', 31),
-    ('recovery', 'T', 3),
+    ('recovery', 'T', 23),
 ]
+
+
+# Audits re-execute each applicable script, not just the first example per command.
+COMPILE = set("""checklists core formula-priority source-transactions sheet-ops sort-and-filters protection
+package-security formula-groups rule-identities camera chart-authoring chart-dashboard chart-format chart-sheet
+compatibility-lexicals csv-import directional-cells form-controls linked-workbooks mini-charts names native-shapes
+object-identities pivot-date-groups pivot-slicer-filter pivot-timeline review rtd sheet-analysis sheet-distribution
+specialized-charts standard-parts what-if worksheet-attachments worksheet-images worksheet-transfer engine-contract
+command-matrix""".split())
+ENTRIES = COMPILE | {'ast-details', 'scalar-functions', 'metadata-formulas', 'future-functions', 'local-cube'}
+AUDITS = {
+    '回归': (None, None, None, None),
+    '轨迹': (None, 'XLSX_TRACE', 'transactions.tsv', 'trace-xlsx-transactions'),
+    '入口': (ENTRIES, 'XLSX_REPLAYS', '三入口对照.jsonl', 'audit-xlsx-entries'),
+    '编译': (COMPILE, 'XLSX_AUDIT', '编译对照.jsonl', 'audit-xlsx-outputs'),
+}
 
 
 def sha(path):
@@ -107,6 +123,7 @@ def run():
     cli.add_argument('library', type=Path, help='Parent of __echoink_document_fixtures__')
     cli.add_argument('output', type=Path, help='A new directory outside the fixture tree')
     cli.add_argument('--jobs', type=int, choices=range(1, 5), default=3)
+    cli.add_argument('--full', action='store_true', help='also record normal, three-entry and compiler runs')
     options = cli.parse_args()
     library, out = options.library.resolve(), options.output.resolve()
     repo = Path(__file__).resolve().parents[1]
@@ -114,9 +131,9 @@ def run():
     if not corpus.is_dir() or corpus in out.parents:
         cli.error('Missing fixture tree or unsafe output path')
     out.mkdir(parents=True, exist_ok=False)
-    env = dict(os.environ, XLSX_STRICT_TRACE='1', XLSX_TRACE=str(out/'transactions.tsv'),
-               NODE_OPTIONS='--import='+(repo/'scripts/trace-xlsx-transactions.mjs').as_uri(),
-               XLSX_FAILURES=str(out/'repro'))
+    env = dict(os.environ, XLSX_FAILURES=str(out/'repro'))
+    for key in ['NODE_OPTIONS', 'XLSX_TRACE', 'XLSX_AUDIT', 'XLSX_REPLAYS', 'XLSX_STRICT_TRACE']:
+        env.pop(key, None)
 
     def inventory():
         return {f.name: sha(f) for f in sorted(corpus.glob('xlsx-*')) if f.is_file()}
@@ -130,14 +147,16 @@ def run():
 
     def check(spec):
         name, kind, minimum = spec
-        log = out/(name+'.log')
+        log = folder/(name+'.log')
         source = 'scripts/check-xlsx-'+name+'.mjs' if name!='checklists' else 'scripts/check-document-checklists.mjs'
         tokens = ['node'] + (['--test-name-pattern=^XLSX'] if name=='checklists' else []) + [source]
         if name == 'extension-elements':
             tokens.append('dist/tree')
+        start = time.monotonic()
         with log.open('wb') as stream:
-            code = subprocess.run(tokens+[str(corpus if kind=='Q' else library)], env=env, cwd=repo,
-                                  stdout=stream, stderr=subprocess.STDOUT).returncode
+            code = subprocess.run(tokens+[str(corpus if kind=='Q' else library)], env=environment, cwd=repo,
+                                  stdout=stream, stderr=subprocess.STDOUT, timeout=600).returncode
+        seconds = round(time.monotonic()-start, 3)
         text = log.read_text(encoding='utf-8')
         match = re.search(r'ℹ pass (\d+)', text)
         passed = int(match[1]) if match else 0
@@ -146,21 +165,48 @@ def run():
             ok = ok and all('ℹ '+field+' 0' in text for field in ('fail','cancelled','skipped','todo'))
         else:
             ok = ok and ('passed' in text or 'occurrences restored' in text)
-        print(name, 'ok' if ok else 'FAILED', passed, flush=True)
+        print(area, name, 'ok' if ok else 'FAILED', passed, flush=True)
+        if options.full:
+            return [source, log.name, code if code else int(not ok), passed or '', seconds, sha(log)]
         return [source, ' '.join(tokens)+' "$'+kind+'"', passed or '单独断言', '通过' if ok else '失败', log.name, sha(log)]
 
-    with ThreadPoolExecutor(max_workers=options.jobs) as pool:
-        rows = list(pool.map(check, CASES))
-    with (out/'回归索引.tsv').open('w', encoding='utf-8') as f:
-        writer = csv.writer(f, delimiter='\t', lineterminator='\n')
-        writer.writerow(['脚本', '复验命令', 'Node 通过数', '结果', '证据', '日志 SHA-256'])
-        writer.writerows(rows)
-    if fixtures != inventory():
-        raise RuntimeError('Fixture files changed during the run')
-    failed = [r[0] for r in rows if r[3]!='通过']
-    if failed:
-        raise RuntimeError(f'Check logs for {failed}')
-    print('Completed', len(rows), 'scripts with', sum(r[2] for r in rows if isinstance(r[2], int)), 'tests')
+    for area in (AUDITS if options.full else ['轨迹']):
+        selection, key, path, hook = AUDITS[area]
+        folder = out/area if options.full else out
+        if options.full:
+            folder.mkdir()
+        cases = [c for c in CASES if selection is None or c[0] in selection]
+        if selection is not None and len(cases) != len(selection):
+            raise RuntimeError('Unknown case in '+area)
+        environment = env.copy()
+        if hook:
+            environment[key] = str(out/path)
+            environment['NODE_OPTIONS'] = '--import='+(repo/'scripts'/(hook+'.mjs')).as_uri()
+        if area == '轨迹':
+            environment['XLSX_STRICT_TRACE'] = '1'
+        with ThreadPoolExecutor(max_workers=options.jobs) as pool:
+            rows = list(pool.map(check, cases))
+        if options.full:
+            filename = '结果.tsv'
+            header = ['脚本','日志','退出码','测试通过数','秒','SHA-256']
+            failed = [r[0] for r in rows if r[2] != 0]
+            total = sum(r[3] or 0 for r in rows)
+        else:
+            filename = '回归索引.tsv'
+            header = ['脚本','复验命令','Node 通过数','结果','证据','日志 SHA-256']
+            failed = [r[0] for r in rows if r[3] != '通过']
+            total = sum(r[2] for r in rows if isinstance(r[2], int))
+        with (folder/filename).open('x', encoding='utf-8', newline='') as f:
+            writer = csv.writer(f, delimiter='\t', lineterminator='\n')
+            writer.writerow(header)
+            writer.writerows(rows)
+        if fixtures != inventory():
+            raise RuntimeError('Fixture files changed during the run')
+        if failed:
+            raise RuntimeError(f'Check logs for {failed}')
+        if path and not (out/path).stat().st_size:
+            raise RuntimeError('Empty audit '+area)
+        print(area, 'completed', len(rows), 'scripts with', total, 'tests', flush=True)
 
 
 if __name__ == '__main__':

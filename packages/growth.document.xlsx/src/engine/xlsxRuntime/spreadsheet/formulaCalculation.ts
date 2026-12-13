@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { xlsxFunctionSignature } from './functionSignatures.js';
 import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
 import { integerFunctions, integerFunction } from './formulaInteger.js';
@@ -878,8 +879,8 @@ function recordSolver(current,context,details) {
 function calculateSeries(ast,current,context) {
     const stat=ast.name==='FORECAST.ETS.STAT', period=ast.name==='FORECAST.ETS.SEASONALITY';
     const interval=ast.name==='FORECAST.ETS.CONFINT';
-    const min=period?2:3;
-    if(ast.arguments.length<min||ast.arguments.length>min+(period?2:interval?4:3))return error('#VALUE!');
+    const {minimumArguments,maximumArguments}=xlsxFunctionSignature(ast.name);
+    if(ast.arguments.length<minimumArguments||ast.arguments.length>maximumArguments)return error('#VALUE!');
     const args=ast.arguments.map(a=>evaluateAst(a,current,{...context,arrayMode:true}));
     const failure=flatten(args).find(v=>v.kind==='error');
     if(failure)return failure;
