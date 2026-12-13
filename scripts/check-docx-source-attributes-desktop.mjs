@@ -107,7 +107,8 @@ export async function checkDocxSourceAttributes(context) {
   await toggleMax(false);
 
   await openOffice(bad,paper);
-  await hit('open native editor on invalid Strict specimen','.document-mode[aria-label="编辑"]');
+  if (!await evaluate('Boolean('+ui('.document-ribbon:not([hidden]) .office-file-menu')+')'))
+    await hit('open native editor on invalid Strict specimen','.document-mode[aria-label="编辑"]');
   await openTool();
   await filter('601% @w:val');
   await inside(row('w:val')+' .word-source-value','601%');

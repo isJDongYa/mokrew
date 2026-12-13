@@ -34,6 +34,14 @@
       "types": "./src/spreadsheet-package.ts",
       "import": "./dist/spreadsheet-package.js"
     },
+    "./docx-reference": {
+      "types": "./src/docx-reference.ts",
+      "default": "./dist/docx-reference.js"
+    },
+    "./docx-read": {
+      "types": "./src/docx-read.ts",
+      "default": "./dist/docx-read.js"
+    },
     "./word-conformance": {
       "types": "./src/word-conformance.ts",
       "import": "./dist/word-conformance.js"

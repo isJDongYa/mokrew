@@ -1,7 +1,15 @@
 // @ts-nocheck
+import { docxStage } from '../diagnostics.js';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseDocxDocumentAst } from '../parser/document.js';
 import { readWordLinkedField, readWordLinkedSource, wordLinkedPicture } from '../wordLinkedFields.js';
+
+// Resolve an explicitly supplied linked source independently of the editing target.
+function linkedDocument(bytes, name) {
+  docxStage('external-source-start');
+  try { return parseDocxDocumentAst(readOoxmlArchive(bytes), name) }
+  finally { docxStage('external-source-end') }
+}
 
 export function prepareWordLinkedFieldCache(ast, command) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
@@ -25,8 +33,7 @@ export function prepareWordLinkedFieldCache(ast, command) {
     const value = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n?/gu, '\n');
     runs = [{ text: value }];
   } else {
-    const entries = readOoxmlArchive(bytes);
-    const source = parseDocxDocumentAst(entries, item.name);
+    const source = linkedDocument(bytes, item.name);
     runs = readWordLinkedRuns(source, item.bookmark, item.mode === 'link');
   }
   if (!runs.length || runs.length > 2000 || runs.reduce((sum, run) => sum + run.text.length, 0) > 200_000
@@ -77,7 +84,7 @@ export function readWordReferencedDocument(ast, command) {
   const parsed = readWordLinkedField(field.instruction);
   if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
   const source = readWordLinkedSource(parsed, command.sourceName, command.base64);
-  return parseDocxDocumentAst(readOoxmlArchive(source), parsed.name);
+  return linkedDocument(source, parsed.name);
 }
 
 import { wordContentsLevel } from '../wordContentsGroups.js';

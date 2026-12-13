@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
 import { writeOoxmlArchive } from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
-import { compileDocxPackageEntries } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import { compileDocxArchive, compileDocxPackageEntries } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { readDocxXmlPart } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/parser/xmlPart.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { assertWordStructureEdits, structureFixtures, wordStructureEdits } from './check-docx-structure-desktop.mjs';
@@ -77,6 +77,14 @@ test('DOCX direct AST combines text formatting, table insertion and sectional la
   assert.equal(session.state().revision, 0);
   assert.deepEqual(session.serialize(), input);
 
+  for (const [index,property] of [[1,'tableId'],[2,'sectionId']]) {
+    const commands = validEdits.map((command,i) => i === index ? {...command,[property]:'missing-target'} : command);
+    const state = session.state();
+    assert.throws(() => session.apply({kind:'document.batch', commands}),e => e.commandIndex === index);
+    assert.equal(session.ast(),before);
+    assert.deepEqual(session.state(),state);
+    assert.deepEqual(session.serialize(),input);
+  }
   const receipt = session.apply({ kind: 'document.batch', commands: validEdits });
   const after = session.ast();
   assert.equal(receipt.revision, 1);
@@ -98,7 +106,9 @@ test('DOCX direct AST combines text formatting, table insertion and sectional la
   verifyDocument(session, target.id, grid.rows[0].id, section.pageLayout.width);
   const unchanged = session.apply(format);
   assert.equal(unchanged.changed, false);
-  assert.equal(session.state().revision, receipt.revision);
+  assert.equal(session.state().revision, receipt.revision + 2, 'undo and redo each publish a fresh revision');
+  assert.equal(session.state().stateId, receipt.stateId);
+  assert.equal(unchanged.revision, session.state().revision);
   assert.strictEqual(session.ast(), after);
 
   const outputBytes = session.serialize();
@@ -112,6 +122,10 @@ test('DOCX direct AST combines text formatting, table insertion and sectional la
   const fromSnapshot = compileDocxPackageEntries(after.xmlParts, new Map(Object.entries(originalEntries)));
   const compilerOnly = open(documentName, writeOoxmlArchive(fromSnapshot));
   const reopened = open(documentName, outputBytes);
+  const fullBytes = compileDocxArchive(after,new Map(Object.entries(originalEntries)),'full');
+  const full = open(documentName,fullBytes);
+  assert.deepEqual(full.preview().word, reopened.preview().word);
+  assert.deepEqual(full.ast().container.relationshipSets, reopened.ast().container.relationshipSets);
   verifyDocument(compilerOnly, target.id, grid.rows[0].id, section.pageLayout.width);
   verifyDocument(reopened, target.id, grid.rows[0].id, section.pageLayout.width);
   assert.equal(table(reopened.ast().word.blocks).rows.length, grid.rows.length + 1);

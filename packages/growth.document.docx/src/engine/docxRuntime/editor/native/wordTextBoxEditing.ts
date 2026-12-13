@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { wordDrawingFrame } from './wordDrawingFrame.js';
+import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
+import { wordNodes } from './wordNodes.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
@@ -134,16 +135,24 @@ function insertTextBox(context, command) {
     const width = Number(command.width ?? (art ? 280 : 252)), height = Number(command.height ?? 90);
     if (!(width >= 24 && width <= 1200 && height >= 24 && height <= 1200)) throw new RangeError('Text box width and height must be between 24 and 1,200 points');
     const cx = Math.round(width * 12_700), cy = Math.round(height * 12_700);
-    const surface = shape ? '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"><a:shade val="65000"/></a:schemeClr></a:solidFill></a:ln>' : art ? '<a:noFill/><a:ln><a:noFill/></a:ln>'
-        : '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="646C73"/></a:solidFill></a:ln>';
-    const flow = art
-        ? `wrap="none" anchor="ctr" lIns="0" tIns="0" rIns="0" bIns="0" fromWordArt="1"><a:prstTxWarp prst="${command.preset}"><a:avLst/></a:prstTxWarp>`
-        : 'wrap="square" anchor="t">';
-    const {start,wrap,end} = wordDrawingFrame(command);
-    const nonVisual = shape ? '<wps:cNvSpPr/>' : '<wps:cNvSpPr txBox="1"/>';
-    const content = shape ? '' : '<wps:txbx><w:txbxContent/></wps:txbx>';
-    const raw = `<w:p xmlns:w="${context.wordNamespace}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:wps="${shapeNamespace}" xmlns:mc="${OOXML_NAMESPACE.markupCompatibility}" mc:Ignorable="wps"><w:r><w:drawing>${start}<wp:extent cx="${cx}" cy="${cy}"/>${wrap}<wp:docPr id="${id}" name="${escapeXml(title)}"/><a:graphic><a:graphicData uri="${shapeNamespace}"><wps:wsp>${nonVisual}<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="${geometry}"><a:avLst/></a:prstGeom>${surface}</wps:spPr>${content}<wps:bodyPr vert="${!art&&command.direction==='eaVert'?'eaVert':'horz'}" ${flow}<a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>${end}</w:drawing></w:r></w:p>`;
-    const paragraph = parseOoxmlXml(raw).children.find(node => node.kind === 'element');
+    const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, wps:shapeNamespace, mc:OOXML_NAMESPACE.markupCompatibility});
+    const fill = (color, shade = false) => node('a:solidFill', {}, [
+        node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
+    ]);
+    const surface = art ? [node('a:noFill'),node('a:ln',{},[node('a:noFill')])]
+        : [fill(shape ? 'accent1' : 'FFFFFF'), node('a:ln',{w:12700},[fill(shape ? 'accent1' : '646C73', shape)])];
+    const body = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
+    const wsp = node('wps:wsp',{},[
+        node('wps:cNvSpPr',shape ? {} : {txBox:1}),
+        node('wps:spPr',{},[...drawingGeometry(node, cx, cy, geometry), ...surface]),
+        ...(shape ? [] : [node('wps:txbx',{},[node('w:txbxContent')])]),
+        node('wps:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body},
+            [...(art ? [node('a:prstTxWarp',{prst:command.preset},[node('a:avLst')])] : []), node('a:noAutofit')]),
+    ]);
+    const frame = wordDrawingFrame(node, command, cx, cy, [
+        node('wp:docPr',{id,name:title}),node('a:graphic',{},[node('a:graphicData',{uri:shapeNamespace},[wsp])]),
+    ]);
+    const paragraph = node('w:p',{...declarations,'mc:Ignorable':'wps'},[node('w:r',{},[node('w:drawing',{},[frame])])]);
     if (!shape) findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]
         : storyParagraphs(context, command.text ?? '');

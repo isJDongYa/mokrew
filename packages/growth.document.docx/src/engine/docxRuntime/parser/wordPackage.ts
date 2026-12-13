@@ -36,7 +36,7 @@ export function readWordPackage(entries: DocxArchiveReader, readXmlPart?: (path:
   }
   return { documentPart, identity: identities[contentType], contentType, parts, missingTargets, invalidExternalUris,
     signatureInspection: inspectOoxmlDigitalSignatures(entries, model),
-    auxiliary: readWordAuxiliary(entries, documentPart, model, readXmlPart?.(documentPart)), ...model };
+    auxiliary: readWordAuxiliary(entries, documentPart, model, readXmlPart?.(documentPart), readXmlPart), ...model };
 }
 
 function locateMissingTargets(targets: readonly MissingDocxTarget[], readXmlPart?: (path: string) => DocxXmlPart) {

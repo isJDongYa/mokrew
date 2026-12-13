@@ -4,12 +4,16 @@ import type { WordConformance, WordConversion, WordSourceAttributes } from '@mok
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { compareWordDocuments } from './engine/docxRuntime/wordComparison.js';
 import { inspectWordDocument } from './engine/docxRuntime/wordInspection.js';
-import { readDocxAgentView } from './engine/docxRuntime/ast/agentView.js';
+import { docxRead } from './engine/docxRuntime/diagnostics.js';
+import { readDocxReference } from './engine/docxRuntime/ast/selectionReference.js';
+import { rememberDocxLayout } from './engine/docxRuntime/ast/layout.js';
+import { readDocxAgentOverview, readDocxAgentView } from './engine/docxRuntime/ast/agentView.js';
 import type { DocxReadAst } from './engine/docxRuntime/ast/agentView.js';
 
 type Word = Parameters<typeof compareWordDocuments>[0];
 type WordSession = Omit<NativeSession, 'ast'> & {
   ast(): DocxReadAst;
+  reviewAst(mode: unknown): DocxReadAst;
   validateSchema(signal?: AbortSignal, partPath?: string): Promise<unknown>;
   inspectSourceAttributes(request: Record<string, unknown>, signal?: AbortSignal): WordSourceAttributes;
   convertConformance(target: WordConformance, publish: ((bytes: Uint8Array) => void) | undefined,
@@ -24,9 +28,27 @@ export function create() {
   return new NativeFormat('docx', {
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
+      if (request.view === 'word-paper-positions') {
+        if (!native || typeof request.snapshotKey !== 'string') throw new Error('Word 文稿未打开');
+        const ast = (native as WordSession).reviewAst(request.reviewMode);
+        rememberDocxLayout(ast, request.snapshotKey, request);
+        return { recorded: true };
+      }
+      if (request.view === 'word-reference-selection') {
+        if (!native) throw new Error('Word 文档没有可读取的原生 AST');
+        const anchor = request.anchor as Parameters<typeof readDocxReference>[1];
+        if (anchor?.format !== 'docx') throw new Error('Word 选区已失效');
+        return docxRead('reference', () => readDocxReference((native as WordSession).reviewAst(anchor.reviewMode),
+          anchor, request.materialize === true, signal));
+      }
       if (request.view === 'word-agent-ast') {
         if (!native) throw new Error('Word 文档没有可读取的原生 AST');
-        return readDocxAgentView((native as WordSession).ast(), request.selector);
+        signal?.throwIfAborted();
+        const key = typeof request.snapshotKey === 'string' ? request.snapshotKey : undefined;
+        if (request.selector === undefined) return readDocxAgentOverview((native as WordSession).ast(),key,signal);
+        const selector = request.selector as Record<string, unknown>;
+        const ast = docxRead('review', () => (native as WordSession).reviewAst(selector?.reviewMode));
+        return readDocxAgentView(ast, selector, key,signal);
       }
       if (request.view === 'word-conformance-conversion') {
         const target = request.target;

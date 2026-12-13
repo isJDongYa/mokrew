@@ -19,10 +19,13 @@ const WORD_EXTENSION_EDITIONS = new Map([
 export function parseWordExtensions(pkg) {
     const output = [];
     for (const partPath of pkg.parts().filter((part) => part.toLowerCase().endsWith('.xml'))) {
-        const source = pkg.readText(partPath);
-        if (!source || ![...WORD_EXTENSION_EDITIONS.keys()].some((namespace) => source.includes(namespace)))
-            continue;
-        const document = parseOoxmlXml(source, partPath);
+        let document = pkg.peekXmlTree?.(partPath);
+        if (!document) {
+            const source = pkg.readText(partPath);
+            if (!source || ![...WORD_EXTENSION_EDITIONS.keys()].some((namespace) => source.includes(namespace)))
+                continue;
+            document = pkg.readXmlPart?.(partPath)?.tree ?? parseOoxmlXml(source, partPath);
+        }
         const roots = document.children.filter((node) => node.kind === 'element');
         let order = 0;
         const visit = (element, parentName) => {

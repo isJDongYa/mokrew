@@ -160,7 +160,11 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         const props = group.start.children.find(node=>node.name?.localName==='pPr');
         const tab = props?.children.find(node=>node.name?.localName==='tabs')?.children.find(node=>node.name?.localName==='tab');
         const leader = tab?.attributes.find(a=>a.name?.localName==='leader')?.value;
-        const alignRight = tab?.attributes.some(a=>a.name?.localName==='val' && a.value==='right') ?? false;
+        // A TOC containing only a cached placeholder has no tab stop yet. Once
+        // real page fields exist, the absence of a tab preserves inline labels.
+        const hasLabels = descendantsByLocalName(group.start, 'fldSimple')
+            .some(field => /^PAGEREF\s/iu.test(wordAttribute(field, 'instr') ?? ''));
+        const alignRight = tab?.attributes.some(a=>a.name?.localName==='val' && a.value==='right') ?? !hasLabels;
         return [{ leader, alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
             instruction: group.instruction, locked: group.locked, headingOptions: wordHeadingContentsOptions(group.instruction) }];
     });
@@ -1013,6 +1017,24 @@ function parseAltChunk(element, relationships, context) {
     };
 }
 
+// Only immutable style/relationship dependencies are retained. Keeping the full parser
+// context here would also retain counters, the original package and every previous draft.
+const inlineInputs = new WeakMap();
+export function inlineParagraphInput(source) { return inlineInputs.get(source); }
+
+export function projectEditedInlineParagraph(source, input, propertiesChanged = false) {
+    const { paragraphRun, relationships, styles, themeFonts, documentPart } = input;
+    const inline = parseInlineNodes(source.children, {
+        paragraphRun, relationships,
+        hardBreaks: new Map(wordHardBreaks(source).map(({ node }, index) => [node, index])),
+    }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap() });
+    inlineInputs.set(source, input);
+    const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join('') };
+    if (!propertiesChanged) return result;
+    const directParagraphFormat = parseParagraphProperties(directWordChild(source, 'pPr'));
+    return { ...result, directParagraphFormat, paragraphFormat: mergeParagraphFormats(...input.formatSources, directParagraphFormat) };
+}
+
 function parseParagraph(paragraph, relationships, context, tableTextStyle, sourcePartPath = context.documentPart, location = {}) {
     const index = context.paragraphIndex++;
     const anchor = context.sourceNodes.get(paragraph);
@@ -1045,6 +1067,11 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         ...(tableTextStyle?.run ?? {}),
         ...(style?.run ?? {}),
     };
+    if (anchor?.source && sourcePartPath === context.documentPart && !location.parentContentControlId) {
+        inlineInputs.set(anchor.source, { id, paragraphRun, relationships,
+            formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
+            styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart });
+    }
     const inline = parseInlineNodes(paragraph.children, {
         paragraphRun,
         relationships,

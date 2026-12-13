@@ -1,7 +1,7 @@
-import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { addWordImage, patchWordImageProperties } from './wordDocumentEditor.part07.js';
-import { escapeXml } from './wordDocumentEditor.part09.js';
+import { wordNodes } from './wordNodes.js';
 import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
 import { removeWordWatermarkNodes, wordWatermarkNodes } from '../../wordWatermarks.js';
 import type { WordWatermarkXmlElement } from '../../wordWatermarks.js';
@@ -58,28 +58,40 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   const size=Math.min(44,Math.max(2,Math.trunc(width*.7/glyphUnits)));
   const angle=Math.round((option.rotation + 360) % 360 * 60000);
   const alpha=Math.round(option.opacity*1000);
-  const ink=option.color, label=escapeXml(option.text);
+  const ink=option.color;
   const occupied = new Set(within(context.root,'docPr').map(node=>getOoxmlAttribute(node,'','id')));
   let id=1;
   while (occupied.has(String(id))) id++;
-  const xml='<w:p xmlns:w="'+context.wordNamespace+'" xmlns:wp="'+placement+'" xmlns:a="'+drawing+'" xmlns:wps="'+wps+
-    '" xmlns:w14="'+wp14+'" xmlns:mc="'+mc+'" mc:Ignorable="wps w14"><w:r><w:drawing>'+
-    '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">'+
-    '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>'+
-    '<wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV><wp:extent cx="'+cx+'" cy="'+cy+'"/><wp:wrapNone/>'+
-    '<wp:docPr id="'+id+'" name="EchoInkWatermarkText"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="'+wps+'"><wps:wsp>'+
-    '<wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm rot="'+angle+'"><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+
-    '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>'+
-    '<wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr>'+
-    '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b/><w:color w:val="'+ink+
-    '"/><w:sz w:val="'+(size*2)+'"/><w14:textFill><w14:solidFill><w14:srgbClr w14:val="'+ink+
-    '"><w14:alpha w14:val="'+alpha+'"/></w14:srgbClr></w14:solidFill></w14:textFill></w:rPr><w:t xml:space="preserve">'+label+
-    '</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr anchor="ctr" wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/>'+
-    '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>';
-  const document = parseOoxmlXml(xml, 'watermark') as unknown as {children: WordWatermarkXmlElement['children']};
-  const paragraph = document.children.find((node): node is WordWatermarkXmlElement => node.kind==='element');
-  if (!paragraph) throw new Error('The DOCX text watermark paragraph could not be created');
-  return paragraph;
+  const {node, declarations}=wordNodes({w:context.wordNamespace,wp:placement,a:drawing,wps,w14:wp14,mc});
+  const text = (value:string) => ({kind:'text' as const,value});
+  const align = (axis:string) => node('wp:position'+axis,{relativeFrom:'page'},[node('wp:align',{},[text('center')])]);
+  const font = node('w:rPr',{},[
+    node('w:rFonts',{'w:ascii':'Arial','w:hAnsi':'Arial'}),node('w:b'),node('w:color',{'w:val':ink}),
+    node('w:sz',{'w:val':size*2}),
+    node('w14:textFill',{},[node('w14:solidFill',{},[
+      node('w14:srgbClr',{'w14:val':ink},[node('w14:alpha',{'w14:val':alpha})]),
+    ])]),
+  ]);
+  const contents = node('w:txbxContent',{},[node('w:p',{},[
+    node('w:pPr',{},[node('w:spacing',{'w:before':0,'w:after':0}),node('w:jc',{'w:val':'center'})]),
+    node('w:r',{},[font,node('w:t',{'xml:space':'preserve'},[text(option.text)])]),
+  ])]);
+  const shape = node('wps:wsp',{},[
+    node('wps:cNvSpPr',{txBox:1}),
+    node('wps:spPr',{},[
+      node('a:xfrm',{rot:angle},[node('a:off',{x:0,y:0}),node('a:ext',{cx,cy})]),
+      node('a:prstGeom',{prst:'rect'},[node('a:avLst')]),node('a:noFill'),node('a:ln',{},[node('a:noFill')]),
+    ]),
+    node('wps:txbx',{},[contents]),
+    node('wps:bodyPr',{anchor:'ctr',wrap:'none',lIns:0,tIns:0,rIns:0,bIns:0}),
+  ]);
+  const anchor = node('wp:anchor',{distT:0,distB:0,distL:0,distR:0,simplePos:0,relativeHeight:0,
+    behindDoc:1,locked:0,layoutInCell:0,allowOverlap:1},[
+    node('wp:simplePos',{x:0,y:0}),align('H'),align('V'),node('wp:extent',{cx,cy}),node('wp:wrapNone'),
+    node('wp:docPr',{id,name:'EchoInkWatermarkText'}),node('wp:cNvGraphicFramePr'),
+    node('a:graphic',{},[node('a:graphicData',{uri:wps},[shape])]),
+  ]);
+  return node('w:p',{...declarations,'mc:Ignorable':'wps w14'},[node('w:r',{},[node('w:drawing',{},[anchor])])]);
 }
 
 function pictureShape(entries: Map<string,Uint8Array>,path: string,context: StoryContext,

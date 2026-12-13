@@ -30,7 +30,12 @@ export async function checkDocxWordArt({ openOffice, reopenSavedOffice, saveDocu
     await until(() => evaluate('Boolean(' + ui(graphic + '[data-word-text-box]') + ')'), 'The editable WordArt shape is visible');
     await evaluate(ui(graphic) + '.scrollIntoView({ block:"center" })');
     await mouseClick(graphic);
-    await hit('Select the WordArt formatting ribbon', ribbon + ' [role=tab][aria-label="艺术字格式"]');
+    await until(() => evaluate('Boolean(' + ui(graphic + '[data-selected]') + ')'), 'Select the WordArt frame');
+    const tab = ribbon + ' [role=tab][aria-label="艺术字格式"]';
+    await until(() => evaluate('Boolean(' + ui(tab) + ')'), 'Select the WordArt formatting ribbon');
+    if (await evaluate(ui(tab) + '.getAttribute("aria-selected") !== "true"')) await mouseClick(tab);
+    await until(() => evaluate('Boolean(' + ui(button('编辑艺术字')) + '?.getClientRects().length)'), 'The selected frame has an edit action');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
   const submit = async text => {
     await until(() => evaluate('Boolean(' + ui(field) + ')'), 'Open the native WordArt text form');
@@ -56,7 +61,8 @@ export async function checkDocxWordArt({ openOffice, reopenSavedOffice, saveDocu
   assert.equal(initialArt.box.wordArtPreset, 'textArchUp');
 
   await chooseArt();
-  await hit('Edit the selected native WordArt text', button('编辑艺术字'));
+  await mouseClick(button('编辑艺术字'));
+  await until(() => evaluate('Boolean(' + ui(field) + ')'), 'Load the selected WordArt in the text form');
   assert.equal(await evaluate(ui(field) + '?.value'), initial);
   await submit(revised);
   await shown(revised);
@@ -67,11 +73,25 @@ export async function checkDocxWordArt({ openOffice, reopenSavedOffice, saveDocu
 
   await editor();
   await chooseArt();
-  await evaluate(ui(graphic) + '.focus()');
+  await evaluate(`(() => {
+    window.wordArtKeys = [];
+    window.addEventListener('keydown', event => {
+      if (event.key === 'F2') queueMicrotask(() => window.wordArtKeys.push({
+        target:event.target.className, active:document.activeElement.className, handled:event.defaultPrevented,
+        inline:!!document.querySelector('.document-inline-input'),
+      }));
+    }, {capture:true,once:true});
+    ${ui(graphic)}.focus();
+  })()`);
   await call('Input.dispatchKeyEvent', { type:'keyDown', key:'F2', code:'F2', windowsVirtualKeyCode:113 });
   await call('Input.dispatchKeyEvent', { type:'keyUp', key:'F2', code:'F2', windowsVirtualKeyCode:113 });
   const inline = graphic + ' textarea[aria-label="艺术字正文"]';
-  await until(() => evaluate('Boolean(' + ui(inline) + ')'), 'Direct F2 editing preserves the WordArt heading data');
+  try {
+    await until(() => evaluate('Boolean(' + ui(inline) + ')'), 'Direct F2 editing preserves the WordArt heading data');
+  } catch (error) {
+    console.error(await evaluate('window.wordArtKeys'));
+    throw error;
+  }
   await evaluate('(() => { const field = ' + ui(inline) + '; field.value = ' + JSON.stringify(final) + '; field.blur(); })()');
   await shown(final);
   await saveDocument();

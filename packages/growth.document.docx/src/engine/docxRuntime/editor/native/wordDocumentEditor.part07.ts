@@ -1,9 +1,10 @@
 // @ts-nocheck
-import { wordDrawingFrame } from './wordDrawingFrame.js';
+import { wordPicture } from './wordDrawingFrame.js';
+import { wordNodes } from './wordNodes.js';
 import { wordSvgExtension, wordSvgMime, wordVectorIconBytes } from '../../wordVectorIcon.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part07.mjs
-import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
-import { chartWorkbook, readChartWorkbookValues, writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
+import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
+import { chartWorkbook, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import { CHART_WORKBOOK_TYPE, applyOfficeChartSeriesPaint, createOfficeChartParts } from '@mokrew/document/drawing/chart-creation';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { resolveRelationshipTarget } from '@mokrew/document/opc/projection/xml';
@@ -685,7 +686,7 @@ function updateWordNote(entries, documentPartPath, context, command) {
             if (!formatWordRunRange(story, paragraph, command, false)) return;
         } else {
             const kind = command.split ? 'word.splitAtSelection' : 'word.editTextSelection';
-            writeWordTextSelectionEdit(story, { ...command, kind }, paragraph);
+            writeWordTextSelectionEdit(story, { expectedLength: wordVisibleTextLength(paragraph), ...command, kind }, paragraph);
         }
     } else {
         note.children = createWordNoteElement(story, command.noteType, command.noteId, validatedWordNoteText(command.text)).children;
@@ -769,7 +770,7 @@ function openWordNotesPart(entries, documentPartPath, context, noteType) {
     const plural = `${noteType}s`;
     const suffix = new RegExp(`/${plural}$`, 'u');
     const standardPath = path.posix.join(path.posix.dirname(documentPartPath), `${plural}.xml`);
-    const partPath = findRelatedWordPart(entries, documentPartPath, suffix)
+    const partPath = findRelatedWordPart(entries, documentPartPath, suffix, context.partChanges)
         ?? ((context.partChanges ?? entries).has(standardPath) ? standardPath : undefined);
     if (!partPath)
         return undefined;
@@ -800,16 +801,15 @@ function ensureWordNotesPart(entries, documentPartPath, context, noteType) {
     }
     const plural = `${noteType}s`;
     const partPath = path.posix.join(path.posix.dirname(documentPartPath), `${plural}.xml`);
-    const document = parseOoxmlXml(`<${context.wordPrefix}:${plural} xmlns:${context.wordPrefix}="${context.wordNamespace}"/>`, partPath);
-    const root = document.children.find((node) => node.kind === 'element');
-    if (!root)
-        throw new Error(`DOCX ${plural} root could not be created`);
+    const root = wordElement(context, plural);
+    ensureNamespace(root, context.wordPrefix, context.wordNamespace);
+    const document = { kind: 'document', children: [root] };
     root.children.push(createWordSpecialNote(context, noteType, '-1', 'separator'), createWordSpecialNote(context, noteType, '0', 'continuationSeparator'));
     const relationshipBase = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-    ensurePartRelationship(entries, documentPartPath, `${relationshipBase}/${plural}`, path.posix.relative(path.posix.dirname(documentPartPath), partPath));
-    ensureContentTypeOverride(entries, `/${partPath}`, `application/vnd.openxmlformats-officedocument.wordprocessingml.${plural}+xml`);
+    ensurePartRelationship(entries, documentPartPath, `${relationshipBase}/${plural}`, path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined, context.partChanges);
+    ensureContentTypeOverride(entries, `/${partPath}`, `application/vnd.openxmlformats-officedocument.wordprocessingml.${plural}+xml`, context.partChanges);
     ensureWordSpecialNoteSettings(entries, documentPartPath, context, noteType, root);
     return { partPath, document, root };
 }
@@ -952,14 +952,10 @@ function addWordImage(entries, documentPartPath, context, command) {
     let docPrId = Number.parseInt(nextDocumentIdentifierBytes(3).toString('hex'), 16) || 1;
     while (occupied.has(String(docPrId))) docPrId++;
     const drawingName = command.svgBase64 === undefined ? requestedName : sanitizeImageName(command.fileName, 'svg');
-    const alt = escapeXml(command.alt ?? drawingName);
-    const name = escapeXml(drawingName);
-    const frame = wordDrawingFrame(command);
-    const xml = `<w:p xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:wp="${wordDrawingNamespace}" xmlns:a="${drawingNamespace}" xmlns:pic="${pictureNamespace}"><w:r><w:drawing>${frame.start}<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${frame.wrap}<wp:docPr id="${docPrId}" name="${name}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${pictureNamespace}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${name}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>${frame.end}</w:drawing></w:r></w:p>`;
-    const parsed = parseOoxmlXml(xml);
-    const paragraph = parsed.children.find((node) => node.kind === 'element');
-    if (!paragraph)
-        throw new Error('DOCX image paragraph could not be created');
+    const { node, declarations } = wordNodes({ w:context.wordNamespace, r:relationshipNamespace,
+        wp:wordDrawingNamespace, a:drawingNamespace, pic:pictureNamespace });
+    const drawing = wordPicture(node, command, pictureNamespace, relationshipId, docPrId, drawingName, cx, cy, command.alt ?? drawingName);
+    const paragraph = node('w:p', declarations, [node('w:r',{},[drawing])]);
     if (command.svgBase64 !== undefined) {
         const svg = wordVectorIconBytes(command.svgBase64);
         const raster = Buffer.from(command.base64, 'base64');
@@ -989,6 +985,25 @@ function addWordImage(entries, documentPartPath, context, command) {
     return paragraph;
 }
 
+// An rId is local to its source part. Preserve it if any other picture,
+// fallback branch or unrecognized extension still uses it. The existing OPC
+// graph check then handles other rIds and references from other parts.
+function retireWordPictureReference(entries, documentPartPath, context, id) {
+    if (!id || !context.partChanges) return;
+    const nodes = [context.root];
+    while (nodes.length) {
+        const node = nodes.pop();
+        if (node.attributes.some(attribute => attribute.value === id)) return;
+        for (const child of childOoxmlElements(node)) nodes.push(child);
+    }
+    const relation = partRelationshipById(entries, documentPartPath, id, true, context.partChanges);
+    if (!relation?.type.endsWith('/image')) return;
+    const path = relation.targetMode === 'External' ? undefined
+        : resolveOoxmlInternalRelationshipTarget(documentPartPath, relation.target);
+    removePartRelationship(entries, documentPartPath, id, context.partChanges);
+    if (path) removePartIfUnreferenced(entries, path, context.partChanges);
+}
+
 export function replaceWordImage(entries, documentPartPath, context, command) {
     const placement = requireWordDrawing(context, command.drawingId, 'blip');
     const target = wordPicturePart(placement);
@@ -996,6 +1011,9 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
     const namespace = wordRelationshipNamespace(context);
     const existing = target.blip.attributes.find(item => item.name.namespaceUri === namespace && ['embed', 'link'].includes(item.name.localName));
     const prefix = existing?.name.prefix || 'r';
+    const replaced = new Set([target.blip, ...descendantElementsByLocalName(target.blip, 'svgBlip')]
+        .flatMap(node => node.attributes.filter(a => a.name.namespaceUri === namespace && ['embed', 'link'].includes(a.name.localName))
+            .map(a => a.value)));
     const { relationshipId } = addWordImagePart(entries, documentPartPath, context, command);
     ensureNamespace(target.blip, prefix, namespace);
     setOoxmlAttribute(target.blip, ooxmlName(prefix, 'embed', namespace), relationshipId);
@@ -1006,6 +1024,7 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
         }
         if (!childOoxmlElements(list).length) removeNode(target.blip, list);
     }
+    for (const id of replaced) retireWordPictureReference(entries, documentPartPath, context, id);
 }
 
 function patchWordImageProperties(entries, documentPartPath, context, command) {
@@ -1140,11 +1159,10 @@ export function insertWordChart(entries, documentPartPath, context, command) {
     const created = createOfficeChartParts({
         profile: { conformance: strict ? 'strict' : 'transitional', chart: c, drawingml: a, relationshipAttributes: r },
         workbookRelationshipId, chartType: command.chartType, title, series, explicitPaint: true,
-    });
+    }, (values, strict) => partChanges.createWorkbook(workbookPath, values, strict));
     ensureContentTypeOverride(entries, '/' + chartPath, 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml', partChanges);
     ensureContentTypeOverride(entries, '/' + workbookPath, CHART_WORKBOOK_TYPE, partChanges);
     partChanges.write(chartPath, created.chart);
-    entries.set(workbookPath, created.workbook);
     const occupied = new Set(descendantElementsByLocalName(context.root, 'docPr')
         .map(node => getOoxmlAttribute(node, undefined, 'id')));
     const drawingId = nextNumericId(occupied, 1);
@@ -1337,11 +1355,11 @@ function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, e
         ? createOoxmlPartLookup(partChanges)(resolveRelationshipTarget(part, relationship.target)) : undefined;
     const relationships = relationship ? [{ id, ...relationship, resolvedTarget }] : [];
     const workbook = chartWorkbook(root, relationships);
-    const bytes = workbook?.kind === 'embedded' && entries.get(workbook.partPath);
-    if (!bytes) throw new Error('Editing series data requires a local embedded XLSX workbook');
+    const staged = workbook?.kind === 'embedded' && partChanges.workbook(workbook.partPath);
+    if (!staged) throw new Error('Editing series data requires a local embedded XLSX workbook');
     if (edit.valueFormula !== undefined && edit.values !== undefined) throw new TypeError('Change the source range or enter data in a single operation');
     const next = edit.valueFormula === undefined ? previous : edit.valueFormula.trim();
-    const currentValues = readChartWorkbookValues(bytes, next, count);
+    const currentValues = readChartWorkbookValues(staged.sheet, next, count, staged.pending);
     const values = edit.values ?? currentValues;
     if (!Array.isArray(values) || values.length !== count || values.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
         throw new TypeError('Enter one finite number for each existing category');
@@ -1363,7 +1381,7 @@ function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, e
             cell: sheetColumn(range.start.column + (columnSeries ? 0 : index)) + (range.start.row + (columnSeries ? index : 0)),
             value,
         }]);
-        entries.set(workbook.partPath, writeChartWorkbook(bytes, changes));
+        staged.update(changes);
     }
     patchChartSeriesValues(target, 'val', values, true, prefix, namespace);
     setElementText(formula, next);

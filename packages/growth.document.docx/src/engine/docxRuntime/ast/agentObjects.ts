@@ -25,7 +25,8 @@ export type DocxAgentObjectWord = {
   mailMergeSource?: Fields & { columns?: readonly string[]; records?: readonly unknown[] };
 };
 
-export const docxObjectScopes = ['charts', 'controls', 'styles', 'diagrams', 'comments', 'fields'] as const;
+export { docxObjectScopes };
+import { docxObjectScopes } from '@mokrew/contracts/docx-read';
 export type DocxObjectScope = typeof docxObjectScopes[number];
 
 function compact(record: Fields | undefined, keys: readonly string[]) {

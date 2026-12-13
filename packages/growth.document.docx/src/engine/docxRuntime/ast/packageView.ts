@@ -42,9 +42,13 @@ function *opaqueNodes(part: DocxXmlPart) {
 
 export function readDocxPackageView(ast: DocxPackageView, id: string | undefined, offset: number, limit: number) {
   const { standard, parts } = ast.source;
+  const changed = new Set(ast.xmlParts.filter(part => part.modified).map(part => part.path));
+  const describe = (part: DocxPackageView['source']['parts'][number]) => ({
+    ...part, ...(part.representation==='xml-ast' ? { modified:changed.has(part.path), origin:changed.has(part.path)?'ast':'source' } : {}),
+  });
   if (id === undefined) {
     const end = Math.min(parts.length, offset + limit);
-    return { standard, offset, total: parts.length, nextOffset: end < parts.length ? end : undefined, items: parts.slice(offset, end) };
+    return { standard, offset, total: parts.length, nextOffset: end < parts.length ? end : undefined, items: parts.slice(offset, end).map(describe) };
   }
   const part = parts.find(value => value.path === id);
   if (!part) throw new Error(`当前 Word AST 中没有部件 ${id}`);
@@ -53,8 +57,8 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   let index = 0;
   for (const node of xml ? opaqueNodes(xml) : []) {
     if (index++ < offset) continue;
-    if (items.length === limit) return { standard, part, offset, nextOffset: offset + limit, items };
+    if (items.length === limit) return { standard, part:describe(part), offset, nextOffset: offset + limit, items };
     items.push(node);
   }
-  return { standard, part, offset, items };
+  return { standard, part:describe(part), offset, items };
 }

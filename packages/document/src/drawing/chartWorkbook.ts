@@ -1,5 +1,5 @@
 import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
-import { discoverOoxmlDigitalSignatureParts, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '../opc/ooxml/packageModel.js';
+import { parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '../opc/ooxml/packageModel.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml,
   serializeOoxmlXml, setOoxmlAttribute } from '../opc/ooxml/xmlAst.js';
 import { readArchiveText, readOoxmlArchive, writeArchiveText, writeOoxmlArchive } from '../opc/opc/package.js';
@@ -38,10 +38,23 @@ function readChartWorkbook(bytes: Uint8Array) {
   }
   const relations: readonly Relationship[] = model.relationshipSets.find(({ sourcePart }: { sourcePart: string }) => sourcePart === workbookPart)?.relationships ?? [];
   const sheets = childOoxmlElements(firstOoxmlElement(root, namespace, 'sheets'), namespace, 'sheet');
-  return { entries, workbookPart, workbook, root, namespace, relations, sheets };
+  return { entries, workbookPart, workbook, root, namespace, relations, sheets, signed: model.specialParts.signatures.length > 0 };
 }
 
-function chartSheet(source: ReturnType<typeof readChartWorkbook>, name: string) {
+const worksheets = new WeakMap<ChartWorkbook, Map<string, ReturnType<typeof loadWorksheet>>>();
+function chartSheet(source: ChartWorkbook, name: string) {
+  let sheets = worksheets.get(source);
+  if (!sheets) worksheets.set(source, sheets = new Map());
+  const key = name.toLowerCase();
+  let sheet = sheets.get(key);
+  if (!sheet) {
+    sheet = loadWorksheet(source, name);
+    sheets.set(key, sheet);
+  }
+  return sheet;
+}
+
+function loadWorksheet(source: ChartWorkbook, name: string) {
   const { entries, namespace, sheets, relations } = source;
   const sheet = sheets.find((candidate: unknown) => getOoxmlAttribute(candidate, undefined, 'name')?.toLowerCase() === name.toLowerCase());
   const id = getOoxmlAttribute(sheet, OOXML_NAMESPACE.relationshipAttributes, 'id')
@@ -141,10 +154,23 @@ function readChartSourceValues(sheet: ChartSourceSheet, formula: string, expecte
   });
 }
 
+// Standalone callers still compile immediately. A parent document can validate
+// and retain the typed cell changes until its own explicit save.
+export function inspectChartWorkbook(bytes: Uint8Array) {
+  const source = readChartWorkbook(bytes);
+  return { sheet: workbookSourceSheet(source),
+    validate: (changes: readonly CellChange[]) => applyChartCells(source, changes, true) };
+}
+
 export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChange[]): Uint8Array {
   const source = readChartWorkbook(bytes);
+  applyChartCells(source, changes, false);
+  return writeOoxmlArchive(source.entries);
+}
+
+function applyChartCells(source: ChartWorkbook, changes: readonly CellChange[], validateOnly: boolean) {
   const { entries, workbookPart, workbook, root, namespace } = source;
-  if (discoverOoxmlDigitalSignatureParts(entries).length) throw new Error('The chart workbook is digitally signed');
+  if (source.signed) throw new Error('The chart workbook is digitally signed');
   const bySheet = Map.groupBy(changes, item => item.sheet.toLowerCase());
   for (const [name, updates] of bySheet) {
     const { part, sheetRoot, worksheet, cells } = chartSheet(source, name);
@@ -153,6 +179,7 @@ export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChan
     for (const change of updates) {
       const cell = cells.get(change.cell);
       if (!cell || firstOoxmlElement(cell, namespace, 'f')) throw new Error('The chart source is not a writable data cell: ' + change.cell);
+      if (validateOnly) continue;
       const tag = (localName: string) => ooxmlName(cell.name.prefix, localName, namespace);
       const value = { kind: 'text', value: String(change.value) };
       const isText = typeof change.value === 'string';
@@ -163,12 +190,11 @@ export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChan
       cell.children = cell.children.filter(node => node.kind !== 'element' || !node.name || !['v', 'is'].includes(node.name.localName));
       cell.children.unshift(replacement);
     }
-    writeArchiveText(entries, part, serializeOoxmlXml(worksheet));
+    if (!validateOnly) writeArchiveText(entries, part, serializeOoxmlXml(worksheet));
   }
   const calculation = firstOoxmlElement(root, namespace, 'calcPr');
-  if (calculation) {
+  if (calculation && !validateOnly) {
     setOoxmlAttribute(calculation, ooxmlName('', 'fullCalcOnLoad', ''), '1');
     writeArchiveText(entries, workbookPart, serializeOoxmlXml(workbook));
   }
-  return writeOoxmlArchive(entries);
 }

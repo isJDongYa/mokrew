@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part09.mjs
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { insertWordSetting } from './wordSettingsOrder.js';
 import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
 import * as path from 'node:path';

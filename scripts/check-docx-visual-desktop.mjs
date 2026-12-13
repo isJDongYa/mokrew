@@ -984,9 +984,14 @@ export async function checkDocxPaperInputLoad(context) {
   await expect(line, changed);
   await saveDocument();
   const xml = strFromU8(unzipSync(readFileSync(join(project, fixture)))['word/document.xml']);
-  const paragraphXml = xml.match(new RegExp('<w:p\\b[^>]*w14:paraId="' + target.split(':').at(-1) + '"[^>]*>[\\s\\S]*?<\\/w:p>', 'u'))?.[0];
-  const nativeText = [...paragraphXml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/gu)].map(match => match[1]).join('');
-  assert.equal(nativeText, changed);
+  // The second paragraph has no native w14:paraId. Its E… key belongs to the
+  // live session. Check its exact position after the authored header.
+  const paragraphs=xml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gu);
+  const nativeText=part=>[...part.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/gu)].map(match=>match[1]).join('');
+  assert.equal(nativeText(paragraphs[0]),'Asset register RG-001');
+  assert.equal(nativeText(paragraphs[1]),changed);
+  assert.doesNotMatch(paragraphs[1],/w14:paraId="E0000001"/u);
+  assert.equal(paragraphs.filter(p=>nativeText(p)===changed).length,1);
   await reopenSavedOffice(fixture, line);
   await expect(line, changed);
   await shot('docx-input-long-register-reopened');
@@ -1278,6 +1283,60 @@ export async function checkDocxPaperAuthoredTheme(context) {
   const { scenario, observe, clickGlyph, press, status, record } = driver(context);
   await resize(1600, 960);
   await scenario(authoredPage);
+  // Compare the live document with two independent, unmodified native opens.
+  // Page fingerprints are view-derived. The document hashes must not change.
+  const {createDocxDocumentSession:open}=await import('../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js');
+  const file=join(project,authoredPage);
+  const original=readFileSync(file);
+  const a=open(authoredPage,original),b=open(authoredPage,original);
+  const digest=s=>s.read({scope:'digest'}).word;
+  const baseline=digest(a);
+  assert.deepEqual(baseline,digest(b));
+  const paragraphId='word:para:00004206';
+  const run=b.ast().word.blocks.find(p=>p.id===paragraphId).runs.find(r=>r.text);
+  const fontSize=run.fontSize===23?19:23;
+  b.apply({kind:'word.setRunFormat',paragraphId,startOffset:0,endOffset:1,format:{fontSize}});
+  const resized=digest(b);
+  assert.equal(resized.text,baseline.text);
+  assert.notEqual(resized.formatting,baseline.formatting);
+  assert.notEqual(resized.semantic,baseline.semantic);
+  assert.equal(resized.relationships,baseline.relationships);
+  b.undo();assert.deepEqual(digest(b),baseline);
+  b.redo();assert.deepEqual(digest(b),resized);
+  const cold=open(authoredPage,b.save());
+  assert.equal(digest(cold).formatting,resized.formatting);
+  cold.close();b.close();
+  const initial=await status();
+  const copies=[];
+  const viewState=async()=>{
+    const id=await context.activeDocument();
+    const query=await context.host.runtime.dispatch('document.preview',{id,view:'word-agent-ast',selector:{scope:'digest'}});
+    const {layout,...document}=query.content.word;
+    const {revision,cursor,dirty,canUndo,canRedo}=await status();
+    assert.deepEqual(document,baseline);
+    assert.deepEqual({revision,cursor,dirty,canUndo,canRedo},{
+      revision:initial.revision,cursor:initial.cursor,dirty:initial.dirty,canUndo:initial.canUndo,canRedo:initial.canRedo});
+    assert.deepEqual(readFileSync(file),original);
+    copies.push({revision,cursor,dirty,layout,semantic:document.semantic});
+  };
+  await viewState();
+  const zoom='.word-zoom-controls input[data-zoom]';
+  const scale=()=>evaluate('parseInt(document.querySelector('+JSON.stringify(zoom)+').value,10)');
+  await mouseClick('.word-zoom-controls button[aria-label="原始大小"]');
+  await until(async()=>await scale()===100,'restore 100% zoom before theme comparison');
+  const startScale=await scale();
+  await mouseClick('.word-zoom-controls button[aria-label="放大"]');
+  await until(async()=>await scale()>startScale,'increase document scale');
+  await evaluate('document.querySelector(".document-body").scrollTop=350');
+  await chooseLightTheme(context);
+  await viewState();
+  await chooseWorkbenchTheme(context,'dark');
+  await evaluate('document.querySelector(".document-body").scrollTop=0');
+  await mouseClick('.word-zoom-controls button[aria-label="缩小"]');
+  await until(async()=>await scale()===startScale,'restore document scale');
+  await viewState();
+  assert.deepEqual(a.serialize(),original);a.close();
+  record('core-07-11-views',undefined,{fixture:authoredPage,baseline,resized,copies});
   await mouseClick(ribbon + ' .office-file-menu');
   await hit('open the document properties pane', '[role=menuitem][aria-label="文档属性"]');
   await observe('.office-properties:not([hidden])');
@@ -4174,7 +4233,8 @@ export async function checkDocxPaperCellEditing(context) {
   await expect(mergedP, label + mark);
   await saveDocument();
   const native = [...xml(readArchive(merged)).matchAll(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/gu)].find(match => match[0].includes(label))?.[0];
-  assert.match(native, /<w:gridSpan w:val="2"[\s\S]*?同批数据联合复核<\/w:t>[\s\S]*?>校验<\/w:t>/u);
+  assert.match(native, /<w:gridSpan w:val="2"/u);
+  assert.deepEqual([...native.matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/gu)].map(match => match[1]), [label + mark]);
   await reopenSavedOffice(merged, mergedP);
   await expect(mergedP, label + mark);
   assert.equal(await evaluate(`${ui(mergedCell)}.colSpan`), 2);
@@ -6037,7 +6097,12 @@ export async function checkDocxPaperAnchorReflow(context) {
   assert.equal(at?.id, before.id);
   const baseline = (await status()).cursor;
   await mouseClick(ribbon + ' [role=tab][aria-label="开始"]');
-  await mouseClick(action('缩进与段距'));
+  await mouseClick(action('查找命令'));
+  await observe('.office-command-search');
+  await call('Input.insertText', { text: '缩进与段距' });
+  const indentAction = '.office-command-search button[aria-label="缩进与段距"]:enabled';
+  await observe(indentAction);
+  await mouseClick(indentAction);
   const spacing = '.form-popover input[aria-label="段前（pt）"]';
   await observe(spacing);
   const previousSpacing = await evaluate(`document.querySelector(${JSON.stringify(spacing)}).valueAsNumber`);
@@ -10302,7 +10367,8 @@ export async function checkDocxLocalDiagramNode(context) {
   await selectNode();
   await mouseClick(action('编辑节点文字'));
   await observe(field);
-  await until(()=>evaluate(ui(field)+'.value==="Gate review"'),'reopened form still edits the original data node');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  assert.equal(await evaluate(ui(field)+'?.value'),'Gate review','the reopened form survives deferred ribbon refresh');
   await valueOf(field,'闸门复核');
   assert.equal(await evaluate(ui(field)+'.value'),'闸门复核');
   await mouseClick('.form-popover form button[type=submit]');
@@ -19874,7 +19940,7 @@ export async function checkDocxPaperCommentCards(context) {
   const before = await connector();
   await clickGlyph(para, original.startOffset + 2);
   await mouseClick(ribbon + ' [role=tab][aria-label="开始"]');
-  await mouseClick(action('缩进与段距'));
+  await localDocxDriver(context).command('缩进与段距');
   const spacing = '.form-popover input[aria-label="段前（pt）"]';
   await observe(spacing);
   const value = await evaluate(`document.querySelector(${JSON.stringify(spacing)}).valueAsNumber`);

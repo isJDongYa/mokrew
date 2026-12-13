@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { newWordPart } from './wordNodes.js';
 import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
     setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -86,7 +87,7 @@ function openStyles(entries, context, companion, create) {
     const existing = changes.has(partPath);
     if (!existing && !create) throw new Error(`DOCX style definitions part is missing: ${partPath}`);
     const namespace = context.wordNamespace;
-    const document = existing ? changes.read(partPath) : parseOoxmlXml(`<w:styles xmlns:w="${namespace}"/>`, partPath);
+    const document = existing ? changes.read(partPath) : newWordPart(namespace, 'styles');
     const root = childOoxmlElements(document).find(node => node.name.namespaceUri === namespace && node.name.localName === 'styles');
     if (!root) throw new Error(`Invalid DOCX style definitions part: ${partPath}`);
     const nodes = new Map(childOoxmlElements(root).filter(node => isWord(node, 'style') && value(node, 'styleId')).map(node => [value(node, 'styleId'), node]));

@@ -401,6 +401,7 @@ try {
       compatibility: ['./check-docx-legacy-layout-desktop.mjs', 'wordLegacyLayoutFixtures', 'checkDocxLegacyLayout'],
       vmlanchors: ['./check-docx-vml-anchors-desktop.mjs', 'wordVmlAnchorFixtures', 'checkDocxVmlAnchors'],
       pagination: ['./check-docx-field-pagination-desktop.mjs', 'fieldPaginationFixtures', 'checkDocxFieldPagination'],
+      coreRoundtrip: ['./check-docx-core-desktop.mjs', 'coreFixtures', 'checkDocxCoreRoundtrip'],
       sharedCommand: ['./check-docx-shared-command-desktop.mjs', 'sharedCommandFixtures', 'checkDocxSharedCommand'],
       structure: ['./check-docx-structure-desktop.mjs', 'structureFixtures', 'checkDocxStructure'],
       pageStories: ['./check-docx-page-stories-desktop.mjs', 'pageStoryFixtures', 'checkDocxPageStories'],
@@ -1329,11 +1330,15 @@ try {
     await hit('close the saved tab for ' + name, title + ' ~ .tab-close');
     await until(() => evaluate('!' + ui(title)), 'saved tab removed for ' + name);
     await host.runtime.dispatch('document.discard', { id });
-    await openOffice(name, surface);
+    // A saved DOCX may reopen in edit mode, which always mounts pages before
+    // switching to the source's web or outline reading layout.
+    const waitForReader = docxScenarioOnly && surface.includes('data-word-layout');
+    await openOffice(name, waitForReader ? '.document-body .office-page' : surface);
     if (docxScenarioOnly && await evaluate('Boolean(' + ui('button.document-mode[aria-label="只读"]') + ')')) {
       await readable('switch the reopened DOCX to reading mode');
     }
     await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'saved file reopened in the reader');
+    if (waitForReader) await until(() => evaluate('Boolean(' + ui('.document-pane ' + surface) + ')'), 'source reading layout ' + name);
     assert.notEqual(await activeDocument(), id);
   };
 
@@ -10132,7 +10137,10 @@ try {
     await stopped;
   }
   await host.close();
-  rmSync(directory, { recursive: true, force: true });
+  // Chromium helpers can finish writing their profile after the isolated
+  // DOCX window exits. Keep cleanup strict after a bounded retry.
+  rmSync(directory, { recursive: true, force: true,
+    ...(process.env.MOKREW_DOCX_SCENARIO_ONLY === '1' ? {maxRetries:5,retryDelay:100} : {}) });
 }
 
 async function until(check, description, timeout = 10_000) {

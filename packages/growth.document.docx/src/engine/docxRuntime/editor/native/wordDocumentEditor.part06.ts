@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part06.mjs
 import * as path from 'node:path';
-import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
 import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';

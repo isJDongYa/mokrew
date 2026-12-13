@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part05.mjs
+import { wordPicture } from './wordDrawingFrame.js';
+import { newWordPart, wordNodes } from './wordNodes.js';
 import { patchWordParagraphBorders, patchWordParagraphDirection } from './paragraphSurface.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
@@ -15,7 +17,7 @@ import { replaceMovedParagraphKind, resolveWordRevision, resolveWordTableStructu
 import { importWordMathAstNode, importedMathQualifiedName, existingNamespacePrefix, stableNamespacePrefix, validXmlLocalName, validatedWordHyperlink, createRun, validateWordLastRenderedPageBreakEdit, validateWordDynamicBlockEdit, wordDynamicBlockElementName, validateWordHyphenEdit, validateWordPositionalTabEdit, validateWordRubyEdit, createWordRuby, validateWordBreakEdit, createTable, setWordTableProperties, setWordTableRowProperties, setWordTableCellProperties, patchTrackedWordProperties, patchWordTableProperties, patchWordTableRowProperties, patchWordTableCellProperties, patchWordPropertyValue, patchWordPropertyToggle, patchWordTableWidth, patchWordPointMeasure, patchWordShading, patchWordBorders, patchWordCellMargins, validatedPointValue, validatedShortToken, validatedOoxmlColor, validateWordTableTextDirection, insertWordPropertyChild, insertWordTableRow, deleteWordTableRow, insertWordTableColumn, deleteWordTableColumn, nextWordStructuralRevision, markWordTableRowRevision, markWordTableCellRevision, markWordTableColumnDeletion, mergeWordTableCells, splitWordTableCell } from './wordDocumentEditor.part06.js';
 import { tableCellsForExactGridRange, tableCellAtGridColumn, setTableCellVerticalMerge, tableCellVerticalMerge, ensureWordTableGrid, tableRowGridColumnCount, tableCellGridSpan, setTableCellGridSpan, insertWordTableCellAtGridColumn, deleteWordTableCellAtGridColumn, createTableCell, validatedStructureIndex, createPageBreak, insertBodyBlock, patchSectionLayout, insertWordSectionBreak, deleteWordSectionBreak, setWordHeaderFooter, wordPageNumberField, deleteWordHeaderFooter, wordStoryReferenceInsertionIndex, insertWordNote, updateWordNote, updateWordNoteSpecialStory, nextWordSpecialNoteId, deleteWordNote, openWordNotesPart, ensureWordNotesPart, ensureWordSpecialNoteSettings, createWordNoteElement, createWordSpecialNote, requireWordNote, directWordChildrenInEngine, validatedWordNoteText, validatedWordSectionIndex, validatedPageLength, addWordImage, patchWordImageProperties, updateWordChart, updateWordChartEx } from './wordDocumentEditor.part07.js';
 import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
-import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
+import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension } from './wordDocumentEditor.part09.js';
 
 function repositionWordProtectedZeroWidthRuns(context, paragraph, runs, protectedRuns) {
     if (protectedRuns.length === 0)
@@ -570,7 +572,7 @@ function openWordNumberingDraft(entries, numberingPath, context) {
     if ((context.partChanges ?? entries).has(numberingPath)) {
         return context.partChanges?.read(numberingPath) ?? parseOoxmlXml(readArchiveText(entries, numberingPath), numberingPath);
     }
-    return parseOoxmlXml(`<w:numbering xmlns:w="${context.wordNamespace}"/>`, numberingPath);
+    return newWordPart(context.wordNamespace, 'numbering');
 }
 
 function writeWordNumberingDraft(entries, numberingPath, document, partChanges) {
@@ -666,24 +668,42 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     const height = positiveDimension(picture.height, 12);
     const cx = Math.round(width * 12_700);
     const cy = Math.round(height * 12_700);
-    const name = escapeXml(requestedName);
-    let xml;
-    if (strict) {
-        ensureNamespace(root, 'wp', OOXML_NAMESPACE.strictWordprocessingDrawing);
-        ensureNamespace(root, 'a', OOXML_NAMESPACE.strictDrawingml);
-        ensureNamespace(root, 'pic', OOXML_NAMESPACE.strictPicture);
-        xml = `<w:numPicBullet xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:wp="${OOXML_NAMESPACE.strictWordprocessingDrawing}" xmlns:a="${OOXML_NAMESPACE.strictDrawingml}" xmlns:pic="${OOXML_NAMESPACE.strictPicture}" w:numPicBulletId="${id}"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="${name}"/><a:graphic><a:graphicData uri="${OOXML_NAMESPACE.strictPicture}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:numPicBullet>`;
-    }
-    else {
-        ensureNamespace(root, 'v', OOXML_NAMESPACE.vml);
-        ensureNamespace(root, 'o', OOXML_NAMESPACE.officeVml);
-        const shapeId = `_x0000_i${1_000 + Number(id)}`;
-        xml = `<w:numPicBullet xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:v="${OOXML_NAMESPACE.vml}" xmlns:o="${OOXML_NAMESPACE.officeVml}" w:numPicBulletId="${id}"><w:pict><v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype><v:shape id="${shapeId}" type="#_x0000_t75" style="width:${width}pt;height:${height}pt" o:bullet="t"><v:imagedata r:id="${relationshipId}" o:title="${name}"/></v:shape></w:pict></w:numPicBullet>`;
-    }
-    const parsed = parseOoxmlXml(xml);
-    const element = parsed.children.find((node) => node.kind === 'element');
-    if (!element)
-        throw new Error('DOCX picture bullet could not be created');
+    const extra = strict
+        ? { wp:OOXML_NAMESPACE.strictWordprocessingDrawing, a:OOXML_NAMESPACE.strictDrawingml, pic:OOXML_NAMESPACE.strictPicture }
+        : { v:OOXML_NAMESPACE.vml, o:OOXML_NAMESPACE.officeVml };
+    for (const [prefix, uri] of Object.entries(extra)) ensureNamespace(root, prefix, uri);
+    const { node, declarations } = wordNodes({ w:context.wordNamespace, r:relationshipNamespace, ...extra });
+    const bulletGraphic = strict
+        ? wordPicture(node, {}, OOXML_NAMESPACE.strictPicture, relationshipId, Number(id), requestedName, cx, cy)
+        : node('w:pict', {}, [
+            node('v:shapetype', {
+                id:'_x0000_t75', coordsize:'21600,21600', 'o:spt':'75', 'o:preferrelative':'t',
+                path:'m@4@5l@4@11@9@11@9@5xe', filled:'f', stroked:'f',
+            }, [
+                node('v:stroke',{joinstyle:'miter'}),
+                node('v:formulas',{},[
+                    'if lineDrawn pixelLineWidth 0',
+                    'sum @0 1 0',
+                    'sum 0 0 @1',
+                    'prod @2 1 2',
+                    'prod @3 21600 pixelWidth',
+                    'prod @3 21600 pixelHeight',
+                    'sum @0 0 1',
+                    'prod @6 1 2',
+                    'prod @7 21600 pixelWidth',
+                    'sum @8 21600 0',
+                    'prod @7 21600 pixelHeight',
+                    'sum @10 21600 0',
+                ].map(eqn => node('v:f',{eqn}))),
+                node('v:path',{'o:extrusionok':'f',gradientshapeok:'t','o:connecttype':'rect'}),
+                node('o:lock',{'v:ext':'edit',aspectratio:'t'}),
+            ]),
+            node('v:shape', {id:'_x0000_i' + (1000 + Number(id)), type:'#_x0000_t75',
+                style:'width:' + width + 'pt;height:' + height + 'pt', 'o:bullet':'t'}, [
+                node('v:imagedata',{'r:id':relationshipId,'o:title':requestedName}),
+            ]),
+        ]);
+    const element = node('w:numPicBullet', { ...declarations, 'w:numPicBulletId':id }, [bulletGraphic]);
     const firstNumberingDefinition = root.children.findIndex((node) => node.kind === 'element' && (node.name.localName === 'abstractNum' || node.name.localName === 'num'));
     root.children.splice(firstNumberingDefinition < 0 ? root.children.length : firstNumberingDefinition, 0, element);
     return id;
@@ -795,6 +815,8 @@ function referencedWordNumberingIds(context, numberingPath) {
             || !partPath.endsWith('.xml'))
             continue;
         try {
+            // A retained opaque part may reference this list. Keep the definition if the scan cannot prove it unused.
+            if (context.partChanges && !context.partChanges.peek(partPath)) return undefined;
             collect(context.partChanges?.peek(partPath) ?? parseOoxmlXml(readArchiveText(context.entries, partPath), partPath));
         } catch {
             // A retained malformed part makes the reference scan incomplete.

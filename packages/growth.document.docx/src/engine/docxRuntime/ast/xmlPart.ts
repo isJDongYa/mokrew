@@ -12,7 +12,9 @@ export type DocxXmlPart = Readonly<{
 const locationsByTree = new WeakMap<XmlTree, WeakMap<object, SourceSpan>>();
 const originalBytesByTree = new WeakMap<XmlTree, Uint8Array>();
 
-export type DocxArchiveReader = Pick<ReadonlyMap<string, Uint8Array>, 'get' | 'has' | 'keys' | 'size'>;
+export type DocxArchiveReader = Pick<ReadonlyMap<string, Uint8Array>, 'get' | 'has' | 'keys' | 'size'> & {
+  peekXmlTree?: (path: string) => XmlTree | undefined;
+};
 
 export function parsedDocxXmlPart(path: string, tree: XmlTree, locations: WeakMap<object, SourceSpan>,
   bytes?: Uint8Array): DocxXmlPart {
@@ -31,6 +33,40 @@ export function forkDocxXmlPart(part: DocxXmlPart, path: string): DocxXmlPart {
 
 export function docxXmlPartLocations(part: DocxXmlPart) {
   return locationsByTree.get(part.tree);
+}
+
+/** Copy just the requested subtree and its ancestors. The location map is append-only:
+ * new nodes have fresh identities and old nodes keep their immutable source spans. */
+export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit: (draft: any) => void) {
+  const locations = locationsByTree.get(part.tree);
+  function remember(source: any, copy: any) {
+    const span = locations?.get(source);
+    if (span) locations!.set(copy, span);
+    return copy;
+  }
+  function clone(node: any): any {
+    const copy = structuredClone(node);
+    function map(source: any, target: any) {
+      remember(source, target);
+      source.children?.forEach((child: any, i: number) => map(child, target.children[i]));
+    }
+    map(node, copy);
+    return copy;
+  }
+  function descend(node: any, depth: number): any {
+    if (depth === path.length) {
+      const draft = clone(node);
+      edit(draft);
+      return draft;
+    }
+    const i = path[depth]!;
+    const children = node.children.slice();
+    children[i] = descend(children[i], depth + 1);
+    return remember(node, { ...node, children });
+  }
+  const tree = descend(part.tree, 0);
+  if (locations) locationsByTree.set(tree, locations);
+  return changedDocxXmlPart(part.path, tree);
 }
 
 export function createDocxXmlPartDraft(part: DocxXmlPart) {

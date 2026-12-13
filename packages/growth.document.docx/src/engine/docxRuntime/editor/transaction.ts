@@ -10,6 +10,11 @@ import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
 import { isWordShapeGroupCommand } from './native/wordShapeGrouping.js';
 import { changedDocxXmlPart, createDocxXmlPartDraft, forkDocxXmlPart, type DocxXmlPart } from '../ast/xmlPart.js';
 import { readDocxXmlPart } from '../parser/xmlPart.js';
+import type { DocxWorkbook, ChartCell } from '../ast/chartWorkbook.js';
+import { freezeDocxTree } from '../ast/documentAst.js';
+import { docxStage, readDocxResourceInput } from '../diagnostics.js';
+import { inspectChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
+import { stagedOfficeChartWorksheet, type OfficeChartSeriesData } from '@mokrew/document/drawing/chart-creation';
 import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
 
 const nativeCommands = new Set([
@@ -143,21 +148,26 @@ export function supportsDocxPartEdit(command: { kind: string }) {
     || isWordShapeGroupCommand(command);
 }
 
+const workbooks = new WeakMap<Uint8Array, ReturnType<typeof inspectChartWorkbook>>();
+
 export function editDocxParts(
-  ast: { mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
+  ast: { embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   command: { kind: string },
   clock?: { now: () => Date },
 ) {
   if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
   const resources = new Map(sourceEntries);
+  const embedded = new Map(ast.embeddedWorkbooks?.map(item => [item.path, item]));
+  docxStage('native-operation',command.kind);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
   const changedParts = new Set<string>();
   const compiled = new WeakMap<DocxXmlPart, Uint8Array>();
   const entries = {
-    get size() { return new Set([...resources.keys(), ...parts.keys()]).size; },
-    has: (path: string) => parts.has(path) || resources.has(path),
-    keys: () => new Set([...resources.keys(), ...parts.keys()]).keys(),
+    get size() { return new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).size; },
+    has: (path: string) => parts.has(path) || resources.has(path) || embedded.has(path),
+    peekXmlTree: (path: string) => parts.get(path)?.tree,
+    keys: () => new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).keys(),
     get(path: string) {
       const part = parts.get(path);
       const resource = resources.get(path);
@@ -172,6 +182,7 @@ export function editDocxParts(
     set(path: string, bytes: Uint8Array) {
       const previous = this.get(path);
       if (previous === bytes || previous && Buffer.from(previous).equals(bytes)) return this;
+      embedded.delete(path);
       resources.set(path, bytes);
       parts.delete(path);
       if (path === '[Content_Types].xml' || path.toLowerCase().endsWith('.rels')) {
@@ -182,10 +193,11 @@ export function editDocxParts(
       return this;
     },
     delete(path: string) {
+      const child = embedded.delete(path);
       const part = parts.delete(path);
       const resource = resources.delete(path);
-      if (part || resource) changedParts.add(path);
-      return part || resource;
+      if (part || resource || child) changedParts.add(path);
+      return part || resource || child;
     },
     *[Symbol.iterator]() {
       for (const path of this.keys()) yield [path, this.get(path)] as const;
@@ -200,6 +212,35 @@ export function editDocxParts(
     return part;
   };
   const partChanges = {
+    documentPart: ast.mainPart.path,
+    createWorkbook(path: string, series: readonly OfficeChartSeriesData[], strict: boolean) {
+      if (entries.has(path)) throw new Error('Chart workbook path already exists');
+      embedded.set(path, freezeDocxTree({path, seed:{ series:structuredClone(series), strict }, changes:[]}));
+      changedParts.add(path);
+    },
+    workbook(path: string) {
+      const child = embedded.get(path);
+      const bytes = resources.get(path);
+      const seed = child?.seed;
+      if (!seed && !bytes) return;
+      const base = !seed && bytes ? workbooks.get(bytes) ?? readDocxResourceInput('embedded-workbook', () => inspectChartWorkbook(bytes)) : undefined;
+      if (base && bytes) workbooks.set(bytes, base);
+      const changes = new Map((child?.changes ?? []).map(item => [item.sheet.toLowerCase() + '!' + item.cell, item]));
+      return {
+        sheet: seed ? stagedOfficeChartWorksheet(seed.series)
+          : (sheet:string) => {
+            const lookup = readDocxResourceInput('embedded-workbook', () => base!.sheet(sheet));
+            return (...args: Parameters<typeof lookup>) => readDocxResourceInput('embedded-workbook', () => lookup(...args));
+          },
+        pending: Object.fromEntries([...changes].map(([key, item]) => [key, item.value])),
+        update(updates: readonly ChartCell[]) {
+          if (base) readDocxResourceInput('embedded-workbook', () => base.validate(updates));
+          for (const cell of updates) changes.set(cell.sheet.toLowerCase() + '!' + cell.cell, cell);
+          embedded.set(path, freezeDocxTree({ path, seed, changes:[...changes.values()] }));
+          changedParts.add(path);
+        },
+      };
+    },
     has: entries.has,
     keys: entries.keys,
     delete: (path: string) => entries.delete(path),
@@ -226,5 +267,5 @@ export function editDocxParts(
     applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
     partChanges.write(main.path, draft.tree);
   }
-  return { xmlParts: [...parts.values()], entries: resources, changedParts: Object.freeze([...changedParts].sort()) };
+  return { xmlParts: [...parts.values()], entries: resources, embeddedWorkbooks: Object.freeze([...embedded.values()]), changedParts: Object.freeze([...changedParts].sort()) };
 }

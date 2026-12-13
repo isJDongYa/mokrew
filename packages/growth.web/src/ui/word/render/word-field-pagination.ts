@@ -1,3 +1,5 @@
+import { wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
+import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
 import { records, stringValue, type Fields } from '../../office-ribbon.js';
 
 export function wordFieldPagination(pages: readonly HTMLElement[], sections: readonly Fields[]) {
@@ -11,15 +13,26 @@ export function wordFieldPagination(pages: readonly HTMLElement[], sections: rea
   type Position = { label: string; section: number; sectionPages: number; physical: number };
   const paragraphs: Record<string, Position> = Object.create(null);
   const fields: Record<string, Position> = Object.create(null);
+  const fragments: Record<string, WordPageFragment[]> = Object.create(null);
+  const first = new Map<string, HTMLElement>();
   for (const [index, page] of pages.entries()) for (const element of page.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
     const id = element.dataset.paragraph!;
     const section = element.closest<HTMLElement>('[data-word-section]')?.dataset.wordSection ?? '';
     const position = { label: page.dataset.pageLabel || String(index + 1), section: sectionIndices.get(section) ?? 1,
       sectionPages: counts.get(section) ?? 1, physical: index + 1 };
-    paragraphs[id] ??= position;
+    // Track ranges only for repeated paragraphs. Measuring every single-page
+    // paragraph would walk the entire document on every pagination pass.
+    const head = first.get(id);
+    if (head) {
+      const spans = fragments[id] ??= [{ ...paragraphs[id]!, start: wordFragmentStart(head), end: wordFragmentEnd(head) }];
+      spans.push({ ...position, start: wordFragmentStart(element), end: wordFragmentEnd(element) });
+    } else {
+      first.set(id, element);
+      paragraphs[id] = position;
+    }
     for (const marker of element.querySelectorAll<HTMLElement>('[data-word-field-id]')) fields[marker.dataset.wordFieldId!] ??= position;
   }
-  return { count: pages.length, paragraphs, fields };
+  return { count: pages.length, paragraphs, fields, fragments };
 }
 
 export function paintWordReferencePageFields(pages: readonly HTMLElement[], word: Fields): void {
@@ -27,18 +40,19 @@ export function paintWordReferencePageFields(pages: readonly HTMLElement[], word
     '[data-word-page-field="PAGEREF"],[data-word-page-field="SECTION"],[data-word-page-field="SECTIONPAGES"]')));
   if (!markers.length) return;
   const pagination = wordFieldPagination(pages, records(word.sections));
-  const anchors = new Map(records(word.bookmarks).map(anchor => [stringValue(anchor.name).toLowerCase(), stringValue(anchor.startParagraphId)]));
+  const anchors = new Map(records(word.bookmarks).map(anchor => [stringValue(anchor.name).toLowerCase(), anchor]));
   for (const marker of markers) {
     const command = marker.dataset.wordPageField;
     if (command === 'PAGEREF') {
       const instruction = marker.dataset.wordFieldInstruction ?? '';
       if (/\\p(?:\s|$)/iu.test(instruction)) continue;
       const match = /^PAGEREF\s+(?:"([^"]+)"|([^\s\\]+))/iu.exec(instruction);
-      const id = match && anchors.get((match[1] ?? match[2] ?? '').toLowerCase());
-      if (id && pagination.paragraphs[id]) marker.textContent = pagination.paragraphs[id].label;
+      const anchor = match && anchors.get((match[1] ?? match[2] ?? '').toLowerCase());
+      const position = anchor && wordPageAt(pagination, stringValue(anchor.startParagraphId), Number(anchor.startOffset ?? 0));
+      if (position) marker.textContent = position.label;
     } else {
       const id = marker.closest<HTMLElement>('p[data-paragraph]')?.dataset.paragraph;
-      const position = id && pagination.paragraphs[id];
+      const position = pagination.fields[marker.dataset.wordFieldId ?? ''] ?? (id && pagination.paragraphs[id]);
       if (position) marker.textContent = String(command === 'SECTION' ? position.section : position.sectionPages);
     }
   }
@@ -53,16 +67,60 @@ function samePosition(a: Position | undefined, b: Position | undefined) {
   return a?.label === b?.label && a?.physical === b?.physical && a?.section === b?.section && a?.sectionPages === b?.sectionPages;
 }
 
+function sameFragments(a: WordPagination, b: WordPagination, id: string) {
+  const left = a.fragments?.[id] ?? [], right = b.fragments?.[id] ?? [];
+  return left.length === right.length && left.every((f, index) => {
+    const next = right[index]!;
+    return f.start === next.start && f.end === next.end && samePosition(f, next);
+  });
+}
+
+type Pass = {
+  round: number; fromPages: number; toPages: number;
+  paragraphCount: number; fieldCount: number; paragraphs: string[]; fields: string[];
+};
+export type WordPaginationReport = {
+  status: 'stable' | 'cycle' | 'limit';
+  passes: Pass[];
+  cycleLength?: number;
+};
+
 export async function settleWordPagination(command: Fields, initial: WordPagination, unstableSourceRows: ReadonlySet<string>,
-  stableFieldIds: readonly string[], render: (candidate: Fields) => Promise<WordPagination>): Promise<Fields | undefined> {
+  stableFieldIds: readonly string[], render: (candidate: Fields) => Promise<WordPagination>,
+  report?: (value: WordPaginationReport) => void): Promise<Fields | undefined> {
   const paragraphs = Object.keys(initial.paragraphs).filter(id => !unstableSourceRows.has(id));
-  let input = initial;
+  const moved = (a: WordPagination, b: WordPagination, id: string) =>
+    !samePosition(a.paragraphs[id], b.paragraphs[id]) || !sameFragments(a, b, id);
+  const matches = (a: WordPagination, b: WordPagination) => a.count === b.count &&
+    paragraphs.every(id => !moved(a,b,id)) && stableFieldIds.every(id => samePosition(a.fields[id],b.fields[id]));
+  // Projection data contains positions, never a DOM tree or document text.
+  // Compare the complete relevant state before truncating diagnostic samples.
+  const states = [initial];
+  const passes: Pass[] = [];
   for (let pass = 0; pass < paginationPassLimit; pass++) {
+    const input = states[pass]!;
     const candidate = { ...command, pagination: input };
     const next = await render(candidate);
-    if (input.count === next.count && paragraphs.every(id => samePosition(input.paragraphs[id], next.paragraphs[id]))
-      && stableFieldIds.every(id => samePosition(input.fields[id], next.fields[id]))) return candidate;
-    input = next;
+    const changedParagraphs = paragraphs.filter(id => moved(input,next,id));
+    const changedFields = stableFieldIds.filter(id => !samePosition(input.fields[id], next.fields[id]));
+    passes.push({ round: pass+1, fromPages: input.count, toPages: next.count,
+      paragraphCount: changedParagraphs.length, fieldCount: changedFields.length,
+      paragraphs: changedParagraphs.slice(0,32), fields: changedFields.slice(0,32) });
+    if (input.count === next.count && !changedParagraphs.length && !changedFields.length) {
+      report?.({ status:'stable', passes });
+      return candidate;
+    }
+    states.push(next);
   }
+  // A two-cycle may still settle while fonts load. Only classify it after
+  // exhausting the same four attempts used for all other unstable layouts.
+  const last = states.length-1;
+  for (let i=last-2; i>=0; --i) {
+    if (matches(states[i]!,states[last]!)) {
+      report?.({status:'cycle',cycleLength:last-i,passes});
+      return undefined;
+    }
+  }
+  report?.({status:'limit',passes});
   return undefined;
 }

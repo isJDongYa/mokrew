@@ -1,3 +1,4 @@
+import { wordPageAt, type WordPageMap } from '@mokrew/document/docx/pagination';
 import { referenceNumber } from '@mokrew/document/docx/reference-number';
 import { wordTableFormula } from '@mokrew/document/docx/table-formula';
 import { readWordInteractiveField } from './wordInteractiveFields.js';
@@ -37,7 +38,6 @@ type FieldAst = {
     noteNumbering?: Record<string, { restart?: string; start?: number; format?: string }>;
   };
 };
-type FieldPage = { label: string; section: number; sectionPages: number; physical?: number };
 type RefreshInput = {
   fieldIds?: string[];
   filePath?: string;
@@ -47,7 +47,7 @@ type RefreshInput = {
   now?: string;
   locale?: string;
   timeZone?: string;
-  pagination?: { count: number; paragraphs: Record<string, FieldPage>; fields?: Record<string, FieldPage> };
+  pagination?: WordPageMap;
 };
 type Instruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;
 type FieldValue = string | number | boolean | Date;
@@ -167,7 +167,7 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     const { command, args, switches } = instruction;
     const first = args[0], name = first?.toLowerCase();
     const location = positions.get(field.paragraphId);
-    const page = options.pagination?.paragraphs?.[field.paragraphId];
+    const page = options.pagination?.fields?.[field.id] ?? options.pagination?.paragraphs?.[field.paragraphId];
     if (Object.hasOwn(metadataFields, command)) {
       const source = readProperty(metadataFields[command]);
       return dateCommands.has(command) ? toDate(source) : source;
@@ -221,7 +221,7 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     }
     if (command === 'PAGEREF' && name) {
       const anchor = bookmarks.get(name);
-      return !switches.has('p') && anchor ? options.pagination?.paragraphs?.[anchor.startParagraphId]?.label : undefined;
+      return !switches.has('p') && anchor ? wordPageAt(options.pagination, anchor.startParagraphId, anchor.startOffset)?.label : undefined;
     }
     if (command === 'REF' && name) {
       const bookmark = bookmarks.get(name);

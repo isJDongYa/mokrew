@@ -109,6 +109,10 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   const header = paper + ' [data-word-story=header] p';
   await mouseClick(header);
   await clickOpen('高级查找');
+  assert.equal(await evaluate(query(control('查找范围')) + '.value'),'current');
+  await run('Signal',1);
+  assert.match(await evaluate(query(excerpt) + '.innerText'),/Cedar archive Signal above the inlet/u);
+  await set('查找范围','main');
   await run('Signal',1);
   assert.match(await evaluate(query(excerpt) + '.innerText'),/handover from the body/u);
   await set('查找范围','current');
@@ -130,6 +134,7 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   passed('DOCX-E066');
 
   await clickOpen('替换文字');
+  assert.equal(await evaluate(query(control('查找范围'))+'.value'),'main');
   await click(control('区分大小写'));
   await click(control('全字匹配'));
   await set('替换为','gate');
@@ -169,8 +174,13 @@ export async function checkDocxFind({ openOffice, reopenSavedOffice, saveDocumen
   assert.equal(await body(3),'Cross left: vent // gate // vent.');
   const zipped = unzipSync(readFileSync(join(project,name)));
   const xml = Buffer.from(zipped['word/document.xml']).toString();
-  assert.match(xml,/00005002"[^>]*>[\s\S]*?Valve [\s\S]*?>vent<[\s\S]*? Valves/u);
-  assert.match(xml,/00005003"[^>]*>[\s\S]*?>vent<[\s\S]*?>gate<[\s\S]*?>vent</u);
+  const nativeText=id=>{
+    const para=xml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gu).find(p=>p.includes('w14:paraId="'+id+'"'));
+    assert.ok(para,id);
+    return [...para.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/gu)].map(m=>m[1]).join('');
+  };
+  assert.equal(nativeText('00005002'),'Valve vent Valves');
+  assert.equal(nativeText('00005003'),'Cross left: vent // gate // vent.');
   assert.match(xml,/<w:tab[\s\S]*?<w:br/u);
   if (savedChecklistSamples) copyFileSync(join(project,name),join(savedChecklistSamples,'docx-find-saved.docx'));
   passed('DOCX-E065');

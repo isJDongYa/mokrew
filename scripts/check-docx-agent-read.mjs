@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
+import { readOfficeSelection } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/reference-selection.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
@@ -35,6 +36,22 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     const read = word => invoke('document_read', word === undefined ? {} : { word });
     const overview = await read({ scope: 'overview', limit: 1 });
     assert.equal(overview.document.id, id);
+    assert.deepEqual(overview.source, { kind: 'session', id, revision: overview.document.revision });
+    const cursor = overview.content.word.nextCursor;
+    assert.ok(cursor);
+    const next = await read({ scope: 'overview', cursor, limit: 1 });
+    assert.equal(next.content.word.items[0].id, 'word:section:1');
+    await assert.rejects(read({ scope: 'outline', cursor }), /续读/u);
+    await assert.rejects(read({ scope: 'overview', cursor, offset: 1 }), /续读/u);
+    const savedRead = async word => {
+      let reply = await tree.dispatch('tool.invoke', { ...scope, name: 'document_read', input: { path: target, word } });
+      if (reply.detailResource) reply = JSON.parse(tree.resources.bytes(reply.detailResource).toString());
+      assert.equal(reply.ok, true);
+      return JSON.parse(reply.text);
+    };
+    await assert.rejects(savedRead({ scope: 'overview', cursor }), /续读/u);
+    const regions = await read({ scope: 'stories' });
+    assert.ok(regions.content.word.items.length > 1);
     assert.equal(overview.content.kind, 'docx.ast-selection');
     assert.equal(overview.content.word.total, 2);
     assert.equal(overview.content.word.items[0].id, 'word:section:0');
@@ -82,7 +99,26 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     await tree.dispatch('document.command', { id, revision: overview.document.revision, command: {
       kind: 'word.setParagraph', paragraphId, runs: [{ text: targetText }],
     } });
+    await assert.rejects(read({ scope: 'overview', cursor }), /续读/u);
+    const persisted = await savedRead({ scope: 'paragraph', id: paragraphId });
+    assert.equal(persisted.source.kind, 'saved');
+    assert.ok(persisted.source.version);
+    assert.notEqual(persisted.content.word.text, targetText);
+    assert.equal((await read({ scope: 'paragraph', id: paragraphId })).content.word.text, targetText);
     assert.deepEqual(readFileSync(target), original);
+    const reference = (anchor,materialize=true) => readOfficeSelection(async request=>{
+      assert.equal(request.view,'word-reference-selection');
+      return (await tree.dispatch('document.preview',{id,...request})).content;
+    },{format:'docx',...anchor},materialize);
+    const span = (from,to)=>({start:{paragraphId,offset:from},end:{paragraphId,offset:to}});
+    assert.equal(await reference(span(0,targetText.length)),targetText);
+    assert.equal(await reference(span(5,7)),'😀');
+    await assert.rejects(reference(span(5,6)),/选区已失效/);
+    assert.equal(await reference({nodes:[cell.id],tableId:table.id}),targetText);
+    assert.equal(await reference(span(0,targetText.length),false),undefined);
+    await assert.rejects(reference({nodes:['absent']}),/选区已失效/);
+    await assert.rejects(invoke('document_read',{view:'workbench'}),/word|AST/);
+    await assert.rejects(invoke('document_read',{word:{scope:'body'},pdf:{scope:'overview'}}),/格式一致/);
 
     const match = await read({ scope: 'search', query: '[REF]' });
     assert.equal(match.document.revision, overview.document.revision + 1);
@@ -107,7 +143,14 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
       { kind: 'word.mergeTableCells', tableId: table.id, startCellId: cell.id, endCellId: neighbor.id },
     ] };
     await assert.rejects(invoke('document_edit', { revision: overview.document.revision, command }), /读取当前文档版本/u);
-    await invoke('document_edit', { revision: match.document.revision, command });
+    const write = { revision: match.document.revision, command, requestId: 'format-and-merge-once' };
+    const receipt = await invoke('document_edit', write);
+    assert.deepEqual(await invoke('document_edit', write), receipt);
+    assert.equal(receipt.change.requestId, write.requestId);
+    assert.equal(receipt.change.baseRevision, write.revision);
+    assert.equal(receipt.change.origin, 'agent');
+    assert.ok(receipt.change.changedParts.includes('word/document.xml'));
+    await assert.rejects(invoke('document_edit', { ...write, command:command.commands[0] }), /请求 ID/u);
     const current = await read({ scope: 'paragraph', id: paragraphId });
     assert.equal(current.document.revision, match.document.revision + 1);
     assert.equal(current.content.word.runs.find(run => run.text === '[ref]').italic, true);
@@ -123,6 +166,15 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     assert.equal(previewTable.rows[0].cells[0].blocks[0].runs.find(run => run.text === '[ref]').italic, true);
     const full = await read();
     assert.equal(full.content.word.blocks[0].id, body.items[0].id);
+    const [liveOverview, liveOutline] = await Promise.all([read({scope:'overview'}),read({scope:'outline'})]);
+    assert.equal(full.content.word.partial,true);
+    assert.equal(full.content.word.scope,'overview');
+    assert.deepEqual(full.content.word.sections,liveOverview.content.word.items);
+    assert.deepEqual(full.content.word.outline,liveOutline.content.word.items);
+    assert.equal(full.content.word.blockCount,preview.content.word.blocks.length);
+    assert.equal(full.content.word.sections.length,preview.content.word.sections.length);
+    assert.equal(full.content.word.blocks[0].text,preview.content.word.blocks[0].text);
+    assert.deepEqual(full.source,liveOverview.source);
     assert.equal(full.document.revision, current.document.revision);
 
     await tree.dispatch('document.save', { id });

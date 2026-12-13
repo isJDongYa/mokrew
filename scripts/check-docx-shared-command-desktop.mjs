@@ -9,7 +9,7 @@ export const sharedCommandFixtures = [...formatFixtures, revisionFixture];
 
 export async function checkDocxSharedCommand(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, activeDocument,
-    resize, project, savedChecklistSamples, toggleMax, host } = context;
+    resize, project, savedChecklistSamples, toggleMax, host, workspace } = context;
   const [name] = sharedCommandFixtures;
   const q = JSON.stringify;
   const paragraph = `[...document.querySelectorAll('.document-body .office-page p[data-paragraph]')]
@@ -45,7 +45,7 @@ export async function checkDocxSharedCommand(context) {
 
   const id = await activeDocument();
   const entry = host.runtime.store.read().documents.find(item => item.id === id);
-  const scope = { workspace: entry.workspaceId, ...(entry.homeWorkspaceId ? { homeWorkspace: entry.homeWorkspaceId } : {}),
+  const scope = { workspace: entry.workspaceId ?? workspace.id, ...(entry.homeWorkspaceId ? { homeWorkspace: entry.homeWorkspaceId } : {}),
     ...(entry.sessionId ? { session: entry.sessionId } : {}) };
   const invoke = (method, input) => host.runtime.dispatch('tool.invoke', { ...scope, name: method, input });
   const toolRead = async (word, documentId = id) => {
@@ -64,6 +64,22 @@ export async function checkDocxSharedCommand(context) {
   assert.equal(view.document.revision, search.document.revision);
   assert.equal(model.text, selectedText);
   assert.ok(model.runs.find(run => run.text === selectedText)?.bold);
+  const readPaper = async (scope, page) => {
+    let current;
+    await until(async () => {
+      try { current = (await toolRead({ scope, page })).content.word; return true }
+      catch (error) {
+        if (!/布局|纸面|选区/.test(error.message)) throw error;
+        return false;
+      }
+    }, 'Current Word AST has a committed ' + scope);
+    return current;
+  };
+  const firstPage = await readPaper('page', 1);
+  assert.ok(firstPage.items.some(item => item.paragraphId === model.id && item.text === fullText));
+  const selected = await readPaper('selection');
+  assert.equal(selected.items.map(item => item.text).join(''), selectedText);
+  assert.equal(selected.layoutId, firstPage.layoutId);
   const expected = { id, revision: view.document.revision, command: {
     kind: 'word.setRunFormat', paragraphId: model.id, startOffset: model.startOffset, endOffset: model.endOffset,
     format: { italic: true },
@@ -182,7 +198,15 @@ export async function checkDocxSharedCommand(context) {
   await visibleFormat(true, 'Reopening the saved DOCX paints both styles on the original native text range');
   await until(visibleMergedTable, 'The compiler output reopens with the same three rows and rendered two-column span');
   const reopenedTable = await toolRead({ scope: 'table', id: table.id, column: 2, offset: 1, limit: 1 }, await activeDocument());
-  assert.deepEqual(reopenedTable.content.word, mergedTable.content.word);
+  const { nextCursor: previousCursor, nodeRef: previousRef, ...previousGrid } = mergedTable.content.word;
+  const { nextCursor: freshCursor, nodeRef: freshRef, ...reopenedGrid } = reopenedTable.content.word;
+  assert.match(previousRef,/^[0-9a-f]{64}$/u);
+  assert.match(freshRef,/^[0-9a-f]{64}$/u);
+  assert.notEqual(previousRef,freshRef,'The reopened table has its own session reference');
+  assert.deepEqual(reopenedGrid, previousGrid);
+  assert.ok(previousCursor && freshCursor && freshCursor !== previousCursor);
+  const reopenedId = await activeDocument();
+  await assert.rejects(toolRead({ scope: 'table', id: table.id, column: 2, cursor: previousCursor, limit: 1 }, reopenedId), /续读/u);
   await until(async () => (await paperWidth()) > oldPaperWidth, 'Reopened page retains the edited dimensions');
   await shot('docx-83-reopened-shared-native-run');
   passed('DOCX-E025', 'DOCX-E028', 'DOCX-E150', 'DOCX-E503', 'DOCX-E504', 'DOCX-E512', 'DOCX-R402', 'DOCX-R403',

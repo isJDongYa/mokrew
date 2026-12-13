@@ -1,14 +1,16 @@
 // @ts-nocheck
+import { newWordPart } from './wordNodes.js';
 import {posix} from 'node:path';
 import {readOoxmlArchive} from '@mokrew/document/opc/opc/package';
 import {resolveOoxmlInternalRelationshipTarget} from '@mokrew/document/opc/ooxml/packageModel';
-import {childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, parseOoxmlXml, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
-import {readWordPackage} from '../../parser/wordPackage.js';
+import {childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
+import {docxStage} from '../../diagnostics.js';
+import {parseDocxDocumentAst} from '../../parser/document.js';
 import {findRelatedWordPart} from './wordDocumentEditor.part03.js';
 import {requireParagraph} from './wordDocumentEditor.part04.js';
 import {nextNumericId} from './wordDocumentEditor.part05.js';
 import {descendantElementsByLocalName, directWordChild, ensureContentTypeOverride, ensurePartRelationship, isWord,
-  partRelationshipById, randomWordId, uniquePartPath, wordName, wordRelationshipNamespace} from './wordDocumentEditor.part09.js';
+  randomWordId, uniquePartPath, wordName, wordRelationshipNamespace} from './wordDocumentEditor.part09.js';
 
 const styleRefs=new Set(['pStyle','rStyle','tblStyle','basedOn','next','link','styleLink','numStyleLink']);
 const unsupported=new Set(['altChunk','object','subDoc','footnoteReference','endnoteReference','commentReference',
@@ -16,7 +18,17 @@ const unsupported=new Set(['altChunk','object','subDoc','footnoteReference','end
 const xmlns='http://www.w3.org/2000/xmlns/';
 const rootOf=doc=>childOoxmlElements(doc)[0];
 const children=(parent,kind)=>parent?childOoxmlElements(parent).filter(node=>isWord(node,kind)):[];
-const readRoot=(entries,path)=>rootOf(parseOoxmlXml(Buffer.from(entries.get(path)).toString('utf8'),path));
+// Decode only the supplied document here. Destination edits always use its current draft.
+function readDonor(base64) {
+  docxStage('external-source-start');
+  try {
+    const archive=readOoxmlArchive(Buffer.from(base64,'base64'));
+    const ast=parseDocxDocumentAst(archive,'import.docx');
+    return {archive, ast};
+  } finally {
+    docxStage('external-source-end');
+  }
+}
 function clone(node,owner) {
   const copy=cloneOoxmlNode(node);
   for (const attr of owner.attributes) if (attr.name.namespaceUri===xmlns&&
@@ -27,9 +39,11 @@ function clone(node,owner) {
 // Resolve references in the source package and allocate new identities in the destination, including nested style dependencies.
 export function insertWordDocument(entries,dest,context,command) {
   if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
-  const archive=readOoxmlArchive(Buffer.from(command.base64,'base64'));
-  const pkg=readWordPackage(archive);
-  const src=pkg.documentPart, root=readRoot(archive,src);
+  const {archive,ast}=readDonor(command.base64);
+  const pkg=ast.container;
+  const relationships=new Map(pkg.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
+  const donorParts=new Map(ast.xmlParts.map(part=>[part.path,part.tree]));
+  const src=pkg.documentPart, root=rootOf(ast.mainPart.tree);
   if (root.name.namespaceUri!==context.wordNamespace||pkg.identity!=='document') throw new Error('请选择与当前格式一致的 DOCX 文件');
   const body=directWordChild(root,'body');
   if (!body) throw new Error('Missing DOCX body');
@@ -43,15 +57,16 @@ export function insertWordDocument(entries,dest,context,command) {
   function part(name) {
     if (parts.has(name)) return parts.get(name);
     const pattern=new RegExp('/'+name+'$','u');
-    const source=findRelatedWordPart(archive,src,pattern);
+    const source=relationships.get(src)?.find(item=>item.targetMode==='Internal'&&pattern.test(item.type))?.resolvedTarget;
     if (!source||!archive.has(source)) return;
+    if (!donorParts.has(source)) throw new Error('无法读取插入文档的部件 '+source);
     const target=findRelatedWordPart(entries,dest,pattern,draft)??uniquePartPath(entries,posix.dirname(dest),name+'.xml');
-    const tree=draft.has(target)?draft.read(target):parseOoxmlXml('<w:'+name+' xmlns:w="'+ns+'"/>',target);
+    const tree=draft.has(target)?draft.read(target):newWordPart(ns,name);
     if (!draft.has(target)) {
       ensurePartRelationship(entries,dest,rel+'/'+name,posix.relative(posix.dirname(dest),target),undefined,draft);
       ensureContentTypeOverride(entries,'/'+target,'application/vnd.openxmlformats-officedocument.wordprocessingml.'+name+'+xml',draft);
     }
-    const item={source,original:readRoot(archive,source),target,tree,destination:rootOf(tree)};
+    const item={source,original:rootOf(donorParts.get(source)),target,tree,destination:rootOf(tree)};
     parts.set(name,item);
     return item;
   }
@@ -117,7 +132,7 @@ export function insertWordDocument(entries,dest,context,command) {
   function relationship(owner,target,old) {
     const key=owner+'#'+old;
     if (relationIds.has(key)) return relationIds.get(key);
-    const relation=partRelationshipById(archive,owner,old,true);
+    const relation=relationships.get(owner)?.find(item=>item.id===old);
     let address;
     if (relation?.type===rel+'/image'&&relation.targetMode!=='External') {
       const media=resolveOoxmlInternalRelationshipTarget(owner,relation.target);

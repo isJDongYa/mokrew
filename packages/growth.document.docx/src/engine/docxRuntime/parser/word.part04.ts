@@ -498,7 +498,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
     try {
         return processMarkupCompatibility(document, SUPPORTED_DOCX_NAMESPACES, { ...callbacks, validateOrder: true,
             onElement: sourceNodes && ((source, projected) => {
-                sourceNodes.set(projected, { span: locations?.get(source), index: ordinals.get(source) });
+                sourceNodes.set(projected, { span: locations?.get(source), index: ordinals.get(source), source });
             }),
         });
     } catch (error) {

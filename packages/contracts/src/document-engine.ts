@@ -26,7 +26,7 @@ export interface DocumentEngine {
   open(source: OpenDocument): Promise<void>;
   project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   editable(id: string, modifyPassword?: string): boolean | void;
-  apply(id: string, command: DocumentFields): unknown;
+  apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal }): unknown;
   undo(id: string): boolean;
   redo(id: string): boolean;
   serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array>;

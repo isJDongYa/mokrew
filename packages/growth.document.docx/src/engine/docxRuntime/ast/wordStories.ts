@@ -25,7 +25,7 @@ type Drawing = {
 };
 type Block = {
   id?: string;
-  runs?: { image?: Drawing }[];
+  runs?: { image?: Drawing; text?: string }[];
   rows?: { cells?: { blocks?: Block[] }[] }[];
   blocks?: Block[];
 };
@@ -47,7 +47,7 @@ type Package = {
   }[];
 };
 
-export function wordStories(word: Word, container: Package): WordStory[] {
+export function wordStories(word: Word, container: Package, blocksByStory?: Map<string, Block[]>): WordStory[] {
   const result: WordStory[] = [];
   const pageStories = new Map<string, WordStory>();
   const shapeStories = new Map<string, WordStory>();
@@ -68,13 +68,23 @@ export function wordStories(word: Word, container: Package): WordStory[] {
         if (!child) {
           child = { id, kind: 'text-box', partPath: story.partPath, ownerStoryId: story.id, blockIds: [], frames: [] };
           shapeStories.set(id, child);
+          blocksByStory?.set(id, []);
         }
         child.frames!.push({ drawingId, paragraphId: block.id, sequence: box?.sequence });
         if (box?.paragraphs?.length) {
           for (const [ordinal, paragraph] of box.paragraphs.entries()) {
-            child.blockIds.push(id + ':paragraph:' + (paragraph.nativeId ?? ordinal));
+            const baseId = id + ':paragraph:' + (paragraph.nativeId ?? ordinal);
+            const paragraphId = child.blockIds.includes(baseId) ? baseId + ':frame:' + drawingId : baseId;
+            child.blockIds.push(paragraphId);
+            blocksByStory?.get(id)?.push(Object.assign({ type: 'paragraph', text: '', runs: [], drawingId, ordinal },
+              paragraph, { id: paragraphId }));
           }
-        } else if (!box && shape.text) child.blockIds.push(id + ':paragraph:0');
+        } else if (!box && shape.text) {
+          const paragraphId = id + ':paragraph:0';
+          child.blockIds.push(paragraphId);
+          blocksByStory?.get(id)?.push(Object.assign({ id: paragraphId }, { type: 'paragraph', text: shape.text,
+            drawingId, ordinal: 0, runs: [{ text: shape.text }] }));
+        }
       }
       if (block.blocks) indexBlocks(block.blocks, story);
       for (const row of block.rows ?? []) for (const cell of row.cells ?? []) indexBlocks(cell.blocks ?? [], story);
@@ -84,6 +94,7 @@ export function wordStories(word: Word, container: Package): WordStory[] {
   function add(kind: StoryKind, key: string, partPath: string, blocks: Block[], anchorParagraphId?: string): WordStory {
     const story = { id: 'word:story:' + kind + (key ? ':' + key : ''), kind, partPath, blockIds: [],
       ...(anchorParagraphId ? { anchorParagraphId } : {}) };
+    blocksByStory?.set(story.id, blocks);
     indexBlocks(blocks, story);
     result.push(story);
     return story;

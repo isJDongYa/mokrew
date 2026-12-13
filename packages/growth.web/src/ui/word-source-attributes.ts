@@ -44,7 +44,7 @@ export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: H
     card.dataset.wordSourceAttribute = row.authoredName;
     const header = element('div', 'word-source-attribute-heading');
     header.append(element('code', 'word-source-name', row.authoredName),
-      element('span', 'muted word-source-position', label([
+      element('span', 'muted word-source-position', row.origin === 'ast' ? label(['当前稿属性', 'Current AST attribute']) : label([
         '第 ' + row.line + ' 行 · 第 ' + row.column + ' 列', 'Line ' + row.line + ' · Column ' + row.column,
       ])));
     const raw = element('pre', 'word-inspection-field-source word-source-value',

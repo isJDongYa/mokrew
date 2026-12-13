@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { newWordPart } from './wordNodes.js';
 import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, serializeOoxmlXml,
   setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -44,7 +45,7 @@ function appendNumberingInstance(context, create) {
   const target = relation ?? path.posix.join(folder, 'numbering.xml');
   const existing = entries.has(target);
   const document = existing && partChanges ? partChanges.read(target)
-    : parseOoxmlXml(existing ? readArchiveText(entries, target) : `<w:numbering xmlns:w="${wordNamespace}"/>`, target);
+    : existing ? parseOoxmlXml(readArchiveText(entries, target), target) : newWordPart(wordNamespace, 'numbering');
   const root = childOoxmlElements(document).find(node => isWord(node, 'numbering'));
   if (!root) throw new Error('Invalid DOCX numbering definitions part');
   const part = { ...context, root, wordPrefix: root.name.prefix || 'w' };

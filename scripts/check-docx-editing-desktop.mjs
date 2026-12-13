@@ -58,7 +58,10 @@ export async function checkDocxQuickEditing({ openOffice, evaluate, call, until,
   await drag(await point(prefix, 0), await point(prefix, 11));
   await until(() => selectionIs('Maintenance'), 'real mouse selection of the first word');
   await until(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(toolbar) + '))'), 'shared selection toolbar');
-  assert.equal(await evaluate('document.activeElement.tagName'), 'P');
+  assert.ok(await evaluate('(() => { const p = ' + paragraph(prefix) + '; const selection = getSelection();'
+    + 'return p.isContentEditable && document.activeElement === p.closest("[contenteditable=true]")'
+    + ' && p.contains(selection.anchorNode) && p.contains(selection.focusNode); })()'),
+    'the paper editing host owns focus and both selection endpoints are in the intended paragraph');
   await shot('docx-quick-formatting');
   await mouseClick(toolbar + ' button[aria-label="加粗"]');
   await until(async () => Number(await formatOf(prefix, 'Maintenance', 'fontWeight')) >= 600, 'bold applies to the selected word');
@@ -81,10 +84,22 @@ export async function checkDocxQuickEditing({ openOffice, evaluate, call, until,
   await mouse('mousePressed', typing);
   await mouse('mouseReleased', typing);
   await key('z', 90, { text: 'z' });
-  await until(() => evaluate('document.querySelector(".document-inline-input")?.value === "Continuez"'), 'new text is still in the inline editor');
+  await until(() => evaluate('Boolean(' + paragraph('Continuez') + ') && !document.querySelector(".document-inline-input")'),
+    'typing updates the paper at the original caret without an overlay editor');
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   await key('ArrowLeft', 37, { modifiers: 8 });
-  await until(() => evaluate('Boolean(document.querySelector(".word-selection-toolbar"))'), 'inline input selection displays the same toolbar');
-  assert.deepEqual(await evaluate('(() => { const el = document.querySelector(".document-inline-input"); return [el.selectionStart, el.selectionEnd]; })()'), [8, 9]);
+  try {
+    await until(() => evaluate('Boolean(document.querySelector(".word-selection-toolbar"))'), 'paper selection displays the same toolbar');
+  } catch (error) {
+    const actual = await evaluate('(() => { const p = ' + paragraph('Continue') + '; const s = getSelection();'
+      + 'return [document.activeElement.className, p?.textContent, s.toString(), s.anchorOffset, s.focusOffset, p?.contains(s.anchorNode),'
+      + 'p?.contains(s.focusNode), document.querySelector("#notice")?.innerText]; })()');
+    throw new Error(error.message + ' ' + JSON.stringify(actual), { cause: error });
+  }
+  assert.deepEqual(await evaluate('(() => { const p = ' + paragraph('Continuez') + '; const s = getSelection();'
+    + ' const r = s.getRangeAt(0); const before = document.createRange(); before.selectNodeContents(p);'
+    + ' before.setEnd(r.startContainer, r.startOffset); return [before.toString().length, s.toString(), p.contains(r.endContainer)]; })()'),
+    [8, 'z', true]);
   await mouseClick(toolbar + ' button[aria-label="加粗"]');
   try {
     await until(async () => Number(await formatOf('Continuez', 'z', 'fontWeight')) >= 600, 'toolbar commits input and formats the newly typed glyph');
@@ -102,7 +117,8 @@ export async function checkDocxQuickEditing({ openOffice, evaluate, call, until,
   await mouse('mousePressed', beforeDragTyping);
   await mouse('mouseReleased', beforeDragTyping);
   await key('x', 88, { text: 'x' });
-  await until(() => evaluate('document.querySelector(".document-inline-input")?.value === ' + JSON.stringify(changedText)),
+  await until(() => evaluate('(' + paragraph(changedText) + ')?.textContent === ' + JSON.stringify(changedText)
+    + ' && !document.querySelector(".document-inline-input")'),
     'typing starts an edit before touching the table border');
   const edge = await evaluate('(() => { const cell = document.querySelector(' + JSON.stringify(table) + ').rows[1].cells[0];'
     + ' const box = cell.getBoundingClientRect(); return { x: box.right - 1, y: (box.top + box.bottom) / 2 }; })()');

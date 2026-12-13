@@ -223,10 +223,20 @@ export function writeOoxmlArchive(entries) {
 export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array) {
     const reusable = new Map();
     const prior = readOoxmlArchive(previous, {}, undefined, (part, record) => reusable.set(part, record));
+    return writeOoxmlArchiveFromParts(entries, prior, reusable);
+}
+
+// Callers retaining a validated opened archive can reuse compressed payloads
+// without a second inflate pass. Never mutate the caller's inventory on save.
+export type OoxmlCompressedPart = { payload: Uint8Array; size: number; compression: number; crc: number };
+export function writeOoxmlArchiveFromParts(entries: ReadonlyMap<string, Uint8Array>,
+    prior: ReadonlyMap<string, Uint8Array>, original: ReadonlyMap<string, OoxmlCompressedPart>) {
+    const reusable = new Map(original);
     const reusedParts: string[] = [];
-    for (const [part, record] of reusable) {
+    for (const part of reusable.keys()) {
         const bytes = entries.get(part);
-        if (!bytes || !Buffer.from(bytes).equals(prior.get(part))) reusable.delete(part);
+        const source = prior.get(part);
+        if (!bytes || !source || bytes !== source && !Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).equals(source)) reusable.delete(part);
         else reusedParts.push(part);
     }
     if (!reusedParts.length) return { bytes: writeOoxmlArchive(entries), reusedParts };
@@ -269,6 +279,7 @@ export function officePackageFromArchive(entries) {
     const resolvePartPath = createOoxmlPartLookup(entries);
     return {
         resolvePartPath,
+        ...(entries.peekXmlTree && { peekXmlTree: partPath => entries.peekXmlTree(resolvePartPath(partPath)) }),
         readBuffer(partPath) {
             const normalized = resolvePartPath(partPath);
             const bytes = normalized ? entries.get(normalized) : undefined;

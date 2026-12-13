@@ -8,7 +8,7 @@ const children = node => childOoxmlElements(node, undefined, undefined);
 const find = (node, name) => children(node).find(item => item.name.localName === name);
 const q = (node, attr, value) => setOoxmlAttribute(node, ooxmlName('', attr, ''), String(value));
 const modelId = node => get(node, 'modelId');
-const newId = () => '{' + randomUUID().toUpperCase() + '}';
+const defaultId = () => '{' + randomUUID().toUpperCase() + '}';
 const integer = (node, attr) => Number(get(node, attr));
 const revise = (source, attributes) => {
     const clone = structuredClone(source);
@@ -76,7 +76,7 @@ export function canInsertProcessNode(root, cache) {
     return Boolean(model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId'))));
 }
 
-export function insertProcessNode(root, cache, text, placement) {
+export function insertProcessNode(root, cache, text, placement, newId = defaultId) {
     const model = processModel(root);
     const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
     if (!model || !drawing) throw new Error('Additional nodes are available for the standard horizontal process with simple cached shapes');

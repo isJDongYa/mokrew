@@ -73,7 +73,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         command = { ...command, revisionDate: clock.now().toISOString() };
     }
     const pkg = officePackageFromArchive(entries);
-    const partPath = resolveOfficeDocumentPart(pkg, 'word/document.xml');
+    const partPath = partChanges?.documentPart ?? resolveOfficeDocumentPart(pkg, 'word/document.xml');
     if (command.kind === 'word.applyBibliographyStyle') {
         editWordBibliographyStyle(partChanges, command.stores, command.style);
         if (!command.edits.length) return;

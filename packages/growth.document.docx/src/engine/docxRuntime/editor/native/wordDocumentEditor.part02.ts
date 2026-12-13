@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part02.mjs
-import { nextDocumentGuid, nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
@@ -59,7 +59,7 @@ function pasteWordParagraphs(context, entries, partPath, command) {
     assertWordNoteReferencesPreserved(context, [paragraph, ...removalTargets], replacementRuns);
     assertWordDynamicBlocksPreserved([paragraph, ...removalTargets], replacementRuns);
     assertWordLastRenderedPageBreaksPreserved([paragraph, ...removalTargets], replacementRuns);
-    if (wordTrackChangesEnabled(entries, partPath)) {
+    if (wordTrackChangesEnabled(entries, partPath, context.partChanges)) {
         replaceTrackedParagraphContent(context, paragraph, firstRuns, {
             author: command.revisionAuthor,
             date: command.revisionDate,

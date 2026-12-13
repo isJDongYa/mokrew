@@ -152,6 +152,40 @@ trip('DOCX-E189', 'updates the numeric workbook cells and matching cache in one 
     assert.ok(changes.every(path => ['xl/workbook.xml', 'xl/worksheets/sheet1.xml'].includes(path)));
   });
 
+test('DOCX-K-171 newly staged chart cells survive repeated updates, history and cold reopen', () => {
+  const session = original();
+  session.apply(insert('Data in progress'));
+  const added = drawings(session).find(item => item.chart.title === 'Data in progress');
+  const path = added.chart.workbook.partPath;
+  const target = added.drawingId;
+  const values = current => drawings(current).find(item => item.drawingId === target).chart.plots[0].series[0].values;
+  const change = row => ({ ...editSeries({values:row}), drawingId:target });
+  const initial = session.ast();
+  assert.ok(initial.embeddedWorkbooks.find(item => item.path === path)?.seed);
+  session.apply(change([2, 4, 6]));
+  session.apply(change([3, 6, 9]));
+  const staged = session.ast().embeddedWorkbooks.find(item => item.path === path);
+  assert.ok(Object.isFrozen(staged.changes));
+  assert.deepEqual(values(session), [3, 6, 9]);
+  assert.ok(session.undo());
+  assert.deepEqual(values(session), [2, 4, 6]);
+  assert.ok(session.undo());
+  assert.deepEqual(values(session), [12, 7, 5]);
+  assert.ok(session.redo() && session.redo());
+  const verify = (current, wanted) => {
+    const saved = current.serialize();
+    const reopened = open(name, saved);
+    const ref = added.chart.plots[0].series[0].valueFormula;
+    assert.deepEqual(values(reopened), wanted);
+    assert.deepEqual(readChartWorkbookValues(unzipSync(saved)[path], ref, 3), wanted);
+    assert.deepEqual(unzipSync(saved)[workbookPart], unzipSync(input)[workbookPart]);
+    return reopened;
+  };
+  const current = verify(session, [3, 6, 9]);
+  current.apply(change([5, 10, 15]));
+  verify(current, [5, 10, 15]);
+});
+
 test('external or mismatched chart references and writes overlapping another series leave the original bytes intact', () => {
   const session = original();
   assert.throws(() => session.apply(editSeries({ valueFormula: "'[outside.xlsx]Sheet1'!A2:A4" })), /local cell range/u);

@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part04.mjs
+import { newWordPart } from './wordNodes.js';
 import { collectWordMoveRanges as collectMoveRanges, completeWordMovePairs } from '../../wordMoveRanges.js';
-import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, processMarkupCompatibility, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
@@ -423,7 +424,7 @@ function ensureWordSettingsPart(entries, documentPartPath, context) {
     const existing = openWordSettingsPart(entries, documentPartPath, context);
     const partPath = existing?.partPath
         ?? path.posix.join(path.posix.dirname(documentPartPath), 'settings.xml');
-    const document = existing?.document ?? parseOoxmlXml(`<${context.wordPrefix}:settings xmlns:${context.wordPrefix}="${context.wordNamespace}"/>`, partPath);
+    const document = existing?.document ?? newWordPart(context.wordNamespace, 'settings', context.wordPrefix);
     const root = existing?.root ?? document.children.find((node) => (node.kind === 'element'
         && node.name.namespaceUri === context.wordNamespace
         && node.name.localName === 'settings'));

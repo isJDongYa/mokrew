@@ -55,7 +55,7 @@ const relationshipId = (node: Element): string | undefined =>
   getOoxmlAttribute(node, relationshipAttributes, 'id') ?? getOoxmlAttribute(node, strictRelationshipAttributes, 'id');
 
 export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
-  model: ReturnType<typeof parseOoxmlPackageModel>, mainPart?: DocxXmlPart) {
+  model: ReturnType<typeof parseOoxmlPackageModel>, mainPart?: DocxXmlPart, readXmlPart?: (path: string) => DocxXmlPart) {
   const relationshipSets: readonly RelationshipSet[] = model.relationshipSets;
   const { contentTypes } = model;
   const bySource = new Map(relationshipSets.map(set => [set.sourcePart, set]));
@@ -127,9 +127,10 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
   const web = main.find(rel => typeSuffix(rel, 'webSettings') && rel.targetMode === 'Internal');
   let frameset: (FrameSet & { part: string }) | undefined;
   if (web && entries.has(web.resolvedTarget)) {
-    const xml = readArchiveText(entries, web.resolvedTarget);
-    if (/\bframeset[\s/>]/u.test(xml)) {
-      const settings = compatible(xml, web.resolvedTarget).children.find((node): node is Element =>
+    const current = entries.peekXmlTree?.(web.resolvedTarget);
+    const xml = current ? undefined : readArchiveText(entries, web.resolvedTarget);
+    if (current || xml && /\bframeset[\s/>]/u.test(xml)) {
+      const settings = compatible(xml, web.resolvedTarget, readXmlPart?.(web.resolvedTarget)).children.find((node): node is Element =>
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
       const node = settings && child(settings, 'frameset');
       if (node) frameset = { part: web.resolvedTarget, ...frames(node, web.resolvedTarget) };
@@ -143,9 +144,13 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     if (!entries.has(part)) continue;
     let document: Document;
     try {
-      const xml = readArchiveText(entries, part);
-      if (!/\badditionalCharacteristics[\s/>]/u.test(xml)) continue;
-      document = parseOoxmlXml(xml, part);
+      const native = entries.peekXmlTree?.(part);
+      if (native) document = native as Document;
+      else {
+        const xml = readArchiveText(entries, part);
+        if (!/\badditionalCharacteristics[\s/>]/u.test(xml)) continue;
+        document = readXmlPart?.(part).tree as Document ?? parseOoxmlXml(xml, part);
+      }
     } catch { continue }
     const root = document.children.find((node): node is Element => node.kind === 'element');
     if (root?.name.localName !== 'additionalCharacteristics' || !characteristicNamespaces.has(root.name.namespaceUri)) continue;

@@ -767,6 +767,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     clipboard?.available ? () => clipboard.paste(clipboard.mode()) : paste, { disabled: clipboard ? !clipboard.available : !simple }));
   const pasteArrow = tools.action(['粘贴选项', 'Paste options'], 'chevron-down', anchor => {
     if (!clipboard?.available) return;
+    pasteArrow.focus({ preventScroll: true });
     pasteArrow.setAttribute('aria-expanded', 'true');
     tools.app.popups.menu(anchor, [...pasteModes.map(([mode, caption, glyph]) => ({
       label: tools.label(caption), icon: mode === clipboard.mode() ? 'check' : glyph, run: () => clipboard.paste(mode),

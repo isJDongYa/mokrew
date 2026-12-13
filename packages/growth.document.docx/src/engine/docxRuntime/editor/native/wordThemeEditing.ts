@@ -1,6 +1,7 @@
+import { wordNodes } from './wordNodes.js';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { ensureContentTypeOverride, ensurePartRelationship } from './wordDocumentEditor.part09.js';
@@ -12,17 +13,24 @@ const elements = 'themeElements';
 const raw = (name: string) => ooxmlName('', name, '');
 type ThemePartChanges = OoxmlPartDrafts & { inspect: OoxmlPartDrafts['read'] };
 
-function defaults(namespace: string): string {
-  const colors = wordThemeSlots.map(slot => '<a:'+slot+'><a:srgbClr val="'+wordDefaultPalette[slot]+'"/></a:'+slot+'>').join('');
-  const fonts = ['major','minor'].map((group,index) =>
-    '<a:'+group+'Font><a:latin typeface="'+(index ? 'Arial' : 'Georgia')+'"/><a:ea typeface=""/><a:cs typeface=""/></a:'+group+'Font>').join('');
-  const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
-  const lines = [6350,12700,19050].map(width => '<a:ln w="'+width+'">'+fill+'</a:ln>').join('');
-  return '<a:theme xmlns:a="'+namespace+'" name="mokrew"><a:themeElements>'
-    +'<a:clrScheme name="mokrew">'+colors+'</a:clrScheme><a:fontScheme name="mokrew">'+fonts+'</a:fontScheme>'
-    +'<a:fmtScheme name="mokrew"><a:fillStyleLst>'+fill.repeat(3)+'</a:fillStyleLst><a:lnStyleLst>'+lines+'</a:lnStyleLst>'
-    +'<a:effectStyleLst>'+'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)+'</a:effectStyleLst>'
-    +'<a:bgFillStyleLst>'+fill.repeat(3)+'</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>';
+function defaults(namespace: string) {
+  const { node, declarations } = wordNodes({ a:namespace });
+  const colors = wordThemeSlots.map(slot => node('a:' + slot,{},[node('a:srgbClr',{val:wordDefaultPalette[slot]})]));
+  const fonts = ['major','minor'].map((group,index) => node('a:' + group + 'Font',{},[
+    node('a:latin',{typeface:index ? 'Arial' : 'Georgia'}), node('a:ea',{typeface:''}), node('a:cs',{typeface:''}),
+  ]));
+  const fill = () => node('a:solidFill',{},[node('a:schemeClr',{val:'phClr'})]);
+  const lines = [6350,12700,19050].map(w => node('a:ln',{w},[fill()]));
+  const scheme = { name:'mokrew' };
+  const formatting = node('a:fmtScheme',scheme,[
+    node('a:fillStyleLst',{},[fill(),fill(),fill()]), node('a:lnStyleLst',{},lines),
+    node('a:effectStyleLst',{},lines.map(() => node('a:effectStyle',{},[node('a:effectLst')]))),
+    node('a:bgFillStyleLst',{},[fill(),fill(),fill()]),
+  ]);
+  const root = node('a:theme',{...declarations,...scheme},[node('a:themeElements',{},[
+    node('a:clrScheme',scheme,colors), node('a:fontScheme',scheme,fonts), formatting,
+  ])]);
+  return { kind:'document', children:[root] } as ReturnType<ThemePartChanges['read']>;
 }
 
 const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
@@ -63,7 +71,7 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
     ensurePartRelationship(entries, main, office + '/theme', posix.relative(parent, path), undefined, changes);
   }
   const existing = changes.has(path);
-  const theme = existing ? changes.read(path) : parseOoxmlXml(defaults(namespace), path);
+  const theme = existing ? changes.read(path) : defaults(namespace);
   if (!existing) ensureContentTypeOverride(entries, '/' + path, themeMime, changes);
   const root = wordThemeRoot(theme);
   if (!root) throw new Error('The DOCX theme part has no DrawingML theme root');

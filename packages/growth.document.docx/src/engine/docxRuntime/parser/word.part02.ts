@@ -506,8 +506,8 @@ function parseRunImages(run, relationships, context) {
         const relation = svgId ? relationships.get(svgId) : undefined;
         const svgPath = relation?.type.endsWith('/image') && relation.targetMode !== 'External'
             && context.pkg.hasPart(relation.target) ? relation.target : undefined;
-        const source = svgPath && context.pkg.readText(svgPath);
-        const vectorResourceId = source && isWordSvgImage(source) ? context.addResource(svgPath) : '';
+        const valid = svgPath && (context.pkg.isSvgPart?.(svgPath) ?? isWordSvgImage(context.pkg.readText(svgPath) ?? ''));
+        const vectorResourceId = valid ? context.addResource(svgPath) : '';
         const resourceId = vectorResourceId || fallbackResourceId;
         if (!resourceId)
             continue;

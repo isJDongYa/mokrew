@@ -120,14 +120,16 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
     storyEdit(sectionId, 'setText', { story: 'header', type: 'first', paragraph: 99, slot: 0, text: 'invalid' }),
   ])), /paragraph was not found/u);
   assert.strictEqual(session.ast(), before);
-  assert.equal(session.state().revision, 0);
+  assert.equal(session.state().revision, 2, 'undo publishes a new revision, failed batch does not');
+  assert.equal(session.state().cursor, 0);
+  assert.equal(session.state().dirty, false);
   assert.deepEqual(session.serialize(), input);
 
   const receipt = session.apply(batch(relayPageStoryCommands(sectionId)));
   const after = session.ast();
   const roles = assertRelay(after.word);
   assertRelay(session.preview().word);
-  assert.equal(receipt.revision, 1);
+  assert.equal(receipt.revision, 3);
   assert.ok(receipt.changedNodeIds.includes(after.word.sections[1].meta.nodeId));
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual([...receipt.changedParts].sort(), [

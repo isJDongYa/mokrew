@@ -106,7 +106,8 @@ test('DOCX-E207 converts the selected rich footnote to an endnote with its style
   const parts = assertParts(saved, ['word/document.xml', 'word/endnotes.xml', 'word/footnotes.xml'], ['word/_rels/endnotes.xml.rels']);
   assert.match(Buffer.from(parts['word/document.xml']).toString(), /<w:endnoteReference w:id="8"\/>/u);
   const notePart = Buffer.from(parts['word/endnotes.xml']).toString();
-  assert.match(notePart, /xmlns:ext="urn:mokrew-test:note-annotation"/u);
+  const extension = Buffer.from(original['word/footnotes.xml']).toString().match(/xmlns:ext="[^"]+"/u)?.[0];
+  assert.ok(extension && notePart.includes(extension), 'conversion retains the exact source extension namespace');
   assert.match(notePart, /ext:ledger="QA-21"/u);
   assert.match(notePart, /<w:endnoteRef\/>/u);
   assert.match(Buffer.from(parts['word/_rels/endnotes.xml.rels']).toString(), /Target="https:\/\/example.org\/inspection-note" TargetMode="External"/u);

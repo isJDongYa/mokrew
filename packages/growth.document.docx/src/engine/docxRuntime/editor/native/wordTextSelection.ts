@@ -1,6 +1,7 @@
 // @ts-nocheck
+import { isDeepStrictEqual } from 'node:util';
 import { Converter } from 'opencc-js';
-import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, childOoxmlElements, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { cloneOoxmlNode, cloneWordElement, containsNode, descendantFieldControlTypes, validatedTextOffset, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { requireParagraph } from './wordDocumentEditor.part04.js';
@@ -175,6 +176,47 @@ function replacePayload(context, command, range) {
   });
 }
 
+// Edit one ordinary w:t in place when the validated payload inherits exactly
+// that run's properties. Keep the original r/rPr, attributes and xml:space.
+function spliceSingleText(paragraph, range, payload, command) {
+  if (command.runs || command.beforeInlinePictureId
+    || payload.length > 1 || /[\r\n\t\u00ad\u2011]/u.test(command.text)) return false;
+  if (payload.length && (!plainRun(payload[0]) || wordVisibleTextValue(payload[0]) !== command.text)) return false;
+  const children = childOoxmlElements(paragraph).filter(node => !isWord(node,'pPr'));
+  // Opaque neighbors and paired markers must retain their identity. A change
+  // strictly inside one text node cannot move across their boundaries.
+  const interiorOnly = range.markers.length || range.annotations.length ||
+    children.some(node => !plainRun(node) && !simpleLink(node));
+  let offset = 0;
+  function splice(run) {
+    const length = wordVisibleTextLength(run);
+    const start = range.start - offset, end = range.end - offset;
+    offset += length;
+    if (!length || start < 0 || end > length || !plainRun(run)) return false;
+    if (interiorOnly && (start === 0 || end === length)) return false;
+    if (payload.length && !isDeepStrictEqual(directWordChild(run, 'rPr'), directWordChild(payload[0], 'rPr'))) return false;
+    const content = run.children.filter(child => child.kind !== 'element' || !isWord(child, 'rPr'));
+    if (content.length !== 1 || content[0].kind !== 'element' || !isWord(content[0],'t')) return false;
+    const t = content[0];
+    if (t.children.length !== 1 || t.children[0].kind !== 'text') return false;
+    const prior = t.children[0].value;
+    if (prior.length !== length) return false;
+    const next = prior.slice(0,start) + command.text + prior.slice(end);
+    if (!next) return false;
+    if (/^\s|\s$/u.test(next)) setOoxmlAttribute(t,ooxmlName('xml','space',OOXML_NAMESPACE.xml),'preserve');
+    t.children[0].value = next;
+    return true;
+  }
+  for (const node of children) {
+    if (simpleLink(node)) {
+      if (range.link?.node !== node) offset += wordVisibleTextLength(node);
+      else if (childOoxmlElements(node).some(splice)) return true;
+    } else if (range.link) offset += wordVisibleTextLength(node);
+    else if (splice(node)) return true;
+  }
+  return false;
+}
+
 function replaceFoundRanges(context, command) {
   const { ranges, replacement } = command;
   if (!Array.isArray(ranges) || !ranges.length || ranges.length > 20_000
@@ -190,7 +232,8 @@ function replaceFoundRanges(context, command) {
     const value = wordVisibleTextValue(paragraph);
     const startOffset = validatedTextOffset(match.startOffset, value.length, 'startOffset');
     const endOffset = validatedTextOffset(match.endOffset, value.length, 'endOffset');
-    if (endOffset <= startOffset || typeof match.expected !== 'string' || value.slice(startOffset, endOffset) !== match.expected) {
+    const expected = match.expected === undefined ? match.expectedText : match.expected;
+    if (endOffset <= startOffset || typeof expected !== 'string' || value.slice(startOffset, endOffset) !== expected) {
       throw new Error('Word replacement preview is stale');
     }
     const group = groups.get(paragraphId) ?? [];
@@ -485,6 +528,7 @@ export function writeWordTextSelectionEdit(context, command, paragraph) {
   }
   if (range.selection.map(wordVisibleTextValue).join('') === command.text) return;
   const payload = replacePayload(context, command, range);
+  if (spliceSingleText(source, range, payload, command)) return;
   const length = payload.reduce((total, node) => total + wordVisibleTextLength(node), 0);
   const retained = range.annotations.length ? keepSplitAnnotations(context, range, true) : range;
   let inserted = payload;

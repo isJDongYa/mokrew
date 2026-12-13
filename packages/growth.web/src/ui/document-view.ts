@@ -206,7 +206,7 @@ import { wordPages } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
 import { readWordFieldProfile } from './word-field-profile.js';
-import { settleWordPagination, wordFieldPagination } from './word/render/word-field-pagination.js';
+import { settleWordPagination, wordFieldPagination, type WordPaginationReport } from './word/render/word-field-pagination.js';
 import { wordPageWindow } from './word-page-window.js';
 import { wordRulers } from './word-ruler.js';
 import { wordInspectorNumber } from './word-inspector-number.js';
@@ -614,6 +614,46 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordTypography: WordTypography | undefined;
   let slideTypography: SlideTypography | undefined;
   let wordPapers: HTMLElement[] = [];
+  let paperPositionsTimer = 0;
+  let paperPositionGeneration = 0;
+  // Never send DOM text to the document engine. Only publish fragment addresses
+  // after the view has settled. A new revision invalidates the prior layout.
+  function schedulePaperPositions() {
+    if (disposed || document?.format !== 'docx') return;
+    const revision = document.revision;
+    const generation = ++paperPositionGeneration;
+    window.clearTimeout(paperPositionsTimer);
+    paperPositionsTimer = window.setTimeout(() => {
+      if (disposed || generation !== paperPositionGeneration || document?.revision !== revision
+        || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
+      // A virtualized page may have parked its children in a DocumentFragment.
+      // Off-screen content has the same AST addresses without forcing a mount.
+      const roots = wordWindow?.roots() ?? wordPapers;
+      const pages = wordPapers.map((page, i) => ({
+        label: page.dataset.pageLabel || String(i + 1),
+        sectionId: page.dataset.wordSection,
+        width: parseFloat(page.style.inlineSize),
+        height: parseFloat(page.style.minBlockSize),
+        spans: Array.from((roots[i] ?? page).querySelectorAll<HTMLElement>('p[data-paragraph]')).filter(p =>
+          !p.closest('[data-word-story],.word-page-notes,[data-word-text-box],.word-text-box-story')).map(p => ({
+          paragraphId: p.dataset.paragraph, start: wordFragmentStart(p),
+          ...(p.hasAttribute('data-word-continues') ? { end: wordFragmentEnd(p) } : {}),
+          ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
+        })),
+      }));
+      void get({ view: 'word-paper-positions', revision, serial: Math.round((performance.timeOrigin + performance.now()) * 1000),
+        environment: [wordReview.mode, wordLayout, window.document.fonts.status, navigator.language].join('/'),
+        pages, selection: wordPaperSelection(documentRoot) }).catch(error => {
+          if (!disposed && generation === paperPositionGeneration && document?.revision === revision
+            && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
+        });
+    }, 140);
+  }
+  function updateReadingSelection() {
+    if (document?.format === 'docx' && !wordEditable()) schedulePaperPositions();
+  }
+  documentRoot.addEventListener('pointerup', updateReadingSelection);
+  documentRoot.addEventListener('keyup', updateReadingSelection);
   let wordFieldCodes = false;
   let wordIndexMarks = false;
   let focusedWordField: HTMLElement | undefined;
@@ -2863,6 +2903,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     navOrigin = undefined;
     captureWordFindStory(event.target);
   });
+  // A keyboard or assistive selection can move from a header into body
+  // text without generating a pointerdown or moving focus outside the paper.
+  function syncWordSearchSelection() {
+    const selected = window.getSelection();
+    const parent = selected?.focusNode?.parentElement;
+    if (selected && !selected.isCollapsed && parent && documentRoot.contains(parent)) {
+      captureWordFindStory(parent);
+      navOrigin = undefined;
+    }
+  }
   function searchOrigin() {
     const revision = document?.revision ?? -1;
     if (navOrigin?.revision !== revision) navOrigin = {
@@ -3011,6 +3061,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const originalStory = wordStoryEdit;
     const originalRevision = document.revision;
     const fromNav = wordNavMode === 'find' && !navigation.hidden;
+    if (!fromNav) syncWordSearchSelection();
     const state: WordFindState = fromNav ? navFindState : {query:'',index:-1,scope:wordFindStory?'current':'main',direction:'all'};
     const dialog = openWordAdvancedFind(app, host, replace, wordSearchSource(state));
     wordSearchDialog = dialog;
@@ -6418,6 +6469,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       } finally { surface.remove() }
     };
     const initial = measure(word);
+    let failure: WordPaginationReport | undefined;
     const result = await settleWordPagination(command, initial, rebuild ? contentsRows : new Set(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
         const reply = await get({ view: 'word-field-layout', command: candidate });
@@ -6425,8 +6477,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           throw new Error(local(['文档已更改，请重新更新域', 'The Word document changed. Update its fields again']));
         }
         return measure(obj(reply.content.word));
-      });
-    if (!result) throw new Error(local(['分页尚未稳定，域未保存', 'Pagination did not stabilize. Field changes were not saved.']));
+      }, report => { if (report.status !== 'stable') failure=report });
+    if (!result) {
+      const pass = failure?.passes.at(-1);
+      const rounds = failure?.passes.length;
+      const ids = [...(pass?.fields ?? []), ...(pass?.paragraphs ?? [])].slice(0,3).join(', ');
+      const cause = failure?.status === 'cycle'
+        ? local(['分页出现周期为 ' + failure.cycleLength + ' 的循环', 'Page layout repeated every ' + failure.cycleLength + ' passes'])
+        : local(['分页尚未稳定', 'Pagination did not stabilize']);
+      const reason = local([cause + '，已试算 ' + rounds + ' 轮，域未保存。',
+        cause + ' after ' + rounds + ' passes. Field changes were not saved.']);
+      throw Object.assign(new Error(reason + (ids ? ' ' + ids : '')), { code:'docx-pagination-unstable', pagination:failure });
+    }
     return result;
   }
 
@@ -7369,6 +7431,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function selectWord(node?: Element, selection?: Selection | null, retained?: { start: number; end: number },
     cellRange?: WordSelection['cellRange']): void {
     if (document?.format !== 'docx' || !wordEditable() || !node) return;
+    schedulePaperPositions();
     const focus = selection?.focusNode;
     const position = focus instanceof Element ? focus : focus?.parentElement;
     const field = node.closest<HTMLElement>('[data-word-field-id]:not([hidden])')
@@ -7397,7 +7460,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const graphic = wordGraphics.get(graphicElement?.dataset.wordGraphic ?? '');
     const chart = graphic?.drawingKind === 'chart' ? graphic : undefined;
     const selectedNodeId = graphicElement?.dataset.wordDiagramNode;
-    const diagram = graphic?.drawingKind === 'diagram' ? (selectedNodeId ? { ...graphic, selectedNodeId } : graphic) : undefined;
+    // Selecting a SmartArt node fires both the drawing click and a later
+    // selectionchange. Reuse the target for that second notification so it
+    // cannot replace the ribbon anchor of the form the user just opened.
+    const priorDiagram = wordTarget.diagram;
+    const diagram = graphic?.drawingKind !== 'diagram' ? undefined : !selectedNodeId ? graphic
+      : priorDiagram && priorDiagram.selectedNodeId === selectedNodeId &&
+        priorDiagram.drawingId === graphic.drawingId && priorDiagram.diagram === graphic.diagram &&
+        wordTarget.paragraph === block ? priorDiagram : { ...graphic, selectedNodeId };
+    const diagramNodeChanged = priorDiagram?.selectedNodeId !== diagram?.selectedNodeId;
     const shape = graphic?.drawingKind === 'shape' ? graphic : undefined;
     const textBox = graphic?.drawingKind === 'text-box' ? graphic : undefined;
     const floatPlane = pictureElement?.closest('[data-word-float-plane]');
@@ -7487,8 +7558,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (equationElement) equationElement.dataset.selected = '';
     syncWordLanguage();
     refreshWordRulers?.();
-    // A visible cell rectangle and its sizing controls must change together.
-    if (rangeChanged && !disposed && document?.mode==='edit') {
+    // A selected cell range or diagram node and its controls must change together.
+    if ((rangeChanged || diagramNodeChanged) && !disposed && document?.mode==='edit') {
       if (ribbonFrame) cancelAnimationFrame(ribbonFrame);
       ribbonFrame=0;
       syncRibbon();
@@ -9261,7 +9332,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const object = event.target instanceof Element && (event.target.closest<HTMLElement>(selectedObject)
       ?? (event.target === documentRoot && window.getSelection()?.isCollapsed ? documentRoot.querySelector<HTMLElement>(selectedObject) : null));
     if (object && document?.format === 'docx' && !pictureCrop && object.hasAttribute('data-word-text-box')
-      && event.key === 'Enter' && !event.defaultPrevented
+      && (event.key === 'Enter' || event.key === 'F2') && !event.defaultPrevented
       && (event.target === object || event.target === documentRoot)
       && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && editWordTextBox(object)) {
       event.preventDefault();
@@ -9416,6 +9487,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (next) {
         selectWord(next, window.getSelection());
         return;
+      }
+      if (wordEditable() && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+        && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        const selection = window.getSelection();
+        if (selection && wordPaperSelection(documentRoot)) {
+          // Chromium can leave the selection collapsed at the boundary of a freshly
+          // inserted run. Extend in visual order, preserving the original anchor.
+          selection.modify('extend', event.key === 'ArrowLeft' ? 'left' : 'right', 'character');
+          event.preventDefault();
+          return;
+        }
       }
       if (event.shiftKey && /^(Arrow|Home|End|Page)/u.test(event.key)) {
         const selection = window.getSelection();
@@ -10764,6 +10846,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
         });
         wordPapers = flowMode ? [] : pages;
+        schedulePaperPositions();
         mountWordNoteParagraphs(pages, word);
         const noteTarget = wordReadingOrder(pages, id, local, wordEditable());
         for (const region of pages.flatMap(page => [...page.querySelectorAll<HTMLElement>('[data-word-story]')])) {
@@ -11781,6 +11864,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     refreshWordFormattingMarks?.();
     wordSpelling?.refresh();
     placeWordRange(wordHistorySelection, true);
+    schedulePaperPositions();
     wordHistorySelection = undefined;
     restoreWordSelection = false;
     syncRibbon();
@@ -11969,6 +12053,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document.format === 'docx') wordPair.checkTabs();
     const editingInput = () => {
       const active = window.document.activeElement;
+      // The paper host retains focus after a committed command. Only an uncommitted
+      // composition or an actual form input must defer an incoming DOCX revision.
+      if (document?.format === 'docx' && active === documentRoot) return paperInput.composing;
       return Boolean(pdfReader?.hasTextEdit() || active instanceof HTMLElement && host.contains(active)
         && (active.matches('.document-inline-input, .office-properties :is(input, textarea, select)')
           || documentRoot.contains(active) && (active.isContentEditable || active.matches('input,textarea,select'))));
@@ -12074,6 +12161,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
       disposed = true;
+      window.clearTimeout(paperPositionsTimer);
       app.observeFiles(host, []);
       cancelSlidePreviewRetry();
       loadController?.abort();

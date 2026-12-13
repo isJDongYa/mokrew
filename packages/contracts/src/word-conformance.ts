@@ -17,6 +17,7 @@ export type WordConversion = {
 };
 
 export type WordSourceAttribute = {
+  origin?: 'ast';
   element: string;
   attribute: string;
   authoredName: string;

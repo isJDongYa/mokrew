@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
-import { createChartWorkbook } from './chartWorkbookCreation.js';
+import { createChartWorkbook, officeChartSeriesReferences } from './chartWorkbookCreation.js';
 export { CHART_WORKBOOK_TYPE, createChartWorkbook, officeChartSeriesReferences, stagedOfficeChartWorksheet } from './chartWorkbookCreation.js';
 export type { OfficeChartSeriesData } from './chartWorkbookCreation.js';
 
@@ -13,11 +13,13 @@ export function createOfficeChart(options) {
   return Object.freeze({ chartXml: serializeOoxmlXml(chart), workbook });
 }
 
-export function createOfficeChartParts({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }) {
+export function createOfficeChartParts({ profile, workbookRelationshipId, chartType, title = '', series, explicitPaint = false }, stageWorkbook?) {
   const typeName = CHART_TYPES[chartType];
   if (!typeName) throw new TypeError(`Office chart type is unsupported: ${chartType}`);
   const values = validateOfficeChartSeries(series);
-  const workbook = createChartWorkbook(values, profile.conformance === 'strict');
+  const strict = profile.conformance === 'strict';
+  const workbook = stageWorkbook ? { references: values.map((item, index) => officeChartSeriesReferences(index, item.values.length)) }
+    : createChartWorkbook(values, strict);
   const c = profile.chart;
   const a = profile.drawingml;
   const chart = ooxmlElement(ooxmlName('c', 'chart', c), [], [chartTitle(c, a, requiredString(title, 'title'))]);
@@ -53,7 +55,7 @@ export function createOfficeChartParts({ profile, workbookRelationshipId, chartT
 
   return Object.freeze({
     chart: { kind: 'document', declarations: [], children: [chartSpace] },
-    workbook: workbook.bytes,
+    workbook: stageWorkbook ? stageWorkbook(values, strict) : workbook.bytes,
   });
 }
 

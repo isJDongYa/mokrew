@@ -2,6 +2,18 @@ import { childOoxmlElements, parseOoxmlXml } from '@mokrew/document/opc/ooxml/in
 
 export const wordSvgMime = 'image/svg+xml';
 export const wordSvgExtension = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
+import { readDocxResourceInput } from './diagnostics.js';
+const verified = new WeakMap<Uint8Array,boolean>();
+
+export function isWordSvgResource(bytes: Uint8Array | undefined): boolean {
+    if (!bytes || bytes.length > maximum) return false;
+    const cached = verified.get(bytes);
+    if (cached !== undefined) return cached;
+    const valid = isWordSvgImage(new TextDecoder('utf-8').decode(bytes));
+    verified.set(bytes,valid);
+    return valid;
+}
+
 const namespace = 'http://www.w3.org/2000/svg';
 const formats = new Set(['svg', 'g', 'defs', 'path', 'circle', 'ellipse', 'rect', 'line', 'polygon', 'polyline', 'title', 'desc',
     'clipPath', 'mask', 'pattern', 'symbol', 'marker', 'use', 'linearGradient', 'radialGradient', 'stop', 'text', 'tspan', 'metadata']);
@@ -25,7 +37,7 @@ function safeIconElement(node: Node): boolean {
 export function isWordSvgImage(source: string, validateIcon = false): boolean {
     if (source.length > maximum || /<!DOCTYPE\b/iu.test(source)) return false;
     try {
-        const xml = parseOoxmlXml(source, 'Word SVG icon', { maxElements: 8_000, maxDepth: 64 });
+        const xml = readDocxResourceInput('svg', () => parseOoxmlXml(source, 'Word SVG icon', { maxElements: 8_000, maxDepth: 64 }));
         const root = childOoxmlElements(xml, namespace, 'svg')[0] as Node | undefined;
         return Boolean(root && (!validateIcon || safeIconElement(root)));
     } catch {
@@ -39,5 +51,6 @@ export function wordVectorIconBytes(base64: unknown): Buffer {
     if (bytes.byteLength > maximum || bytes.toString('base64') !== base64) throw new TypeError('Invalid DOCX vector icon bytes');
     const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     if (!isWordSvgImage(source, true)) throw new TypeError('Choose a static SVG icon with only local graphic references');
+    verified.set(bytes,true);
     return bytes;
 }

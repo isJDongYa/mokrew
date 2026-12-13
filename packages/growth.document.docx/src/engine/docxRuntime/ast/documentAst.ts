@@ -1,9 +1,10 @@
 // @ts-nocheck
+import { docxReferenceProblems } from './nativeReferences.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
 export const DOCX_DOCUMENT_AST_KIND = 'docx.document-ast';
 
-export function createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets = container.missingTargets) {
+export function createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets = container.missingTargets, embeddedWorkbooks = [], sourceReferenceProblems) {
   const { documentPart } = container;
   const { word, standard, ...view } = content;
   const resourcePaths = Object.keys(view.resources).sort();
@@ -20,10 +21,12 @@ export function createDocxDocumentAst(container, mainPart, parts, content, sourc
   return Object.freeze({
     kind: DOCX_DOCUMENT_AST_KIND,
     meta: nodeMeta('docx:document', documentPart),
-    container,
+    container: freezeDocxTree(container),
     source: freezeDocxTree({ standard, parts: sourceParts }),
     sourceMissingTargets: freezeDocxTree(sourceMissingTargets),
+    sourceReferenceProblems: sourceReferenceProblems ?? docxReferenceProblems(parts.values(), container.relationshipSets),
     mainPart,
+    embeddedWorkbooks: Object.freeze(embeddedWorkbooks),
     xmlParts: Object.freeze([...parts.values()]),
     word: Object.freeze({ ...word, blocks, sections }),
     preview: freezeDocxTree(view),

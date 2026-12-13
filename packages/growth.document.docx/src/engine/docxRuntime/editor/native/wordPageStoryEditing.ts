@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { newWordPart } from './wordNodes.js';
 import { posix } from 'node:path';
 import {
   OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml, setOoxmlAttribute,
@@ -63,7 +64,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   if (effective && (!source || !parts.has(source))) throw new Error('DOCX page story part is missing');
   const rootName = command.story === 'header' ? 'hdr' : 'ftr';
   const doc = source ? parts.read(source)
-    : parseOoxmlXml(`<w:${rootName} xmlns:w="${context.wordNamespace}"><w:p/></w:${rootName}>`);
+    : newWordPart(context.wordNamespace, rootName, 'w', true);
   const root = doc.children.find(node => node.kind === 'element');
   if (!root || root.name.localName !== rootName || root.name.namespaceUri !== context.wordNamespace) {
     throw new Error('Invalid DOCX page story part');

@@ -3,6 +3,7 @@ import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { extname } from 'node:path';
 import { parseWordContent } from './word.js';
+import { isWordSvgResource } from '../wordVectorIcon.js';
 import { docxStandardProfile } from '../ast/packageView.js';
 
 export function parseDocxWordContent(entries, filePath, container, readXmlPart) {
@@ -16,7 +17,9 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   const { documentPart, identity, contentType, contentTypes, parts, missingTargets, invalidExternalUris, properties,
     specialParts, signatureInspection, auxiliary } = container;
   const relationshipsBySource = new Map(container.relationshipSets.map(({ sourcePart, relationships }) => [sourcePart, relationships]));
-  const word = parseWordContent({ ...officePackageFromArchive(entries), readXmlPart, relationshipsBySource }, addResource, documentPart);
+  const office = officePackageFromArchive(entries);
+  const isSvgPart = path => isWordSvgResource(entries.get(office.resolvePartPath(path)));
+  const word = parseWordContent({ ...office, isSvgPart, readXmlPart, relationshipsBySource }, addResource, documentPart);
   const standard = docxStandardProfile(word.documentFamily);
   const expectedExtension = { document: '.docx', macroDocument: '.docm', template: '.dotx', macroTemplate: '.dotm' }[identity];
   return {

@@ -1,0 +1,108 @@
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { findParagraphLocation } from './documentTree.js';
+import { graphemePageEnd, splitsCharacter } from './textPositions.js';
+import type { DocxReadAst } from './agentView.js';
+
+type Point = { paragraphId: string; offset: number };
+type Range = { start: Point; end: Point; backward?: boolean };
+type Span = { paragraphId: string; start: number; end?: number; repeated?: boolean };
+type Page = { label: string; sectionId?:string; width?:number; height?:number; spans: Span[] };
+type Layout = { key: string; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
+const layouts = new WeakMap<DocxReadAst, Layout>();
+
+// Layout has no document text. Its only authority is the order and offsets of
+// rendered fragments. Dereference every fragment against the pinned AST on read.
+export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<string, unknown>) {
+  const pages = input.pages as Page[];
+  const selection = input.selection as Range | undefined;
+  const environment = input.environment;
+  const serial = Number(input.serial);
+  const current = layouts.get(ast);
+  if (!key || !Number.isSafeInteger(serial) || current?.key === key && current.serial > serial) return;
+  if (!Array.isArray(pages) || typeof environment !== 'string' || environment.length > 256) return;
+  if (!pages.length) { layouts.delete(ast); return }
+  const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0;
+  const valid = (p: Point) => p && typeof p.paragraphId === 'string' && bounded(p.offset);
+  if (selection && !(valid(selection.start) && valid(selection.end))) throw new Error('Word 选区位置无效');
+  const normalized = pages.map(page => {
+    if (typeof page.label !== 'string' || !Array.isArray(page.spans)) throw new Error('Word 页面信息无效');
+    const dimensions = Number.isFinite(page.width) && Number.isFinite(page.height) && page.width!>0 && page.height!>0
+      ? { width:page.width, height:page.height } : {};
+    return { label: page.label, ...dimensions, ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
+      spans: page.spans.map(({ paragraphId, start, end, repeated }: Span) => {
+      if (typeof paragraphId !== 'string' || !bounded(start) || end !== undefined && (!bounded(end) || end < start))
+        throw new Error('Word 分页片段无效');
+      return { paragraphId, start, end, repeated: repeated === true };
+    }) };
+  });
+  const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized])));
+  const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
+  const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
+  layouts.set(ast, { key, pages: normalized, environment, fingerprint, serial,
+    ...(range ? { selection:range } : {}) });
+}
+
+export function matchingDocxLayout(ast:DocxReadAst,key:string) {
+  const layout=layouts.get(ast);
+  return layout?.key === key ? layout : undefined;
+}
+
+export function currentDocxLayout(ast: DocxReadAst, key?: string) {
+  const layout = layouts.get(ast);
+  if (!layout || layout.key !== key) throw new Error('当前 Word 版本没有可用的纸面布局，请等待重新分页');
+  return layout;
+}
+
+export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' | 'selection',
+  page: number, offset: number, limit: number) {
+  const selection = layout.selection;
+  const selected = scope === 'selection';
+  if (selected && !selection) throw new Error('当前纸面没有可读取的选区');
+  if (!selected && (!Number.isSafeInteger(page) || page < 1 || page > layout.pages.length))
+    throw new RangeError('Word 物理页码超出范围');
+  const pages = selected ? layout.pages : [layout.pages[page - 1]!];
+  const items = [];
+  let active = !selected, finished = false, count = 0, nextOffset: number | undefined;
+  outer: for (const [i, sheet] of pages.entries()) {
+    for (const span of sheet.spans) {
+      const { paragraphId } = span;
+      if (selected && span.repeated) continue;
+      const location = findParagraphLocation(ast.word.blocks, paragraphId);
+      const paragraph = location?.paragraph;
+      if (!paragraph) throw new Error('Word 分页锚点已失效');
+      const text: string = paragraph.text;
+      let start = span.start, end = span.end ?? text.length;
+      if (end > text.length || start > end || splitsCharacter(text, start) || splitsCharacter(text, end))
+        throw new Error('Word 分页片段与文稿版本不匹配');
+      if (selected && selection) {
+        if (!active && paragraphId === selection.start.paragraphId && selection.start.offset >= start && selection.start.offset <= end) {
+          active = true;
+          start = selection.start.offset;
+        }
+        if (!active) continue;
+        if (paragraphId === selection.end.paragraphId && selection.end.offset >= start && selection.end.offset <= end) {
+          end = selection.end.offset;
+          finished = true;
+        }
+      }
+      if (splitsCharacter(text, start) || splitsCharacter(text, end)) throw new Error('Word 选区位于字符中间');
+      // Long fragments are chunked in UTF-16 without losing their physical page.
+      do {
+        const stop = Math.min(end, graphemePageEnd(text, start, start + 1600));
+        if (count++ >= offset) {
+          if (items.length >= limit) { nextOffset = offset + items.length; break outer }
+          items.push({ paragraphId, startOffset: start, endOffset: stop, text: text.slice(start, stop),
+            ...(location?.cellId ? {tableId:location.tableId,rowId:location.rowId,cellId:location.cellId} : {}),
+            physical: selected ? i + 1 : page, label: sheet.label, repeated: span.repeated });
+        }
+        start = stop;
+      } while (start < end);
+      if (finished) break outer;
+    }
+  }
+  if (selected && nextOffset === undefined && !finished) throw new Error('Word 选区锚点已失效');
+  return { offset, items, nextOffset, pageCount: layout.pages.length, environment: layout.environment,
+    layoutId: layout.fingerprint, offsetUnit: 'utf-16', interval: 'half-open',
+    ...(selected ? { backward: !!selection?.backward } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
+      ...(pages[0]!.width ? {paper:{width:pages[0]!.width,height:pages[0]!.height,unit:'css-px'}} : {}) }) };
+}

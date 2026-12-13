@@ -6,6 +6,18 @@ import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, 
 export function parseWordAltChunkSource(pkg, partPath) {
     const contentType = officeContentTypeForPart(pkg, partPath) ?? 'application/octet-stream';
     const sourceKind = altChunkSourceKind(contentType);
+    if (sourceKind === 'wordprocessingml' && (pkg.peekXmlTree || pkg.readXmlPart)) {
+        try {
+            const native = pkg.peekXmlTree?.(partPath);
+            if (native) return parseWordprocessingMlAltChunk(native, contentType);
+            const part = pkg.readXmlPart?.(partPath);
+            if (part) return parseWordprocessingMlAltChunk(part.tree, contentType);
+        } catch (error) {
+            const bytes = pkg.readBuffer(partPath);
+            if (!bytes) throw error;
+            return retainedWordChunk(bytes, contentType, sourceKind, error);
+        }
+    }
     const buffer = pkg.readBuffer(partPath);
     if (!buffer)
         throw new Error(`DOCX altChunk part is missing: ${partPath}`);
@@ -30,17 +42,9 @@ export function parseWordAltChunkSource(pkg, partPath) {
         return parseRtfAltChunk(source, contentType);
     if (sourceKind === 'wordprocessingml') {
         try {
-            return parseWordprocessingMlAltChunk(source, contentType);
+            return parseWordprocessingMlAltChunk(parseOoxmlXml(source, 'altChunk'), contentType);
         } catch (error) {
-            return {
-                contentType,
-                sourceKind,
-                sourceAst: { kind: 'element', name: 'retained', attributes: { contentType, byteLength: String(buffer.byteLength) }, children: [] },
-                text: '',
-                materializable: false,
-                materialized: [],
-                recovery: { state: 'source-retained', detail: error instanceof Error ? error.message : String(error) },
-            };
+            return retainedWordChunk(buffer, contentType, sourceKind, error);
         }
     }
     const paragraphs = source.replace(/\r\n?/gu, '\n').split('\n').map((text) => ({
@@ -84,10 +88,9 @@ function decodeAltChunkText(buffer, contentType) {
     return iconv.decode(buffer, iconv.encodingExists(charset) ? charset : 'utf-8').replace(/^\uFEFF/u, '');
 }
 function officeContentTypeForPart(pkg, partPath) {
-    const source = pkg.readText('[Content_Types].xml');
-    if (!source)
-        return undefined;
-    const document = parseOoxmlXml(source, '[Content_Types].xml');
+    const types = '[Content_Types].xml';
+    if (!pkg.hasPart(types)) return undefined;
+    const document = pkg.peekXmlTree?.(types) ?? pkg.readXmlPart?.(types)?.tree ?? parseOoxmlXml(pkg.readText(types), types);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         return undefined;
@@ -353,8 +356,18 @@ function parseRtfAltChunk(source, contentType) {
         text, materializable: true, materialized,
     };
 }
-function parseWordprocessingMlAltChunk(source, contentType) {
-    const document = parseOoxmlXml(source, 'altChunk');
+function retainedWordChunk(buffer, contentType, sourceKind, error) {
+    return {
+    contentType,
+    sourceKind,
+    sourceAst: { kind: 'element', name: 'retained', attributes: { contentType, byteLength: String(buffer.byteLength) }, children: [] },
+    text: '',
+    materializable: false,
+    materialized: [],
+    recovery: { state: 'source-retained', detail: error instanceof Error ? error.message : String(error) },
+};
+}
+function parseWordprocessingMlAltChunk(document, contentType) {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         throw new Error('DOCX WordprocessingML altChunk root is missing');

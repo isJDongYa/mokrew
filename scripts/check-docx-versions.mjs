@@ -52,6 +52,58 @@ async function withDocument(name, testCase) {
   }
 }
 
+test('DOCX-K-014/015/238 unsaved AST remains addressable after disconnection and competing saves', () =>
+  withDocument('docx-04-multilingual-formatting.docx',async ({call,runtime,id,path,project})=>{
+    await call('document.mode',{id,edit:true});
+    const read = async (target,word) => {
+      let reply = await call('tool.invoke',{name:'document_read',input:{...target,word}});
+      if (reply.detailResource) reply=JSON.parse(runtime.resources.bytes(reply.detailResource).toString());
+      assert.equal(reply.ok,true);
+      return JSON.parse(reply.text);
+    };
+    const overview = await read({id},{scope:'search',query:'普通文字 Normal'});
+    const paragraphId=overview.content.word.items[0].paragraphId;
+    const selector={scope:'paragraph',id:paragraphId};
+    const change = text=>({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:0,text});
+    const atStart = await read({path},selector);
+    await call('document.command',{id,revision:overview.document.revision,command:change('甲')});
+    const live=await read({id},selector);
+    assert.equal(live.content.word.text,'甲'+atStart.content.word.text);
+    const version = await call('document.status',{id});
+    const disk=await read({path},selector);
+    assert.equal(disk.source.kind,'saved');
+    assert.equal(disk.source.version,atStart.source.version);
+    assert.equal(disk.content.word.text,atStart.content.word.text);
+    const initial=readFileSync(path);
+    const {createDocxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')).href);
+    const outside=open(path,initial);
+    outside.apply(change('外'));
+    const external=outside.save();
+    rmSync(path);
+    assert.deepEqual(await read({id},selector),live);
+    assert.equal((await call('document.preview',{id,view:'word-reference-selection',materialize:true,
+      anchor:{format:'docx',start:{paragraphId,offset:0},end:{paragraphId,offset:5}}})).content.text,'甲普通文字');
+    await assert.rejects(read({path},selector));
+    writeFileSync(path,external);
+    const competing=await read({path},selector);
+    assert.notEqual(competing.source.version,disk.source.version);
+    assert.equal(competing.content.word.text,'外'+atStart.content.word.text);
+    assert.equal((await read({id},selector)).content.word.text,live.content.word.text);
+    await assert.rejects(call('document.save',{id}),{code:'word-save-conflict'});
+    const conflict=await call('document.status',{id});
+    assert.equal(conflict.cursor,version.cursor);
+    assert.equal(conflict.revision,version.revision);
+    assert.equal(conflict.dirty,true);
+    const output=join(project,'my copy.docx');
+    await call('document.save',{id,path:output});
+    assert.deepEqual(readFileSync(path),external);
+    assert.equal((await read({path:output},selector)).content.word.text,live.content.word.text);
+    await call('document.command',{id,command:change('续')});
+    await call('document.save',{id});
+    assert.equal((await read({path:output},selector)).content.word.text,'续'+live.content.word.text);
+    assert.deepEqual(readFileSync(path),external);
+  }));
+
 test('DOCX-E267 recovers the previous usable disk backup to a distinct Word file after restart', () => withDocument(register, async ({ call, preview, copy, restart, id, path, project }) => {
   const initial = readFileSync(path);
   await call('document.mode', { id, edit:true });
@@ -287,4 +339,52 @@ test('DOCX-C008–C012 retain the native AST and bind saved bytes to the compile
     const reread = await contents(reopened);
     assert.ok(reread.includes(first) && reread.includes(second));
     writeFileSync(join(output, 'compiled-revision.docx'), readFileSync(destination));
+  }));
+
+test('DOCX-K-003 two open copies with identical paragraph and picture IDs keep their own references',()=>
+  withDocument('docx-23-valve-marker-pictures.docx',async({call,id,path,project,restart})=>{
+    const copy=join(project,'23-second.docx');
+    copyFileSync(path,copy);
+    const other=(await call('document.open',{path:copy})).id;
+    await call('document.mode',{id,edit:true});
+    await call('document.mode',{id:other,edit:true});
+    const read=async (doc,selector)=>(await call('document.preview',{id:doc,view:'word-agent-ast',selector})).content.word;
+    const body=await read(id,{scope:'body',limit:1});
+    const para=(await read(id,{scope:'body'})).items.find(p=>p.type==='paragraph'&&p.preview);
+    assert.ok(para && body.nextCursor);
+    const selector={scope:'paragraph',id:para.id};
+    const source=await read(id,selector);
+    const ref=source.nodeRef;
+    const [pic]=(await read(id,{scope:'resources'})).items;
+    assert.equal((await read(id,{...selector,nodeRef:ref})).text,source.text);
+    const command={kind:'word.editTextSelection',paragraphId:para.id,startOffset:0,endOffset:0,text:'甲',nodeRef:ref};
+    const asset={resource:pic.path,nodeRef:pic.nodeRef};
+    const original=await call('document.resource',{id,...asset});
+    assert.ok(original.base64.length);
+    const denied=async doc=>{
+      const before=await call('document.status',{id:doc});
+      await assert.rejects(read(doc,{...selector,nodeRef:ref}),/nodeRef/u);
+      await assert.rejects(call('document.resource',{id:doc,...asset}),/nodeRef/u);
+      await assert.rejects(read(doc,{scope:'body',cursor:body.nextCursor}),/续读/u);
+      await assert.rejects(call('document.command',{id:doc,command,revision:before.revision}),/nodeRef/u);
+      const after=await call('document.status',{id:doc});
+      assert.equal(after.revision,before.revision);
+      assert.equal(after.cursor,before.cursor);
+    };
+    await denied(other);
+    await call('document.command',{id,command,revision:(await call('document.status',{id})).revision});
+    const updated=await read(id,selector);
+    assert.equal(updated.text,'甲'+source.text);
+    assert.notEqual(updated.nodeRef,ref);
+    await denied(id);
+    assert.equal((await read(other,selector)).text,source.text);
+    await restart();
+    assert.equal((await read(id,selector)).text,updated.text);
+    await call('document.discard',{id});
+    const reopened=(await call('document.open',{path})).id;
+    assert.notEqual(reopened,id);
+    await call('document.mode',{id:reopened,edit:true});
+    await denied(reopened);
+    assert.equal((await read(reopened,selector)).text,source.text);
+    assert.deepEqual(readFileSync(copy),readFileSync(path));
   }));

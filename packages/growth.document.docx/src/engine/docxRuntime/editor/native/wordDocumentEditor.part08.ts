@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part08.mjs
-import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { appendWordProcessNode } from './wordProcessDiagram.js';
 import { changeWordDiagramHierarchy } from './wordDiagramHierarchy.js';
 import * as path from 'node:path';
@@ -189,7 +189,7 @@ export function insertWordDiagramNode(entries, documentPartPath, context, comman
     const { document, root, dataPartPath } = openWordDiagram(entries, documentPartPath, context, command.drawingId);
     const cache = openWordDiagramCache(entries, context.partChanges, documentPartPath, dataPartPath, root);
     if (!cache) throw new Error('A compatible native SmartArt drawing was not found');
-    appendWordProcessNode(root, cache.drawing, command.text);
+    appendWordProcessNode(root, cache.drawing, command.text, undefined, nextDocumentGuid);
     context.partChanges.write(dataPartPath, document);
     context.partChanges.write(cache.drawingPart, cache.document);
 }

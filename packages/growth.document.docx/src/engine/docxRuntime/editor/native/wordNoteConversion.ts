@@ -36,13 +36,13 @@ export function convertWordNote(entries, documentPart, context, noteId, reverse)
                 if (!attribute.value) continue;
                 const previous = attribute.value;
                 if (!copied.has(previous)) {
-                    const relationship = partRelationshipById(entries, footnotes.partPath, previous, true);
+                    const relationship = partRelationshipById(entries, footnotes.partPath, previous, true, context.partChanges);
                     if (!relationship?.type || !relationship.target) throw new Error('DOCX footnote references an unavailable part relationship');
                     const external = relationship.targetMode === 'External';
                     const address = external || relationship.target.startsWith('/') ? relationship.target
                         : posix.join('/', posix.dirname(footnotes.partPath), relationship.target);
                     copied.set(previous, ensurePartRelationship(entries, endnotes.partPath, relationship.type, address,
-                        external ? 'External' : 'Internal'));
+                        external ? 'External' : 'Internal', context.partChanges));
                 }
                 attribute.value = copied.get(previous);
             }

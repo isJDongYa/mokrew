@@ -45,6 +45,8 @@ function readWordCustomXmlPart(pkg, partPath) {
     if (!pkg.hasPart(partPath)) return undefined;
     const part = pkg.readXmlPart?.(partPath);
     if (part) return part.tree;
+    const current = pkg.peekXmlTree?.(partPath);
+    if (current) return current;
     const source = pkg.readText(partPath);
     return source ? parseOoxmlXml(source, partPath) : undefined;
 }
