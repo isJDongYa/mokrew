@@ -9,14 +9,16 @@ export type SheetFindHit = { sheet: string; name: string; ref: string; text: str
   detail?: string; command?: Fields };
 type SheetSearch = {
   initial?: string;
+  special:(mode:string,type:string)=>void;
+  switchMode:(replace:boolean,snapshot:SheetFindSnapshot)=>void;
   selection?: SheetSelection;
-  search: (criteria: Fields) => Promise<{ revision: number; matches: SheetFindHit[]; truncated: boolean }>;
+  search: (criteria: Fields) => Promise<{ revision: number; matches: SheetFindHit[]; truncated: boolean;wrapped?:boolean }>;
   locate: (sheet: string, cell: string) => void;
   write: (revision: number, commands: Fields[]) => Promise<boolean>;
 };
 export type SheetFindSnapshot = {
   replace:boolean; selection?:SheetSelection; query:string; replacement:string; mode:string; scope:string;
-  matchCase:boolean; whole:boolean; format:boolean; sample:string; revision:number; matches:SheetFindHit[];
+  order?:string; matchWidth?:boolean; replacementFormat?:string; matchCase:boolean; whole:boolean; format:boolean; sample:string; revision:number; matches:SheetFindHit[];
   truncated:boolean; selected?:SheetFindHit;
 };
 const issues: Record<NonNullable<SheetFindHit['issue']>, Caption> = {
@@ -69,10 +71,19 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   };
   const matchCase = flag(['区分大小写','Match case']);
   const whole = flag(['匹配整个单元格','Match entire cell']);
+  const width=flag(['区分全角半角','Match width']);
+  const order=pick(['搜索顺序','Search order'],[['rows',['按行','By rows']],['columns',['按列','By columns']]]);
   const format = flag(['匹配示例格式','Match cell format']);
   format.disabled = !source.selection;
   const sample = input(label(['示例单元格','Format sample cell']),source.selection?.cell ?? '');
   const sampleRow = field(['示例单元格','Sample cell'],sample);
+  const sampleInfo=element('small','muted');
+  const describe=()=>{sampleInfo.textContent=format.checked?label(['直接格式','Direct format'])+' · '+sample.value:label(['未设查找格式','No search format'])};
+  sample.addEventListener('input',describe);
+  const replacementFormat=pick(['替换格式','Replace format'],[
+    ['', ['保留原格式','Keep formatting']],['bold',['加粗','Bold']],['italic',['倾斜','Italic']],
+    ['underline',['单下划线','Single underline']],['0.00',['两位小数','Two decimals']],['0%',['百分比','Percent']],
+  ]);
   sampleRow.hidden = true;
   sample.spellcheck = false;
   if (restored) {
@@ -80,12 +91,16 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     replacement.value=restored.replacement;
     mode.value=restored.mode;
     scope.value=restored.scope;
+    width.checked=Boolean(restored.matchWidth);
+    order.value=restored.order??'rows';
+    replacementFormat.value=restored.replacementFormat??'';
     matchCase.checked=restored.matchCase;
     whole.checked=restored.whole;
     format.checked=restored.format;
     sample.value=restored.sample;
     sampleRow.hidden=!format.checked;
   }
+  describe();
   const status = element('output','sheet-find-status');
   status.setAttribute('aria-live','polite');
   const results = element('div','sheet-find-results');
@@ -100,8 +115,44 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   if (replace) footer.append(one,all);
   form.append(field(['查找','Find'],query));
   if (replace) form.append(field(['替换为','Replace with'],replacement));
-  form.append(field(['查找对象','Look in'],mode),field(['范围','Within'],scope),flags,sampleRow,footer,status,results);
-  dialog.append(header,form);
+  const tabs=element('div','sheet-find-actions');
+  const settings=element('div','sheet-find-options');
+  const go=element('div','sheet-find-options');
+  const scopeType=pick(['定位条件','Go to special'],[
+    ['constants',['常量','Constants']],['formulas',['公式','Formulas']],['blanks',['空值','Blanks']],['visible',['仅可见','Visible only']],
+    ['region',['当前数据区域','Current region']],['comments',['批注和备注','Notes and comments']],['merges',['合并单元格','Merged cells']],['objects',['对象','Objects']],
+    ['last',['最后一个使用的单元格','Last used cell']],['different-row',['行差异','Row differences']],['different-column',['列差异','Column differences']],
+  ]);
+  const valueType=pick(['数据类型','Data type'],[['',['全部','All']],['number',['数字','Numbers']],['text',['文本','Text']],
+    ['boolean',['逻辑值','Logical']],['error',['错误','Errors']]]);
+  const basis=element('small','muted');
+  scopeType.onchange=()=>{
+    valueType.disabled=!['constants','formulas'].includes(scopeType.value);
+    basis.textContent=scopeType.value==='last'?label(['已用区域的右下角','Lower-right corner of the used range']):
+      scopeType.value.startsWith('different')?label(['比较基准','Compare with'])+' · '+source.selection?.cell:'';
+  };
+  go.append(field(['定位条件','Go to special'],scopeType),field(['数据类型','Data type'],valueType),basis,
+    button(label(['定位','Go to']),()=>{dialog.close();source.special(scopeType.value,valueType.disabled?'':valueType.value)}));
+  go.hidden=true;
+  const changeMode=(next:boolean)=>{
+    if (next===replace) { form.hidden=false;go.hidden=true;query.focus();return }
+    source.switchMode(next,{...snapshot(),replace:next,mode:mode.value==='annotation'?'value':mode.value,matches:[],selected:undefined});
+  };
+  tabs.append(button(label(['查找','Find']),()=>changeMode(false)),button(label(['替换','Replace']),()=>changeMode(true)),
+    button(label(['定位条件','Go to special']),()=>{form.hidden=true;go.hidden=false;scopeType.focus()}));
+  const expand=button(label(['选项','Options']),()=>{
+    settings.hidden=!settings.hidden;
+    expand.setAttribute('aria-expanded',String(!settings.hidden));
+  });
+  settings.hidden=!replace&&!restored;
+  expand.setAttribute('aria-expanded',String(!settings.hidden));
+  settings.append(field(['查找对象','Look in'],mode),field(['范围','Within'],scope),field(['搜索顺序','Search order'],order),flags,sampleInfo,sampleRow);
+  if (replace) settings.append(field(['替换格式','Replace format'],replacementFormat));
+  const previous=button(label(['上一个','Previous']),()=>app.act(()=>step(-1)));
+  const next=button(label(['下一个','Next']),()=>app.act(()=>step(1)));
+  footer.prepend(previous,next,expand);
+  form.append(settings,footer,status,results);
+  dialog.append(header,tabs,form,go);
   host.append(dialog);
 
   let pending = false;
@@ -112,6 +163,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   let selected = restored?.selected;
   function sync(): void {
     preview.disabled = pending || (!query.value && !format.checked);
+    previous.disabled=next.disabled=preview.disabled;
     one.disabled = pending || !selected?.command;
     all.disabled = pending || truncated || !current.some(hit => hit.command)
       || current.some(hit => !hit.command && hit.issue !== 'unchanged');
@@ -147,6 +199,13 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
       if (hit.replacement !== undefined) {
         const after = element('span','sheet-find-after',hit.replacement);
         after.title = hit.replacement;
+        if (hit.command && replacementFormat.value) {
+          after.title+=' · '+replacementFormat.selectedOptions[0]!.textContent;
+          after.dataset.replacementFormat=replacementFormat.value;
+          if (replacementFormat.value==='bold') after.style.fontWeight='700';
+          if (replacementFormat.value==='italic') after.style.fontStyle='italic';
+          if (replacementFormat.value==='underline') after.style.textDecoration='underline';
+        }
         row.append(after);
       }
       if (hit.issue) row.append(element('small','sheet-find-issue',[label(issues[hit.issue]),hit.detail].filter(Boolean).join(' · ')));
@@ -159,14 +218,20 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     status.dataset.sheetFindCount = String(current.length);
     status.dataset.sheetReplaceableCount = String(writable);
   }
-  async function refresh(): Promise<void> {
+  async function step(direction:number) {
+    const cursor=selected?{sheet:selected.sheet,ref:selected.ref}:source.selection?
+      {sheet:source.selection.sheet,ref:source.selection.cell}:undefined;
+    await refresh({direction,...cursor});
+  }
+  async function refresh(seek?:Fields): Promise<void> {
     if (!dialog.open || pending || preview.disabled) return;
     clear();
     const tick = generation;
     const selection = source.selection;
     const criteria = {
-      query: query.value, queryMode: mode.value, matchCase: matchCase.checked, wholeCell: whole.checked,
-      ...(replace ? { replacement: replacement.value } : {}),
+      seek,
+      query: query.value, queryMode: mode.value, order:order.value, matchWidth:width.checked, matchCase: matchCase.checked, wholeCell: whole.checked,
+      ...(replace ? { replacement: replacement.value,replacementFormat:replacementFormat.value } : {}),
       ...(scope.value !== 'workbook' && selection ? { sheet: selection.sheet } : {}),
       ...(scope.value === 'selection' && selection ? { ranges: selection.ranges ?? [selection.range] } : {}),
       ...(format.checked && selection ? { formatSample: { sheet: selection.sheet, cell: sample.value } } : {}),
@@ -178,13 +243,18 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
       if (tick !== generation || !dialog.open) return;
       revision = found.revision;
       current = found.matches;
-      truncated = found.truncated;
+      truncated = found.truncated||Boolean(seek&&replace);
       render();
+      if(seek&&current[0]){
+        (results.children[0] as HTMLButtonElement).click();
+        status.textContent=current[0].name+'!'+current[0].ref+(found.wrapped?' · '+label(['已循环','Wrapped']):'');
+      }
     } finally { pending = false; sync() }
   }
   async function write(multiple: boolean): Promise<void> {
     if (pending || (multiple ? all.disabled : one.disabled)) return;
-    const commands = (multiple ? current : selected ? [selected] : []).flatMap(hit=>hit.command ? [hit.command] : []);
+    const commands = (multiple ? current : selected ? [selected] : []).flatMap(hit=>
+      hit.command?.kind==='document.batch'?hit.command.commands as Fields[]:hit.command?[hit.command]:[]);
     if (!commands.length) return;
     pending = true;
     sync();
@@ -199,6 +269,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     format.disabled = !source.selection || mode.value === 'annotation';
     if (format.disabled) format.checked = false;
     sampleRow.hidden = !format.checked;
+    describe();
     clear();
   });
   form.addEventListener('submit',event=>{event.preventDefault();app.act(refresh)});
@@ -214,12 +285,9 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   sync();
   dialog.show();
   query.focus();
-  return {
-    dialog,
-    close:()=>dialog.close(),
-    snapshot():SheetFindSnapshot {
+  function snapshot():SheetFindSnapshot {
       return {replace,selection:source.selection,query:query.value,replacement:replacement.value,mode:mode.value,scope:scope.value,
-        matchCase:matchCase.checked,whole:whole.checked,format:format.checked,sample:sample.value,revision,matches:current,truncated,selected};
-    },
-  };
+        matchWidth:width.checked,order:order.value,replacementFormat:replacementFormat.value,matchCase:matchCase.checked,whole:whole.checked,format:format.checked,sample:sample.value,revision,matches:current,truncated,selected};
+  }
+  return {dialog,close:()=>dialog.close(),snapshot};
 }

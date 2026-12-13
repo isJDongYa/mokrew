@@ -139,6 +139,44 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
 
   await hit('open worksheet editor', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'editable native workbook');
+  const setup='.sheet-page-setup[open]';
+  const revision=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision;
+  const initial=await revision();
+  await hit('page layout tools','.document-ribbon [data-office-tab="layout"]');
+  await hit('open page settings',selector('.document-ribbon','页面设置')+':not(:disabled)');
+  await hit('preview native header images',selector(setup,'页眉和页脚'));
+  const variant=setup+' [aria-label="预览页"]';
+  const switchBand=value=>evaluate(`(() => {
+    const field=${ui(variant)};
+    field.value=${JSON.stringify(value)};
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  const ready=()=>until(()=>evaluate(ui(setup+' .sheet-setup-page-number')+'?.textContent.includes("5 页")'),'five-page count in the setup preview');
+  const img=(section,position)=>setup+' [data-sheet-paper-heading="'+section+'"] [data-section="'+position+'"] img';
+  await switchBand('first');
+  await ready();
+  await until(async()=>Boolean(await pixel(img('header','right'))),'the first-page image in the settings preview');
+  assert.deepEqual(await pixel(img('header','right')),[19,110,125,255]);
+  await shot('L136-first');
+  await switchBand('odd');
+  await ready();
+  await until(async()=>Boolean(await pixel(img('footer','center'))),'the odd-page footer image in the settings preview');
+  assert.deepEqual(await pixel(img('footer','center')),[174,63,24,255]);
+  await shot('L136-odd');
+  await switchBand('even');
+  await ready();
+  assert.equal(await evaluate('Boolean('+ui(setup+' .sheet-setup-paper img')+')'),false);
+  await evaluate(`(() => {
+    const field=${ui(setup+' [aria-label="页眉 even"]')};
+    field.value='Page &P / &N';
+    field.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  await ready();
+  assert.equal(await evaluate(ui(setup+' [data-band=header]')+'.textContent'),'Page '+view({page:2}).number+' / 5');
+  await shot('L136-even');
+  await hit('cancel page settings',selector(setup,'取消'));
+  assert.equal(await revision(),initial);
+  passed('XLSX-L-136');
   await pressEnter(nameBox, 'C20');
   await until(() => evaluate('Boolean(' + ui(grid('C20') + '.worksheet-active-cell') + ')'), 'selected C20');
   const showPrint = async () => {

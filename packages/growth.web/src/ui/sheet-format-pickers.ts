@@ -1,3 +1,4 @@
+import { splitTool } from './sheet-style-actions.js';
 import { button, element, icon, input } from './dom.js';
 import { object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
@@ -121,11 +122,22 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       }
     });
     paintChoices();
+    if (spec.parse) {
+      const box=control.getBoundingClientRect();
+      entry.classList.add('sheet-in-place');
+      Object.assign(entry.style,{left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px'});
+      entry.value=spec.mixed?'':spec.value;
+      entry.addEventListener('focus',()=>entry.select());
+    }
     control.setAttribute('aria-expanded','true');
     const close = tools.app.popups.open(control,panel,false,false,'bottom',()=>{
       spec.preview?.();
       control.setAttribute('aria-expanded','false');
     });
+    if (spec.parse) {
+      entry.select();
+      list.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+    }
   }
   return control;
 }
@@ -176,7 +188,7 @@ function addSwatch(node:HTMLElement,swatch:string|undefined): void {
 }
 
 export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fields, mixed:boolean,
-  palette:SheetPalette, apply?: (source?:Fields)=>void): HTMLButtonElement {
+  palette:SheetPalette, apply?: (source?:Fields)=>void): HTMLElement {
   const fill = role==='fill';
   const label = tools.label(fill ? ['填充颜色','Fill color'] : ['字体颜色','Font color']);
   const source = object(style[fill ? 'fillColorSource' : 'fontColorSource']);
@@ -195,6 +207,19 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   if (visible) control.style.setProperty('--office-swatch',visible);
   const special:Color = fill ? {key:'none',label:tools.label(['无填充','No fill'])} :
     {key:'auto',label:tools.label(['自动','Automatic']),swatch:'#000000',source:{kind:'auto'}};
+  const lastKey=palette.storage+':last-'+role+'-color';
+  let last=explicitColor(fill?'#FFFF00':'#FF0000')!;
+  try {
+    const saved=JSON.parse(localStorage.getItem(lastKey)??'null');
+    if (saved?.key && typeof saved.label==='string') last=saved;
+  } catch { /* Invalid saved colors use the standard swatch. */ }
+  const repeat=tools.action(fill?['应用上次填充颜色','Apply last fill']:['应用上次字体颜色','Apply last font color'],
+    fill?'paint-bucket':'type',()=>apply?.(last.source),{compact:true,disabled:!apply});
+  repeat.classList.add('office-color');
+  repeat.dataset.hint=label+' · '+last.label;
+  repeat.style.setProperty('--office-swatch',last.swatch??'transparent');
+  repeat.dataset.swatch=last.key;
+  control.replaceChildren(icon('chevron-down'));
   const paletteKey = palette.storage + ':recent-format-colors';
   const recent = ():Color[] => {
     try {
@@ -215,6 +240,7 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
         localStorage.setItem(paletteKey,JSON.stringify([choice.swatch,...recent().flatMap(item=>
           item.swatch && item.key!==choice.key ? [item.swatch] : [])].slice(0,10)));
       }
+      localStorage.setItem(lastKey,JSON.stringify(choice));
       apply(choice.source);
     };
     const option = (choice:Color,compact:boolean) => {
@@ -276,5 +302,5 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
       control.setAttribute('aria-expanded','false');
     });
   }
-  return control;
+  return splitTool(repeat,control);
 }

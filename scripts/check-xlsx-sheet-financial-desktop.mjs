@@ -63,6 +63,22 @@ export async function checkXlsxSheetFinancial(context) {
   await openComparison();
   await comparison();
   await shot('checklist-xlsx-108-side-by-side-cell-differences');
+  const command=async label=>{
+    await hit('open comparison settings','button[aria-label="工作簿视图"]');
+    await hit(label,'[role=menuitem][aria-label="'+label+'"]');
+  };
+  const scroll=(side,y)=>evaluate(ui(side+' .worksheet-scroll')+'.scrollTop='+y);
+  const at=(side,y)=>until(()=>evaluate(ui(side+' .worksheet-scroll')+'.scrollTop==='+y),side+' synchronized scroll '+y);
+  await command('同步滚动');
+  await scroll(primary,180);
+  await at(opposite,180);
+  await scroll(opposite,60);
+  await at(primary,60);
+  await command('同步滚动');
+  await scroll(primary,0);
+  await command('重置窗口位置');
+  await at(opposite,0);
+  passed('XLSX-L-127');
   await closeComparison();
   await until(()=>evaluate('!'+ui('[data-sheet-difference]')),'closing comparison removes marks from the main sheet');
   await edit();

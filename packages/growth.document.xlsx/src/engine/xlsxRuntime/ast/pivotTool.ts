@@ -64,6 +64,15 @@ export function planNativeXlsxPivot(ast,command,editing) {
     }));
     return [...groupItems.values()].sort((first,second)=>grouping.position(first)-grouping.position(second));
   };
+  // A report filter can remove all records for a member. Show the label only when
+  // requested and never reintroduce members explicitly hidden by the row filter.
+  if (editing?.presentation?.showAll && editing.scope && grouping?.field!==rowField) {
+    const visible=editing.scope.axisSelections?.get(rowField);
+    for (const record of editing.allRows??[]) {
+      const value=record[rowField];
+      if (!visible || visible.has(editing.scope.cacheIndex(rowField,value))) indexSets[rowField].set(key(value),value);
+    }
+  }
   const rowValues=axis(rowField);
   const colValues=columnField===null ? [] : axis(columnField);
   const [functionName,operation]=functions.get(subtotal);
@@ -76,7 +85,8 @@ export function planNativeXlsxPivot(ast,command,editing) {
     const r=key(slot(rowField)), c=columnField===null ? '' : key(slot(columnField)), value=record[valueField];
     add(byRow,r,value);add(byColumn,c,value);add(byBoth,r+' '+c,value);
   }
-  const rowCount=rowValues.length+2+Number(columnField!==null);
+  const spacing=editing?.presentation?.insertBlankRow ? Math.max(0,rowValues.length-1) : 0;
+  const rowCount=rowValues.length+spacing+2+Number(columnField!==null);
   const columnCount=colValues.length+2;
   if(at.row+rowCount-1>MAX_XLSX_ROW || at.column+columnCount-1>MAX_XLSX_COLUMN || rowCount*columnCount>50_000) {
     throw new RangeError('The pivot output is too large for the destination');
@@ -107,17 +117,53 @@ export function planNativeXlsxPivot(ast,command,editing) {
         .filter(index=>!selected.has(index));
     }
   }
-  const report=columnField===null ? [[label(headers[rowField]),label(fieldCaption)]]
+  const presentation=editing?.presentation;
+  const axisHeading=presentation?.caption || headers[rowField];
+  const report=columnField===null ? [[label(axisHeading),label(fieldCaption)]]
     : [[label(fieldCaption),label(headers[columnField]),...colValues.map(()=>blank)],
-      [label(headers[rowField]),...colValues.map(axisLabel),label('Grand Total')]];
+      [label(axisHeading),...colValues.map(axisLabel),label('Grand Total')]];
   for(const row of rowValues) {
     report.push([axisLabel(row),...colValues.map(column=>{
       const values=byBoth.get(key(row)+' '+key(column));
       return values ? aggregate(values,operation) : blank;
-    }),aggregate(byRow.get(key(row)),operation)]);
+    }),byRow.has(key(row))?aggregate(byRow.get(key(row)),operation):blank]);
   }
   report.push([label('Grand Total'),...colValues.map(column=>aggregate(byColumn.get(key(column)),operation)),
     aggregate(records.map(record=>record[valueField]),operation)]);
+  if (presentation && presentation.showDataAs!=='normal') {
+    const first=columnField===null?1:2, last=report.length-1, end=columnCount-1;
+    const raw=report.map(row=>row.map(v=>v.kind==='number'?v.value:undefined));
+    const grand=raw[last][end];
+    const {showDataAs:mode,baseField,baseItem}=presentation;
+    const vertical=baseField===rowField;
+    if (['difference','percent','percentDiff'].includes(mode)&&(!Number.isInteger(baseItem)||baseItem<0||
+        baseItem>=(vertical?rowValues:colValues).length))throw new Error('请选择有效的透视基准项。');
+    const running=new Map();
+    for(let i=first;i<=last;i++)for(let j=1;j<=end;j++){
+      const value=raw[i][j];
+      if(value===undefined)continue;
+      const base=vertical?raw[first+baseItem]?.[j]:raw[i][1+baseItem];
+      const label=vertical?j:i;
+      running.set(label,(running.get(label)??0)+value);
+      if (['difference','percent','percentDiff','runTotal'].includes(mode)&&(vertical?i===last:j===end)){
+        report[i][j]=blank; continue;
+      }
+      const result=mode==='percentOfTotal'?value/grand:mode==='percentOfRow'?value/raw[i][end]:
+        mode==='percentOfCol'?value/raw[last][j]:mode==='index'?value*grand/(raw[i][end]*raw[last][j]):
+        mode==='difference'?value-base:mode==='percent'?value/base:mode==='percentDiff'?(value-base)/base:running.get(label);
+      report[i][j]=Number.isFinite(result)?{kind:'number',value:result}:{kind:'error',code:'#DIV/0!'};
+    }
+  }
+  if (spacing) {
+    const first=columnField===null?1:2;
+    const data=report.splice(first,rowValues.length);
+    const total=report.pop();
+    for (const [index,row] of data.entries()) {
+      if (index) report.push(Array(columnCount).fill(blank));
+      report.push(row);
+    }
+    report.push(total);
+  }
   const location=ref(at.row,at.column)+':'+ref(at.row+report.length-1,at.column+columnCount-1);
   const target=parseXlsxCellRangeReference(location);
   const blockers=[];

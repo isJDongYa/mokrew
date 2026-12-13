@@ -8,7 +8,8 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
   apply?:(items:number[])=>void,mode?:SelectionMode):HTMLElement {
   const figure = element('div', 'worksheet-slicer');
   const title = stringValue(source.caption) || stringValue(source.field) || stringValue(source.name);
-  const options = records(source.items);
+  const options = records(source.items).filter(item=>!source.hideEmpty||!item.noData);
+  figure.dataset.slicerStyle=stringValue(source.style);
   const heading=element('div','worksheet-slicer-header');
   if(source.showCaption!==false) heading.append(element('strong','worksheet-slicer-caption',title));
   if (apply) {
@@ -22,7 +23,7 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       multi.setAttribute('aria-pressed',String(mode.multiple));
       heading.append(multi);
     }
-    const clear=button(local('清除切片筛选','Clear slicer filter'),()=>apply(options.map(item=>numeric(item.index))),
+    const clear=button(local('清除切片筛选','Clear slicer filter'),()=>apply(records(source.items).map(item=>numeric(item.index))),
       'filter-x','worksheet-slicer-clear');
     clear.disabled=options.every(item=>item.selected===true);
     heading.append(clear);
@@ -36,7 +37,8 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
   list.tabIndex = 0;
   const columns = Math.max(1, Math.min(12, numeric(source.columnCount) || 1));
   const rowHeight = Math.max(19, Math.min(80, numeric(source.rowHeight) / 9525 || 23));
-  list.style.gridTemplateColumns = 'repeat(' + String(columns) + ', minmax(0, 1fr))';
+  const width=numeric(source.buttonWidth)/9525;
+  list.style.gridTemplateColumns='repeat('+columns+', '+(width?width+'px':'minmax(0, 1fr)')+')';
   list.style.gridAutoRows = rowHeight + 'px';
   const first = Math.min(Math.floor(Math.max(0, numeric(source.startItem)) / columns), Math.max(0, Math.ceil(options.length / columns) - 1));
   const limit = 1000;

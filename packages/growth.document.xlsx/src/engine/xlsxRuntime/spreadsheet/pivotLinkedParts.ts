@@ -22,12 +22,13 @@ type Element = { kind: 'element'; name: { namespaceUri: string; localName: strin
 type Reference = { sheetId: number; name: string };
 type Range = { start: string; end: string };
 type View = { sheetPart: string; partPath: string; name: string; cache: string; caption?: string; style?: string };
-type SlicerView = View & { columnCount: number; startItem: number; rowHeight?: number; showCaption: boolean };
+const slicerUi='urn:mokrew:xlsx:slicer:1';
+type SlicerView = View & { buttonWidth?:number;hideEmpty?:boolean;descending?:boolean;columnCount: number; startItem: number; rowHeight?: number; showCaption: boolean };
 type TimelineView = View & { level?: number; selectionLevel?: number; scrollPosition?: string; showHeader: boolean;
   showSelectionLabel: boolean; showTimeLevel: boolean; showHorizontalScrollbar: boolean };
 export type XlsxPivotChartLink = { source: string; formatId?: number; book?: string; sheet?: string; name: string;
   chartPart: string; sheetPart: string; worksheetPivot: boolean; externalPath?: boolean };
-export type XlsxSlicerLink = { partPath: string; name: string; field: string; extensionCacheId?: number;
+export type XlsxSlicerLink = { tableId?:number; tableColumn?:number; missingMode?:string; partPath: string; name: string; field: string; extensionCacheId?: number;
   kind: 'tabular' | 'olap' | 'table' | 'unknown'; references: Reference[]; views: SlicerView[];
   items: { index: number; selected: boolean; noData: boolean }[] };
 export type XlsxTimelineLink = { partPath: string; name: string; field: string; extensionCacheId?: number;
@@ -168,6 +169,9 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     for (const item of declarations(sheet, x14, 'slicerList', 'slicer')) {
       for (const { element, view } of views(sheetPart, item, x14, 'slicers', 'slicer', slicerRelation)) slicerViews.push({
         ...view, columnCount: Math.max(1, uint(attr(element, 'columnCount')) ?? 1), startItem: uint(attr(element, 'startItem')) ?? 0,
+        buttonWidth:uint(getOoxmlAttribute(element,slicerUi,'buttonWidth')),
+        hideEmpty:getOoxmlAttribute(element,slicerUi,'hideEmpty')==='1',
+        descending:getOoxmlAttribute(element,slicerUi,'descending')==='1',
         rowHeight: uint(attr(element, 'rowHeight')), showCaption: bool(attr(element, 'showCaption'), true),
       });
     }
@@ -194,7 +198,8 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
       const index = uint(attr(entry, 'x'));
       return index === undefined ? [] : [{ index, selected: bool(attr(entry, 's')), noData: bool(attr(entry, 'nd')) }];
     });
-    return [{ partPath, name, field, extensionCacheId: uint(attr(tabular ?? olap, 'pivotCacheId')),
+    return [{ partPath,name,field,...(table?{tableId:uint(attr(table,'tableId')),tableColumn:uint(attr(table,'column')),
+      missingMode:attr(table,'crossFilter')}:{}),extensionCacheId: uint(attr(tabular ?? olap, 'pivotCacheId')),
       references: reports(part, x14), kind: tabular ? 'tabular' : olap ? 'olap' : table ? 'table' : 'unknown', items,
       views: slicerViews.filter(view => referenceKey(view.cache) === referenceKey(name)) }];
   });

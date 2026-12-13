@@ -9,7 +9,7 @@ import { applyXlsxDefinedNameEdit } from '../spreadsheet/definedNameEditor.js';
 import { editXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { editLinkedQueryRange, editLinkedWorkbook } from '../spreadsheet/linkedWorkbookEditor.js';
 import { applyXlsxPivotRevisionParts } from '../spreadsheet/pivotDefinitionEditor.js';
-import { applyXlsxPivotFieldFilter, applyXlsxPivotSlicerFilter, insertXlsxPivotSlicer } from '../spreadsheet/pivotSlicerEditor.js';
+import { applyXlsxPivotFieldFilter, applyXlsxPivotSlicerFilter, insertXlsxPivotSlicer, insertTableSlicer, editSheetSlicer } from '../spreadsheet/pivotSlicerEditor.js';
 import { applyXlsxPivotTimeline } from '../spreadsheet/pivotTimelineEditor.js';
 import { applyXlsxPivotGroup } from '../spreadsheet/pivotGroupEditor.js';
 import { nativeProtectionEdits } from '../spreadsheet/protection.js';
@@ -75,6 +75,10 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     apply:entries=>applyXlsxPivotSlicerFilter(entries,workbook,command)};
   if(command.kind==='sheet.filterPivotField') return {nodeId:String(command.pivotId),property:'pivotFieldFilter',
     apply:entries=>applyXlsxPivotFieldFilter(entries,workbook,command)};
+  if (command.kind==='sheet.insertTableSlicer') return {nodeId:String(command.tableId),property:'slicer',
+    apply:entries=>insertTableSlicer(entries,workbook,command)};
+  if (command.kind==='sheet.editSlicer') return {nodeId:String(command.name),property:'slicer',
+    apply:entries=>editSheetSlicer(entries,workbook,command)};
   if(command.kind==='sheet.insertPivotSlicer') return {nodeId:String(command.pivotId),property:'slicer',
     apply:entries=>insertXlsxPivotSlicer(entries,workbook,command)};
   if (command.kind==='sheet.revisePivotFields'||command.kind==='sheet.refreshPivotCache') return {
@@ -176,6 +180,8 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
       : command.kind === 'sheet.setDrawingCrop' ? 'crop' : command.kind === 'sheet.replaceDrawingImage' ? 'media' : 'alternativeText',
     apply: entries => applyXlsxCommand(entries, command),
   };
+  if (command.kind==='sheet.setShapeText') return {nodeId:`xlsx:${command.drawingId}`,property:'text',
+    apply:entries=>applyXlsxCommand(entries,command)};
   if (command.kind==='sheet.setDrawingRotation') return {nodeId:`xlsx:${command.drawingId}`,property:'rotation',
     apply:entries=>applyXlsxCommand(entries,command)};
   if (['sheet.insertSparkline','sheet.setSparklineGroup','sheet.deleteSparklineGroup','sheet.setSparklineType'].includes(command.kind)) return {
@@ -190,7 +196,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'chartCaches', apply: entries => applyXlsxCommand(entries, command),
   };
   if (['sheet.addChart', 'sheet.moveChartToSheet', 'sheet.createPivotChart', 'sheet.updateChartSeries', 'sheet.setChartType', 'sheet.setChartCategoryAxis',
-    'sheet.setChartTrendline', 'sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend',
+    'sheet.setChartTrendline', 'sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartAppearance', 'sheet.setChartSelection',
     'sheet.setChartDataLabels', 'sheet.setChartErrorBars'].includes(command.kind)) return {
     nodeId: command.drawingId ? `xlsx:${command.drawingId}` : `xlsx:worksheet:${command.sheetId}`,
     property: command.kind.startsWith('sheet.setChart') ? command.kind.slice('sheet.setChart'.length, 'sheet.setChart'.length + 1).toLowerCase()

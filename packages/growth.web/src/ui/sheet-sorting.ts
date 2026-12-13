@@ -5,7 +5,7 @@ import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 export function openSheetSort(app: Workbench, anchor: Anchor, sheetId: string, selected: string,
-  current: Fields, dispatch: (command: Fields) => Promise<unknown>, activeColumn?: number): void {
+  current: Fields, dispatch: (command: Fields) => Promise<unknown>, activeColumn?: number, headers:string[]=[]): void {
   const local = (zh: string, en: string) => app.language.startsWith('zh') ? zh : en;
   const panel = element('div','menu form-popover sheet-multilevel-sort');
   panel.setAttribute('role','dialog');
@@ -39,7 +39,9 @@ export function openSheetSort(app: Workbench, anchor: Anchor, sheetId: string, s
     direction.setAttribute('aria-label',local('顺序','Order'));
     direction.append(new Option(local('升序','Ascending'),'ascending'),new Option(local('降序','Descending'),'descending'));
     direction.value = saved?.descending === true ? 'descending' : 'ascending';
-    row.append(column,direction,removal);
+    const up=button(local('上移一级','Move level up'),()=>{if(row.previousElementSibling)priority.insertBefore(row,row.previousElementSibling);update()},'arrow-up');
+    const down=button(local('下移一级','Move level down'),()=>{if(row.nextElementSibling)priority.insertBefore(row.nextElementSibling,row);update()},'arrow-down');
+    row.append(column,direction,removal,up,down);
     priority.append(row);
     const bound = saved ? sheetRange(String(saved.reference)) : undefined;
     update();
@@ -55,11 +57,15 @@ export function openSheetSort(app: Workbench, anchor: Anchor, sheetId: string, s
       const width = range ? range.end.column - range.start.column + 1 : 0;
       column.replaceChildren(...Array.from({ length:width },(_,offset) => {
         const n = range!.start.column+offset;
-        return new Option(sheetColumn(n),String(n));
+        const name=header.checked && selected===rangeField.value && headers[offset];
+        return new Option(name ? sheetColumn(n)+' · '+name : sheetColumn(n),String(n));
       }));
       if (range && previous >= range.start.column && previous <= range.end.column) column.value = String(previous);
       else if (index < column.options.length) column.selectedIndex = index;
-      row.querySelector('button')!.disabled = levels.length === 1;
+      const buttons=row.querySelectorAll('button');
+      buttons[0]!.disabled = levels.length === 1;
+      buttons[1]!.disabled = index===0;
+      buttons[2]!.disabled = index===levels.length-1;
     }
     submit.disabled = !range;
     add.disabled = !range || levels.length >= Math.min(64,range.end.column-range.start.column+1);
@@ -73,6 +79,7 @@ export function openSheetSort(app: Workbench, anchor: Anchor, sheetId: string, s
       if ([...column.options].some(option => option.value === String(activeColumn))) column.value = String(activeColumn);
     }
   }
+  header.onchange=update;
   rangeField.addEventListener('input',update);
   form.addEventListener('submit', event => {
     event.preventDefault();

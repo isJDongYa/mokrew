@@ -138,6 +138,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await click(section('font') + ' input[type=checkbox]');
   await hit('open border settings',formatTab('border'));
   await valueOf(section('border') + ' select','thin');
+  await hit('apply the pen to the perimeter',section('border')+' [data-preset="outside"]');
   await hit('open fill settings',formatTab('fill'));
   await valueOf(section('fill') + ' select','solid');
   await hit('open protection settings',formatTab('protection'));
@@ -286,15 +287,33 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await cellValue('B4','Calibrated from GUI');
   const native = await activeDocument();
   const entry = host.runtime.store.read().documents.find(item=>item.id===native);
-  const owner = {workspace:entry.workspaceId, ...(entry.homeWorkspaceId ? {homeWorkspace:entry.homeWorkspaceId} : {}),
-    ...(entry.sessionId ? {session:entry.sessionId} : {})};
-  const invoke = (name, input) => host.runtime.dispatch('tool.invoke', { ...owner, name, input });
-  const read = async (id, xlsx) => {
-    let result = await invoke('document_read', { id, xlsx });
-    if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
-    assert.equal(result.ok,true);
+  assert.equal(entry.shared,true);
+  const workspace=host.runtime.snapshot().workspaces.find(item=>item.path===project);
+  assert.ok(workspace);
+  const invoke=async(name,input)=>{
+    let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input});
+    if(result.detailResource)result=JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
+    return result;
+  };
+  // A shared GUI document can only be read through the desktop projection.
+  // Agent tools must open a session-scoped document, even for the same path.
+  const blocked=await invoke('document_read',{id:native,xlsx:{scope:'cell',sheetId:sheet,cell:'B4'}})
+    .catch(error=>({ok:false,text:error.message}));
+  assert.equal(blocked.ok,false);
+  assert.match(JSON.stringify(blocked),/当前 Agent 会话/u);
+  const opened=await invoke('document_open',{path:preserved});
+  assert.equal(opened.ok,true,opened.text);
+  const agentId=JSON.parse(opened.text).id;
+  assert.notEqual(agentId,native);
+  const read=(id,selector)=>host.runtime.dispatch('document.preview',{id,view:'xlsx-agent-ast',selector});
+  const agentRead=async(xlsx)=>{
+    const result=await invoke('document_read',{id:agentId,xlsx});
+    assert.equal(result.ok,true,result.text);
     return JSON.parse(result.text);
   };
+  const agentView=await agentRead({scope:'cell',sheetId:sheet,cell:'B4'});
+  assert.equal(agentView.content.kind,'xlsx.ast-selection');
+  assert.notEqual(agentView.content.xlsx.cell.value,'Calibrated from GUI');
   const sourceView = await read(native, { scope: 'cell', sheetId: sheet, cell: 'B4' });
   assert.equal(sourceView.document.id,native);
   assert.equal(sourceView.content.kind, 'xlsx.ast-selection');
@@ -306,9 +325,13 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
       {kind:'sheet.setCell',sheet,cell:'B3',value:'Typed Agent calibration'},
     ],
   }};
-  const completed = await invoke('document_edit', edit);
-  assert.equal(completed.ok,true);
-  assert.equal(completed.value.revision,edit.revision+1);
+  const completed=await invoke('document_edit',{...edit,id:agentId,revision:agentView.document.revision});
+  assert.equal(completed.ok,true,completed.text);
+  assert.equal(completed.value.revision,agentView.document.revision+1);
+  assert.equal((await agentRead({scope:'cell',sheetId:sheet,cell:'B3'})).content.xlsx.cell.value,'Typed Agent calibration');
+  assert.equal((await status(native)).revision,edit.revision);
+  const uiChange=await host.runtime.dispatch('document.command',edit);
+  assert.equal(uiChange.revision,edit.revision+1);
   await cellValue('B3','Typed Agent calibration');
   await cellValue('B5','Calibrated from GUI');
   assert.equal(await activeDocument(),native);

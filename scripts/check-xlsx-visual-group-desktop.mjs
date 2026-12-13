@@ -57,6 +57,9 @@ export async function checkXlsxVisualGroup({ activeDocument, call, evaluate, gri
   await selectTab(register);
   await selectTab(codes,8);
   await group([register,codes]);
+  const badge='.worksheet-group-badge';
+  await shown(badge+':not([hidden])','textContent','工作组 (2)');
+  await shot('L128-group');
   await choose('D5');
   const scope = '.worksheet-group-status:not([hidden])';
   await shown(scope,'textContent','组表录入 Release register!D5, Inspection codes!D5');
@@ -124,6 +127,7 @@ export async function checkXlsxVisualGroup({ activeDocument, call, evaluate, gri
   await key('Escape',27);
   await selectTab(policy);
   await group([]);
+  await wait(badge+'[hidden]','ungrouping removes the persistent indicator');
   await choose('D5');
   await hit('show the worksheet review tools','[role=tab][aria-label="审阅"]');
   await hit('protect the third worksheet','button[aria-label="保护工作表"]:not(:disabled)');

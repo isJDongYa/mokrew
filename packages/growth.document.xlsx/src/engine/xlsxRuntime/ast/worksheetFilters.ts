@@ -219,14 +219,22 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
     for (let row=other.start;row<=other.end;row++) if (other.matches(row) !== false) blanks++;
   }
   const choices = new Map();
+  const colors = {fill:new Set(),font:new Set()};
+  let numbers=0,texts=0;
   const monthGroups = new Map();
   const monthKey = date => String(date.year).padStart(4,'0')+'-'+String(date.month).padStart(2,'0');
   for (const cell of worksheet.cells) {
     if (cell.column !== column || cell.row <= range.start.row || cell.row > range.end.row || other?.matches(cell.row) === false) continue;
+    const style=worksheet.cellPresentations?.get(cell.reference)?.resolvedStyle;
+    for (const source of ['fill','font']) {
+      const rgb=xlsxFilterRgb(style,source==='fill');
+      if(rgb&&/^[0-9A-F]{6}$/u.test(rgb))colors[source].add('#'+rgb);
+    }
     const value = filterValue(cell,sharedStrings);
     if (value === '') continue;
     blanks--;
     if (value === missingCache) continue;
+    if(typeof value==='number')numbers++;else texts++;
     const key = String(value);
     const folded = key.toLocaleLowerCase('und');
     const entry = choices.get(folded);
@@ -255,7 +263,8 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
   if (blanks > 0 || active?.criteria?.blank === true) result.push({
     key:'',label:'',count:blanks,selected:!selected || active.criteria.kind === 'values' && active.criteria.blank === true,
   });
-  return { choices:result,months:[...monthGroups.values()].sort((left,right)=>left.key.localeCompare(right.key)) };
+  return {choices:result,colors:{fill:[...colors.fill],font:[...colors.font]},
+    columnType:monthGroups.size?'date':numbers>texts?'number':'text',months:[...monthGroups.values()].sort((left,right)=>left.key.localeCompare(right.key)) };
 }
 
 export function xlsxFilterRgb(style, cellColor) {

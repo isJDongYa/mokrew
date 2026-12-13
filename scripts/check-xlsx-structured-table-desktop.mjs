@@ -202,7 +202,7 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await show('C5','28');
   await show('C8','12');
   await toggle('汇总行');
-  await show('A9','Total');
+  await show('A9','汇总');
   await show('B9','61');
   await show('C9','122');
   await show('E11','61');

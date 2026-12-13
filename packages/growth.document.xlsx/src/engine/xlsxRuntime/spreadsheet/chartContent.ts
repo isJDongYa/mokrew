@@ -56,11 +56,15 @@ export function parseWordChartContent(pkg, partPath) {
     const legendElement = firstChild(chart, 'legend');
     const legendPosition = chartLegendPosition(valueOf(firstChild(legendElement, 'legendPos')));
     const legendOverlay = booleanValue(firstChild(legendElement, 'overlay'));
+    const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
+    const hidden=firstChild(mask,'hidden');
+    const indices=key=>(getOoxmlAttribute(hidden,'',key)||'').split(' ').filter(v=>/^\d{1,5}$/u.test(v)).map(Number);
     const plotVisibleOnly = booleanValue(firstChild(chart, 'plotVisOnly'));
     const displayBlanksAs = valueOf(firstChild(chart, 'dispBlanksAs'));
     const pivotSource = textValue(firstChild(firstChild(root, 'pivotSource'), 'name'));
     return {
         format: 'classic',
+        ...(hidden?{hiddenCategories:indices('categories'),hiddenSeries:indices('series')}:{}),
         ...(title ? { title } : {}),
         ...(titleSource ? { titleSource } : {}),
         ...(builtInStyle !== undefined ? { builtInStyle } : {}),
@@ -353,6 +357,11 @@ function parseChartSeries(element) {
         ...(firstChild(item, 'plus') ? { plus: referenceData(firstChild(item, 'plus'), 'number') } : {}),
         ...(firstChild(item, 'minus') ? { minus: referenceData(firstChild(item, 'minus'), 'number') } : {}) }));
     return {
+        ...chartColors(element),
+        pointColors:Object.fromEntries(childElements(element,'dPt').map(n=>{
+            const source=descendants(n,'sourcePoint').find(item=>item.name.namespaceUri==='urn:mokrew:xlsx:source-point:1');
+            return [integerValue(source)??integerValue(firstChild(n,'idx')),chartColors(n)];
+        })),
         index: integerValue(firstChild(element, 'idx')) ?? 0,
         order: integerValue(firstChild(element, 'order')) ?? 0,
         ...(nameData.values[0] ? { name: String(nameData.values[0]) } : {}),
@@ -666,4 +675,15 @@ function isString(value) {
 }
 function isNumber(value) {
     return typeof value === 'number' && Number.isFinite(value);
+}
+
+
+function chartColors(element){
+    const shape=firstChild(element,'spPr');
+    const color=node=>{
+        const value=valueOf(firstChild(firstChild(node,'solidFill'),'srgbClr'));
+        return /^[a-f0-9]{6}$/iu.test(value)?'#'+value:undefined;
+    };
+    return {fillColor:color(shape),lineColor:color(firstChild(shape,'ln')),
+      ...(firstChild(firstChild(shape,'effectLst'),'outerShdw')?{shadow:true}:{})};
 }

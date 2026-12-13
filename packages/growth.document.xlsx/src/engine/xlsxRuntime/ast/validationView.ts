@@ -3,6 +3,7 @@ import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
 import { evaluateXlsxDataValidation, rangeContains, validationList } from '../spreadsheet/dataSemantics.js';
+import { subtractXlsxRectangle } from '../spreadsheet/rangeMoveRules.js';
 import { xlsxRangeMoveBounds } from '../spreadsheet/rangeMove.js';
 import { sparseXlsxRangeCopyCells } from '../spreadsheet/rangeCopy.js';
 
@@ -112,6 +113,36 @@ export function xlsxTransferValidationTargets(ast, command) {
 
 export function readXlsxValidationOptions(ast, request, options) {
   const sheet = ast.worksheets.get(request.sheet);
+  if (typeof request.sourcePreview==='string') {
+    const source=request.sourcePreview;
+    if (!sheet || !source || source.length>8192) throw new RangeError('Invalid list source');
+    parseXlsxCellReference(request.cell);
+    const result=calculation(ast,options).evaluateAt(sheet.id,request.cell,source);
+    if (!result || result.kind==='error') return {issue:result?.code??'#REF!'};
+    const values=resultList(result);
+    return {total:values.length,options:values.slice(0,5)};
+  }
+  if (typeof request.splitValidationId==='string') {
+    const rule=applicable(sheet,request.cell).find(item=>item.id===request.splitValidationId);
+    if (!rule) throw new Error('Validation target has changed');
+    const remove=parseXlsxCellRangeReference(request.cell);
+    const areas=rule.ranges.map(parseXlsxCellRangeReference);
+    const keep=areas.flatMap(area=>subtractXlsxRectangle(area,remove));
+    if (!keep.length) return {};
+    const ranges=keep.map(({start,end})=>{
+      const a=formatXlsxCellReference(start),b=formatXlsxCellReference(end);
+      return a===b?a:a+':'+b;
+    });
+    // A relative rule is evaluated from the first cell in sqref, including after splitting it.
+    const shift=(formula,start)=>formula===undefined?undefined:translateXlsxFormulaA1References(
+      formula,start.row-areas[0].start.row,start.column-areas[0].start.column);
+    const formulas=start=>({formula1:shift(rule.formula1,start),formula2:shift(rule.formula2,start)});
+    const {source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
+      promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText}=rule;
+    return {anchor:formulas(remove.start),remaining:{kind:'sheet.setDataValidation',sheetId:request.sheet,validationId:rule.id,
+      ranges,source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
+      promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText,...formulas(keep[0].start)}};
+  }
   const rule = applicable(sheet, request.cell).find(rule => rule.type === 'list' && !rule.showDropDown);
   if (!rule) return { options: [], total: 0 };
   const offset = Number.isSafeInteger(request.offset) && request.offset >= 0 ? request.offset : 0;

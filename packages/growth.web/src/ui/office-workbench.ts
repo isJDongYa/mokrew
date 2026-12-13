@@ -15,10 +15,10 @@ export type OfficeView = {
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
-  sheetData: (kind:'shareRange'|'surveyIntake'|'selection-sort',request:Fields) => Promise<Fields>;
+  sheetData: (kind:'shareRange'|'surveyIntake'|'selection-sort'|'table-style-preview'|'grid',request:Fields) => Promise<Fields>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
   sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
-  sheetMerge: (anchor:HTMLElement,selection:SheetSelection) => Promise<void>;
+  sheetMerge: (anchor:HTMLElement,selection:SheetSelection,variant?:'all'|'rows'|'center') => Promise<void>;
   sheetRtd: (anchor: HTMLElement) => void;
   xmlMap: {
     sources: () => Promise<WorkbookXmlMap[]>;

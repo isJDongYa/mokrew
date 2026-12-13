@@ -133,14 +133,25 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   await select('B2:B5');
   await conversions();
   await shot('xlsx-57-native-conversion-menu');
+  const beforeConversion = await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  await hit('inspect the type conversion',menu('文本转换成数值'));
+  await wait(menu('确认转换'),'typed changes and excluded text are shown');
+  const proposal = await evaluate(ui(menu('确认转换'))+'.parentElement.textContent');
+  assert.match(proposal,/转换会更改数据类型.*B2 → 125.*B3 → 3456\.75.*无法转换 B5/u);
+  await shot('L017-preview');
+  await hit('leave the numeric text intact',menu('取消'));
+  await shown('B2','00125');
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision,beforeConversion.revision);
+  await conversions();
   await hit('convert numeric text only',menu('文本转换成数值'));
+  await hit('review and confirm type changes',menu('确认转换'));
   await shown('B2','125');
   await shown('B3','3456.75');
   const converted = await read();
   assert.deepEqual(['B2','B3','B4'].map(ref=>[converted[ref].textKind,Number(converted[ref].rawValue)]),
     [['number',125],['number',3456.75],['number',420]]);
   assert.equal(converted.B5.value,'Review needed');
-  passed('XLSX-E055');
+  passed('XLSX-E055','XLSX-L-017');
 
   await select('C8:D9');
   await conversions();
@@ -159,10 +170,12 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   await select('D2:D3');
   await conversions();
   await hit('convert displayed dates without losing formatting text',menu('数字和日期转换成文本'));
+  await hit('review and confirm type changes',menu('确认转换'));
   await until(async () => (await read()).D2.textKind === 'text','date range has native text content');
   await select('C2:C3');
   await conversions();
   await hit('convert displayed numeric cells to text',menu('数字和日期转换成文本'));
+  await hit('review and confirm type changes',menu('确认转换'));
   await until(async () => (await read()).C2.textKind === 'text','numeric range has native text content');
   const flattened = await read();
   assert.deepEqual(['D2','D3','C2','C3'].map(ref=>[flattened[ref].textKind,flattened[ref].value]),

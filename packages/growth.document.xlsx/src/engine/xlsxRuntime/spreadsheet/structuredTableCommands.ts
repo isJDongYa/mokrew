@@ -80,9 +80,10 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             if (edit.show) {
                 assertFreeRow(byCell,row,original.start.column,original.end.column);
                 const columns = table.columns.map((item,index) => ({...item,
-                    ...(index===0 ? {totalsRowLabel:'Total'} : selectedNumericColumn(model,original,index,table) ? {
+                    ...(index===0 ? {totalsRowLabel:item.totalsRowLabel || edit.label || 'Total'} : selectedNumericColumn(model,original,index,table) ? {
                         totalsRowFunction:item.totalsRowFunction && item.totalsRowFunction !== 'none' ? item.totalsRowFunction : 'sum',
-                    } : {}),
+                    } : index===table.columns.length-1 && !item.totalsRowLabel && !item.totalsRowFormula ?
+                        {totalsRowFunction:item.totalsRowFunction && item.totalsRowFunction !== 'none' ? item.totalsRowFunction : 'count'} : {}),
                 }));
                 update({range:range.reference,totalsRowCount:1,totalsRowShown:true,columns});
                 writeTotals(writes,range,table.name,columns.map(item => item.name),columns);

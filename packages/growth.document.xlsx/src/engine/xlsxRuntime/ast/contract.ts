@@ -6,7 +6,7 @@ const additions = [
   'sheet.appendRecord','sheet.applyGoalSeek','sheet.applyWhatIfScenario','sheet.autoSumSelection',
   'sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable','sheet.createWhatIfTable',
   'sheet.editFormulaGroup','sheet.filterPivotField','sheet.filterPivotSlicer','sheet.filterPivotTimeline',
-  'sheet.insertPivotSlicer','sheet.manageStructuredTable','sheet.recalculate','sheet.refreshPivotCache',
+  'sheet.insertPivotSlicer','sheet.insertTableSlicer','sheet.editSlicer','sheet.manageStructuredTable','sheet.recalculate','sheet.refreshPivotCache',
   'sheet.revisePivotFields','sheet.saveWhatIfScenario','sheet.setAutoFilterColumn',
   'sheet.setPivotGroupCollapsed','sheet.setQueryTableRange','workbook.captureRtd','workbook.moveDefinedNameScope',
   'workbook.refreshLinkedWorkbook','workbook.replaceLinkedWorkbook','workbook.setThemeColors','workbook.copyWorksheetFrom',

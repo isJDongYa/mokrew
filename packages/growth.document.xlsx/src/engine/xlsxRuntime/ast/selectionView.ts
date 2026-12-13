@@ -133,8 +133,9 @@ export function xlsxSelectionTransferConflicts(rows: readonly Row[], request: Do
   return { count };
 }
 
-export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFields, manual=false) {
-  let unavailable=0;
+export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFields, manual=false, axes?:SheetAxes) {
+  let unavailable=0, cachedCount=0;
+  const cached=new NumericSum();
   const ranges = selectionRanges(request.ranges);
   const first = Math.min(...ranges.map(range => range.start.row));
   const last = Math.max(...ranges.map(range => range.end.row));
@@ -144,22 +145,27 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
   for (const row of rows) {
     if (row.index < first) continue;
     if (row.index > last) break;
+    if (axes && axes.rows.size(row.index)===0) continue;
     const relevant = ranges.filter(range => row.index >= range.start.row && row.index <= range.end.row);
     if (!relevant.length) continue;
     for (const cell of row.cells) {
-      if (!occupied(cell)) continue;
+      if (!occupied(cell)||axes?.columns.size(cell.column)===0) continue;
       if (!relevant.some(range => cell.column >= range.start.column && cell.column <= range.end.column)) continue;
       count++;
-      if(cell.calculationIssue || (manual&&cell.formula)){unavailable++;continue;}
       const raw = cell.rawValue;
       const value = typeof raw === 'number' ? raw : cell.textKind === 'number' && typeof raw === 'string' && raw.length ? Number(raw) : NaN;
+      if(cell.calculationIssue || (manual&&cell.formula)){
+        unavailable++;
+        if (request.windowed && Number.isFinite(value)) { cached.add(value);cachedCount++ }
+        continue;
+      }
       if (!Number.isFinite(value)) continue;
       numeric++;
       accumulator.add(value);
     }
   }
   const total = accumulator.total();
-  return { count, numeric, ...(request.windowed===true && {sumComponents:accumulator.components()}), ...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
+  return { count, numeric, ...(request.windowed===true && {sumComponents:accumulator.components()}), ...(cachedCount && {cachedCount,cachedSum:cached.total()}),...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
     average: numeric && Number.isFinite(total) ? total / numeric : undefined };
 }
 
@@ -209,6 +215,7 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
     const resolved = resolveXlsxStyle(styles,theme,index);
     const paint = previewCellStyle(resolved,undefined);
     return {
+      locked:resolved.protection?.locked!==false, hidden:resolved.protection?.hidden===true,
       bold:resolved.font.bold===true, italic:resolved.font.italic===true,
       underline:resolved.font.underline ?? 'none', fontFamily:paint.fontFamily, fontSize:paint.fontSize,
       alignment:paint.textAlign ?? 'general', wrap:paint.whiteSpace==='pre-wrap',
@@ -249,8 +256,14 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
 
 export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, request: DocumentFields) {
   const mode = request.mode;
-  if (!['constants','formulas','blanks','visible'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
+  if (!['constants','formulas','blanks','visible','different-row','different-column'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
   const result: Range[] = [];
+  const different=mode==='different-row'||mode==='different-column';
+  const origin=typeof request.basis==='string'?sheetAddress(request.basis):undefined;
+  const values=new Map<string,Value>();
+  if (different) for (const row of rows) for (const cell of row.cells) {
+    if (occupied(cell)) values.set(sheetColumn(cell.column)+row.index,cell);
+  }
   const latest = new Map<string,Range>();
   function add(firstRow:number,lastRow:number,firstColumn:number,lastColumn:number): void {
     if (firstRow>lastRow || firstColumn>lastColumn || result.length>64) return;
@@ -263,6 +276,22 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
   }
   for (const {start,end} of selectionRanges(request.ranges)) {
     if (result.length>64) break;
+    if (different) {
+      if ((end.row-start.row+1)*(end.column-start.column+1)>100000) return {ranges:[],tooMany:true};
+      const at=(r:number,c:number)=>{
+        const value=values.get(sheetColumn(c)+r);
+        return value?JSON.stringify([value.textKind,value.rawValue??value.value]):'';
+      };
+      for(let r=start.row;r<=end.row&&result.length<=64;r++) {
+        let first=0;
+        for(let c=start.column;c<=end.column+1;c++) {
+          const differentValue=c<=end.column && at(r,c)!==(mode==='different-row'?at(r,origin?.column??start.column):at(origin?.row??start.row,c));
+          if (differentValue&&!first) first=c;
+          if (!differentValue&&first) {add(r,r,first,c-1);first=0}
+        }
+      }
+      continue;
+    }
     if (mode==='visible') {
       const visibleRows = axes.rows.visibleSpans(start.row,end.row);
       const visibleColumns = axes.columns.visibleSpans(start.column,end.column);
@@ -275,7 +304,8 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
       if (index<start.row) continue;
       if (index>end.row || result.length>64) break;
       const columns = cells.filter(cell=>cell.column>=start.column && cell.column<=end.column && occupied(cell)
-        && (mode==='blanks' || (mode==='formulas')===Boolean(cell.formula))).map(cell=>cell.column).sort((a,b)=>a-b);
+        && (mode==='blanks' || (mode==='formulas')===Boolean(cell.formula) &&
+          (!request.valueType || request.valueType===(cell.textKind==='date'?'number':cell.textKind)))).map(cell=>cell.column).sort((a,b)=>a-b);
       if (mode==='blanks') {
         add(previousRow,index-1,start.column,end.column);
         let first = start.column;
@@ -360,13 +390,14 @@ export function copyXlsxSelection(rows: ReadonlyMap<number, Row>, axes: { rows: 
 
 type Edit = { kind: 'sheet.setCell'; sheet: string; cell: string; value: string | number };
 
-export function planXlsxSelectionEdit(rows: ReadonlyMap<number, Row>, request: DocumentFields): { commands: Edit[] } {
+export function planXlsxSelectionEdit(rows: ReadonlyMap<number, Row>, request: DocumentFields): { commands: Edit[]; skipped?:string[] } {
   const ranges = selectionRanges(request.ranges);
   const operation = request.operation;
   if (operation !== 'to-number' && operation !== 'to-text' && operation !== 'insert-text') throw new Error('Unknown spreadsheet selection operation');
   const sheet = request.sheet;
   if (typeof sheet !== 'string') throw new Error('Unknown worksheet');
   const commands: Edit[] = [];
+  const skipped:string[]=[];
   const add = (row: number, column: number, value: Edit['value']) => {
     if (commands.length >= 1_000) throw new RangeError('Spreadsheet selection edit is limited to 1,000 changed cells');
     commands.push({kind:'sheet.setCell',sheet,cell:sheetColumn(column)+row,value});
@@ -410,9 +441,9 @@ export function planXlsxSelectionEdit(rows: ReadonlyMap<number, Row>, request: D
         const textValue = cell.value.trim();
         const grouped = /^[+-]?\d{1,3}(,\d{3})+(?:\.\d+)?$/u.test(textValue);
         const lexical = grouped ? textValue.replaceAll(',','') : textValue;
-        if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(lexical)) continue;
         const parsed = Number(lexical);
-        if (Number.isFinite(parsed)) add(index,cell.column,parsed);
+        if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(lexical) && Number.isFinite(parsed)) add(index,cell.column,parsed);
+        else skipped.push(sheetColumn(cell.column)+index);
       }
       if (operation === 'to-text' && (cell.textKind === 'number' || cell.textKind === 'date')
           && (typeof cell.value === 'number' || typeof cell.value === 'string')) {
@@ -420,5 +451,5 @@ export function planXlsxSelectionEdit(rows: ReadonlyMap<number, Row>, request: D
       }
     }
   }
-  return {commands};
+  return skipped.length?{commands,skipped}:{commands};
 }

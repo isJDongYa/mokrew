@@ -16,7 +16,7 @@ import { writePivotRows } from './pivotGroupEditor.js';
 import { planXlsxPivotFieldFilter } from '../ast/pivotRevision.js';
 import { applyXlsxPivotRevisionParts } from './pivotDefinitionEditor.js';
 import { setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE as x14 } from './worksheetExtension.js';
+import { XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE as x14,XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE as x15 } from './worksheetExtension.js';
 
 const workbookExtension='{BBE1A952-AA13-448E-AADC-164F8A28A991}';
 const sheetExtension='{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}';
@@ -91,6 +91,61 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
   if(profile.spreadsheetml!==OOXML_NAMESPACE.spreadsheetml||!target||!field||!point)
     throw new Error('Choose an available categorical field and a valid slicer anchor');
   const {sheet,pivot,cache}=target;
+  return createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache);
+}
+
+export function insertTableSlicer(entries,ast,command) {
+  const sheet=ast.worksheets.get(command.sheetId);
+  const table=sheet?.tables?.find(item=>item.id===command.tableId);
+  const field=table?.columns?.[command.field];
+  const point=sheetAddress(command.cell);
+  const profile=inspectXlsxPackage(entries).profile;
+  if(!table?.filter || !field || !point || sheet.opaqueSource || sheet.protection?.sheet || !Number.isInteger(command.field)
+    || profile.spreadsheetml!==OOXML_NAMESPACE.spreadsheetml) throw new Error('请选择带筛选表头的本地表格列。');
+  return createSlicer(entries,ast,command,profile,sheet,field,point,undefined,undefined,table);
+}
+
+export function editSheetSlicer(entries,ast,command) {
+  const sheet=ast.worksheets.get(command.sheetId);
+  const link=ast.workbook.advancedData?.pivotLinks?.slicers?.find(item=>item.partPath===command.cachePart);
+  const view=link?.views.find(view=>view.sheetPart===sheet?.partPath&&view.name===command.name);
+  if(!view||sheet.protection?.sheet||!Number.isInteger(command.columns)||command.columns<1||command.columns>12||
+    !Number.isFinite(command.height)||command.height<=0||command.height>10||!command.caption?.trim()||command.caption.length>100)
+    throw new Error('请检查切片器标题、列数和按钮高度。');
+  updatePart(entries,view.partPath,root=>{
+    const node=childOoxmlElements(root,x14,'slicer').find(item=>attrValue(item,'name')===view.name);
+    if(!node)throw new Error('切片器已移动或移除。');
+    if(command.buttonWidth!==undefined){
+      if(!Number.isFinite(command.buttonWidth)||command.buttonWidth<=0||command.buttonWidth>100)throw new Error('请检查切片器按钮宽度。');
+      const mk='urn:mokrew:xlsx:slicer:1',mc='http://schemas.openxmlformats.org/markup-compatibility/2006';
+      const declare=(name,uri)=>{
+        let key=name,i=0;
+        while(root.attributes.some(a=>a.name.prefix==='xmlns'&&a.name.localName===key&&a.value!==uri))key=name+(++i);
+        setOoxmlAttribute(root,ooxmlName('xmlns',key,OOXML_NAMESPACE.xmlns),uri);
+        return key;
+      };
+      const prefix=declare('mk',mk);
+      const ignore=new Set((getOoxmlAttribute(root,mc,'Ignorable')||'').split(' ').filter(Boolean));
+      ignore.add(prefix);
+      setOoxmlAttribute(root,ooxmlName(declare('mc',mc),'Ignorable',mc),[...ignore].join(' '));
+      for(const [key,value] of Object.entries({buttonWidth:Math.round(command.buttonWidth*360000),
+          hideEmpty:command.missingMode==='hide'?1:0,descending:command.descending?1:0}))
+        setOoxmlAttribute(node,ooxmlName(prefix,key,mk),String(value));
+    }
+    for (const [key,value] of Object.entries({columnCount:command.columns,rowHeight:Math.round(360000*command.height),
+      ...(command.showCaption!==undefined?{showCaption:Number(Boolean(command.showCaption))}:{}),
+      ...(command.style&&/^SlicerStyle(?:Light|Dark)[1-9]$/u.test(command.style)?{style:command.style}:{}),caption:command.caption}))
+      setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
+  });
+  if (link.kind==='table'&&['none','showItemsWithDataAtTop','showItemsWithNoData'].includes(command.missingMode))
+    updatePart(entries,link.partPath,root=>{
+      const group=extensions(root,'{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}');
+      const node=firstOoxmlElement(group,x15,'tableSlicerCache');
+      if (node) setOoxmlAttribute(node,ooxmlName('','crossFilter',''),command.missingMode);
+    });
+}
+
+function createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache,table) {
   const owner=ast.workbook.sheets.find(item=>item.id===sheet.id);
   const folder=path.dirname(ast.workbook.partPath);
   let index=1;
@@ -118,9 +173,9 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
   };
   const workbookId=attach(ast.workbook.partPath,filterPart,'slicerCache');
   const sheetId=attach(sheet.partPath,viewPart,'slicer');
-  const internalId=cache.extensionCacheId??Math.max(0,...ast.workbook.advancedData.pivotCacheDefinitions.map(item=>item.extensionCacheId??0))+1;
+  const internalId=table?0:cache.extensionCacheId??Math.max(0,...ast.workbook.advancedData.pivotCacheDefinitions.map(item=>item.extensionCacheId??0))+1;
   if(internalId>0xffffffff) throw new Error('No extension pivot cache ID is available');
-  if(cache.extensionCacheId===undefined) updatePart(entries,cache.partPath,root=>{
+  if(!table&&cache.extensionCacheId===undefined) updatePart(entries,cache.partPath,root=>{
     extensions(root,cacheExtension).children.push(xml14('pivotCacheDefinition',[namespace('x14',x14),attr('pivotCacheId',internalId)]));
   });
   updatePart(entries,ast.workbook.partPath,root=>addReference(root,workbookExtension,'slicerCaches','slicerCache',
@@ -128,6 +183,13 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
   updatePart(entries,sheet.partPath,root=>addReference(root,sheetExtension,'slicerList','slicer',sheetId,profile.relationshipAttributes));
 
   const doc = node => ({ kind: 'document', children: [node] });
+  if (table) {
+    const root=xml14('slicerCacheDefinition',[namespace('x14',x14),attr('name',filter),attr('sourceName',field.name)]);
+    extensions(root,'{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}').children.push(make('x15','tableSlicerCache',x15,[
+      namespace('x15',x15),attr('tableId',table.numericId),attr('column',field.id),
+    ]));
+    writeXlsxPartTree(entries,filterPart,doc(root));
+  } else {
   const binding=xml14('pivotTable',[attr('tabId',owner.sheetId),attr('name',pivot.name)]);
   const itemList=xml14('items',[attr('count',field.sharedItems.length)],field.sharedItems.map((_,item)=>
     xml14('i',[attr('x',item),attr('s',1)])));
@@ -135,15 +197,16 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
   writeXlsxPartTree(entries, filterPart, doc(xml14('slicerCacheDefinition',[namespace('x14',x14),attr('name',filter),attr('sourceName',field.name)],[
     xml14('pivotTables',[],[binding]),data,
   ])));
+  }
   const title=typeof command.caption==='string'&&command.caption.trim()?command.caption.trim():field.name;
   if(title.length>100) throw new Error('A slicer caption can contain at most 100 characters');
-  const view=xml14('slicer',[attr('name',name),attr('cache',filter),attr('caption',title),attr('rowHeight',219075),
+  const view=xml14('slicer',[attr('name',name),attr('cache',filter),attr('caption',title),attr('rowHeight',table?226800:219075),
     attr('style','SlicerStyleLight2')]);
   writeXlsxPartTree(entries, viewPart, doc(xml14('slicers',[namespace('x14',x14)],[view])));
   updateOoxmlContentTypes(entries,{overrides:{[filterPart]:'application/vnd.ms-excel.slicerCache+xml',
     [viewPart]:'application/vnd.ms-excel.slicer+xml'}}, xlsxPartDrafts(entries));
   addNativeSlicerDrawing(entries,{sheetId:sheet.id,name,caption:title,anchor:{kind:'oneCell',from:point,
-    width:204,height:Math.min(255,Math.max(120,(field.sharedItems.length+1)*25))}});
+    width:table?5.07*96/2.54:204,height:table?6.22*96/2.54:Math.min(255,Math.max(120,(field.sharedItems.length+1)*25))}});
 }
 
 export function applyXlsxPivotSlicerFilter(entries,ast,command) {

@@ -88,8 +88,11 @@ export async function checkXlsxValidatedReplace({activeDocument,call,evaluate,gr
   await gridValue('Valve register','C2','10');
   if (await evaluate('Boolean('+ui(action('关闭'))+')')) await mouseClick(action('关闭'));
   const history=label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
+  const historyBefore=await audit();
   await history('撤销');
-  await show();
+  await until(async()=> (await audit()).revision!==historyBefore.revision,'the undo is executed')
+    .catch(async e=>{throw new Error(e.message+' '+JSON.stringify([historyBefore,await audit(),(await native()).B2.value,await evaluate(ui('#notice')+'?.textContent')]))});
+  await show().catch(async e=>{throw new Error(e.message+' '+JSON.stringify([historyBefore,await audit(),(await native()).B2.value,await evaluate(ui('#notice')+'?.textContent')]))});
   await gridValue('Valve register','C2','5');
   await history('重做');
   await gridValue('Valve register','B2','8');
@@ -156,6 +159,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await select('A2');
   assert.equal(await evaluate('Boolean(' + ui(cell('A860')) + ')'), false);
   await open(false);
+  await click('选项');
   await set('查找内容','Valve Cedar');
   await set('范围','workbook');
   await clickFlag('区分大小写');
@@ -176,6 +180,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await present('A2','Valve Cedar');
   await select('A2');
   await open(false);
+  await click('选项');
   await set('查找对象','formula');
   await set('查找内容','SUM(B3,2)');
   await click('查找匹配项');
@@ -195,6 +200,28 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await shot('xlsx-72-find-matching-native-format');
   await click('关闭');
 
+  await select('A2');
+  const beforeStyle=(await native(source)).A2;
+  await open(true);
+  await set('查找内容','');
+  await set('替换为','');
+  await clickFlag('匹配示例格式');
+  await set('替换格式','italic');
+  await click('预览替换');
+  await results(2,2);
+  await wait(entry('A2')+' [data-replacement-format=italic]','style-only preview uses the requested font');
+  assert.deepEqual((await native(source)).A2.style,beforeStyle.style);
+  await shot('L033-style');
+  await mouseClick(entry('A2'));
+  await click('替换所选');
+  await until(async()=>(await native(source)).A2.style.fontStyle==='italic','the sample search changes only A2 formatting');
+  await click('关闭');
+  const afterStyle=(await native(source)).A2;
+  assert.equal(afterStyle.value,beforeStyle.value);
+  assert.equal(afterStyle.style.numberFormat,beforeStyle.style.numberFormat);
+  await hit('undo style only','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async()=>JSON.stringify((await native(source)).A2.style)===JSON.stringify(beforeStyle.style),'undo restores original style');
+  passed('XLSX-L-033');
   await select('A2:A3');
   await open(true);
   await set('范围','selection');

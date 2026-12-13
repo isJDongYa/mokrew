@@ -40,7 +40,7 @@ function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
   } catch { return }
 }
 
-function caretBounds(input: HTMLTextAreaElement, caret: number): DOMRect | undefined {
+export function caretBounds(input: HTMLTextAreaElement, caret: number): DOMRect | undefined {
   const box = input.getBoundingClientRect();
   if (!box.width || !box.height) return;
   const style = getComputedStyle(input);

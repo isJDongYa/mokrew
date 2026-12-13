@@ -10,7 +10,7 @@ interface PrintSettings {
   margins?: { top: number; right: number; bottom: number; left: number; header: number; footer: number };
   options?: { headings?: boolean; gridLines?: boolean; horizontalCentered?: boolean; verticalCentered?: boolean };
   pageSetup?: { paperSize?: number; paperWidth?: Measure; paperHeight?: Measure; orientation?: string; scale?: number;
-    fitToWidth?: number; fitToHeight?: number; pageOrder?: string; firstPageNumber?: number; useFirstPageNumber?: boolean; blackAndWhite?: boolean };
+    fitToWidth?: number; fitToHeight?: number; pageOrder?: string; errors?: string; cellComments?: string; firstPageNumber?: number; useFirstPageNumber?: boolean; blackAndWhite?: boolean };
   headerFooter?: { differentFirst?: boolean; differentOddEven?: boolean; oddHeader?: Header; oddFooter?: Header;
     evenHeader?: Header; evenFooter?: Header; firstHeader?: Header; firstFooter?: Header };
   paperImages?: PaperImage[];
@@ -21,13 +21,15 @@ type Measure = { value: number; unit: string };
 type Zone = 'left' | 'center' | 'right';
 type HeaderToken = { kind: string; text?: string; field?: string; formatting?: string; offset?: number;
   name?: string; style?: string; points?: number; color?: { kind: string; rgb?: string } };
-type Header = { raw: string; sections?: { position: Zone; tokens: readonly HeaderToken[] }[] };
+type Header = { raw: string; sections?: readonly { position: Zone; tokens: readonly HeaderToken[] }[] };
 type PaperImage = { position: Zone; section: 'header' | 'footer'; variant: 'odd' | 'even' | 'first';
   resourceId: string; width?: number; height?: number; consumesPictureToken: boolean };
 type HeaderAppearance = { name?: string; points?: number; color?: string; bold?: boolean; italic?: boolean;
   underline?: 'single' | 'double'; strikethrough?: boolean; script?: 'superscript' | 'subscript' };
 type HeaderRun = HeaderAppearance & ({ text: string; image?: never } | { text?: never; image: PaperImage });
-type PrintSource = { name: string; maxRow: number; maxColumn: number; layout?: SheetLayout; area?: string;
+type NotePoint = { column:number; row:number; columnOffset:number; rowOffset:number };
+type PrintNote = { ref:string; text:string; author?:string; visible?:boolean; anchor?:{from:NotePoint;to:NotePoint} };
+type PrintSource = { notes?: PrintNote[]; name: string; maxRow: number; maxColumn: number; layout?: SheetLayout; area?: string;
   titles?: string; fitToPage: boolean; rightToLeft?: boolean; printSettings?: PrintSettings };
 
 const millimeters = (size: number) => size * 96 / 25.4;
@@ -116,7 +118,7 @@ function pageHeader(raw: string, page: number, count: number, name: string): str
   })[field] ?? '').trim();
 }
 
-function headerSections(header: Header | undefined, page: number, count: number, name: string,
+export function headerSections(header: Header | undefined, page: number, count: number, name: string,
   images: readonly PaperImage[], section: PaperImage['section'], variant: PaperImage['variant']) {
   const zones: Record<Zone, HeaderRun[]> = { left: [], center: [], right: [] };
   const current = images.filter(image => image.section === section && image.variant === variant);
@@ -155,6 +157,31 @@ function headerSections(header: Header | undefined, page: number, count: number,
   return zones;
 }
 
+function paginateNotes(notes: PrintNote[], width: number, height: number) {
+  const pages: string[][] = [];
+  const lineCount = Math.max(1, Math.floor(height / 18));
+  const lineWidth = Math.max(2, Math.floor(width / 8));
+  function add(line: string) {
+    if (!pages.length || pages.at(-1)!.length >= lineCount) pages.push([]);
+    pages.at(-1)!.push(line);
+  }
+  for (const note of notes) {
+    const text = [note.ref, note.author, note.text].filter(Boolean).join('  ');
+    let line = '', size = 0;
+    for (const c of text.replace(/\r\n?/gu, '\n')) {
+      const units = c.charCodeAt(0) < 128 ? 1 : 2;
+      if (c === '\n' || size + units > lineWidth) {
+        add(line);
+        size = 0;
+        line = '';
+      }
+      if (c !== '\n') { line += c; size += units }
+    }
+    add(line);
+  }
+  return pages.map(lines => lines.join('\n'));
+}
+
 export function createSheetPrintLayout(source: PrintSource) {
   const settings = source.printSettings ?? {};
   const setup = settings.pageSetup ?? {};
@@ -183,7 +210,16 @@ export function createSheetPrintLayout(source: PrintSource) {
     const columns = bands(area.columns, axes.columns, availableWidth / scale, source.fitToPage ? undefined : settings.columnBreaks, repeat.columns);
     return { rows, columns, count: rows.length * columns.length };
   });
-  const count = groups.reduce((sum, group) => sum + group.count, 0);
+  const gridCount = groups.reduce((sum, group) => sum + group.count, 0);
+  const notes = (setup.cellComments === 'atEnd' || setup.cellComments === 'asDisplayed')
+    ? (source.notes ?? []).filter(note => {
+      const address = sheetAddress(note.ref);
+      return address && axes.rows.size(address.row) > 0 && axes.columns.size(address.column) > 0 &&
+        areas.some(({rows,columns}) => address.row >= rows.first && address.row <= rows.last &&
+          address.column >= columns.first && address.column <= columns.last);
+    }) : [];
+  const endPages = setup.cellComments === 'atEnd' ? paginateNotes(notes,availableWidth,availableHeight) : [];
+  const count = gridCount + endPages.length;
   const firstNumber = setup.useFirstPageNumber ? setup.firstPageNumber ?? 1 : 1;
   const across = setup.pageOrder === 'overThenDown';
   function pageContaining(reference: string) {
@@ -259,7 +295,8 @@ export function createSheetPrintLayout(source: PrintSource) {
   }
   function page(requested: number) {
     const index = Math.max(1, Math.min(count, Math.floor(requested) || 1));
-    let within = index - 1;
+    const endNotes = endPages[index - gridCount - 1];
+    let within = Math.min(index, gridCount) - 1;
     let group = groups[0]!;
     for (const candidate of groups) {
       group = candidate;
@@ -268,14 +305,34 @@ export function createSheetPrintLayout(source: PrintSource) {
     }
     const rowBand = group.rows[across ? Math.floor(within / group.columns.length) : within % group.rows.length]!;
     const columnBand = group.columns[across ? within % group.columns.length : Math.floor(within / group.rows.length)]!;
-    const rows = sizes(axes.rows, rowBand, scale, repeat.rows);
-    const columns = sizes(axes.columns, columnBand, scale, repeat.columns);
+    const rows = endNotes === undefined ? sizes(axes.rows, rowBand, scale, repeat.rows) : [];
+    const columns = endNotes === undefined ? sizes(axes.columns, columnBand, scale, repeat.columns) : [];
+    const displayNotes = setup.cellComments === 'asDisplayed' ? notes.flatMap(note => {
+      if (!note.visible) return [];
+      const {row,column} = sheetAddress(note.ref)!;
+      if (row < rowBand.first || row > rowBand.last || column < columnBand.first || column > columnBand.last) return [];
+      const x = columns.reduce((total,col) => total + (col.index < column ? col.size : 0),0);
+      const y = rows.reduce((total,item) => total + (item.index < row ? item.size : 0),0);
+      const position = (point: NotePoint) => ({
+        x:x + scale * (axes.columns.offset(point.column+1) - axes.columns.offset(column)
+          + axes.columns.size(point.column+1) * point.columnOffset / 1024),
+        y:y + scale * (axes.rows.offset(point.row+1) - axes.rows.offset(row)
+          + axes.rows.size(point.row+1) * point.rowOffset / 256),
+      });
+      const from = note.anchor ? position(note.anchor.from) : {x:x+scale*(axes.columns.size(column)+8),y};
+      const to = note.anchor ? position(note.anchor.to) : {x:from.x+188*scale,y:from.y+84*scale};
+      const w = Math.min(availableWidth,Math.max(84*scale,to.x-from.x));
+      const h = Math.min(availableHeight,Math.max(36*scale,to.y-from.y));
+      return [{ref:note.ref,text:note.text,author:note.author,width:w,height:h,
+        x:Math.max(0,Math.min(availableWidth-w,from.x)),y:Math.max(0,Math.min(availableHeight-h,from.y))}];
+    }) : [];
     const headers = settings.headerFooter;
     const variant = index === 1 && headers?.differentFirst ? 'first' : index % 2 === 0 && headers?.differentOddEven ? 'even' : 'odd';
     const number = firstNumber + index - 1;
     const header = headers?.[`${variant}Header`];
     const footer = headers?.[`${variant}Footer`];
-    return { index, number, width, height, scale, padding, rows, columns, rightToLeft: source.rightToLeft === true,
+    return { index, number, width, height, scale, padding, rows, columns,
+      ...(endNotes !== undefined && {endNotes}), ...(displayNotes.length && {displayNotes}), rightToLeft: source.rightToLeft === true,
       gridStart: { row: rowBand.first, column: columnBand.first },
       gridEnd: { row: rowBand.last, column: columnBand.last },
       gridLines: settings.options?.gridLines ?? false,

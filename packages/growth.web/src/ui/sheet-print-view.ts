@@ -1,7 +1,7 @@
 import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
 import { bindPageKeys, createPageControls, pageMode, pageNumber } from './document-pages.js';
-import { button, element } from './dom.js';
+import { button, element, input } from './dom.js';
 import { paintWorksheetPicture,paintWorksheetShape } from './sheet-drawing-source.js';
 import { renderOfficeChart } from './office-chart.js';
 import { applySheetCell } from './sheet-cell.js';
@@ -9,11 +9,13 @@ import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from './web.js';
 import { sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
 
-type PrintRuns = Record<'left' | 'center' | 'right', { text?: string; name?: string; points?: number; color?: string;
+export type PrintRuns = Record<'left' | 'center' | 'right', { text?: string; name?: string; points?: number; color?: string;
   image?: { resourceId: string; width?: number; height?: number };
   bold?: boolean; italic?: boolean; underline?: string; strikethrough?: boolean; script?: string }[]>;
 
 type PrintPage = {
+  endNotes?:string;
+  displayNotes?:{ref:string;text:string;author?:string;x:number;y:number;width:number;height:number}[];
   index: number; count: number; number: number; width: number; height: number; scale: number;
   objects?:Array<{id:string;name?:string;resourceId?:string;tree?:Record<string,unknown>;chart?:Record<string,unknown>;
     crop?:unknown;left:number;top:number;width:number;height:number;sourceWidth:number;sourceHeight:number;clipX:number;clipY:number}>;
@@ -104,12 +106,16 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
     body.append(row);
   }
   table.append(body);
-  if (!page.objects?.length) content.append(table);
+  if (page.endNotes !== undefined) {
+    const notes=element('div','',page.endNotes);
+    Object.assign(notes.style,{whiteSpace:'pre',font:'12px/18px monospace',color:'#111'});
+    content.append(notes);
+  } else if (!page.objects?.length && !page.displayNotes?.length) content.append(table);
   else {
     const grid=element('div');
     Object.assign(grid.style,{position:'relative',flex:'none'});
     grid.append(table);
-    for(const item of page.objects){
+    for(const item of page.objects ?? []){
       const clip=element('div');
       clip.dataset.drawingId=item.id;
       Object.assign(clip.style,{position:'absolute',overflow:'hidden',pointerEvents:'none',
@@ -137,6 +143,15 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
       }
       clip.append(frame);
       grid.append(clip);
+    }
+    for(const note of page.displayNotes ?? []) {
+      const box=element('div','',[note.author,note.text].filter(Boolean).join('\n'));
+      box.dataset.noteRef=note.ref;
+      Object.assign(box.style,{position:'absolute',overflow:'hidden',whiteSpace:'pre-wrap',overflowWrap:'anywhere',
+        boxSizing:'border-box',padding:4*page.scale+'px',background:'#fff7bf',border:'1px solid #888',color:'#222',
+        fontSize:12*page.scale+'px',insetInlineStart:(note.x+(page.headings?38:0))+'px',
+        top:(note.y+(page.headings?20:0))+'px',width:note.width+'px',height:note.height+'px'});
+      grid.append(box);
     }
     content.append(grid);
   }
@@ -186,7 +201,7 @@ function applyPrintGrayscale(surface: HTMLElement) {
   }
 }
 
-function printHeading(fallback: string, sections: PrintRuns | undefined, type: 'header' | 'footer', page: PrintPage, assets: ReadonlyMap<string, string>) {
+export function printHeading(fallback: string, sections: PrintRuns | undefined, type: 'header' | 'footer', page: {padding:{left:number;right:number}}, assets: ReadonlyMap<string, string>) {
   const heading = element('div', 'sheet-paper-heading');
   heading.dataset.sheetPaperHeading = type;
   heading.style.left = page.padding.left + 'px';
@@ -254,12 +269,22 @@ export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, too
     if (reference) locate(reference);
   }, 'locate-fixed');
   const fits = element('div', 'page-mode-controls');
-  fits.append(widthFit, pageFit);
+  const percent = input(label('预览比例','Preview zoom'));
+  percent.className='sheet-print-zoom';
+  let custom:number|undefined;
+  percent.onchange=()=>{
+    const value=Number(percent.value.replace('%',''));
+    if (Number.isFinite(value)&&value>0)custom=Math.min(4,Math.max(.1,value/100));
+    resize();
+  };
+  percent.onkeydown=event=>{if(event.key==='Enter')percent.blur()};
+  fits.append(widthFit, pageFit,percent);
   controls.bar.append(fits, grid);
   toolbar.replaceChildren(controls.bar);
   viewport.append(track);
 
   function changeFit(value: 'width' | 'page') {
+    custom=undefined;
     fit = value;
     localStorage.setItem(fitKey, value);
     resize();
@@ -317,9 +342,10 @@ export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, too
   function resize(): void {
     const widthScale = Math.max(1, viewport.clientWidth - 24) / initial.width;
     const heightScale = Math.max(1, viewport.clientHeight - 20) / initial.height;
-    scale = Math.min(1, widthScale, fit === 'page' ? heightScale : 1);
-    widthFit.setAttribute('aria-pressed', String(fit === 'width'));
-    pageFit.setAttribute('aria-pressed', String(fit === 'page'));
+    scale = custom ?? Math.min(1, widthScale, fit === 'page' ? heightScale : 1);
+    percent.value=Math.round(scale*100)+'%';
+    widthFit.setAttribute('aria-pressed', String(!custom && fit === 'width'));
+    pageFit.setAttribute('aria-pressed', String(!custom && fit === 'page'));
     const height = initial.height * scale;
     stride = Math.min(height + 12, 16_000_000 / Math.max(1, initial.count));
     track.style.height = (mode === 'single' ? height + 16 : stride * (initial.count - 1) + height + 16) + 'px';

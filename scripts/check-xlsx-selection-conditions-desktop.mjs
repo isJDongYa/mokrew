@@ -49,6 +49,9 @@ export async function checkXlsxSelectionConditions({activeDocument,call,evaluate
   await hit('edit the real worksheet with hidden rows','.document-mode[aria-label="编辑"]');
   await wait(formula,'native worksheet editing is available');
   await choose('D12:D15');
+  await wait(summary+' [data-summary="sum"]','visible statistics ready');
+  await evaluate("document.querySelector('.worksheet-summary').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:500}))");
+  await hit('include hidden cells before checking full selection',menu('只统计可见单元格'));
   await stats({numeric:4,count:4,sum:210,average:52.5});
   await choose('D12,D15');
   await stats({numeric:2,count:2,sum:105,average:52.5});

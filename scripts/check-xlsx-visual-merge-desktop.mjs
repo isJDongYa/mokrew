@@ -33,7 +33,11 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     const go = async (range, ref, shown = range) => {
       await pressEnter(field, range);
       await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(shown)} && Boolean(${ui(active(ref))})`),
-        `the selection ${range} identifies the edit cell ${ref}`);
+        `the selection ${range} identifies the edit cell ${ref}`).catch(async error=>{
+          await shot('merge-unexpected-selection');
+          const actual=await evaluate(`[${ui(field)}?.value,document.querySelector('.worksheet-active-cell')?.dataset.cell,document.activeElement.className]`);
+          throw new Error(error.message+' '+JSON.stringify(actual));
+        });
     };
     const span = (ref, text, rows, columns) => until(() => evaluate(`(() => {
       const td = ${ui(cell(ref))};
@@ -125,6 +129,9 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
       await call('Input.dispatchMouseEvent',{type:'mouseReleased',...to,button:'left',buttons:0,clickCount:1});
       await shot('xlsx-visual-044-resize-to-merged-anchor');
       await key('Escape',27);
+      await until(()=>evaluate('!document.querySelector("td[data-formula-point]")'),'leave reference picking');
+      if (await evaluate(ui(formula)+'?.value === "=COUNT($E$6:$B$5)"')) await key('Escape',27);
+      await until(()=>evaluate(ui(formula)+'?.value !== "=COUNT($E$6:$B$5)"'),'discard the formula draft');
       assert.equal((await status()).revision,beforePoint.revision);
       console.log('XLSX-044: resizing a reference onto the far side of a merged block uses its real anchor and preserves both absolute flags.');
     }
@@ -229,7 +236,9 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
       const original = await mergedCells(id);
       await go('C8','B8','B8');
       await hit('show the Data ribbon','[role=tab][aria-label="数据"]');
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
       await hit('add a list rule to the merged anchor','[data-office-command="数据验证"]');
+      await shot('merge-validation-settings');
       await until(()=>evaluate('Boolean('+ui(source)+')'),'the original editable target is in the validation form');
       assert.equal(await evaluate(ui(rule+' [aria-label="应用范围"]')+'.value'),'B8');
       await valueOf(source,'Ready for release,Approved for release');
@@ -370,8 +379,13 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
       const read = async () => (await host.runtime.dispatch('document.preview',{id,view:'workbench'})).content.workbook.sheets[0].merges;
       const before = await host.runtime.dispatch('document.status',{id});
       const merges = await read();
+      if(file===table) {
+        await until(()=>evaluate(ui('.office-ribbon-body button[aria-label="合并单元格"]:disabled')+'?.title.includes("表格")'),
+          'table merge is blocked at the button with an explanation');
+      } else {
       await hit('preflight '+range+' in '+file,'.office-ribbon-body button[aria-label="合并单元格"]:not(:disabled)');
       await until(() => evaluate(ui('#notice')+'?.textContent.includes('+JSON.stringify(reason)+')'),file+' reports '+reason);
+      }
       assert.deepEqual(await read(),merges);
       assert.equal((await host.runtime.dispatch('document.status',{id})).revision,before.revision);
       await toggleMax(false);

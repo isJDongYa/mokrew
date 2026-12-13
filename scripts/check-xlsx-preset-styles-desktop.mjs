@@ -89,6 +89,8 @@ export async function checkXlsxPresetStyles({ openOffice, activeDocument, reopen
     await call('Input.insertText',{text:label});
     await until(()=>evaluate('Boolean('+ui(choice(label))+')'),'find the style '+label);
   };
+  await until(()=>evaluate('Boolean('+ui('.document-ribbon button[aria-label="单元格样式"]:not(:disabled)')+')'),'Home shows the named style control');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   await openGallery();
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(gallery+' [role=option]')}).length`),12);
   await until(()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(gallery+' [role=option]')})]
@@ -121,6 +123,8 @@ export async function checkXlsxPresetStyles({ openOffice, activeDocument, reopen
     await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > prior && check(await paint(ref)), 'applied ' + label);
   };
   await assign('B14', 'Good', style => style.bg === 'rgb(198, 239, 206)' && style.fg === 'rgb(0, 97, 0)');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  await until(()=>evaluate(ui(picker)+`?.getAttribute('aria-description')==='Good'`),'active cell reports the named style');
   await openGallery();
   await filter('Good');
   assert.equal(await evaluate(ui(choice('Good'))+'?.getAttribute("aria-selected")'),'true');

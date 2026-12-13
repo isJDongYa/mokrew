@@ -4,6 +4,28 @@ import { captureXlsxPivotSource, planNativeXlsxPivot } from './pivotTool.js';
 import { findPivotDateFields, planPivotDateGrouping, pivotDateUnits, pivotDateValue } from './pivotDates.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 
+const displays=new Set(['normal','percentOfTotal','percentOfRow','percentOfCol','difference','percent','percentDiff','runTotal','index']);
+const totalOptions=['auto','none','sum','countA','avg','max','min','product','count','stdDev','stdDevP','var','varP'];
+function reportSettings(table) {
+  const row=table.fields[table.rowAxis.fields[0]],measure=table.dataFields[0],page=table.pageFields[0];
+  return {layout:table.layout?.mode??'tabular',style:table.style,caption:row.name??'',
+    summary:row.defaultSubtotal?'auto':row.subtotals[0]??'none',summaryTop:row.subtotalTop,
+    showAll:row.showAll,insertBlankRow:row.insertBlankRow,insertPageBreak:row.insertPageBreak,
+    showDataAs:measure.showDataAs,baseField:measure.baseField,baseItem:measure.baseItem,numberFormatId:measure.numberFormatId??0,
+    filter:page?.field??null,selected:page?.selected??null};
+}
+function validateSettings(edit,fields,selectors,original) {
+  const {style,filter,caption,layout,showDataAs,numberFormatId,summary}=edit;
+  if (!['compact','outline','tabular'].includes(layout)||!displays.has(showDataAs)||!totalOptions.includes(summary)||
+    typeof caption!=='string'||caption.length>255||!Number.isInteger(numberFormatId)||numberFormatId<0||numberFormatId>65535||
+    style?.name && !/^PivotStyle(?:Light|Medium|Dark)[1-9]\d?$/u.test(style.name) && style.name!==original.style?.name)
+    throw new Error('请检查透视表布局、标题、显示方式或格式。');
+  if(filter!==null&&(!Number.isInteger(filter)||!fields[filter]||[selectors.rowField,selectors.columnField,selectors.valueField].includes(filter)))
+    throw new Error('报表筛选字段不能和行、列或值字段重复。');
+  if (['difference','percent','percentDiff','runTotal'].includes(showDataAs)&&
+    (!Number.isInteger(edit.baseField)||![selectors.rowField,selectors.columnField].includes(edit.baseField)))
+    throw new Error('请选择当前行或列中的基准字段。');
+}
 const totals=new Set(['sum','average','count','countNums','max','min']);
 const scalar=value=>value===null||value===undefined ? {kind:'blank'}
   : typeof value==='number' ? {kind:'number',value}
@@ -57,7 +79,7 @@ function locate(ast,request,scope) {
     const interactive=[...(authorship?.slicers??[]),...(authorship?.timelines??[])]
       .some(link=>link.partPath!==scope?.controlPart&&link.references.some(reference=>reference.name.toLowerCase()===view.name.toLowerCase()));
     if(!destination||destination.protection?.sheet||!view.location||view.rowAxis.fields.length!==1||view.columnAxis.fields.length>1
-        ||view.pageFields.length||view.dataFields.length!==1||!totals.has(measure?.subtotal)||measure.showDataAs!=='normal'
+        ||view.pageFields.length>1||view.dataFields.length!==1||!totals.has(measure?.subtotal)||!displays.has(measure.showDataAs)
         ||scope&&![...view.rowAxis.fields,...view.columnAxis.fields].includes(scope.field)
         ||view.fields.some(field=>field.items.some(item=>item.detailsHidden||item.hidden&&field.index!==scope?.field
           &&!scope?.axisSelections?.has(field.index)))
@@ -74,7 +96,12 @@ export function readXlsxPivotRevision(ast,request) {
   const {table,cache,reports,dateFields,grouping}=info;
   const measure=table.dataFields[0];
   return {id:table.id,name:table.name,range:table.location.reference,cacheId:cache.cacheId,cachePart:cache.partPath,
-    fields:cache.fields.map(({index,name})=>({index,name})),rows:table.rowAxis.fields[0],columns:table.columnAxis.fields[0]??null,
+    presentation:reportSettings(table),
+    fields:cache.fields.map(({index,name,sharedItems})=>{
+      const items=sharedItems.length?sharedItems:[...new Set(cache.records.rows.map(row=>row[index]))]
+        .sort((a,b)=>String(a).localeCompare(String(b),'und',{numeric:true}));
+      return {index,name,items:items.map(item=>String(item??'(空白)'))};
+    }),rows:table.rowAxis.fields[0],columns:table.columnAxis.fields[0]??null,
     values:measure.field,subtotal:measure.subtotal,records:cache.records.count,dependentReports:reports.map(report=>report.table.name),
     dateFields,grouping};
 }
@@ -224,20 +251,56 @@ export function planXlsxPivotRevision(ast,command,scope) {
       subtotal:changed?command.subtotal:report.measure.subtotal,
     };
     if(grouping?.field===selectors.valueField) throw new Error('A grouped date field can be used on a row or column axis');
-    const reportView=planNativeXlsxPivot(ast,{...selectors,sheetId:report.destination.id,destination},
-      {table:pivot,data:narrowed,grouping,scope:scope&&{field:scope.field,cacheIndex,axisSelections,
-        cacheSize:field=>cache.fields[field].sharedItems.length}});
+    const original=reportSettings(pivot);
+    const presentation={...original,...(changed?command.presentation:undefined)};
+    if (changed && selectors.rowField!==pivot.rowAxis.fields[0] && presentation.caption===original.caption) presentation.caption='';
+    if (changed && command.presentation)validateSettings(presentation,cache.fields,selectors,original);
+    const request={...selectors,sheetId:report.destination.id,destination};
+    const page=presentation.filter;
+    const pageIndex=presentation.selected;
+    const config={table:pivot,data:narrowed,allRows:data.records,grouping,presentation,scope:scope&&{field:scope.field,cacheIndex,axisSelections,
+      cacheSize:field=>cache.fields[field].sharedItems.length}};
+    const all=page!==null?planNativeXlsxPivot(ast,request,{...config,data,presentation:undefined,scope:undefined}):undefined;
+    if (all) {
+      const items=scope?cache.fields[page].sharedItems.map(scalar):all.definition.shared[page];
+      const selected=pageIndex===null?undefined:items[pageIndex];
+      if (pageIndex!==null && (!Number.isInteger(pageIndex)||!selected))throw new Error('请选择有效的报表筛选项。');
+      if (selected) {
+        config.data={...narrowed,records:narrowed.records.filter(row=>row[page]?.kind===selected.kind && Object.is(row[page].value,selected.value))};
+        if(!config.data.records.length) throw new Error('该筛选组合没有匹配记录。');
+      }
+      if(!scope&&!grouping)config.scope={
+        cacheIndex:(field,value)=>all.definition.shared[field].findIndex(v=>v.kind===value.kind&&Object.is(v.value,value.value)),
+        cacheSize:field=>all.definition.shared[field].length,
+        axisSelections:new Map([selectors.rowField,selectors.columnField].filter(i=>i!==null)
+          .map(i=>[i,new Set(all.definition.shared[i].map((_,k)=>k))])),
+      };
+    }
+    const reportView=planNativeXlsxPivot(ast,request,config);
+    if(all)Object.assign(reportView.definition,{shared:all.definition.shared,records:all.definition.records});
     if(reportView.blockers.length||reportView.collisions.length) throw new Error([
       ...reportView.blockers, ...reportView.collisions.slice(0,20).map(cell=>'Occupied pivot destination '+cell),
     ].join(' · '));
     const writes=reportView.rows.flatMap(row=>row.fields);
     const occupied=new Set(writes.map(cell=>cell.cell));
+    if (page!==null || pivot.pageFields.length) {
+      const {row,column}=previous.start;
+      if(row<2)throw new Error('报表上方没有放置筛选字段的空间。');
+      const cells=[0,1].map(i=>formatXlsxCellReference({row:row-1,column:column+i}));
+      if (!pivot.pageFields.length && (report.destination.cells.some(item=>cells.includes(item.reference)&&(item.content||item.formula)) ||
+        [...(report.destination.tables??[]),...(report.destination.mergedRanges??[])].some(item=>intersect(bounds(item.range??item.reference),bounds(cells.join(':'))))))
+        throw new Error('报表筛选位置已有数据，请先腾出报表上方一行。');
+      const chosen=page===null?null:all.definition.shared[page][pageIndex];
+      const labels=page===null?[]:[data.headers[page],pageIndex===null?'(全部)':String(chosen?.value??'(空白)')];
+      for(const [i,cell] of cells.entries())writes.push({cell,content:labels.length?
+        {kind:'inlineString',value:{kind:'plain',text:labels[i]}}:{kind:'blank'}});
+    }
     for(let row=previous.start.row;row<=previous.end.row;row++) for(let column=previous.start.column;column<=previous.end.column;column++){
       const cell=formatXlsxCellReference({row,column});
       if(!occupied.has(cell)) writes.push({cell,content:{kind:'blank'}});
       if(writes.length>100_000) throw new RangeError('The pivot output is too large for one update');
     }
-    return {...reportView.definition,table:pivot,writes,range:bounds(reportView.destination)};
+    return {...reportView.definition,presentation,writePresentation:changed,table:pivot,writes,range:bounds(reportView.destination)};
   });
   for(const [index,plan] of plans.entries()){
     if(plans.slice(0,index).some(other=>other.sheetId===plan.sheetId&&intersect(other.range,plan.range)))

@@ -12,7 +12,7 @@ export type Pivot = { id: string; name: string; cacheId: number; sourcePart: str
   layout?: DocumentFields;
   rowAxis?: Axis;
   columnAxis?: Axis;
-  fields?: { items?: { hidden?: boolean; detailsHidden?: boolean }[] }[];
+  fields?: { insertPageBreak?:boolean; items?: { hidden?: boolean; detailsHidden?: boolean }[] }[];
   showDrill?: boolean;
   dataFields: (DocumentFields & { field: number; name: string })[];
   pageFields?: (DocumentFields & { field?: number })[];

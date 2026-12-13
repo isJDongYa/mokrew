@@ -18,6 +18,10 @@ import { newXlsxObjectIdentity } from './objectIdentity.js';
 const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
 export function applyXlsxSetCommentLayoutEdit(entries, edit) {
+    if (edit.reset===true) {
+        const {from,to}=defaultAnchor(edit.cell);
+        edit={...edit,anchor:{from,to}};
+    }
     return applyXlsxSetCommentEdit(entries, edit, undefined, true);
 }
 export function applyXlsxSetCommentEdit(entries, edit, threadId, layoutOnly = false) {
@@ -306,7 +310,7 @@ function updateVmlNoteShape(shape, cell, anchor, visible) {
 function defaultAnchor(cell) {
     const reference = parseXlsxCellReference(cell);
     const fromColumn = Math.min(reference.column, 16_381);
-    const fromRow = Math.max(0, reference.row - 1);
+    const fromRow = Math.min(1_048_571, Math.max(0, reference.row - 1));
     return Object.freeze({
         from: Object.freeze({ column: fromColumn, columnOffset: 15, row: fromRow, rowOffset: 2 }),
         to: Object.freeze({ column: Math.min(fromColumn + 3, 16_383), columnOffset: 31,

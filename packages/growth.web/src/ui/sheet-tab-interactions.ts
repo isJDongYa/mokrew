@@ -52,7 +52,15 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
       const submit = (restore: boolean, cancel = false) => {
         if (saving || renaming !== edit) return;
         const name = edit.value.trim();
-        if (cancel || !name || name === sheet.name) { close(restore); return }
+        if (cancel || name === sheet.name) { close(restore); return }
+        if (!name || /[\\/?*:\[\]]/u.test(name) || /^'|'$/u.test(name) ||
+            tabs.some(item=>item!==sheet && item.name.toLocaleLowerCase()===name.toLocaleLowerCase())) {
+          if (!restore) {close(false);return}
+          edit.setCustomValidity(app.language.startsWith('zh')?'请输入唯一、有效的工作表名。':'Enter a valid, unique worksheet name.');
+          app.alert(edit.validationMessage);
+          edit.focus();
+          return;
+        }
         saving = true;
         edit.readOnly = true;
         app.act(async () => {
@@ -66,6 +74,7 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
           }
         });
       };
+      edit.oninput=()=>edit.setCustomValidity('');
       edit.addEventListener('keydown', event => {
         if (event.isComposing || event.key !== 'Enter' && event.key !== 'Escape') return;
         event.preventDefault();

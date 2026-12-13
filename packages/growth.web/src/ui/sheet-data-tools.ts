@@ -1,3 +1,5 @@
+import { gridPickButton } from './sheet-tool-controls.js';
+import type { RangePicker } from './sheet-page-setup.js';
 import { button, element, field, input } from './dom.js';
 import type { Workbench } from './web.js';
 import type { SheetWhatIfTool } from './sheet-what-if.js';
@@ -5,7 +7,7 @@ import type { SheetAnalysisTool } from './sheet-analysis-tools.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 
 type Fields = Record<string, unknown>;
-export type SheetDataTool = 'split' | 'remove' | 'inspect' | 'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
+export type SheetDataTool = 'split' | 'remove' | 'inspect' | 'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
 type ToolOutput = {
   types?: string[]; outputIndexes?: number[]; rowCount?: number; collisionCount?: number; collisions?: string[];
   rows?: {ref:string;fields:{cell:string;token:string;type:string;value:unknown}[]}[];
@@ -13,9 +15,9 @@ type ToolOutput = {
   groups?: {value?:unknown;values?:unknown[];cells?:string[];rows?:number[];count?:number;kind?:string}[];
 };
 
-export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
+export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
   read: (query: Fields, signal: AbortSignal) => Promise<Fields>, apply: (command: Fields) => Promise<void>,
-  locate: (cell:string) => void): void {
+  locate: (cell:string) => void, pick:RangePicker): void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;
   const label = mode==='split' ? local('分列','Text to columns') : mode==='remove'
     ? local('删除重复项','Remove duplicates') : local('检查重复值','Inspect duplicate values');
@@ -86,6 +88,7 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
   const preview=button(local('刷新预览','Refresh preview'),()=>void refresh());
   const close=button(app.tr('close'),()=>app.popups.close(true));
   actions.append(close,preview);
+  if(mode==='split')actions.append(gridPickButton(app,panel,destination,pick,true));
   if (mode!=='inspect') actions.append(submit);
   form.append(top,body,status,actions);
   panel.append(element('strong','',label),form);

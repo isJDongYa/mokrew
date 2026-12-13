@@ -155,10 +155,12 @@ export async function checkXlsxVisualInput(context) {
   await selected('E5');
   await keyed('Enter');
   await selected('D4');
-  await show(nameBox, 'value', 'D4:E5');
+  await show(nameBox, 'value', 'D4');
+  assert.ok(await evaluate('Boolean('+ui(cell('E5')+'[aria-selected=true]')+')'));
   await keyed('Tab');
   await selected('E4');
-  await show(nameBox, 'value', 'D4:E5');
+  await show(nameBox, 'value', 'E4');
+  assert.ok(await evaluate('Boolean('+ui(cell('D5')+'[aria-selected=true]')+')'));
   console.log('XLSX-023 XLSX-026: ready Enter, Shift+Enter and in-range Enter/Tab navigation checked in Readings.');
 
   await select('D4');

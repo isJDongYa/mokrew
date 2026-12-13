@@ -7,7 +7,7 @@ import { parseXlsxWorkbookModel } from '../spreadsheet/workbookModel.js';
 import { parseXlsxWorksheetModel, } from '../spreadsheet/worksheetModel.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, resolveDifferentialFont, resolveFont,
-    resolveXlsxCellFormat, resolveXlsxStyleColor, resolveXlsxTableStyle } from '../spreadsheet/styles.js';
+    resolveXlsxCellFormat, resolveXlsxStyle, resolveXlsxStyleColor, resolveXlsxTableStyle } from '../spreadsheet/styles.js';
 import { parseXlsxThemeModel } from '../spreadsheet/theme.js';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { XLSX_FORMULA_FUNCTION_CATALOG, diagnoseXlsxFormula } from '../spreadsheet/formulaLanguage.js';
@@ -249,6 +249,22 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         .map(pivot => ({ ...pivot, ...(pivot.style ? { styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, pivot.style.name, true) } : {}) }));
     applyStructuredTableStyles(rows, tables, pivotTables, options.textResources.styles);
+    // Refresh and expansion may materialize new cells with no explicit style.
+    for(const pivot of pivotTables) {
+        const area=pivot.location && parseSpreadsheetRange(pivot.location.reference);
+        const measure=pivot.dataFields?.length===1 && pivot.dataFields[0];
+        const format=measure && new Map([[1,'0'],[2,'0.00'],[3,'#,##0'],[4,'#,##0.00'],[9,'0%'],[10,'0.00%']]).get(measure.numberFormatId);
+        if(!area || !format) continue;
+        for(const row of rows) {
+            if(row.index<area.startRow+pivot.location.firstDataRow || row.index>area.endRow) continue;
+            for(const cell of row.cells) {
+                if(cell.column<area.startColumn+pivot.location.firstDataColumn || cell.column>area.endColumn ||
+                    cell.textKind!=='number' || !Number.isFinite(Number(cell.rawValue))) continue;
+                cell.value=evaluateXlsxNumberFormat(Number(cell.rawValue),format).text;
+                cell.style={...cell.style,numberFormat:format};
+            }
+        }
+    }
     applyConditionalFormattingToCells(rows, conditionalFormattingRules);
     const dimension = getAttribute(findDescendant(worksheetDocument, 'dimension'), 'ref');
     const dimensionRange = dimension ? parseSpreadsheetRange(dimension) : null;
@@ -435,6 +451,28 @@ function drawingDescendants(root) {
     const output = [];
     for (const child of getChildren(root)) output.push(child, ...drawingDescendants(child));
     return output;
+}
+
+// Project a bounded sample through the same table-style cascade as the grid.
+export function tableStyleSample(table, name, rows, resources) {
+    const range = parseSpreadsheetRange(table.range);
+    const {styles,theme} = resources;
+    const styleRegions = resolveXlsxTableStyle(styles,theme,name,false);
+    if (!range || !styleRegions) return {rows:[]};
+    const {startRow,startColumn,endRow,endColumn} = range;
+    const sample = [];
+    for (let index=startRow; index<=Math.min(startRow+4,endRow); index++) {
+        const source = rows.get(index)?.cells ?? [];
+        const cells = [];
+        for (let column=startColumn; column<=Math.min(startColumn+3,endColumn); column++) {
+            const cell=source.find(c=>c.column===column);
+            cells.push({column,styleId:cell?.styleId,value:String(cell?.value??'').slice(0,60),
+                style:previewCellStyle(resolveXlsxStyle(styles,theme,Number(cell?.styleId??0)),undefined)});
+        }
+        sample.push({index,cells});
+    }
+    applyStructuredTableStyles(sample,[{...table,styleRegions}],[],styles);
+    return {rows:sample};
 }
 
 function applyStructuredTableStyles(rows, tables, pivots, styles) {

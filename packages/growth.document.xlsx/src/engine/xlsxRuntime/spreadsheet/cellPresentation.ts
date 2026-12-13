@@ -271,6 +271,7 @@ export function previewCellStyle(style, numberFormatEvaluation) {
         ...(fontColor ? { color: cssColor(fontColor) } : {}),
         fontColorSource: style.font.color,
         ...(fill ? { fillColorSource: style.fill.foreground } : {}),
+        ...(pattern ? { fillPattern:style.fill.pattern, patternColor:cssColor(style.fill.foreground?.rgb ?? 'FF000000') } : {}),
         ...(fill ? { backgroundColor: cssColor(fill) } : pattern ?? {}),
         ...(gradient ? { backgroundImage: gradient } : {}),
         namedStyle: style.namedStyle?.name,

@@ -1,4 +1,5 @@
 import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
+import { borderControl, splitTool, styleRanges } from './sheet-style-actions.js';
 import { element } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import { numeric, stringValue } from './office-ribbon.js';
@@ -13,7 +14,7 @@ import type { SheetPalette } from './sheet-format-pickers.js';
 type StyleCommand = (changes: Fields | null) => Fields | undefined;
 type Clipboard = ReturnType<typeof createSheetClipboard>;
 
-const sheetFontColor = (color: string) => ({ kind: 'rgb', rgb: 'FF' + color.slice(1).toUpperCase() });
+
 
 export function sheetFontFlags(style: Fields = {}) {
   return {bold:Boolean(style.bold || numeric(style.fontWeight)>=600),italic:style.fontStyle==='italic',
@@ -63,9 +64,12 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
     control.dataset.hint = tools.label(caption)+' · '+(mac?'⌘':'Ctrl+')+key;
     return control;
   };
-  const borders = sheetStyleButton(tools,['边框','Borders'],'grid-2x2',styleCommand,{ border: Object.fromEntries(['left','right','top','bottom']
-    .map(side=>[side,{style:'thin',color:sheetFontColor('#778496')}])) },{compact:true});
-  if (mixed.includes('border')) borders.setAttribute('aria-pressed','mixed');
+  const borders=borderControl(tools,styleCommand,palette.storage,mixed.includes('border'));
+  const line=mixed.includes('underline')?'':!sheetFontFlags(style).underline?'none':style.textDecorationStyle==='double'?'double':'single';
+  const options=tools.menu(['下划线样式','Underline style'],'chevron-down',[
+    ['single','单下划线','Single underline'],['double','双下划线','Double underline'],['none','无下划线','No underline'],
+  ].map(([value,zh,en])=>tools.item([zh!,en!],styleCommand({font:{underline:value}}),value===line?'check':undefined)),true,'position');
+  options.disabled=!allowed;
   const fill = sheetColorPicker(tools,'fill',style,mixed.includes('fill'),palette,allowed
     ? color=>dispatch(styleCommand({fill:color ? {pattern:'solid',foreground:color} : {pattern:'none'}})) : undefined);
   const fontColor = sheetColorPicker(tools,'font',style,mixed.includes('color'),palette,allowed
@@ -90,7 +94,7 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
       apply:allowed ? value=>dispatch(styleCommand({font:{size:Number(value)}})) : undefined}),
     toggle('bold',['加粗','Bold'],'bold'),
     toggle('italic',['斜体','Italic'],'italic'),
-    toggle('underline',['下划线','Underline'],'underline'),
+    splitTool(toggle('underline',['下划线','Underline'],'underline'),options),
     borders,fill,fontColor,
   ] as const;
 }
@@ -136,6 +140,10 @@ export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, sele
     for (const [index,[mode]] of pasteModes.entries()) {
       const item = items[index]!;
       item.disabled = !permits(mode);
+      if (item.disabled) item.shortcut=tools.label(!selection?['请选择目标','Select target']:
+        cutting?['剪切仅支持完整粘贴','Cut requires Paste all']:
+        disjoint?['请选择连续区域','Select a single range']:['整行或整列不适用','Not for whole rows or columns']);
+      else if (mode===current) item.shortcut=tools.label(['主按钮','Default']);
       if (mode===current) item.icon = 'check';
       item.run = () => apply(mode);
     }
@@ -153,10 +161,7 @@ export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, sele
 
 export function sheetSelectionStyle(selection: SheetSelection | undefined, protection: Fields, changes: Fields | null): Fields | undefined {
   if (!selection || protection.sheet === true && (protection.formatCells !== false || changes?.protection)) return;
-  const commands = (selection.ranges ?? [selection.range]).map(range => ({
-    kind: 'sheet.setRangeStyle', sheetId: selection.sheet, range, style: changes,
-  }));
-  return commands.length > 1 ? { kind: 'document.batch', commands } : commands[0];
+  return styleRanges(selection,changes);
 }
 
 export function clearSheetSelection(tools: OfficeTools, selection: SheetSelection): Promise<void> {

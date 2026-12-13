@@ -113,12 +113,17 @@ function axisCacheIndexes(edit,index) {
 function axisItems(edit,index,prefix) {
   if(index===null) return '';
   const items=axisCacheIndexes(edit,index);
-  return '<'+prefix+'Fields count="1"><field x="'+index+'"/></'+prefix+'Fields><'+prefix+'Items count="'+(items.length+1)+'">'+
-    items.map((_,item)=>'<i><x'+(item ? ' v="'+item+'"' : '')+'/></i>').join('')+'<i t="grand"><x/></i></'+prefix+'Items>';
+  const space=prefix==='row' && edit.presentation?.insertBlankRow;
+  const lines=items.flatMap((_,item)=>[
+    ...(space && item ? ['<i t="blank"><x/></i>'] : []),
+    '<i><x'+(item ? ' v="'+item+'"' : '')+'/></i>',
+  ]);
+  return '<'+prefix+'Fields count="1"><field x="'+index+'"/></'+prefix+'Fields><'+prefix+'Items count="'+(lines.length+1)+'">'+
+    lines.join('')+'<i t="grand"><x/></i></'+prefix+'Items>';
 }
 function pivotDefinition(edit,ns) {
   const fields=edit.headers.map((_,index)=>{
-    const axis=index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':'';
+    const axis=index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':index===edit.presentation?.filter?'axisPage':'';
     const atoms=axis ? ' axis="'+axis+'" defaultSubtotal="0"' : (index===edit.valueField ? ' dataField="1"' : '');
     const members=axis?[...axisCacheIndexes(edit,index),...(edit.unusedAxisMembers?.[index]??[])]:[];
     const hidden=edit.hiddenAxisMembers?.[index]??[];
@@ -133,6 +138,8 @@ function pivotDefinition(edit,ns) {
     '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(twoAxes)+'" firstDataRow="'+(twoAxes?2:1)+'" firstDataCol="1"/>'+
     '<pivotFields count="'+edit.headers.length+'">'+fields+'</pivotFields>'+
     axisItems(edit,edit.rowField,'row')+axisItems(edit,edit.columnField,'col')+defaultColumns+
+    (edit.presentation?.filter!=null?'<pageFields count="1"><pageField fld="'+edit.presentation.filter+'" hier="-1"'+
+      (edit.presentation.selected!=null?' item="'+edit.presentation.selected+'"':'')+'/></pageFields>':'')+
     '<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>'+
     '<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showLastColumn="1"/></pivotTableDefinition>';
 }
@@ -185,7 +192,7 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
 
   }
 
-  const editableSections=new Set(['location','pivotFields','rowFields','rowItems','colFields','colItems','dataFields']);
+  const editableSections=new Set(['location','pivotFields','rowFields','rowItems','colFields','colItems','pageFields','dataFields']);
   for(const plan of plans){
     const {document,root}=sourceTree(entries,plan.table.partPath);
     const replacement=parseOoxmlXml(pivotDefinition(plan,ns),plan.table.partPath).children.find(node=>node.kind==='element');
@@ -195,7 +202,7 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     if(originalFields.length!==plannedFields.length) throw new Error('Pivot report field count changed');
     for(const [index,field] of plannedFields.entries()){
       const original=originalFields[index];
-      const updates=new Set(['axis','dataField','defaultSubtotal','showAll']);
+      const updates=new Set(plan.writePresentation?['axis','dataField','defaultSubtotal','showAll']:['axis','dataField']);
       field.attributes=[...original.attributes.filter(attribute=>!updates.has(attribute.name.localName)),
         ...field.attributes.filter(attribute=>updates.has(attribute.name.localName))];
       field.children.push(...original.children.filter(child=>child.kind!=='element'||child.name.localName!=='items'));
@@ -210,6 +217,39 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     const plannedLocation=firstOoxmlElement(replacement,ns,'location');
     plannedLocation.attributes.push(...originalLocation.attributes.filter(attribute=>
       !['ref','firstHeaderRow','firstDataRow','firstDataCol'].includes(attribute.name.localName)));
+    const settings=plan.writePresentation?plan.presentation:undefined;
+    if(settings) {
+      const set=(node,key,value)=>setOoxmlAttribute(node,attr(key),value==null?undefined:typeof value==='boolean'?String(Number(value)):String(value));
+      const row=plannedFields[plan.rowField];
+      const compact=settings.layout==='compact', outline=settings.layout!=='tabular';
+      for (const node of [root,row]) {set(node,'compact',compact);set(node,'outline',outline)}
+      set(root,'compactData',compact);
+      set(root,'outlineData',outline);
+      set(row,'name',settings.caption||undefined);
+      for(const key of ['showAll','insertBlankRow','insertPageBreak','subtotalTop'])set(row,key,key==='subtotalTop'?settings.summaryTop:settings[key]);
+      set(row,'defaultSubtotal',settings.summary==='auto');
+      for (const key of ['sum','countA','avg','max','min','product','count','stdDev','stdDevP','var','varP'])
+        set(row,key+'Subtotal',key===settings.summary?true:undefined);
+      const needsBase=['difference','percent','percentDiff','runTotal'].includes(settings.showDataAs);
+      set(plannedMeasure,'showDataAs',settings.showDataAs);
+      set(plannedMeasure,'baseField',needsBase?settings.baseField:undefined);
+      set(plannedMeasure,'baseItem',needsBase&&settings.showDataAs!=='runTotal'?settings.baseItem:undefined);
+      set(plannedMeasure,'numFmtId',settings.numberFormatId);
+      if(settings.filter!==null||plan.table.pageFields.length) {
+        set(plannedLocation,'rowPageCount',settings.filter===null?undefined:1);
+        set(plannedLocation,'colPageCount',settings.filter===null?undefined:1);
+      }
+      if(settings.style) {
+        let style=firstOoxmlElement(root,ns,'pivotTableStyleInfo');
+        if(!style) {
+          style=ooxmlElement(ooxmlName(root.name.prefix,'pivotTableStyleInfo',ns));
+          const ext=firstOoxmlElement(root,ns,'extLst');
+          root.children.splice(ext?root.children.indexOf(ext):root.children.length,0,style);
+        }
+        for (const [key,xmlKey] of [['name','name'],['showRowHeaders','showRowHeaders'],['showColumnHeaders','showColHeaders'],
+          ['showRowStripes','showRowStripes'],['showColumnStripes','showColStripes']])set(style,xmlKey,settings.style[key]);
+      }
+    }
     const editable=node=>node.kind==='element'&&node.name.namespaceUri===ns&&editableSections.has(node.name.localName);
     const firstIndex=root.children.findIndex(editable);
     if(firstIndex<0) throw new Error('Pivot report layout is missing');

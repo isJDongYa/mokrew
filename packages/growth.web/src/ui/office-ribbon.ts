@@ -7,7 +7,7 @@ export type Caption = readonly [chinese: string, english: string];
 export type OfficeOption = readonly [value: string, caption: Caption];
 export type OfficeField = { id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[];
   decorateInput?:(control:HTMLInputElement)=>HTMLElement };
-type OfficeGroup = { caption: string; controls: HTMLElement[] };
+type OfficeGroup = { caption: string; controls: HTMLElement[]; launcher?: HTMLButtonElement };
 export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
 
 export const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -162,7 +162,7 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 }
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
-  pinFormat?: () => string | undefined) {
+  pinFormat?: () => string | undefined, sheetQuick: HTMLButtonElement[] = []) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
   const pinnedActions = element('div', 'office-pinned-actions');
@@ -221,7 +221,34 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       ? ['从快捷工具栏移除', 'Remove from Quick Access Toolbar'] : ['固定到快捷工具栏', 'Pin to Quick Access Toolbar']),
       run: () => changePin(id) }]);
   }
+  const customize = button(officeLabel(app, ['自定义快速访问工具栏', 'Customize Quick Access Toolbar']), () => {
+    const commands = available.filter(tab => !tab.contextual).flatMap(tab => tab.groups.flatMap(group =>
+      groupCommands(group).flatMap(control => control instanceof HTMLButtonElement && control.dataset.officeCommandId
+        ? [{ id:pinId(tab,control), label:control.dataset.officeCommand!, group:tab.caption }] : [])));
+    const seen = new Set<string>();
+    const menu = commands.filter(({id})=> !seen.has(id) && seen.add(id))
+      .sort((a,b)=>Number(pinned.includes(b.id))-Number(pinned.includes(a.id)));
+    app.popups.menu(customize, [
+      ...sheetQuick.filter(control=>!control.offsetWidth).map(control=>({
+        label:control.getAttribute('aria-label')!,run:()=>control.click() })),
+      ...menu.map(({id,label,group})=>({label:label+' · '+group,icon:pinned.includes(id)?'check':undefined,run:()=>changePin(id)})),
+      {label:officeLabel(app,['还原默认快捷栏','Reset Quick Access Toolbar']),separated:true,disabled:!pinned.length,run:()=>{
+        if (pinStorage) localStorage.removeItem(pinStorage);
+        pinned=[];
+        renderPins();
+      }},
+    ]);
+  }, 'chevron-down');
+  customize.setAttribute('aria-haspopup','menu');
+  for (const control of sheetQuick) control.classList.add('office-quick-print');
   function renderPins(): void {
+    const spreadsheet = pinFormat?.() === 'sheet';
+    if (ribbon.classList.contains('sheet-ribbon') !== spreadsheet) {
+      ribbon.classList.toggle('sheet-ribbon', spreadsheet);
+      actions.replaceChildren(...quick.slice(0,1), ...(spreadsheet ? sheetQuick : []), ...quick.slice(1),
+        pinnedActions, ...(spreadsheet ? [customize] : []));
+      head.insertBefore(actions,spreadsheet ? tabs : search);
+    }
     readPins();
     pinnedActions.hidden = !pinStorage;
     if (pinnedActions.hidden) { pinnedActions.replaceChildren(); return }
@@ -250,7 +277,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         control.click();
       }, 'pin');
       action.dataset.officePinned = id;
-      const art = control.querySelector('svg');
+      const art = control.querySelector('.icon,svg');
       if (art) action.replaceChildren(art.cloneNode(true));
       action.disabled = control.disabled;
       action.addEventListener('contextmenu', event => { event.preventDefault(); pinMenu(action, id) });
@@ -271,7 +298,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const searchControls = () => {
       const phrase = query.value.trim().toLocaleLowerCase();
       const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group)
-        .filter(candidate => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase))
+        .filter(candidate => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase)
+          || pinFormat?.()==='sheet' && candidate.dataset.officeCommandId==='AutoFilter'
+            && candidate.dataset.hint?.toLocaleLowerCase().includes(phrase))
         .map(candidate => ({ tab, candidate, group, index })))).slice(0, 30);
       results.replaceChildren(...matches.map(({ tab, candidate, group, index }) => {
         const command = candidate.dataset.officeCommand!;
@@ -287,11 +316,24 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           target.focus({ preventScroll: true });
           if (target instanceof HTMLButtonElement) target.click();
         }, undefined, 'office-command-result');
-        item.append(element('small', '', tab.caption + ' · ' + group.caption));
+        const context = pinFormat?.() !== 'sheet' ? '' : candidate.dataset.officeCommandId==='AutoFilter'
+          ? candidate.dataset.hint : candidate.matches(':disabled')
+          ? candidate.dataset.disabledReason ?? officeLabel(app, ['请选择可编辑的单元格或区域','Select an editable cell or range']) : '';
+        item.append(element('small', '', [tab.caption, group.caption, context].filter(Boolean).join(' · ')));
         item.disabled = candidate.matches(':disabled');
         return item;
       }));
-      if (!matches.length) results.append(element('div', 'muted office-command-empty', app.tr('noMatch')));
+      if (phrase && pinFormat?.() === 'sheet') {
+        for (const [id,term,note] of [
+          ['table', ['表格列筛选 表格工具','Table filter Table tools'],['请先选择表格中的单元格','Select a table cell first']],
+          ['drawing',['图表格式 数据系列','Chart format Data series'],['请先选择图表','Select a chart first']],
+          ['pivot',['透视表分析 字段','Pivot analysis Fields'],['请先选择透视表','Select a pivot table first']],
+        ] as const) {
+          if (!available.some(tab=>tab.id===id) && officeLabel(app,term).toLocaleLowerCase().includes(phrase))
+            results.append(element('div','muted office-command-empty',officeLabel(app,note)));
+        }
+      }
+      if (!results.children.length) results.append(element('div', 'muted office-command-empty', app.tr('noMatch')));
     };
     query.addEventListener('input', searchControls);
     query.addEventListener('keydown', event => {
@@ -332,6 +374,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     let layout = fitGroups(widths, groups.clientWidth + overflow.offsetWidth);
     overflow.hidden = !layout.includes('hidden');
     if (!overflow.hidden) layout = fitGroups(widths, groups.clientWidth);
+    groupTrack.toggleAttribute('data-fits',layout.every(mode=>mode==='inline'));
     groupViews.forEach(({ slot, frame, trigger }, index) => {
       const mode = layout[index]!;
       slot.dataset.officeGroup = mode;
@@ -340,7 +383,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       trigger.inert = mode !== 'compact';
     });
     if (groupPopup?.panel.isConnected && (groupPopup.anchor === overflow
-      ? overflow.hidden || !groupPopup.view.slot.inert : groupPopup.anchor.inert)) app.popups.close();
+      ? overflow.hidden || !groupPopup.view.slot.inert : groupPopup.anchor.inert)) app.popups.closeAll();
   }
 
   function openGroup(view: RibbonGroup, anchor: HTMLButtonElement): void {
@@ -397,7 +440,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   });
 
   function paint(): void {
-    if (groupPopup?.panel.isConnected) app.popups.close();
+    if (groupPopup?.panel.isConnected) app.popups.closeAll();
     const selected = activeTab();
     const active = document.activeElement;
     const refocus = tabs.contains(active);
@@ -431,7 +474,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       contents.append(...group.controls);
       frame.setAttribute('role', 'group');
       frame.setAttribute('aria-label', group.caption);
-      frame.append(contents, element('span', 'office-group-caption', group.caption));
+      const caption = element('span', 'office-group-caption', group.caption);
+      if (group.launcher) {
+        group.launcher.classList.add('office-launcher');
+        caption.append(group.launcher);
+      }
+      frame.append(contents, caption);
       const trigger = button(group.caption, () => openGroup(view, trigger), undefined, 'office-group-trigger');
       trigger.append(icon('chevron-down'));
       trigger.setAttribute('aria-haspopup', 'dialog');
@@ -456,7 +504,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     activate,
     dispose: () => {
       observer.disconnect();
-      if (groupPopup?.panel.isConnected) app.popups.close();
+      if (groupPopup?.panel.isConnected) app.popups.closeAll();
     },
   };
 }

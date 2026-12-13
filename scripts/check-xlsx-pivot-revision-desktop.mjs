@@ -97,6 +97,20 @@ export async function checkXlsxPivotRevision(context){
   await select('A1');
   await hit('show Insert ribbon outside the report','[role=tab][aria-label="插入"]');
   await until(()=>evaluate(ui('button[aria-label="透视字段筛选"]')+'?.disabled === true'),'ordinary cells have no pivot filter command');
+  await select('A3');
+  await hit('open the analysis context','[role=tab][aria-label="透视表分析"]');
+  await hit('open the docked field list','button[aria-label="字段列表"]:not(:disabled)');
+  const side='.sheet-pivot-dock';
+  await contains(side+' [role=status]','6 条缓存记录');
+  await evaluate('(()=>{const q='+ui(side+' input[aria-label="搜索字段"]')+'; q.value="Port";q.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  await until(()=>evaluate('document.querySelectorAll(".sheet-pivot-dock [data-pivot-field]:not([hidden])").length===1'),
+    'only the matching source field stays visible');
+  await select('B4');
+  await contains(side,'Port');
+  await shot('L112-pivot-fields');
+  await select('A1');
+  await until(()=>evaluate('!'+ui(side)),'the dock closes outside the report');
+  passed('XLSX-L-111','XLSX-L-112','XLSX-L-113');
   await layout();
   await valueOf(popup+' [data-pivot-axis="row"] select','');
   await contains(popup,'请保留行字段和值字段。');

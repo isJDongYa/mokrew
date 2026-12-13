@@ -72,7 +72,17 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.equal(await evaluate('document.documentElement.dataset.theme'),'dark');
   const headingFill = await evaluate(`getComputedStyle(${ui(cell('A1'))}).backgroundColor`);
   assert.equal(headingFill,'rgb(215, 235, 240)');
+  const chartSeries=async()=> {
+    const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'});
+    const drawings=content.workbook.sheets[0].drawings;
+    return drawings.find(item=>item.chart).chart.plots[0].series;
+  };
+  const visible=await chartSeries();
+  assert.deepEqual(visible[0].categories,['Morning','Evening']);
+  assert.deepEqual(visible.map(item=>item.values),[[10,30],[20,50]]);
+  assert.deepEqual(visible[1].sourceIndices,[0,2]);
   await shot('xlsx-46-authored-color-in-dark-mode');
+  passed('XLSX-L-101');
   passed('XLSX-V402');
 
   const searchOptions = reader + ' button[aria-label="工作表查找选项"]';
@@ -142,11 +152,20 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.ok(nodes.some(node=>node.role?.value === 'columnheader' && node.name?.value === 'B'));
   passed('XLSX-R027');
 
-  await select('B2:C5');
   const number = prefix => evaluate(ui('[data-summary=' + prefix + ']') + '?.dataset.value');
+  await select('B2:C4');
+  await until(async()=>await number('numeric')==='4' && await number('count')==='4' && await number('sum')==='110',
+    'hidden rows are excluded by default');
+  assert.equal(await number('average'),'27.5');
+  await shot('xlsx-L038-visible-summary');
+  await select('B2:C5');
+  await until(async()=>await number('count')==='5' && await number('sum')==='110','Pending only adds to nonblank count');
+  await evaluate("document.querySelector('.worksheet-summary').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:500}))");
+  await hit('include hidden rows in the same selection','[role^=menuitem][aria-label="只统计可见单元格"]');
   await until(async () => await number('count') === '7' && await number('sum') === '230', 'selection stats read the complete native range');
   assert.ok(Math.abs(Number(await number('average')) - 230/6) < 1e-9);
-  passed('XLSX-R028');
+  passed('XLSX-R028','XLSX-L-038');
+  await select('B2:C5');
   const clipboardMatch = expected => until(() => evaluate('navigator.clipboard.readText().then(value => value === ' + JSON.stringify(expected) + ')'),
     'clipboard contains physically selected workbook data');
   await key('c',2);
@@ -170,6 +189,28 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait(formula,'editing formula bar');
   await wait(activeCell('D62'),'editing retains the preview selection');
   assert.ok(Math.abs(await evaluate(ui(scroller) + '.scrollTop') - readScroll) < 2);
+  await select('B2:C4');
+  await until(async()=>await number('sum')==='230'||await number('sum')==='110','summary restored on entering edit mode');
+  const setVisible=async()=>{
+    await evaluate("document.querySelector('.worksheet-summary').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:500}))");
+    await hit('toggle summary scope','[role^=menuitem][aria-label="只统计可见单元格"]');
+  };
+  const wasFull=await number('sum')==='230';
+  if (wasFull) await setVisible();
+  await select('B2');
+  await key('ArrowRight',8);
+  await key('ArrowDown',8);
+  await wait(activeCell('B2'),'extend while retaining B2');
+  for (const [action,modifiers,ref] of [['Tab',0,'C2'],['Tab',0,'B4'],['Enter',0,'C2'],['Tab',8,'B2']]) {
+    await key(action,modifiers);
+    await frame();
+    assert.equal(await value(nameBox),ref);
+    await wait(activeCell(ref),'active in B2:C4 '+ref);
+    await until(async()=>await number('count')==='4' && await number('sum')==='110','range still spans both visible rows');
+  }
+  await shot('xlsx-L039-wrap');
+  passed('XLSX-L-039');
+  if (wasFull) await setVisible();
   await select('B4');
   await pressEnter(formula,'34');
   await until(async () => await text(cell('B4')) === '34', 'editing native B4 updates the grid');
@@ -246,7 +287,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await hit('select native Data ribbon tab',tab('data'));
   await wait(tool('排序'),'Data tab exposes native sorting actions');
   assert.equal(await evaluate(ui(tab('data')) + '.getAttribute("aria-selected")'),'true');
-  await mouseClick(tool('排序'));
+  await mouseClick(tool('排序选项'));
   const scope = menu('仅排序 B4');
   await until(() => evaluate('Boolean('+ui(scope)+' || '+ui('.form-popover input[aria-label="区域"]')+')'),
     'the wide Dock presents the applicable sort scope');
@@ -286,6 +327,30 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await until(() => evaluate(`${ui(tab('drawing'))}?.getAttribute('aria-selected') === 'true' && ${ui(chart)}?.classList.contains('office-active-object')`),
     'chart selection brings native chart ribbon to the foreground');
   passed('XLSX-E006','XLSX-U011');
+  await mouseClick(chart+'.office-active-object .sheet-chart-shortcuts button[aria-label="选择数据"]');
+  const sourceDialog='.sheet-chart-options[role="dialog"]';
+  await wait(sourceDialog,'selection shortcuts open chart data');
+  assert.equal(await evaluate(ui(sourceDialog+' input[aria-label="图表数据区域"]')+'.value'),"='Dispatch shifts'!$A$2:$C$4");
+  await wait(sourceDialog+' input[aria-label="Water intake"]','source lists the original first series');
+  await wait(sourceDialog+' input[aria-label="Return flow"]','source lists the second series');
+  await mouseClick(sourceDialog+' input[aria-label="Evening"]');
+  await shot('xlsx-L103-source');
+  await mouseClick(sourceDialog+' button[aria-label="取消"]');
+  assert.deepEqual((await chartSeries())[0].categories,['Morning','Evening']);
+  passed('XLSX-L-103','XLSX-L-107');
+  const showHidden=async()=>hit('toggle hidden data on selected chart',tool('显示隐藏数据'));
+  await showHidden();
+  await until(async()=> (await chartSeries())[0].categories.length===3,'include the hidden data on the chart');
+  assert.deepEqual((await chartSeries()).map(item=>item.values),[[10,40,34],[20,80,50]]);
+  await shot('xlsx-L102-include-hidden');
+  await mouseClick(chart);
+  await showHidden();
+  await until(async()=> (await chartSeries())[0].categories.length===2,'exclude the hidden record again');
+  await frame();
+  await wait(chart,'chart reappears after hidden-data edit');
+  if (!await evaluate(ui(chart)+'.classList.contains("office-active-object")')) await mouseClick(chart);
+  await wait(chart+'.office-active-object','selected chart retained after display changes');
+  passed('XLSX-L-102','XLSX-L-106');
   const initialWidth = await evaluate(ui('.office-center') + '.clientWidth');
   const grip = await xy('.word-properties-grip:not([hidden])');
   await pointer(grip,{x:grip.x-80,y:grip.y});
@@ -329,7 +394,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   }))()`;
   try {
     await hit('narrow workbook ribbon exposes group overflow','.document-ribbon .office-group-overflow:not([hidden])');
-    await hit('open the omitted Editing group',menu('编辑'));
+    await hit('open the omitted data commands',menu('数据操作'));
     await hit('execute Find from the narrow overflow menu',narrowFind);
   } catch (cause) {
     await shot('xlsx-46-narrow-ribbon-action-state');
@@ -413,8 +478,11 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await wait(format,'custom format opens from the narrow Dock');
   assert.equal(await value(format),'0.00');
   await key('Escape');
-  await narrowControl('字体','字体','select');
+  await mouseClick(await narrowControl('字体','字体','button.sheet-format-picker'));
+  await wait('.sheet-format-list input[role="combobox"]','font search opens from the narrow Dock');
   await key('Escape');
+  await until(()=>evaluate('!document.querySelector(".sheet-format-list")'),'Escape cancels the font search');
+  if (await evaluate('Boolean(document.querySelector(".office-group-popup"))')) await key('Escape');
   await narrowControl('对齐','居中');
   await key('Escape');
   assert.equal(await value(nameBox),'B4');
@@ -560,9 +628,13 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
         rightSpace: heading.right - digits.right,
         rowOffset: row.getBoundingClientRect().top - cell.top,
         columnOffset: column.getBoundingClientRect().left - cell.left,
+        x:cell.x, headerX:column.getBoundingClientRect().x, rowWidth:heading.width,
+        scrollLeft:${ui(scroller)}.scrollLeft, scrollWidth:${ui(scroller)}.scrollWidth,
+        table:${ui(activeCell(far))}.closest('table').style.cssText, columnStyle:column.style.cssText,
         insideViewport: digits.top >= scroll.top && digits.bottom <= scroll.bottom,
       };
     })()`);
+    console.log('XLSX-L-037',JSON.stringify(geometry));
     assert.equal(geometry.row, '1048576');
     assert.equal(geometry.column, 'XFD');
     assert.ok(geometry.leftSpace >= 1 && geometry.rightSpace >= 1 && geometry.insideViewport,

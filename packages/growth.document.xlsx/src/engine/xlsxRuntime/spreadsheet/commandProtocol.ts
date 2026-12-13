@@ -40,7 +40,7 @@ import { applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEd
 import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCopyChartEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
     applyXlsxSetChartCategoryAxisEdit, applyXlsxSetChartTrendlineEdit, applyXlsxSetChartTypeEdit, applyXlsxSetDrawingAnchorEdit,
     applyXlsxUpdateChartSeriesEdit, applyXlsxInsertDrawingShapeEdit, applyXlsxRefreshChartCachesEdit, applyXlsxRefreshWorksheetChartsEdit,
-    applyXlsxReplaceDrawingImageEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit, applyXlsxSetDrawingRotationEdit } from './spreadsheetDrawingEditor.js';
+    applyXlsxReplaceDrawingImageEdit, applyXlsxSetShapeTextEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit, applyXlsxSetDrawingRotationEdit } from './spreadsheetDrawingEditor.js';
 import { applyXlsxAddThreadedCommentEdit, applyXlsxDeleteThreadedCommentEdit, applyXlsxSetThreadedCommentDoneEdit } from './threadedCommentEditor.js';
 import { disableXlsxExternalRefresh } from './advancedDataEditor.js';
 import { applyXlsxAutoFitColumnsEdit, applyXlsxAutoFitRowsEdit } from './layoutMetrics.js';
@@ -236,6 +236,7 @@ register('sheet.setFormControlLink',direct(editXlsxCheckbox),{invalidatesCalcula
 register('sheet.setFormCheckboxState',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 for (const kind of ['sheet.addShape','sheet.addTextBox','sheet.addWordArt']) register(kind,direct(applyXlsxInsertDrawingShapeEdit));
 register('sheet.replaceDrawingImage', direct(applyXlsxReplaceDrawingImageEdit));
+register('sheet.setShapeText',direct(applyXlsxSetShapeTextEdit));
 register('sheet.setDrawingAlternativeText', direct(applyXlsxSetDrawingAlternativeTextEdit));
 register('sheet.addChart', direct(applyXlsxAddChartEdit));
 register('sheet.moveChartToSheet', direct(applyXlsxMoveChartToSheetEdit));
@@ -247,7 +248,7 @@ register('sheet.refreshWorksheetCharts', direct(applyXlsxRefreshWorksheetChartsE
 register('sheet.setChartType', direct(applyXlsxSetChartTypeEdit));
 register('sheet.setChartCategoryAxis', direct(applyXlsxSetChartCategoryAxisEdit));
 register('sheet.setChartTrendline', direct(applyXlsxSetChartTrendlineEdit));
-for (const kind of ['sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend',
+for (const kind of ['sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartAppearance', 'sheet.setChartSelection',
     'sheet.setChartDataLabels', 'sheet.setChartErrorBars']) register(kind, direct(applyXlsxChartPresentationEdit));
 register('sheet.setDrawingAnchor', direct(applyXlsxSetDrawingAnchorEdit));
 register('sheet.setDrawingRotation', direct(applyXlsxSetDrawingRotationEdit));

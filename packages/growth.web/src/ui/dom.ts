@@ -108,10 +108,11 @@ export class Popups {
   constructor(readonly host: HTMLElement) {
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
+      // A passive hover hint must not consume Escape intended for the focused editor.
+      this.hideHint();
       if (this.layers.length) {
         event.preventDefault(); event.stopPropagation(); this.close(true);
       }
-      this.hideHint();
     }, { capture: true });
     document.addEventListener('pointerover', event => {
       if (event.pointerType === 'mouse') this.scheduleHint(event.target, 450);

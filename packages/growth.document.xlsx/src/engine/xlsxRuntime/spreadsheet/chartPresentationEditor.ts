@@ -4,7 +4,7 @@ type XmlName = { localName: string; namespaceUri: string; qualifiedName: string;
 type Element = { kind: 'element'; name: XmlName; attributes: { name: XmlName; value: string }[]; children: XmlNode[] };
 type XmlNode = Element | { kind: 'text' | 'cdata' | 'comment' | 'processing-instruction'; value?: string };
 type ChartContext = { ns: string; prefix: string; root: Element; area: Element };
-type Edit = { kind: string; axisId?: string; seriesIndex?: number; secondary?: boolean;
+type Edit = { kind: string; visibleOnly?:boolean; blanks?:string; axisId?: string; seriesIndex?: number; secondary?: boolean;
   minimum?: number | null; maximum?: number | null; position?: string; showValue?: boolean;
   showCategory?: boolean; amount?: number; endCaps?: boolean };
 
@@ -98,6 +98,14 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       throw new Error('XLSX value axis maximum must be greater than its minimum');
     if (edit.maximum !== undefined) replace(scaling, 'max', edit.maximum === null ? undefined : node('max', edit.maximum), ['min', 'extLst']);
     if (edit.minimum !== undefined) replace(scaling, 'min', edit.minimum === null ? undefined : node('min', edit.minimum), ['extLst']);
+    return;
+  }
+  if (edit.kind==='sheet.setChartDisplay') {
+    const container=child(root,'chart');
+    if (!container||typeof edit.visibleOnly!=='boolean'||!edit.blanks||!['gap','zero','span'].includes(edit.blanks))
+      throw new Error('Invalid chart display settings');
+    replace(container,'plotVisOnly',node('plotVisOnly',edit.visibleOnly?'1':'0'),['dispBlanksAs','showDLblsOverMax','extLst']);
+    replace(container,'dispBlanksAs',node('dispBlanksAs',edit.blanks),['showDLblsOverMax','extLst']);
     return;
   }
   if (edit.kind === 'sheet.setChartLegend') {

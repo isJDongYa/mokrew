@@ -177,7 +177,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   const initialRevision=(await status()).revision;
   await mouseClick(gridCell('C4'));
   await mouseClick('.worksheet-column-heads [data-axis="column"][data-index="3"]');
-  await hit('plan a sort from the whole C column',button('排序'));
+  await hit('plan a sort from the whole C column',button('排序选项'));
   await wait(action('仅排序 C3:C5'),'the whole-column choice shows its actual used rows');
   await hit('choose the authored filter range',action('扩展到 A3:E5'));
   await until(()=>evaluate(ui(field('区域'))+'?.value === "A3:E5" && '+ui(field('区域内列号'))+'?.value === "3"'),
@@ -189,7 +189,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await show('Priority ledger','A1','Outbound priority ledger');
   await data();
   await mouseClick(gridCell('B4'));
-  await hit('plan a single-cell sort',button('排序'));
+  await hit('plan a single-cell sort',button('排序选项'));
   await wait(action('扩展到 A3:E8'),'an occupied neighbor is included in the proposed expansion');
   await shot('xlsx-visual-115-single-cell-sort-scope');
   await hit('keep the original single-cell scope',action('仅排序 B4'));
@@ -208,7 +208,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await waitForForm();
 
   await pressEnter(nameBox,'A3:D8');
-  await hit('open numeric single-column sort',button('排序'));
+  await hit('open numeric single-column sort',button('排序选项'));
   await hit('keep the record range and leave adjacent notes in place',action('仅排序 A3:D8'));
   await until(()=>evaluate(ui(field('区域'))+'?.value === "A3:D8" && '+ui(field('首行为标题'))+'?.value === "yes"'),
     'the original record scope and header row are visible');
@@ -330,15 +330,16 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await mouseClick(gridCell('C5'));
   const tableRevision = (await status()).revision;
   const tableBytes = readFileSync(join(project,tableFixture));
-  await hit('start sorting from the declared ReviewRecords table',button('排序'));
+  await hit('start sorting from the declared ReviewRecords table',button('排序选项'));
   await hit('choose the table without extending past its boundaries',action('扩展到 A3:F21'));
   await until(()=>evaluate(ui(field('区域'))+'?.value === "A3:F21" && '+ui(field('区域内列号'))+'?.value === "3" && '
     +ui(field('首行为标题'))+'?.value === "yes"'),'the structured table has its declared boundaries, selected key and header');
   await shot('xlsx-visual-115-structured-table-sort-scope');
   await hit('attempt to sort the table with authored review objects',form+' button[type=submit]');
-  await until(()=>evaluate(ui('#notice')+'?.textContent.includes("批注对象")'),
-    'sorting a range with independent review objects displays the supported limit');
-  assert.equal((await status()).revision,tableRevision);
+  await until(async()=> (await status()).revision!==tableRevision,'the table sort includes authored comments');
+  await until(()=>evaluate('Boolean('+ui(gridCell('F4')+' .worksheet-review-marker')+')'),
+    'the existing comment remains attached to the first record');
+  await shot('sort-native-review-result');
   assert.deepEqual(readFileSync(join(project,tableFixture)),tableBytes);
   await escape();
   passed('XLSX-P108','XLSX-P148','XLSX-P149','XLSX-P150','XLSX-P151','XLSX-P152','XLSX-P154','XLSX-E187','XLSX-E188','XLSX-E189');

@@ -70,7 +70,7 @@ export function create(drawing?: CanvasEnvironment) {
         if (!value.native?.readWorkbookView) throw new Error('当前工作簿 AST 不可用');
         return value.native.readWorkbookView(request);
       }
-      if (request.view === 'selection-locate' || request.view === 'print-break-preview') {
+      if (request.view === 'selection-locate' || request.view === 'table-style-preview' || request.view === 'conditional-scale' || request.view === 'print-break-preview' || request.view === 'print-band-preview') {
         return value.native?.readWorkbookView?.(request);
       }
       if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);

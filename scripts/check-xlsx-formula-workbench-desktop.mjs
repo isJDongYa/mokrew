@@ -301,9 +301,9 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   const calculationStatus = '.worksheet-calculation-status';
   const calcState = state => until(()=>evaluate(ui(calculationStatus)+'?.dataset.state === '+JSON.stringify(state)),
     'the native calculation status is '+state);
-  const summary = async expected => {
+  const summary = async (expected,metric='sum') => {
     await pressEnter(names,'C4,C6');
-    await until(()=>evaluate(ui('.worksheet-summary:not([hidden]) [data-summary="sum"]')+'?.dataset.value === '+JSON.stringify(String(expected))),
+    await until(()=>evaluate(ui('.worksheet-summary:not([hidden]) [data-summary="'+metric+'"]')+'?.dataset.value === '+JSON.stringify(String(expected))),
       'the status total uses the visible calculated revision '+expected);
   };
   const history = label => hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
@@ -339,7 +339,10 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await edited('B5','50');
   await result('55');
   await calcState('pending');
-  await summary(79);
+  await pressEnter(names,'C4,C6');
+  await until(()=>evaluate(ui('.worksheet-summary:not([hidden]) [data-summary="unavailable"]')+'?.dataset.value === "2"'),
+    'pending manual formula caches are identified and excluded from current totals');
+  await summary(79,'cached');
   await shot('xlsx-visual-109-pending-manual-caches');
   await history('撤销');
   await edited('B5','28');
@@ -350,7 +353,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await calcState('pending');
   await hit('recalculate only the visible worksheet',control('重算当前工作表'));
   await result('77');
-  await summary(101);
+  await summary(101,'cached');
   await calcState('pending');
   await edited('B5','50');
   await pick('B5');
@@ -365,7 +368,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await calcState('manual');
   await history('撤销');
   await result('77');
-  await summary(101);
+  await summary(101,'cached');
   await calcState('pending');
   await history('重做');
   await result('88');

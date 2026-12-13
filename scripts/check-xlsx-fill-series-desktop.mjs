@@ -4,7 +4,10 @@ import {join} from 'node:path';
 import {unzipSync} from 'fflate';
 
 const fixture = 'xlsx-57-retention-fill-series.xlsx';
+const dispatch='xlsx-46-retention-grid-workbench.xlsx';
 export const xlsxFillSeriesFixtures = [fixture];
+export const dispatchFillFixtures = [dispatch];
+export const checkDispatchFill = context => checkXlsxFillSeries(context,true);
 const grid = '.worksheet-grid:not([hidden])';
 const cell = ref => grid+' td[data-cell='+JSON.stringify(ref)+']';
 const handle = grid+' .worksheet-fill-handle:not([hidden])';
@@ -15,7 +18,7 @@ const selector = title => form+' [aria-label='+JSON.stringify(title)+']';
 const sheetTab = title => '.worksheet-tab[aria-label='+JSON.stringify(title)+']';
 
 export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,project,
-  savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed,mouseClick,gridValue}) {
+  savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed,mouseClick,gridValue},dispatchOnly=false) {
   const wait = (selector,caption) => until(()=>evaluate('Boolean('+ui(selector)+')'),caption);
   const history = caption => hit(caption,'.office-quick-actions button:not(:disabled)[aria-label='+JSON.stringify(caption)+']');
   const shown = (ref,value) => until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(String(value))),ref+' renders '+value);
@@ -80,6 +83,39 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
   },'the grid displays the current native revision');
 
   await resize(1710,1000);
+  if (dispatchOnly) {
+    await openOffice(dispatch,grid);
+    await hit('edit two adjacent series','.document-mode[aria-label="编辑"]');
+    await wait(name,'edit Dispatch');
+    const source=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+    await drag('B6:C6','C9',()=>shot('L093-drag'));
+    const pair=async(a,b,total)=>{
+      await shown('B9',a);
+      await shown('C9',b);
+      await shown('B6',16);
+      await shown('C6',14);
+      await until(()=>evaluate(ui('[data-summary=sum]')+'?.dataset.value==='+JSON.stringify(String(total))),'sum '+total);
+      assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,source.cursor+1);
+    };
+    await pair(19,17,132);
+    await shot('L093-series');
+    for(const mode of ['复制单元格','填充序列']){
+      await hit('change gesture result','.worksheet-fill-options:not([hidden])');
+      await hit(mode,'[role=menuitemradio][aria-label='+JSON.stringify(mode)+']');
+      if (mode==='复制单元格') {
+        await pair(16,14,120);
+        await shot('L094-repeat');
+      } else await pair(19,17,132);
+    }
+    await history('撤销');
+    await until(()=>evaluate(ui(name)+'?.value==="B6:C6"'),'restore the two-cell seed');
+    await shown('B6',16);
+    await shown('C6',14);
+    assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,source.cursor);
+    await shot('L093-undo');
+    passed('XLSX-L-093','XLSX-L-094');
+    return;
+  }
   await openOffice(fixture,grid);
   await hit('edit the native series workbook','.document-mode[aria-label="编辑"]');
   await wait(name,'editing mode is ready');

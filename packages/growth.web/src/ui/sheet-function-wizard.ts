@@ -4,6 +4,7 @@ import { button, element, textButton } from './dom.js';
 type Preview = {value?:string; error?:string; invalid?:boolean; pending?:string; volatile?:boolean};
 type Options = {
   formula:string;
+  category?:string;
   signal:AbortSignal;
   label:(zh:string,en:string)=>string;
   preview:(formula:string,args:string[],signal:AbortSignal)=>Promise<{args?:Preview[];result?:Preview}>;
@@ -12,7 +13,7 @@ type Options = {
 };
 const functions = [...XLSX_FORMULA_FUNCTION_CATALOG,
   {name:'TEXT',category:'text',minimumArguments:2,maximumArguments:2,summary:'Format a value as text'}];
-const names:Record<string,string[]> = {
+export const names:Record<string,string[]> = {
   MAXIFS:['最大所在区域'], MINIFS:['最小所在区域'], SUMIFS:['求和区域'], AVERAGEIFS:['平均区域'],
   SUMIF:['区域','条件','求和区域'],COUNTIF:['区域','条件'],AVERAGEIF:['区域','条件','平均区域'],
   AGGREGATE:['函数编号','选项','引用或数组','引用或 k'], TAKE:['数组','行数','列数'],
@@ -105,6 +106,14 @@ export function openSheetFunctionWizard(options:Options) {
     const query=element('input','sheet-function-search');
     query.placeholder=label('搜索函数名称或用途','Find a function by name or purpose');
     query.setAttribute('aria-label',query.placeholder);
+    const category=element('select','sheet-function-category');
+    category.setAttribute('aria-label',label('函数类别','Category'));
+    category.add(new Option(label('全部函数','All functions'),''));
+    for (const id of new Set(functions.map(fn=>fn.category))) {
+      const labels:Record<string,string>={math:'数学',statistical:'统计',statistics:'统计',logical:'逻辑',date:'日期与时间',text:'文本',lookup:'查找与引用',financial:'财务',engineering:'工程',information:'信息',database:'数据库',compatibility:'兼容性'};
+      category.add(new Option(label(labels[id]??id,id),id));
+    }
+    category.value=options.category??'';
     const matches=element('select','sheet-function-matches');
     matches.size=9;
     matches.setAttribute('aria-label',label('选择函数','Select function'));
@@ -112,12 +121,15 @@ export function openSheetFunctionWizard(options:Options) {
     function describe() {
       const fn=functions.find(f=>f.name===matches.value);
       ok.disabled=!fn;
-      hint.textContent=fn?label(descriptions[fn.name] ?? fn.summary,fn.summary):label('未找到匹配的函数','No matches');
+      const parameters=fn?names[fn.name]??Array.from({length:Math.min(4,fn.maximumArguments)},(_,i)=>label('参数','Argument ')+(i+1)):[];
+      hint.textContent=fn?fn.name+'('+parameters.map((value,i)=>i<fn.minimumArguments?value:'['+value+']').join(', ')+
+        (fn.maximumArguments>parameters.length?', …':'')+') · '+label(descriptions[fn.name] ?? fn.summary,fn.summary):label('未找到匹配的函数','No matches');
     }
     function filter() {
       const term=query.value.trim().toUpperCase();
       matches.replaceChildren();
       for (const fn of functions) {
+        if (category.value && category.value!==fn.category) continue;
         const purpose=descriptions[fn.name] ?? '';
         if (![fn.name,fn.summary.toUpperCase(),purpose].some(s=>s.includes(term))) continue;
         matches.append(new Option([fn.name,label(purpose,fn.summary)].filter(Boolean).join('   ·   '),fn.name));
@@ -128,7 +140,8 @@ export function openSheetFunctionWizard(options:Options) {
     matches.onchange=describe;
     matches.ondblclick=()=>{if (!ok.disabled) accept?.()};
     query.oninput=filter;
-    body.replaceChildren(query,matches,hint);
+    category.onchange=filter;
+    body.replaceChildren(category,query,matches,hint);
     accept=()=>edit(matches.value,[]);
     filter();
     query.focus();
@@ -146,7 +159,11 @@ export function openSheetFunctionWizard(options:Options) {
     function trial() {
       stopPreview();
       ok.disabled=true;
-      const args=inputs.map(input=>input.value.trim());
+      const args=inputs.map(input=>{
+        const raw=input.value.trim();
+        if (input.dataset.criterion && /^[\p{L}][\p{L} _-]*$/u.test(raw) && !/^(true|false)$/iu.test(raw)) return '"'+raw+'"';
+        return raw;
+      });
       while (args.length>required && !args.at(-1)) args.pop();
       const formula='='+name+'('+args.join(',')+')';
       expression.textContent=formula;
@@ -197,6 +214,8 @@ export function openSheetFunctionWizard(options:Options) {
       const field=element('input');
       field.value=initial[index] ?? '';
       field.setAttribute('aria-label',caption);
+      if (isCondition) field.dataset.criterion='true';
+      field.required=index<required;
       field.spellcheck=false;
       field.autocomplete='off';
       field.oninput=trial;
@@ -239,7 +258,7 @@ export function openSheetFunctionWizard(options:Options) {
           trial();
         };
       },'locate','sheet-function-pick');
-      const labelNode=element('label','',caption);
+      const labelNode=element('label','',caption+(index<required?' *':label('（选填）',' (optional)')));
       labelNode.append(field);
       inputs.push(field);
       outputs.push(out);

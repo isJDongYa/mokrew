@@ -51,7 +51,8 @@ export async function checkXlsxPivotLinked({ openOffice, reopenSavedOffice, save
       const plot = ${canvas}, context = plot.getContext('2d');
       return [Math.round(plot.width * .31), Math.round(plot.width * .746)].map(column =>
         Array.from({length:plot.height-50}, (_,row) => context.getImageData(column,row + 40,1,1).data)
-          .filter(([r,g,b]) => r < 115 && g > r + 20 && b > g + 20).length);
+          // The authored series fill in this fixture is sRGB 297B80.
+          .filter(([r,g,b]) => r===41 && g===123 && b===128).length);
     })()`);
     assert.ok(bars[0] > 100 && bars[1] > bars[0] * 1.4 && bars[1] < bars[0] * 1.6, 'painted column ratio 300:450, observed ' + bars);
     await shot('xlsx-63-native-pivot-chart-' + suffix);

@@ -13,6 +13,17 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
   let controller: AbortController | undefined;
   let view: ReturnType<typeof mountSheetView> | undefined;
   let comparingIndex: number | undefined;
+  let linked=false;
+  function peers(){
+    const left=[...center.querySelectorAll<HTMLElement>('.worksheet-grid:not([hidden]) .worksheet-scroll')]
+      .find(el=>!el.closest('.worksheet-companion'));
+    const right=viewport?.querySelector<HTMLElement>('.worksheet-grid:not([hidden]) .worksheet-scroll');
+    return {left,right};
+  }
+  function reset(){
+    const {left,right}=peers();
+    if(left&&right)right.scrollTo(left.scrollLeft,left.scrollTop);
+  }
   const sheetId = (index:number) => {
     const sheet = options.sheets[index];
     return sheet && (!sheet.kind || sheet.kind === 'worksheet') ? sheet.id : undefined;
@@ -20,6 +31,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
   function close(): void {
     controller?.abort();
     controller = undefined;
+    linked=false;
     viewport?.remove();
     viewport = undefined;
     view = undefined;
@@ -40,6 +52,19 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     localStorage.setItem(key,kind);
     const abort = new AbortController();
     controller = abort;
+    const mirrored=new WeakMap<HTMLElement,[number,number]>();
+    center.addEventListener('scroll',event=>{
+      if(!linked||!(event.target instanceof HTMLElement)||!event.target.matches('.worksheet-scroll'))return;
+      const source=event.target;
+      const {left,right}=peers();
+      const dest=source===left?right:source===right?left:undefined;
+      if(!dest)return;
+      const previous=mirrored.get(source);
+      mirrored.delete(source);
+      if(previous&&previous[0]===source.scrollLeft&&previous[1]===source.scrollTop)return;
+      dest.scrollTo(source.scrollLeft,source.scrollTop);
+      mirrored.set(dest,[dest.scrollLeft,dest.scrollTop]);
+    },{capture:true,signal:abort.signal});
     const caption = officeLabel(app, kind === 'compare' ? ['对照工作表','Comparison sheet'] : ['第二视图','Second view']);
     const panel = element('section','worksheet-companion');
     panel.setAttribute('aria-label',caption);
@@ -81,6 +106,10 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
   options.signal.addEventListener('abort',close,{once:true});
   return {
     open,
+    linked:()=>linked,
+    canLink:()=>!!viewport,
+    toggle(){linked=!linked;if(linked)reset()},
+    reset,
     primaryChanged() { view?.refreshComparison() },
     restoreViewport() { view?.restoreViewport() },
     compareTo(own:string) {

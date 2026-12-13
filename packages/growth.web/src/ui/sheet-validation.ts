@@ -1,3 +1,5 @@
+import type { RangePicker } from './sheet-page-setup.js';
+import { gridPickButton } from './sheet-tool-controls.js';
 import { button, element, field, icon, input } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Workbench } from './web.js';
@@ -27,7 +29,9 @@ function options(values: [string, string][], current: string, name: string) {
 }
 
 export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
-  rule: SheetValidationRule | undefined, apply: (command: Fields) => Promise<void>): void {
+  rule: SheetValidationRule | undefined, apply: (command: Fields) => Promise<void>,
+  pick:RangePicker, quick=false, rules:SheetValidationRule[]=[], cell=range,
+  inspect?:(fields:Fields)=>Promise<Fields>): void {
   const localized = (zh: string, en: string) => label(app, zh, en);
   const panel = element('div', 'menu form-popover sheet-validation-dialog');
   panel.setAttribute('role', 'dialog');
@@ -46,6 +50,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     const node = element('input');
     node.type = 'checkbox';
     node.checked = value;
+    node.setAttribute('aria-label',caption);
     const box = element('label', 'sheet-validation-checkbox');
     box.append(node, element('span', '', caption));
     return { node, field: box };
@@ -113,6 +118,8 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
   tabs.append(...tabButtons);
   tabButtons.forEach(tab => tab.setAttribute('role', 'tab'));
   function refresh() {
+    for (const node of [promptTitle.node,prompt.node]) node.disabled=!showPrompt.node.checked;
+    for (const node of [errorStyle,errorTitle.node,error.node]) node.disabled=!showError.node.checked;
     const list = type.value === 'list';
     const custom = type.value === 'custom';
     const measure = !list && !custom && type.value !== 'none';
@@ -124,6 +131,8 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
       ? localized('用逗号分隔候选项。', 'Separate choices with commas.')
       : localized('例如 $K$5:$K$7 或 InspectionMethods。', 'For example, $K$5:$K$7 or InspectionMethods.');
   }
+  showPrompt.node.addEventListener('change', refresh);
+  showError.node.addEventListener('change', refresh);
   type.addEventListener('change', refresh);
   listMode.addEventListener('change', refresh);
   operator.addEventListener('change', refresh);
@@ -133,10 +142,61 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
   const submit = element('button', 'primary-button', app.tr('confirm'));
   submit.type = 'submit';
   const close = button(app.tr('cancel'), () => app.popups.close(true));
+  if (rule) footer.append(button(localized('清除规则','Clear rule'),()=>{
+    type.value='none';
+    chooseTab(0);
+    refresh();
+    status.textContent=localized('确认后仅清除验证规则，保留数据和样式。','Confirm to remove the validation rule and keep the data and formatting.');
+  }));
+  const same=rules.filter(item=>rule && item.id!==rule.id && item.type===rule.type && item.operator===rule.operator &&
+    item.formula1===rule.formula1 && item.formula2===rule.formula2 && item.listText===rule.listText && item.source===rule.source);
+  const all=check(localized('同时应用到相同条件的区域','Apply to identical validation rules'),false);
+  all.field.hidden=!same.length;
+  const only=check(localized('仅当前单元格','Only current cell')+' '+cell,false);
+  only.field.hidden=!rule || !inspect || rule.ranges.join(' ')===cell;
+  const scope=element('small','sheet-validation-impact');
+  const original=target.node.value;
+  function impact(){
+    const ranges=all.node.checked?same.flatMap(item=>item.ranges):[];
+    scope.textContent=localized('将影响 ','Applies to ')+[target.node.value,...ranges].join(', ');
+  }
+  function chooseScope(){
+    target.node.readOnly=only.node.checked;
+    all.node.disabled=only.node.checked;
+    if (only.node.checked) all.node.checked=false;
+    target.node.value=only.node.checked?cell:original;
+    selectTarget.disabled=only.node.checked;
+    impact();
+  }
+  only.node.onchange=chooseScope;
+  all.node.onchange=impact;
+  target.node.addEventListener('input',impact);
+  settings.append(only.field,all.field,scope);
+  impact();
+  const selectSource=gridPickButton(app,panel,listSource.node,onChange=>pick(ref=>{
+    const start=ref.lastIndexOf('!')+1;
+    onChange(ref.slice(0,start)+ref.slice(start).replace(/([A-Z]+)(\d+)/gu,'$$$1$$$2'));
+  }));
+  const selectTarget=gridPickButton(app,panel,target.node,pick);
+  const sync=()=>{selectSource.hidden=type.value!=='list'||listMode.value!=='reference'};
+  listSource.field.append(selectSource);
+  target.field.append(selectTarget);
+  listMode.addEventListener('change',sync);
+  type.addEventListener('change',sync);
+  sync();
+  if(quick && (!rule||rule.type==='list')) {
+    const toggle=button(localized('高级设置','Advanced'),()=>{
+      tabs.hidden=!tabs.hidden;
+      chooseTab(0);
+      toggle.textContent=tabs.hidden?localized('高级设置','Advanced'):localized('简易列表','Simple list');
+    });
+    tabs.hidden=true;
+    footer.append(toggle);
+  }
   footer.append(close, submit);
   form.append(tabs, ...panes.map(pane => pane.body), status, footer);
   panel.append(form);
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
     const ranges = target.node.value.trim().toUpperCase().split(/[\s,]+/u).filter(Boolean);
@@ -154,13 +214,21 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
       chooseTab(0);
       return;
     }
+    if (isList && listMode.value==='items') {
+      const items=source.split(',').map(value=>value.trim());
+      if (items.includes('')||new Set(items).size!==items.length) {
+        status.textContent=localized('请删除空项或重复项。','Remove blank or duplicate items.');
+        chooseTab(0);
+        return;
+      }
+    }
     if (formula1 && isList && listMode.value === 'items' && formula1.length > 257) {
       status.textContent = localized('候选项超过 255 字符，请使用区域来源。', 'Use a range source for lists longer than 255 characters.');
       chooseTab(0);
       return;
     }
     submit.disabled = true;
-    void apply({
+    const command:Fields=category==='none'&&rule?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule.id}:{
       kind: 'sheet.setDataValidation', sheetId, validationId: rule?.id,
       source: rule?.source === 'x14' || (isList && listMode.value === 'reference' && source.includes('!')) ? 'x14' : 'base',
       ranges, type: category, operator: operator.value, imeMode: rule?.imeMode, referenceState: rule?.referenceState,
@@ -169,12 +237,45 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
       prompt: prompt.node.value, showErrorMessage: showError.node.checked, errorStyle: errorStyle.value,
       errorTitle: errorTitle.node.value, error: error.node.value,
       ...(unchangedListExtension ? { listText: currentFormula } : { formula1 }), formula2,
-    }).then(() => { if (panel.isConnected) app.popups.close(true) }).catch(reason => {
+    };
+    const related=all.node.checked?same.map(item=>({...command,validationId:item.id,
+      ...(category==='none'?{}:{ranges:item.ranges,referenceState:item.referenceState,imeMode:item.imeMode})})):[];
+    try {
+      const single=only.node.checked;
+      const pending=[command,...related];
+      if (inspect && (single || isList && listMode.value==='reference' && source!==currentFormula)) {
+        form.inert=true;
+        if(isList && listMode.value==='reference' && source!==currentFormula) {
+          const info=await inspect({sourcePreview:source});
+          if (info.issue) {
+            chooseTab(0);
+            throw new Error(info.issue==='#NAME?'?localized('找不到此名称，请检查名称和作用域。','Unknown name. Check its spelling and scope.'):
+              localized('列表来源无效，请检查区域或循环引用。','Check the range or circular references.')+' '+info.issue);
+          }
+        }
+        if (single && rule) {
+          const plan=await inspect({splitValidationId:rule.id});
+          if (plan.remaining) {
+            pending.length=0;
+            pending.push(plan.remaining as Fields);
+            if (category!=='none') {
+              const anchor=plan.anchor as Fields;
+              for (const key of ['formula1','formula2'] as const) if(command[key]===rule[key])command[key]=anchor[key];
+              delete command.validationId;
+              pending.push(command);
+            }
+          }
+        }
+        if (!panel.isConnected) return;
+      }
+      await apply(pending.length>1?{kind:'document.batch',commands:pending}:pending[0]!);
+      if (panel.isConnected) app.popups.close(true);
+    } catch(reason) {
       if (panel.isConnected) {
         status.textContent = reason instanceof Error ? reason.message : String(reason);
         submit.disabled = false;
       }
-    });
+    } finally { form.inert=false }
   });
   chooseTab(0);
   refresh();

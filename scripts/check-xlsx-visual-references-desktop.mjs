@@ -28,7 +28,7 @@ export async function checkXlsxVisualReferences({activeDocument,call,evaluate,hi
   const marks = ()=>evaluate(`Array.from(${ui(mirror)}?.querySelectorAll('[data-sheet-reference-color]') ?? [],
     node=>[node.textContent,Number(node.dataset.sheetReferenceColor)])`);
   const terms = ['B4:D6','C5:E7','B4:D6','$B$4:$D$6','G5','H5','I5','J5','K5','L5','M5','N5'];
-  const expression = '=SUM('+terms.join(',')+')+N("'+'scroll '.repeat(38)+'")';
+  const expression = '=SUM('+terms.join(',')+')+N("'+'scroll '.repeat(64)+'")';
   const expected = terms.map((term,i)=>[term,[0,1,0,0,2,3,4,5,6,7,0,1][i]]);
   await resize(1500,920);
   await openOffice(filename,grid);
@@ -56,18 +56,21 @@ export async function checkXlsxVisualReferences({activeDocument,call,evaluate,hi
     await host.runtime.dispatch('settings.set',{values:{appearance:{theme:appearance}}});
     await until(()=>evaluate('document.documentElement.dataset.theme === '+JSON.stringify(appearance)),appearance+' chrome updates immediately');
     assert.deepEqual(await marks(),expected);
-    assert.equal(await evaluate(ui(nameBox)+'.value'),'D4');
+    assert.equal(await evaluate(ui(nameBox)+'.value'),'SUM');
+    assert.equal(await evaluate(ui(nameBox)+'.readOnly'),true);
+    assert.ok(await exists(cell('D4')+'.worksheet-active-cell'));
     assert.ok(await exists(overlap+'[data-active-reference][data-sheet-reference-color="0"]'));
     await shot('xlsx-visual-041-overlapping-references-'+appearance);
   }
   await evaluate(ui(bar)+'.scrollLeft='+ui(bar)+'.scrollWidth');
-  await until(()=>evaluate(`${ui(bar)}.scrollLeft > 600 && ${ui(mirror+' > span')}.style.transform.startsWith('translate(-')`),
+  await until(()=>evaluate(`${ui(bar)}.scrollLeft > 600 && Math.abs(new DOMMatrix(getComputedStyle(${ui(mirror+' > span')}).transform).m41 + ${ui(bar)}.scrollLeft)<1`),
     'horizontal scrolling updates the mirror position to the real textarea scroll');
   assert.deepEqual(await marks(),expected);
   assert.equal(await evaluate(ui(bar)+'.value'),expression);
   await key('Escape',27);
   await until(()=>evaluate('!'+ui(mirror)+' && !'+ui(grid+' [data-sheet-reference-color]')),'Escape removes all formula reference markings');
   assert.equal((await state()).revision,original.revision);
+  assert.equal(await evaluate(ui(nameBox)+'.value'),'D4');
   if (adjust) {
     const formula = expected=>until(()=>evaluate(ui(bar)+'?.value === '+JSON.stringify(expected)),expected+' remains in the actual draft control');
     const read = async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',

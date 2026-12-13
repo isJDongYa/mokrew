@@ -174,7 +174,7 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
   container.append(block);
 }
 
-function paintConditionalVisual(content: HTMLElement, visual: ConditionalVisual, pageScale: number): number {
+export function paintConditionalVisual(content: HTMLElement, visual: ConditionalVisual, pageScale: number): number {
   if (visual.kind === 'colorScale') return 0;
   const node = content.ownerDocument.createElement('span');
   if (visual.kind === 'dataBar') {

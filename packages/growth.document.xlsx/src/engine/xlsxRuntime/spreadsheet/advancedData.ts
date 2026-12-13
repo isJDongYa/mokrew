@@ -200,6 +200,8 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
             index, axis: getOoxmlAttribute(field, undefined, 'axis'), name: getOoxmlAttribute(field, undefined, 'name'),
             compact: booleanAttribute(field, 'compact', true), outline: booleanAttribute(field, 'outline', true),
             defaultSubtotal: booleanAttribute(field, 'defaultSubtotal', true),
+            subtotalTop: booleanAttribute(field,'subtotalTop',true), insertBlankRow:booleanAttribute(field,'insertBlankRow',false),
+            insertPageBreak:booleanAttribute(field,'insertPageBreak',false),
             subtotals: Object.freeze(subtotals.filter(name => booleanAttribute(field, name + 'Subtotal', false))),
             dataField: booleanAttribute(field, 'dataField', false), showAll: booleanAttribute(field, 'showAll', true),
             items: Object.freeze(items),

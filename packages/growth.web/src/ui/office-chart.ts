@@ -37,7 +37,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     return /^[\da-f]{6}$/iu.test(source) ? ['#' + source] : [];
   });
   const palette = customColors.length ? customColors : standardColors;
-  const source: Fields[] = plots.length ? plots.flatMap(plot => records(plot.series).map(series => ({
+  const source: Fields[] = plots.length ? plots.flatMap(plot => records(plot.series).filter(series=>!series.hidden).map(series => ({
     ...series, mode: plot.type, axisIds: plot.axisIds, dataLabels: chartDataLabelOptions(series, plot),
   }))) : records(chart.series);
   const blank = stringValue(chart.displayBlanksAs);
@@ -47,6 +47,10 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     return {
       index: typeof item.index === 'number' ? item.index : index,
       label: stringValue(item.name ?? item.title),
+      fillColor:stringValue(item.fillColor),lineColor:stringValue(item.lineColor),
+      pointLine:(n:number)=>stringValue(object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).lineColor),
+      shadow:(n:number)=>item.shadow===true||object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).shadow===true,
+      pointColor:(n:number)=>stringValue(object(object(item.pointColors)[String(Array.isArray(item.sourceIndices)?item.sourceIndices[n]:n)]).fillColor),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
       trendlines: readChartTrendlines(item.trendlines),
@@ -85,7 +89,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     let angle = -Math.PI / 2;
     for (const [index, value] of first.values.entries()) {
       const end = angle + Math.max(0, value) / total * Math.PI * 2;
-      context.fillStyle = palette[index % palette.length]!;
+      context.fillStyle = first.pointColor(index)||palette[index % palette.length]!;
       context.beginPath();
       context.moveTo(centerX,centerY);
       context.arc(centerX,centerY,radius,angle,end);
@@ -107,7 +111,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     context.font = '14px sans-serif';
     first.labels.slice(0, 12).forEach((label, index) => {
       const y = 60 + index * 19;
-      context.fillStyle = palette[index % palette.length]!;
+      context.fillStyle = first.pointColor(index)||palette[index % palette.length]!;
       context.fillRect(width * .65, y - 11, 12, 12);
       context.fillStyle = '#334052';
       context.fillText(label, width * .65 + 18, y, width * .33);
@@ -170,16 +174,18 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   context.beginPath(); context.rect(left - 2, top - 3, right - left + 4, bottom - top + 6); context.clip();
   for (const [line, item] of series.entries()) {
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
-    context.fillStyle = context.strokeStyle = palette[line % palette.length]!;
+    const fill=item.fillColor||palette[line%palette.length]!;
+    context.fillStyle=fill;
+    context.strokeStyle=item.lineColor||fill;
     const mode = plots.length > 1 ? item.mode : kind;
     if (mode.includes('line') || mode.includes('area')) {
-      const segments: { x: number; y: number }[][] = [];
+      const segments: { x: number; y: number; index:number }[][] = [];
       let segment: typeof segments[number] | undefined;
       for (const [index,value] of item.values.entries()) {
         if (item.missing.has(index)) { if (blank === 'gap') segment = undefined; continue }
         if (!segment) { segment = []; segments.push(segment) }
         const x = xAt(item,index),y=mapY(value);
-        segment.push({x,y});
+        segment.push({x,y,index});
         chartPoint(hits,item.index,index,item.labels[index],x-5,y-5,10,10);
       }
       for (const points of segments) {
@@ -201,7 +207,10 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
         for (const point of points.slice(1)) context.lineTo(point.x,point.y);
         context.stroke();
         for (const point of points) {
+          context.fillStyle=item.pointColor(point.index)||fill;
           context.beginPath(); context.arc(point.x,point.y,3.5,0,Math.PI*2); context.fill();
+          const outline=item.pointLine(point.index);
+          if(outline){context.save();context.strokeStyle=outline;context.stroke();context.restore()}
         }
       }
     } else {
@@ -209,7 +218,13 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       item.values.forEach((value,index)=>{
         const x=xAt(item,index)+(line-series.length/2)*bar,y=Math.min(mapY(baseline),mapY(value));
         const height=Math.abs(mapY(value)-mapY(baseline));
+        context.fillStyle=item.pointColor(index)||fill;
+        context.save();
+        if(item.shadow(index)) {context.shadowColor='#0005';context.shadowBlur=4;context.shadowOffsetX=2;context.shadowOffsetY=2}
         context.fillRect(x,y,bar,height);
+        const stroke=item.pointLine(index)||item.lineColor;
+        if(stroke){context.strokeStyle=stroke;context.strokeRect(x,y,bar,height)}
+        context.restore();
         if (!item.missing.has(index)) chartPoint(hits,item.index,index,item.labels[index],x,y,bar,height);
       });
     }
@@ -239,7 +254,7 @@ function plainLegend(context: CanvasRenderingContext2D, width: number, height: n
     const side = position === 'right' || position === 'left';
     const x = position === 'left' ? 14 : position === 'right' ? width - 104 : left + slot * index;
     const y = position === 'top' ? 40 : side ? 50 + index * 18 : height - 21;
-    context.fillStyle = palette[index % palette.length]!;
+    context.fillStyle = item.fillColor||palette[index % palette.length]!;
     context.fillRect(x, y, 11, 11);
     context.fillStyle = '#334052';
     context.fillText(item.label, x + 16, y + 9, side ? 84 : slot - 20);
@@ -267,8 +282,8 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
     context.fillText(String(Number(value.toPrecision(3))), x(value), bottom + 16);
   }
   for (const [number, item] of series.entries()) {
-    context.fillStyle = palette[number % palette.length]!;
     item.values.forEach((value,index)=>{
+      context.fillStyle=item.pointColor?.(index)||item.fillColor||palette[number%palette.length]!;
       const left=Math.min(x(0),x(value)),y=top+band*(index+.5)+(number-series.length/2)*bar;
       const width=Math.abs(x(value)-x(0));
       context.fillRect(left,y,width,bar);
@@ -314,7 +329,7 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
     context.fillText(String(Number(yValue.toPrecision(3))), left - 5, projectY(yValue) + 4);
   }
   for (const [index, item] of points.entries()) {
-    context.fillStyle = palette[index % palette.length]!;
+    context.fillStyle = series[index]?.fillColor||palette[index % palette.length]!;
     for (const point of item) {
       const x=projectX(point.x),y=projectY(point.y);
       context.beginPath();

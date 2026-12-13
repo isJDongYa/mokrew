@@ -142,12 +142,14 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   await until(()=>evaluate(ui(name)+'?.value === "D5:F5" && '+ui(formula)+'?.value === "=A2+B3"'),
     'the named range selects F5 as its active point and displays the formula');
   await key('Tab',9);
-  await until(()=>evaluate(ui(name)+'?.value === "D5:F5" && '+ui(formula)+'?.value === "9"'),
+  await until(()=>evaluate(ui(name)+'?.value === "D5" && '+ui(formula)+'?.value === "9"'),
     'Tab wraps to D5 and updates the active value without changing the range');
+  assert.equal(await evaluate('document.querySelectorAll(".worksheet-grid td[aria-selected=true]").length'),3);
   await key('Tab',9);
   await key('Tab',9);
-  await until(()=>evaluate(ui(name)+'?.value === "D5:F5" && '+ui(formula)+'?.value === "=A2+B3"'),
+  await until(()=>evaluate(ui(name)+'?.value === "F5" && '+ui(formula)+'?.value === "=A2+B3"'),
     'moving the active point to F5 updates the formula bar and retains the entire selected row');
+  assert.equal(await evaluate('document.querySelectorAll(".worksheet-grid td[aria-selected=true]").length'),3);
   await copy('F5');
   await choose('J7,L7');
   const split = '.sheet-paste-split';

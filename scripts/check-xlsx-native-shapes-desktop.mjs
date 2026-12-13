@@ -73,6 +73,15 @@ export async function checkXlsxNativeShapes({openOffice,reopenSavedOffice,saveDo
   await ready('.worksheet-formula-editing','mount edit mode');
   await insert('插入形状','B4',{'名称':shape.name,'形状':shape.geometry,'填充颜色':shape.fill});
   await positioned(shape,'B4');
+  await ready(selected(shape)+'.office-active-object','a new shape remains the active object');
+  await until(()=>evaluate('document.activeElement==='+ui(selected(shape))),'keyboard focus moves into the new shape');
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'x',code:'KeyX',windowsVirtualKeyCode:88});
+  await ready(selected(shape)+' textarea.sheet-shape-edit','first character goes to shape text');
+  assert.equal(await evaluate(ui(selected(shape)+' textarea.sheet-shape-edit')+'.value'),'x');
+  await shot('L149-object-text');
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(()=>evaluate('!'+ui(selected(shape)+' textarea.sheet-shape-edit')),'cancel returns to the object');
+  passed('XLSX-L-149');
   await insert('插入文本框','E4',{'名称':box.name,'文本框内容':box.text});
   await positioned(box,'E4');
   await insert('插入艺术字','C10',{'名称':art.name,'艺术字正文':art.text,'变形':art.preset,'文字颜色':art.color});

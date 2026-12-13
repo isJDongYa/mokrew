@@ -58,6 +58,8 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
     })()`);
   }
   async function dragTab(source,destination,copy=false) {
+    // Let the ribbon and status bar settle after a window resize before measuring screen coordinates.
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
     const start = await mousePoint(tab(source)), end = await pointer(tab(destination),.84);
     await call('Input.dispatchMouseEvent',{type:'mouseMoved',...start});
     await mouse('mousePressed',start,1,copy?1:0);
@@ -68,7 +70,7 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
       await wait(tabs+'[data-dragging='+(copy?'"copy"':'"move"')+'] '+tab(destination)+'[data-drop-side="after"]',
         'drag preview identifies the insertion point after '+destination);
     } catch (error) {
-      throw new Error(error.message+' · '+JSON.stringify({start,end,order:await displayedOrder(),interaction:await evaluate(
+      throw new Error(error.message+' · '+JSON.stringify({start,end,order:await displayedOrder(),at:await pointer(tab(source)),interaction:await evaluate(
         `({mode:${ui(tabs)}.dataset.dragging,label:${ui('.worksheet-tab-drop-preview')}?.textContent,scroll:${ui(tabs)}.scrollLeft})`)}),
       {cause:error});
     }
@@ -107,6 +109,15 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
   await until(async()=>await scrollTabs()>0,'the right arrow scrolls worksheet names');
   await mouseClick(arrow('向左滚动工作表标签'));
   await until(async()=>await scrollTabs()===0,'the left arrow returns to the initial worksheet names');
+  const priorJump=await status();
+  await mouseClick(arrow('最后一张工作表'));
+  await active('Range checks');
+  await until(async()=>await scrollTabs()>100,'jump to the last sheet exposes its tab');
+  await shot('L129-last');
+  await mouseClick(arrow('第一张工作表'));
+  await active('Averages');
+  await wait(cell('C62')+'.worksheet-active-cell','jump to the first sheet restores the active address');
+  assert.equal((await status()).revision,priorJump.revision);
   await pick('Range checks');
   await until(async()=>await scrollTabs()>100,'opening the last worksheet brings its tab into view');
   await locate('B2');
@@ -126,16 +137,13 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
   assert.equal(await evaluate(ui(grid)+'.clientWidth'),gridWidth);
   await mouseClick(rail);
   await until(()=>evaluate(ui(scroller)+'.scrollLeft > 50 && '+ui(rail)+'.scrollLeft > 50'),'the native footer rail and active grid scroll together');
-  await evaluate(`new Promise(resolve=>{
-    const node=${ui(rail)};
-    let previous=-1,frames=0;
-    function stable() {
-      frames = node.scrollLeft===previous ? frames+1 : 0;
-      previous=node.scrollLeft;
-      if (frames>=8) resolve(); else requestAnimationFrame(stable);
-    }
-    requestAnimationFrame(stable);
-  })`);
+  const positions=[];
+  await until(async()=>{
+    const point=await evaluate(`[${ui(rail)}.scrollLeft,${ui(scroller)}.scrollLeft,${ui(rail)}.getAttribute('aria-valuenow'),${ui(rail)}.clientWidth]`);
+    positions.push(point);
+    return positions.length>=6 && positions.slice(-6).every(([x,y])=>x===point[0] && Math.abs(x-y)<=1);
+  },'the worksheet and the bottom scroll bar settle at the same horizontal position')
+    .finally(()=>console.log('rail',JSON.stringify(positions.slice(-15))));
   await locate('B2');
   try {
     await until(()=>evaluate(ui(rail)+'.scrollLeft <= 1 && '+ui(scroller)+'.scrollLeft <= 1'),'locating the first scrolling cell returns the footer thumb');
@@ -180,7 +188,9 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
   await until(async()=>!(await order()).includes('Sheet7'),'undo removes only the newly added narrow-strip sheet');
   console.log('XLSX-078: the narrow-strip add button has independent pointer states, selects its default name, and reveals the new active sheet.');
 
+  await until(()=>evaluate('!'+ui(tab('Sheet7'))),'after undo the tab strip has repainted without Sheet7');
   await resize(1660,950);
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   await pick('Averages');
   await dragTab('Averages','Grades');
   await ordered('Grades','Averages');

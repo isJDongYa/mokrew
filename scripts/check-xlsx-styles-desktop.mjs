@@ -466,11 +466,25 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
     const id = await activeDocument();
     const initial = await host.runtime.dispatch('document.status', { id });
     await action();
-    await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > initial.revision && await test(), label);
+    try {
+      await until(async () => (await host.runtime.dispatch('document.status', { id })).revision > initial.revision && await test(), label);
+    }catch(e){
+      console.log(label,await paint('B9'),await evaluate(ui('.sheet-picker input')+'?.value'),await evaluate(ui(command(label))+'?.outerHTML'));
+      throw e;
+    }
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   };
   const choose = (label, value, test) => mutate(label, async () => {
     await until(() => evaluate('Boolean(' + ui(command(label)) + ')'), label + ' is available in the ribbon');
-    await valueOf(command(label), value);
+    await mouseClick(command(label));
+    const picker='.sheet-picker[role=dialog]';
+    const custom=label.endsWith('颜色');
+    const entry=picker+(custom?' .sheet-color-custom input':' input[role=combobox]');
+    await until(()=>evaluate('Boolean('+ui(entry)+')'),label+' is editable');
+    await evaluate(ui(entry)+'.select()');
+    await call('Input.insertText',{text:value});
+    if (custom) await hit('apply '+label,picker+' .sheet-color-custom button[type=submit]');
+    else for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   }, test);
   const toggle = (label, test) => mutate(label, () => hit(label, command(label)), test);
   const pick = (label, option, test) => mutate(option, async () => {
@@ -499,8 +513,7 @@ export async function checkXlsxStyles({ openOffice, activeDocument, reopenSavedO
   await selectCell('C9');
   const palette = (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.workbook;
   assert.ok(palette.namedStyles?.some(style => style.name === 'Coating approved'), 'the live workbench exposes this workbook’s named style');
-  assert.equal(await evaluate(`JSON.stringify([...document.querySelectorAll('.document-ribbon select')].map(item => [item.getAttribute('aria-label'), item.disabled, [...item.options].map(option => option.value)]))`).then(text =>
-    JSON.parse(text).find(([label]) => label === '单元格样式')?.[1]), false, 'the named style selector is enabled');
+  assert.equal(await evaluate(ui(command('单元格样式'))+'?.disabled'),false,'the named style gallery is enabled');
   await choose('单元格样式', 'Coating approved', async () => (await paint('C9')).family.includes('Georgia'));
   await pick('更多字体格式', '下标', async () => (await paint('C9')).script === 'subscript');
   await pick('文字方向', '向上旋转 45°', async () => (await paint('C9')).transform.includes('rotate(-45deg)'));

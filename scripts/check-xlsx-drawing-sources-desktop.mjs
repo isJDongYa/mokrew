@@ -22,6 +22,11 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
       const rect = item => item?.getBoundingClientRect();
       const picture=${ui(drawing('Four-band tile'))}, key=${ui(drawing('Calibration key'))}, group=${ui(drawing('Assembly group'))};
       const sizes=[rect(picture),rect(key),rect(group)], anchors=[rect(${ui(cell('B4'))}),rect(${ui(cell('A1'))}),rect(${ui(cell('F4'))})];
+      // The rotation handle transforms the outer drawing. The OOXML anchors
+      // describe the box before rotation, around that same center.
+      const g=sizes[2],w=parseFloat(group.style.width),h=parseFloat(group.style.height);
+      const cx=(g.left+g.right)/2,cy=(g.top+g.bottom)/2;
+      sizes[2]={left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2,width:w,height:h};
       const end=rect(${ui(cell('J11'))});
       const img=${ui(image)}, pictureRect=rect(img);
       const root=${ui(shape('Assembly group'))}, nested=${ui(shape('Offset subgroup'))}, patch=${ui(shape('Inspection patch'))};
@@ -30,7 +35,7 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
         to:[Math.round(sizes[2].right-end.left),Math.round(sizes[2].bottom-end.top)],
         modes:[picture,key,group].map(node=>node.dataset.anchorMode), names:[...root.children].map(node=>node.dataset.nativeShape),
         descendants:[...nested.children].map(node=>node.dataset.nativeShape), top:top?.closest('[data-native-shape]')?.dataset.nativeShape,
-        groupTransform:root.style.transform,nestedTransform:nested.style.transform,
+        groupTransform:group.style.transform,nestedTransform:nested.style.transform,
         image:[img.alt,img.title,Math.round(pictureRect.left-sizes[0].left),Math.round(pictureRect.width),img.parentElement.className],
         text:key.textContent, alt:key.querySelector('[role=img]')?.getAttribute('aria-label') };
     })()`);

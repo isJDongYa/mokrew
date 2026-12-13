@@ -3,6 +3,9 @@
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
 import { applyXlsxWorksheetEdit } from './editor.js';
 import { applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
+import { parseXlsxStylesModel } from './styles.js';
+import { appendXlsxConditionalStyle } from './styleEditor.js';
+import { xlsxFilterRgb } from '../ast/worksheetFilters.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
@@ -20,7 +23,7 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     const { range, model, sharedStrings, sheet } = context;
     if (edit.tableId && !model.tables.some(table=>table.id===edit.tableId && table.filter?.reference===range.reference))
         throw new Error('表格排序范围已改变。');
-    const keys = edit.keys;
+    const keys = Array.isArray(edit.keys) && edit.keys.map(key=>({...key}));
     if (!Array.isArray(keys) || !keys.length || keys.length > 64)
         throw new TypeError('请输入 1 到 64 个排序条件');
     const width = range.end.column - range.start.column + 1;
@@ -30,6 +33,19 @@ export function applyXlsxSortRangeEdit(entries, edit) {
             throw new RangeError('排序列必须位于区域内，且不能重复');
         if (key.order !== 'ascending' && key.order !== 'descending')
             throw new TypeError('排序方向必须是升序或降序');
+        if (key.sortBy && key.sortBy!=='value') {
+            if (!['cellColor','fontColor'].includes(key.sortBy) || !/^#[0-9a-f]{6}$/iu.test(key.color))
+                throw new TypeError('请选择填充或字体颜色');
+            const color={kind:'rgb',rgb:'FF'+key.color.slice(1).toUpperCase()};
+            const fill=key.sortBy==='cellColor';
+            const formats=parseXlsxStylesModel(entries)?.differentialFormats??[];
+            let id=formats.findIndex(style=>xlsxFilterRgb(style,fill)===color.rgb.slice(-6));
+            if(id<0) {
+                id=formats.length;
+                appendXlsxConditionalStyle(entries,id,fill?{fill:{kind:'pattern',pattern:'solid',background:color}}:{font:{color}});
+            }
+            key.differentialFormatId=id;
+        }
         columns.add(key.column);
     }
     const first = range.start.row + Number(edit.hasHeader === true);
@@ -51,6 +67,10 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     const order = rows.filter(row => !hidden.has(row)).map(row => ({
         row, values: keys.map(key => {
             const reference = formatXlsxCellReference({ row, column: range.start.column + key.column - 1 });
+            if(key.sortBy==='cellColor'||key.sortBy==='fontColor') {
+                const rgb=xlsxFilterRgb(model.cellPresentations.get(reference)?.resolvedStyle,key.sortBy==='cellColor');
+                return rgb===key.color.slice(1).toUpperCase()?0:1;
+            }
             return scalarValue(index.get(reference)?.content, sharedStrings, true);
         }),
     }));
@@ -97,12 +117,13 @@ export function applyXlsxSortRangeEdit(entries, edit) {
                 const column = range.start.column + key.column - 1;
                 return {
                     reference:formatXlsxCellReference({row:first,column}) + ':' + formatXlsxCellReference({row:range.end.row,column}),
-                    descending:key.order === 'descending',sortBy:'value',
+                    descending:key.order === 'descending',sortBy:key.sortBy??'value',differentialFormatId:key.differentialFormatId,
                 };
             }),
     };
     const changed = new Set(edit.tableId ? applyXlsxTableSortState(entries,sheet.id,edit.tableId,sortState)
         : applyXlsxSetSortStateEdit(entries,{sheetId:sheet.id,sortState}));
+    if (keys.some(key=>key.differentialFormatId!==undefined))changed.add(inspectXlsxPackage(entries).parts.styles);
     if (reordered) changed.add(sheet.partPath);
     return Object.freeze([...changed].sort());
 }
