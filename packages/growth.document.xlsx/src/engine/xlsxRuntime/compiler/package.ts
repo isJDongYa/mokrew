@@ -49,11 +49,11 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
     throw new Error('XLSX digital signature coverage or integrity would change on save');
   }
   inspect?.(output);
-  return writeOoxmlArchive(output) as Buffer;
+  return writeOoxmlArchive(output,{adaptive:true}) as Buffer;
 }
 
 function equalBytes(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
-  return left !== undefined && right !== undefined && Buffer.from(left).equals(right);
+  return left !== undefined && right !== undefined && Buffer.from(left.buffer,left.byteOffset,left.byteLength).equals(right);
 }
 
 // Byte-level evidence is an explicit compiler product. Never run this during
@@ -69,8 +69,9 @@ export function xlsxCompileReport(original: ReadonlyMap<string,Uint8Array>, outp
     if (identical) reusedBytes += after?.length ?? 0;
     const status = identical ? 'unchanged' : !before ? 'created' : !after ? 'removed' : 'modified';
     const expected = planned.has(path);
+    const beforeDigest=before && digest(before);
     parts.push(Object.freeze({path,expected,status,bytes:after?.length ?? 0,
-      ...(before && {before:digest(before)}), ...(after && {after:digest(after)}),
+      ...(before && {before:beforeDigest}), ...(after && {after:identical && before ? beforeDigest : digest(after)}),
       ...(identical && expected && {reason:'candidate produced no net byte change'})}));
   }
   const changed = parts.filter(part => part.status !== 'unchanged');

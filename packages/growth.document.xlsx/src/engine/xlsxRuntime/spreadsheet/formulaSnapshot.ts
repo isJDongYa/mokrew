@@ -1,6 +1,15 @@
 import { calculateXlsxModel } from './formulaCalculation.js';
 import type { XlsxFormulaEnvironment } from './formulaInformation.js';
 
+// calcCompleted covers the whole file. After an explicit local pass, an
+// unavailable external formula must not mark unrelated results as stale.
+// This marker is session state. Reopened files with calcCompleted=0 are
+// treated conservatively until another explicit pass.
+export function manualCalculationPending(ast:object, calculation?:{mode?:string;calculationCompleted?:boolean}) {
+  return calculation?.mode==='manual' && calculation.calculationCompleted===false &&
+    !('localManualPass' in ast && ast.localManualPass===true);
+}
+
 interface SnapshotSource {
   workbook?: unknown;
   worksheets: ReadonlyMap<string,unknown>;

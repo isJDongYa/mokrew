@@ -41,6 +41,25 @@ function calculation(ast, options) {
   return calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, { ...options, references: [] });
 }
 
+function validationVerdict(proposed,values,rule,sheetId,cell) {
+  return proposed === undefined ? { reason: 'invalid-input' }
+    : evaluateXlsxDataValidation(rule, proposed, ruleContext(values, rule, sheetId, cell));
+}
+
+// Report the current AST value, including advisory rules. Do not simulate a
+// write, use a live RTD projection, or expose validation prompt text.
+export function currentValidationVerdicts(ast,sheetId,cell,environment) {
+  const rules=applicable(ast.worksheets.get(sheetId),cell);
+  if (!rules.length) return [];
+  const values=calculation(ast,{formulaEnvironment:environment});
+  const proposed=scalar(values.readAt(sheetId,cell));
+  return rules.map(rule=>{
+    const verdict=validationVerdict(proposed,values,rule,sheetId,cell);
+    return {rule, verdict:unavailable.has(verdict.reason) ? 'unavailable' : verdict.valid ? 'valid' : 'invalid',
+      reason:verdict.reason, enforced:!!rule.showErrorMessage};
+  });
+}
+
 export function inspectXlsxDataValidationInputs(ast, mutations, options) {
   let values;
   const issues = [];
@@ -52,8 +71,7 @@ export function inspectXlsxDataValidationInputs(ast, mutations, options) {
     values ??= calculation(ast, options);
     const proposed = scalar(values.readAt(sheet.id, cell));
     for (const rule of rules) {
-      const verdict = proposed === undefined ? { reason: 'invalid-input' }
-        : evaluateXlsxDataValidation(rule, proposed, ruleContext(values, rule, sheet.id, cell));
+      const verdict = validationVerdict(proposed,values,rule,sheet.id,cell);
       if (verdict.valid || unavailable.has(verdict.reason)) continue;
       issues.push(Object.freeze({
         cell, sheetId: sheet.id, ruleId: rule.id, severity: rule.errorStyle,

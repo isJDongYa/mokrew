@@ -95,6 +95,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   const changedParts = [];
   const dirty = meta => meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
   for (const [sheetId, sheet] of worksheets) {
+    if(sheet.pages?.formulas===0 && !whatIfTables.has(sheetId) && !arraysBySheet.has(sheetId))continue;
     const cells = new Map();
     const ranges = new Map();
     const whatIfEdits=whatIfTables.get(sheetId);
@@ -123,7 +124,10 @@ export function recalculateXlsxAst(ast, selection, options) {
       const changedRange = dynamicRange && dynamicRange !== oldRange;
       const sameCache = (!cell.content && content.kind === 'blank')
         || cell.content?.kind === content.kind && cell.content.value === content.value && cell.content.code === content.code;
-      if (!changedRange && sameCache) continue;
+      const member=calculation.arrayFollowers.get(key);
+      const changedMembership=!!member && (member.membership?.masterCell!==cell.formulaMembership?.masterCell ||
+        member.membership?.range!==cell.formulaMembership?.range || member.membership?.kind!==cell.formulaMembership?.kind);
+      if (!changedRange && !changedMembership && sameCache) continue;
       const nodeId = `xlsx:cell:${sheetId}:${cell.reference}`;
       const savedRange = dynamicRange ?? pending.get(key)?.dynamicRange;
       pending.set(key, { sheetId, reference: cell.reference, result, ...(follower ? { arrayFollower: true } : {}),
@@ -146,8 +150,11 @@ export function recalculateXlsxAst(ast, selection, options) {
         const range = ranges.get(cell.reference);
         const formula = range ? Object.freeze({ ...cell.formula, range }) : cell.formula;
         const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
-        return Object.freeze({ ...cell, content, storageType, formulaResultSource: 'calculated',
-          ...(formula ? { formula } : {}) });
+        const member=calculation.arrayFollowers.get(sheetId+'!'+cell.reference);
+        const next={...cell,content,storageType,formulaResultSource:'calculated',...(formula?{formula}:{})};
+        if(member?.membership)next.formulaMembership=member.membership;
+        else if(member)delete next.formulaMembership;
+        return Object.freeze(next);
     };
     if (indices) {
       for (const index of indices) originals[index] = update(originals[index]);

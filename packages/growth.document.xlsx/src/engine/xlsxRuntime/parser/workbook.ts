@@ -168,7 +168,8 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       const source=grids.get(sheet.partPath);
       const model=worksheets.get(sheet.id);
       if(!source || !model || model.opaqueSource) return sheet;
-      const pages=new XlsxRowPages(source,sheet.id);
+      const pages=previous?.worksheets.get(sheet.id)?.pages?.source===source
+        ? previous.worksheets.get(sheet.id).pages : new XlsxRowPages(source,sheet.id);
       worksheets.set(sheet.id,Object.freeze({...model,pages,cells:pages.cells,rows:pages.rows,dimension:pages.dimension}));
       return Object.freeze({...sheet,rows:pages.preview(),maxRow:pages.number(pages.rowCount-1),maxColumn:pages.last});
     });

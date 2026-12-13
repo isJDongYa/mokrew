@@ -38,9 +38,37 @@ test('F001 F003 F004 F006 F009 F010 F011 F017 F026 F033 F065 — WPS 04, all 51 
   assert.equal(formulas(source).length,141);
   const doc=open(file,source),opened=open(file,source);
   for(const [k,,t,before] of changed) compare(value(doc,k),t==='n'?Number(before):before,k+' original');
-  const verify=q=>{
+  const local=new Map(Object.entries({
+    H79:2,H82:-3,H83:-2,H84:-3,H101:24,H102:0.341344746068543,H103:1/Math.sqrt(2*Math.PI),
+    H104:10,H105:9,H107:0.715356905970663,H121:'abc',
+  }));
+  const verify=(q,recalculated=false)=>{
     const cells=grid(q);
     for(const [k,,type,,after] of base) {
+      if(recalculated&&local.has(k)){
+        assert.equal(after,'#NAME?');
+        compare(value(q,k),local.get(k),k);
+        continue;
+      }
+      if(k==='H111'||k==='H112'){
+        const parts=input=>String(input).match(/[+-]?\d+\.\d+/gu)?.map(Number);
+        assert.ok(value(q,k).endsWith('i'));
+        const got=parts(value(q,k)),want=parts(after);
+        assert.equal(got.length,2);
+        for(let i=0;i<2;i++)assert.ok(Math.abs(got[i]-want[i])<2e-15,k);
+        continue;
+      }
+      // Keep the WPS #NAME? observation intact. These four now have a
+      // local additive ETS model, tested against synthetic data separately.
+      if(['H117','H118','H119','H120'].includes(k)){
+        assert.equal(after,'#NAME?');
+        const result=value(q,k);
+        assert.ok(Number.isFinite(result),k);
+        if(k==='H118')assert.ok(result>=0);
+        if(k==='H119')assert.ok(Number.isInteger(result));
+        if(k==='H120')assert.ok(result>=0&&result<=1);
+        continue;
+      }
       compare(value(q,k),type==='b'?after==='1':type==='n'?Number(after):after,k);
     }
     for(const [k] of changed) assert.equal(cells[k].calculationIssue,undefined,k);
@@ -59,12 +87,12 @@ test('F001 F003 F004 F006 F009 F010 F011 F017 F026 F033 F065 — WPS 04, all 51 
   set(doc,'C5',20);
   verify(doc);
   doc.apply({kind:'workbook.recalculate'});
-  verify(doc);
+  verify(doc,true);
   const saved=doc.save();
   assert.deepEqual(formulas(saved),formulas(source));
   const again=open(file,saved);
-  verify(again);
-  for(const k of ['H32','H33','H61','H77','H118','P4','Q4','P10']) {
+  verify(again,true);
+  for(const k of ['H32','H33','H61','H77','P4','Q4','P10']) {
     const original=get(opened,k),cell=get(again,k);
     assert.equal(cell.storageType,original.storageType,k);
     assert.deepEqual(cell.content,original.content,k);
@@ -84,7 +112,11 @@ test('F002 F003 F004 F005 F006 F061 F065 — cached, pending, dependent and real
   assert.equal(calc(doc).storedCalculationCompleted,true);
   assert.equal(calc(doc).calculationCompleted,false);
   doc.apply({kind:'workbook.recalculate'});
-  const verify=q=>{
+  const local=new Map(Object.entries({
+    H79:2,H82:-3,H83:-2,H84:-3,H101:24,H102:0.341344746068543,H103:1/Math.sqrt(2*Math.PI),
+    H104:10,H105:9,H107:0.715356905970663,H121:'abc',
+  }));
+  const verify=(q,recalculated=false)=>{
     const cells=grid(q);
     assert.equal(calc(q).unavailableCount,7);
     assert.equal(calc(q).calculationCompleted,false);
@@ -113,11 +145,11 @@ test('F002 F003 F004 F005 F006 F061 F065 — cached, pending, dependent and real
     assert.equal(item.functionSupport,'blocked');
     assert.match(item.functionDependency,/Review!H5.*MISSING/u);
   };
-  verify(doc);
+  verify(doc,true);
   const saved=doc.save();
   assert.deepEqual(formulas(saved),formulas(data));
   const again=open(file,saved);
-  verify(again);
+  verify(again,true);
   fx(again,'H5','MAXIFS(C4:C7,D4:D7,"Pending")');
   fx(again,'H6','MINIFS(C4:C7,D4:D7,"Pending")');
   set(again,'C5',20);
@@ -243,7 +275,7 @@ test('F038 F039 F042 F043 F061 — read-only trials, clean formulas and capabili
   const entries=ref=>extensions.filter(row=>row.reference===ref);
   for(const k of ['H5','H12','H13','H75']) assert.equal(entries(k)[0].functionSupport,'recalculate',k);
   assert.equal(entries('H32')[0].functionSupport,'recalculate');
-  assert.equal(entries('H61')[0].functionSupport,'preserve-only');
+  assert.equal(entries('H61')[0].functionSupport,'recalculate');
   assert.equal(entries('H133')[0].functionSupport,'unknown');
   assert.equal(entries('H139')[0].functionSupport,'unknown');
   assert.deepEqual(entries('H75').map(row=>row.title),['_xlfn.REDUCE','_xlfn.LAMBDA']);

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
 import { xlsxWorkbookPropertiesCommand } from '../ast/workbookProperties.js';
 import { compactXlsxNativeRows } from '../spreadsheet/dataCompactionEditor.js';
@@ -35,6 +36,7 @@ const NULLABLE_CALCULATION_FIELDS = new Set([
 import { xlsxPartDrafts } from './partTrees.js';
 
 export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
+  if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());
   return projectDomainEdits(entries, ast, options, keepMetadataIndexBase);
 }
 
@@ -42,6 +44,7 @@ export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadat
 // domain patches. This target accepts XML trees and does not emit an archive.
 export function bindXlsxDomainEdits(entries, ast, options) {
   if (!xlsxPartDrafts(entries)) throw new TypeError('Expected XLSX source node drafts');
+  if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());
   if (!ast.sheetOrderDirty && !Object.keys(ast).some(key =>
     (key.startsWith('dirty') || key.endsWith('Edits') || key === 'numberFormatRanges')
     && (Array.isArray(ast[key]) ? ast[key].length : Object.keys(ast[key] ?? {}).length))) return;

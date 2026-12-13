@@ -3,7 +3,7 @@ import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/
 import { parseXlsxCurrencyEntry } from '../spreadsheet/currencyEntry.js';
 import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 import { evaluateXlsxNumberFormat, parseXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
-import { previewCellStyle, previewNumberFormatColor } from '../preview/spreadsheet.js';
+import { previewCellStyle, previewNumberFormatColor } from '../spreadsheet/cellPresentation.js';
 import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 
 export function xlsxNumberFormatSource(cell, sharedStrings) {

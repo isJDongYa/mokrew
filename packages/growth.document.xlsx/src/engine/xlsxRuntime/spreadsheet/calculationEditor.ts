@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationEditor.mjs
+import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {
     childOoxmlElements,
@@ -140,7 +141,7 @@ function cacheEncoding(result) {
     if (result.kind === 'boolean')
         return { type: 'b', value: result.value ? '1' : '0' };
     if (result.kind === 'text')
-        return { type: 'str', value: result.value };
+        return { type: 'str', value: encodeSpreadsheetText(result.value) };
     if (result.kind === 'error' && !requiresSpillRecalculation(result))
         return { type: 'e', value: result.code };
     return {};

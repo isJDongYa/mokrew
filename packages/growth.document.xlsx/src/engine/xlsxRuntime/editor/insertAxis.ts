@@ -23,6 +23,7 @@ function supported(ast, target, axis) {
       Object.keys(ast.dirtyWorksheetViewFields).length ||
       axis === 'column' && target.rows.some(row=>row.spans?.length)) return false;
   for (const sheet of ast.worksheets.values()) {
+    if(sheet.pages && sheet!==target && !sheet.pages.formulas)continue;
     if (sheet.opaqueSource || sheet.autoFilter || sheet.tables.length || sheet.comments.length || sheet.drawings.length ||
         sheet.reviewConversations.length || sheet.cellWatches.length || sheet.ignoredErrors.length ||
         sheet.protectedRanges.length || sheet.customViews.length || sheet.sparklineGroups.length || sheet.extensions.length ||
@@ -203,6 +204,10 @@ function applyTransform(ast,edit,transform,normalizeColumns) {
   const worksheets = new Map();
   const changedNodeIds = [];
   for (const [id,sheet] of ast.worksheets) {
+    if(sheet.pages && id!==sheetId && !sheet.pages.formulas) {
+      worksheets.set(id,sheet);
+      continue;
+    }
     let updated = updateSheet(sheet,axis && id===sheetId,transform,normalizeColumns);
     if (name && id === sheetId) updated = Object.freeze({...updated,name,meta:markXlsxNodeEdited(sheet.meta)});
     worksheets.set(id,updated);
@@ -219,6 +224,7 @@ function applyTransform(ast,edit,transform,normalizeColumns) {
   const sheets = transformList(ast.preview.workbook.sheets,view=>{
     const updated = worksheets.get(view.id);
     if (updated === ast.worksheets.get(view.id)) return view;
+    if (ast.preview.deferred) return name && view.id===sheetId ? Object.freeze({...view,name}) : view;
     return projectSheet(name && view.id === sheetId ? {...view,name} : view,updated,axis && view.id===sheetId,transform);
   });
   const meta = markXlsxNodeEdited(ast.meta);

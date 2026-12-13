@@ -1,4 +1,8 @@
 const unary = new Map<string, (value: number) => number>([
+  ['ACOT',x=>Math.atan2(1,x)], ['ACOTH',x=>Math.atanh(1/x)],
+  ['SEC',x=>Math.abs(x)>=2**27?NaN:1/Math.cos(x)], ['SECH',x=>1/Math.cosh(x)],
+  ['COT',x=>Math.abs(x)>=2**27?NaN:1/Math.tan(x)], ['COTH',x=>1/Math.tanh(x)],
+  ['CSC',x=>Math.abs(x)>=2**27?NaN:1/Math.sin(x)], ['CSCH',x=>1/Math.sinh(x)],
   ['ABS', Math.abs], ['ACOS', Math.acos], ['ACOSH', Math.acosh], ['ASIN', Math.asin], ['ASINH', Math.asinh],
   ['ATAN', Math.atan], ['ATANH', Math.atanh], ['COS', Math.cos], ['COSH', Math.cosh],
   ['SIN', Math.sin], ['SINH', Math.sinh], ['TAN', Math.tan], ['TANH', Math.tanh],

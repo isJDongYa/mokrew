@@ -1,3 +1,4 @@
+import {xlsxFutureFunctionCases} from './xlsx-future-function-cases.mjs';
 import {readFileSync, writeFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
@@ -41,6 +42,10 @@ if(mode==='prepare'){
     for(const [name,candidates] of Object.entries(JSON.parse(line).examples)){
       examples.set(name,[...new Set([...(examples.get(name)??[]),...candidates])].sort((a,b)=>a.length-b.length || (a<b?-1:a>b?1:0)));
     }
+  }
+  for(const [token,expr] of xlsxFutureFunctionCases){
+    const name=token.toUpperCase().replace(/^_XLFN\.(?:_XLWS\.)?/u,'');
+    if(!examples.has(name))examples.set(name,[expr]);
   }
   const rows=local.map(({name,arrayMode},index)=>{
     const example=examples.get(name)?.[0];

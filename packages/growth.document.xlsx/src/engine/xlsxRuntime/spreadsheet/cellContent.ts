@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/cellContent.mjs
+import { encodeSpreadsheetText, decodeSpreadsheetText } from './spreadsheetText.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { xlsxDateTimeToSerial, xlsxDurationToSerial, xlsxTimeToSerial, } from './dateSerial.js';
 import { createXlsxRichStringElement, parseXlsxRichString, validateXlsxRichStringEdit, } from './richText.js';
@@ -52,7 +53,7 @@ export function parseXlsxCellContent(cell, namespaceUri, sharedStringCount, stab
         // Some producers write literal text with t="str". Keep the raw cell unchanged until an edit.
         return Object.freeze({
             storageType: rawType,
-            content: Object.freeze({ kind: 'inlineString', value: Object.freeze({ kind: 'plain', text: lexical }) }),
+            content: Object.freeze({ kind: 'inlineString', value: Object.freeze({ kind: 'plain', text: decodeSpreadsheetText(lexical) }) }),
         });
     }
     if (rawType === 's' && formula)
@@ -165,7 +166,7 @@ export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, 
     }
     else if (content.kind === 'formulaString') {
         storageType = 'str';
-        nodes.push(textElement(cell.name.prefix, namespaceUri, 'v', content.value));
+        nodes.push(textElement(cell.name.prefix, namespaceUri, 'v', encodeSpreadsheetText(content.value)));
     }
     else if (content.kind === 'date') {
         storageType = 'd';
@@ -210,7 +211,7 @@ function parseLexicalContent(storageType, lexical, sharedStringCount) {
         return Object.freeze({ kind: 'error', code: lexical });
     }
     if (storageType === 'str')
-        return Object.freeze({ kind: 'formulaString', value: lexical });
+        return Object.freeze({ kind: 'formulaString', value: decodeSpreadsheetText(lexical) });
     if (storageType === 'd') {
         if (!isIso8601Date(lexical))
             throw new Error(`XLSX cell date is invalid: ${lexical}`);

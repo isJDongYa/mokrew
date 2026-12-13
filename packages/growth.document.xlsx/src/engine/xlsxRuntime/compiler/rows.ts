@@ -1,3 +1,4 @@
+import { encodeSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
 import type { XlsxRowPages } from '../ast/rowPages.js';
 
 function escapeXml(text:string){
@@ -27,7 +28,7 @@ export function compileGrid(pages:XlsxRowPages, signal?:AbortSignal) {
       const head='<c r="'+cell.reference+'"';
       if(content?.kind==='inlineString'){
         const value=(content.value as {text:string}).text;
-        text+=head+' t="inlineStr"><is><t xml:space="preserve">'+escapeXml(value)+'</t></is></c>';
+        text+=head+' t="inlineStr"><is><t xml:space="preserve">'+escapeXml(encodeSpreadsheetText(value))+'</t></is></c>';
       } else if(content?.kind==='boolean'){
         text+=head+' t="b"><v>'+(content.value?'1':'0')+'</v></c>';
       } else if(content?.kind==='number'){

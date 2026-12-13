@@ -74,19 +74,18 @@ export function recalculatePages(ast,selection,options) {
       throw Object.assign(new Error('Unresolved or nested paged reference'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
     if(targets&&!changedRows.get(id)?.has(cell.row)&&
         ![...changedRows.get(source.id)??[]].some(row=>row>=range.top && row<=range.bottom))continue;
-    let value=0;
-    for(let row=range.top;row<=range.bottom;row++){
-      if((row&255)===0)options.signal?.throwIfAborted();
-      const input=source.pages.read(row).find(item=>item.column===range.column)?.content;
+    let value;
+    if(range.kind==='sum'){
+      const result=source.pages.sum(range.column,range.top,range.bottom,options.signal);
+      metrics.indexedCells+=result.scanned;
+      metrics.reusedBlocks=(metrics.reusedBlocks??0)+result.reusedBlocks;
+      value=result.value;
+      if(!Number.isFinite(value))throw Object.assign(new Error('Paged sum requires error propagation'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
+    }else{
+      const input=source.pages.read(range.top).find(c=>c.column===range.column)?.content;
       metrics.indexedCells++;
-      if(!input || input.kind==='blank')continue;
-      if(input.kind!=='number') {
-        if(range.kind==='sum' && ['boolean','inlineString'].includes(input.kind))continue;
-        throw new Error('Paged cross-sheet links require numeric data');
-      }
-      value+=input.value;
-      if(range.kind==='sum' && (!Number.isSafeInteger(value)||!Number.isSafeInteger(input.value)))
-        throw new Error('Use the full calculator for non-integer paged totals');
+      if(input&&input.kind!=='number'&&input.kind!=='blank')throw new Error('Paged cross-sheet links require numeric data');
+      value=input?.value??0;
     }
     metrics.targetedFormulas++;metrics.evaluatedFormulas++;metrics.parsedFormulas++;
     if(cell.content?.kind==='number' && cell.content.value===value)continue;

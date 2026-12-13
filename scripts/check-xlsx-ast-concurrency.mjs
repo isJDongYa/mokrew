@@ -243,3 +243,62 @@ test('K005 K013 K018 K019 K036 K143 human, Agent and direct batch share types, r
   }
   local.close();
 });
+
+const firstSheet='workbook:sheet:1';
+for (const [fixtureName,items] of [
+  ['125-harbor-in-workbook-cube',[[firstSheet,'F2'],[firstSheet,'F6'],[firstSheet,'F10'],[second,'F2'],[second,'F7'],[second,'F11'],[second,'F13']]],
+  ['127-native-realtime-quotes',[[firstSheet,'D4']]],
+]) test('K2-039 revoke access while projecting each local provider and reject later reads · '+fixtureName,async t=>{
+  const {documents,invoke,context,sourcePath,provider}=await fixture(t);
+  fs.copyFileSync(join(samples,'xlsx-'+fixtureName+'.xlsx'),sourcePath);
+  const {id}=await documents.open({path:sourcePath},context);
+  const names=new Set();
+  for(const [sheetId,cell] of items){
+    const read=()=>invoke('document_read',{id,xlsx:{scope:'cell',sheetId,cell}});
+    const accepted=(await read()).content.xlsx.cell;
+    for(const p of accepted.providers)names.add(p.name);
+    const gate=pauseProjection(provider);
+    const pending=read();
+    await gate.started;
+    const owner=context.session.id;
+    context.session.id='revoked';
+    gate.resume();
+    try{
+      for(const attempt of [()=>pending,read]){
+        await assert.rejects(attempt(),err=>{
+          assert.match(err.message,/当前会话或工作区/u);
+          assert.ok(!err.result?.value?.content);
+          return true;
+        });
+      }
+    }finally{context.session.id=owner}
+    assert.deepEqual((await read()).content.xlsx.cell,accepted);
+  }
+  assert.equal(names.size,items.length);
+  t.diagnostic([...names].join(','));
+  await documents.discard(id);
+  for(const [sheetId,cell] of items)await assert.rejects(invoke('document_read',{id,xlsx:{scope:'cell',sheetId,cell}}),/已关闭/u);
+});
+
+for(const cause of ['close','revision','destination','scope'])test('K2-047 source and destination remain isolated when transfer loses '+cause,async t=>{
+  const {documents,id,invoke,context,sourcePath,provider}=await fixture(t,'transfer');
+  const {id:sourceId}=await documents.open({path:sourcePath},context);
+  await documents.mode(sourceId,true);
+  const sourceRevision=documents.get(sourceId).revision, revision=documents.get(id).revision;
+  const before=await documents.serialized(id);
+  const command={kind:'workbook.copyWorksheetFrom',sourceId,sourceRevision,sheetId:firstSheet};
+  await assert.rejects(documents.command(id,{revision,command:{kind:'workbook.importWorksheet',transfer:{}}}),/跨文件/u);
+  const gate=pauseProjection(provider);
+  const attempt=invoke('document_edit',{id,revision,command});
+  await gate.started;
+  const other=cause==='destination'?id:sourceId;
+  if(cause==='close')await documents.discard(sourceId);
+  else if(cause==='scope')documents.store.write(data=>{data.documents.find(d=>d.id===sourceId).sessionId='revoked';});
+  else await documents.command(other,{command:{kind:'sheet.setCell',sheet:firstSheet,cell:'T40',value:92}});
+  const prior=cause==='destination'?await documents.serialized(id):before;
+  gate.resume();
+  await assert.rejects(attempt,/已关闭|更改|版本/u);
+  assert.deepEqual(await documents.serialized(id),prior);
+  assert.equal(documents.get(id).revision,revision+Number(cause==='destination'));
+  if(cause!=='close')assert.equal(documents.get(sourceId).revision,sourceRevision+Number(cause==='revision'));
+});

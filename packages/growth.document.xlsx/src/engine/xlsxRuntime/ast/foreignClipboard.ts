@@ -1,5 +1,5 @@
 import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
-import { formulaIssue, formulaSnapshot } from '../spreadsheet/formulaSnapshot.js';
+import { manualCalculationPending, formulaIssue, formulaSnapshot } from '../spreadsheet/formulaSnapshot.js';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
@@ -94,7 +94,7 @@ export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields 
 function pasteIssue(ast:Workbook,sheetId:string,cell:SemanticCell,environment?:XlsxFormulaEnvironment) {
   if (!cell.formula) return;
   const calculation = ast.workbook.calculation;
-  if (calculation?.mode==='manual' && calculation.calculationCompleted===false) return 'manual';
+  if (manualCalculationPending(ast,calculation)) return 'manual';
   const issue = formulaIssue(formulaSnapshot(ast,environment),sheetId+'!'+cell.reference,ast.worksheets);
   return issue?.code ?? (!cell.content || cell.content.kind==='blank' ? 'missing-result' : undefined);
 }

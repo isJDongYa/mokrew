@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/mergedRanges.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { planXlsxMergedMetadata } from './metadataBindings.js';
-import { fallbackText, previewDataType } from '../preview/spreadsheet.js';
+import { fallbackText, previewDataType } from '../spreadsheet/cellPresentation.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { describeXlsxMergeRange, validateMergedRange } from '../spreadsheet/mergedCellEditor.js';
 

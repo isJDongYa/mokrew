@@ -1,4 +1,8 @@
 // @ts-nocheck
+import { forecastSeries } from './formulaForecast.js';
+import { localXmlValues } from './formulaXml.js';
+import { integerFunctions, integerFunction } from './formulaInteger.js';
+import { sumNumbers } from '../ast/accumulator.js';
 import { cellAt } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -99,7 +103,7 @@ const contextCalls=new Map([
     ['locale',new Set(['NUMBERVALUE','DOLLAR','RMB','USDOLLAR','TEXT','VALUE','FIXED','DATEVALUE'])],
     ['file',new Set(['CELL','INFO'])],
     ['clock',new Set(['TODAY','NOW','DATEVALUE','VALUE'])],
-    ['random',new Set(['RAND','RANDBETWEEN'])],
+    ['random',new Set(['RAND','RANDBETWEEN','RANDARRAY'])],
     ['external',new Set(['RTD',...localCubeFunctions])],
 ]);
 function dependencyContext(environment={}) {
@@ -133,7 +137,11 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const diagnostics = reuse ? [...reuse.diagnostics] : [];
     let parsedFormulas = 0;
     let scalarOnly = !workbook.localCubes?.length && !workbook.calculation?.iterate;
+    // Formula-free row pages are already an ordered sparse index. Leave
+    // them visible to cross-sheet references and fetch only requested cells.
+    const lazySheets=new Set(sheets.filter(item=>item.model.pages?.formulas===0).map(item=>item.sheet.id));
     if (!reuse) for (const item of sheets) {
+        if (lazySheets.has(item.sheet.id)) continue;
         for (const cell of item.model.cells) {
             if ((cells.size & 1023) === 0) progress('index',cells.size);
             const key = cellKey(item.sheet.id, cell.reference);
@@ -194,8 +202,9 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     // unmodified precedents from the current sparse grid on demand.
     const results = new Map(cells);
     const storedValue = key => {
-        if (!reuse || results.has(key)) return results.get(key);
+        if (results.has(key)) return results.get(key);
         const split = key.lastIndexOf('!');
+        if (!reuse && !lazySheets.has(key.slice(0,split))) return;
         const item = sheetById.get(key.slice(0,split));
         if (!item) return;
         const cell = cellAt(item.model.cells,parseXlsxCellReference(key.slice(split+1)));
@@ -233,7 +242,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     if (!reuse) for (const [key, formula] of formulas) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
             formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
-            formula.ast?.kind==='call' && dynamicXlsxFunctions.has(formula.ast.name);
+            formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','MODE.MULT'].includes(formula.ast.name));
         const legacy = formula.cell.formula.kind === 'array' && formula.ast?.kind === 'call' && matrixFunctions.has(formula.ast.name);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;
@@ -248,7 +257,9 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             for (let column = 0; column < columns; column++) {
                 if (!row && !column) continue;
                 const reference = formatXlsxCellReference({ row: start.row + row, column: start.column + column });
-                members.push({ sheetId, reference, key: cellKey(sheetId, reference), row, column });
+                members.push({ sheetId, reference, key: cellKey(sheetId, reference), row, column,
+                    ...(!dynamic && {membership:Object.freeze({kind:'array',masterCell:formula.cell.reference,
+                        range:typeof sourceRange==='string'?sourceRange:sourceRange.reference})}) });
             }
         }
         if (members.some(member => formulas.has(member.key) || legacyArrayMembers.has(member.key))) continue;
@@ -284,11 +295,11 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const hyperlinkTargets = new Map();
     const context = {
         workbook, sharedStrings, formulas, results, storedValue, state, order, diagnostics, sheetById, referenceContext,
-        snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace,
-        random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
+        signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
         recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets,
     };
     const localCubeSources = new Map((workbook.localCubes ?? []).flatMap(definition => {
@@ -303,7 +314,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             const binding = localCubeSources.get(key);
             const cube = binding && !binding.source.model.cells.some(cell =>
                 (cell.formula || cell.content?.kind === 'error') && containsSourceCell(binding.definition.source, cell))
-                ? loadLocalCubeFacts(binding.definition, reference => cells.get(cellKey(binding.source.sheet.id, reference))?.value)
+                ? loadLocalCubeFacts(binding.definition, reference => storedValue(cellKey(binding.source.sheet.id, reference))?.value)
                 : undefined;
             localCubes.set(key, cube);
         }
@@ -602,13 +613,15 @@ function stageDynamicSpill(anchor, formula, value, context) {
         context.results.set(member.key,result);
         context.arrayFollowers.set(member.key,{...member,result});
     }
+    const through = !blocked && next.size ? formatXlsxCellReference(end) : reference;
+    const range = through === reference ? reference : reference + ':' + through;
+    const membership=Object.freeze({kind:'dynamicArray',masterCell:reference,range});
     for (const [key,member] of next) {
-        context.arrayFollowers.set(key,member);
+        context.arrayFollowers.set(key,{...member,membership});
         context.legacyArrayMembers.set(key,anchor);
         context.results.set(key,member.result);
     }
-    const through = !blocked && next.size ? formatXlsxCellReference(end) : reference;
-    context.dynamicRanges.set(anchor,through === reference ? reference : reference + ':' + through);
+    context.dynamicRanges.set(anchor,range);
     return blocked ? evaluatedError('#SPILL!') : value;
 }
 
@@ -732,7 +745,7 @@ function evaluateAstNode(ast, current, context) {
     if (ast.kind === 'binary')
         return evaluateBinary(ast, current, context);
     if (ast.kind === 'invoke') return invokeLambda(evaluateAst(ast.callee,current,context),
-        ast.arguments.map(argument => evaluateAst(argument,current,context)),context);
+        ast.arguments.map(argument => argument.kind==='missing'?{...blank(),omitted:true}:evaluateAst(argument,current,context)),context);
     if (ast.kind === 'call') return evaluateCall(ast, current, context);
     return error('#CALC!');
 }
@@ -778,18 +791,142 @@ function containsUnavailableCubeInput(value, unavailable) {
     return value.kind === 'sparse' && value.values.some(item => containsUnavailableCubeInput(item, unavailable));
 }
 
+function readFormulaProperty({name,arguments:args},current,context) {
+    if(args.length>1)return error('#VALUE!');
+    const sheets=context.workbook.sheets;
+    if(name==='ISOMITTED'){
+        if(!args.length)return error('#VALUE!');
+        return boolean(args[0].kind==='missing'||evaluateAst(args[0],current,context).omitted===true);
+    }
+    if(name==='SHEETS'&&!args.length)return number(sheets.length);
+    if(name==='SHEET'&&!args.length)return number(sheets.findIndex(s=>s.id===current.sheet.id)+1);
+    if(!args.length)return error('#VALUE!');
+    const areas=calculationReference(args[0],current,context);
+    if(name==='SHEET' && !Array.isArray(areas)){
+        const arg=scalar(evaluateAst(args[0],current,context));
+        if(arg.kind==='error')return arg;
+        const index=sheets.findIndex(s=>s.name.toLowerCase()===toText(arg).toLowerCase());
+        return index<0 ? error('#N/A') : number(index+1);
+    }
+    if(typeof areas==='string')return error(areas);
+    if(!areas?.length)return error('#VALUE!');
+    if(name==='SHEETS')return number(new Set(areas.map(a=>a.sheetId)).size);
+    const {sheetId,top,left}=areas[0];
+    if(name==='SHEET')return number(sheets.findIndex(s=>s.id===sheetId)+1);
+    const sheet=context.sheetById.get(sheetId)?.model;
+    if(!sheet)return error('#REF!');
+    const cell=cellAt(sheet.cells,{row:top,column:left});
+    if(name==='ISFORMULA')return boolean(!!cell?.formula);
+    if(!cell?.formula || sheet.protection?.sheet &&
+        sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden)return error('#N/A');
+    const source=formulaText(cell);
+    return source && source.length<=8192 ? text('='+source) : error('#N/A');
+}
+
+function createFormulaArray({name,arguments:args},current,context) {
+    const random=name==='RANDARRAY', unit=name==='MUNIT';
+    if(random?args.length>5:args.length!==(unit?1:3))return error('#VALUE!');
+    const params=args.slice(0,random?5:unit?1:2).map(a=>a.kind==='missing'?undefined:scalar(evaluateAst(a,current,context)));
+    const issue=params.find(v=>v?.kind==='error');
+    if(issue)return issue;
+    const numeric=(index,fallback)=>params[index]===undefined?fallback:toNumber(params[index])??NaN;
+    const rows=Math.trunc(numeric(0,random?1:NaN)), columns=unit?rows:Math.trunc(numeric(1,random?1:NaN));
+    if(!(rows>=1&&columns>=1))return error('#VALUE!');
+    if(rows*columns>MAX_DENSE_CELLS)return error('#SPILL!');
+    const min=numeric(2,0),max=numeric(3,1),whole=params[4]?toBoolean(params[4]):false;
+    if(random&&(!(min<=max)||whole&&Math.ceil(min)>Math.floor(max)))return error('#VALUE!');
+    const closure=random||unit ? undefined:evaluateAst(args[2],current,context);
+    if(closure && (closure.kind!=='lambda'||closure.params.length!==2))return error('#VALUE!');
+    const out=[];
+    for(let r=0;r<rows;r++){
+        context.signal?.throwIfAborted();
+        const row=[];
+        for(let c=0;c<columns;c++){
+            if(unit) row.push(number(Number(r===c)));
+            else if(random){
+                if(min===max)row.push(number(min));
+                else if(whole)row.push(randomBetween(min,max,context));
+                else {
+                    const sample=randomNumber(context);
+                    row.push(sample.kind==='error'?sample:finiteNumber(min+sample.value*(max-min)));
+                }
+            }else{
+                const value=invokeLambda(closure,[number(r+1),number(c+1)],context);
+                if(['array','sparse','lambda'].includes(value.kind))return error('#CALC!');
+                row.push(value);
+            }
+        }
+        out.push(row);
+    }
+    return array(out);
+}
+
+const seriesNames=new Set(['FORECAST.ETS','FORECAST.ETS.CONFINT','FORECAST.ETS.STAT','FORECAST.ETS.SEASONALITY']);
+function calculateSeries(ast,current,context) {
+    const stat=ast.name==='FORECAST.ETS.STAT', period=ast.name==='FORECAST.ETS.SEASONALITY';
+    const interval=ast.name==='FORECAST.ETS.CONFINT';
+    const min=period?2:3;
+    if(ast.arguments.length<min||ast.arguments.length>min+(period?2:interval?4:3))return error('#VALUE!');
+    const args=ast.arguments.map(a=>evaluateAst(a,current,{...context,arrayMode:true}));
+    const failure=flatten(args).find(v=>v.kind==='error');
+    if(failure)return failure;
+    const arg=(i,d)=>!args[i]||ast.arguments[i].kind==='missing'?d:toNumber(scalar(args[i]))??NaN;
+    const data=stat||period?0:1, options=period?2:interval?4:3;
+    const vector=i=>flatten([args[i]]).map(v=>v.kind==='number'?v.value:NaN);
+    const times=vector(data+1), values=vector(data);
+    if(times.some(Number.isNaN)||values.some(Number.isNaN))return error('#VALUE!');
+    if(stat&&!(arg(2)>=1&&arg(2)<=8))return error('#NUM!');
+    const result=forecastSeries({times,values,target:stat||period?undefined:arg(0),
+        metric:period?0:stat?arg(2):undefined,level:interval?arg(3,0.95):undefined,
+        period:period?1:arg(options,1),fill:arg(options+(period?0:1),1),
+        aggregation:arg(options+(period?1:2),1),signal:context.signal,cache:context.forecastCache});
+    return typeof result==='number'?finiteNumber(result):error(result);
+}
+
 function evaluateCall(ast, current, context) {
-    if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RTD'].includes(ast.name)) {
+    if (seriesNames.has(ast.name))return calculateSeries(ast,current,context);
+    if (ast.name==='FIELDVALUE'){
+        if(ast.arguments.length!==2)return error('#VALUE!');
+        const areas=calculationReference(ast.arguments[0],current,context);
+        if(!Array.isArray(areas)||areas.length!==1)return error('#FIELD!');
+        const area=areas[0];
+        const model=context.sheetById.get(area.sheetId)?.model;
+        if(!model)return error('#REF!');
+        const cell=cellAt(model.cells,{row:area.top,column:area.left});
+        const field=scalar(evaluateAst(ast.arguments[1],current,context));
+        if(field.kind==='error')return field;
+        const key=toText(field).toLowerCase();
+        const item=cell?.metadata?.richValue?.entries.find(e=>e.key.toLowerCase()===key &&
+            !e.key.startsWith('_') && !e.visibility.excludeFromFile && e.visibility.showInDotNotation);
+        if(!item)return error('#FIELD!');
+        const value=item.value;
+        return typeof value==='string'?text(value):typeof value==='number'?number(value):
+            typeof value==='boolean'?boolean(value):value?.kind==='error'?error(value.code):error('#FIELD!');
+    }
+    if (ast.name==='FILTERXML'){
+        if(ast.arguments.length!==2)return error('#VALUE!');
+        const args=ast.arguments.map(a=>scalar(evaluateAst(a,current,context)));
+        const issue=args.find(a=>a.kind==='error');
+        if(issue)return issue;
+        const output=localXmlValues(toText(args[0]),toText(args[1]));
+        if(!output)return error('#VALUE!');
+        const elements=output.map(v=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(v)&&Number.isFinite(Number(v))?number(+v):text(v));
+        return elements.length===1?elements[0]:array(elements.map(v=>[v]));
+    }
+    if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY','RTD'].includes(ast.name)) {
         context.pending.reason ??= {code:'#BLOCKED!', name:ast.name, volatile:true};
         return error('#BLOCKED!');
     }
     // Reading a workbook or a wizard argument must not resample time or randomness.
     // Still walk the other operands so unsupported dependencies remain visible.
-    if (context.snapshot && ['NOW','TODAY','RAND','RANDBETWEEN'].includes(ast.name)) {
+    if (context.snapshot && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY'].includes(ast.name)) {
         for (const operand of ast.arguments) evaluateAst(operand,current,context);
         if (context.pending) context.pending.volatile = true;
         return number(0);
     }
+    if (['SHEET','SHEETS','ISFORMULA','FORMULATEXT','ISOMITTED'].includes(ast.name))
+        return readFormulaProperty(ast,current,context);
+    if (['MAKEARRAY','MUNIT','RANDARRAY'].includes(ast.name))return createFormulaArray(ast,current,context);
     if (ast.name === 'LET') return evaluateLet(ast.arguments,current,context);
     if (ast.name === 'LAMBDA') return createLambda(ast.arguments,current,context);
     if (ast.name === 'REDUCE' || ast.name === 'SCAN') {
@@ -810,7 +947,7 @@ function evaluateCall(ast, current, context) {
     }
     if (['MAP','BYROW','BYCOL'].includes(ast.name)) return evaluateLambdaArray(ast,current,context);
     const local = context.lexical?.get(lexicalXlsxName(ast.name));
-    if (local) return invokeLambda(local,ast.arguments.map(argument => evaluateAst(argument,current,context)),context);
+    if (local) return invokeLambda(local,ast.arguments.map(argument => argument.kind==='missing'?{...blank(),omitted:true}:evaluateAst(argument,current,context)),context);
     if (localizedText.has(ast.name)) {
         const args=ast.arguments.map(arg=>evaluateAst(arg,current,ast.name==='TEXTSPLIT'?{...context,arrayMode:true}:context));
         if (args.some(value=>value.kind==='sparse')) return evaluatedError('#CALC!');
@@ -974,7 +1111,33 @@ function evaluateCall(ast, current, context) {
         if (typeof result === 'number') return finiteNumber(result);
         return result.startsWith('#') ? error(result) : text(result);
     }
+    if(ast.name==='XOR'){
+        if(!args.length||args.length>255)return error('#VALUE!');
+        let count=0,parity=false;
+        for(const v of values){
+            if(v.kind!=='number' && v.kind!=='boolean')continue;
+            count++;
+            parity=parity!==!!v.value;
+        }
+        return count?boolean(parity):error('#VALUE!');
+    }
+    if(ast.name==='MODE.MULT'){
+        const counts=new Map();
+        let high=1;
+        for(const v of values)if(v.kind==='number'){
+            const n=(counts.get(v.value)??0)+1;
+            high=Math.max(n,high);
+            counts.set(v.value,n);
+        }
+        if(high<2)return error('#N/A');
+        return array([...counts].filter(([,n])=>n===high).map(([n])=>[number(n)]));
+    }
     const numbers = args.map(value => toNumber(scalar(value)));
+    if(integerFunctions.has(ast.name)){
+        const result=integerFunction(ast.name,numbers,args.length?toText(scalar(args[0])):'');
+        return typeof result==='number'?finiteNumber(result):result.startsWith('#')?error(result):text(result);
+    }
+    if(['COT','COTH','CSC','CSCH'].includes(ast.name)&&args.length===1&&numbers[0]===0)return error('#DIV/0!');
     if (ast.name === 'ISEVEN' || ast.name === 'ISODD') {
         if (numbers.length !== 1 || numbers[0] === undefined) return error('#VALUE!');
         return boolean((Math.abs(Math.trunc(numbers[0])) % 2 === 0) === (ast.name === 'ISEVEN'));
@@ -1363,7 +1526,7 @@ function evaluateSubtotal([selection, ...operands], current, context, aggregate)
 export function evaluateNumericAggregate(operation, numbers) {
     const count = numbers.length;
     if (distributionStatistics.has(operation)) return numericStatistic(distributionStatistic(operation, numbers));
-    const sum = () => numbers.reduce((total, value) => total + value, 0);
+    const sum = () => sumNumbers(numbers);
     if (operation === 'COUNT') return number(count);
     if (operation === 'SUM') return finiteNumber(sum());
     if (operation === 'SUMSQ') return finiteNumber(numbers.reduce((total, value) => total + value * value, 0));
@@ -1548,8 +1711,12 @@ function evaluateRegression({ name, arguments: operands }, current, context) {
 function evaluateMatrixFunction(ast, args) {
     const name = ast.name;
     const arity = args.length;
-    const fault = flatten(args).find(value => value.kind === 'error');
-    if (fault) return fault;
+    // A transpose relocates an error like any other array element. Only
+    // numeric matrix operations propagate one error to the entire result.
+    if (name !== 'TRANSPOSE') {
+        const fault = flatten(args).find(value => value.kind === 'error');
+        if (fault) return fault;
+    }
     const grid = value => value?.kind === 'array' ? value.rows : value?.kind === 'sparse' || !value ? undefined : [[value]];
     const numeric = value => {
         const rows = grid(value);

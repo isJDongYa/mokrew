@@ -6,7 +6,8 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { sheetAxes, sheetColumnPixels, sheetColumnWidth } from '@mokrew/document/sheet-layout';
 
 import { sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
-import { parseWorkbookPreview } from '../preview/spreadsheet.js';
+import { parseXlsxSharedStringTable } from './sharedStrings.js';
+import { previewCellStyle, previewTextDetails } from './cellPresentation.js';
 
 const DEFAULT_MAX_AUTOFIT_COLUMNS = 256;
 const DEFAULT_MAX_AUTOFIT_ROWS = 2_048;
@@ -39,7 +40,19 @@ export function applyXlsxAutoFitRowsEdit(entries, edit, options = {}) {
 
 function packageFitPlan(entries, edit, axis, options) {
     const worksheet = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const rows = parseWorkbookPreview(entries).sheets.find(({ id }) => id === edit.sheetId)?.rows ?? [];
+    const strings=parseXlsxSharedStringTable(entries)?.items??[];
+    const byRow=new Map();
+    for(const c of worksheet.cells){
+      const presentation=worksheet.cellPresentations?.get(c.reference);
+      const value=c.content?.kind==='sharedString'?strings[c.content.index]?.text:
+        c.content?.value?.text??c.content?.value??c.content?.code??c.content?.iso;
+      const row=byRow.get(c.row)??{index:c.row,cells:[]};
+      row.cells.push({row:c.row,column:c.column,value:presentation?.numberFormatEvaluation?.text??value,
+        style:presentation?.resolvedStyle&&previewCellStyle(presentation.resolvedStyle,presentation.numberFormatEvaluation),
+        ...previewTextDetails(c,strings,worksheet.phoneticProperties)});
+      byRow.set(c.row,row);
+    }
+    const rows=byRow.values();
     const digitWidth = measureXlsxColumnDigitWidth(worksheet.layout.normalFont, options.layoutMetrics);
     return planXlsxAutoFit(worksheet, rows, edit, axis, digitWidth, options);
 }

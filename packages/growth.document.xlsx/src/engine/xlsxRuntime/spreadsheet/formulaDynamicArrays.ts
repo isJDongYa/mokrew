@@ -11,7 +11,7 @@ type Values = {
 };
 
 const arities: Record<string, readonly [number,number]> = { TEXTSPLIT:[2,6], FILTER:[2,3], SEQUENCE:[1,4], SORT:[1,4], UNIQUE:[1,3],
-  SORTBY:[2,255], TAKE:[2,3], CHOOSECOLS:[2,255], VSTACK:[1,255], HSTACK:[1,255],
+  SORTBY:[2,255], TAKE:[2,3], DROP:[2,3], CHOOSEROWS:[2,255], CHOOSECOLS:[2,255], VSTACK:[1,255], HSTACK:[1,255],
   TOCOL:[1,3], TOROW:[1,3], WRAPROWS:[2,3], WRAPCOLS:[2,3], EXPAND:[2,4] };
 export const dynamicXlsxFunctions = new Set(Object.keys(arities));
 
@@ -45,6 +45,13 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   const rows = values.length;
   const cols = values[0]?.length ?? 0;
   if (!rows || !cols || rows * cols > api.maximumCells) return api.error('#CALC!');
+  if (name === 'DROP') {
+    const r=Math.trunc(arg(1,0) ?? NaN), c=Math.trunc(arg(2,0) ?? NaN);
+    if(!Number.isFinite(r)||!Number.isFinite(c)) return api.error('#VALUE!');
+    if(Math.abs(r)>=rows || Math.abs(c)>=cols) return api.error('#CALC!');
+    const trim=<T>(items:T[],n:number)=>n<0 ? items.slice(0,n) : items.slice(n);
+    return api.array(trim(values,r).map(row=>trim(row,c)));
+  }
   if (name === 'TAKE') {
     const r = Math.trunc(arg(1,rows) ?? NaN);
     const c = Math.trunc(arg(2,cols) ?? NaN);
@@ -53,8 +60,13 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const take = <T>(list:T[],n:number) => n < 0 ? list.slice(n) : list.slice(0,n);
     return api.array(take(values,r).map(row=>take(row,c)));
   }
-  if (name === 'CHOOSECOLS') {
+  if (name === 'CHOOSECOLS' || name==='CHOOSEROWS') {
     const indices = args.slice(1).flatMap(v=>valueRows(v).flat()).map(v=>Math.trunc(api.numeric(v) ?? NaN));
+    if (name==='CHOOSEROWS') {
+      if(indices.some(i=>!i||Math.abs(i)>rows)) return api.error('#VALUE!');
+      if(indices.length*cols>api.maximumCells) return api.error('#SPILL!');
+      return api.array(indices.map(i=>values[i>0 ? i-1 : rows+i]!.slice()));
+    }
     if (indices.some(i=>!i || Math.abs(i)>cols)) return api.error('#VALUE!');
     if (indices.length*rows>api.maximumCells) return api.error('#SPILL!');
     return api.array(values.map(row=>indices.map(i=>row[i>0 ? i-1 : cols+i]!)));

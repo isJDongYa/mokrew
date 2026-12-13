@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { assertXlsxWorkbookAst, createXlsxNodeMeta, freezeXlsxTree, markXlsxNodeEdited } from '../ast/workbookAst.js';
 import { planXlsxScalarMetadata } from '../ast/metadataBindings.js';
 import { planAutoSum } from '../ast/autoSum.js';
-import { fallbackText, previewCellStyle, previewDataType, previewTextDetails } from '../preview/spreadsheet.js';
+import { fallbackText, previewCellStyle, previewDataType, previewTextDetails } from '../spreadsheet/cellPresentation.js';
 import { validateXlsxTypedCellContent } from '../spreadsheet/cellContent.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { xlsxStoredFormulaText } from '../spreadsheet/formulaLanguage.js';
@@ -32,7 +32,7 @@ import {
 
 export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   assertXlsxWorkbookAst(ast);
-  if(ast.paged && ['sheet.insertRows','sheet.sortRange'].includes(command.kind) && [...ast.worksheets.values()].some(s=>s.pages?.terminal))
+  if(ast.paged && ast.worksheets.get(command.sheetId)?.pages && ['sheet.insertRows','sheet.sortRange'].includes(command.kind) && [...ast.worksheets.values()].some(s=>s.pages?.terminal))
     throw Object.assign(new Error('Structural changes affecting paged summaries require the full grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
   if (ast.paged && independentPages(ast) && ['sheet.sortRange','sheet.setAutoFilterColumn'].includes(command.kind)) {
     const sheet=ast.worksheets.get(command.sheetId);
@@ -57,7 +57,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       structuralChanges:[{kind:'insert',nodeId,axis:'row',start:command.beforeRow,count:command.count}],
       inverse:{kind:'xlsx.internal.restore',commandKind:command.kind}};
   }
-  if(ast.paged && !['sheet.setCell','sheet.setTypedCell','sheet.setRange','workbook.setCalculation'].includes(command.kind))
+  if(ast.paged && ast.worksheets.get(command.sheetId ?? command.sheet)?.pages && !['sheet.setCell','sheet.setTypedCell','sheet.setRange','workbook.setCalculation'].includes(command.kind))
     throw Object.assign(new Error('This XLSX edit requires a fully loaded grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
   if (command.kind === 'sheet.setHyperlink' || command.kind === 'sheet.deleteHyperlink') {
     return editWorksheetHyperlink(ast,command);
@@ -168,14 +168,28 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   }
   const pivot = report?.definition ? stageXlsxPivotDefinition(next,report) : undefined;
   if (pivot) next=pivot.ast;
+  // Refresh authored value-list filters on scalar edits, using the same
+  // visibility rules as the filter command. Preserve manual row hiding.
+  const sheetId=results[0].sheetId;
+  const sheet=next.worksheets.get(sheetId);
+  let visibility;
+  if (!sheet?.pages && sheet?.autoFilter?.columns.some(c=>c.criteria?.kind==='values')) {
+    const area=parseXlsxCellRangeReference(sheet.autoFilter.reference);
+    const keys=new Set(sheet.autoFilter.columns.filter(c=>c.criteria?.kind==='values').map(c=>area.start.column+c.columnId));
+    if(results.some(p=>!p.nextSemantic?.formula && p.reference.row>area.start.row &&
+        p.reference.row<=area.end.row && keys.has(p.reference.column))) {
+      visibility=applyFilterColumnMutation(next,{sheetId,kind:command.kind},true);
+      if(visibility.changed)next=visibility.ast;
+    }
+  }
   return Object.freeze({
     ast: next,
     changed: true,
     validationTargets: mutations.map(({sheet,cell}) => ({sheet,cell})),
     validateMaterialization: true,
-    changedNodeIds: Object.freeze([...new Set([...(append?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
-    structuralChanges: Object.freeze([...(append?.changes ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),
-    inverse: Object.freeze(append || pivot ? {kind:'xlsx.internal.restore',commandKind:command.kind} : {
+    changedNodeIds: Object.freeze([...new Set([...(append?.changedNodeIds ?? []), ...(visibility?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
+    structuralChanges: Object.freeze([...(append?.changes ?? []), ...(visibility?.structuralChanges ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),
+    inverse: Object.freeze(append || pivot || visibility?.changed ? {kind:'xlsx.internal.restore',commandKind:command.kind} : {
       kind: 'document.batch',
       commands: Object.freeze(results.map(({ inverse }) => inverse).reverse()),
     }),
@@ -1018,7 +1032,7 @@ function defaultWorksheetRow(sheetId, index) {
   });
 }
 
-function applyFilterColumnMutation(ast, command) {
+function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   const sheetId = command.sheetId;
   const sheet = ast.worksheets.get(sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${sheetId}`);
@@ -1041,12 +1055,12 @@ function applyFilterColumnMutation(ast, command) {
   if (command.tableId && (!table?.filter || table.filter.reference!==command.reference)) {
     throw new Error('表格筛选范围已改变，请重新打开筛选。');
   }
-  const edit = normalizeXlsxFilterColumn(command, sheet);
+  const edit = refreshVisibility ? {reference:sheet.autoFilter.reference} : normalizeXlsxFilterColumn(command, sheet);
   if (edit.criteria?.kind === 'color' && !styles[edit.criteria.differentialFormatId])
     throw new Error('筛选引用的颜色样式不存在');
   const previousFilter = table ? table.filter : sheet.autoFilter;
-  const nextFilter = updateXlsxFilterColumn(previousFilter,edit,table?.id ?? sheetId);
-  if (nextFilter===previousFilter) return Object.freeze({...noChange(ast),validateMaterialization:true});
+  const nextFilter = refreshVisibility ? previousFilter : updateXlsxFilterColumn(previousFilter,edit,table?.id ?? sheetId);
+  if (!refreshVisibility && nextFilter===previousFilter) return Object.freeze({...noChange(ast),validateMaterialization:true});
   const autoFilter = table ? sheet.autoFilter : nextFilter;
   const tables = table ? Object.freeze(sheet.tables.map(item=>item===table ? Object.freeze({...item,filter:nextFilter}) : item)) : sheet.tables;
   const filterVisibility = nextXlsxFilterVisibility({...sheet,tables,filterVisibility:xlsxFilterVisibility(sheet)},
@@ -1056,8 +1070,8 @@ function applyFilterColumnMutation(ast, command) {
   const editedRows = new Map(ast.rowEdits.map(row => [`${row.sheetId}\0${row.row}`, row]));
   const rows = new Map(sourceRows);
   const filterNode = `xlsx:autofilter:${table?.id ?? sheetId}`;
-  const changedNodeIds = [filterNode];
-  const structuralChanges = [Object.freeze({
+  const changedNodeIds = refreshVisibility ? [] : [filterNode];
+  const structuralChanges = refreshVisibility ? [] : [Object.freeze({
     kind: 'property', nodeId: filterNode, property: 'autoFilter', before: previousFilter, after: nextFilter,
   })];
   for (const index of new Set([...sourceRows.keys(), ...filterVisibility.excluded])) {
@@ -1077,6 +1091,7 @@ function applyFilterColumnMutation(ast, command) {
       kind: 'property', nodeId, property: 'hidden', before: previous?.hidden ?? false, after: hidden,
     }));
   }
+  if (refreshVisibility && !changedNodeIds.length) return noChange(ast);
   const rootMeta = markXlsxNodeEdited(ast.meta);
   const database = !table && sheet.autoFilter?.reference !== edit.reference && ast.workbook.definedNames.find(name =>
     name.scope.sheetId === sheetId && name.name.toLowerCase() === '_xlnm._filterdatabase');
@@ -1099,7 +1114,7 @@ function applyFilterColumnMutation(ast, command) {
       conditionalStyles: styles,
       ...(styleEdit ? { differentialStyleEdits: Object.freeze([...ast.differentialStyleEdits,styleEdit]) } : {}),
       rowEdits: Object.freeze([...editedRows.values()]),
-      filterEdits: Object.freeze([...ast.filterEdits, Object.freeze({
+      filterEdits: refreshVisibility ? ast.filterEdits : Object.freeze([...ast.filterEdits, Object.freeze({
         ...edit, sheetId, ...(table ? {tableId:table.id} : {}),
         ...(database ? { database: { name: database.name, formula: databaseFormula } } : {}),
       })]),

@@ -1,8 +1,9 @@
 // Local and CI share executable gates. Never pretend the private corpus
 // or a desktop program was available on a hosted runner.
+import {validateXlsxCapture} from './xlsx-interop-gate.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 
 const [tier='core',target='dist/test-results/xlsx-engine']=process.argv.slice(2);
@@ -16,6 +17,7 @@ function run(args,log) {
   return result.stdout;
 }
 run(['scripts/check-xlsx-layer-dependencies.mjs'],'tiers-layers.log');
+run(['scripts/check-xlsx-second-round.mjs'],'tiers-second.log');
 const cases='^K(002|008|022|028|032|035|049|050 each|051|058|059|061|071|082|084|099|106 drawing|137) ';
 const core=run(['--test-name-pattern='+cases,'scripts/check-xlsx-core-properties.mjs'],'tiers-core.log');
 assert.ok(Number(core.match(/ℹ pass (\d+)/u)?.[1])>=20);
@@ -30,11 +32,11 @@ if(tier==='extended'){
 }
 if(tier==='release'){
   if(!process.argv[3]) throw Error('Supply the release evidence directory');
-  console.log(run(['scripts/validate-xlsx-engine.mjs',out]));
+  console.log(run(['scripts/validate-xlsx-round-two.mjs',out,'--release']));
+  if(!existsSync(join(out,'release-review.json')))throw Error('Missing independent approval file release-review.json');
   const review=JSON.parse(readFileSync(join(out,'release-review.json'),'utf8'));
-  const active=JSON.parse(readFileSync(join(out,'函数复算.json'),'utf8'));
-  assert.deepEqual(review.wpsDifferences.slice().sort(),active.delta.map(row=>row[0]).sort());
-  assert.ok(review.productVersion && review.reviewedBy && review.release && review.reason);
+  if(!process.env.XLSX_REVIEWED_BASELINE)throw Error('An independently reviewed WPS baseline is required');
+  console.log(validateXlsxCapture(process.env.XLSX_REVIEWED_BASELINE,join(out,'本轮对照.json'),review));
   if (process.env.GITHUB_REF_TYPE==='tag') assert.equal(review.release,process.env.GITHUB_REF_NAME);
   console.log('Release review:',review.release,review.productVersion);
 }

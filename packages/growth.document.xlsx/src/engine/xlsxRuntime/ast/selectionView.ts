@@ -1,6 +1,7 @@
+import { NumericSum } from './accumulator.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
-import { previewCellStyle } from '../preview/spreadsheet.js';
+import { previewCellStyle } from '../spreadsheet/cellPresentation.js';
 import { subtractXlsxRectangle } from '../spreadsheet/rangeMoveRules.js';
 import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 
@@ -139,8 +140,7 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
   const last = Math.max(...ranges.map(range => range.end.row));
   let count = 0;
   let numeric = 0;
-  let sum = 0;
-  let correction = 0;
+  const accumulator = new NumericSum();
   for (const row of rows) {
     if (row.index < first) continue;
     if (row.index > last) break;
@@ -155,14 +155,11 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
       const value = typeof raw === 'number' ? raw : cell.textKind === 'number' && typeof raw === 'string' && raw.length ? Number(raw) : NaN;
       if (!Number.isFinite(value)) continue;
       numeric++;
-      // Neumaier compensated summation avoids losing cents to a larger running total.
-      const next = sum + value;
-      correction += Math.abs(sum) >= Math.abs(value) ? (sum - next) + value : (value - next) + sum;
-      sum = next;
+      accumulator.add(value);
     }
   }
-  const total = sum + correction;
-  return { count, numeric, ...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
+  const total = accumulator.total();
+  return { count, numeric, ...(request.windowed===true && {sumComponents:accumulator.components()}), ...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
     average: numeric && Number.isFinite(total) ? total / numeric : undefined };
 }
 

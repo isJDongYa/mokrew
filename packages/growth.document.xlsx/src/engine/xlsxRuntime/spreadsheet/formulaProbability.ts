@@ -199,6 +199,35 @@ function inverseBeta(p: number, a: number, b: number, lo: number, hi: number): n
 }
 define('BETAINV', 3, (p, a, b, lo, hi) => p < 1 ? inverseBeta(p, a, b, lo, hi) : NaN, [0, 1]);
 define('BETA.INV', 3, inverseBeta, [0, 1]);
+define('BINOM.DIST.RANGE',3,(trials,p,lo,hi)=>{
+    const n=Math.trunc(trials), a=Math.trunc(lo), b=Number.isNaN(hi)?a:Math.trunc(hi);
+    if(!validCount(n)||!validCount(a)||!validCount(b)||a>b||b>n||!validProbability(p))return NaN;
+    if(a===b)return binomialDistribution(a,n,p,0);
+    if(a>n*p) return binomialTail(n-a,n,1-p)-(b===n?0:binomialTail(n-b-1,n,1-p));
+    return binomialTail(b,n,p)-(a===0?0:binomialTail(a-1,n,p));
+},[NaN]);
+define('CONFIDENCE.T',3,(alpha,sd,size)=>{
+    const n=Math.trunc(size);
+    return interiorProbability(alpha)&&sd>0&&n>=2 ? studentInverse(alpha,n-1,true)*sd/Math.sqrt(n) : NaN;
+});
+define('GAUSS',1,x=>erf(x/Math.SQRT2)/2);
+define('PHI',1,gaussianDensity);
+define('GAMMA',1,x=>x>0 ? Math.exp(logGamma(x)) : Number.isInteger(x)?NaN:
+    Math.PI/(Math.sin(Math.PI*x)*Math.exp(logGamma(1-x))));
+define('PERMUTATIONA',2,(n,k)=>n<0||k<0 ? NaN:Math.trunc(n)**Math.trunc(k));
+define('COMBINA',2,(n,k)=>{
+    if(n<0||k<0)return NaN;
+    n=Math.trunc(n);
+    k=Math.trunc(k);
+    if(!n)return k?NaN:1;
+    const r=Math.min(k,n-1);
+    let result=1;
+    for(let i=1;i<=r;i++){
+        result*=1+(n+k-1-r)/i;
+        if(!Number.isFinite(result))return NaN;
+    }
+    return Math.round(result);
+});
 define('BINOMDIST BINOM.DIST', 4, binomialDistribution);
 define('BINOM.INV CRITBINOM', 3, inverseBinomial);
 define('GAMMADIST GAMMA.DIST', 4, gammaDistribution);

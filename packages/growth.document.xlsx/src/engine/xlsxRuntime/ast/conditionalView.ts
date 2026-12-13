@@ -4,7 +4,7 @@ import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
-import { applyConditionalFormattingToCells } from '../preview/spreadsheet.js';
+import { applyConditionalFormattingToCells } from '../spreadsheet/cellPresentation.js';
 
 const decisions=new WeakMap();
 function conditionContext(ast,sheet) {
@@ -34,6 +34,20 @@ function conditionContext(ast,sheet) {
   cached={rules,covers,formula,values,hasNumber:rules.some(rule=>rule.differentialStyle?.numberFormat)};
   sheets.set(sheet,cached);
   return cached;
+}
+
+export function conditionalMatches(ast,sheet,cell,value) {
+  if(!sheet.conditionalFormattingRules?.length || sheet.pages)return [];
+  const context=conditionContext(ast,sheet);
+  const matches=[];
+  for(const rule of context.rules){
+    if(!context.covers(rule,cell))continue;
+    const values=['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type)?context.values(rule):[];
+    if(!evaluateXlsxConditionalFormatting(rule,value,{values,evaluateFormula:expr=>context.formula(rule,cell,expr)}))continue;
+    matches.push(rule);
+    if(rule.stopIfTrue)break;
+  }
+  return matches;
 }
 
 export function conditionalNumberCode(ast,sheet,cell,value){

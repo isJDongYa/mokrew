@@ -8,6 +8,7 @@ import { offlineProviderFunctions } from './offlineFormulaSources.js';
 // implementing fixture and the returned type. Do not infer support from
 // the autocomplete list, a stored value, or a recognized function prefix.
 const evaluated = new Set(`
+ACOT ACOTH ARABIC BASE BINOM.DIST.RANGE BITAND BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHOOSEROWS COMBINA CONFIDENCE.T COT COTH CSC CSCH DECIMAL DROP FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORMULATEXT GAMMA GAUSS IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOMITTED MAKEARRAY MODE.MULT MUNIT PERMUTATIONA PHI RANDARRAY SEC SECH SHEET SHEETS XOR
 ABS ACCRINT ACCRINTM ACOS ACOSH ADDRESS AGGREGATE ANCHORARRAY AND AREAS ASC ASIN ASINH ATAN ATAN2
 ATANH AVEDEV AVERAGE AVERAGEA AVERAGEIF AVERAGEIFS BAHTTEXT BETA.DIST BETA.INV BETADIST BETAINV
 BIN2DEC BIN2HEX BIN2OCT BINOM.DIST BINOM.INV BINOMDIST BYCOL BYROW CEILING CELL CHAR CHIDIST CHIINV
@@ -46,14 +47,15 @@ const future = new Map([...xlsxFutureFunctionCatalog].map(([token, item]) =>
   [token.replace(/^_XLFN\.(?:_XLWS\.)?/u,''), {token,...item}]));
 type Hint = {name:string;category:string;minimumArguments:number;maximumArguments:number;summary:string};
 const hints = new Map<string,Hint>(XLSX_FORMULA_FUNCTION_CATALOG.map((item:Hint) => [item.name,item]));
-const volatile = new Set(['RAND','RANDBETWEEN','TODAY','NOW','OFFSET','INDIRECT','CELL','INFO','RTD']);
+const retainedProviders = new Set(['PQSOURCE','QUERYSTRING','PY','PYTHON_STR','PYTHON_TYPE','PYTHON_TYPENAME']);
+const volatile = new Set(['RAND','RANDBETWEEN','RANDARRAY','TODAY','NOW','OFFSET','INDIRECT','CELL','INFO','RTD']);
 export const xlsxFunctionInventory = Object.freeze([...new Set([
   ...evaluated,...hints.keys(),...future.keys(),...offlineProviderFunctions,
 ])].sort().map(name => {
   const entry = future.get(name);
   const tested = evaluated.has(name);
   const source = localCubeFunctions.has(name) ? 'local-cube' : name === 'RTD' ? 'local-feed'
-    : offlineProviderFunctions.has(name) ? 'blocked' : 'local';
+    : offlineProviderFunctions.has(name) || retainedProviders.has(name) ? 'blocked' : 'local';
   const support = source === 'blocked' ? 'preserve-only' : source !== 'local' ? 'conditional'
     : tested || name === 'NA' ? 'recalculate' : entry?.support ?? 'unverified';
   return Object.freeze({...entry,...hints.get(name),...xlsxFunctionSignature(name,hints.get(name)),name,support,source,volatile:volatile.has(name),

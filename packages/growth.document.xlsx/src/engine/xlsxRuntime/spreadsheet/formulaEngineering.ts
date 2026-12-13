@@ -112,12 +112,19 @@ function logarithm(x: number, y: number, factor = 1): Coordinates {
     return [logMagnitude(x, y) / factor, Math.atan2(y, x) / factor];
 }
 
+const complexSine=([x,y]:Coordinates):Coordinates=>[Math.sin(x)*Math.cosh(y),Math.cos(x)*Math.sinh(y)];
+const complexCosine=([x,y]:Coordinates):Coordinates=>[Math.cos(x)*Math.cosh(y),-Math.sin(x)*Math.sinh(y)];
+const complexSinh=([x,y]:Coordinates):Coordinates=>[Math.sinh(x)*Math.cos(y),Math.cosh(x)*Math.sin(y)];
+const complexCosh=([x,y]:Coordinates):Coordinates=>[Math.cosh(x)*Math.cos(y),Math.sinh(x)*Math.sin(y)];
+
 const unaryComplex = new Map<string, ([x, y]: Coordinates) => number | Coordinates>([
     ['IMABS', ([x, y]) => Math.hypot(x, y)], ['IMAGINARY', ([, y]) => y], ['IMREAL', ([x]) => x],
     ['IMARGUMENT', ([x, y]) => !x && !y ? NaN : Math.atan2(y, x)],
     ['IMCONJUGATE', ([x, y]) => [x, -y]], ['IMSQRT', squareRoot], ['IMEXP', ([x, y]) => polar(Math.exp(x), y)],
-    ['IMCOS', ([x, y]) => [Math.cos(x) * Math.cosh(y), -Math.sin(x) * Math.sinh(y)]],
-    ['IMSIN', ([x, y]) => [Math.sin(x) * Math.cosh(y), Math.cos(x) * Math.sinh(y)]],
+    ['IMCOS',complexCosine], ['IMSIN',complexSine], ['IMCOSH',complexCosh], ['IMSINH',complexSinh],
+    ['IMCOT',z=>divide(complexCosine(z),complexSine(z))], ['IMTAN',z=>divide(complexSine(z),complexCosine(z))],
+    ['IMSEC',z=>divide([1,0],complexCosine(z))], ['IMSECH',z=>divide([1,0],complexCosh(z))],
+    ['IMCSC',z=>divide([1,0],complexSine(z))], ['IMCSCH',z=>divide([1,0],complexSinh(z))],
     ['IMLN', ([x, y]) => logarithm(x, y)], ['IMLOG10', ([x, y]) => logarithm(x, y, Math.LN10)],
     ['IMLOG2', ([x, y]) => logarithm(x, y, Math.LN2)],
 ]);

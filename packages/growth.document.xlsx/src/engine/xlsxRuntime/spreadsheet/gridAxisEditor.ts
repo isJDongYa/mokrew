@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
+import { isPassiveGridPart } from './gridSource.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { retainXlsxRuleIdentities } from './rangeMoveRules.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -732,7 +733,7 @@ function rewriteCrossPartFormulaReferences(entries, workbook, sheet, spreadsheet
     const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map(item => [item.partPath,item.name])));
     const mutation = referenceTransform(edit).mutation;
     for (const partPath of [...entries.keys()].sort()) {
-        if (partPath === sheet.partPath || partPath === '[Content_Types].xml'
+        if (partPath === sheet.partPath || isPassiveGridPart(entries,partPath) || partPath === '[Content_Types].xml'
             || !partPath.endsWith('.xml'))
             continue;
         const document = readXlsxPartTree(entries, partPath);

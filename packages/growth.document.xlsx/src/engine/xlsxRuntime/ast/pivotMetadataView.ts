@@ -4,7 +4,7 @@ import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxPivotChartLink, XlsxSlicerLink, XlsxTimelineLink } from '../spreadsheet/pivotLinkedParts.js';
 
 type PivotField = { index: number; name?: string; formula?: string; caption?: string; group?: DocumentFields; sharedItems?: unknown[]; sharedItemTypes?:string[] };
-type Cache = { cacheId?: number; partPath: string; recordCount?: number; source: DocumentFields;
+type Cache = { cacheId?: number; partPath: string; recordCount?: number; records?:{rows?:readonly (readonly unknown[])[]}; source: DocumentFields;
   fields: PivotField[]; calculatedItems: DocumentFields[]; extensionCacheId?: number; timelineData?: boolean };
 type Axis = { fields: number[]; items?: { kind: string; repeat: number; indexes: number[] }[] };
 export type Pivot = { id: string; name: string; cacheId: number; sourcePart: string; cachePartPath?: string;

@@ -5,7 +5,7 @@ import { createXlsxNodeMeta, freezeXlsxTree, markXlsxNodeEdited } from '../ast/w
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { allocateXlsxHyperlinkId, planXlsxSetHyperlink } from '../spreadsheet/hyperlinkEditor.js';
 import { classifyXlsxHyperlinkTarget } from '../spreadsheet/hyperlink.js';
-import { projectWorksheetHyperlinks } from '../preview/spreadsheet.js';
+import { projectWorksheetHyperlinks } from '../spreadsheet/cellPresentation.js';
 
 // The immutable source still describes the original archive. The current
 // relationship index also includes pending links, even before the first save.

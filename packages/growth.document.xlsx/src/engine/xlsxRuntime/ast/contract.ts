@@ -23,31 +23,102 @@ export const xlsxOwnership = Object.freeze({
   readOnly: Object.freeze(['sourceEntries','sourceParts','rawXml','xmlParts','workbookAst','sourceTree','gridEdits',
     'resourceHandle','sourceSpan','sourceSha256','changedNodeIds','dirtyNodeIds','changedParts','linkIndex','xml']),
 });
-const features = Object.freeze(['typedCells','astQueries','cellPreconditions','atomicBatches','preparedEdits']);
+const features = Object.freeze(['typedCells','astQueries','cellPreconditions','atomicBatches','preparedEdits','changePages','ruleDetails','objectFields','commandAvailability']);
 export const xlsxProtocol = Object.freeze({
   modelVersion:1, commandVersion:1, ownership:xlsxOwnership, accepts:Object.freeze([0,1]), features,
   limits:Object.freeze({ batch:1000, read:100, summary:32 }),
 });
+
+// A checkpoint may be skipped only when the command never consumes a calculation.
+export function commandReadPolicy(kind:string) {
+  if (['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(kind)) return 'replace' as const;
+  if (['sheet.sortRange','sheet.filterRange','sheet.removeDuplicates','sheet.textToColumns',
+    'sheet.setAutoFilterColumn','sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable'].includes(kind)) return 'current' as const;
+  if (['sheet.copyCell','sheet.copyRange'].includes(kind)) return 'by-paste-mode' as const;
+  if (['sheet.recalculate','workbook.recalculate','workbook.captureRtd'].includes(kind)) return 'recompute' as const;
+  return 'checkpoint' as const;
+}
+
+function validateFields(command:Record<string,unknown>) {
+  const fail=(field:string):never=>{throw Object.assign(new TypeError('Invalid XLSX command field '+field),
+    {code:'XLSX_INVALID_ARGUMENT',field,commandKind:command.kind})};
+  const text=(key:string)=>{if(typeof command[key]!=='string'||!command[key])fail(key)};
+  const scalar=(value:unknown)=>value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value);
+  for (const key of xlsxOwnership.readOnly) {
+    if (Object.hasOwn(command,key) && key!=='sourceSha256' && key!=='xml') fail(key);
+  }
+  for (const key of ['sheet','sheetId','sourceSheetId','destinationSheetId','cell','startCell','destinationCell','sourceCell'])
+    if (command[key]!==undefined) text(key);
+  const object=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==='object' && !Array.isArray(value);
+  for(const key of ['hasHeader','caseSensitive','allowBlank','showErrorMessage','stopIfTrue'])
+    if(command[key]!==undefined && typeof command[key]!=='boolean')fail(key);
+  if(command.preconditions!==undefined && (!Array.isArray(command.preconditions) || command.preconditions.length>1000 ||
+      !command.preconditions.every(item=>object(item) && typeof item.sheetId==='string' && typeof item.cell==='string' &&
+        (item.handle===undefined||typeof item.handle==='string') && (item.locator===undefined||typeof item.locator==='string') &&
+        (item.exists===undefined||typeof item.exists==='boolean'))))fail('preconditions');
+  if(['sheet.setCell','sheet.setTypedCell'].includes(String(command.kind)) && command.formula!=null &&
+    (!object(command.formula)||typeof command.formula.kind!=='string'||
+     command.formula.text!==undefined&&typeof command.formula.text!=='string'))fail('formula');
+  switch(command.kind) {
+    case 'document.batch':
+      if (!Array.isArray(command.commands)||!command.commands.length||command.commands.length>xlsxProtocol.limits.batch)fail('commands');
+      break;
+    case 'sheet.setCell':
+      text('cell');
+      if (command.value!==undefined&&!scalar(command.value))fail('value');
+      break;
+    case 'sheet.setTypedCell':
+      text('cell');
+      if (!command.content||typeof command.content!=='object'||Array.isArray(command.content))fail('content');
+      break;
+    case 'sheet.setRange':
+      text('startCell');
+      const rows=command.values;
+      if(!Array.isArray(rows)||!rows.length||!rows.every(row=>Array.isArray(row)&&row.length>0&&
+        row.length===rows[0]?.length&&row.every(scalar)))fail('values');
+      break;
+    case 'sheet.copyCell':case 'sheet.moveCell':
+      text('sourceCell');text('destinationCell');break;
+    case 'sheet.copyRange':case 'sheet.moveRange':
+      text('range');text('destinationCell');break;
+    case 'sheet.sortRange':
+      text('range');
+      if(!Array.isArray(command.keys)||!command.keys.length||command.keys.some(k=>!k||!Number.isSafeInteger(k.column)||
+         k.order!==undefined&&!['ascending','descending'].includes(k.order)))fail('keys');
+      break;
+    case 'sheet.setRangeStyle':
+      text('range');if(!object(command.style))fail('style');break;
+    case 'sheet.setComment':
+      text('cell');if(!object(command.text))fail('text');break;
+    case 'workbook.upsertDefinedName':
+      text('formula');text('name');break;
+    case 'workbook.addSheet':case 'workbook.renameSheet':
+      text('name');break;
+    case 'sheet.insertRows':case 'sheet.insertColumns':case 'sheet.deleteRows':case 'sheet.deleteColumns':
+      if(!Number.isSafeInteger(command.count)||Number(command.count)<1)fail('count');
+  }
+}
 
 export const xlsxCommands = Object.freeze([...new Set([
   ...XLSX_COMMAND_CATALOG.map((item:{kind:string}) => item.kind), ...additions,
 ])].sort().map(kind => {
   const service = kind === 'workbook.copyWorksheetFrom';
   const restricted = kind === 'workbook.importWorksheet';
-  return Object.freeze({kind, headless: !service, human: !restricted, agent: !restricted,
+  return Object.freeze({kind, readPolicy:commandReadPolicy(kind), headless: !service, human: !restricted, agent: !restricted,
     ...(restricted ? {reason:'The document service resolves an authorized copyWorksheetFrom source.'}
       : service ? {reason:'Requires two authorized document sessions.'} : {})});
 }));
 
 // Version zero is the unversioned local history format. Both versions use
 // the same cell and range addressing. Never guess at required extensions.
-export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown}) {
+export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown},parentVersion?:number) {
   if (!command || typeof command.kind !== 'string') throw new TypeError('Invalid XLSX command');
   if (command.commandVersion !== undefined && command.commandVersion !== 0 && command.commandVersion !== 1 ||
     command.requires !== undefined && (!Array.isArray(command.requires) ||
       command.requires.some(x => typeof x !== 'string' || !features.includes(x)))) {
     throw Object.assign(new Error('Unsupported XLSX command version or required feature'), {code:'XLSX_UNSUPPORTED_PROTOCOL'});
   }
+  if (command.commandVersion===1 || parentVersion===1) validateFields(command);
 }
 
 export function summarizeXlsxChange(change:{changed:boolean; changedParts?:string[]; changedNodeIds?:string[];referenceChanges?:readonly unknown[];imports?:readonly unknown[]}) {

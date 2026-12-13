@@ -1,3 +1,4 @@
+import { manualCalculationPending } from '../spreadsheet/formulaSnapshot.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingHit, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
@@ -496,7 +497,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
     ast.workbook.properties.dateSystem, request.tableId);
   if (request.view === 'selection-summary') {
-    const manual=ast.workbook.calculation?.mode==='manual' && ast.workbook.calculation?.calculationCompleted===false;
+    const manual=manualCalculationPending(ast,ast.workbook.calculation);
     const model = ast.worksheets.get(view.outline.id);
     if(request.windowed===true) {
       const ranges=selectionRanges(request.ranges);
@@ -509,7 +510,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       while(index<view.rows.length) {
         const row=view.rows[index++]!;
         if(row.index>last) break;
-        if(window.length>=2048 || scanned+row.cells.length>16384) { nextRow=row.index; break; }
+        if(window.length>=Number(request.windowRows??2048) || scanned+row.cells.length>16384) { nextRow=row.index; break; }
         scanned+=row.cells.length;
         window.push(row);
       }

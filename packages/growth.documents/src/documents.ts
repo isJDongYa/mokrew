@@ -129,11 +129,17 @@ const xlsxAgentSelectorSchema = {
   additionalProperties: false,
   description: '读取 XLSX 当前工作副本。先读 overview 获取工作表节点 ID，再指定工作表、区域或搜索条件。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact'] },
+    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact', 'changes', 'details', 'field', 'object', 'availability'] },
+    section: { type: 'string', enum: ['nodes','parts','references','imports'], description: 'changes 查询当前已发布变更的明细类型。' },
+    locator: {type:'boolean',description:'活动文档单格查询可返回当前代次的 precondition。将它放入下一条命令的 preconditions 数组，变更后重新读取。'},
+    parameters: {type:'object',description:'availability 的单格或区域参数，用于估计本次命令需要展开多少单元格。'},
+    includeCost: {type:'boolean',description:'返回本页负载字节数、可测的扫描量和截断信息。'},
+    selectorVersion: {type:'integer',enum:[0,1]},
+    commandKind: { type: 'string', maxLength: 128, description: 'availability 查询指定命令在当前工作簿的执行条件。' },
     sheetId: { type: 'string', maxLength: 128, description: '工作表节点 ID，例如 workbook:sheet:1。' },
     range: { type: 'string', maxLength: 48, description: 'range 范围支持 A1、A1:B6、B:B 或 3:5，只返回已有节点。' },
     cell: { type: 'string', maxLength: 48, description: 'cell 范围的单个 A1 地址。' },
-    query: { type: 'string', maxLength: 512, description: 'search 需要的字面文本，或 names 的可选名称筛选。' },
+    query: { type: 'string', maxLength: 512, description: 'search 使用字面文本，names 可按名称筛选，object 和 field 按对象或定义名称 ID 分段读取。' },
     target: { type: 'string', enum: ['value', 'formula', 'both'], description: 'search 查找单元格值、公式文本或两者。' },
     part: { type: 'string', maxLength: 2048, description: 'package 范围中的部件路径，取上一级索引项的 path。' },
     cursor: { type: 'string', maxLength: 80, description: '保持查询条件不变，传入上次返回的 nextCursor。版本发生变化须重新读取。' },
@@ -1093,6 +1099,16 @@ export class Documents {
         if (operations.some(item=>item?.kind === 'sheet.mergeCells' && item.discardCoveredContent === true))
           throw Object.assign(new Error('请读取当前工作簿版本再确认合并范围'),{code:'XLSX_STALE_REVISION',currentRevision:entry.revision});
       }
+      // The transfer may have awaited another provider. Verify both
+      // endpoints again immediately before publishing the destination.
+      if (entry.format==='xlsx' && change.kind==='workbook.importWorksheet') {
+        const request=record(args.command,'复制工作表');
+        const from=this.get(string(request.sourceId,'来源工作簿 ID'));
+        if (from.revision!==request.sourceRevision || from.sessionId!==entry.sessionId ||
+            from.workspaceId!==entry.workspaceId || from.homeWorkspaceId!==entry.homeWorkspaceId ||
+            this.get(id).revision!==entry.revision || !this.engines.has(from.id))
+          throw Object.assign(new Error('来源或目标工作簿已更改，请重新开始复制。'),{code:'XLSX_STALE_REVISION'});
+      }
       const result = native.apply(id, change);
       if (entry.format === 'xlsx' && result && typeof result === 'object' && 'summary' in result) xlsxChange = {...(result.summary as object),status:'status' in result ? result.status : undefined,historyPosition:'revision' in result ? result.revision : cursor};
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false)
@@ -1275,7 +1291,8 @@ export class Documents {
     };
     assertSaveRevision();
     if (entry.format === 'pptx' && path === entry.path) engine.editable(id);
-    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    const output = await engine.serialize(id, this.historyLength(entry) === 0);
+    const bytes = Buffer.from(output);
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
@@ -1327,7 +1344,7 @@ export class Documents {
     const result = this.get(id);
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
-    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id);
+    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id,output);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1668,7 +1685,10 @@ export class Documents {
     }, true));
     const editDocument = (args: Record<string, unknown>, context: ToolContext) => {
       const value = document(args, context);
-      if ((args.command === undefined) === (args.edit === undefined)) throw new Error('请选择一种文档编辑操作');
+      if ([args.command,args.edit,args.direction].filter(v=>v!==undefined).length!==1) throw new Error('请选择一种文档编辑操作');
+      const direction=args.direction;
+      if (direction!==undefined && (value.format!=='xlsx'||direction!=='undo'&&direction!=='redo'))
+        throw new Error('请选择 XLSX 撤销或重做操作');
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
       if ((value.format === 'xlsx' || context.callId !== undefined || command === undefined || revision !== undefined)
@@ -1676,7 +1696,9 @@ export class Documents {
       const target = value.path ? this.tools.path(context, value.path, { mode: 'write' }) : undefined;
       const view = documentView(value);
       return this.tools.plan(context, false, () => withTarget(view, async () => {
-        const result = command === undefined
+        const result = direction!==undefined
+          ? await this.command(value.id,{direction,revision,requestId:args.requestId},true)
+          : command === undefined
           ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
           : await this.command(value.id, { command, revision, requestId:args.requestId }, true);
         return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
@@ -1684,6 +1706,7 @@ export class Documents {
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      direction: {type:'string',enum:['undo','redo'],description:'仅限 XLSX。撤销或重做最近一条文档操作，须核对当前 revision，不能同时提交 command。'},
       requestId: { type:'string', minLength:1, maxLength:128, description:'XLSX 操作的唯一请求标识。重试时保留同一 ID、revision 和命令。' },
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'revision'], editDocument));

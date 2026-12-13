@@ -80,3 +80,39 @@ test('A locked target and a source with unresolved sibling formula dependencies 
   assert.throws(()=>destination.apply({kind:'workbook.importWorksheet',transfer:selected}),/结构受保护/u);
   assert.deepEqual(destination.serialize(),before);
 });
+
+test('K2-047 repeated imports keep independent image relationships, local names and 1904 dates',()=>{
+  const src=source(),dest=target(), png=readFileSync(join(fixtures,'xlsx-97-new-floating.png'));
+  src.apply({kind:'sheet.addImage',sheetId:'workbook:sheet:1',name:'photo',
+    anchor:{kind:'oneCell',from:{row:12,column:3},width:60,height:36},
+    mimeType:'image/png',dataBase64:png.toString('base64')});
+  const before=src.serialize(),pkg=transfer(src);
+  for(let i=0;i<2;i++)dest.apply({kind:'workbook.importWorksheet',transfer:pkg});
+  const bytes=dest.serialize(),reopened=target(bytes),parts=unzipSync(bytes);
+  assert.deepEqual(before,src.serialize());
+  for(const [index,suffix] of [[3,2],[4,3]]){
+    const id='workbook:sheet:'+index;
+    const tab=workbench(reopened).sheets[index-1];
+    const name='Local readings ('+suffix+')';
+    assert.equal(tab.name,name);
+    assert.equal(tab.tables[0].name,'OutletReadings_'+suffix);
+    assert.equal(tab.drawings.filter(d=>d.kind==='image').length,1);
+    assert.deepEqual(tab.drawings.find(d=>d.chart).chart.plots[0].series[0].values,[12,24,18]);
+    const local=reopened.ast().workbook.definedNames.filter(n=>n.name==='StationPressure'&&n.scope.sheetId===id);
+    assert.deepEqual(local.map(n=>n.formula),["'"+name+"'!$B$4:$B$6"]);
+    const cells=grid(reopened,id);
+    assert.equal(cells.E4.rawValue,'44561');
+    assert.equal(cells.E4.value,'2026-01-01');
+    assert.equal(cells.E9.value,'54');
+    const image='image1-import-'+index+'.png';
+    assert.deepEqual(Buffer.from(parts['xl/media/'+image]),png);
+    const links=Object.entries(parts).filter(([key,data])=>key.endsWith('.rels')&&Buffer.from(data).toString().includes(image));
+    assert.equal(links.length,1);
+    assert.ok(links[0][0].includes('-import-'+index+'.xml.rels'));
+  }
+  dest.undo();checkReopened(dest);dest.redo();
+  assert.deepEqual(unzipSync(dest.serialize()),parts);
+  mkdirSync(output,{recursive:true});
+  writeFileSync(join(output,'xlsx104-repeat-transfer.xlsx'),bytes);
+  for (const session of [src,dest,reopened])session.close();
+});

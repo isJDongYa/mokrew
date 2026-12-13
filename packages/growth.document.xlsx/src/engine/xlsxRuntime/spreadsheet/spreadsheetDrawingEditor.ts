@@ -472,6 +472,41 @@ export function applyXlsxUpdateChartSeriesEdit(entries, edit) {
         Number(getOoxmlAttribute(firstOoxmlElement(series, ns, 'idx'), '', 'val')) === edit.seriesIndex) : [];
     if (candidates.length !== 1) throw new Error('XLSX chart series identifier must be unique');
     const series = candidates[0];
+    if (edit.remove !== undefined && typeof edit.remove !== 'boolean')
+        throw new TypeError('XLSX chart series remove must be boolean');
+    if (edit.remove === true) {
+        if (edit.categoriesFormula !== undefined || edit.valuesFormula !== undefined || edit.seriesName !== undefined)
+            throw new Error('XLSX cannot change and remove the same series');
+        if (firstOoxmlElement(root, ns, 'pivotSource') || findOoxmlElements(root, ns, 'legendEntry').length)
+            throw new Error('XLSX chart uses a pivot source or explicit legend indices');
+        const plots = childOoxmlElements(area, ns).filter(node => node.name.localName.endsWith('Chart'));
+        const plot = plots.find(node => node.children.includes(series));
+        const all = plots.flatMap(node => childOoxmlElements(node, ns, 'ser'));
+        if (!plot || all.length < 2) throw new Error('XLSX chart needs at least one remaining series');
+        const order = node => Number(getOoxmlAttribute(firstOoxmlElement(node, ns, 'order'), '', 'val'));
+        const orders = all.map(order);
+        if (new Set(orders).size !== all.length || !orders.every(value => Number.isInteger(value) && value >= 0))
+            throw new Error('XLSX chart series order must be unique');
+        // Keep series IDs stable for extension references. Drop just the axes
+        // unique to the removed plot and never leave a dangling crossAx.
+        if (childOoxmlElements(plot, ns, 'ser').length === 1) {
+            const ids = node => childOoxmlElements(node, ns, 'axId').map(id => getOoxmlAttribute(id, '', 'val'));
+            const retained = new Set(plots.filter(node => node !== plot).flatMap(ids));
+            const obsolete = new Set(ids(plot).filter(id => !retained.has(id)));
+            const drop = new Set([plot]);
+            for (const axis of childOoxmlElements(area, ns).filter(node => node.name.localName.endsWith('Ax'))) {
+                if (obsolete.has(ids(axis)[0])) drop.add(axis);
+                else if (childOoxmlElements(axis, ns, 'crossAx').some(id => obsolete.has(getOoxmlAttribute(id, '', 'val'))))
+                    throw new Error('XLSX remaining axes still reference the removed plot');
+            }
+            area.children = area.children.filter(node => !drop.has(node));
+        } else plot.children.splice(plot.children.indexOf(series), 1);
+        all.filter(node => node !== series).sort((a, b) => order(a) - order(b)).forEach((item, index) => {
+            setOoxmlAttribute(firstOoxmlElement(item, ns, 'order'), ooxmlName('', 'val', ''), String(index));
+        });
+        writeXlsxPartTree(entries, part, document);
+        return;
+    }
     const categoryKey = firstOoxmlElement(series, ns, 'xVal') ? 'xVal' : 'cat';
     const valueKey = categoryKey === 'xVal' ? 'yVal' : 'val';
     const hasRangeEdit = edit.categoriesFormula !== undefined || edit.valuesFormula !== undefined;

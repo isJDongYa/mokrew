@@ -74,6 +74,12 @@ test('XLSX Agent reads a targeted native AST selection and observes live edits a
   }) => {
     const { document, view: overview } = await read();
     assert.equal(overview.scope, 'overview');
+    const measured=await read({scope:'overview',selectorVersion:1,includeCost:true});
+    assert.ok(measured.view.cost.payloadBytes>0);
+    assert.equal(measured.document.revision,document.revision);
+    assert.equal(measured.view.cost.dependencyQuery,false);
+    await assert.rejects(read({scope:'overview',selectorVersion:2}));
+    await assert.rejects(read({scope:'overview',includeCost:1}));
     assert.equal(overview.conformance, 'transitional');
     assert.equal(overview.partPath, 'xl/workbook.xml');
     assert.deepEqual(overview.items.map(sheet => [sheet.id, sheet.name]), [[first, 'Calculations'], [second, 'Inputs']]);

@@ -24,7 +24,7 @@ const request={view:'workbook-package',section:'extensions'};
 const namespace='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const source=readFileSync(join(fixtures,name));
 const rect={view:'grid',sheet:sheetId,rowStart:5,rowCount:159,columnStart:4,columnCount:1};
-const hasNoResult=value=>typeof value==='string'&&value.startsWith('#');
+const hasNoResult=value=>['#NAME?','#BLOCKED!'].includes(value);
 const key=(reference,token)=>reference+'!'+token;
 
 function matchValue(actual,expected,label) {
@@ -80,10 +80,10 @@ test('XLSX V385 and V386 check all official future-function spellings and runtim
   const evaluation=calculateXlsxWorkbook(source,{random:()=>0.5});
   for(const [index,[token,,result]] of cases.entries()) {
     const actual=evaluation.value(sheetId,'D'+(index+5));
-    matchValue(hasNoResult(result)?actual.code:actual.value,result,token);
+    matchValue(actual.kind==='error'?actual.code:actual.value,result,token);
   }
-  assert.equal(cases.filter(row=>!hasNoResult(row[2])).length,99);
-  assert.equal(cases.filter(row=>hasNoResult(row[2])).length,60);
+  assert.equal(cases.filter(row=>!hasNoResult(row[2])).length,152);
+  assert.equal(cases.filter(row=>hasNoResult(row[2])).length,7);
   const direct=createXlsxDocumentSession(name,source);
   try {
     await inventory(request=>direct.inspectPackage(request));

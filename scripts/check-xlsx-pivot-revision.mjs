@@ -110,3 +110,32 @@ test('XLSX E210–E212/E214/E521 native PivotTable axes, measure aggregation and
     rmSync(root,{recursive:true,force:true});
   }
 });
+
+test('K2-046 shared cache freshness is visible on both reports without a preview',()=>{
+  const s=createXlsxDocumentSession(workbook,source,{preview:false});
+  const details=(book,sheetId)=>{
+    const read=selector=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{...selector,sheetId}}).xlsx;
+    const table=read({scope:'objects'}).items.find(item=>item.kind==='pivot');
+    return read({scope:'object',query:table.id});
+  };
+  const check=(book,state)=>{
+    for(const sheet of [portId,shiftId]){
+      const view=details(book,sheet);
+      assert.equal(view.freshness,state);
+      assert.equal(view.cacheId,1);
+      assert.equal(view.total,2);
+      assert.equal(view.source.reference,'A1:E7');
+      assert.ok(!('rows' in view));
+    }
+  };
+  try{
+    check(s,'current');
+    s.apply(setValue);check(s,'stale');
+    const before=createXlsxDocumentSession(workbook,s.serialize(),{preview:false});
+    try{check(before,'stale')}finally{before.close()}
+    s.apply(refresh(details(s,portId)));check(s,'current');
+    const after=createXlsxDocumentSession(workbook,s.serialize(),{preview:false});
+    try{check(after,'current')}finally{after.close()}
+    s.undo();check(s,'stale');s.redo();check(s,'current');
+  }finally{s.close()}
+});

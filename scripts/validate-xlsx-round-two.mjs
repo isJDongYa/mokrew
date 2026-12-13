@@ -1,0 +1,244 @@
+// Second-round verifier. Validate measured results before deriving the
+// coverage index. Never regenerate an expected workbook or review here.
+import {createHash} from 'node:crypto';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {join,resolve,relative} from 'node:path';
+import {negativeControls} from './xlsx-interop-gate.mjs';
+import {xlsxCommands} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js';
+import {xlsxFunctionInventory as inventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
+
+if(!process.argv[2])throw Error('Provide a local evidence directory');
+const dir=resolve(process.argv[2]);
+const read=path=>readFileSync(join(dir,path),'utf8');
+const lines=path=>read(path).trimEnd().split(/\r?\n/u);
+const table=path=>lines(path).slice(1).map(line=>line.split('\t'));
+const json=path=>JSON.parse(read(path));
+const hash=path=>createHash('sha256').update(readFileSync(join(dir,path))).digest('hex');
+for(const [area,count] of [['回归',87],['轨迹',87],['入口',44],['编译',39]]){
+  const runs=table(area+'/结果.tsv');
+  assert.ok(runs.length>=count,area);
+  for(const [cmd,log,status,,,sha] of runs){
+    assert.equal(status,'0',area+cmd);
+    assert.equal(sha,hash(area+'/'+log),area+log);
+  }
+  console.log(area,runs.length,runs.reduce((n,r)=>n+Number(r[3]||0),0));
+}
+assert.match(read('second.log'),/ℹ fail 0/u);
+assert.ok(Number(read('second.log').match(/ℹ pass (\d+)/u)?.[1])>=20);
+const trace=[...lines('transactions.tsv'),...lines('专项轨迹.tsv')].map(line=>line.split('\t'));
+assert.ok(!trace.some(r=>['forbidden','bytes'].includes(r[3])));
+const observed=new Set(trace.filter(r=>r[2]==='function').map(r=>r[1]));
+assert.deepEqual([...observed].sort(),inventory.filter(x=>x.observedResult).map(x=>x.name).sort());
+const contract=new Map(readFileSync(new URL('xlsx-source-contract.tsv',import.meta.url),'utf8').trim().split('\n').slice(1)
+  .map(line=>{const [kind,...rest]=line.split('\t');return [kind,rest]}));
+assert.equal(contract.size,123);
+const compiled=lines('编译对照.jsonl').map(JSON.parse);
+assert.ok(compiled.length>=231);
+for(const row of compiled){
+  assert.deepEqual(row.unplanned,[],row.kinds.join(','));
+  assert.ok(row.ast&&row.ast===row.incremental&&row.ast===row.full,row.kinds.join(','));
+}
+const actors=lines('三入口对照.jsonl').map(JSON.parse);
+assert.ok(actors.length>=211);
+for(const row of actors){
+  assert.ok(row.passed&&row.session.hash,row.kinds.join(','));
+  assert.deepEqual(row.session,row.agent);
+  assert.deepEqual(row.session,row.human);
+  assert.equal(row.branches.permission,'denied');
+  assert.equal(row.branches.invalid,'rejected');
+  assert.equal(row.branches.stale,'rejected');
+  for(const actor of ['agent','human']){
+    const branch=row.branches[actor];
+    assert.equal(branch.history,actor==='agent'?'human':'agent');
+    assert.equal(branch.invalid,'XLSX_UNSUPPORTED_PROTOCOL');
+    assert.equal(branch.stale,'XLSX_STALE_REVISION');
+    assert.equal(branch.reuse,'XLSX_REQUEST_REUSED');
+    assert.equal(branch.retry,'one-edit');
+    assert.ok(branch.permission);
+  }
+}
+const index=[['命令','路径','读取策略','语义归属','读取出口','变更影响','保留理由','逆操作','实参分支','拒绝','无变化','三入口行','双编译行','测试文件']];
+const sources=new Set();
+const replay=(items,name)=>items.flatMap((r,i)=>r.kinds.includes(name)?[i+1]:[]).join(',');
+for(const c of xlsxCommands){
+  const rows=trace.filter(r=>r[1]===c.kind);
+  const paths=[...new Set(rows.filter(r=>r[3]==='change'&&['domain','source'].includes(r[2])).map(r=>r[2]))].sort();
+  if(c.kind==='document.batch')paths.push('transaction');
+  if(!c.headless&&rows.some(r=>r[2]==='service'))paths.push('service');
+  assert.ok(paths.length,c.kind);
+  if(paths.includes('source')&&c.kind!=='document.batch'){
+    sources.add(c.kind);
+    assert.equal(contract.get(c.kind)?.[0],paths.join(','),c.kind);
+  }
+  const entry=replay(actors,c.kind),output=replay(compiled,c.kind);
+  if(c.headless)assert.ok(output,c.kind);
+  if(c.headless&&c.agent)assert.ok(entry,c.kind);
+  const [_,owner,selector,impact,reason]=contract.get(c.kind)??[];
+  const count=tag=>rows.filter(r=>r[3]===tag).reduce((sum,r)=>sum+Number(r[4]),0);
+  index.push([c.kind,paths.join(','),c.readPolicy,owner??'AST',selector??'changes',impact??'nodes / parts / references',
+    reason??'领域节点或事务入口','同一事务前后快照',
+    [...new Set(rows.filter(r=>r[2].startsWith('branch-')).map(r=>r[3]))].join(' | ')||'未采集独立参数分支',
+    count('reject'),count('noop'),entry,output,[...new Set(rows.map(r=>r[0]))].join(',')]);
+}
+assert.deepEqual([...sources].sort(),[...contract.keys()].sort());
+for(const row of trace)if(row[2]==='source'&&row[3]==='change')
+  assert.ok(xlsxCommands.some(c=>c.kind===row[1]),'Unregistered source handler '+row[1]);
+console.log('commands',xlsxCommands.length,'source and mixed',sources.size,'compiled',compiled.length,'replays',actors.length);
+const matrix=json('参数矩阵.json');
+const local=inventory.filter(x=>x.support==='recalculate');
+assert.equal(local.length,477);
+for(const fn of local){
+  const rows=matrix.filter(row=>row.name===fn.name);
+  assert.equal(new Set(rows.map(r=>r.mode)).size,7,fn.name);
+  assert.ok(rows.every(r=>r.evaluation&&r.same&&r.saved===r.canonical),fn.name);
+}
+const ref=json('本轮对照.json');
+assert.equal(ref.input,hash('Mokrew-Core2.xlsx'));
+assert.equal(ref.native,hash('WPS-Core2.xlsx'));
+assert.equal(ref.matrix,hash('输入矩阵.json'));
+assert.notEqual(ref.native,ref.input);
+assert.equal(ref.rows.length,656);
+assert.equal(ref.exhaustiveInput,hash('477函数/Mokrew-函数输入.xlsx'));
+assert.equal(ref.exhaustiveNative,hash('477函数/WPS-函数复算.xlsx'));
+assert.equal(ref.fullCatalog.length,477);
+assert.equal(json('名称样本/索引.json').length,46);
+for(const item of json('名称样本/索引.json'))assert.equal(hash('名称样本/'+item.name+'.xlsx'),item.sha256);
+const scenarios=json('性能/场景.json');
+assert.equal(scenarios.length,10);
+assert.equal(scenarios.filter(row=>row.ok).length,9);
+assert.ok(scenarios.at(-1).rejected);
+for(const stem of ['Mokrew','WPS'])assert.deepEqual(json(stem+'-AST.json').drift,[]);
+const native=table('477函数/WPS函数逐格.tsv');
+assert.deepEqual(native.map(r=>r[0]),local.map(x=>x.name));
+assert.notEqual(hash('477函数/Mokrew-函数输入.xlsx'),hash('477函数/WPS-函数复算.xlsx'));
+const delta=json('477函数/函数复算.json').delta;
+assert.deepEqual(native.filter(r=>r[6]==='否').map(r=>r[0]),delta.map(r=>r[0]));
+console.log('calls',matrix.length,'non-error names',observed.size,'native',native.length,'different',delta.length,'negative controls',negativeControls(ref));
+assert.equal(lines('独立验包.log').filter(s=>s.includes(' rejected ')).length,10);
+for(const n of [10000,100000,1000000]){
+  const bench=json('性能/sum-'+n+'.json');
+  assert.equal(bench.steps.length,26);
+  assert.ok(bench.steps.slice(1).every(step=>step.scanned<=512&&step.reused>0));
+}
+assert.ok(json('性能/混合.json').data.every(op=>op.pagedCells===1_000_000));
+assert.equal(json('性能/会话.json').rss.at(-1).i,10000);
+for(const profile of ['S7','S7text','S7grid']){
+  const runs=[1,2,3].map(n=>json('性能/'+profile+'-'+n+'.json'));
+  assert.ok(runs.every(x=>x.ok&&x.compile>0&&x.reopen>0&&x.sha256===runs[0].sha256));
+}
+for(const profile of ['S1','S2','S3a','S4a','S8'])assert.ok(json('分层/tiers-'+profile+'.json').ok);
+for(const [file,count] of [['second.log',32],['复合回归.log',14],['权限与跨簿.log',12],['跨簿.log',3],['保存恢复矩阵.log',18],['新目录/样本.log',14]]){
+  const text=read(file);
+  assert.ok(Number(text.match(/ℹ pass (\d+)/u)?.[1])>=count,file);
+  assert.match(text,/ℹ fail 0/u,file);
+  assert.match(text,/ℹ skipped 0/u,file);
+}
+assert.match(read('缩减.log'),/reduced 5 to 2 steps and replayed in a separate process/u);
+assert.match(read('新目录.log'),/independent checkout passed/u);
+assert.match(read('图表核查.log'),/\nOK\n/u);
+const chart=json('图表各阶段.json');
+for(const key of ['charts','axes','drawings','relations','names','hidden','themes'])
+  assert.deepEqual(chart['WPS'][key],chart['重开'][key]);
+assert.equal(chart['隐藏列'].M1,'9');
+assert.equal(chart.WPS.M1,'17');
+assert.equal(chart['重开'].M2,'29');
+assert.notEqual(hash('图表-WPS.xlsx'),hash('图表-隐藏列.xlsx'));
+const cross=json('性能/混合.json').data.filter(r=>r.dependency!==undefined);
+assert.deepEqual(cross.map(r=>r.dependency),[54,93,54]);
+assert.ok(cross.every(r=>r.metrics.indexedCells<=2));
+const large=table('性能/大文件对照.tsv');
+assert.equal(large.length,3);
+assert.ok(large.every(r=>Number(r[5])<=Number(r[4])&&Number(r[7])<=Number(r[6])));
+assert.notEqual(hash('WPS-数组与文本.xlsx'),hash('数组与文本-输入.xlsx'));
+assert.equal(table('数组与文本-逐格.tsv').length,60);
+assert.ok(json('数值结果.json').length>=198);
+assert.match(read('独立数值.log'),/198 failed 0/u);
+const routes=[...contract].filter(([,row])=>row[0]==='domain,source').map(([kind])=>kind).sort();
+assert.equal(routes.length,8);
+assert.ok(routes.includes('sheet.sortRange'));
+const samples=new Map();
+for(const path of ['domain','source']){
+  const results=lines('双路径-'+path+'.log').map(JSON.parse);
+  const runs=lines('复跑-'+path+'.jsonl').map(JSON.parse);
+  assert.equal(runs.length,routes.length);
+  assert.deepEqual(results.map(r=>r.kind).sort(),routes);
+  assert.deepEqual(runs.flatMap(r=>r.kinds).sort(),routes);
+  for(const r of results){
+    assert.equal(r.path,path);
+    assert.deepEqual(r.state,r.after);
+    if(samples.has(r.kind))assert.deepEqual(r.state,samples.get(r.kind));
+    else samples.set(r.kind,r.state);
+  }
+  for(const r of runs){
+    assert.ok(r.passed);
+    assert.deepEqual(r.session,r.agent);
+    assert.deepEqual(r.session,r.human);
+    assert.equal(r.branches.human.history,'agent');
+    assert.equal(r.branches.agent.history,'human');
+  }
+}
+const branches=trace.filter(r=>r[2].startsWith('branch-'));
+assert.ok(branches.some(r=>r[1]==='sheet.updateChartSeries'&&r[3].includes('remove=true')));
+assert.match(read('权限与跨簿.log'),/copy between two open workbooks validates both revisions/u);
+const coverage=[['命令','执行路径','参数等价类','拒绝字段','只读字段拒绝','不支持的特性拒绝','成功次数','样本脚本']];
+for(const [script,name,path,probe,count] of branches){
+  const [shape,field]=probe.split('~');
+  assert.ok(field&&shape&&Number(count)>0,probe);
+  coverage.push([name,path.slice(7),shape,field,'sourceEntries','missing-feature',count,script]);
+}
+coverage.push(['workbook.copyWorksheetFrom','service','sourceId,sourceRevision,sheetId','sourceRevision / 目标版本 / 撤权 / 关闭','服务边界','服务边界',1,'check-xlsx-ast-concurrency.mjs']);
+for(const row of index.slice(1)){
+  const matches=coverage.slice(1).filter(r=>r[0]===row[0]);
+  assert.ok(matches.length,row[0]+' has no successful argument case');
+  if(row[0]==='workbook.copyWorksheetFrom')row[8]=matches[0][2];
+}
+console.log('argument and boundary samples',coverage.length-1,'dual routes',routes.length,'cross-sheet',cross.length);
+const writeIndex=(file,rows)=>{
+  const content=rows.map(row=>row.join('\t')).join('\n')+'\n';
+  if(process.argv.includes('--index'))writeFileSync(join(dir,file),content);
+  else assert.equal(hash(file),createHash('sha256').update(content).digest('hex'),file);
+};
+writeIndex('命令路径与覆盖.tsv',index);
+writeIndex('参数分支与边界.tsv',coverage);
+if(process.argv.includes('--release')||process.argv.includes('--check-docs')){
+  const checklist=table('逐项验收.tsv');
+  const tracker=table('../../XLSX_第二轮跟踪.tsv');
+  const boxes=[...read('../../XLSX_核心引擎第二轮差距与实现清单.md').matchAll(/^- \[([x ])\] \*\*(XLSX-K2-\d+) · (P\d) · (.+)\*\*$/gmu)];
+  assert.equal(checklist.length,64);
+  assert.equal(tracker.length,64);
+  assert.equal(boxes.length,64);
+  for(const [i,row] of checklist.entries()){
+    const [key,level,status,title,detail,files,limits,owner,source]=row;
+    const line=tracker[i];
+    assert.equal(key,'XLSX-K2-'+String(i+1).padStart(3,'0'));
+    assert.ok(['通过','部分通过'].includes(status));
+    assert.ok(detail&&owner&&source&&limits&&files);
+    assert.deepEqual(boxes[i].slice(1),[status==='通过'?'x':' ',key,level,title]);
+    assert.deepEqual([line[0],line[1],line[4],line[5],line[12],line[14]],[key,level,title,status,source,limits]);
+    assert.deepEqual(files.split(';').map(name=>resolve(dir,name)),line[13].split('；').map(name=>resolve(dir,'../..',name)));
+    for(const file of files.split(';'))assert.ok(readFileSync(join(dir,file)).length,key+' '+file);
+  }
+  if(process.argv.includes('--release')){
+    assert.ok(checklist.every(row=>row[2]==='通过'),'Outstanding checklist items');
+    const digests=table('证据摘要.tsv');
+    const root=resolve(dir,'../..');
+    const paths=new Set();
+    for(const [path,sha] of digests){
+      assert.ok(!paths.has(path)&&!path.split(/[/\\]/u).includes('..'));
+      paths.add(path);
+      assert.equal(createHash('sha256').update(readFileSync(join(root,path))).digest('hex'),sha,path);
+    }
+    for(const doc of ['XLSX_第二轮跟踪.tsv','XLSX_核心引擎第二轮差距与实现清单.md','README.md'])assert.ok(paths.has(doc));
+    for(const file of [...checklist.flatMap(row=>row[5].split(';')),'源码摘要.tsv','验收记录.md','逐项验收.tsv'])
+      assert.ok(paths.has(relative(root,join(dir,file))),file);
+    const changed=table('源码摘要.tsv');
+    assert.ok(changed.length);
+    for(const [file,sha] of changed){
+      assert.ok(!file.split(/[/\\]/u).includes('..'));
+      if(sha==='deleted')assert.ok(!existsSync(file),file);
+      else assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),sha,file);
+    }
+  }
+}
+console.log('Verified measured results. Release approval is a separate check.');

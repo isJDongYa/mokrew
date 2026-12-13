@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/opc/package.mjs
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
-import { crc32, inflateRawSync } from 'node:zlib';
+import { constants, crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { zipCompressedPayload, zipDirectory } from './zipCentralDirectory.js';
 const DEFAULT_ARCHIVE_LIMITS = Object.freeze({
@@ -282,12 +282,41 @@ export function createOoxmlPartLookup(entries) {
         } catch { return undefined; }
     };
 }
-export function writeOoxmlArchive(entries) {
+// Sampling bounds the extra work independently of the part's size. Only
+// omit the DEFLATE match search when it brings no compression benefit at
+// multiple locations (already-compressed media or high-entropy text).
+function fastArchivePart(bytes: Uint8Array) {
+    if (bytes.length < 16 * 1024 * 1024) return;
+    const options = {level:1, strategy:constants.Z_HUFFMAN_ONLY};
+    const size = 64 * 1024;
+    let store = true;
+    for (const fraction of [0,0.25,0.5,0.75,1]) {
+        const start = Math.floor((bytes.length - size) * fraction);
+        const sample = bytes.subarray(start,start+size);
+        const reference = deflateRawSync(sample,{level:6}).length;
+        const simple = deflateRawSync(sample,options).length;
+        if (simple > 1.02 * reference) return;
+        if (simple < size || reference < size) store = false;
+    }
+    const payload = store ? bytes : deflateRawSync(bytes,options);
+    return {size:bytes.length, crc:crc32(bytes), compression:store?0:8, payload};
+}
+
+export function writeOoxmlArchive(entries, {adaptive=false}={}) {
+    if (adaptive) {
+        const prepared = new Map();
+        for (const [filename, bytes] of entries) {
+            const part = fastArchivePart(bytes);
+            if (part) prepared.set(filename,part);
+        }
+        if (prepared.size) return writeArchiveWithPayloads(entries,prepared);
+    }
     const archive = Object.create(null);
     for (const [entryPath, bytes] of entries) {
         archive[entryPath] = bytes;
     }
-    return Buffer.from(zipSync(archive, { level: 6, mtime: DETERMINISTIC_ARCHIVE_MTIME }));
+    const zipped = zipSync(archive, { level: 6, mtime: DETERMINISTIC_ARCHIVE_MTIME });
+    return Buffer.from(zipped.buffer,zipped.byteOffset,zipped.byteLength);
 }
 export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array) {
     const reusable = new Map();
@@ -298,7 +327,10 @@ export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8
         if (!bytes || !Buffer.from(bytes).equals(prior.get(part))) reusable.delete(part);
         else reusedParts.push(part);
     }
-    if (!reusedParts.length) return { bytes: writeOoxmlArchive(entries), reusedParts };
+    const bytes = reusedParts.length ? writeArchiveWithPayloads(entries,reusable) : writeOoxmlArchive(entries);
+    return { bytes, reusedParts: reusedParts.sort() };
+}
+function writeArchiveWithPayloads(entries, reusable) {
     const chunks: Buffer[] = [];
     const archive = new Zip((error, chunk) => {
         if (error) throw error;
@@ -319,7 +351,7 @@ export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8
         }
     }
     archive.end();
-    return { bytes: Buffer.concat(chunks), reusedParts: reusedParts.sort() };
+    return Buffer.concat(chunks);
 }
 export function readArchiveText(entries, partPath) {
     const normalized = normalizePartPath(partPath);

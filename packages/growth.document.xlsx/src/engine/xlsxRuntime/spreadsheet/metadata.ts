@@ -663,7 +663,7 @@ function requiredRelatedPart(entries, packageModel, relationship, contentType, l
     if (!entries.has(relationship.resolvedTarget))
         throw new Error(`XLSX ${label} relationship target is missing: ${relationship.resolvedTarget}`);
     const actual = contentTypeForPart(packageModel, relationship.resolvedTarget);
-    if (actual !== contentType)
+    if (actual?.toLowerCase() !== contentType.toLowerCase())
         throw new Error(`XLSX ${label} content type is invalid: ${actual ?? '<missing>'}`);
     return relationship.resolvedTarget;
 }

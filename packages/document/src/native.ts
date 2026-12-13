@@ -15,7 +15,9 @@ export type NativeSession = {
   readPreviewResource?(id: string): DocumentAsset;
   preview?(options?: DocumentFields): unknown;
   ast?(): { model?: unknown };
-  acceptSaved(): void;
+  acceptSaved(expected?:unknown): void;
+  restoreCleanCursor?():void;
+  outputReceipt?():unknown;
   close(): void;
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession }
@@ -29,6 +31,8 @@ export type FormatDriver = {
 export const resourceUrl = (_path: string, id: string): string => 'echo-resource:' + id;
 
 export class NativeFormat implements DocumentEngine {
+  // A concurrent export must never acknowledge a different output.
+  private readonly receipts = new WeakMap<Uint8Array, {id:string, revision:unknown}>();
   private readonly opened = new Map<string, Promise<LiveDocument>>();
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
@@ -43,12 +47,12 @@ export class NativeFormat implements DocumentEngine {
         }
         if (source.history.length) native.assertEditable?.();
         for (let i = 0; i < source.history.length; i++) {
-          if (i === source.cleanCursor) native.acceptSaved();
+          if (i === source.cleanCursor) (native.restoreCleanCursor ?? native.acceptSaved).call(native);
           const command = source.history[i]!;
           if (native.replay) native.replay(command);
           else native.apply(command);
         }
-        if (source.history.length === source.cleanCursor) native.acceptSaved();
+        if (source.history.length === source.cleanCursor) (native.restoreCleanCursor ?? native.acceptSaved).call(native);
         for (let i = source.history.length; i > source.cursor; i--) native.undo();
       } catch (error) { native.close(); throw error }
     }
@@ -109,13 +113,15 @@ export class NativeFormat implements DocumentEngine {
   }
   async serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array> {
     const { source, native } = this.get(id);
-    if (options?.password !== undefined) {
-      if (!native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
-      return native.serializeEncrypted({ password: options.password });
-    }
-    if (unchanged && this.driver.originalIfUnchanged || !native) return source.bytes;
-    if (source.password && native.serializeEncrypted) return native.serializeEncrypted({ password: source.password });
-    return native.serialize();
+    if (options?.password !== undefined && !native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
+    if (!native || options?.password === undefined && unchanged && this.driver.originalIfUnchanged) return source.bytes;
+    const password = options?.password ?? source.password;
+    const serialized = password !== undefined && native.serializeEncrypted
+      ? native.serializeEncrypted({ password }) : native.serialize();
+    const bytes = serialized instanceof Uint8Array ? serialized : await serialized;
+    const revision = native.outputReceipt?.();
+    if (revision) this.receipts.set(bytes, {id, revision});
+    return bytes;
   }
   asset(id: string, resource: string): Promise<DocumentAsset | undefined> {
     const value = this.get(id);
@@ -127,7 +133,12 @@ export class NativeFormat implements DocumentEngine {
     if (!this.driver.render) throw new Error('请指定此文档中的图像资源 ID');
     return this.driver.render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
   }
-  saved(id: string): void { this.get(id).native?.acceptSaved() }
+  saved(id: string, output?: Uint8Array): void {
+    const native = this.get(id).native;
+    const receipt = output && this.receipts.get(output);
+    if (output) this.receipts.delete(output);
+    native?.acceptSaved(receipt?.id === id ? receipt.revision : undefined);
+  }
   close(id: string): void {
     const value = this.live.get(id);
     this.live.delete(id);

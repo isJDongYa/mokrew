@@ -7,25 +7,26 @@ type Address = {sheetId:string; cell:string};
 type Point = {row:number; column:number};
 type Grid = { worksheets:ReadonlyMap<string,{cells:readonly (Point & {content?:unknown; formula?:unknown})[]}> };
 export type CellHandles = ReadonlyMap<string, Address>;
-type Operation = Partial<Record<'sheetId'|'sourceSheetId'|'destinationSheetId'|'sourceCell'|'destinationCell'|'range'|'direction',string>>
-  & {kind:string; count?:number; before?:number; preconditions?:Array<Address & {handle?:string; exists?:boolean; content?:unknown; formula?:unknown}>};
+type Operation = Partial<Record<'sheetId'|'sourceSheetId'|'destinationSheetId'|'sourceCell'|'destinationCell'|'range'|'direction'|'paste',string>>
+  & {kind:string; count?:number; before?:number; preconditions?:Array<Address & {handle?:string; locator?:string; exists?:boolean; content?:unknown; formula?:unknown}>};
 
 export function lookupCell(ast:Grid,addr:Address) {
   const sheet = ast.worksheets.get(addr.sheetId);
   if (sheet) return cellAt(sheet.cells,parseXlsxCellReference(addr.cell));
 }
 
-export function checkCellConditions(ast:Grid, command:Operation, handles:CellHandles) {
+export function checkCellConditions(ast:Grid, command:Operation, handles:CellHandles, locator?:(sheetId:string,cell:string)=>string) {
   const conditions = command.preconditions;
   if (conditions === undefined) return;
   if (!Array.isArray(conditions) || conditions.length > 1000) throw new TypeError('Invalid XLSX preconditions');
   for (const item of conditions) {
     if (!item || typeof item.sheetId !== 'string' || typeof item.cell !== 'string' ||
-        !['handle','exists','content','formula'].some(field => Object.hasOwn(item,field)))
+        !['handle','locator','exists','content','formula'].some(field => Object.hasOwn(item,field)))
       throw new TypeError('Invalid XLSX cell precondition');
     const actual = lookupCell(ast,item);
     const bound = item.handle && handles.get(item.handle);
     if (!ast.worksheets.has(item.sheetId) ||
+        item.locator !== undefined && (!locator || item.locator!==locator(item.sheetId,item.cell)) ||
         item.handle !== undefined && (!bound || bound.cell !== item.cell || bound.sheetId !== item.sheetId) ||
         item.exists !== undefined && item.exists !== !!actual ||
         item.content !== undefined && !isDeepStrictEqual(item.content,actual?.content ?? null) ||
@@ -38,6 +39,7 @@ export function checkCellConditions(ast:Grid, command:Operation, handles:CellHan
 // loses its previous handle. Copy never transfers the original identity.
 function transform(addr:Address, command:Operation):Address|undefined {
   const {kind} = command;
+  if (kind.startsWith('sheet.copy') && ['formats','validation'].includes(command.paste ?? '')) return addr;
   const point:Point = parseXlsxCellReference(addr.cell);
   if (/^sheet\.(?:move|copy)(?:Range|Cell)$/u.test(kind)) {
     const {start,end} = parseXlsxCellRangeReference(command.range ?? command.sourceCell!);

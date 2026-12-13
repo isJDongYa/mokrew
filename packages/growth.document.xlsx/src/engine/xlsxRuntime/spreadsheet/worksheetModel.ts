@@ -604,7 +604,15 @@ export function xlsxCellDisplayPresentation(content, formatCode, dateSystem) {
     if (!content)
         return {};
     if (content.kind === 'number') {
-        const numberFormatEvaluation = evaluateXlsxNumberFormat(content.value, formatCode, { dateSystem });
+        let numberFormatEvaluation;
+        try {
+            numberFormatEvaluation = evaluateXlsxNumberFormat(content.value, formatCode, { dateSystem });
+        } catch (error) {
+            // A negative calendar serial is still a valid numeric cell. Keep
+            // it editable and use the same raw fallback as the AST reader.
+            if (!(error instanceof RangeError) || !/^XLSX date-time serial is outside /u.test(error.message)) throw error;
+            numberFormatEvaluation = Object.freeze({kind:'number',sectionIndex:0,text:String(content.value)});
+        }
         let temporal;
         if (numberFormatEvaluation.kind === 'dateTime') {
             const style = xlsxTemporalFormatKind(formatCode, numberFormatEvaluation.sectionIndex);

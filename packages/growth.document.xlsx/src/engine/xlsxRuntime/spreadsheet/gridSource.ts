@@ -1,6 +1,7 @@
 // Lossless index for the flat, unstyled subset of SpreadsheetML. Every
 // character is consumed by the grammar. Anything outside it, including an
 // extension, style, protected range or relationship, uses the normal reader.
+import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { isUtf8 } from 'node:buffer';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -171,7 +172,7 @@ export class PlainGridSource {
       if (!m) break;
       pos=cell.lastIndex;
       const reference=m[1]+String(row);
-      const content=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decode(m[6]!)})}
+      const content=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
         :{kind:'number',value:Number(m[5]),lexical:m[5]};
       values.push(Object.freeze({row,column:column(m[1]!),reference,id:id+':cell:'+reference,
@@ -180,4 +181,18 @@ export class PlainGridSource {
     }
     return Object.freeze(values);
   }
+}
+
+// During one source draft or compile, a formula-free page index is proof
+// that the part has no cross-sheet formula hosts. An ordinary XML worksheet
+// never qualifies merely because the current visible cells look empty.
+const passiveParts=new WeakMap<object,ReadonlySet<string>>();
+export function registerPassiveGridParts(entries:object,sheets:Iterable<{partPath:string;pages?:{formulas:number}}>) {
+  const paths=new Set<string>();
+  for(const sheet of sheets)if(sheet.pages?.formulas===0)paths.add(sheet.partPath);
+  if(paths.size)passiveParts.set(entries,paths);
+  else passiveParts.delete(entries);
+}
+export function isPassiveGridPart(entries:object,path:string) {
+  return passiveParts.get(entries)?.has(path)===true;
 }

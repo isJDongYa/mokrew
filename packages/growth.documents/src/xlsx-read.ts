@@ -19,8 +19,12 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
   const input = legacySheet ? { scope: 'sheet', sheetId: args.sheet } :
     args.xlsx === undefined ? { scope: 'overview' } : args.xlsx;
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('XLSX 读取范围必须是对象');
-  const { cursor, offset, snapshot, ...selector } = input as Fields;
+  const { cursor, offset, snapshot, includeCost, selectorVersion, ...selector } = input as Fields;
+  if(selectorVersion!==undefined && selectorVersion!==0 && selectorVersion!==1)
+    throw Object.assign(new Error('无法识别 XLSX 查询版本'),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
+  if(includeCost!==undefined && typeof includeCost!=='boolean')throw new TypeError('includeCost 必须是布尔值');
   const saved = source.revision === undefined;
+  if(saved && (selector.scope==='changes'||selector.locator===true)) throw Object.assign(new Error('已保存文件没有活动会话变更记录'),{code:'XLSX_NO_SESSION'});
   const origin = saved ? { kind: 'saved', version: source.version } :
     { kind: 'session', documentId: source.id, revision: source.revision, dirty: source.cursor !== source.cleanCursor };
   const identity = digest(saved ? ['saved',source.path,source.version] : ['session',source.id,source.revision]);
@@ -42,8 +46,15 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
   } }) as { kind?: string; xlsx?: Fields };
   if (result?.kind !== 'xlsx.ast-selection' || !result.xlsx) throw new Error('当前工作簿 AST 不可用');
   const page = result.xlsx;
+  const cost=includeCost?{
+    payloadBytes:Buffer.byteLength(JSON.stringify(page)),
+    scanned:page.scanned??null,
+    dependencyQuery:['precedents','dependents','impact'].includes(String(selector.scope)),
+    continuation:page.nextOffset===undefined?null:page.continuation??'page',
+    truncated:page.truncated===true || page.nextOffset!==undefined,
+  }:undefined;
   return {
-    kind: result.kind, xlsx: { ...page, origin, snapshot: identity,
+    kind: result.kind, xlsx: { ...page, origin, snapshot: identity,...(cost&&{cost}),
       ...(typeof page.nextOffset === 'number' ? { nextCursor: token(page.nextOffset) } : {}) },
     ...(legacySheet ? { sheet: page.sheet } : {}),
   };

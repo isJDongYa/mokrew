@@ -1,5 +1,6 @@
 // Run as a test-only --import hook. Only kinds, outcomes and module names
 // leave the process. Never record commands, cell contents or credentials.
+import { assertCommandBoundary } from './xlsx-command-cases.mjs';
 import { registerHooks } from 'node:module';
 import { appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -16,7 +17,7 @@ if (output && !script.includes('ast-boundaries')) {
   globalThis.xlsxTransactionProbe = {
     adapter() {hit('workbook.copyWorksheetFrom','service','call');},
     internal(kind) { if (['sheet.appendRecordGrid','sheet.compactDataRows','sheet.writeAnalysisCells'].includes(kind)) hit(kind,'internal','call'); },
-    call(fn,args,level) {
+    call(fn,args,level,check) {
       const kind = args[1]?.kind ?? 'invalid';
       const row = {kind,route:level};
       runs.push(row);
@@ -24,14 +25,9 @@ if (output && !script.includes('ast-boundaries')) {
         const response = fn(...args);
         const changed = response?.result?.changed;
         hit(kind,row.route,changed === true ? 'change' : changed === false ? 'noop' : 'validation');
-        if(changed && level==='domain'){
-          const command=args[1];
-          const attributes=['formula','content','value','tableId','sourceSheetId','criteria','columnId','hasHeader','style','range','reference']
-            .filter(field=>Object.hasOwn(command,field));
-          const type=command?.formula?.kind??command?.content?.kind??command?.criteria?.kind;
-          if(typeof type==='string'&&/^[a-zA-Z]{1,35}$/u.test(type)) attributes.push(type);
-          else if(Object.hasOwn(command,'value'))attributes.push(command.value===null?'null':typeof command.value);
-          hit(kind,'branch-'+row.route,attributes.join(',')||'default');
+        if(changed && (level==='domain'||kind==='document.batch')){
+          const result=assertCommandBoundary(args[1],check);
+          hit(kind,'branch-'+row.route,result);
         }
         return response;
       } catch (error) {
@@ -79,7 +75,7 @@ if (output && !script.includes('ast-boundaries')) {
       for (const [name,level] of [['applyOne','domain'],['applyXlsxTransaction','transaction']]) {
         const pattern = 'function '+name+'(';
         if (!source.includes(pattern)) throw new Error('Missing XLSX test instrumentation '+name);
-        source = source.replace(pattern,'function '+name+'(...args){return globalThis.xlsxTransactionProbe.call(traced'+name+',args,"'+level+'");}\nfunction traced'+name+'(');
+        source = source.replace(pattern,'function '+name+'(...args){return globalThis.xlsxTransactionProbe.call(traced'+name+',args,"'+level+'",checkXlsxProtocol);}\nfunction traced'+name+'(');
       }
       source = source.replace(/(function stageSourceEdit\([^\n]*\) \{)/u,'$1 globalThis.xlsxTransactionProbe.source();');
     }

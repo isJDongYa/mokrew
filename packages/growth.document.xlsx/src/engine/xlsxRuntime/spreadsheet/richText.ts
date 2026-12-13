@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/richText.mjs
+import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 const MAX_EXCEL_CELL_CHARACTERS = 32_767;
@@ -510,7 +511,7 @@ function createTextElement(prefix, namespaceUri, value, preserveSpace) {
     const attributes = preserve
         ? [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }]
         : [];
-    return ooxmlElement(ooxmlName(prefix, 't', namespaceUri), attributes, value ? [{ kind: 'text', value }] : []);
+    return ooxmlElement(ooxmlName(prefix, 't', namespaceUri), attributes, value ? [{ kind: 'text', value:encodeSpreadsheetText(value) }] : []);
 }
 function propertyElement(prefix, namespaceUri, localName, value, attributeName = 'val') {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), value === undefined ? [] : [
@@ -524,7 +525,7 @@ function textElementValue(element) {
     if (space !== undefined && space !== 'default' && space !== 'preserve') {
         throw new Error(`XLSX xml:space value is invalid: ${space}`);
     }
-    return element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('');
+    return decodeSpreadsheetText(element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join(''));
 }
 function textPreservesSpace(element) {
     return getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space') === 'preserve';
@@ -537,6 +538,7 @@ function validatePreserveSpace(value) {
         throw new TypeError('XLSX preserveSpace must be a boolean');
 }
 function assertText(value, label) {
+    if (typeof value === 'string') validateSpreadsheetText(value);
     if (typeof value !== 'string')
         throw new TypeError(`XLSX ${label} must be a string`);
 }

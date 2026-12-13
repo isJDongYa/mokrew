@@ -68,20 +68,47 @@ async function run(test,actor,api){
   fs.writeFileSync(path,input,{mode:0o600,flag:'wx'});
   const store=new Store(join(root,'app'));
   const provider=create(),tools=new Map(),context={session:{id:'audit',workspaceId:'local',turns:[]},signal:new AbortController().signal};
+  let access=true;
   const docs=new Documents(store,{},{
     register:t=>tools.set(t.name,t),plan:(_,r,execute)=>({execute}),
-    path:(_,authorized)=>{if(authorized!==path)throw new Error('Access');return authorized;},
+    path:(_,authorized)=>{if(!access||authorized!==path)throw new Error('Access');return authorized;},
   },{...fs,atomicWrite,atomicWriteNew},{},()=>provider,()=>context);
   try{
     const {id}=await docs.open({path},context);
+    const submit=async(args,via=actor)=>via==='agent'
+      ? (await tools.get('document_edit').prepare({id,...args},context)).execute()
+      : docs.command(id,args);
+    const branches={};
+    const reject=async(key,args)=>{
+      const {revision,cursor}=docs.get(id);
+      try{await submit(args);}catch(e){
+        if(docs.get(id).revision!==revision||docs.get(id).cursor!==cursor)throw Object.assign(new Error(),{code:'REJECT_MUTATION'});
+        branches[key]=e.cause?.code??e.code??e.name;
+        return;
+      }
+      throw Object.assign(new Error(),{code:'MISSING_REJECTION_'+key});
+    };
+    access=false;
+    await reject('permission',{command,revision:docs.get(id).revision});
+    access=true;
     await docs.mode(id,true);
     const revision=docs.get(id).revision;
-    if(actor==='agent')await (await tools.get('document_edit').prepare({id,revision,command},context)).execute();
-    else await docs.command(id,{revision,command});
+    const args={command,revision,requestId:'audit-request'};
+    await reject('invalid',{...args,command:{...command,requires:['audit.unsupported']}});
+    await reject('stale',{...args,revision:revision+1000});
+    await submit(args);
+    await submit(args);
     if(docs.get(id).revision!==revision+1)throw Object.assign(new Error(),{code:'REVISION'});
-    const [{nodes,parts}]=docs.workbookAuditTrail(id);
-    await docs.command(id,{direction:'undo',revision:revision+1});
-    await docs.command(id,{direction:'redo',revision:revision+2});
+    branches.retry='one-edit';
+    await reject('reuse',{...args,command:{...command,requires:[]}});
+    const {nodes,parts}=docs.workbookAuditTrail(id).find(row=>row.changed||row.nodes||row.parts)??docs.workbookAuditTrail(id).at(-1);
+    const other=actor==='human'?'agent':'human';
+    await submit({direction:'undo',revision:revision+1},other);
+    if(docs.get(id).cursor!==0)throw Object.assign(new Error(),{code:'UNDO'});
+    await submit({direction:'redo',revision:revision+2},other);
+    if(docs.get(id).cursor!==1)throw Object.assign(new Error(),{code:'REDO'});
+    branches.history=other;
+    test.branches[actor]=branches;
     if(actor==='agent')await (await tools.get('document_save').prepare({id,revision:revision+3},context)).execute();
     else await docs.save(id);
     const copy=open(name,fs.readFileSync(path));
@@ -110,6 +137,7 @@ async function replay(){
 }
 if(out && /^check-(?:document-checklists|xlsx-.*)\.mjs$/u.test(script)){
   globalThis.xlsxSample={
+    dual:script==='check-xlsx-dual-routes.mjs',
     need(command){
       if(comparing || !command || command.kind==='workbook.importWorksheet')return false;
       return [command,...(Array.isArray(command.commands)?command.commands:[])].some(c=>c?.kind && !cases.has(c.kind));
@@ -124,7 +152,7 @@ if(out && /^check-(?:document-checklists|xlsx-.*)\.mjs$/u.test(script)){
       if(!source || !output?.changed || source.length>4*1024*1024)return;
       const kinds=[...new Set([command,...(command.commands??[])].map(c=>c.kind))].filter(k=>!cases.has(k));
       const row={kinds,input:Buffer.from(source),command:structuredClone(command),extension:extname(filePath),
-        environment:{clock:options.clock??{now:()=>new Date(2026,11,13,12)},random:options.random??(()=>0.5),
+        environment:{...(this.dual&&command.kind==='sheet.sortRange'?{paged:options.paged}:{}),clock:options.clock??{now:()=>new Date(2026,11,13,12)},random:options.random??(()=>0.5),
           formulaEnvironment:options.formulaEnvironment??{documentPath:filePath,openWorksheetCount:()=>1,release:'0.5.0'},
           layoutMetrics:options.layoutMetrics}};
       for(const kind of kinds)cases.set(kind,row);
@@ -152,7 +180,7 @@ if(out && /^check-(?:document-checklists|xlsx-.*)\.mjs$/u.test(script)){
       const apply=session.apply;
       session.apply=(command,expected)=>{
         let source;
-        if(!encryptedSource && !documentAst?.paged && globalThis.xlsxSample.need(command)){
+        if(!encryptedSource && (!documentAst?.paged||globalThis.xlsxSample.dual) && globalThis.xlsxSample.need(command)){
           try{source=serializePackage();}catch{}
         }
         const result=apply(command,expected);

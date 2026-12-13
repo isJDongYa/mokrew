@@ -80,13 +80,16 @@ export function evaluateLocalizedText(name:string,args:Value[],api:Values,locale
     for(const row of result) while(row.length<width) row.push(pad);
     return api.array(result);
   }
-  const delimiter=api.string(first(1));
+  const delimiters=args[1]?.kind==='array' ? args[1].rows.flat() : [first(1)];
+  const issue=delimiters.find(s=>s.kind==='error');
+  if(issue)return issue;
+  const delimiter=delimiters.map(s=>quote(api.string(s))).join('|');
   const instance=Math.trunc(arg(2,1)??NaN), mode=arg(3,0), end=arg(4,0);
   if (!instance || mode===undefined || end===undefined || ![0,1].includes(mode) || ![0,1].includes(end)) return invalid();
   const before=name==='TEXTBEFORE';
   if (!delimiter) return api.text(before===(instance>0) ? '' : input);
   if (Math.abs(instance)>input.length && input) return invalid();
-  const matches=[...input.matchAll(new RegExp(quote(delimiter),mode?'igu':'gu'))];
+  const matches=[...input.matchAll(new RegExp(delimiter,mode?'igu':'gu'))];
   const match=matches.at(instance>0 ? instance-1 : instance);
   if (match) return api.text(before ? input.slice(0,match.index) : input.slice(match.index+match[0].length));
   if (end && Math.abs(instance)===matches.length+1) return api.text(before===(instance>0) ? input : '');

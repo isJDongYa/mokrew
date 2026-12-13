@@ -1,4 +1,6 @@
-import { formatXlsxCellReference } from '../spreadsheet/cellReference.js';
+import { NumericSum } from './accumulator.js';
+import { validateSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { rowExpression, terminalExpression, translateRow, type PlainGridSource } from '../spreadsheet/gridSource.js';
 
 type Cell = Readonly<{row:number;column:number;reference:string;id:string;formula?:{kind:string;text:string};
@@ -53,6 +55,9 @@ export class XlsxRowPages {
   readonly #order?:Uint32Array;
   readonly #hidden?:ReadonlySet<number>;
   readonly filter?:PlainGridSource['filter'];
+  // Numeric summaries are derived from immutable row content. A successor
+  // shares only completed, untouched blocks. Structural changes start cold.
+  readonly #totals=new Map<string,readonly number[]>();
   readonly #cache=new Map<number,Row>();
   readonly #delta:readonly {row:number;delta:number}[];
   readonly #extra:number[];
@@ -157,7 +162,6 @@ export class XlsxRowPages {
     return result;
   }
   patch(patches:readonly Patch[]) {
-    if (this.filter) throw new Error('Clear the filter before changing values in a paged grid');
     const edits=new Map(this.#edits);
     for(const [row,values] of Map.groupBy(patches,p=>p.row)){
       const current=new Map(this.read(row).map(c=>[c.column,c]));
@@ -168,6 +172,7 @@ export class XlsxRowPages {
           content && !['number','boolean','inlineString'].includes(content.kind) ||
           content?.kind==='inlineString' && (content.value as {kind?:string})?.kind!=='plain')
           throw Object.assign(new Error('Unsupported content in a paged XLSX row'),{code:'XLSX_PAGED_CONTENT',cell:value.reference});
+        if (content?.kind==='inlineString') validateSpreadsheetText((content.value as {text:string}).text);
         const frozenContent=content && Object.freeze({...content,
           ...(content.kind==='inlineString' && {value:Object.freeze({...content.value as object})})});
         current.set(column,Object.freeze({...value,...(formula && {formula:Object.freeze({...formula})}),
@@ -175,10 +180,66 @@ export class XlsxRowPages {
       }
       edits.set(row,Object.freeze([...current.values()].sort((a,b)=>a.column-b.column)));
     }
-    return new XlsxRowPages(this.source,this.id,edits,this.#shifts,this.#order,
+    const next=new XlsxRowPages(this.source,this.id,edits,this.#shifts,this.#order,
       this.#hidden && {hidden:this.#hidden,filter:this.filter});
+    if(this.#totals.size){
+      const changed=new Map<string,number[]>();
+      for(const {column,row} of patches){
+        const block=column+':'+Math.floor((row-1)/512);
+        const rows=changed.get(block)??[];
+        rows.push(row);
+        changed.set(block,rows);
+      }
+      for(const [key,total] of this.#totals){
+        const [block,bounds]=key.split('/');
+        const rows=changed.get(block!);
+        if(rows){
+          const [first,last]=bounds!.split('-').map(Number);
+          // Updating the formula just after a partial block must not evict its input.
+          if(rows.some(r=>r>=first!&&r<=last!))continue;
+        }
+        next.#totals.set(key,total);
+      }
+    }
+    return next;
   }
-  hidden(row:number){return this.#hidden?.has(row) ?? this.source.hidden(row);}
+  sum(column:number,first:number,last:number,signal?:AbortSignal){
+    const result=new NumericSum();
+    let scanned=0,reusedBlocks=0;
+    for(let start=first;start<=last;){
+      signal?.throwIfAborted();
+      const block=Math.floor((start-1)/512);
+      const end=Math.min(last,(block+1)*512);
+      const key=column+':'+block+'/'+start+'-'+end;
+      let parts=this.#totals.get(key);
+      if(!parts){
+        const sum=new NumericSum();
+        for(let row=start;row<=end;row++){
+          const input=this.read(row).find(c=>c.column===column)?.content;
+          scanned++;
+          if(input?.kind==='number')sum.add(input.value as number);
+          else if(input&&!['boolean','inlineString','blank'].includes(input.kind))throw new Error('Invalid paged aggregate');
+        }
+        parts=Object.freeze(sum.components());
+        if(this.#totals.size<8192)this.#totals.set(key,parts);
+      }else reusedBlocks++;
+      for(const value of parts)result.add(value);
+      start=end+1;
+    }
+    return {value:result.total(),scanned,reusedBlocks};
+  }
+
+  hidden(row:number){
+    const edited=this.filter && this.#edits.get(row);
+    if(this.filter && edited){
+      const {start,end}=parseXlsxCellRangeReference(this.filter.reference);
+      if(row>start.row && row<=end.row){
+        const input=edited.find(c=>c.column===start.column+this.filter!.columnId)?.content;
+        return input?.kind!=='number'||!this.filter.values.includes(String(input.value));
+      }
+    }
+    return this.#hidden?.has(row) ?? this.source.hidden(row);
+  }
   withFilter(filter:PlainGridSource['filter'],hidden:ReadonlySet<number>) {
     return new XlsxRowPages(this.source,this.id,this.#edits,this.#shifts,this.#order,{filter,hidden:new Set(hidden)});
   }

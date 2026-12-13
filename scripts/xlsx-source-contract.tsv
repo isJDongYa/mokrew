@@ -1,0 +1,124 @@
+command	routes	owner	selector	preservation	reason	replay
+document.removeDigitalSignatures	source	package	package / diagnostics	签名、兼容标志和包关系	通过源 AST 保留签名、兼容标志和包关系，提交时重新绑定受影响节点	package-security.log
+document.setConformance	source	package	package / diagnostics	签名、兼容标志和包关系	通过源 AST 保留签名、兼容标志和包关系，提交时重新绑定受影响节点	command-matrix.log
+sheet.addCamera	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	camera.log
+sheet.addChart	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	agent-read.log
+sheet.addFileAttachment	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	worksheet-attachments.log
+sheet.addFormCheckbox	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	form-controls.log
+sheet.addImage	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	core-properties.log
+sheet.addShape	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	native-shapes.log
+sheet.addTable	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	object-identities.log
+sheet.addTextBox	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	native-shapes.log
+sheet.addThreadedComment	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	object-identities.log
+sheet.addWordArt	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	native-shapes.log
+sheet.applyGoalSeek	source	analysis	range / references	模型参数与输出引用	通过源 AST 保留模型参数与输出引用，提交时重新绑定受影响节点	what-if.log
+sheet.applyWhatIfScenario	source	analysis	range / references	模型参数与输出引用	通过源 AST 保留模型参数与输出引用，提交时重新绑定受影响节点	what-if.log
+sheet.copyCell	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	core-properties.log
+sheet.copyChart	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	command-matrix.log
+sheet.copyRange	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	core-properties.log
+sheet.createPivotChart	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	chart-authoring.log
+sheet.createWhatIfTable	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	what-if.log
+sheet.deleteCells	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	directional-cells.log
+sheet.deleteColumns	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	sheet-ops.log
+sheet.deleteComment	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	object-identities.log
+sheet.deleteDrawing	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	agent-read.log
+sheet.deleteRows	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	core-properties.log
+sheet.deleteSparklineGroup	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	agent-read.log
+sheet.deleteTable	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	object-identities.log
+sheet.deleteThreadedComment	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	object-identities.log
+sheet.editFormulaGroup	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	formula-groups.log
+sheet.filterPivotField	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	command-matrix.log
+sheet.filterPivotSlicer	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	pivot-slicer-filter.log
+sheet.filterPivotTimeline	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	pivot-timeline.log
+sheet.insertCellImage	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	worksheet-images.log
+sheet.insertCells	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	directional-cells.log
+sheet.insertColumns	domain,source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	结构引用可完整变换时走领域节点，存在外部宿主或高级对象时走源节点	core.log
+sheet.insertPivotSlicer	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	pivot-slicer-filter.log
+sheet.insertRows	domain,source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	同表、普通引用或独立行页走领域节点，其余保留原始引用宿主	agent-read.log
+sheet.insertSparkline	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	agent-read.log
+sheet.manageStructuredTable	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	command-matrix.log
+sheet.moveCell	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	command-matrix.log
+sheet.moveChartToSheet	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-sheet.log
+sheet.moveColumns	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	command-matrix.log
+sheet.moveRange	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	cut-range.log
+sheet.moveRows	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	command-matrix.log
+sheet.refreshChartCaches	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	mini-charts.log
+sheet.refreshPivotCache	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	core-properties.log
+sheet.refreshWorksheetCharts	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-dashboard.log
+sheet.replaceDrawingImage	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	worksheet-images.log
+sheet.revisePivotFields	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	pivot-date-groups.log
+sheet.saveWhatIfScenario	source	analysis	range / references	模型参数与输出引用	通过源 AST 保留模型参数与输出引用，提交时重新绑定受影响节点	what-if.log
+sheet.setAutoFilter	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	command-matrix.log
+sheet.setBackgroundImage	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	sheet-analysis.log
+sheet.setCell	domain,source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	普通标量走领域节点，公式组和结构化值按原生元数据处理	agent-read.log
+sheet.setCellProperties	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	source-transactions.log
+sheet.setCellWatches	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	command-matrix.log
+sheet.setChartAxisScale	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-format.log
+sheet.setChartCategoryAxis	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	specialized-charts.log
+sheet.setChartDataLabels	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-format.log
+sheet.setChartErrorBars	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-format.log
+sheet.setChartLegend	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-format.log
+sheet.setChartSecondaryAxis	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-format.log
+sheet.setChartTrendline	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	specialized-charts.log
+sheet.setChartType	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	specialized-charts.log
+sheet.setComment	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	command-matrix.log
+sheet.setCommentLayout	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	command-matrix.log
+sheet.setCustomProperties	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+sheet.setCustomViews	source	layout	sheet / objects	视图、打印设置和布局节点	通过源 AST 保留视图、打印设置和布局节点，提交时重新绑定受影响节点	command-matrix.log
+sheet.setDrawingAlternativeText	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	worksheet-images.log
+sheet.setDrawingAnchor	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	pivot-rendering.log
+sheet.setDrawingCrop	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	command-matrix.log
+sheet.setDrawingRotation	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	command-matrix.log
+sheet.setFormCheckboxState	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	form-controls.log
+sheet.setFormControlLink	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	form-controls.log
+sheet.setIgnoredErrors	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	command-matrix.log
+sheet.setOutline	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	sheet-ops.log
+sheet.setPhoneticProperties	source	layout	sheet / objects	视图、打印设置和布局节点	通过源 AST 保留视图、打印设置和布局节点，提交时重新绑定受影响节点	command-matrix.log
+sheet.setPivotGroupCollapsed	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	command-matrix.log
+sheet.setPrintSettings	source	layout	sheet / objects	视图、打印设置和布局节点	通过源 AST 保留视图、打印设置和布局节点，提交时重新绑定受影响节点	compatibility-lexicals.log
+sheet.setProtectedRanges	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	protection.log
+sheet.setProtection	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	cut-range.log
+sheet.setQueryTableRange	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	linked-workbooks.log
+sheet.setRangeStyle	domain,source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	数字格式走领域节点，完整字体、填充、边框写样式索引	ast-details.log
+sheet.setRichValue	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	checklists.log
+sheet.setScenarios	source	analysis	range / references	模型参数与输出引用	通过源 AST 保留模型参数与输出引用，提交时重新绑定受影响节点	command-matrix.log
+sheet.setSharedString	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	command-matrix.log
+sheet.setSmartTags	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+sheet.setSortState	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+sheet.setSparklineGroup	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+sheet.setSparklineType	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	mini-charts.log
+sheet.setTabColor	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	sheet-ops.log
+sheet.setThreadedCommentDone	source	review	objects / details	作者、线程、权限和工作表保护	通过源 AST 保留作者、线程、权限和工作表保护，提交时重新绑定受影响节点	review.log
+sheet.setTypedCell	domain,source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	基础类型走领域节点，富数据、特殊值索引按原生元数据处理	camera.log
+sheet.setViewState	domain,source	layout	sheet / objects	视图、打印设置和布局节点	受支持的视图字段走领域节点，复杂视图和选择集保留源锚点	checklists.log
+sheet.setWebPublishItems	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+sheet.sortRange	domain,source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	独立分页表直接按页排序。全量表在源 AST 上同步排序行、引用和样式，读取当前候选值	check-xlsx-dual-routes.mjs,check-xlsx-round-two-fixtures.mjs
+sheet.updateChartSeries	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-authoring.log
+sheet.updateTable	source	table	tables / sheet / range	表格列、筛选规则和行可见性	通过源 AST 保留表格列、筛选规则和行可见性，提交时重新绑定受影响节点	command-matrix.log
+workbook.addSheet	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	agent-read.log
+workbook.compactSharedStrings	source	grid	cell / range / references	单元格组、结构引用、资源索引和样式	通过源 AST 保留单元格组、结构引用、资源索引和样式，提交时重新绑定受影响节点	command-matrix.log
+workbook.copySheet	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	sheet-ops.log
+workbook.createChartDashboard	source	drawing	objects / object	绘图锚点、关系、系列及媒体资源	通过源 AST 保留绘图锚点、关系、系列及媒体资源，提交时重新绑定受影响节点	chart-dashboard.log
+workbook.deleteCalculationChain	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	command-matrix.log
+workbook.deleteCustomView	source	layout	sheet / objects	视图、打印设置和布局节点	通过源 AST 保留视图、打印设置和布局节点，提交时重新绑定受影响节点	command-matrix.log
+workbook.deleteDefinedName	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	names.log
+workbook.deleteSheet	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	agent-read.log
+workbook.disableExternalRefresh	source	external	package / diagnostics	保留连接描述和外部缓存，禁止隐式访问	通过源 AST 保留保留连接描述和外部缓存，禁止隐式访问，提交时重新绑定受影响节点	command-matrix.log
+workbook.importDelimitedSheet	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	core-properties.log
+workbook.importWorksheet	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	ast-concurrency.log
+workbook.moveDefinedNameScope	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	names.log
+workbook.rebuildCalculationChain	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	command-matrix.log
+workbook.refreshLinkedWorkbook	source	external	package / diagnostics	保留连接描述和外部缓存，禁止隐式访问	通过源 AST 保留保留连接描述和外部缓存，禁止隐式访问，提交时重新绑定受影响节点	linked-workbooks.log
+workbook.removeConnection	source	external	package / diagnostics	保留连接描述和外部缓存，禁止隐式访问	通过源 AST 保留保留连接描述和外部缓存，禁止隐式访问，提交时重新绑定受影响节点	command-matrix.log
+workbook.removeExternalReference	source	external	package / diagnostics	保留连接描述和外部缓存，禁止隐式访问	通过源 AST 保留保留连接描述和外部缓存，禁止隐式访问，提交时重新绑定受影响节点	command-matrix.log
+workbook.removePivotCache	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	command-matrix.log
+workbook.renameSheet	domain,source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	简单引用可整体变换时走领域节点，复杂宿主逐个保留并改引用	core-properties.log
+workbook.replaceLinkedWorkbook	source	external	package / diagnostics	保留连接描述和外部缓存，禁止隐式访问	通过源 AST 保留保留连接描述和外部缓存，禁止隐式访问，提交时重新绑定受影响节点	linked-workbooks.log
+workbook.setConnection	source	external	package / diagnostics	保留连接描述和外部缓存，禁止隐式访问	通过源 AST 保留保留连接描述和外部缓存，禁止隐式访问，提交时重新绑定受影响节点	command-matrix.log
+workbook.setPivotCache	source	pivot	objects / object	共享缓存、记录和关联报表	通过源 AST 保留共享缓存、记录和关联报表，提交时重新绑定受影响节点	command-matrix.log
+workbook.setSecurity	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	chart-sheet.log
+workbook.setSmartTagRegistry	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+workbook.setThemeColors	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+workbook.setWebPublishing	source	metadata	package / extensions	原生属性、扩展节点及命名空间	通过源 AST 保留原生属性、扩展节点及命名空间，提交时重新绑定受影响节点	command-matrix.log
+workbook.upsertCustomView	source	layout	sheet / objects	视图、打印设置和布局节点	通过源 AST 保留视图、打印设置和布局节点，提交时重新绑定受影响节点	command-matrix.log
+workbook.upsertDefinedName	source	workbook	overview / names / references	名称作用域、工作表关系和公式引用	通过源 AST 保留名称作用域、工作表关系和公式引用，提交时重新绑定受影响节点	agent-read.log

@@ -1,15 +1,19 @@
+import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
+import { currentValidationVerdicts } from './validationView.js';
+import { xlsxPivotOutline,readXlsxPivotMetadata,type XlsxPivotMetadata } from './pivotMetadataView.js';
+import { pivotDateValue } from './pivotDates.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '@mokrew/document/xlsx/cell-reference';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { inspectXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { xlsxFunctionInventory } from '../spreadsheet/functionInventory.js';
 import type { XlsxRowPages } from './rowPages.js';
 import { xlsxCommands, xlsxProtocol } from './contract.js';
-import { cellAt, cellOffset } from './gridIndex.js';
-import { sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
+import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
+import { sheetCellWritable, type SheetProtectionRanges, sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
-import { formulaIssue, formulaSnapshot, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
+import { manualCalculationPending, formulaIssue, formulaSnapshot, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
 import { formulaText } from '../spreadsheet/formulaCalculation.js';
-import { conditionalNumberCode } from './conditionalView.js';
+import { conditionalMatches, conditionalNumberCode } from './conditionalView.js';
 import { referenceOwners } from './referenceOwners.js';
 import { relationshipGraph } from './relationshipGraph.js';
 import type { XlsxPackageSource } from './packageSource.js';
@@ -46,9 +50,10 @@ type Structure = Fields & { id?: string; kind?: string; reference?: string };
 type Worksheet = {
   pages?:XlsxRowPages;
   id: string; name: string; cells: readonly Cell[];
-  rows: readonly { id: string; index: number; hidden?: boolean; height?: number; outlineLevel?: number }[];
-  cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{numberFormat?:{code?:string}}}>;
-  protection?: {sheet?:boolean};
+  rows: readonly { id: string; index: number; hidden?: boolean; height?: number; outlineLevel?: number; styleIndex?:number; customFormat?:boolean }[];
+  columnRanges?:readonly {min:number;max:number;styleIndex?:number}[];
+  cellPresentations?:ReadonlyMap<string,{effectiveStyleIndex?:number; resolvedStyle?:{numberFormat?:{code?:string};protection?:{locked?:boolean;hidden?:boolean}}}>;
+  protection?: {sheet?:boolean};protectedRanges?:SheetProtectionRanges;
   opaqueSource?: boolean; dimension?: { reference: string };
   views?: readonly { pane?: Fields }[]; autoFilter?: { reference?: string };
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
@@ -67,7 +72,7 @@ type DefinedName = { id: string; name: string; type: string; hidden?: boolean; f
   scope: { kind: string; sheetId?: string } };
 type Workbook = {
   partPath: string; conformance?: string; properties: { dateSystem: string }; calculation?: { mode?: string; calculationCompleted?: boolean };
-  sheets: readonly Sheet[]; definedNames: readonly DefinedName[];
+  sheets: readonly Sheet[]; definedNames: readonly DefinedName[]; advancedData?:XlsxPivotMetadata;
   extensions?: { features: readonly Structure[]; unknownSpreadsheetNamespaces: readonly string[];
     activeContent: readonly Structure[]; futureMetadataParts: readonly string[] };
 };
@@ -82,10 +87,10 @@ type XlsxReadAst = {
   parseDiagnostics?: readonly unknown[];
 };
 
-const scopes = ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact'] as const;
+const scopes = ['details','object','field','overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact'] as const;
 const allowedFields = new Set(['scope', 'sheetId', 'range', 'cell', 'query', 'target', 'part', 'offset', 'limit']);
-const byCell = new Set(['cell','syntax','precedents','dependents','impact']);
-const scopedToSheet = new Set(['sheet', 'range', 'tables', 'objects', ...byCell]);
+const byCell = new Set(['details','cell','syntax','precedents','dependents','impact']);
+const scopedToSheet = new Set(['object','sheet', 'range', 'tables', 'objects', ...byCell]);
 type Scope = typeof scopes[number];
 type SearchTarget = 'value' | 'formula' | 'both';
 
@@ -169,12 +174,12 @@ function formulaView(formula: CellFormula, max: number) {
   };
 }
 
-function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell, environment?: XlsxFormulaEnvironment):
+export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell, environment?: XlsxFormulaEnvironment):
     { resultSource?: string; calculationIssue?: FormulaIssue; effectiveFormula?: string } {
   if (!cell.formula && !cell.formulaMembership && !cell.formulaResultSource) return {};
   const hasValue = cell.content !== undefined && cell.content.kind !== 'blank';
   const resultSource = cell.formulaResultSource ?? (hasValue ? 'part-cache' : 'missing');
-  const manual = ast.workbook.calculation?.mode === 'manual' && ast.workbook.calculation.calculationCompleted === false;
+  const manual = manualCalculationPending(ast,ast.workbook.calculation);
   const address = cell.formulaMembership?.masterCell ?? cell.reference;
   const issue: FormulaIssue | undefined = manual ? { state: hasValue ? 'cached' : 'pending', code: 'MANUAL', name: '手动重算',
     source: sheet.name + '!' + address } : 'pages' in sheet ? undefined :
@@ -195,9 +200,30 @@ export function formattedXlsxValue(ast: XlsxReadAst, sheet: Worksheet, cell: Cel
   } catch { return String(value); }
 }
 
+const providers = new Map(xlsxFunctionInventory.filter(fn=>fn.source!=='local').map(fn=>[fn.name,fn.source]));
+function formulaProviders(text:string|undefined,issue?:FormulaIssue) {
+  if (!text || !/(?:DDE|RTD|CUBE[A-Z]+|WEBSERVICE|STOCKHISTORY|PQSOURCE|QUERYSTRING|PY(?:THON_\w+)?)\s*\(/iu.test(text)) return;
+  const found=new Set<string>();
+  try {
+    visitXlsxFormula(parseXlsxFormula(text),(node:{kind:string;name?:string})=>{
+      if(node.kind==='call' && node.name && providers.has(node.name))found.add(node.name);
+      return true;
+    });
+  } catch { return }
+  if(!found.size)return;
+  return [...found].map(name=>{
+    const source=providers.get(name);
+    const status=source==='blocked'?'disabled':issue?.code==='MANUAL'?'manual':
+      issue?.code==='#BLOCKED!'?'missing-source':issue?'unavailable':'local';
+    return {name,source,status,network:false};
+  });
+}
+
 function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: XlsxFormulaEnvironment, detail = false) {
   const scalar = scalarValue(cell, ast.sharedStrings);
   const maxValue = detail ? 32_767 : 240;
+  const status=calculationStatus(ast,sheet,cell,environment);
+  const sources=formulaProviders(status.effectiveFormula??cell.formula?.text,status.calculationIssue);
   const value = typeof scalar === 'string' ? clipped(scalar, maxValue) : scalar;
   return {
     id: cell.id, reference: cell.reference, row: cell.row, column: cell.column, present: true,
@@ -206,12 +232,12 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
     ...(typeof scalar === 'string' && scalar.length > maxValue ? { valueLength: scalar.length } : {}),
     ...(cell.formula ? { formula: formulaView(cell.formula, detail ? 8192 : 360) } : {}),
     formulaMembership: cell.formulaMembership,
-    ...calculationStatus(ast,sheet,cell,environment),
+    ...status,...(sources ? {providers:sources} : {}),
     styleIndex: cell.styleIndex, cellMetadataIndex: cell.cellMetadataIndex, valueMetadataIndex: cell.valueMetadataIndex,
   };
 }
 
-function insideRange(item: Coordinates, range: Range) {
+function insideRange(item: Coordinates, range: Pick<Range,"start"|"end">) {
   return item.row >= range.start.row && item.row <= range.end.row
     && item.column >= range.start.column && item.column <= range.end.column;
 }
@@ -319,7 +345,9 @@ function descriptor(item: Fields) {
   return result;
 }
 
-function *sheetObjects(worksheet: Worksheet) {
+function *sheetObjects(worksheet: Worksheet,workbook:Workbook) {
+  const path=workbook.sheets.find(sheet=>sheet.id===worksheet.id)?.partPath;
+  for (const pivot of xlsxPivotOutline(workbook.advancedData,path)) yield {kind:'pivot',...pivot};
   for (const merge of worksheet.mergedRanges ?? []) yield { kind: 'merge', ...merge };
   for (const link of worksheet.hyperlinks ?? []) {
     yield { kind:'hyperlink', linkKind:link.kind, ...pick(link,
@@ -364,7 +392,7 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
     if (!ast.worksheets.has(sheet.id)) yield {kind:'unavailable',sheetId:sheet.id,partPath:sheet.partPath,
       capabilities:sheet.capabilities};
   }
-  if (ast.workbook.calculation?.mode === 'manual' && ast.workbook.calculation.calculationCompleted === false) {
+  if (manualCalculationPending(ast,ast.workbook.calculation)) {
     yield {kind:'manual',code:'MANUAL',state:'pending'};
     return;
   }
@@ -425,9 +453,133 @@ function readPackage(source: XlsxPackageSource | undefined, path: string | undef
   };
 }
 
+// Field pagination uses UTF-16 offsets and never cuts a surrogate pair.
+function textFragment(value:string,offset:number,limit:number) {
+  if(offset>value.length || offset && /[\uDC00-\uDFFF]/u.test(value[offset]??''))
+    throw new RangeError('Invalid XLSX text cursor');
+  let end=Math.min(value.length,offset+limit*64);
+  if(end<value.length && /[\uD800-\uDBFF]/u.test(value[end-1]!))end--;
+  return {text:value.slice(offset,end),total:value.length,offset,truncated:end<value.length,
+    ...(end<value.length&&{nextOffset:end})};
+}
+
+// Compare a bounded source range with stored cache records in the same AST.
+// Never expose the rows, external connection data or the raw cache.
+function pivotDetails(ast:XlsxReadAst,sheet:Worksheet,id:string,offset:number,limit:number,
+    environment?:XlsxFormulaEnvironment) {
+  const {workbook}=ast;
+  const catalog=workbook.advancedData;
+  const part=workbook.sheets.find(s=>s.id===sheet.id)?.partPath;
+  const pivot=xlsxPivotOutline(catalog,part).find(p=>p.id===id);
+  if(!pivot)return;
+  const info=readXlsxPivotMetadata(catalog,workbook.sheets,{sheet:sheet.id,cell:pivot.reference?.split(':')[0]});
+  if(!info || info.id!==pivot.id)return {kind:'pivot',...pivot,freshness:'unavailable'};
+  const cache=catalog?.pivotCacheDefinitions?.find(c=>c.partPath===info.cache?.partPath);
+  const source=cache?.source;
+  const model=workbook.sheets.find(s=>s.name===source?.sheetName);
+  const grid=model&&ast.worksheets.get(model.id);
+  const area=typeof source?.reference==='string'&&sheetRange(source.reference);
+  const rows=cache?.records?.rows;
+  let scanned=0;
+  function compare(){
+    if(!source||source.kind!=='worksheet'||!grid||grid.opaqueSource||!area||!rows||!cache)return 'unavailable';
+    const width=area.end.column-area.start.column+1;
+    const height=area.end.row-area.start.row+1;
+    if(width!==cache.fields.length||height!==rows.length+1)return 'stale';
+    if(width*height>scanBudget)return 'over-budget';
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+      const cell=cellAt(grid.cells,{column:area.start.column+x,row:area.start.row+y});
+      scanned++;
+      if(cell?.formula && calculationStatus(ast,grid,cell,environment).calculationIssue)return 'unavailable';
+      let current:unknown=cell?scalarValue(cell,ast.sharedStrings):null;
+      const expected=y===0?cache.fields[x]?.name:rows[y-1]?.[x];
+      if(y && typeof current==='number' && typeof expected==='string' &&
+          (cache.fields[x]?.sharedItemTypes?.includes('d')||/^\d{4}-\d{2}-\d{2}T/u.test(expected))){
+        try{current=pivotDateValue({kind:'number',value:current},workbook.properties.dateSystem).value}
+        catch{return 'stale'}
+      }
+      if(current!==expected)return 'stale';
+    }
+    return 'current';
+  }
+  const freshness=compare();
+  const dependencies=info.dependencies.map(d=>pick(d,['id','name','sheet','reference']));
+  return {kind:'pivot',...pivot,cacheId:info.cache?.id,records:info.cache?.records,freshness,scanned,
+    source:source&&pick(source,['kind','sheetName','reference','name']),
+    slicers:info.slicers.length,timelines:info.timelines.length,charts:info.charts.length,
+    ...pageArray(dependencies,offset,limit,descriptor)};
+}
+
+function objectDetails(worksheet:Worksheet,id:string,offset:number,limit:number) {
+  const drawing=worksheet.drawings?.find(d=>d.id===id);
+  if(drawing){
+    const plots=(drawing.chart as {plots?:{series?:Fields[]}[]}|undefined)?.plots??[];
+    function* seriesRows(){
+      for(const [plot,entry] of plots.entries())for(const [index,s] of (entry.series??[]).entries()){
+        const formulas=Object.fromEntries(Object.entries(s).filter(([k,v])=>k.endsWith('Formula')&&typeof v==='string'));
+        yield {plot,index,...pick(s,['name','order','index']),...formulas};
+      }
+    }
+    return {id,kind:drawing.kind,anchor:descriptor({anchor:drawing.anchor}).anchor,
+      ...scanPage(seriesRows(),offset,limit,descriptor)};
+  }
+  const item=[...(worksheet.dataValidations??[]),...(worksheet.conditionalFormattingRules??[])].find(v=>v.id===id);
+  if(item)return {id,rule:descriptor(pick(item,['type','priority','formula1','formula2','formulas','operator','allowBlank',
+      'stopIfTrue','differentialStyle','showErrorMessage','errorStyle'])),
+      ...pageArray(Array.isArray(item.ranges)?item.ranges:[],offset,limit,v=>v)};
+  const note=worksheet.comments?.find(c=>c.id===id);
+  if(note)return {id,reference:note.reference,...textFragment(note.text.text,offset,limit)};
+  for(const thread of worksheet.reviewConversations??[]){
+    const message=thread.messages.find(m=>m.id===id);
+    if(message)return {id,reference:thread.reference,done:thread.done,...textFragment(message.text,offset,limit)};
+  }
+  throw new RangeError('Unknown worksheet object');
+}
+
+function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell|undefined,offset:number,limit:number,environment?:XlsxFormulaEnvironment){
+  const row=sheet.rows[rowOffset(sheet.rows,point.row)];
+  const rowStyle=row?.index===point.row&&row.customFormat?row.styleIndex:undefined;
+  const columnStyle=sheet.columnRanges?.findLast(span=>span.min<=point.column&&span.max>=point.column)?.styleIndex;
+  const presentation=sheet.cellPresentations?.get(point.reference);
+  const style=presentation?.resolvedStyle;
+  const protectedCell=!sheetCellWritable(!!sheet.protection?.sheet,sheet.protectedRanges??[],point.row,point.column,style?.protection?.locked!==false);
+  const signed=!!ast.source?.signatureParts.length;
+  const value=cell?scalarValue(cell,ast.sharedStrings):null;
+  const matches=conditionalMatches(ast,sheet,cell??point,value);
+  const validations:{rule:Fields;verdict:string;reason?:string;enforced:boolean}[] =
+    currentValidationVerdicts(ast,sheet.id,point.reference,environment);
+  const invalid=validations.some(v=>v.verdict==='invalid');
+  const validation=!validations.length?'unconstrained':invalid?'invalid':
+    validations.some(v=>v.verdict==='unavailable')?'unavailable':'valid';
+  // A higher priority rule wins a conflict, while a lower priority rule
+  // may still supply a different property. Keep source styles immutable.
+  const effective:Fields={...style};
+  for(const match of [...matches].reverse()) {
+    for(const [name,delta] of Object.entries(match.differentialStyle??{})) {
+      if (delta==null || !['font','fill','border','alignment','numberFormat','protection'].includes(name)) continue;
+      const prior=effective[name];
+      effective[name]=typeof delta==='object' && prior && typeof prior==='object'
+        ? {...prior,...Object.fromEntries(Object.entries(delta).filter(([,v])=>v!=null))} : delta;
+    }
+  }
+  const rules=[
+    ...validations.map(({rule,verdict,reason,enforced})=>({kind:'validation',verdict,reason,enforced,
+      ...pick(rule,['id','type','formula1','formula2','operator','allowBlank','showErrorMessage','errorStyle'])})),
+    ...matches.map((rule:Fields)=>({kind:'conditional',...pick(rule,['id','priority','type','stopIfTrue','differentialStyle'])})),
+  ];
+  return {address:point.reference,styleSource:cell?.styleIndex!==undefined?'cell':rowStyle!==undefined?'row':
+      columnStyle!==undefined?'column':'default',
+    effectiveStyleIndex:presentation?.effectiveStyleIndex??cell?.styleIndex??rowStyle??columnStyle??0,
+    style:descriptor({resolved:effective}).resolved,
+    numberFormat:conditionalNumberCode(ast,sheet,cell??point,value)??ast.numberFormatRanges?.findLast(
+      n=>n.sheetId===sheet.id&&insideRange(point,n.range))?.format.source??style?.numberFormat?.code??'General',
+    protectedCell,validation,availability:signed?'signed':protectedCell?'protected':'requires-command-check',
+    ...pageArray(rules,offset,limit,descriptor)};
+}
+
 function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environment?: XlsxFormulaEnvironment) {
   const workbook = ast.workbook;
-  const sheetIdAllowed = scopedToSheet.has(scope) || scope === 'search' || scope === 'names' || scope === 'extensions' || scope === 'diagnostics' || scope === 'references';
+  const sheetIdAllowed = scopedToSheet.has(scope) || scope === 'field' || scope === 'search' || scope === 'names' || scope === 'extensions' || scope === 'diagnostics' || scope === 'references';
   const sheetId = request.sheetId === undefined ? undefined : boundedText(request.sheetId, 'sheetId', 128);
   if ((!sheetIdAllowed && sheetId !== undefined) || (scopedToSheet.has(scope) && sheetId === undefined)) {
     throw new TypeError('XLSX ' + scope + ' 读取' + (sheetIdAllowed ? '需要' : '无需') + ' sheetId');
@@ -439,7 +591,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     throw new Error('当前 XLSX 工作表无法解析，不能将不可读数据作为空白返回');
   }
   const query = request.query === undefined ? undefined : boundedText(request.query, 'query', 512);
-  if (scope === 'search' && query === undefined || scope !== 'search' && scope !== 'names' && query !== undefined) {
+  if (scope === 'search' && query === undefined || !['object','field','search','names'].includes(scope) && query !== undefined) {
     throw new TypeError('XLSX query 用于搜索单元格或筛选定义名称，搜索需要 query');
   }
   if (scope !== 'range' && request.range !== undefined || !byCell.has(scope) && request.cell !== undefined
@@ -456,6 +608,17 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
       for (const item of referenceOwners(ast)) if (!sheetId || item.sheetId===sheetId) yield item;
     }
     return scanPage(rows(),offset,limit,descriptor);
+  }
+  if(scope==='object' || scope==='field'){
+    if(!query)throw new TypeError('Expected an XLSX object id in query');
+    if(scope==='field'){
+      if(request.target!==undefined)throw new TypeError('A named field does not take a search target');
+      const name=workbook.definedNames.find(n=>n.id===query&&(!sheet||n.scope.kind==='workbook'||n.scope.sheetId===sheet.id));
+      if(!name)throw new RangeError('Unknown defined name');
+      return {id:name.id,...textFragment(name.formula,offset,limit)};
+    }
+    if(!worksheet)throw new RangeError('Worksheet unavailable');
+    return pivotDetails(ast,worksheet,query,offset,limit,environment) ?? objectDetails(worksheet,query,offset,limit);
   }
   if (scope === 'functions') return pageArray(xlsxFunctionInventory,offset,limit,item=>item);
   if (scope === 'capabilities') return { ...xlsxProtocol, ...pageArray(xlsxCommands, offset, limit, item => item) };
@@ -518,7 +681,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   };
   if (!worksheet) throw new Error('当前 XLSX 工作表没有可读取的单元格网格');
   if (scope === 'extensions') return { sheet: summary, ...pageArray(worksheet.extensions ?? [], offset, limit, descriptor) };
-  if (scope === 'objects') return { sheet: summary, ...scanPage(sheetObjects(worksheet), offset, limit, descriptor) };
+  if (scope === 'objects') return { sheet: summary, ...scanPage(sheetObjects(worksheet,workbook), offset, limit, descriptor) };
   if (scope === 'tables') return {
     sheet: summary, ...pageArray(worksheet.tables ?? [], offset, limit, table => ({
       ...pick(table, ['id', 'name', 'displayName', 'range', 'partPath', 'headerRowCount', 'totalsRowCount']),
@@ -536,6 +699,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   if (reference.includes(':')) throw new TypeError('XLSX cell 必须是单个单元格地址');
   const address = formatXlsxCellReference(range.start);
   const cell = cellAt(worksheet.cells,range.start);
+  if(scope==='details') return cellDetails(ast,worksheet,{...range.start,reference:address},cell,offset,limit,environment);
   if (scope === 'syntax') {
     const source = cell?.formula && formulaText(cell);
     if (source === undefined) return {sheet:summary,address,source:null,items:[],total:0};

@@ -1568,10 +1568,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           count+=numeric(page.count);
           numericCount+=numeric(page.numeric);
           unavailable+=numeric(page.unavailable);
-          const value=typeof page.sum==='number'?page.sum:NaN;
-          const total=sum+value;
-          correction+=Math.abs(sum)>=Math.abs(value)?(sum-total)+value:(value-total)+sum;
-          sum=total;
+          const components=Array.isArray(page.sumComponents) ? page.sumComponents : [page.sum];
+          for (const value of components) {
+            if (typeof value!=='number') throw new RangeError('Invalid XLSX summary');
+            const total=sum+value;
+            correction+=Math.abs(sum)>=Math.abs(value)?(sum-total)+value:(value-total)+sum;
+            sum=total;
+          }
           if(typeof page.nextRow!=='number') break;
           if(nextRow!==undefined && page.nextRow<=nextRow) throw new Error('Invalid selection cursor');
           nextRow=page.nextRow;

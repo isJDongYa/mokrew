@@ -42,7 +42,7 @@ export interface DocumentEngine {
   serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array>;
   asset(id: string, resource: string): Promise<DocumentAsset | undefined>;
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset>;
-  saved(id: string): void;
+  saved(id: string, output?: Uint8Array): void;
   close(id: string): void;
 }
 export const documentEngine = (format: Format) => trait<DocumentEngine>('mokrew.document.engine.' + format, 'mixed',

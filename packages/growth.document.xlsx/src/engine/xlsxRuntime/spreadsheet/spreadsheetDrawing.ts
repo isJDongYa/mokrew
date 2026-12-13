@@ -6,7 +6,7 @@ import { getMimeTypeByPartPath } from '@mokrew/document/opc/projection/pathUtils
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseWordChartContent } from '../preview/wordDrawing.js';
+import { parseWordChartContent } from './chartContent.js';
 import { slicerDrawingNamespace,timelineDrawingNamespace } from './pivotLinkedParts.js';
 import { drawingObjectProperties, readWorksheetAnchorSource, readWorksheetCrop, readWorksheetDrawingRotation, readWorksheetShapeTree, worksheetDrawingObject } from './worksheetDrawingSource.js';
 import { readXlsxChartStyles } from './chartSourceStyles.js';

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
-import {writeFileSync,mkdirSync} from 'node:fs';
+import {writeFileSync,mkdirSync,readFileSync,readdirSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import {parseXlsxFormula as parse,serializeXlsxFormula as print} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/formula-language.js';
 const sheetId='workbook:sheet:1';
@@ -87,8 +90,8 @@ function generate(seed,count){
     }
   });
 }
-function check(commands){
-  const s=blank();
+function check(commands,initialBytes){
+  const s=initialBytes?open('replay.xlsx',initialBytes):blank();
   const initial=s.serialize(),frames=[image(s)];
   try{
     for(const [index,command] of commands.entries()){
@@ -120,8 +123,33 @@ function shrink(commands,fails){
   }
   return rest;
 }
+// Replay a reduced local failure without loading the fixture registry or
+// capturing secrets. Both the initial workbook and the reduced inputs matter.
+if(process.env.XLSX_REPLAY_CASE){
+  const stem=process.env.XLSX_REPLAY_CASE;
+  const {sequence}=JSON.parse(readFileSync(stem+'.json','utf8'));
+  check(sequence,readFileSync(stem+'.xlsx'));
+  console.log('XLSX_REPLAY_STEPS='+sequence.length);
+  process.exit(0);
+}
 test('K071 K080 K120 K124 K144 K147 seeded sequences, full compiler, undo and shrinking',t=>{
   assert.deepEqual(shrink([0,1,2,3,4,5],s=>s.includes(2)&&s.includes(4)),[2,4]);
+  const dir=mkdtempSync(join(tmpdir(),'xlsx-replay-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=join(dir,'replay'), initial=blank();
+  const commands=[set('B8',6),set('A1',2),set('B5',7),formula('C1','A1+5'),set('B4',3)];
+  const triggers=xs=>xs.some(c=>c.cell==='A1')&&xs.some(c=>c.cell==='C1');
+  const sequence=shrink(commands,triggers);
+  assert.equal(sequence.length,2);
+  assert.ok(sequence.every((_,i)=>!triggers(sequence.filter((_,j)=>j!==i))));
+  writeFileSync(file+'.json',JSON.stringify({sequence}));
+  writeFileSync(file+'.xlsx',initial.serialize());
+  initial.close();
+  const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url)],{
+    encoding:'utf8',env:{...process.env,XLSX_REPLAY_CASE:file}});
+  assert.equal(child.status,0,child.stderr);
+  assert.match(child.stdout,/XLSX_REPLAY_STEPS=2/u);
+  t.diagnostic('reduced 5 to 2 steps and replayed in a separate process');
   for(const seed of [20261213,42,0x9e3779b9]){
     const commands=generate(seed,32);
     try{check(commands);t.diagnostic(JSON.stringify({seed,steps:commands.length}));}
@@ -140,7 +168,7 @@ test('K071 K080 K120 K124 K144 K147 seeded sequences, full compiler, undo and sh
   }
 });
 
-import {readFileSync,readdirSync} from 'node:fs';
+
 import {sheetAxes,sheetSplitPanes} from '../dist/tree/node_modules/@mokrew/document/dist/sheet-layout.js';
 import {xlsxSerialToDateTime as day,xlsxSerialToDuration as duration,xlsxTimeToSerial,xlsxDateTimeToSerial as serial} from '../dist/tree/node_modules/@mokrew/document/dist/xlsx/date-serial.js';
 import {createSheetPrintLayout} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/printLayout.js';
@@ -525,7 +553,7 @@ test('K061 K066 function signatures, localized numbers, Unicode and multiple lit
   for(let offset=0;offset<500;offset+=100)inventory.push(...query(s,{scope:'functions',limit:100,offset}).items);
   assert.equal(inventory.length,494);
   assert.equal(new Set(inventory.map(r=>r.name)).size,494);
-  assert.equal(inventory.filter(r=>r.support==='recalculate').length,424);
+  assert.equal(inventory.filter(r=>r.support==='recalculate').length,477);
   for(const row of inventory){
     if(row.parameters==='opaque-provider') {
       assert.equal(row.support,'preserve-only');
