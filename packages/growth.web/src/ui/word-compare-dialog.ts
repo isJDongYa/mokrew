@@ -21,6 +21,7 @@ const names: Record<string, Caption> = {
   text: ['文字', 'Text'],
   'insert-paragraph': ['新增段落', 'Inserted paragraph'],
   'delete-paragraph': ['删除段落', 'Deleted paragraph'],
+  'move-paragraph': ['移动段落', 'Moved paragraph'],
   'run-format': ['文字格式', 'Character formatting'],
   'paragraph-format': ['段落格式', 'Paragraph formatting'],
   structure: ['文档结构', 'Document structure'],

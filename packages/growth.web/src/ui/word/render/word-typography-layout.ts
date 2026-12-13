@@ -2,6 +2,46 @@ import { element } from '../../dom.js';
 import type { Fields } from '../../office-ribbon.js';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const words=new Intl.Segmenter(undefined,{granularity:'word'});
+
+// Keep real text in the editable DOM. Scale each word from its logical start,
+// and reserve its painted advance before resolving tabs or measuring lines.
+export function scaleWordText(span:HTMLElement,percent:number) {
+  if(!Number.isFinite(percent)||percent<1||percent>600||percent===100)return;
+  const walker=document.createTreeWalker(span,NodeFilter.SHOW_TEXT);
+  const nodes:Text[]=[];
+  for(let node=walker.nextNode();node;node=walker.nextNode())nodes.push(node as Text);
+  for(const node of nodes){
+    const fragments=document.createDocumentFragment();
+    for(const {segment} of words.segment(node.data)){
+      if(/[\t\r\n]/u.test(segment)){
+        fragments.append(segment);
+        continue;
+      }
+      const part=element('span','word-scaled-text',segment);
+      part.dataset.wordScale=String(percent);
+      part.style.display='inline-block';
+      part.style.whiteSpace='pre';
+      part.style.textIndent='0';
+      part.style.transform='scaleX('+(percent/100)+')';
+      part.style.textDecoration='inherit';
+      fragments.append(part);
+    }
+    node.replaceWith(fragments);
+  }
+}
+
+export function measureScaledWordText(nodes:HTMLElement[]){
+  const chunks=nodes.map(node=>{
+    const style=getComputedStyle(node);
+    return {node,rtl:style.direction==='rtl',advance:parseFloat(style.width)*(Number(node.dataset.wordScale)/100-1)};
+  });
+  for(const {node,rtl,advance} of chunks){
+    if(!Number.isFinite(advance))continue;
+    node.style.transformOrigin=rtl?'right center':'left center';
+    node.style.marginInlineEnd=advance+'px';
+  }
+}
 const brackets = new Map([
   ['none', ['','']], ['round',['(',')']], ['square',['[',']']], ['angle',['〈','〉']], ['curly',['{','}']],
 ]);

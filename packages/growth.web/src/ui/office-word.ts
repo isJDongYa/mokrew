@@ -1162,7 +1162,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       tools.form(['添加重复记录', 'Add repeating record'], 'list-plus', [
         { id: 'id', label: ['重复区域', 'Repeating section'], options: annotationOptions(repeatingControls) },
         { id: 'row', label: ['在第几条记录后', 'After record'], type: 'number', value: '1' },
-      ], repeatingControls.length ? values => ({ kind: 'word.insertRepeatingSectionItem', contentControlId: values.id,
+        { id: 'mode', label: ['新记录内容','New record'], options: [['empty',['留空','Empty']],['copy',['复制该条记录','Copy source record']]] },
+      ], repeatingControls.length ? values => ({ kind: 'word.insertRepeatingSectionItem', contentControlId: values.id, copy: values.mode==='copy',
         itemIndex: Number(values.row) - 1, position: 'after' }) : undefined)),
       ...(controlDesign ? [renderWordControlDesigner(view, word, controlDesign.active, controlDesign.toggle)] : [])),
   ];

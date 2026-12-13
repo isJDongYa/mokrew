@@ -97,6 +97,15 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
       tools.menu(['更改图表类型', 'Change chart type'], 'chart-column', types)),
     ...(!disabled && editableSeries.length ? [
       tools.group(['数据来源', 'Data source'], ...editSeries(true)),
-      tools.group(['编辑数据', 'Edit data'], ...editSeries(false)),
+      tools.group(['编辑数据', 'Edit data'], ...editSeries(false),
+      ...editableSeries.flatMap(({plotIndex,seriesIndex,series,cached})=>{
+        if(!series.categoryFormula||!Array.isArray(series.categories)||series.categories.length!==cached.length||
+            !series.categories.every(v=>typeof v==='string'&&!/[\r\n]/u.test(v)))return [];
+        const title=stringValue(series.name)||String(seriesIndex+1);
+        return [tools.form(['分类标签 · '+title,'Categories · '+title],'list-ordered',[
+          {id:'labels',label:['分类（每行一个，共用此区域的系列将同步）','One category per line, shared series update together'],
+            type:'textarea',value:series.categories.join('\n')},
+        ],values=>update({embeddedSeries:{plotIndex,seriesIndex,categories:(values.labels??'').split(/\r?\n/u)}}))];
+      })),
     ] : [])), contextual: true };
 }

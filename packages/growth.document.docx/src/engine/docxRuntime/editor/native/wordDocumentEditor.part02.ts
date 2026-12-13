@@ -242,13 +242,18 @@ function deleteWordBookmark(context, bookmarkId, rename) {
                 if (next!==code) parts.forEach((n,i)=>n.value=i===0?next:'');
                 parts=[];
             };
-            for (const r of childOoxmlElements(p)) {
-                if (!isWord(r,'r')) { flush(); continue }
-                for(const item of childOoxmlElements(r)) {
-                    if (isWord(item,'fldChar')) flush();
-                    else if (isWord(item,'instrText')) parts.push(...item.children.filter(n=>n.kind==='text'||n.kind==='cdata'));
+            // Generated TOCs put PAGEREF runs inside w:hyperlink. A field
+            // instruction may itself be split across runs in an inline SDT.
+            const visit=parent=>{
+                for(const item of childOoxmlElements(parent)) {
+                    if(isWord(item,'instrText')) {
+                        parts.push(...item.children.filter(n=>n.kind==='text'||n.kind==='cdata'));
+                    } else if(isWord(item,'fldChar')||isWord(item,'p')||isWord(item,'fldSimple')||isWord(item,'t')) {
+                        flush();
+                    } else visit(item);
                 }
-            }
+            };
+            visit(p);
             flush();
         }
         return;

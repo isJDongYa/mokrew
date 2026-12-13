@@ -10,6 +10,7 @@ export type WordComparisonEdit =
   | (Owner & Span & { kind: 'run-format'; format: Field })
   | (Owner & { kind: 'paragraph-format'; format: Field })
   | (Owner & { kind: 'delete-paragraph' })
+  | (Owner & { kind: 'move-paragraph'; beforeId?:string; afterId?:string })
   | { kind: 'insert-paragraph'; beforeId?: string; afterId?: string; runs: RunEdit[]; format: Field; paragraphId: string };
 
 type ChangeType = WordComparisonEdit['kind'] | 'structure';
@@ -273,7 +274,35 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     });
   }
 
-  compareBlocks(blocks(original.blocks), blocks(revised.blocks), true);
+  const sourceBody=blocks(original.blocks), targetBody=blocks(revised.blocks);
+  compareBlocks(sourceBody,targetBody,true);
+  // Only pair unique, unchanged paragraphs in the body. Repeated labels,
+  // changed run boundaries and table/story moves remain independent edits.
+  function singles(body:Block[]) {
+    const map=new Map<string,Block|undefined>();
+    for(const p of body) if(p.type==='paragraph' && p.text?.trim())
+      map.set(p.text,map.has(p.text)?undefined:p);
+    return map;
+  }
+  const leftByText=singles(sourceBody),rightByText=singles(targetBody);
+  const deleted=new Map(changes.filter(c=>c.kind==='delete-paragraph' && c.mergeable).map(c=>[c.before,c]));
+  const consumed=new Set<string>();
+  for(const c of changes){
+    if(c.kind!=='insert-paragraph')continue;
+    const old=deleted.get(c.after),a=leftByText.get(c.after),b=rightByText.get(c.after);
+    const destination=edits.get(c.id);
+    if(!a || !b || !a.id || !old || destination?.kind!=='insert-paragraph'
+      || rows[old.row]?.left?.id!==a.id || rows[c.row]?.right?.id!==b.id)continue;
+    const content=(p:Block)=>JSON.stringify([p.styleId,p.directParagraphFormat,newRuns(p)]);
+    if(content(a)!==content(b))continue;
+    c.kind='move-paragraph';
+    c.before=c.after;
+    c.properties=[{name:'row',before:old.row+1,after:c.row+1}];
+    edits.set(c.id,{kind:c.kind,paragraphId:a.id,expected:c.after,
+      beforeId:destination.beforeId,afterId:destination.afterId});
+    consumed.add(old.id);
+    edits.delete(old.id);
+  }
   function storyText(doc: Counterpart): Map<string, string> {
     const stories = new Map<string, string>();
     for (const [index, section] of records(doc.sections).entries()) for (const type of ['headers', 'footers']) {
@@ -291,5 +320,5 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     const row = rows.push({ left: { text: left }, right: { text: right }, kind: 'story' }) - 1;
     add(row, 'structure', left, right);
   }
-  return { rows, changes, edits };
+  return { rows, changes:changes.filter(c=>!consumed.has(c.id)), edits };
 }

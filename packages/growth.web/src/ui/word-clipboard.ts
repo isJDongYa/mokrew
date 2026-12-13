@@ -248,7 +248,7 @@ export function wordClipboardMarkup(selection: Selection | null, nodes?:Readonly
 function wordClipboardRangeMarkup(range: Range): string {
   const wrapper = document.createElement('div');
   wrapper.append(range.cloneContents());
-  for (const decoration of wrapper.querySelectorAll('button,textarea,input,select,rt,[hidden],[aria-hidden="true"],[data-word-story],[data-word-repeated-header]')) {
+  for (const decoration of wrapper.querySelectorAll('button,textarea,input,select,rt,[hidden],[aria-hidden="true"],[data-word-story],.word-page-story,.word-page-notes,[data-word-repeated-header]')) {
     decoration.remove();
   }
   if (range.commonAncestorContainer instanceof Text && range.commonAncestorContainer.parentElement) {
@@ -269,7 +269,7 @@ function wordClipboardRangeMarkup(range: Range): string {
 function bodyMarkup(documentBody: HTMLElement, range: Range, nodes?:ReadonlyMap<string,Fields>): string {
   const parts: { id?: string; html: string }[] = [];
   for (const paragraph of documentBody.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
-    if (paragraph.closest('[data-word-story], .word-page-notes, [hidden], [data-word-repeated-header]') || !range.intersectsNode(paragraph)) continue;
+    if (paragraph.closest('[data-word-story], .word-page-story, .word-page-notes, [hidden], [data-word-repeated-header]') || !range.intersectsNode(paragraph)) continue;
     const fragment = document.createRange();
     fragment.selectNodeContents(paragraph);
     if (paragraph.contains(range.startContainer)) fragment.setStart(range.startContainer, range.startOffset);
@@ -290,16 +290,18 @@ function bodyMarkup(documentBody: HTMLElement, range: Range, nodes?:ReadonlyMap<
 }
 
 export function createWordCopySelection(app: Workbench, documentBody: HTMLElement, options?: {
-  edit: (ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font', fontFamily?:string) => (() => Promise<void>) | undefined;
+  edit: (ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string) => (() => Promise<void>) | undefined;
   locked?: (ranges:readonly Range[])=>number;
   notify?: (description:string) => void;
 }) {
   const label = (chinese: string, english: string) => officeLabel(app, [chinese, english]);
   const key = 'word-copy-selection';
   const ranges: Range[] = [];
+  const backwards=new WeakSet<Range>();
+  let activeRange:Range|undefined;
   let highlight: Highlight | undefined;
   const isBodyPosition = (node: Node) => documentBody.contains(node)
-    && !(node instanceof Element ? node : node.parentElement)?.closest('[data-word-story], .word-page-notes, [hidden], [data-word-repeated-header]');
+    && !(node instanceof Element ? node : node.parentElement)?.closest('[data-word-story], .word-page-story, .word-page-notes, [hidden], [data-word-repeated-header]');
   const validRange = (range: Range) => !range.collapsed && isBodyPosition(range.startContainer) && isBodyPosition(range.endContainer);
 
   const summary = () => {
@@ -320,12 +322,15 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
 
   function clear(): void {
     ranges.length = 0;
+    activeRange=undefined;
     paint();
     highlight = undefined;
   }
 
-  function collect(range: Range): void {
-    ranges.push(range.cloneRange());
+  function collect(range: Range,backward=false): void {
+    activeRange=range.cloneRange();
+    if(backward)backwards.add(activeRange);
+    ranges.push(activeRange);
     ranges.sort((first, second) => first.compareBoundaryPoints(Range.START_TO_START, second));
     let next = 1;
     while (next < ranges.length) {
@@ -334,6 +339,10 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       if (previous.comparePoint(current.startContainer, current.startOffset) > 0) next++;
       else {
         if (previous.comparePoint(current.endContainer, current.endOffset) > 0) previous.setEnd(current.endContainer, current.endOffset);
+        if(activeRange===current)activeRange=previous;
+        if(activeRange===previous){
+          if(backward)backwards.add(previous);else backwards.delete(previous);
+        }
         ranges.splice(next, 1);
       }
     }
@@ -360,6 +369,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     const active = document.activeElement;
     const separateEditor = active !== documentBody && active?.matches('textarea, input, [contenteditable]')
       && !(documentBody.contains(active) && active.matches('[data-word-paper-text]'));
+    const backward=!!selected && (selection?.anchorNode!==selected.startContainer||selection.anchorOffset!==selected.startOffset);
     const current = !separateEditor && selected
       && validRange(selected) && plainWordRange(documentBody, selected) ? selected.cloneRange() : undefined;
     for (let index = ranges.length - 1; index >= 0; index--) if (!validRange(ranges[index]!)) ranges.splice(index, 1);
@@ -372,7 +382,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       { label: label('复制当前正文选区', 'Copy current body selection'), icon: 'copy', disabled: !current,
         run: () => { if (current) app.act(() => copy([current])) } },
       { label: label('收集当前选区', 'Collect current selection'), icon: 'plus', disabled: !current,
-        run: () => { if (current && validRange(current)) collect(current) } },
+        run: () => { if (current && validRange(current)) collect(current,backward) } },
       { label: label('复制已收集选区', 'Copy collected selections'), icon: 'copy', disabled: !ranges.length,
         run: () => app.act(async () => { await copy(ranges); clear() }) },
       ...(ranges.length ? [
@@ -387,6 +397,11 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
           }) },
         { label: label('倾斜已收集选区', 'Italicize collected selections'), icon:'italic', disabled: !slant,
           disabledReason: unavailable, run: () => { if (slant) app.act(slant) } },
+        { label: label('替换已收集选区','Replace collected selections'),icon:'replace',disabled:!erase,disabledReason:unavailable,
+          run:()=>app.form(anchor,[{id:'replacement',label:label('替换为','Replace with')}],async values=>{
+            const replace=options?.edit(ranges,'replace',values.replacement??'');
+            if(replace)await replace();
+          }) },
         { label: label('删除已收集选区', 'Delete collected selections'), icon: 'trash-2', disabled: !erase,
           disabledReason: unavailable, run: () => { if (erase) app.act(erase) } },
       ] : []),
@@ -397,7 +412,17 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     ], { caption: summary() || label('已收集选区','Collected selections')+' · 0' });
   }
 
-  return { open, clear, summary };
+  function restore(items:readonly {range:Range;backward?:boolean;active:boolean}[]){
+    if(items.some(item=>!validRange(item.range)))return;
+    ranges.length=0;
+    for(const {range,backward,active} of items){
+      ranges.push(range);
+      if(backward)backwards.add(range);
+      if(active)activeRange=range;
+    }
+    paint();
+  }
+  return { open, clear, summary, restore, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
 }
 
 export async function wordPasteCommands(clipboard: WordClipboardData, mode: WordPasteMode, selection: SelectedWordRange,

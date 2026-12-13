@@ -1,7 +1,7 @@
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 
 type Field = {
-  id: string; instruction?: string; locked?: boolean; dirty?: boolean;
+  id: string; instruction?: string; result?: string; locked?: boolean; dirty?: boolean;
   sourcePartPath?: string; paragraphId?: string; instructionSegments?: readonly (string | { fieldId:string })[];
 };
 type Block = {
@@ -11,7 +11,7 @@ type Block = {
 type Mark = { name:string; startParagraphId:string; endParagraphId?:string; startOffset:number; endOffset?:number };
 type Projection = { blocks: readonly Block[]; fields?: readonly Field[]; bookmarks?: readonly Mark[] };
 type Dependency = { type:string; key:string };
-export type FieldProblem = 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing';
+export type FieldProblem = 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required';
 type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:boolean; problem?:FieldProblem };
 type Plan = { nodes: Map<string, Node>; order: string[] };
 const plans = new WeakMap<Projection,Plan>();
@@ -78,6 +78,9 @@ export function fieldDependencies(word: Projection): Plan {
     const op=code?.command ?? '', name=code?.args[0]?.toLowerCase() ?? '';
     const source=(type:string,key:string)=>node.sources.push({type,key});
     const key=field.sourcePartPath+'#'+name;
+    // Refresh is non-interactive. A blank prompt has no confirmed value
+    // and cannot be used to clear the caches of dependent references.
+    if ((op==='ASK'||op==='FILLIN') && !field.result) node.problem='field-input-required';
     if (op==='REF' || op==='PAGEREF' || op==='NOTEREF') {
       const setter=op==='REF' && assignments.get(key);
       if (setter) deps.add(setter);

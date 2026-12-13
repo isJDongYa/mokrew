@@ -557,9 +557,44 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (refocus && !tabs.contains(document.activeElement)) tabButtons.get(current)?.focus({ preventScroll: true });
   }
 
+  // Plain typing leaves the Home groups at the same widths. Keep the
+  // measured slots, but install fresh controls with the new AST target
+  // synchronously, including the compact menu and pinned commands.
+  function refreshWordHome(next:OfficeTab[]):boolean {
+    if (!wordRibbon || current!=='home' || folded || groupPopup?.panel.isConnected ||
+        openWordSearch?.panel.isConnected || !body.isConnected || available.length!==next.length ||
+        next.some((tab,i)=>tab.id!==available[i]?.id || tab.caption!==available[i]?.caption ||
+          tab.contextual!==available[i]?.contextual)) return false;
+    const old=activeTab()?.groups;
+    const updated=next.find(tab=>tab.id===current)?.groups;
+    if (!old || !updated || old.length!==updated.length || groupViews.length!==updated.length) return false;
+    for (const [i,group] of updated.entries()){
+      const prior=old[i]!;
+      if (group.caption!==prior.caption || group.controls.length!==prior.controls.length) return false;
+      if (group.controls.length===1 && group.controls[0]!.matches('.office-action:not(.office-compact)'))
+        group.controls[0]!.classList.add('office-primary');
+      if (group.controls.some((item,j)=>{
+        const previous=prior.controls[j]!;
+        return item.tagName!==previous.tagName || item.className!==previous.className ||
+          item.hidden!==previous.hidden || item.textContent!==previous.textContent ||
+          item.dataset.officeCommand!==previous.dataset.officeCommand;
+      })) return false;
+    }
+    available=next;
+    for(const [i,group] of updated.entries()){
+      const view=groupViews[i]!;
+      view.frame.firstElementChild!.replaceChildren(...group.controls);
+      view.details=[...view.frame.querySelectorAll<HTMLElement>('[data-word-detail]')];
+    }
+    renderPins();
+    // The existing ResizeObserver still handles changes in available space.
+    return true;
+  }
+
   setFolded(folded);
   return {
-    update(next: OfficeTab[]) {
+    update(next: OfficeTab[], sameWordRun=false) {
+      if (sameWordRun && refreshWordHome(next)) return;
       available = next;
       const isWord = pinFormat?.() === 'word';
       // A split or reflow may complete while the command menu is already

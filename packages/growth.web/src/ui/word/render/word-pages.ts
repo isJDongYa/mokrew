@@ -234,7 +234,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
   const position = (section:Fields,type:string) => object(object(section.noteNumbering)[type]).position ??
     object(object(word.noteNumbering)[type]).position;
   const assignedFootnotes = new Set<string>();
-  const noteSeparators = items(word.noteSpecialStories).filter(story => story.noteType === 'footnote');
+  const specialNotes = items(word.noteSpecialStories);
   const settings = object(object(word.settings).flags);
   function labelReference(marker: HTMLAnchorElement, section: Fields): void {
     const key = marker.dataset.wordNoteRef!;
@@ -282,17 +282,27 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     entry.append(marker, content);
     return entry;
   }
-  function footnoteSeparator(continued: boolean): HTMLElement {
+  function noteSeparator(continued: boolean, type: 'footnote'|'endnote'): HTMLElement {
     const kind = continued ? 'continuation-separator' : 'separator';
     const separator = element('div', 'word-note-separator');
     separator.dataset.wordNoteSeparator = kind;
-    const authored = visibleBlocks(noteSeparators.find(story => story.kind === kind)?.blocks);
+    const stories = specialNotes.filter(story => story.noteType===type);
+    const authored = visibleBlocks(stories.find(story => story.kind === kind)?.blocks);
     if (authored.length) separator.append(...authored.map(block => render(block)));
     else {
       const rule = element('span', 'word-note-rule');
       rule.dataset.noteSeparatorMark = kind;
       rule.setAttribute('aria-hidden', 'true');
       separator.append(rule);
+    }
+    if (continued) {
+      const blocks = visibleBlocks(stories.find(story => story.kind==='continuation-notice')?.blocks);
+      if (blocks.some(b=>b.text || b.type!=='paragraph')) {
+        const notice=element('div','word-note-notice');
+        notice.dataset.wordNoteNotice=type;
+        notice.append(...blocks.map(block=>render(block)));
+        separator.append(notice);
+      }
     }
     return separator;
   }
@@ -431,7 +441,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       notes.set(key, { node, height: measureNote(node) });
     }
     const separators = [false, true].map(continued => {
-      const node = footnoteSeparator(continued);
+      const node = noteSeparator(continued,'footnote');
       return { node, height: measureNote(node) };
     });
     const columns = columnsFor(layout, paperWidth - sample.margin.left - sample.margin.right);
@@ -441,7 +451,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     // in context. Distinct column widths never share an observation.
     const pass=initials.size || floating.length ? undefined : reflow;
     const sources = pass && flow.map(({block,node,before})=>
-      node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin]') ? undefined
+      node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
         : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
     const remeasured = new Set<number>();
     const measured = [...widths].map(width => {
@@ -896,19 +906,35 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     if (section === sections.at(-1) || position(section,'endnote')==='sectEnd') {
       const endnotes = [...pendingEndnotes].filter(([,owner])=>section===sections.at(-1)||owner===section).map(([key])=>key);
       if (endnotes.length && position(section,'endnote')!=='sectEnd' && (used > 0 || tallest > 0 || offset > 0 || page.reserved > 0)) advance('page');
+      let started = false;
       for (const key of endnotes) {
         pendingEndnotes.delete(key);
-        const node = noteBody(key);
-        body.append(node);
-        page.node.classList.add('word-measure');
-        viewport.append(page.node);
-        layoutWordTabs(node);
-        const { height } = blockSize(node);
-        page.node.remove();
-        page.node.classList.remove('word-measure');
-        if (used > 0 && used + height > capacity) advance();
-        body.append(node);
-        used += height;
+        let entry: HTMLElement | undefined = noteBody(key);
+        while (entry) {
+          const continued:boolean=entry.hasAttribute('data-word-footnote-continuation');
+          const separator=!started && (continued || specialNotes.some(s=>s.noteType==='endnote' && s.kind==='separator'))
+            ? noteSeparator(continued,'endnote') : undefined;
+          const separatorHeight=separator ? measureNote(separator) : 0;
+          const room=capacity-used-page.reserved-separatorHeight;
+          const fit:ReturnType<typeof fitWordFootnote>=room>0 ? fitWordFootnote(entry,room,measureNote) : {};
+          if (!fit.part && used>0) {
+            advance('page');
+            started=false;
+            continue;
+          }
+          // An indivisible oversize object gets a sheet of its own.
+          const part=fit.part ?? entry;
+          if (separator) body.append(separator);
+          const height=fit.height ?? measureNote(part);
+          body.append(part);
+          used+=height+separatorHeight;
+          started=true;
+          entry=fit.part ? fit.rest : undefined;
+          if (entry) {
+            advance('page');
+            started=false;
+          }
+        }
       }
     }
     recordHeight();

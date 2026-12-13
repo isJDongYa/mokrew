@@ -376,6 +376,8 @@ function transformText(context, source, props, command) {
     : action === 'simplified' ? (simplified ??= Converter({from:'t',to:'cn'}))
     : action === 'upper' ? value => value.toUpperCase()
     : action === 'lower' ? value => value.toLowerCase()
+    : action === 'fullWidth' ? value => value.replace(/[ -~]/gu, c => c === ' ' ? '\u3000' : String.fromCharCode(c.charCodeAt(0)+0xfee0))
+    : action === 'halfWidth' ? value => value.replace(/[\u3000\uff01-\uff5e]/gu, c => c === '\u3000' ? ' ' : String.fromCharCode(c.charCodeAt(0)-0xfee0))
     : undefined;
   if (!convert) throw new Error('不支持的文字转换方式。');
   let offset = 0, depth = 0;

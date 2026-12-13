@@ -518,7 +518,9 @@ export async function checkDocxCoreDependencies(context){
   assert.deepEqual(issues,[]);
 }
 
-export async function checkDocxCoreComposition({host,workspace,project,openOffice,activeDocument,hit,evaluate,until,call,resize,
+export const checkDocxSystemPinyin=context=>checkDocxCoreComposition({...context,macIme:true});
+
+export async function checkDocxCoreComposition({desktopPid,macIme=false,host,workspace,project,openOffice,activeDocument,hit,evaluate,until,call,resize,
   saveDocument,reopenSavedOffice,shot,savedChecklistSamples,passed}){
   const [name]=historyFixtures,path=join(project,name),source=readFileSync(path),baseline=open(path,source);
   const block=baseline.ast().word.blocks.find(b=>b.text?.startsWith('普通文字'));
@@ -565,6 +567,90 @@ export async function checkDocxCoreComposition({host,workspace,project,openOffic
     const r=new Range();r.selectNodeContents(p);r.setEnd(s.focusNode,s.focusOffset);return r.toString().length===${pos};
   })()`),'caret at '+pos);
   const first=await read('initial',block.text);
+  if (macIme) {
+    const {useMacInput}=await import('./check-pdf-ime-desktop.mjs');
+    const helper=process.env.MOKREW_DOCX_MACOS_IME_HELPER;
+    assert.ok(process.platform==='darwin' && helper && desktopPid);
+    const capture=()=>evaluate('window.docxCorePinyin');
+    await call('Page.bringToFront');
+    await select(2,4);
+    await evaluate(`(()=>{
+      window.docxCorePinyin=[];
+      const editor=${para}.closest('[contenteditable=true]');
+      for(const type of ['keydown','compositionstart','compositionupdate','compositionend','beforeinput','input']){
+        editor.addEventListener(type,e=>docxCorePinyin.push({type,key:e.key,data:e.data,trusted:e.isTrusted,
+          composing:e.isComposing,inputType:e.inputType}),true);
+      }
+    })()`);
+    const geometry=[];
+    const selected=()=>evaluate('getSelection().toString()');
+    const old=block.text.slice(2,4);
+    const expected=block.text.slice(0,2)+'中文'+block.text.slice(4);
+    try {
+      await useMacInput(helper,desktopPid,async send=>{
+        const focused=()=>evaluate("document.hasFocus() && document.activeElement.matches('.document-body[data-word-paper-editor]')");
+        await until(focused,'system input targets the isolated DOCX editor');
+        const unmodified=async label=>{
+          const state=await read(label,block.text,first.revision);
+          assert.equal(state.cursor,first.cursor);
+          assert.deepEqual(readFileSync(path),source);
+        };
+        for(const phase of ['cancel','confirm']){
+          assert.equal(await selected(),old);
+          assert.ok(await focused());
+          await send('compose');
+          await until(async()=>(await capture()).filter(e=>e.trusted && e.type==='compositionstart').length===(phase==='cancel'?1:2),'native Pinyin composition');
+          await unmodified(phase+'-preview');
+          geometry.push(JSON.parse(await send('geometry')));
+          await shot('docx-system-pinyin-'+phase);
+          if(phase==='cancel'){
+            await send('cancel');
+            await waitPaper(block.text);
+            await until(async()=>await selected()===old,'original selection restored on Escape');
+            await unmodified('system-cancelled');
+            continue;
+          }
+          for(const key of ['candidateDown','candidateUp','candidateDown','candidateUp']){
+            await send(key);
+            await unmodified(key);
+          }
+          await send('confirmFirst');
+        }
+        await waitPaper(expected);
+        await caret(4);
+      });
+    } finally {
+      if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'native-ime.json'),JSON.stringify({geometry,events:await capture()},null,2));
+    }
+    const trace=await capture();
+    assert.ok(trace.some(e=>e.trusted&&e.type==='compositionupdate'&&/zhong ?wen/i.test(e.data)));
+    // macOS Chromium marks the final compositionend as untrusted even
+    // after a native, trusted insertCompositionText. Verify both edges.
+    assert.equal(trace.filter(e=>e.trusted&&e.type==='input'&&e.inputType==='insertCompositionText'&&e.data==='中文').length,1);
+    assert.equal(trace.filter(e=>e.type==='compositionend'&&e.data==='中文').length,1);
+    assert.deepEqual(trace.filter(e=>e.trusted&&e.type==='keydown'&&/^Arrow/u.test(e.key)).map(e=>e.key),
+      ['ArrowDown','ArrowUp','ArrowDown','ArrowUp']);
+    const landed=await read('system-confirmed',expected,first.revision+1);
+    assert.equal(landed.cursor,first.cursor+1);
+    await hit('undo native composition','.office-quick-actions button[aria-label="撤销"]');
+    await waitPaper(block.text);
+    await read('system-undo',block.text,first.revision+2);
+    await hit('redo native composition','.office-quick-actions button[aria-label="重做"]');
+    await waitPaper(expected);
+    await read('system-redo',expected,first.revision+3);
+    await saveDocument();
+    const saved=readFileSync(path);
+    const cold=open(path,saved);
+    try {
+      assert.equal(cold.ast().word.blocks.find(p=>p.id===paragraphId)?.text,expected);
+      assert.ok(!/zhong ?wen/i.test(Buffer.from(unzipSync(saved)['word/document.xml']).toString()));
+    } finally {cold.close?.()}
+    await reopenSavedOffice(name,selector);
+    await waitPaper(expected);
+    await shot('docx-system-pinyin-reopened');
+    passed('DOCX-K-096');
+    return;
+  }
   await select(2);
   await marked('lin');await marked('linshi');
   assert.equal((await read('candidate-only',block.text,first.revision)).cursor,first.cursor);

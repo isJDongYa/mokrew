@@ -1,3 +1,4 @@
+import { measureScaledWordText } from './word-typography-layout.js';
 import { numeric, object, records } from '../../office-ribbon.js';
 import type { Fields } from '../../office-ribbon.js';
 
@@ -42,8 +43,16 @@ export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings
 }
 
 export function layoutWordTabs(root: HTMLElement): void {
-  layoutWordAdvancePositions(root);
-  const paragraphs = root.matches('[data-word-tab-layout]') ? [root] : [...root.querySelectorAll<HTMLElement>('[data-word-tab-layout]')];
+  // One scan per layout pass, including when there are no special runs.
+  const scaled: HTMLElement[] = [], fields: HTMLElement[] = [];
+  const paragraphs: HTMLElement[] = root.hasAttribute('data-word-tab-layout') ? [root] : [];
+  for (const item of root.querySelectorAll<HTMLElement>('[data-word-scale],[data-word-advance-x],[data-word-tab-layout]')) {
+    if (item.hasAttribute('data-word-scale')) scaled.push(item);
+    if (item.hasAttribute('data-word-advance-x')) fields.push(item);
+    if (item.hasAttribute('data-word-tab-layout')) paragraphs.push(item);
+  }
+  if (scaled.length) measureScaledWordText(scaled);
+  if (fields.length) layoutWordAdvancePositions(fields);
   for (const paragraph of paragraphs) {
     const layout = JSON.parse(paragraph.dataset.wordTabLayout!) as TabLayout;
     const tabs = tabsIn(paragraph);
@@ -87,8 +96,7 @@ export function layoutWordTabs(root: HTMLElement): void {
   }
 }
 
-function layoutWordAdvancePositions(root: HTMLElement): void {
-  const fields = [...root.querySelectorAll<HTMLElement>('[data-word-advance-x]')];
+function layoutWordAdvancePositions(fields: HTMLElement[]): void {
   for (const target of fields) target.style.marginInlineStart = '';
   for (const target of fields) {
     const paragraph = target.closest('p');

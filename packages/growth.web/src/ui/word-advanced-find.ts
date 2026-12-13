@@ -43,20 +43,21 @@ function matchesFormat(source: WordSearchSource, start: number, end: number, for
   return Boolean(found && Object.keys(format).every(key => found[key] === format[key]));
 }
 
-// Normalize one scalar at a time. Offsets passed to the editor always refer to the source UTF-16 string.
+// Keep both edges of every source grapheme. Combining marks may collapse
+// under NFC, and a wildcard must never leave half of an emoji selected.
+const graphemes = new Intl.Segmenter(undefined,{granularity:'grapheme'});
 function comparable(value: string, options: WordFindOptions, pattern = false) {
-  const offsets: number[] = [];
-  let text = '', index = 0;
-  for (const raw of value) {
-    const start = index;
-    index += raw.length;
-    if (options.skipSpaces && /^[\p{Zs}\u200b]$/u.test(raw)) continue;
-    const ch = !options.exactWidth && /^[\uff01-\uff5e\u3000]$/u.test(raw) ? raw.normalize('NFKC') : raw;
-    if (options.skipPunctuation && /^\p{P}$/u.test(ch) && !(pattern && options.wildcard && '?*[]-'.includes(ch))) continue;
-    text += ch;
-    for (let i = 0; i < ch.length; i++) offsets.push(start + i);
+  const starts:number[]=[], ends:number[]=[];
+  let text='';
+  for(const {segment:raw,index} of graphemes.segment(value)) {
+    if(options.skipSpaces && /^[\p{Zs}\u200b]$/u.test(raw))continue;
+    const ch=(!options.exactWidth && /^[\uff01-\uff5e\u3000]$/u.test(raw) ? raw.normalize('NFKC') : raw.normalize('NFC'));
+    if(options.skipPunctuation && /^\p{P}$/u.test(ch) && !(pattern && options.wildcard && '?*[]-'.includes(ch)))continue;
+    starts[text.length]=index;
+    text+=ch;
+    ends[text.length]=index+raw.length;
   }
-  return { text, offsets };
+  return {text,starts,ends};
 }
 
 function findExpression(needle: string, options: WordFindOptions) {
@@ -101,8 +102,9 @@ export function wordFindMatches(groups: WordFindGroup[], query: string, options:
     let endIndex = 0;
     const normalized = comparable(content, options);
     for (const match of normalized.text.matchAll(matcher)) {
-      const start = normalized.offsets[match.index]!;
-      const end = normalized.offsets[match.index + match[0].length - 1]! + 1;
+      const start = normalized.starts[match.index];
+      const end = normalized.ends[match.index + match[0].length];
+      if(!match[0].length || start===undefined || end===undefined) continue;
       if ((options.wholeWord || options.prefix) && matchedWord(content.slice(Math.max(0,start - 2), start).match(/.$/u)?.[0] ?? '')) continue;
       if ((options.wholeWord || options.suffix) && matchedWord(String.fromCodePoint(content.codePointAt(end) ?? 0))) continue;
       while (boundaries[index] && boundaries[index]!.end < start) index++;

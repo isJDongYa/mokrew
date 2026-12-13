@@ -26,6 +26,14 @@ const { Host } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tre
 const directory = mkdtempSync(join(tmpdir(), 'mokrew-desktop-'));
 const profile = join(directory, 'profile');
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(directory, 'mokrew');
+// Keep a focused DOCX regression independent of other worktrees' desktop
+// services. The host and its Electron child share only this run's lock.
+if (process.env.MOKREW_DOCX_SCENARIO_ONLY==='1' && !process.env.MOKREW_TEST_RUNTIME_LOCK_PORT) {
+  const probe=createServer().listen(0,'127.0.0.1');
+  await once(probe,'listening');
+  process.env.MOKREW_TEST_RUNTIME_LOCK_PORT=String(probe.address().port);
+  await new Promise(resolve=>probe.close(resolve));
+}
 const host = await Host.open(join(directory, 'state'));
 const environment = {
   ...process.env, MOKREW_DATA_DIR: host.runtime.store.directory, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
@@ -158,6 +166,26 @@ try {
       coreClusters: ['./check-docx-visual-desktop.mjs','paperLocaleFixtures','checkDocxCoreClusters'],
       coreLineBreaks: ['./check-docx-visual-desktop.mjs','coreLineBreakFixtures','checkDocxCoreLineBreaks'],
       coreOverlayTargets: ['./check-docx-visual-desktop.mjs','paperPictureFixtures','checkDocxCoreOverlayTargets'],
+      coreScaling: ['./check-docx-details-desktop.mjs','scaleFixtures','checkScaling'],
+      coreDecimal: ['./check-docx-details-desktop.mjs','decimalFixtures','checkDecimal'],
+      coreLineTrace: ['./check-docx-details-desktop.mjs','traceFixtures','checkLineTrace'],
+      coreCollected: ['./check-docx-details-desktop.mjs','rangeFixtures','checkCollected'],
+      coreRelocate: ['./check-docx-details-desktop.mjs','relocateFixtures','checkRelocate'],
+      coreOffscreen: ['./check-docx-details-desktop.mjs','offscreenFixtures','checkOffscreen'],
+      coreBand: ['./check-docx-details-desktop.mjs','bandFixtures','checkBand'],
+      coreNavigation: ['./check-docx-details-desktop.mjs','navigationFixtures','checkNavigation'],
+      coreGridPitch: ['./check-docx-flow-metrics-desktop.mjs','gridFiles','checkGridPitch'],
+      coreInitial: ['./check-docx-flow-metrics-desktop.mjs','initialFiles','checkInitial'],
+      coreFloatClearance: ['./check-docx-flow-metrics-desktop.mjs','gridFiles','checkFloatClearance'],
+      coreBookTargets: ['./check-docx-anchor-layout-desktop.mjs','bookFiles','checkBookTargets'],
+      coreReturnToBody: ['./check-docx-anchor-layout-desktop.mjs','storyFiles','checkReturnToBody'],
+      coreTableZoom: ['./check-docx-visual-desktop.mjs','paperTableHandleFixtures','checkDocxCoreTableZoom'],
+      corePageAssets: ['./check-docx-paper-assets-desktop.mjs','pageAssetFixtures','checkDocxPageAssets'],
+      coreImposition: ['./check-docx-paper-assets-desktop.mjs','impositionFixtures','checkDocxImposition'],
+      coreMixedBaseline: ['./check-docx-details-desktop.mjs','baselineFixtures','checkMixedBaseline'],
+      coreNoteShift: ['./check-docx-details-desktop.mjs','noteShiftFixtures','checkNoteShift'],
+      coreNoteNotice: ['./check-docx-details-desktop.mjs','noteShiftFixtures','checkNoteNotice'],
+      coreSearchablePdf: ['./check-docx-searchable-pdf-desktop.mjs','pdfFixtures','checkSearchablePdf'],
       coreThemePrint: ['./check-docx-theme-print-desktop.mjs','paperPictureFixtures','checkDocxThemePrint'],
       coreSectionInstances: ['./check-docx-section-instances-desktop.mjs','sectionFieldFixtures','checkSectionFields'],
       corePageLimits: ['./check-docx-page-geometry-desktop.mjs','limitFixtures','checkPageLimits'],
@@ -433,6 +461,7 @@ try {
       vmlanchors: ['./check-docx-vml-anchors-desktop.mjs', 'wordVmlAnchorFixtures', 'checkDocxVmlAnchors'],
       pagination: ['./check-docx-field-pagination-desktop.mjs', 'fieldPaginationFixtures', 'checkDocxFieldPagination'],
       coreRoundtrip: ['./check-docx-core-desktop.mjs', 'coreFixtures', 'checkDocxCoreRoundtrip'],
+      coreMacIme: ['./check-docx-core-desktop.mjs', 'historyFixtures', 'checkDocxSystemPinyin'],
       coreComposition: ['./check-docx-core-desktop.mjs', 'historyFixtures', 'checkDocxCoreComposition'],
       coreHistory: ['./check-docx-core-desktop.mjs', 'historyFixtures', 'checkDocxCoreHistory'],
       coreDependencies: ['./check-docx-core-desktop.mjs', 'dependencyFixtures', 'checkDocxCoreDependencies'],
@@ -1173,7 +1202,8 @@ try {
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
-  const visible = process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
+  const docxPinyin = docxScenarioOnly && ['coreMacIme','paperImeProjection'].includes(process.env.MOKREW_DOCX_SCENARIO);
+  const visible = docxPinyin || process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
   const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
@@ -1264,7 +1294,7 @@ try {
     const built = ['growth.document.docx/dist/engine/docxRuntime/session.js','growth.web/dist/ui/document-view.js',
       'growth.documents/dist/documents.js'].map(name=>join(tree,'node_modules/@mokrew',name));
     recordDocx('launch',{program, tree, pid:child.pid, driverPid:process.pid, profile, project,
-      input:'Electron CDP and workbench events, no physical keyboard or system IME',
+      input:docxPinyin?'macOS Pinyin via guarded native keyboard helper':'Electron CDP and workbench events, no physical keyboard or system IME',
       scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
   }
   const shot = async name => {

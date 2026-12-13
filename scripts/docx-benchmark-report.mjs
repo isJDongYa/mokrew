@@ -46,7 +46,9 @@ const reports=results.map((ref,i)=>{
     phases[phase]={before,after,ratio};
     if(ratio>1)firstHigherMedian??=phase;
   }
-  return {name:ref.name,sourceHash:ref.sourceHash,outputHash:ref.outputHash,phases,firstHigherMedian};
+  const {paragraphs,rows,imageBytes,fonts}=current[0].results[i];
+  return {name:ref.name,sourceHash:ref.sourceHash,outputHash:ref.outputHash,
+    corpus:{paragraphs,rows,imageBytes,fonts},phases,firstHigherMedian};
 });
 const ui=read(desktop);
 const entry=reports.find(r=>r.name===ui.fixture);
@@ -56,7 +58,27 @@ assert.ok(firstPage>0 && firstPage<=editable && editable<=stablePages);
 assert.ok(ui.readMs>=0 && ui.saveMs>0);
 entry.desktop={source:resolve(desktop),pages,openToFirstPage:firstPage,openToEditable:editable,openToStablePages:stablePages,
   agentRead:ui.readMs,save:ui.saveMs,mutation:summary(ui.samples.map(r=>r.elapsedMs)),frame:summary(ui.samples.map(r=>r.frameMs))};
-const report={machine,unit:'ms',runs:current.length,old:old[0].buildHash,current:current[0].buildHash,
+// Opt-in budgets for this local workstation. Use the median of paired run P95s
+// to avoid deciding a sub-millisecond regression on one GC or scheduler pause.
+const enforce=process.env.MOKREW_DOCX_ENFORCE_LOCAL_BUDGET==='1';
+const budget={enforce,minimumRuns:5,editP95ms:0.15,editRatio:1.25,frameP95ms:80};
+const violations=[];
+if(enforce){
+  if(current.length<budget.minimumRuns||old[0].buildHash===current[0].buildHash)
+    throw new Error('Require five runs each of distinct baseline and candidate builds');
+  for(const [i,r] of reports.entries()){
+    const edit=r.phases.edit;
+    const measured=edit.after.perRunP95.median;
+    assert.ok(edit.before.perRunP95.median>0&&Number.isFinite(edit.ratio));
+    const worst=current.flatMap(v=>v.results[i].raw).filter(e=>e.phase==='edit').sort((a,b)=>b.ms-a.ms)[0];
+    if(measured>budget.editP95ms||edit.ratio>budget.editRatio)
+      violations.push({name:r.name,phase:'edit',measured,ratio:edit.ratio,worst});
+  }
+  if(entry.desktop.frame.p95>budget.frameP95ms)
+    violations.push({name:entry.name,phase:'frame',measured:entry.desktop.frame.p95,source:resolve(desktop)});
+}
+const report={machine,unit:'ms',budget,violations,runs:current.length,old:old[0].buildHash,current:current[0].buildHash,
   raw:files.map(f=>resolve(f)),reports};
 writeFileSync(target,JSON.stringify(report,null,2));
+if(violations.length){console.error('DOCX performance budget exceeded',violations);process.exitCode=1}
 for(const r of reports)console.log(r.name,'edit ratio',r.phases.edit.ratio.toFixed(3),'first higher phase',r.firstHigherMedian);

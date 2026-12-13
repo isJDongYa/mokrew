@@ -1,3 +1,4 @@
+import { wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from './dom.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab, OfficeTools } from './office-ribbon.js';
@@ -18,28 +19,28 @@ const alignment = [
 function measureParagraph(block:Fields) {
   const props = object(block.paragraphFormat);
   const rtl = props.bidi === true;
-  const start = props.startIndent !== undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
-  const end = props.endIndent !== undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
+  const start = props.startIndent !== undefined || props.startChars!==undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
+  const end = props.endIndent !== undefined || props.endChars!==undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
   const size = numeric(records(block.runs)[0]?.fontSize) || 11;
-  const first = typeof props.firstLineChars==='number' ? props.firstLineChars*size :
-    typeof props.hangingChars==='number' ? -props.hangingChars*size :
-    numeric(props.firstLineIndent)-numeric(props.hangingIndent);
+  const {start:left,end:right,first}=wordParagraphInsets(props,size);
   const leading = props.lineRule==='exact' ? numeric(props.lineSpacing) :
     props.lineRule==='atLeast' ? Math.max(size*1.2,numeric(props.lineSpacing)) : size*1.2*(numeric(props.lineSpacing)||1);
   const signed = (n:number) => n < 0 ? {hangingIndent:-n} : {firstLineIndent:n};
   const key = (side:Side) => side==='leftIndent' ? rtl?end:start : side==='rightIndent' ? rtl?start:end : side;
   const value = (side:Side) => {
     if (side==='firstLineIndent') return first;
-    if (side==='hangingIndent') return numeric(props[start]);
+    if (side==='hangingIndent') return left;
+    if(side==='leftIndent')return rtl?right:left;
+    if(side==='rightIndent')return rtl?left:right;
     if (side.startsWith('space') && typeof props[side+'Lines']==='number') return numeric(props[side+'Lines'])*leading;
     return numeric(props[key(side)]);
   };
   const format = (side:Side,n:number):Fields => {
     if (side==='firstLineIndent') return signed(n);
-    if (side==='hangingIndent') return {[start]:n,...signed(numeric(props[start])+first-n)};
+    if (side==='hangingIndent') return {[start]:n,...signed(left+first-n)};
     return {[key(side)]:n};
   };
-  return {rtl, first, start:numeric(props[start]), value, format};
+  return {rtl, first, start:left, value, format};
 }
 
 export function wordStyleShortcuts(word: Fields): { id: string; name: string; level?: number; format: Fields }[] {

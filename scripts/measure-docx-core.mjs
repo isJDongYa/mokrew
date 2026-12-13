@@ -99,6 +99,11 @@ for(const id of ['08','03','23','32']){
   const again=measure('reopen',()=>open(name,saved));
   for(const [paragraphId,text] of expected)assert.equal(query(again.ast(),{scope:'paragraph',id:paragraphId}).word.text,text);
   events.unsubscribe(trace);
+  // Query the corpus dimensions only after timing to avoid warming the media cache.
+  const images=original.resourcePaths.filter(path=>/(?:^|\/)media\//i.test(path));
+  stats.imageBytes=images.reduce((n,path)=>n+again.readPart(path).length,0);
+  stats.fonts=[...new Set(paragraphs.flatMap(p=>p.runs.flatMap(r=>[
+    r.fontFamily,r.asciiFont,r.highAnsiFont,r.eastAsiaFont,r.complexScriptFont]).filter(s=>typeof s==='string')))].sort();
   s.close();again.close();
   assert.equal(hash(readFileSync(source)),sourceHash);
   const raw=samples.slice(start);

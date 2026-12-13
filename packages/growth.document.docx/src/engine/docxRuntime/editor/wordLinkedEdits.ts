@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { fieldSourceStamp } from '../fieldCache.js';
 import { docxStage } from '../diagnostics.js';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseDocxDocumentAst } from '../parser/document.js';
@@ -19,7 +20,8 @@ export function prepareWordLinkedFieldCache(ast, command) {
   const item = readWordLinkedField(field.instruction);
   if (!item || item.mode === 'reference' || item.omitPictureCache) throw new Error('This DOCX linked field has no supported cached value');
   const bytes = readWordLinkedSource(item, command.sourceName, command.base64);
-  const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction };
+  const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction,
+    stamp:fieldSourceStamp(bytes,command.sourceName) };
   if (item.mode === 'picture') {
     const image = wordLinkedPicture(bytes);
     if (!image.width || !image.height || image.width > 50_000 || image.height > 50_000) throw new Error('Invalid linked picture dimensions');

@@ -753,10 +753,28 @@ function updateWordNoteSpecialStory(entries, documentPartPath, context, command)
         notes.root.children.push(story);
     }
     else {
-        const id = getOoxmlAttribute(story, context.wordNamespace, 'id') ?? '';
-        const replacement = createWordSpecialNote(storyContext, command.noteType, id, ooxmlType, command.text);
-        story.attributes = replacement.attributes;
-        story.children = replacement.children;
+        // Change only authored label text. Keep custom rule runs, paragraph
+        // properties, the special note ID, and producer-specific attributes.
+        const paragraphs = directWordChildrenInEngine(story,'p');
+        const runs = paragraphs.flatMap(p => directWordChildrenInEngine(p,'r'));
+        const editable = node => isWord(node,'t') || isWord(node,'br') || isWord(node,'tab');
+        const replacement = command.text ? createRun(storyContext,{text:command.text}) : undefined;
+        const pieces = replacement?.children.filter(editable) ?? [];
+        let replaced = false;
+        for (const run of runs) {
+            if (!run.children.some(editable)) continue;
+            run.children = run.children.flatMap(node => {
+                if (!editable(node)) return [node];
+                if (replaced) return [];
+                replaced = true;
+                return pieces;
+            });
+        }
+        if (!replaced && replacement) {
+            const target = paragraphs[0] ?? wordElement(storyContext,'p');
+            if (!paragraphs.length) story.children.push(target);
+            target.children.push(replacement);
+        }
     }
     ensureWordSpecialNoteSettings(entries, documentPartPath, context, command.noteType, notes.root);
     writeWordNotePart(context, notes);
@@ -937,6 +955,35 @@ function validatedPageLength(value, name) {
     return value;
 }
 
+function installVectorSource(entries, documentPartPath, context, command, blip, prefix) {
+    const relationshipNamespace=wordRelationshipNamespace(context);
+    const drawingNamespace=blip.name.namespaceUri;
+    const svg = wordVectorIconBytes(command.svgBase64);
+    const raster = Buffer.from(command.base64, 'base64');
+    if (command.mimeType !== 'image/png' || raster.length < 33
+        || !raster.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        || raster.toString('ascii', 12, 16) !== 'IHDR' || !raster.readUInt32BE(16) || !raster.readUInt32BE(20)) {
+        throw new TypeError('A DOCX vector icon requires a PNG compatibility picture');
+    }
+    const directory = path.posix.dirname(documentPartPath);
+    const svgPart = uniquePartPath(entries, path.posix.join(directory, 'media'), sanitizeImageName(command.fileName, 'svg'));
+    entries.set(svgPart, svg);
+    ensureContentTypeOverride(entries, '/' + svgPart, wordSvgMime, context.partChanges);
+    const id = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, svgPart), context.wordNamespace, context.partChanges);
+    const svgBlip = ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
+        { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
+        { name: ooxmlName(prefix, 'embed', relationshipNamespace), value: id },
+    ]);
+    let list=childOoxmlElements(blip).find(child=>child.name.namespaceUri===drawingNamespace&&child.name.localName==='extLst');
+    if(!list) {
+        list=ooxmlElement(ooxmlName(blip.name.prefix,'extLst',drawingNamespace),[],[]);
+        blip.children.push(list);
+    }
+    list.children.push(ooxmlElement(ooxmlName(blip.name.prefix,'ext',drawingNamespace),[
+        {name:ooxmlName('','uri',''),value:wordSvgExtension},
+    ],[svgBlip]));
+}
+
 function addWordImagePart(entries, documentPartPath, context, command) {
     const bytes = decodeImage(command.base64);
     if (!['image/png', 'image/jpeg', 'image/gif'].includes(command.mimeType)) {
@@ -984,30 +1031,8 @@ function addWordImage(entries, documentPartPath, context, command) {
         wp:wordDrawingNamespace, a:drawingNamespace, pic:pictureNamespace });
     const drawing = wordPicture(node, command, pictureNamespace, relationshipId, docPrId, drawingName, cx, cy, command.alt ?? drawingName);
     const paragraph = node('w:p', declarations, [node('w:r',{},[drawing])]);
-    if (command.svgBase64 !== undefined) {
-        const svg = wordVectorIconBytes(command.svgBase64);
-        const raster = Buffer.from(command.base64, 'base64');
-        if (command.mimeType !== 'image/png' || raster.length < 33
-            || !raster.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-            || raster.toString('ascii', 12, 16) !== 'IHDR' || !raster.readUInt32BE(16) || !raster.readUInt32BE(20)) {
-            throw new TypeError('A DOCX vector icon requires a PNG compatibility picture');
-        }
-        const directory = path.posix.dirname(documentPartPath);
-        const svgPart = uniquePartPath(entries, path.posix.join(directory, 'media'), sanitizeImageName(command.fileName, 'svg'));
-        entries.set(svgPart, svg);
-        ensureContentTypeOverride(entries, '/' + svgPart, wordSvgMime, context.partChanges);
-        const id = addImageRelationship(entries, documentPartPath, path.posix.relative(directory, svgPart), context.wordNamespace, context.partChanges);
-        const blip = descendantElementsByLocalName(paragraph, 'blip')[0];
-        const svgBlip = ooxmlElement(ooxmlName('asvg', 'svgBlip', OOXML_NAMESPACE.drawingSvg), [
-            { name: ooxmlName('xmlns', 'asvg', OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.drawingSvg },
-            { name: ooxmlName('r', 'embed', relationshipNamespace), value: id },
-        ]);
-        blip.children.push(ooxmlElement(ooxmlName('a', 'extLst', drawingNamespace), [], [
-            ooxmlElement(ooxmlName('a', 'ext', drawingNamespace), [
-                { name: ooxmlName('', 'uri', ''), value: wordSvgExtension },
-            ], [svgBlip]),
-        ]));
-    }
+    if(command.svgBase64!==undefined)
+        installVectorSource(entries,documentPartPath,context,command,descendantElementsByLocalName(paragraph,'blip')[0],'r');
     setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
     ensureNamespace(paragraph, 'w14', OOXML_NAMESPACE.word2010);
     return paragraph;
@@ -1052,6 +1077,7 @@ export function replaceWordImage(entries, documentPartPath, context, command) {
         }
         if (!childOoxmlElements(list).length) removeNode(target.blip, list);
     }
+    if(command.svgBase64!==undefined)installVectorSource(entries,documentPartPath,context,command,target.blip,prefix);
     for (const id of replaced) retireWordPictureReference(entries, documentPartPath, context, id);
 }
 
@@ -1419,6 +1445,52 @@ function patchWordEmbeddedChartSeries(entries, partChanges, part, root, plots, e
     const workbook = chartWorkbook(root, relationships);
     const staged = workbook?.kind === 'embedded' && partChanges.workbook(workbook.partPath);
     if (!staged) throw new Error('Editing series data requires a local embedded XLSX workbook');
+    if (edit.categories !== undefined) {
+        const labels=edit.categories;
+        if (edit.values!==undefined || edit.valueFormula!==undefined || !Array.isArray(labels) || labels.length!==count ||
+            labels.some(label=>typeof label!=='string' || label.length>32767 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(label))) {
+            throw new TypeError('Enter one text label for each existing chart category');
+        }
+        const category=directDrawingChild(directDrawingChild(target,'cat'),'strRef');
+        const source=category && directDrawingChild(category,'f');
+        const range=source && sheetRange(textContentInEngine(source));
+        if(!range?.sheet || (range.end.column!==range.start.column && range.end.row!==range.start.row) ||
+            range.end.column-range.start.column+range.end.row-range.start.row+1!==count)
+            throw new Error('Editing categories requires a local one-dimensional text range');
+        const matching=new Set();
+        for(const group of plots)for(const ser of childOoxmlElements(group).filter(n=>n.name.localName==='ser')){
+            const cat=directDrawingChild(ser,'cat');
+            const ref=cat && directDrawingChild(cat,'strRef');
+            const f=ref && directDrawingChild(ref,'f');
+            const other=f && sheetRange(textContentInEngine(f));
+            if(other?.sheet?.toLowerCase()===range.sheet.toLowerCase() &&
+                other.start.row===range.start.row && other.start.column===range.start.column &&
+                other.end.row===range.end.row && other.end.column===range.end.column)matching.add(f);
+        }
+        for(const f of descendantElementsByLocalName(root,'f')){
+            if(matching.has(f))continue;
+            const r=sheetRange(textContentInEngine(f));
+            if(r?.sheet?.toLowerCase()===range.sheet.toLowerCase() && r.start.column<=range.end.column &&
+                range.start.column<=r.end.column && r.start.row<=range.end.row && range.start.row<=r.end.row)
+                throw new Error('The category range overlaps another chart data source');
+        }
+        const vertical=range.start.column===range.end.column;
+        const lookup=staged.sheet(range.sheet);
+        const changes=labels.flatMap((value,i)=>{
+            const row=range.start.row+(vertical?i:0),column=range.start.column+(vertical?0:i);
+            const cell=sheetColumn(column)+row;
+            const prior=lookup(row,column,staged.pending[range.sheet.toLowerCase()+'!'+cell])?.value;
+            if(typeof prior!=='string')throw new Error('Chart category source is not a text cell: '+cell);
+            return prior===value?[]:[{sheet:range.sheet,cell,value}];
+        });
+        if(changes.length)staged.update(changes);
+        for(const group of plots)for(const ser of childOoxmlElements(group).filter(n=>n.name.localName==='ser')){
+            const cat=directDrawingChild(ser,'cat');
+            const ref=cat && directDrawingChild(cat,'strRef');
+            if(ref && matching.has(directDrawingChild(ref,'f')))patchChartSeriesValues(ser,'cat',labels,false,prefix,namespace);
+        }
+        return;
+    }
     if (edit.valueFormula !== undefined && edit.values !== undefined) throw new TypeError('Change the source range or enter data in a single operation');
     const next = edit.valueFormula === undefined ? previous : edit.valueFormula.trim();
     const currentValues = readChartWorkbookValues(staged.sheet, next, count, staged.pending);

@@ -2,7 +2,7 @@ type FontFields = Record<string, unknown>;
 type FontAsset = { base64: string };
 export type WordFontPart = { family: string; path: string; style: string; weight: string };
 export type WordTypography = { families: Map<string, string>; faces: FontFace[]; parts: WordFontPart[];
-  embedded: Set<string>; used: Set<string>; availability: Map<string,boolean> };
+  fontKey?:string; failedFaces?:string[]; embedded: Set<string>; used: Set<string>; availability: Map<string,boolean> };
 
 let wordFontSequence = 0;
 const officeSubstitutions = new Map<string, readonly string[]>([
@@ -209,6 +209,7 @@ export async function loadWordFace(part: WordFontPart, read: (resource: string) 
 
 export async function readOfficeTypography(fonts: readonly FontFields[], read: (resource: string) => Promise<FontAsset>,
   documentKind: 'Word' | 'Slide'): Promise<WordTypography> {
+  const failedFaces:string[]=[];
   const families = new Map<string, string>();
   const loaded = await Promise.all(fonts.map(async font => {
     if (typeof font.name !== 'string' || !font.name) return undefined;
@@ -223,6 +224,7 @@ export async function readOfficeTypography(fonts: readonly FontFields[], read: (
       try {
         return { part, face: await loadWordFace(part, read) };
       } catch {
+        if(documentKind==='Word')failedFaces.push(String(font.name)+' ('+style+')');
         // Other variants, installed faces and the document's alternate family can still be used.
         return undefined;
       }
@@ -244,11 +246,17 @@ export async function readOfficeTypography(fonts: readonly FontFields[], read: (
     if (font.available.length) embedded.add(font.key);
     for (const { part, face } of font.available) { parts.push(part); faces.push(face) }
   }
-  return { families, faces, parts, embedded, used: new Set(), availability: new Map() };
+  return { families, faces, parts, embedded, used: new Set(), availability: new Map(), ...(failedFaces.length?{failedFaces}:{}) };
 }
 
-export const readWordTypography = (fonts: readonly FontFields[], read: (resource: string) => Promise<FontAsset>) =>
-  readOfficeTypography(fonts,read,'Word');
+export async function readWordTypography(fonts:readonly FontFields[],read:(resource:string)=>Promise<FontAsset>,previous?:WordTypography){
+  const key=JSON.stringify(fonts);
+  const versioned=fonts.every(f=>!Array.isArray(f.embeddings)||f.embeddings.every(v=>v?.sha256));
+  if(versioned && previous?.fontKey===key && !previous.failedFaces?.length)return previous;
+  const result=await readOfficeTypography(fonts,read,'Word');
+  if(versioned)result.fontKey=key;
+  return result;
+}
 
 export function officeFontAvailable(name: string, availability: Map<string,boolean>): boolean {
   const key = name.toLowerCase().trim();
@@ -287,10 +295,12 @@ export function wordFontMetricsId(typography?:WordTypography, refresh=false) {
   if(!ctx)return '';
   let hash=2166136261;
   for(const name of Array.from(typography.used).sort()) {
-    ctx.font='32px '+wordFontFamily(name,typography);
-    const m=ctx.measureText('Mwi1文、𠮷あ한عא∫👩‍💻');
-    const record=[name,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent].join('/');
-    for(let i=0;i<record.length;i++)hash=Math.imul(hash^record.charCodeAt(i),16777619);
+    for(const variant of ['normal','bold','italic','italic bold']){
+      ctx.font=variant+' 32px '+wordFontFamily(name,typography);
+      const m=ctx.measureText('Mwi1文、𠮷あ한عא∫👩‍💻');
+      const record=[name,variant,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent].join('/');
+      for(let i=0;i<record.length;i++)hash=Math.imul(hash^record.charCodeAt(i),16777619);
+    }
   }
   const id=(hash>>>0).toString(16);
   measurements.set(typography,{count:typography.used.size,id});

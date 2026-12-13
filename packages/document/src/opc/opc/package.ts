@@ -30,7 +30,8 @@ export function copyOoxmlArchiveInput(input: Uint8Array, limits = {}) {
     return Buffer.from(input);
 }
 
-export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?) {
+export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?,
+    lazy?: Map<string,Uint8Array> & { accepts(path:string):boolean; defer(path:string,payload:Uint8Array,length:number,checksum:number):void }) {
     if (input.byteLength >= 8
         && input[0] === 0xD0
         && input[1] === 0xCF
@@ -82,16 +83,26 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             if (previous !== undefined) {
                 throw new Error(`Duplicate OPC part after URI normalization: ${previous.entryPath} and ${info.name}`);
             }
-            canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, length: info.originalSize,
+            const deferred = lazy && info.originalSize > 0 && info.compression === 8
+                && physical?.compression === 8 && physical.compressedSize === info.size && lazy.accepts(normalized)
+                ? zipCompressedPayload(input, physical) : undefined;
+            canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, deferred, length: info.originalSize,
                 compression: info.compression, compressedBytes: info.size });
-            return true;
+            return !deferred;
         },
     });
-    const entries = new Map();
+    const entries = lazy ?? new Map();
     if (physicalIndex !== directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
     const interleaved = new Map();
     const wholeParts = new Set();
-    for (const { entryPath, normalized, checksum, physical, length, compression, compressedBytes } of canonicalParts.values()) {
+    for (const { entryPath, normalized, checksum, physical, deferred, length, compression, compressedBytes } of canonicalParts.values()) {
+        if (deferred) {
+            wholeParts.add(opcPartComparisonKey(normalized));
+            onPhysicalEntry?.({name:entryPath,part:normalized,compression,compressedBytes,bytes:length,crc32:checksum});
+            lazy.defer(normalized,deferred,length,checksum);
+            onCompressedPart?.(normalized,{payload:deferred,size:length,compression,crc:checksum});
+            continue;
+        }
         const bytes = unzipped[entryPath];
         if (!bytes)
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
@@ -239,11 +250,15 @@ export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8
 // without a second inflate pass. Never mutate the caller's inventory on save.
 export type OoxmlCompressedPart = { payload: Uint8Array; size: number; compression: number; crc: number };
 export function writeOoxmlArchiveFromParts(entries: ReadonlyMap<string, Uint8Array>,
-    prior: ReadonlyMap<string, Uint8Array>, original: ReadonlyMap<string, OoxmlCompressedPart>) {
+    prior: ReadonlyMap<string, Uint8Array>, original: ReadonlyMap<string, OoxmlCompressedPart>,
+    verifiedPayload?: (path:string,source:OoxmlCompressedPart)=>boolean) {
     const reusable = new Map(original);
     const reusedParts: string[] = [];
-    for (const part of reusable.keys()) {
+    for (const [part,record] of reusable) {
+        if (!entries.has(part)) { reusable.delete(part); continue }
+        if (verifiedPayload?.(part,record)) { reusedParts.push(part); continue }
         const bytes = entries.get(part);
+        if (bytes?.byteLength !== record.size) { reusable.delete(part); continue }
         const source = prior.get(part);
         if (!bytes || !source || bytes !== source && !Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).equals(source)) reusable.delete(part);
         else reusedParts.push(part);
@@ -254,7 +269,7 @@ export function writeOoxmlArchiveFromParts(entries: ReadonlyMap<string, Uint8Arr
         if (error) throw error;
         if (chunk.length) chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
     });
-    for (const [filename, bytes] of entries) {
+    for (const filename of entries.keys()) {
         const existing = reusable.get(filename);
         if (existing) {
             const { payload, ...entry } = existing;
@@ -265,7 +280,7 @@ export function writeOoxmlArchiveFromParts(entries: ReadonlyMap<string, Uint8Arr
             const stream = new ZipDeflate(filename, { level: 6 });
             stream.mtime = DETERMINISTIC_ARCHIVE_MTIME;
             archive.add(stream);
-            stream.push(bytes, true);
+            stream.push(entries.get(filename)!, true);
         }
     }
     archive.end();

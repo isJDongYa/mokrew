@@ -24,6 +24,7 @@ export type DocxAgentObjectWord = {
   styleSheet?: { styles: readonly Style[] };
   comments?: readonly Comment[];
   fields?: readonly WordField[];
+  databaseFields?: readonly WordField[];
   mailMergeSource?: Fields & { columns?: readonly string[]; records?: readonly unknown[] };
 };
 
@@ -74,6 +75,9 @@ function summarizeChart({ id, drawingId, paragraphId, partPath, chart }: DocxAge
     plotTypes: [...new Set(chart.plots.map(plot => plot.type))],
     seriesCount: chart.plots.reduce((total, plot) => total + plot.series.length, 0),
     workbook: compact(chart.workbook, ['kind', 'partPath', 'relationshipId']),
+    dataSource:chart.workbook?.kind==='embedded'?'embedded':chart.workbook?.kind==='external'?'external-cached':'cache-only',
+    operations:chart.workbook?.kind==='embedded'?['word.updateChart']:[],
+    ...(chart.workbook?.kind==='external'?{restriction:'external-workbook-not-refreshed'}:{}),
   };
 }
 
@@ -124,12 +128,17 @@ function readComments(comments: readonly Comment[], id: string | undefined, offs
 }
 
 const summarizeField = (field: WordField) => ({
-  id: field.id, ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'locked', 'paragraphId', 'ordinal', 'sourcePartPath']),
+  id: field.id,
+  ...(field.cache?{cache:field.cache,operations:field.locked?[]:
+    [field.id.startsWith('word:database:')?'word.refreshDatabaseField':'word.refreshLinkedField']}:{}),
+  ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'locked', 'paragraphId', 'ordinal', 'sourcePartPath']),
 });
 
 function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: number, limit: number) {
-  const fields = word.fields ?? [];
+  const fields = word.databaseFields?.length?[...(word.fields??[]),...word.databaseFields]:word.fields??[];
   if (id !== undefined) {
+    const database=word.databaseFields?.find(item=>item.id===id);
+    if(database)return {field:summarizeField(database),...page([],offset,limit)};
     const field = requireObject(fields, id, item => item.id, 'fields');
     const nested = page(field.nestedFieldIds ?? [], offset, limit);
     const segments = page(field.instructionSegments ?? [field.instruction ?? ''], offset, limit);

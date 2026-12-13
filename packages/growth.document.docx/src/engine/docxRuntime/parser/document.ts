@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bindPartInventory } from '../ast/preservation.js';
 import { docxStage } from '../diagnostics.js';
 import { createDocxDocumentAst } from '../ast/documentAst.js';
 import { docxArchiveView } from '../opc/archiveView.js';
@@ -40,5 +41,5 @@ export function parseDocxDocumentAst(entries, filePath, parsedParts: readonly im
   const container = readWordPackage(archive, readXmlPart);
   const mainPart = readXmlPart(container.documentPart);
   const content = parseDocxWordContent(archive, filePath, container, readXmlPart);
-  return createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets, embeddedWorkbooks, sourceReferenceProblems);
+  return bindPartInventory(createDocxDocumentAst(container, mainPart, parts, content, sourceMissingTargets, embeddedWorkbooks, sourceReferenceProblems), entries);
 }

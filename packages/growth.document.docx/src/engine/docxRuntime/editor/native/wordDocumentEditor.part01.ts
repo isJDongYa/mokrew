@@ -53,7 +53,7 @@ import { writeWordLinkedFieldCache } from './wordLinkedFieldNative.js';
 import { writeWordDatabaseCache } from './wordDatabaseNative.js';
 
 import { writeWordCoverPage } from './wordCoverPage.js';
-import { insertWordFileAttachment, updateWordEmbeddedFallback } from './wordEmbeddedFile.js';
+import { replaceWordFileAttachment, insertWordFileAttachment, updateWordEmbeddedFallback } from './wordEmbeddedFile.js';
 
 const wordNamespaces = new Set([
     OOXML_NAMESPACE.wordprocessingml,
@@ -464,6 +464,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.insertFileAttachment') {
         insertWordFileAttachment(entries, partPath, context, command);
+    }
+    else if(command.kind==='word.replaceFileAttachment'){
+        replaceWordFileAttachment(entries,partPath,context,command);
     }
     else if (command.kind === 'word.setEmbeddedObjectPreview') {
         updateWordEmbeddedFallback(entries, partPath, context, command);
@@ -1031,7 +1034,29 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         const selection = resolved.selections[itemIndex ?? 0];
         if (!selection)
             throw new Error('DOCX content control binding did not resolve the repeated item');
+        // Resolve aliases against the same XML draft. Comparing the XPath
+        // string would miss prefix aliases and mix adjoining repeat items.
+        const roots = new Map([[target.partPath,target]]);
+        for (const id of mainContext.partChanges?.boundControlIds?.() ?? []) {
+            const path=id.slice('word:content-control:'.length,id.lastIndexOf(':'));
+            if (!roots.has(path)) roots.set(path,openWordContentControl(entries,mainContext,id));
+        }
+        for (const story of roots.values()) {
+            for (const sdt of descendantElementsByLocalName(story.root,'sdt')) {
+                if (sdt===target.sdt || !isWord(sdt,'sdt')) continue;
+                const props=directWordChild(sdt,'sdtPr');
+                const ref=props && directWordChild(props,'dataBinding');
+                if (!ref || !['plain-text','date','checkbox','dropdown','combo-box'].includes(wordContentControlType(props))) continue;
+                const peer=resolveWordCustomXmlBinding(stores,wordDataBinding(ref));
+                const slot=peer?.selections[repeatingSectionItemIndex(story.root,sdt)??0];
+                if (!slot || slot.kind!==selection.kind || slot.element!==selection.element || slot.attribute!==selection.attribute) continue;
+                assertWordContentControlEditable(sdt);
+                story.changed=true;
+                updateWordContentControlValue(entries,pkg,mainContext,{...story,sdt,write:()=>{}},{value:storedValue},false);
+            }
+        }
         setWordCustomXmlSelectionValue(selection, storedValue);
+        for (const story of roots.values()) if (story!==target && story.changed) story.write();
         writeWordContentControlPart(entries, mainContext, resolved.store.partPath, resolved.store.document);
     }
     target.write();
@@ -1050,7 +1075,22 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
     for (const paragraph of findOoxmlElements(clone, clone.name.namespaceUri, 'p')) {
         setOoxmlAttribute(paragraph, ooxmlName('w14', 'paraId', OOXML_NAMESPACE.word2010), randomWordId());
     }
-    clearClonedRepeatingSectionItem(clone);
+    if (command.copy!==undefined && typeof command.copy!=='boolean') throw new TypeError('Invalid repeating section copy option');
+    if (command.copy!==true) clearClonedRepeatingSectionItem(clone);
+    // Media relationships may be shared. Drawing identities must remain unique.
+    const drawings=descendantElementsByLocalName(target.root,'docPr');
+    const used=new Set(drawings.map(n=>getOoxmlAttribute(n,undefined,'id')));
+    let next=1;
+    for(const n of descendantElementsByLocalName(clone,'docPr')){
+        const attr=n.attributes.find(a=>a.name.localName==='id'&&!a.name.namespaceUri);
+        if(!attr)continue;
+        while(used.has(String(next)))next++;
+        setOoxmlAttribute(n,attr.name,String(next++));
+    }
+    for(const name of ['anchor','inline']) for(const graphic of descendantElementsByLocalName(clone,name)){
+        for(const attr of [...graphic.attributes])if(['anchorId','editId'].includes(attr.name.localName))
+            setOoxmlAttribute(graphic,attr.name,randomWordId());
+    }
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
     const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges?.read);
@@ -1064,7 +1104,7 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
             throw new Error('DOCX repeating-section custom XML parent is missing');
         const customIndex = customParent.children.indexOf(sourceSelection.element);
         const customClone = cloneOoxmlNode(sourceSelection.element);
-        clearCustomXmlLeafValues(customClone);
+        if (command.copy!==true) clearCustomXmlLeafValues(customClone);
         customParent.children.splice(customIndex + (command.position === 'after' ? 1 : 0), 0, customClone);
         writeWordContentControlPart(entries, mainContext, resolved.store.partPath, resolved.store.document);
     }
@@ -1123,6 +1163,7 @@ function openWordContentControl(entries, mainContext, contentControlId) {
         document,
         root,
         sdt,
+        partPath,
         write: () => {
             if (!isMainDocument)
                 writeWordContentControlPart(entries, mainContext, partPath, document);

@@ -1027,13 +1027,13 @@ function tableConditionalStyles(style, look, rowIndex, rowCount, cellIndex, cell
         types.push('firstRow');
     if (look.lastRow && rowIndex === rowCount - 1)
         types.push('lastRow');
-    if (cellIndex === 0 && rowIndex === 0)
+    if (look.firstRow && look.firstColumn && cellIndex === 0 && rowIndex === 0)
         types.push('nwCell');
-    if (cellCount !== undefined && cellIndex + span === cellCount && rowIndex === 0)
+    if (look.firstRow && look.lastColumn && cellCount !== undefined && cellIndex + span === cellCount && rowIndex === 0)
         types.push('neCell');
-    if (cellIndex === 0 && rowIndex === rowCount - 1)
+    if (look.lastRow && look.firstColumn && cellIndex === 0 && rowIndex === rowCount - 1)
         types.push('swCell');
-    if (cellCount !== undefined && cellIndex + span === cellCount && rowIndex === rowCount - 1)
+    if (look.lastRow && look.lastColumn && cellCount !== undefined && cellIndex + span === cellCount && rowIndex === rowCount - 1)
         types.push('seCell');
     return types.flatMap((type) => {
         const condition = style.conditions.get(type);

@@ -8,6 +8,7 @@ import { writeOoxmlArchive, writeOoxmlArchiveFromParts, type OoxmlCompressedPart
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { isDeepStrictEqual } from 'node:util';
+import { DocxPartStore } from '../opc/partStore.js';
 import type { DocxXmlPart } from '../ast/xmlPart.js';
 import { findMissingDocxTargets, type MissingDocxTarget } from '../opc/missingTargets.js';
 import { docxXmlPartBytes, serializeDocxXmlTree } from '../opc/xmlPartBytes.js';
@@ -28,8 +29,9 @@ export function compileDocxWorkbook(child: DocxWorkbook, resources: ReadonlyMap<
 function packageEntries(parts: readonly DocxXmlPart[], resources: ReadonlyMap<string, Uint8Array>,
   mode: CompilationMode, copy: boolean, children: readonly DocxWorkbook[] = []) {
   docxStage('compile-parts', mode);
-  const entries = new Map<string, Uint8Array>();
-  for (const [path, bytes] of resources) entries.set(path, copy ? Buffer.from(bytes) : bytes);
+  const lazy = !copy && mode==='incremental' && resources instanceof DocxPartStore;
+  const entries = lazy ? resources.fork() : new Map<string, Uint8Array>();
+  if (!lazy) for (const [path, bytes] of resources) entries.set(path, copy ? Buffer.from(bytes) : bytes);
   for (const part of parts) {
     if (mode === 'full') entries.set(part.path, serializeDocxXmlTree(part));
     else if (part.modified || !entries.has(part.path)) entries.set(part.path, docxXmlPartBytes(part));
@@ -74,7 +76,8 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
     throw new Error('DOCX digital signature coverage or integrity would change on save');
   }
   if (reuse && mode === 'incremental') {
-    const output = writeOoxmlArchiveFromParts(entries, reuse.entries, reuse.compressed);
+    const output = writeOoxmlArchiveFromParts(entries, reuse.entries, reuse.compressed,
+      entries instanceof DocxPartStore ? (path,source) => entries.reusePayload(path,source) : undefined);
     docxStage('reuse-parts', output.reusedParts.length);
     return output.bytes;
   }

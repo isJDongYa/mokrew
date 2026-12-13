@@ -4,7 +4,9 @@ import type { OfficeTools } from './office-ribbon.js';
 type TextCursor = Pick<Range, 'endContainer' | 'endOffset'>;
 type PageRoot = HTMLElement | DocumentFragment;
 
-const auxiliary = '[data-word-story], .word-page-notes';
+// Read-only page stories have no editing handle. They still belong to
+// their own story when a body selection crosses the physical page edge.
+const auxiliary = '[data-word-story], .word-page-story, .word-page-notes';
 const decoration = 'button, select, textarea, rt, [hidden], [aria-hidden="true"], [data-word-repeated-header]';
 
 let words: Intl.Segmenter | undefined;

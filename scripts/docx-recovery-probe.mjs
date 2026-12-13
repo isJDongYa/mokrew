@@ -11,6 +11,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const {RunningTree}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/tree/dist/startup.js')));
 const name='docx-04-multilingual-formatting.docx';
+const donor='docx-23-valve-marker-pictures.docx';
+const view=async(call,id,scope)=>(await call('document.preview',{id,view:'word-agent-ast',selector:{scope}})).content.word;
+const image=async(call,id)=>{
+  const [part]=(await view(call,id,'resources')).items.filter(p=>p.path.endsWith('.png'));
+  if (!part)return;
+  return (await call('document.resource',{id,resource:part.path,nodeRef:part.nodeRef})).base64;
+};
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const command=(paragraphId,text)=>({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:0,text});
 const runtimeAt=root=>{
@@ -31,17 +38,35 @@ if(process.argv[2]==='--abrupt-exit'){
   const {id}=await call('document.open',{path:join(project,name)});
   await call('document.mode',{id,edit:true});
   const paragraph=(await call('document.preview',{id})).content.word.blocks[1];
-  await call('document.command',{id,command:command(paragraph.id,'未保存')});
+  let resource;
+  if(stage==='cross-document-paste'){
+    const from=await call('document.open',{path:join(project,donor)});
+    const base64=await image(call,from.id);
+    resource=hash(Buffer.from(base64,'base64'));
+    // The text + bitmap paste path sends a single atomic batch. The donor
+    // is closed before the destination is recovered in another process.
+    await call('document.discard',{id:from.id});
+    await call('document.command',{id,command:{kind:'document.batch',commands:[
+      command(paragraph.id,'未保存'),
+      {kind:'word.insertImage',paragraphId:paragraph.id,offset:3,mimeType:'image/png',
+        fileName:'Clipboard image 1.png',base64,width:32,height:20},
+    ]}});
+  }else await call('document.command',{id,command:command(paragraph.id,'未保存')});
   const draft=await query(call,id,paragraph.id);
   assert.equal(draft,'未保存'+paragraph.text);
   const state=await call('document.status',{id});
   assert.equal(state.dirty,true);
   const stop=()=>{
-    writeFileSync(join(dir,'stop.json'),JSON.stringify({stage,scope,id,draft,original:paragraph.text,
+    writeFileSync(join(dir,'stop.json'),JSON.stringify({stage,scope,id,draft,resource,original:paragraph.text,
       paragraphId:paragraph.id,revision:state.revision,cursor:state.cursor},null,2));
     process.exit(73);
   };
   if(stage==='after-command')stop();
+  if(stage==='cross-document-paste'){
+    channel('mokrew.docx.engine').subscribe(event=>{if(event.stage==='command-end')stop()});
+    await call('document.command',{id,command:{...command(paragraph.id,'未提交的草稿'),expectedLength:draft.length}});
+    throw new Error('Pending command was not intercepted before publication');
+  }
   channel('mokrew.docx.engine').subscribe(event=>{if(event.stage===stage)stop()});
   await call('document.save',{id});
   throw new Error('Requested interruption point was never reached');
@@ -50,11 +75,13 @@ if(process.argv[2]==='--abrupt-exit'){
   const source=resolve(process.argv[2],'__echoink_document_fixtures__','docx',name);
   const original=readFileSync(source),reports=[];
   mkdirSync(dir,{recursive:true});
-  for(const stage of ['after-command','compile-archive']){
+  const donorBytes=readFileSync(join(resolve(process.argv[2]),'__echoink_document_fixtures__','docx',donor));
+  for(const stage of ['after-command','cross-document-paste','compile-archive']){
     const root=realpathSync(mkdtempSync(join(dir,stage+'-')));
     const project=join(root,'project'),path=join(project,name);
     mkdirSync(project);
     writeFileSync(path,original);
+    if(stage==='cross-document-paste')writeFileSync(join(project,donor),donorBytes);
     const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--abrupt-exit',root,stage],{
       encoding:'utf8',timeout:60000,env:{...process.env,TMPDIR:root,MOKREW_DEFAULT_WORKSPACE_DIR:join(root,'default-workspace')}});
     assert.equal(child.status,73,child.stderr);
@@ -69,18 +96,26 @@ if(process.argv[2]==='--abrupt-exit'){
       assert.equal(restored.dirty,true);
       assert.equal(restored.cursor,stopped.cursor);
       assert.equal(await query(call,id,paragraphId),draft);
+      const verifyImage=async doc=>{
+        if(stopped.resource)assert.equal(hash(Buffer.from(await image(call,doc),'base64')),stopped.resource);
+      };
+      await verifyImage(id);
       await call('document.command',{id,direction:'undo'});
+      if(stopped.resource)assert.equal(await image(call,id),undefined);
       assert.equal(await query(call,id,paragraphId),stopped.original);
       await call('document.command',{id,direction:'redo'});
+      await verifyImage(id);
       assert.equal(await query(call,id,paragraphId),draft);
-      await call('document.command',{id,command:command(paragraphId,'恢复')});
+      await call('document.command',{id,command:{...command(paragraphId,'恢复'),expectedLength:draft.length}});
       assert.deepEqual(readFileSync(path),original);
       await call('document.save',{id});
       assert.equal((await status()).dirty,false);
       await call('document.discard',{id});
       const cold=await call('document.open',{path});
       assert.equal(await query(call,cold.id,paragraphId),'恢复'+draft);
-      reports.push({stage,source:hash(original),recovered:hash(readFileSync(path)),revision:restored.revision,root});
+      await verifyImage(cold.id);
+      if(stopped.resource)assert.deepEqual(readFileSync(join(project,donor)),donorBytes);
+      reports.push({stage,resourceSha256:stopped.resource,source:hash(original),recovered:hash(readFileSync(path)),revision:restored.revision,root});
     }finally{await app.close()}
   }
   assert.deepEqual(original,readFileSync(source));

@@ -11,7 +11,7 @@ export const visualDiffFixtures = ['docx-03-repeated-table-headers.docx'];
 const tolerance = 1 / 64;
 const channelThreshold = 12;
 
-function compare(expected, actual) {
+export function compare(expected, actual) {
   const a = expected.nodes, b = actual.nodes;
   const differs = (x, y) => Math.abs(x - y) > tolerance;
   const shifted = (x, y) => x.some((v,i) => differs(v, y[i]));
@@ -45,7 +45,7 @@ function compare(expected, actual) {
 }
 
 // Evaluated by CDP, without adding probes to the editable content.
-async function measure() {
+export async function measure() {
   await document.fonts.ready;
   const pages=[...document.querySelectorAll('.document-body .office-page[data-document-page]')];
   const viewport=document.querySelector('.document-body').getBoundingClientRect();

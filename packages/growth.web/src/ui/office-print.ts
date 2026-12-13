@@ -117,6 +117,23 @@ async function withPrintPages<T>(name: string, pages: readonly PrintablePage[], 
   const output = element('div', 'office-print-export ' + (word ? 'word-print-output ' : '') + format + '-print-export');
   output.setAttribute('aria-hidden', 'true');
   const paperRules = mountPrintPages(output, pages, word || format === 'pdf');
+  if (format==='word') {
+    // The preview is still mounted. A PDF destination must belong to the
+    // exported DOM, including when a range excludes the linked page.
+    const ids=new Map<string,string>();
+    for (const target of output.querySelectorAll<HTMLElement>('[id^="print-word-"]')){
+      const id='output-'+target.id;
+      ids.set(target.id,id);
+      target.id=id;
+    }
+    for(const a of output.querySelectorAll<HTMLAnchorElement>('a[href^="#print-word-"]')){
+      const target=ids.get(a.getAttribute('href')!.slice(1));
+      if(target)a.setAttribute('href','#'+target);
+      else a.removeAttribute('href');
+    }
+    for(const cell of output.querySelectorAll<HTMLTableCellElement>('td[headers]'))
+      cell.headers=cell.headers.split(/\s+/u).map(id=>ids.get(id)??id).join(' ');
+  }
   const style = element('style');
   style.textContent = `
     @media screen { .office-print-export { display: none !important } }

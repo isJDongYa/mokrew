@@ -1,3 +1,4 @@
+import { rasterizeOfficeSvg } from './office-svg-file.js';
 import { paintPictureStyle,pictureStyleTool } from './word-picture-style.js';
 import { cm, wordCentimeters } from './word-settings.js';
 import { element, icon } from './dom.js';
@@ -133,7 +134,13 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
       tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => view.file(['替换图片', 'Replace picture'], anchor,
-        pictureTypes, async file => tools.dispatch({ kind: 'word.replaceImage', drawingId, ...fileValues(file) })), { disabled: readOnly }),
+        [...pictureTypes,'svg'], async file => {
+          if(!/\.svg$/iu.test(file.name))return tools.dispatch({kind:'word.replaceImage',drawingId,...fileValues(file)});
+          if(file.base64.length>Math.ceil(2*1024*1024/3)*4)throw new Error(tools.label(['矢量图标不能超过 2 MiB','SVG icons must be at most 2 MiB']));
+          const {pngBase64}=await rasterizeOfficeSvg(file.base64);
+          return tools.dispatch({kind:'word.replaceImage',drawingId,fileName:file.name,svgBase64:file.base64,
+            mimeType:'image/png',base64:pngBase64});
+        }), { disabled: readOnly }),
       cropActions && tools.primary(tools.action(['裁剪图片', 'Crop picture'], 'crop', () => cropActions.start(drawingId), { disabled: readOnly })),
       tools.form(cropActions ? ['裁剪数值', 'Crop values'] : ['裁剪图片', 'Crop picture'], 'ruler', Object.entries(cropLabels).map(([id, label]) => ({
         id, label, type: 'number', value: String(numeric(crop[id])),

@@ -34,9 +34,10 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
             ...foot?opt(['eachPage','每页重新编号','Restart each page']):[]]},
         {key:type+'Scope',title:['应用于','Apply to'],value:'section',options:opt(['section','本节','This section'],['all','整篇文档','Whole document'])},
       ];
-      for (const kind of ['separator','continuation-separator']) {
+      for (const kind of ['separator','continuation-separator','continuation-notice']) {
         const story=records(word.noteSpecialStories).find(s=>s.noteType===type&&s.kind===kind);
-        fields.push({key:type+kind,title:kind==='separator'?['分隔线文字','Separator text']:['延续分隔线文字','Continuation separator text'],
+        fields.push({key:type+kind,title:kind==='separator'?['分隔线文字','Separator text']:
+          kind==='continuation-notice'?['续页提示','Continuation notice']:['延续分隔线文字','Continuation separator text'],
           value:records(story?.blocks).map(b=>stringValue(b.text)).join('')});
       }
       return {name:title(foot),fields};
@@ -50,7 +51,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
               position:d[type+'Position'],start:Number(d[type+'Start']),format:d[type+'Format'],restart:d[type+'Restart']}});
           }
         }
-        for (const kind of ['separator','continuation-separator']) if (dirty.has(type+kind)) {
+        for (const kind of ['separator','continuation-separator','continuation-notice']) if (dirty.has(type+kind)) {
           commands.push({kind:'word.updateNoteSpecialStory',noteType:type,storyKind:kind,text:d[type+kind]});
         }
       }

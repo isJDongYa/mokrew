@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readFieldStamp } from '../fieldCache.js';
 import { bindWordFormatSources } from '../ast/formatSources.js';
 import { wordBoolean } from './wordSchemaValues.js';
 import { parseWordThemePalette, resolveWordThemeColor } from './wordTheme.js';
@@ -203,7 +204,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     }
     const databaseFields = scanWordDatabaseFields(body).map((group, ordinal) => {
         const declaration = readWordDatabaseInstruction(group.instruction);
-        return { id: 'word:database:' + ordinal, ordinal, instruction: group.instruction, locked: group.locked,
+        return { id: 'word:database:' + ordinal, cache:readFieldStamp(group.flag), ordinal, instruction: group.instruction, locked: group.locked,
             ...(declaration ? { name: declaration.name } : {}) };
     });
     return {

@@ -16,8 +16,13 @@ export function splitsCharacter(text: string, index: number) {
   return before >= 0xD800 && before <= 0xDBFF && after >= 0xDC00 && after <= 0xDFFF;
 }
 
+// Both sides must be plain bases. Marks, selectors, joiners, surrogate
+// pairs, Hangul composition, controls and non-integral offsets stay with ICU.
+const plainBase=(n:number)=>(n>=0x20 && n<=0x7e) || (n>=0x4e00 && n<=0x9fff);
 export function graphemeBoundary(text: string, index: number): boolean {
-  return index === 0 || index === text.length || graphemes.segment(text).containing(index)?.index === index;
+  return index === 0 || index === text.length ||
+    Number.isInteger(index) && plainBase(text.charCodeAt(index-1)) && plainBase(text.charCodeAt(index)) ||
+    graphemes.segment(text).containing(index)?.index === index;
 }
 
 // Page reads use half-open UTF-16 offsets. When a single grapheme exceeds

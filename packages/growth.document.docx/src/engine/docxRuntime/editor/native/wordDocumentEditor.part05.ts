@@ -340,6 +340,10 @@ function patchParagraphFormat(context, paragraph, format) {
         right: pointUpdate(format.rightIndent),
         firstLine: pointUpdate(typeof format.hangingIndent === 'number' ? null : format.firstLineIndent),
         hanging: pointUpdate(typeof format.firstLineIndent === 'number' ? null : format.hangingIndent),
+        leftChars: relative(format.leftChars,format.leftIndent!==undefined),
+        rightChars: relative(format.rightChars,format.rightIndent!==undefined),
+        startChars: relative(format.startChars,format.startIndent!==undefined),
+        endChars: relative(format.endChars,format.endIndent!==undefined),
         firstLineChars: relative(format.firstLineChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
         hangingChars: relative(format.hangingChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
     });

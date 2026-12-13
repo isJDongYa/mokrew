@@ -235,6 +235,7 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
       assigned.set(keyOf(ask.bookmark), field.result);
       return field.result;
     }
+    if (command === 'FILLIN') return field.result;
     if (command === 'AUTOTEXTLIST') {
       const list = readWordInteractiveField(source);
       return list?.kind === 'autoTextList' ? field.result || list.literal : undefined;

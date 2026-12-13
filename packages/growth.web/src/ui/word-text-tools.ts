@@ -44,7 +44,8 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       records(block.rows).flatMap(r=>records(r.cells).flatMap(c=>all(records(c.blocks)))));
     openWordSettings(tools,anchor,convert,[{name:convert,fields:[
       {key:'action',title:['转换方式','Conversion'],value:'traditional',options:opt(['traditional','简体转繁体','Traditional Chinese'],
-        ['simplified','繁体转简体','Simplified Chinese'],['upper','全部大写','Uppercase'],['lower','全部小写','Lowercase'])},
+        ['simplified','繁体转简体','Simplified Chinese'],['upper','全部大写','Uppercase'],['lower','全部小写','Lowercase'],
+        ['fullWidth','半角转全角','Full width'],['halfWidth','全角转半角','Half width'])},
       {key:'scope',title:['范围','Scope'],value:selected.length?'selection':'paragraph',options:[
         ...(selected.length?opt(['selection','所选文字','Selection']):[]),...opt(['paragraph','当前段落','Paragraph'],['body','全文（正文及表格）','Body and tables'])]},
     ]}],d=>{

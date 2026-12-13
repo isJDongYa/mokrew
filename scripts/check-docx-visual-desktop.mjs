@@ -656,7 +656,10 @@ export async function checkDocxPaperRibbon(context) {
   const beforeTheme = await status();
   await chooseLightTheme(context);
   const light = await surface();
-  assert.notEqual(light.paper, dark.paper);
+  assert.equal(dark.theme, 'dark');
+  assert.equal(light.theme, 'light');
+  assert.equal(dark.paper, 'rgb(255, 255, 255)', 'unpainted DOCX paper matches print');
+  assert.equal(light.paper, dark.paper, 'changing the workbench theme keeps document colors');
   assert.notEqual(light.caret, dark.caret);
   assert.equal((await status()).revision, beforeTheme.revision);
   assert.deepEqual(await runs(), colors);
@@ -918,7 +921,10 @@ export async function checkDocxPaperImeProjection(context) {
   await expect(line, expected);
   await saveDocument();
   const xml = strFromU8(unzipSync(readFileSync(join(project, source)))['word/document.xml']);
-  assert.match(xml, /<w:t[^>]*>中文<\/w:t>/u);
+  // The new input shares the original run and keeps its format.
+  const paragraphXml=xml.match(/<w:p\b[^>]*w14:paraId="00004602"[^>]*>[\s\S]*?<\/w:p>/u)?.[0];
+  assert.ok(paragraphXml);
+  assert.deepEqual([...paragraphXml.matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/gu)].map(m=>m[1]),[expected]);
   await reopenSavedOffice(source, line);
   await expect(line, expected);
   await shot('docx-zoom-native-candidate-reopened');
@@ -5858,7 +5864,10 @@ export async function checkDocxPaperShapeTransform(context) {
   await pointer('mouseReleased', end, 0, centred);
   const accepted = await until(async () => {
     const value = await read();
-    return (await status()).cursor === baseline.cursor + 1 && Math.abs(value.width - preview.width) < .5
+    // Replacing the frame precedes clearing the unrounded drag preview.
+    // Native shape extents are projected to tenths of a point.
+    return (await status()).cursor === baseline.cursor + 1
+      && value.width === Math.round(preview.width*10)/10 && value.height === Math.round(preview.height*10)/10
       && !await evaluate('window.originalShapeFrame.isConnected') && value;
   }, 'the planned shape dimensions are applied as one native edit');
   assert.equal(accepted.anchor, original.anchor);
@@ -5866,7 +5875,10 @@ export async function checkDocxPaperShapeTransform(context) {
   await history('撤销');
   await until(async () => (await read()).width === original.width, 'undo restores the native shape dimensions');
   await history('重做');
-  await until(async () => Math.abs((await read()).width - accepted.width) < .01, 'redo restores the accepted native shape dimensions');
+  await until(async () => {
+    const redone=await read();
+    return redone.width===accepted.width && redone.height===accepted.height;
+  }, 'redo restores the accepted native shape dimensions');
   await saveDocument();
   const archive = unzipSync(readFileSync(join(project, fixture)));
   const xml = strFromU8(archive['word/document.xml']);
@@ -8293,7 +8305,10 @@ export async function checkDocxPaperTableBandReorder(context) {
   }
 }
 
-export async function checkDocxPaperTableRuler(context) {
+export async function checkDocxCoreTableZoom(context){
+  return checkDocxPaperTableRuler(context,true);
+}
+export async function checkDocxPaperTableRuler(context,compareZoom=false) {
   const [fixture] = paperTableHandleFixtures;
   const { call, evaluate, mouseClick, mousePoint, resize, shot, saveDocument, reopenSavedOffice, project, passed, until } = context;
   const { scenario, observe, clickGlyph, press, cursor, status, record, typing, history: visit } = driver(context);
@@ -8338,6 +8353,45 @@ export async function checkDocxPaperTableRuler(context) {
   });
   const initial = await shape();
   const baseline = await status();
+  if(compareZoom){
+    const {word}=localDocxDriver(context);
+    const widths=async()=>(await word()).blocks.find(b=>b.type==='table').columnWidths;
+    const original=await widths(),evidence=[];
+    const waitFor=expected=>until(async()=>JSON.stringify(await widths())===JSON.stringify(expected),'same native column constraints');
+    for(const percent of [75,100,150]){
+      await context.valueOf('.word-zoom-controls input[data-zoom]',percent+'%');
+      const scale=percent/100;
+      await until(()=>evaluate(`Number(document.querySelector(${JSON.stringify(cell)}).closest('.office-page').style.getPropertyValue('--word-page-zoom'))===${scale}`),'zoom applied');
+      await clickGlyph(cell,1);
+      await evaluate(`document.querySelector(${JSON.stringify(cell)}).scrollIntoView({block:'center',inline:'center'})`);
+      await observe(grab('column',0));
+      // 18 pt on the sheet is 24 CSS pixels before the display transform.
+      await drag('column',0,24*scale,0,true);
+      assert.equal((await status()).cursor,baseline.cursor);
+      assert.deepEqual(await widths(),original);
+      const pointer=await drag('column',0,24*scale,0);
+      const adjusted=await until(async()=>{
+        const result=await widths();
+        return result[0]>original[0]&&result;
+      },'table resize at '+percent);
+      assert.equal((await status()).cursor,baseline.cursor+1);
+      assert.ok(Math.abs(adjusted[0]-original[0]-18)<.2,JSON.stringify({original,adjusted,percent}));
+      assert.ok(Math.abs(adjusted[0]+adjusted[1]-original[0]-original[1])<.1);
+      if(evidence.length)assert.deepEqual(adjusted,evidence[0].adjusted);
+      evidence.push({percent,original,adjusted,pointer});
+      await shot('docx-k152-'+percent);
+      await visit('撤销');
+      await waitFor(original);
+    }
+    await visit('重做');
+    await waitFor(evidence[0].adjusted);
+    await saveDocument();
+    await reopenSavedOffice(fixture,table);
+    await waitFor(evidence[0].adjusted);
+    record('k152-column-zoom',fixture,evidence);
+    passed('DOCX-K-152');
+    return;
+  }
   const cancelled = await drag('column', 0, 24, 0, true);
   assert.equal((await status()).cursor, baseline.cursor);
   assert.deepEqual(await shape(), initial);
@@ -9409,7 +9463,7 @@ export async function checkDocxLocalReview(context) {
   passed('DOCX-L2-138-140-review-modes-filter-and-pane');
 }
 
-function localDocxDriver(context) {
+export function localDocxDriver(context) {
   const { call, evaluate, mouseClick, until, activeDocument, host }=context;
   const base=driver(context);
   const {observe,status,history}=base;
@@ -16071,10 +16125,12 @@ export async function checkDocxLocalFontSources(context) {
     await shot('docx-font-'+kind+'-declaration');
     await press('Escape','Escape',27);
     await until(()=>evaluate('getSelection().toString().length===4'),'font selection restored');
+    if(i)assert.ok(await evaluate('window.k114Faces=[...document.fonts].filter(f=>f.family.includes("mokrew Word Font"));window.k114Faces.length'));
     await mouseClick(action('加粗'));
     const bold=w=>w.blocks[index].runs[0].fontFamily===font && w.blocks[index].runs[0].bold===true;
     await until(async()=>bold(await word()),'bold without substituting the declared family');
     await roundtrip(w=>!bold(w),bold);
+    if(i)assert.ok(await evaluate('window.k114Faces.every(f=>document.fonts.has(f)&&f.status==="loaded")'));
     await saveDocument();
     await reopenSavedOffice(name,paper);
     const after=unzipSync(readFileSync(join(project,name)));
@@ -19750,8 +19806,9 @@ export async function checkDocxPaperSelection(context) {
     }), { capture: true, signal: trace.signal });
   })()`);
   const returnToToolbar = await mousePoint(bold);
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...far });
-  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...returnToToolbar });
+  // Enqueue both movements before waiting for the remote round trip.
+  // Otherwise an overloaded host can exceed the intentional dismissal delay.
+  await Promise.all([far,returnToToolbar].map(point=>call('Input.dispatchMouseEvent',{type:'mouseMoved',...point})));
   const hoveredMini = await until(() => evaluate('document.querySelector(".word-selection-toolbar")?.matches(":hover")'),
     'the return pointer is received by the floating toolbar').catch(async error => {
     console.error('Mini toolbar pointer trace', far, returnToToolbar, await evaluate('window.miniMoves'));
@@ -21318,8 +21375,12 @@ export async function checkDocxPaperInlineRanges(context) {
   assert.ok(begin >= 0);
   const cut = 'e the';
   const replacement = 'e this';
-  const from = await clickGlyph(line, begin);
-  const to = await clickGlyph(line, begin + cut.length);
+  // The first click activates the comment rail and changes the paper inset.
+  // Measure both ends in the same layout, without a second focus change.
+  await clickGlyph(line,begin);
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+  const from = await clickGlyph(line, begin, []);
+  const to = await clickGlyph(line, begin + cut.length, []);
   await pointer('mousePressed', from, 1);
   await pointer('mouseMoved', to, 1);
   await pointer('mouseReleased', to, 0);

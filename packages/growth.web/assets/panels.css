@@ -2188,7 +2188,10 @@
 
 .word-run { font-size: var(--run-size) }
 [data-word-line-rule="exact"] .word-run { line-height: 0 }
-[data-word-line-rule="atLeast"] .word-run { line-height: normal }
+/* Keep the grid pitch on the paragraph. Inherited absolute leading on
+   different inline fonts would enlarge a line by their baseline difference. */
+[data-word-line-rule="atLeast"] .word-run,
+[data-word-grid-pitch][data-word-line-rule="auto"] .word-run { line-height: normal }
 .sheet-scroll { overflow: auto; margin-block-start: 7px }
 .grid-table { border-collapse: collapse; inline-size: max-content; background: var(--raised) }
 .grid-table th, .grid-table td { border: 1px solid var(--line); padding: 5px 8px; white-space: pre-wrap }

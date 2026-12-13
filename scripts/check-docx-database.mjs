@@ -13,7 +13,7 @@ const document = readFileSync(join(directory, master));
 const dataBase64 = readFileSync(join(directory, source)).toString('base64');
 
 test('DOCX-V032 reads an approved local data source, returns the requested row window, and writes real WML table cells', async () => {
-  const session = open(master, document);
+  const session = open(master, document, {clock:{now:()=>new Date('2026-02-03T04:05:06Z')}});
   const [field] = session.ast().word.databaseFields;
   assert.equal(field.name, source);
   assert.match(field.instruction, /^DATABASE\s/u);

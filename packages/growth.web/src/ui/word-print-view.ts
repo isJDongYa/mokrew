@@ -19,6 +19,7 @@ type WordPrintSource = {
 };
 type PrintOptions = {
   exportPdf?: boolean;
+  bookmarks?: readonly Fields[];
   name: string;
   current: number;
   hasRevisions: boolean;
@@ -134,7 +135,34 @@ function previewPage(source: HTMLElement, index: number, background: boolean, ma
   return { node: sheet, index, label, width, height };
 }
 
-function isolatePrintLinks(papers: readonly WordPrintPaper[]): void {
+function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonly Fields[]): void {
+  // A Word bookmark names an AST paragraph, not an HTML fragment. Resolve
+  // against the included logical pages, before imposition or reversal.
+  const targets=new Map<string,string[]>();
+  for(const mark of bookmarks){
+    const id=stringValue(mark.startParagraphId),name=stringValue(mark.name);
+    if(!id||!name)continue;
+    const names=targets.get(id)??[];
+    names.push(name);
+    targets.set(id,names);
+  }
+  const links=new Map<string,string>();
+  if(targets.size)for(const {node} of [...papers].sort((a,b)=>a.index-b.index)){
+    for(const p of node.querySelectorAll<HTMLElement>('p[data-paragraph]')){
+      const key=p.dataset.paragraph!;
+      const names=targets.get(key);
+      if(!names)continue;
+      const destination=p.id||('word-destination-'+links.size);
+      p.id=destination;
+      for(const name of names)links.set(name,destination);
+      targets.delete(key);
+    }
+  }
+  for(const {node} of papers)for(const a of node.querySelectorAll<HTMLAnchorElement>('a[data-word-bookmark-ref]')){
+    const target=links.get(a.dataset.wordBookmarkRef!);
+    if(target)a.setAttribute('href','#'+target);
+    else a.removeAttribute('href');
+  }
   const ids = new Map<string, string>();
   for (const { node } of papers) for (const anchor of node.querySelectorAll<HTMLElement>('[id^="word-"]')) {
     const id = 'print-' + anchor.id;
@@ -409,7 +437,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
       const pageOrder = reverse.checked && paperLayout !== 'booklet' ? selected.toReversed() : selected;
       const logical = pageOrder.map(index => previewPage(content.pages[index - 1]!, index, background.checked, markup,
         comments.get(index - 1) ?? [], title('未知作者', 'Unknown author')));
-      isolatePrintLinks(logical);
+      isolatePrintLinks(logical,options.bookmarks??[]);
       papers = wordPrintSides(logical, paperLayout, binding.value as WordPrintBinding, options.pagesPerBooklet);
       if (reverse.checked && paperLayout === 'booklet') {
         const sheetOrder = new Map<number, WordPrintSide[]>();

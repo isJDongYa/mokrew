@@ -14,7 +14,7 @@ const families={
   '图像和图形': 'insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers',
   '文本框': 'insertTextBox editTextBoxParagraph setTextBoxText setTextBoxDirection linkTextBoxes',
   '图表和图解': 'insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode refreshDiagramDrawing',
-  '公式、墨迹和附件': 'insertMath updateMath deleteMath editMathSlot writeMathLinear insertInk updateInk insertFileAttachment setEmbeddedObjectPreview',
+  '公式、墨迹和附件': 'insertMath updateMath deleteMath editMathSlot writeMathLinear insertInk updateInk insertFileAttachment replaceFileAttachment setEmbeddedObjectPreview',
   '常规域和书签': 'insertBookmark renameBookmark deleteBookmark insertField updateField deleteField refreshFields applyFieldEdits selectAutoTextFieldEntry answerFieldPrompt setCustomProperty',
   '目录及引文': 'insertHeadingContents updateHeadingContents writeHeadingContents refreshReferencedContents insertCaption insertCaptionReference writeCaption writeCaptionReference insertIndex markIndexEntry insertBibliography insertCitation applyBibliographyStyle setBibliographyStyle',
   '页眉页脚和水印': 'setHeaderFooter deleteHeaderFooter editPageStory setSectionWatermark',

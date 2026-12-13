@@ -35,7 +35,7 @@ import { wordGoTo } from './word-go-to.js';
 import { createWordOutlineTools } from './word-outline-tools.js';
 import { wordNavigationFind } from './word-navigation-find.js';
 import type { WordFindGroup, WordFindHit, WordFindState } from './word-advanced-find.js';
-import { paintWordDropCaps, paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';
+import { scaleWordText, paintWordDropCaps, paintWordEastAsianLayout, wordVerticalParagraph } from './word/render/word-typography-layout.js';
 import { createWordPairedView } from './word-paired-view.js';
 import { createWordComments } from './word-comments.js';
 import { wordReadingOrder } from './word-reading-order.js';
@@ -205,7 +205,7 @@ import { mountSheetView, type SheetGestureFill, type SheetRangeTransfer, type Sh
 import { createSheetCompanion } from './sheet-companion.js';
 import type { SheetTrace } from './sheet-view.js';
 import type { Workbench } from './web.js';
-import { paintWordParagraphWidth } from './word/render/word-paragraph-width.js';
+import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
@@ -357,7 +357,7 @@ function wordTableAppearance(node: HTMLElement, source: Fields, fallback: Fields
 }
 
 type SearchCursor = Pick<Range, 'endContainer' | 'endOffset'>;
-type WordHistorySelection = WordPaperRange;
+type WordHistorySelection = WordPaperRange & { collected?: (WordPaperRange & {active:boolean})[] };
 const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>();
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
 type WordPaperChange = {
@@ -623,6 +623,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordTypography: WordTypography | undefined;
   let slideTypography: SlideTypography | undefined;
   let wordPapers: HTMLElement[] = [];
+  let editableWordFragments: ReadonlyMap<string,HTMLElement[]> | undefined;
   const wordReflowCache = {};
   let fontEpoch=0;
   let paperPositionsTimer = 0;
@@ -1008,12 +1009,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function wordParagraphSelection(paragraphId: string, start: number, end: number, repeatedOnPage?: number): WordHistorySelection {
     return { start: { paragraphId, offset: start, repeatedOnPage }, end: { paragraphId, offset: end, repeatedOnPage } };
   }
-  function editCollectedWordRanges(ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font', fontFamily?:string): (() => Promise<void>) | undefined {
+  function editCollectedWordRanges(ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font' | 'replace', value?:string): (() => Promise<void>) | undefined {
     const word = obj(snapshot.word);
     const protection = obj(obj(word.settings).documentProtection);
     const guarded = protection.enforcement === true;
     if (!ranges.length || !document || !wordEditable() || word.trackChanges === true ||
-      guarded && (protection.edit !== 'readOnly' || action !== 'delete' && protection.formatting)) return;
+      guarded && (protection.edit !== 'readOnly' || action !== 'delete' && action!=='replace' && protection.formatting)) return;
     const revision = document.revision;
     const parts: WordFormatRange[] = [];
     for (const range of ranges) {
@@ -1028,19 +1029,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!wordRangeAllowed(word,parts)) return;
     const first = parts[0]!;
     const id = text(first.paragraph?.id);
-    const captured = wordParagraphSelection(id, first.start, first.end);
-    const command: Fields | undefined = action==='font' ? wordRunFormatting(parts).patch({fontFamily})
-      : action !== 'delete' ? wordRunFormatting(parts).toggle(action)
+    const collected=parts.map((part,index)=>({
+      ...wordParagraphSelection(text(part.paragraph?.id),part.start,part.end),
+      backward:wordCopySelection.backward(ranges[index]!),active:wordCopySelection.active(ranges[index]!),
+    }));
+    const captured={...(collected.find(item=>item.active)??collected[0]!),collected};
+    const replacement=action==='replace'?value??'':'';
+    const command: Fields | undefined = action==='font' ? wordRunFormatting(parts).patch({fontFamily:value})
+      : action !== 'delete' && action!=='replace' ? wordRunFormatting(parts).toggle(action)
       : guarded ? { kind:'document.batch',commands:[...parts].reverse().map(({paragraph,start,end})=>({
-        kind:'word.editTextSelection',paragraphId:paragraph?.id,startOffset:start,endOffset:end,text:'',
+        kind:'word.editTextSelection',paragraphId:paragraph?.id,startOffset:start,endOffset:end,text:replacement,
       })) }
-      : { kind: 'word.replaceFoundRanges', replacement: '', ranges: parts.map(({ paragraph, start, end }) => ({
+      : { kind: 'word.replaceFoundRanges', replacement, ranges: parts.map(({ paragraph, start, end }) => ({
         paragraphId: text(paragraph?.id), startOffset: start, endOffset: end, expected: text(paragraph?.text).slice(start, end),
       })) };
     if (!command) return;
     return async () => {
       if (!wordEditable() || disposed || document?.revision !== revision) return;
-      const after = action === 'delete' ? wordParagraphSelection(id, first.start, first.start) : captured;
+      const at=first.start+replacement.length;
+      const after = action === 'delete'||action==='replace' ? wordParagraphSelection(id,at,at) : captured;
       await applyCommand({ command }, undefined, { before: captured, after });
     };
   }
@@ -2184,8 +2191,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   status.insertBefore(wordFontWarning, wordDirtyStatus);
   function syncWordFontWarning(): void {
     const missing = officeFontWarnings();
-    wordFontWarning.hidden = missing.length === 0;
-    wordFontWarning.textContent = local(['缺失字体','Missing fonts']) + ' ' + missing.length;
+    const failed=document?.format==='docx'?wordTypography?.failedFaces??[]:[];
+    wordFontWarning.hidden = missing.length===0&&!failed.length;
+    wordFontWarning.title=failed.length?local(['未能载入嵌入字体，已使用替代字体','Embedded font failed to load. Using a fallback'])+' '+failed.join(', '):'';
+    wordFontWarning.textContent = missing.length?local(['缺失字体','Missing fonts']) + ' ' + missing.length:
+      local(['嵌入字体载入失败','Embedded font failed to load'])+' '+failed.length;
   }
   const wordSignatureStatus = (signature: Fields): string => signature.status === 'integrity-valid'
     ? local(['签名完整性通过，证书未验证', 'Signature integrity verified, certificate unverified'])
@@ -3635,7 +3645,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     officeRibbon.activate(outlineTools.enabled()?'word-outline':'view');
   }
   let ribbonPaints=0;
-  function syncRibbon(): void {
+  function syncRibbon(sameWordRun=false): void {
     if (!wordAssistance.pane.hidden) wordAssistance.update();
     if (!document || document.mode !== 'edit') { paragraphLayout.update(); wordReview.hidePane(); return }
     undo.disabled = !document.canUndo;
@@ -4132,7 +4142,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (story) tabs.push(story);
       }
     }
-    officeRibbon.update(tabs);
+    officeRibbon.update(tabs, sameWordRun && document.format==='docx');
     ribbonPaints++;
     syncPdfSelectionStatus();
     renderInspector();
@@ -5803,7 +5813,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const hasRevisions = list(word.revisions).length > 0;
     const selection = !merged && wordEditable() ? currentWordRange() : undefined;
     const dialog = openWordPrintPreview(app, {
-      exportPdf, name: item.name, current: merged ? 1 : wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
+      bookmarks:list(word.bookmarks), exportPdf, name: item.name, current: merged ? 1 : wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
       markup: currentMode === 'markup', fonts: wordTypography?.faces ?? [],
       layout: reverseFold || flags.bookFoldPrinting === true ? 'booklet' : flags.printTwoOnOne === true ? 'two' : 'single',
       binding: reverseFold ? 'right' : 'left',
@@ -7045,11 +7055,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if ((appearance.hidden === true && (printing || !wordEditable())) || (appearance.webHidden === true && render.webLayout)) span.hidden = true;
         if (appearance.hidden && !span.hidden) span.style.borderBottom = '1px dotted currentColor';
+        if(typeof appearance.kerning==='number')span.style.fontKerning=size>=appearance.kerning?'normal':'none';
         if (appearance.emphasis) paintWordEmphasis(span, appearance.emphasis);
         paintWordRunFonts(span, appearance, wordTypography);
         const ruby = obj(run.ruby);
         if (!list(ruby.annotationRuns).length) {
           paintWordEastAsianLayout(span, obj(appearance.eastAsianLayout), Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
+          if(!vertical && typeof appearance.scaling==='number' && !fieldCodeVisible && !run.image && !run.math)
+            scaleWordText(span,appearance.scaling);
         }
         if (list(ruby.annotationRuns).length) {
           const annotation = element('rt', '', list(ruby.annotationRuns).map(item => text(item.text)).join(''));
@@ -7949,8 +7962,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordSearchDialog?.close();
     paperInteraction++;
     content();
-    if (previous?.bodyRange) placeWordRange?.(previous.bodyRange, true);
+    // Restore the old viewport first. Edits made in a story can move the
+    // body selection to another page, so reveal its current position last.
     if (previous) documentRoot.scrollTo(previous.bodyScroll);
+    if (previous?.bodyRange) placeWordRange?.(previous.bodyRange, true);
   }
   function enterWordPageStory(region: HTMLElement, target: WordPageStory, point?: Pick<MouseEvent, 'clientX' | 'clientY'>): void {
     if (obj(snapshot.word).trackChanges === true) return;
@@ -10857,6 +10872,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordPictures.clear();
     wordGraphics.clear();
     wordPapers = [];
+    editableWordFragments = undefined;
     wordWindow = undefined;
     documentRoot.classList.toggle('pdf-document', document?.format === 'pdf');
     documentRoot.classList.toggle('sheet-document', document?.format === 'xlsx');
@@ -11056,13 +11072,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const format = obj(paragraph.paragraphFormat);
             const rtl = format.bidi === true;
             const direction = rtl === (kind === 'right') ? 'ltr' as const : 'rtl' as const;
-            const startKey = format.startIndent !== undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
-            const endKey = format.endIndent !== undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
-            const left = number(format[startKey]), right = number(format[endKey]);
+            const startKey = format.startIndent !== undefined || format.startChars!==undefined ? 'startIndent' : rtl ? 'rightIndent' : 'leftIndent';
+            const endKey = format.endIndent !== undefined || format.endChars!==undefined ? 'endIndent' : rtl ? 'leftIndent' : 'rightIndent';
             const size = number(list(paragraph.runs)[0]?.fontSize) || 11;
-            const first = typeof format.firstLineChars === 'number' ? format.firstLineChars * size :
-              typeof format.hangingChars === 'number' ? -format.hangingChars * size :
-              number(format.firstLineIndent) - number(format.hangingIndent);
+            const {start:left,end:right,first}=wordParagraphInsets(format,size);
             const node = bodyParagraphs.get(id)?.find(fragment => !fragment.hasAttribute('data-word-fragment-start')
               && !fragment.closest('[data-word-repeated-header]'));
             const sheet = node?.closest<HTMLElement>('.office-page') ?? paper;
@@ -11228,6 +11241,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         for (const fragments of bodyParagraphs.values()) {
           if (fragments.length > 1) fragments.sort((a, b) => wordFragmentStart(a) - wordFragmentStart(b));
         }
+        editableWordFragments = editable && !flowMode ? bodyParagraphs : undefined;
         const stream = !editable && !flowMode ? wordPageWindow(pages, documentRoot, wordTypography,
           (resource, signal) => app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal),
           app.tr('retryDocumentPage'), controller.signal) : undefined;
@@ -11242,6 +11256,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         };
         const pageOf = (node?: HTMLElement) => stream?.pageOf(node) ?? (Number(node?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1);
         placeWordRange = (range, reveal) => {
+          if(range.collected?.length){
+            const restored=range.collected.flatMap(({start,end,backward,active})=>{
+              const first=fragmentAt(start.paragraphId,start.offset,start.fragmentEnd,start.repeatedOnPage);
+              const last=fragmentAt(end.paragraphId,end.offset,end.fragmentEnd??true,end.repeatedOnPage);
+              if(!first||!last)return [];
+              const a=wordTextPoint(first,start.offset,start.inlinePicture),b=wordTextPoint(last,end.offset,end.inlinePicture);
+              const view=window.document.createRange();
+              view.setStart(a.node,a.offset);
+              view.setEnd(b.node,b.offset);
+              return [{range:view,backward,active}];
+            });
+            if(restored.length===range.collected.length)wordCopySelection.restore(restored);
+          }
           const collapsed = range.start.paragraphId === range.end.paragraphId && range.start.offset === range.end.offset;
           const firstFragment = fragmentAt(range.start.paragraphId, range.start.offset, range.start.fragmentEnd, range.start.repeatedOnPage);
           const lastFragment = collapsed ? firstFragment : fragmentAt(range.end.paragraphId, range.end.offset, range.end.fragmentEnd ?? true, range.end.repeatedOnPage);
@@ -11978,7 +12005,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || documentRoot.querySelector('[data-word-float-plane], .word-column-guide')) return false;
     const block = list(word.blocks).find(item => item.id === paragraphId);
     const previous = wordNodes.get(paragraphId);
-    const matches = documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph="' + CSS.escape(paragraphId) + '"]');
+    const matches = editableWordFragments?.get(paragraphId) ??
+      documentRoot.querySelectorAll<HTMLElement>('p[data-paragraph="' + CSS.escape(paragraphId) + '"]');
     const paragraph = matches[0];
     const isPlain = (value: Fields | undefined) => value?.type === 'paragraph' && !value.numberingId
       && typeof value.outlineLevel !== 'number' && !value.parentContentControlId && text(value.text)
@@ -12002,7 +12030,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     paragraph.lang = rendered.lang;
     paragraph.style.lineBreak = rendered.style.lineBreak;
     paragraph.style.overflowWrap = rendered.style.overflowWrap;
-    if (!patchWordRunText(paragraph,rendered)) paragraph.replaceChildren(...rendered.childNodes);
+    const reusedRun = patchWordRunText(paragraph,rendered);
+    if (!reusedRun) paragraph.replaceChildren(...rendered.childNodes);
+    const sameWordRun = reusedRun && list(block.runs).length===1 && paragraphId===wordTarget.paragraph?.id
+      && wordTarget.start===wordTarget.end && !wordTarget.listRange && !wordTarget.cellRange
+      && wordHistorySelection.start.paragraphId===wordHistorySelection.end.paragraphId
+      && wordHistorySelection.start.offset===wordHistorySelection.end.offset;
     const measured = paragraph.getBoundingClientRect();
     if (measured.height !== bounds.height || measured.width !== bounds.width || paragraph.scrollWidth > width) return false;
     clearWordSearch();
@@ -12019,8 +12052,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordHistorySelection = undefined;
     restoreWordSelection = false;
     if (ribbonPaints===paints) {
-      if (ribbonFrame) flushWordRibbon();
-      else syncRibbon();
+      if (ribbonFrame) cancelAnimationFrame(ribbonFrame);
+      ribbonFrame=0;
+      syncRibbon(sameWordRun);
     }
     return true;
   }
@@ -12112,11 +12146,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const textOnly = value.document.format === 'docx' && value.document.revision === textUpdate?.revision;
       if (value.document.format === 'docx' && ((changed && !textOnly) || !wordTypography)) {
         const typography = await readWordTypography(list(obj(value.content.word).fonts), resource =>
-          app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal));
+          app.api<{ base64: string }>('document.resource', { ...scope, resource },controller.signal),wordTypography);
         if (disposed || controller.signal.aborted || generation !== sequence) return;
-        for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
-        for (const face of typography.faces) window.document.fonts.add(face);
-        wordTypography = typography;
+        if(typography!==wordTypography){
+          for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
+          for (const face of typography.faces) window.document.fonts.add(face);
+          wordTypography = typography;
+        }
       }
       if (value.document.format === 'pptx') {
         const typography = changed || !slideTypography

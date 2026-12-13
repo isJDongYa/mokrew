@@ -31,10 +31,10 @@ function tablePaint(style:Fields, look:Fields) {
     if (look.lastColumn && lastCol) apply('lastCol');
     if (look.firstRow && row===0) apply('firstRow');
     if (look.lastRow && lastRow) apply('lastRow');
-    if (row===0 && col===0) apply('nwCell');
-    if (row===0 && lastCol) apply('neCell');
-    if (lastRow && col===0) apply('swCell');
-    if (lastRow && lastCol) apply('seCell');
+    if (look.firstRow && look.firstColumn && row===0 && col===0) apply('nwCell');
+    if (look.firstRow && look.lastColumn && row===0 && lastCol) apply('neCell');
+    if (look.lastRow && look.firstColumn && lastRow && col===0) apply('swCell');
+    if (look.lastRow && look.lastColumn && lastRow && lastCol) apply('seCell');
     return cell;
   };
 }

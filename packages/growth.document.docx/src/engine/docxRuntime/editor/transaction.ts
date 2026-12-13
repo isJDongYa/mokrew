@@ -1,3 +1,4 @@
+import { DocxPartStore } from '../opc/partStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
@@ -106,6 +107,7 @@ const nativeCommands = new Set([
   'word.insertInk',
   'word.updateInk',
   'word.insertFileAttachment',
+  'word.replaceFileAttachment',
   'word.insertDocumentContent',
   'word.setEmbeddedObjectPreview',
   'word.updateDrawing',
@@ -151,14 +153,15 @@ export function supportsDocxPartEdit(command: { kind: string }) {
 const workbooks = new WeakMap<Uint8Array, ReturnType<typeof inspectChartWorkbook>>();
 
 export function editDocxParts(
-  ast: { embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
+  ast: { word?: {contentControls?:readonly {contentControlId:string;dataBinding?:unknown}[]};
+    embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   command: { kind: string },
   clock?: { now: () => Date },
   importCache?: Map<string, unknown>,
 ) {
   if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
-  const resources = new Map(sourceEntries);
+  const resources = sourceEntries instanceof DocxPartStore ? sourceEntries.fork() : new Map(sourceEntries);
   const embedded = new Map(ast.embeddedWorkbooks?.map(item => [item.path, item]));
   docxStage('native-operation',command.kind);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
@@ -215,6 +218,7 @@ export function editDocxParts(
   const partChanges = {
     importCache,
     documentPart: ast.mainPart.path,
+    boundControlIds: () => ast.word?.contentControls?.filter(control=>control.dataBinding).map(control=>control.contentControlId) ?? [],
     createWorkbook(path: string, series: readonly OfficeChartSeriesData[], strict: boolean) {
       if (entries.has(path)) throw new Error('Chart workbook path already exists');
       embedded.set(path, freezeDocxTree({path, seed:{ series:structuredClone(series), strict }, changes:[]}));

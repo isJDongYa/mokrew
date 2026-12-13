@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readFieldStamp } from '../fieldCache.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part03.mjs
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { readWordInteractiveField } from '../wordInteractiveFields.js';
@@ -877,7 +878,7 @@ function registerFields(paragraph, paragraphId, context, sourcePartPath) {
             ...(referenceEntry ? { referenceEntry } : {}),
             ...(directive ? { directive } : {}),
             ...(interactive ? { interactive } : {}),
-            ...(linked ? { linked } : {}),
+            ...(linked ? { linked, cache:readFieldStamp(anchor) } : {}),
             ...optional('href', hyperlinkFieldTarget(instruction)),
             ...(onOffAttribute(anchor, 'fldLock') ? { locked: true } : {}),
             ...(onOffAttribute(anchor, 'dirty') ? { dirty: true } : {}),
@@ -1015,6 +1016,10 @@ function parseParagraphProperties(node) {
         ...onOffProperty(directWordChild(node, 'contextualSpacing'), 'contextualSpacing'),
         ...relative(spacing,'beforeLines','spaceBeforeLines'),
         ...relative(spacing,'afterLines','spaceAfterLines'),
+        ...relative(indentation,'leftChars','leftChars'),
+        ...relative(indentation,'rightChars','rightChars'),
+        ...relative(indentation,'startChars','startChars'),
+        ...relative(indentation,'endChars','endChars'),
         ...relative(indentation,'firstLineChars','firstLineChars'),
         ...relative(indentation,'hangingChars','hangingChars'),
         ...pointProperty(spacing, 'before', 'spaceBefore'),
@@ -1110,6 +1115,9 @@ function mergeParagraphFormats(...formats) {
         } else if (format.firstLineIndent!==undefined||format.firstLineChars!==undefined) {
             delete merged.hangingIndent;delete merged.hangingChars;
             if (format.firstLineChars===undefined) delete merged.firstLineChars;
+        }
+        for(const side of ['left','right','start','end']){
+            if(format[side+'Indent']!==undefined && format[side+'Chars']===undefined)delete merged[side+'Chars'];
         }
         if (format.tabStops)
             merged.tabStops = mergeTabStops(previousStops, format.tabStops);

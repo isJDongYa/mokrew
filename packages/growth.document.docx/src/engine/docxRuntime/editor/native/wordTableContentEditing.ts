@@ -82,11 +82,9 @@ export function writeWordTableContentEdit(context, command) {
         if (!Number.isSafeInteger(column) || column < 0 || column >= widths.length || nonrectangular) {
             throw new RangeError('Choose a column in a rectangular DOCX table');
         }
-        // Moving native rows retains their IDs, formatting, and cells. Cross-row review boundaries need a separate edit model.
-        const forbidden = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'permStart', 'permEnd',
-            'moveFromRangeStart', 'moveFromRangeEnd', 'moveToRangeStart', 'moveToRangeEnd', 'ins', 'del']);
-        const scan = element => forbidden.has(element.name.localName) || childOoxmlElements(element).some(scan);
-        if (rows.some(scan)) throw new Error('Resolve DOCX review ranges before sorting the table');
+        // Move only self-contained annotations. A start in a different row,
+        // an external end or a detached reference cannot travel with the row.
+        assertSortableRows(rows);
         let headers = 0;
         while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
         if (command.headers === 'first') headers = 1;
@@ -134,13 +132,39 @@ function requiredSeparator(separator) {
     throw new TypeError('请选择制表符、段落、逗号或一个自定义分隔字符。');
 }
 
+function assertSortableRows(rows) {
+    const blocked=new Set(['permStart','permEnd','moveFromRangeStart','moveFromRangeEnd','moveToRangeStart',
+        'moveToRangeEnd','moveFrom','moveTo','ins','del','tbl','sdt']);
+    const marks=new Map();
+    const reject=()=>{throw new Error('Resolve DOCX review ranges, nested tables or locked controls before sorting the table')};
+    function visit(node,row) {
+        const tag=node.name.localName;
+        if (blocked.has(tag) && isWord(node,tag)) reject();
+        if (['bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd','commentReference'].includes(tag) && isWord(node,tag)) {
+            const id=node.attributes.find(a=>a.name.localName==='id')?.value;
+            if (!id) reject();
+            const key=(tag.startsWith('bookmark')?'b':'c')+id;
+            const record=marks.get(key)??{row,tags:new Set()};
+            if(record.row!==row || record.tags.has(tag)) reject();
+            record.tags.add(tag);
+            marks.set(key,record);
+        }
+        for(const child of childOoxmlElements(node))visit(child,row);
+    }
+    for(const row of rows)visit(row,row);
+    for(const [key,{tags}] of marks){
+        if(key.startsWith('b')?tags.size!==2:tags.size!==3)reject();
+    }
+}
+
 function assertPlainParagraph(paragraph) {
     const props = child(paragraph, 'pPr');
     const unsupportedRun = node => isWord(node, 'rPr') ? Boolean(child(node, 'rPrChange'))
         : !['t', 'tab', 'cr', 'br', 'noBreakHyphen', 'softHyphen'].some(name => isWord(node, name));
+    const editable=node=>isWord(node,'r') && !childOoxmlElements(node).some(unsupportedRun);
     if (!isWord(paragraph, 'p') || child(props, 'sectPr') || child(props, 'pPrChange')
-        || childOoxmlElements(paragraph).some(node => node !== props && (!isWord(node, 'r')
-            || childOoxmlElements(node).some(unsupportedRun)))) {
+        || childOoxmlElements(paragraph).some(node => node !== props && !editable(node)
+            && !(isWord(node,'hyperlink') && childOoxmlElements(node).every(editable)))) {
         throw new Error('This operation requires ordinary text paragraphs without section breaks or embedded objects');
     }
 }

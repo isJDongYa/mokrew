@@ -30,7 +30,7 @@ registerHooks({load(url,ctx,next){
   if(!code.includes(token))throw new Error('DOCX replay probe is out of date');
   const source=code.replace(token,token+`
     if(!encryptedSource) globalThis[Symbol.for('mokrew.docx.capture-replay')]({
-      before, after:snapshot(), command, receipt, filePath, clock:options.clock,
+      before, after:snapshot(), command, receipt, filePath, clock:options.clock, sourceByteLength,
       original:before.ast===originalAst?originalBytes:undefined,
       compile:compileDocxArchive,open:createDocxDocumentSession
     });
@@ -65,7 +65,9 @@ function verify(entry){
     row.step='baseline';
     const input=original??compile(before.ast,before.sourceEntries,'incremental');
     row.sourceHash=hash(input);
-    session=open(filePath,input,{clock});
+    // FILESIZE reads the last acknowledged file, even if the replay
+    // bootstrap had to compile an unsaved intermediate AST.
+    session=open(filePath,input,{clock,sourceByteLength:entry.sourceByteLength});
     const originalAst=session.ast();
     mark('open');
     row.step='apply';

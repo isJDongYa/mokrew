@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentAst.mjs
+import { fieldSourceStamp } from '../fieldCache.js';
 import { checkWordGridEdit } from '../ast/tableGrid.js';
 import { equivalentWordMathLinear } from '../wordMathLinear.js';
 import { wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
@@ -148,7 +149,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setEditableRange') {
     return reparseWordChange(ast, command, ast.meta.nodeId, command.remove === true ? 'remove' : 'insert');
   }
-  if (command.kind === 'word.insertDocumentContent' || command.kind === 'word.insertFileAttachment' || command.kind === 'word.setEmbeddedObjectPreview') {
+  if (command.kind === 'word.insertDocumentContent' || command.kind === 'word.insertFileAttachment' || command.kind === 'word.setEmbeddedObjectPreview' || command.kind==='word.replaceFileAttachment') {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX attachments');
     if (command.kind === 'word.insertFileAttachment' || command.kind === 'word.insertDocumentContent') {
       const target = command.afterParagraphId && findParagraphLocation(ast.word.blocks, command.afterParagraphId);
@@ -179,7 +180,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const changedNodeIds = new Set();
     const structuralChanges = [];
     for (const edit of command.edits) {
-      if (!edit || !['text', 'run-format', 'paragraph-format', 'insert-paragraph', 'delete-paragraph'].includes(edit.kind)) {
+      if (!edit || !['text', 'run-format', 'paragraph-format', 'insert-paragraph', 'delete-paragraph', 'move-paragraph'].includes(edit.kind)) {
         throw new TypeError('Invalid DOCX comparison edit');
       }
       if (edit.kind === 'insert-paragraph') {
@@ -188,7 +189,10 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
         continue;
       }
       const source = typeof edit.paragraphId === 'string' && findParagraph(ast.word.blocks, edit.paragraphId)?.paragraph;
-      if (!source || source.text !== edit.expected) throw new Error('DOCX comparison source changed');
+      if (!source || source.text !== edit.expected) throw Object.assign(new Error('DOCX comparison source changed'),{
+        code:'docx-comparison-conflict', paragraphId:edit.paragraphId, changeIndex:command.edits.indexOf(edit),
+        expected:edit.expected, current:source?.text, action:'refresh',
+      });
       changedNodeIds.add(source.meta.nodeId);
       structuralChanges.push(Object.freeze({ kind: edit.kind === 'delete-paragraph' ? 'remove' : 'replace', nodeId: source.meta.nodeId }));
     }
@@ -446,7 +450,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (!declaration) throw new Error('The DOCX DATABASE declaration does not point to a supported local data source');
     const rows = refreshWordDatabaseValues(declaration, command.sourceName, command.base64);
     return Object.freeze({ ...reparseWordChange(ast, command, 'docx:' + field.id, 'replace'),
-      writeCommand: { kind: 'word.writeDatabaseCache', ordinal: field.ordinal, instruction: field.instruction, rows },
+      writeCommand: { kind: 'word.writeDatabaseCache', ordinal: field.ordinal, instruction: field.instruction, rows,
+        stamp:fieldSourceStamp(Buffer.from(command.base64,'base64'),command.sourceName) },
     });
   }
   if (command.kind === 'word.writeLinkedFieldCache') throw new Error('Refresh linked DOCX fields from an explicitly chosen source');

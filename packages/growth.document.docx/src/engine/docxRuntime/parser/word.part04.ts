@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { cacheNamespace } from '../fieldCache.js';
 import { readWordVmlAnchor, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
@@ -90,6 +91,7 @@ function parseRunProperties(node, themeFonts) {
         ...optional('bidiLanguage', wordAttribute(language, 'bidi')),
         ...onOffProperty(directWordChild(node, 'rtl'), 'rightToLeft'),
         ...onOffProperty(directWordChild(node, 'cs'), 'complexScript'),
+        ...onOffProperty(directWordChild(node, 'snapToGrid'), 'snapToGrid'),
         ...(eastAsianLayout ? { eastAsianLayout } : {}),
         ...(fontSize !== undefined ? { fontSize } : {}),
         ...(complexScriptFontSize !== undefined ? { complexScriptFontSize } : {}),
@@ -496,7 +498,7 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
         if (ordinals && Object.hasOwn(indices, name) && isWord(element, name)) ordinals.set(element, indices[name]++);
     }
     try {
-        return processMarkupCompatibility(document, SUPPORTED_DOCX_NAMESPACES, { ...callbacks, validateOrder: true,
+        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace]), { ...callbacks, validateOrder: true,
             onElement: sourceNodes && ((source, projected) => {
                 sourceNodes.set(projected, { span: locations?.get(source), index: ordinals.get(source), source });
             }),

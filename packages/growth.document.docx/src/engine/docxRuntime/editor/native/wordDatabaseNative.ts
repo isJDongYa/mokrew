@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { markFieldRefresh } from './wordLinkedFieldNative.js';
 import { findOoxmlElements, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { readWordDatabaseInstruction, scanWordDatabaseFields } from '../../wordDatabaseFields.js';
 import { createRun, createTable } from './wordDocumentEditor.part06.js';
@@ -29,5 +30,6 @@ export function writeWordDatabaseCache(context, command) {
   const before = group.table ?? group.end;
   const index = context.body.children.indexOf(before);
   context.body.children.splice(index, group.table ? 1 : 0, table);
+  markFieldRefresh(context,group.flag,command);
   setOoxmlAttribute(group.flag, wordName(context, 'dirty'), undefined);
 }
