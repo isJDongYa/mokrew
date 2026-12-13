@@ -29,7 +29,7 @@ export async function checkPptxCrossGroupConnectorsDesktop(context) {
   const view = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation.slides.at(-1);
   const byName = async name => find((await view()).elements, shape => shape.name === name);
   const line = group => find(group.children, shape => shape.name === 'Connection outside assembly');
-  const tab = () => hit('open native object format tools', ribbon + ' [role=tab][aria-label="对象格式"]');
+  const tab = () => hit('open native object format tools', ribbon + ' [role=tab][data-office-tab="shape"]');
   const choose = id => hit('select native drawing ' + id, draw(id));
   const measurements = [];
   async function distances(id) {

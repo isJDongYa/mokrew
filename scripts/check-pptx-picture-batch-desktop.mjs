@@ -63,7 +63,7 @@ export async function checkPptxPictureBatchDesktop(ctx) {
     for (const id of ids.slice(1)) await evaluate(`${ui(selectable(id))}.dispatchEvent(new MouseEvent('click',{bubbles:true,shiftKey:true}))`);
     await until(() => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper + ' [data-slide-shape].office-active-object')}),
       item => item.dataset.slideShape).sort().join(',') === ${JSON.stringify([...ids].sort().join(','))}`), 'the exact native pictures are selected');
-    await hit('open picture ribbon', '[role=tab][aria-label="图片格式"]');
+    await hit('open picture ribbon', '[role=tab][aria-label="图片工具"]');
   };
   const openEdit = async name => {
     await openOffice(name, paper);

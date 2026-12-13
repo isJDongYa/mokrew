@@ -8,7 +8,7 @@ const videoFile = 'pptx-55-replacement-local.webm';
 export const pptxMediaReplacementFixtures = ['regressions/' + name, videoFile];
 const first = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
 const ribbon = '.document-ribbon:not([hidden])';
-const mediaTab = ribbon + ' [role=tab][aria-label="媒体播放"]';
+const mediaTab = ribbon + ' [role=tab][data-office-tab="media"]';
 const decode = bytes => Buffer.from(bytes).toString('utf8');
 
 export async function checkPptxMediaReplacementDesktop(context) {

@@ -277,7 +277,7 @@ export async function checkPptxShapeEditingDesktop(context) {
   await shot('checklist-pptx-18-shape-precision-and-lock');
 
   await mouseClick('.office-properties:not([hidden]) ' + control('关闭窗格'));
-  await tab('对象格式');
+  await tab('绘图工具');
   await tool('旋转');
   await writeControl('.form-popover input[aria-label="角度"]', '18.375');
   await waitForForm();

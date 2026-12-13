@@ -354,8 +354,13 @@ function addSlide(entries, command) {
 
 function setSlideHidden(entries, command) {
   const context = slideEditContext(entries, command.slideId);
-  const hidden = requiredBoolean(command.hidden, 'hidden');
-  setOoxmlAttribute(context.slideRoot, ooxmlName('', 'show', ''), hidden ? '0' : undefined);
+  if (command.kind === 'presentation.setSlideMasterShapes') {
+    const visible = requiredBoolean(command.showMasterShapes, 'showMasterShapes');
+    setOoxmlAttribute(context.slideRoot, ooxmlName('', 'showMasterSp', ''), visible ? undefined : '0');
+  } else {
+    const hidden = requiredBoolean(command.hidden, 'hidden');
+    setOoxmlAttribute(context.slideRoot, ooxmlName('', 'show', ''), hidden ? '0' : undefined);
+  }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

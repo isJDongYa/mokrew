@@ -454,7 +454,7 @@ export async function checkPptxCanvasPositionDesktop(context) {
   });
   await until(() => evaluate(`Boolean(${ui(drawing('5') + '.office-active-object')}) &&
     !${ui(drawing('5') + ' [data-slide-inline-editor]')}`), 'rotate the selected object in object mode');
-  await tab('对象格式');
+  await tab('绘图工具');
   await clickTool('旋转');
   const angle = form + ' input[aria-label="角度"]';
   await until(() => visible(angle), 'show the actual native rotation input');

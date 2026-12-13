@@ -19,7 +19,7 @@ export type SlideDrawingTool = { kind: 'textBox' | 'ink' | 'inkHighlighter' | 'i
   | { kind: 'connector'; preset?: string }
   | { kind: 'preset'; preset: string }
   | { kind: 'table'; rows: number; columns: number };
-export type SlideInspector = 'properties' | 'objects' | 'reading-order' | 'comments' | 'animation' | 'diagram';
+export type SlideInspector = 'background' | 'properties' | 'objects' | 'reading-order' | 'comments' | 'animation' | 'diagram';
 
 export function mountSlideDrawingTool(paper: HTMLElement, size: { width: number; height: number }, signal: AbortSignal,
   tool: () => SlideDrawingTool | undefined,

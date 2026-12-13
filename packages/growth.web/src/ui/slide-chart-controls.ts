@@ -138,7 +138,8 @@ export function mountSlideChartControls(app: Workbench, node: HTMLElement, surfa
   const focus = (region: ChartRegion) => {
     const { target } = region;
     const current = selection.current();
-    const next = target.kind === 'point'
+    const next = !selection.active() && (target.kind === 'point' || target.kind === 'series')
+      ? { kind: 'area' as const } : target.kind === 'point'
       && (!current || current.seriesIndex !== target.seriesIndex || current.kind !== 'series' && current.kind !== 'point')
       ? { kind: 'series' as const, seriesIndex: target.seriesIndex } : target;
     selection.select(next);

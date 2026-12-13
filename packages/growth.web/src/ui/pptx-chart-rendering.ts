@@ -134,14 +134,23 @@ export function paintPptxChart(
   const mapY = (value: number) => bottom - ratio(value) * (bottom-top);
   const mapX = (index: number) => left + step * (index+.5);
   const linePlot = appearance.plot === 'line';
+  const models = records(appearance.series);
   const ink = (index: number) => {
     const source = series[index]!.paletteIndex;
+    if (appearance.style === 11 || appearance.style === 27) {
+      const base = (solidColor(theme.accent1) || colors[0]!).slice(1);
+      const amount = Math.min(.75, source * .36);
+      return '#' + [0, 2, 4].map(at => Math.round(parseInt(base.slice(at, at + 2), 16) * (1 - amount)
+        + 255 * amount).toString(16).padStart(2, '0')).join('');
+    }
+    const explicit = solidColor(models.find(s => s.index === series[index]!.index)?.fillColor);
+    if (explicit) return explicit;
     return palette.length ? palette[source % palette.length]!
       : solidColor(theme['accent' + (source % colors.length + 1)]) || colors[source % colors.length]!;
   };
   const fill = (index: number, from: number, to: number) => {
     const color = ink(index);
-    if (appearance.style !== 26 || Math.abs(to-from) < 1) return color;
+    if ((appearance.style !== 26 && appearance.style !== 27) || Math.abs(to-from) < 1) return color;
     const gradient = context.createLinearGradient(0,from,0,to);
     gradient.addColorStop(0,color);
     const hex = color.slice(1);
@@ -181,7 +190,6 @@ export function paintPptxChart(
     context.fillText(Number(value.toPrecision(4)).toString(),left - 5,y + 3);
   }
   scene?.push({ target: { kind: 'axis', axis: 'value' }, box: { x: left - 37, y: top - 5, width: 37, height: bottom - top + 10 } });
-  const models = records(appearance.series);
   const labels: { x: number; y: number; text: string; max: number; align: CanvasTextAlign; layout: unknown; target: ChartElement }[] = [];
   const pointRegions: ChartRegion[] = [];
   const barWidth = Math.min(65,step * .76 / series.length);
@@ -208,8 +216,8 @@ export function paintPptxChart(
       const y = mapY(value);
       const zero = mapY(logarithmic ? min : Math.max(0,min));
       const x = mapX(index) + (linePlot ? 0 : (i - (series.length-1)/2) * barWidth);
-      context.fillStyle = fill(i,zero,y);
       const pointIndex = Array.isArray(dominant?.indices) ? dominant.indices[index] ?? index : index;
+      context.fillStyle = solidColor(object(dominant?.pointColors)[pointIndex]) || fill(i,zero,y);
       let region: ChartBox;
       if (linePlot) {
         const marker = object(dominant?.marker);

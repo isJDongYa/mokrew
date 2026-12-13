@@ -104,7 +104,7 @@ export async function checkPptxPathEditingDesktop(context) {
   const selected = await hitShape('4');
   await mouse('mousePressed', selected);
   await mouse('mouseReleased', selected);
-  await tab('对象格式');
+  await tab('绘图工具');
   await openSlidePathPointTool(context);
   await wait(point('0:0:0'), 'paint independent vertex controls in the desktop app');
   assert.equal(await count(), 1, 'an end vertex only shows the applicable handle');

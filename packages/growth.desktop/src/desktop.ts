@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { storagePaths } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
@@ -101,6 +101,40 @@ async function launch(): Promise<void> {
     })().finally(() => { closingFiles = undefined; });
     return closingFiles;
   };
+  // Only the requesting workbench's main frame can consume this short-lived
+  // intent. A separate native confirmation precedes either video source.
+  const recordingIntent = new WeakMap<BrowserWindow, { mode: 'show' | 'screen'; expires: number }>();
+  ipcMain.handle('mokrew/presentation-recording', (event, mode: unknown) => {
+    const owner = authorize(event);
+    if (mode !== 'show' && mode !== 'screen') throw new Error('无效的录制来源');
+    recordingIntent.set(owner, { mode, expires: Date.now() + 5000 });
+  });
+  primary.webContents.session.setDisplayMediaRequestHandler((request, respond) => {
+    const owner = [primary, localFileWindow].find(candidate => candidate && !candidate.isDestroyed()
+      && candidate.webContents.mainFrame === request.frame);
+    const valid = () => owner && !owner.isDestroyed() && request.frame && !request.frame.detached
+      && owner.webContents.mainFrame === request.frame && !request.frame.parent
+      && request.frame.url.startsWith(origin + '/');
+    const intent = owner && recordingIntent.get(owner);
+    if (owner) recordingIntent.delete(owner);
+    if (!owner || !intent || !valid() || intent.expires < Date.now() || !request.userGesture
+      || request.audioRequested || !request.videoRequested) { respond(null); return }
+    void (async () => {
+      const show = intent.mode === 'show';
+      const sources = show ? [] : await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+      if (!valid() || !show && !sources.length) return null;
+      const choice = await dialog.showMessageBox(owner, {
+        type: 'question', title: show ? '演讲实录' : '屏幕录制',
+        message: show ? '允许录制此窗口中的放映区域？' : '选择要分享的屏幕',
+        detail: show ? '停止放映时结束录制，可预览、保存或放弃。' : '下一步会预览整个所选屏幕。确认区域并开始后才会录制。',
+        buttons: show ? ['取消', '允许录制放映'] : ['取消', ...sources.map(s => s.name)],
+        cancelId: 0, defaultId: 0, noLink: true,
+      });
+      if (!valid() || choice.response < 1) return null;
+      const video = show ? request.frame : sources[choice.response - 1];
+      return video ? { video } : null;
+    })().then(respond, () => respond(null));
+  });
   ipcMain.handle('mokrew/presentation-displays', event => {
     const owner = authorize(event);
     const active = screen.getDisplayMatching(owner.getBounds()).id;

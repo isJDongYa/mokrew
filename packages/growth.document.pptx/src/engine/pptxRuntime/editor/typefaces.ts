@@ -1,14 +1,14 @@
 // @ts-nocheck
-import { pptxTypefaceAttribute, pptxTypefaceKey } from '../ast/typefaces.js';
+import { pptxMatchesTypeface, pptxTypefaceAttribute, pptxTypefaceKey } from '../ast/typefaces.js';
 import { copyPptxThemeProjection } from '../presentation/drawingModel.js';
 
 const FONT_FIELDS = new Set(['fontFamily', 'resolvedFontFamily', 'bulletFont']);
 const PRESERVE = new Set(['meta', 'placeholderSources', 'sourceAnchor', 'embeddedFonts', 'package', 'relationshipSets']);
 
 export function replacePptxAstTypefaces(ast, command) {
-  const from = pptxTypefaceKey(fontName(command.from));
+  const from = command.all === true ? null : pptxTypefaceKey(fontName(command.from));
   const to = fontName(command.to);
-  const apply = family => typeof family === 'string' && family !== to && pptxTypefaceKey(family) === from ? to : family;
+  const apply = family => typeof family === 'string' && family !== to && pptxMatchesTypeface(family, from) ? to : family;
   const visited = new WeakMap();
   const map = (value, fontMap = false) => {
     if (fontMap && typeof value === 'string') return apply(value);
@@ -45,7 +45,7 @@ export function replacePptxAstTypefaces(ast, command) {
     authoredTypefaces: map(ast.authoredTypefaces, true),
   };
   if (!Object.entries(next).some(([key, value]) => ast[key] !== value)) return undefined;
-  return { ...next, command: { kind: command.kind, from, to } };
+  return { ...next, command: { kind: command.kind, ...(from === null ? { all: true } : { from }), to } };
 }
 
 function fontName(value) {

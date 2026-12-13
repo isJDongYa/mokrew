@@ -15,6 +15,8 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { openPathPicker } from './path-picker.js';
+import { openSlidePictureCompression } from './slide-picture-compression.js';
+import { openSlideMediaTrim } from './slide-media-trim.js';
 import { createOfficeRibbon, OfficeTools, officeLabel } from './office-ribbon.js';
 import type { Caption } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
@@ -54,7 +56,7 @@ import { sheetRibbon } from './office-sheet.js';
 import { clearSheetSelection, sheetCellMenu, sheetQuickFormat, sheetSelectionStyle } from './sheet-edit-controls.js';
 import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
 import { openPresentationPackageInspection } from './presentation-package-inspection.js';
-import { composeSlideComment, mountSlideCommentMarkers, mountSlideComments } from './slide-comments.js';
+import { composeSlideComment, mountSlideCommentMarkers, mountSlideComments, slideComments } from './slide-comments.js';
 import type { SlideCommentTarget } from './slide-comments.js';
 import { openWorkbookSourceCompatibility } from './workbook-source-compatibility.js';
 import type { SheetAuditAction } from './office-sheet.js';
@@ -74,6 +76,9 @@ import type { SlidePathFocus } from './slide-path-point-controls.js';
 import { openSlideShapeMerge } from './slide-shape-merge.js';
 import type { SlideMergeOperation, SlideMergePreview } from './slide-shape-merge.js';
 import { isSlideLineShape, mountSlideConnectorHandles } from './slide-connector-controls.js';
+import { clearsFinal, compareSlideText, finalCommand, finalPresentation } from './slide-local-review.js';
+import { openSlideRecording } from './slide-recording.js';
+import { openSlideCountdown, slideDisplayPicker } from './slide-show-controls.js';
 import { mountSlidePresenter, selectSlideAudience } from './slide-presenter.js';
 import type { SlideAudience } from './slide-presenter.js';
 import { mountSlideInk, openSlideInkBrush, renderSlideInk, slideInkCommand, slideInkHit } from './slide-ink.js';
@@ -96,7 +101,7 @@ import { openSlideChartData } from './slide-chart-data.js';
 import { slideDrawingTransform, slidePreviewFrame } from './slide-canvas-coordinates.js';
 import { mountSlideTableResize, slideTableResizeCommand, slideTableResizeMinimum } from './slide-table-resize.js';
 import { mountSlideTableRange, paintSlideTableRange, slideTableRange, slideTableRangeCopy } from './slide-table-selection.js';
-import { mountSlideTableTool, type SlideTableTool } from './slide-table-tools.js';
+import { mountSlideTableTool, type SlideTableTool, type TablePen } from './slide-table-tools.js';
 import { mountSlideChartControls } from './slide-chart-controls.js';
 import { chartElementKey, type ChartElement } from './slide-chart-scene.js';
 import { openSlideChartTool, type SlideChartTool } from './slide-chart-tools.js';
@@ -470,6 +475,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   },undefined,'sheet-peer-status');
   sheetPeerStatus.hidden=true;
   const sheetStatusTools = element('div', 'sheet-status-tools');
+  const slideZoomTools = element('div', 'office-slide-view-zoom');
   const slideStatusTools = element('div', 'slide-status-tools office-page-tools');
   sheetDirtyStatus.hidden = sheetStatusTools.hidden = slideDirtyStatus.hidden = slideStatusTools.hidden = true;
   slideDirtyStatus.setAttribute('role', 'status');
@@ -620,6 +626,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let slideSorter: ReturnType<typeof openSlideSorter> | undefined;
   const slideSelectionKey = savedSlide + ':selection';
   let slideInspector: SlideInspector = 'properties';
+  let endBackgroundPreview: (() => void) | undefined;
   let slideInfoExpanded: boolean | undefined;
   let slideObjectList: ReturnType<typeof mountSlideObjectList> | undefined;
   let slideDiagramPane: ReturnType<typeof mountSlideDiagramPane> | undefined;
@@ -634,14 +641,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let editorSlidePreview: {
     kind: 'animation' | 'transition' | 'background' | 'merge'; surface: HTMLElement; controller: AbortController; animationId?: string;
   } | undefined;
+  let showSlideComments = true;
   const slideCommentSelection = { author: '', active: '', showResolved: true };
   const slideCommentMarkerStates = new WeakMap<HTMLElement, string>();
   let slideCell: string | undefined;
   let slideCellEnd: string | undefined;
+  let tablePivot: string | undefined;
   let slideChartElement: ChartElement | undefined;
+  let ribbonSelection = '';
+  let masterReturnTab = 'view';
+  let ribbonInMaster = false;
   const slideChartControls = new WeakMap<HTMLElement, ReturnType<typeof mountSlideChartControls>>();
   const slideMediaSelection = new WeakMap<HTMLElement, (selected: boolean) => void>();
   const slideFreeform = new WeakMap<HTMLElement, ReturnType<typeof mountSlideFreeform>>();
+  let tablePen: TablePen | undefined;
   let slideTableTool: { slideId: unknown; shapeId: string; tool: SlideTableTool } | undefined;
   let stopTableToolOverlay: (() => void) | undefined;
   const slideTableToolMounts = new WeakMap<HTMLElement, (tool: SlideTableTool) => () => void>();
@@ -783,7 +796,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideSummaryStatus, slideDirtyStatus, slideDraftStatus,
     pdfPageStatus, pdfZoomStatus, pdfSelectionStatus, pdfDirtyStatus, sheetPeerStatus, pdfSearchSource, pdfReadingQuality, sourceStatus);
   bar.append(status, sheetStatusTools, slideStatusTools, actions);
-  host.append(reading, ribbon, ruler, workspace, bar);
+  const finalBanner = element('div', 'office-slide-final');
+  finalBanner.hidden = true;
+  const resumeEditing = button(officeLabel(app, ['恢复编辑', 'Resume editing']), () => app.act(async () => {
+    if (document?.mode === 'edit') await applyCommand({ command: finalCommand(false) });
+    else mode.click();
+  }));
+  finalBanner.append(element('span', '', officeLabel(app, ['此演示文稿已标记为定稿', 'This presentation is marked as final'])), resumeEditing);
+  host.append(reading, ribbon, finalBanner, ruler, workspace, bar);
   find.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.isComposing) return;
     event.preventDefault();
@@ -877,6 +897,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return;
       }
       const mutation = obj(data.command);
+      if (document.format === 'pptx' && !data.direction && finalPresentation(obj(snapshot.presentation)) && !clearsFinal(mutation)) {
+        throw new Error(local(['文稿已定稿，请先恢复编辑。', 'Resume editing before changing a final presentation.']));
+      }
       const pdfEdit = document.format === 'pdf' ? obj(data.edit) : undefined;
       if (document.format === 'docx' && wordMailMerge?.previewing && !data.direction) {
         throw new Error(local(['退出合并预览后编辑原文档', 'Exit mail merge preview to edit the source document']));
@@ -885,7 +908,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           && !['word.resolveRevision', 'word.setTrackChanges'].includes(text(mutation.kind))) {
         throw new Error(local(['切换到标记视图后继续编辑正文', 'Switch to All markup to edit the document text']));
       }
-      const usesCommittedRange = ['presentation.formatTextRange', 'presentation.insertTextToken',
+      const usesCommittedRange = ['presentation.formatTextRange', 'presentation.setTextHyperlink', 'presentation.setShapeTextCharacters', 'presentation.insertTextToken',
         'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind))
         || mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts);
       const usesCurrentGeometry = mutation.kind === 'presentation.nudgeShapes'
@@ -1099,6 +1122,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const surface = documentRoot.querySelector('.slide-surface[data-document-page="' + (slide + 1) + '"]');
             focusSlideTableCell(table, surface, rowChange ? position : priorRow || 0, rowChange ? priorColumn || 0 : position);
           }
+        }
+        if (movedSlideCursor && shapeIds.includes(text(mutation.shapeId)) && mutation.kind === 'presentation.splitTableCell'
+          && mutation.rows && mutation.columns && slideCell === mutation.cellId) {
+          const table = shapes.find(({ shape }) => shape.id === mutation.shapeId)?.shape;
+          const [row, col] = text(mutation.cellId).split(':').slice(-2).map(Number);
+          const lastRow = list(table?.rows)[row! + number(mutation.rows) - 1];
+          const end = text(list(lastRow?.cells)[col! + number(mutation.columns) - 1]?.id);
+          if (end && end !== slideCell) setSlideSelection(shapeIds, currentSlideSurface(), slideCell, end);
         }
         if (shapeIds.includes(text(mutation.shapeId)) && mutation.kind === 'presentation.mergeTableCells') {
           const table = shapes.find(({ shape }) => shape.id === mutation.shapeId)?.shape;
@@ -1457,6 +1488,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (copied) await navigator.clipboard.writeText(copied);
   }), 'copy');
   const viewEvents = new AbortController();
+  let displayPicker: HTMLSelectElement | undefined;
   const notesPane = mountSlideNotesPane(app, notes, (slideId, paragraphTexts, expectedParagraphTexts) => applyCommand({
     command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts },
   }), viewEvents.signal);
@@ -1669,6 +1701,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   for (const [action, shortcut] of [[quickSave, 'S'], [undo, 'Z'], [redo, navigator.platform.startsWith('Mac') ? '⇧Z' : 'Y']] as const) {
     action.dataset.hint = action.getAttribute('aria-label') + ' · ' + shortcutPrefix + shortcut;
   }
+  const protectPresentationCopy = () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
+            path => app.openPath(path, tab.workspaceId, undefined, tab), 'pptx');
+        });
   const fileMenu = button(local(['文件', 'File']), event => {
     if (!document) return;
     const item = document;
@@ -1773,12 +1811,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'pptx');
         }),
       }, {
-        label: local(['保护演示文稿副本', 'Protect a presentation copy']), icon: 'lock', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
-            path => app.openPath(path, tab.workspaceId, undefined, tab), 'pptx');
-        }),
+        label: local(['保护演示文稿副本', 'Protect a presentation copy']), icon: 'lock', run: protectPresentationCopy,
       }, {
         label: local(['打包演示文稿依赖', 'Package presentation dependencies']), icon: 'package', run: () => app.act(async () => {
           commitInput();
@@ -1819,7 +1852,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }, undefined, 'office-file-menu');
   fileMenu.append(icon('chevron-down'));
   fileMenu.setAttribute('aria-haspopup', 'menu');
-  const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, undo, redo],
+  const quickPrint = button(local(['打印', 'Print']), () => app.act(printDocument), 'printer');
+  const quickPreview = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'file-search');
+  const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, quickPrint, quickPreview, undo, redo],
     () => document?.format === 'docx' ? 'word' : document?.format === 'xlsx' ? 'sheet' : document?.format === 'pptx' ? 'slide'
       : document?.format === 'pdf' ? 'pdf' : undefined);
   const tools = new OfficeTools(app, async native => {
@@ -1856,7 +1891,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const cellId = ['presentation.formatTextRange', 'presentation.clearTextFormatting', 'presentation.setParagraphProperties'].includes(text(native.kind))
       ? text(native.cellId) : '';
-    const characterFormat = native.kind === 'presentation.formatTextRange' || native.kind === 'presentation.clearTextFormatting';
+    const characterFormat = ['presentation.formatTextRange', 'presentation.clearTextFormatting',
+      'presentation.setTextHyperlink', 'presentation.setShapeTextCharacters'].includes(text(native.kind));
     const paragraphFormat = native.kind === 'presentation.setParagraphProperties';
     const objectFormat = native.kind === 'presentation.addAnimation' || native.kind === 'presentation.setShapeTransform';
     const sameCell = () => native.slideId === currentSlide().id && native.shapeId === shapeIds[0] && shapeIds.length === 1 && slideCell === cellId;
@@ -1885,7 +1921,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (typeof requested.start === 'number' && requested.start === requested.end) return;
     }
     if (paragraphFormat && range) native = { ...native, range };
-    if (cellId || characterFormat || (paragraphFormat || objectFormat) && editor) await commitInput(true);
+    if (cellId || characterFormat || (paragraphFormat || objectFormat) && editor || native.kind === 'presentation.setCustomProperty') {
+      await commitInput(true);
+    }
     await applyCommand({ command: native });
     if (!range || disposed || document?.mode !== 'edit' || pageChoice !== slidePageChoice || selectionChoice !== slideSelectionChoice
       || native.slideId !== currentSlide().id || native.shapeId !== shapeIds[0] || slideCell !== restoreCell) return;
@@ -2183,6 +2221,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const slideNotesButton = button(local(['显示讲者备注', 'Show speaker notes']), () => toggle('notes'), 'notebook-pen');
   slideNotesButton.setAttribute('aria-controls', notes.id);
   const slideCopyReads = button(local(['按阅读顺序复制', 'Copy in reading order']), copySlideReadingOrder, 'copy');
+  const slideStatusSorter = button(local(['幻灯片浏览', 'Slide sorter']), showSlideSorter, 'layout-grid');
+  const slideStatusStart = button(local(['放映起点', 'Start show options']), event =>
+    app.popups.menu(event.currentTarget as HTMLElement, [
+      { label: local(['从头放映', 'From beginning']), icon: 'play', run: () => presentSlides('beginning') },
+      { label: local(['从当前页放映', 'From current slide']), icon: 'presentation', run: () => presentSlides('current') },
+    ]), 'chevron-down');
+  slideStatusStart.setAttribute('aria-haspopup', 'menu');
   const slideReadPresent = button(local(['从当前页放映', 'From current slide']), () => presentSlides('current'), 'presentation');
   const slideReviewButton = button(local(['批注窗格', 'Comments pane']), () => toggleSlideInspector('comments'), 'message-square');
   const slideFullScreen = button(local(['全屏阅读', 'Full-screen reading']), () => app.act(async () => {
@@ -2254,6 +2299,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return true;
   }
   function syncDisplay(): void {
+    finalBanner.hidden = document?.format !== 'pptx' || !finalPresentation(obj(snapshot.presentation));
+    resumeEditing.hidden = document?.mode !== 'edit';
     const edit = document?.mode === 'edit';
     const masterView = edit && document?.format === 'pptx' && slideMasterSelection;
     const closeNavigation = navigationTitle.querySelector('button');
@@ -2703,6 +2750,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const pages = list(base.slides);
     return { pages, signature: slideRosterSignature(pages.map(page => text(page.id)), list(base.sections)) };
   }
+  function comparePresentation(anchor: HTMLElement) {
+    const target = captureSlideOverlay(anchor);
+    if (!target || !document) return;
+    chooseFile(['选择对照演示文稿', 'Choose comparison presentation'], anchor, ['pptx'], async file => {
+      const view = 'presentation-import-source';
+      const { content } = await get({ view, dataBase64: file.base64 }, viewEvents.signal);
+      try {
+        target.check();
+        compareSlideText(app, obj(snapshot.presentation), obj(content.presentation), file.name, viewEvents.signal, (page, id) => {
+          openPage?.(page);
+          if (id === 'page' || id === 'notes') return;
+          requestAnimationFrame(() => {
+            if (slide + 1 === page && slideTargets(list(currentSlide().elements)).some(({ shape }) => shape.id === id)) {
+              setSlideSelection([id], currentSlideSurface());
+              syncRibbon();
+            }
+          });
+        });
+      } finally {
+        if (content.sourceToken) void get({ view, sourceToken: content.sourceToken, release: true }).catch(() => {});
+      }
+    });
+  }
+
   function importSlidesFromFile(anchor: HTMLElement): void {
     const target = captureSlideOverlay(anchor);
     if (!target || !document) return;
@@ -2796,7 +2867,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     if (document?.format !== 'pptx') return;
     slideCompanion = openSlideCompanion(app, {
-      source: slideViewSource, active: slide + 1, key: savedSlide, parent: viewEvents.signal,
+      source: slideViewSource, active: slide + 1, workspace, key: savedSlide, parent: viewEvents.signal,
       canvas: index => {
         const base = obj(snapshot.presentation);
         return slideCanvas(base, list(base.slides)[index]!, true);
@@ -3021,6 +3092,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (brush) documentRoot.dataset.slideBrush = brush.kind;
     else delete documentRoot.dataset.slideBrush;
     syncRibbon();
+    // Replacing the ribbon removes its focused button. Keep tool shortcuts inside the editor.
+    if ((drawing || brush) && surface && !host.contains(window.document.activeElement)) {
+      surface.tabIndex = -1;
+      surface.focus({ preventScroll: true });
+    }
   }
 
   function stopSlideTableTool(): void {
@@ -3423,7 +3499,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function syncSlideCommentMarkers(): void {
     const visible = document?.format === 'pptx' && !slideMasterSelection
       && (document.mode === 'edit' || slideInspector === 'comments' && !properties.hidden);
-    documentRoot.toggleAttribute('data-slide-comment-markers', visible);
+    documentRoot.toggleAttribute('data-slide-comment-markers', visible && showSlideComments);
     if (!visible) return;
     const slides = list(obj(snapshot.presentation).slides);
     for (const surface of documentRoot.querySelectorAll<HTMLElement>('.slide-surface[data-document-page]')) {
@@ -3456,7 +3532,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     } else if (document?.mode === 'edit' && surface) {
       setSlideSelection([], surface);
     }
-    renderInspector();
+    if (document?.mode === 'edit') syncRibbon();
+    else renderInspector();
     const card = inspector.querySelector<HTMLElement>('[data-slide-comment="' + CSS.escape(key) + '"]');
     card?.scrollIntoView({ block: 'nearest' });
     if (focusCard) card?.focus({ preventScroll: true });
@@ -3506,6 +3583,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return Boolean(slideFormattingInput && window.document.activeElement === slideFormattingInput.field && slideFormattingInput.valid());
   }
   function syncRibbon(): void {
+    finalBanner.hidden = document?.format !== 'pptx' || !finalPresentation(obj(snapshot.presentation));
+    resumeEditing.hidden = document?.mode !== 'edit';
     syncSlideSummary();
     if (!wordAssistance.pane.hidden) wordAssistance.update();
     if (slideFormattingPopup && !slideFormattingPopup.valid()) {
@@ -3515,6 +3594,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (slideChartDataPopup && !slideChartDataPopup.valid()) slideChartDataPopup.dismiss();
     if (slideChartToolPopup && !slideChartToolPopup.valid()) slideChartToolPopup.dismiss();
     if (!document || document.mode !== 'edit') return;
+    quickPrint.hidden = quickPreview.hidden = document.format !== 'pptx';
     undo.disabled = !document.canUndo;
     redo.disabled = !document.canRedo;
     const formattingKey = slideFormattingTargetKey();
@@ -3719,13 +3799,66 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const presentation = obj(snapshot.presentation);
             const part = kind === 'notes' ? list(presentation.notesMasters)[0]
               : kind === 'handout' ? list(presentation.handoutMasters)[0] : obj(current.master);
+            masterReturnTab = officeRibbon.activeTab() === 'design' ? 'design' : 'view';
             switchSlideMaster(text(part?.partPath));
           }, toggleSlideInspector,
           { copy: copySlideSelection, cut: cutSlideSelection, paste: pasteSlideSelection,
             text: Boolean(currentSlideInlineEditor() || slideCell), pages: Boolean(clipboardSlideThumbnail()),
             canCutPages: slidePageSelection.ids.size < list(obj(snapshot.presentation).slides).length, canPaste: !slideMasterSelection },
           { draw: startSlideDrawing, drawing: drawingTool, currentSlide,
+            zoomTools: slideZoomTools, transitionTab: () => officeRibbon.activate('transition'),
+            comments: {
+              selection: slideCommentSelection, visible: showSlideComments,
+              toggle: () => { showSlideComments = !showSlideComments; syncRibbon() },
+              locate: (key, page, target) => {
+                if (properties.hidden || slideInspector !== 'comments') toggleSlideInspector('comments');
+                locateSlideComment(key, page, target, true);
+                officeRibbon.activate('review');
+              },
+              create: anchor => {
+                const slideId = text(current.id);
+                const before = new Set(slideComments(current, slide + 1).map(item => item.key));
+                composeSlideComment(app, anchor, slideId, { shapeId: shapes.length === 1 ? text(shapes[0]?.id) : undefined },
+                  async command => {
+                    await applyCommand({ command });
+                    if (currentSlide().id !== slideId) return;
+                    const added = slideComments(currentSlide(), slide + 1).find(item => !before.has(item.key));
+                    if (added) {
+                      slideCommentSelection.active = added.key;
+                      slideCommentSelection.author = '';
+                      syncRibbon();
+                    }
+                  });
+              },
+            },
+            tablePivot: tablePivot ?? slideCell,
+            selectCells: (first, last) => setSlideSelection(shapeIds, currentSlideSurface(), first, last, undefined, tablePivot ?? slideCell),
+            chartScene: () => {
+              const node = currentSlideSurface()?.querySelector<HTMLElement>('[data-slide-shape="' + CSS.escape(text(shapes[0]?.id)) + '"]');
+              return node ? slideChartControls.get(node)?.entries() ?? [] : [];
+            },
+            selectChartElement: target => setSlideSelection([text(shapes[0]?.id)], currentSlideSurface(), undefined, undefined, target),
+            trimMedia: (anchor, shape, save) => {
+              const frame = selectedMediaFrame();
+              openSlideMediaTrim(view.tools, anchor, shape, signal => prepareSlidePreviewMedia(shape, signal),
+                frame?.querySelector<HTMLMediaElement>('video,audio') ?? undefined, save);
+            },
+            playMedia: () => selectedMediaFrame()?.querySelector<HTMLButtonElement>('.office-slide-media-controls button, .office-slide-play')?.click(),
+            stopAnimation: () => stopSlidePreview('animation'), focusCanvas: () => currentSlideSurface()?.focus({ preventScroll: true }),
+            activeAnimation: activeSlideAnimation, previewAnimation: effect => {
+              if (!effect || effect.id == null) return;
+              activeSlideAnimation = text(effect.id);
+              syncRibbon();
+              previewSlideAnimation(effect);
+            },
             tableTool: slideTableTool?.tool.kind, startTableTool: startSlideTableTool,
+            tablePen, updateTablePen: line => {
+              tablePen = line;
+              if (slideTableTool?.tool.kind === 'border') {
+                stopSlideTableTool();
+                startSlideTableTool({ kind: 'border', line });
+              } else syncRibbon();
+            },
             formatting: {
               valid: validFormatting, settled: scheduleRibbon,
               track: dismiss => { slideFormattingPopup = { dismiss, valid: validFormatting } },
@@ -3810,10 +3943,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             },
             openCompanion: showSlideCompanion, openSorter: showSlideSorter, importFromFile: importSlidesFromFile,
             inspectTiming: () => openSlideTimingInspection(app, scope, text(current.id), viewEvents.signal),
+            displayPicker: displayPicker ??= slideDisplayPicker(app, viewEvents.signal),
+            countdown: () => openSlideCountdown(app, viewEvents.signal, () => {
+              if (document?.format === 'pptx' && !ribbon.hidden) presentSlides('current');
+            }),
+            readMode: () => mode.click(),
+            arrangeViews: () => {
+              showSlideCompanion();
+              slideCompanion?.arrange(workspace);
+            },
             presentOnDisplay: anchor => {
               const target = captureSlideOverlay(anchor);
               if (target) app.act(() => selectSlideAudience(app, anchor, audience => presentSlides('beginning',
-                { audience, restoreFocus: target.restoreFocus }), target));
+                { audience, restoreFocus: target.restoreFocus }), target, displayPicker?.value));
             },
             chartData: editSlideChartData,
             chartTool: showSlideChartTool,
@@ -3821,6 +3963,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               const target = captureSlideOverlay(anchor);
               return target && (() => target.restoreFocus(true));
             },
+            propertiesOpen: show('properties') && slideInspector === 'properties',
+            record: mode => openSlideRecording(app, mode, viewEvents.signal, () => {
+              presentSlides('current', { recording: true });
+              return slideshow;
+            }, downloadOfficeAsset),
+            protectPresentationCopy, comparePresentation,
             rehearse: () => presentSlides('beginning', { rehearsal: true }),
             keepInk: keepSlideInk, toggleKeepInk: () => { keepSlideInk = !keepSlideInk; syncRibbon() },
             exportObject: exportSlideObject, exportSource: exportSlidePictureSource, exportBackground: exportSlideBackground, prepareSvgPaint: prepareSlideSvgPaint,
@@ -3832,6 +3980,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             editNotesPage: editSlideNotesPage, exportSlide: exportCurrentSlideRaster, exportNotes: exportSlideNotesDocument,
             replaceText: showSlideReplacement,
             exportVideo: planSlideVideo,
+            compressPictures: (slideId, ids) => {
+              const revision = document?.revision;
+              const signal = request?.signal;
+              if (!signal || document?.mode !== 'edit') return;
+              openSlidePictureCompression(app, list(obj(snapshot.presentation).slides), slideId, ids, signal,
+                resource => app.api('document.resource', { ...scope, resource, revision }, signal), async commands => {
+                  const state = await app.api<View>('document.status', scope, signal);
+                  if (revision !== state.revision || revision !== document?.revision || state.mode !== 'edit') {
+                    throw new Error(local(['文稿已变化，请重新打开压缩窗口', 'Document changed. Reopen the compression dialog.']));
+                  }
+                  await applyCommand({ command: { kind: 'document.batch', commands } });
+                });
+            },
             removePictureBackground: removeSlidePictureBackground, exportPictureSelection: exportSlidePictureSelection })
       : pdfRibbon(view, snapshot, pdfTarget, exportPdf, pdfReader?.annotations(pdf), pdfReader?.openView, {
         draw: pdfReader?.drawAnnotation,
@@ -3987,7 +4148,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const groups = grouping.ribbon(view);
       if (groups) tabs.push(groups);
     }
-    officeRibbon.update(tabs);
+    let preferred: string | undefined;
+    if (document.format === 'pptx') {
+      const pictures = shapes.length > 1 && shapes.every(shape => shape.type === 'image');
+      const item = (shapes.length === 1 || pictures) && !slideMasterSelection ? shapes[0] : undefined;
+      const selection = item ? JSON.stringify([current.id, item.type, ...shapes.map(shape => shape.id)]) : '';
+      if (ribbonInMaster !== Boolean(slideMasterSelection)) {
+        preferred = slideMasterSelection ? 'slide-master' : masterReturnTab;
+      } else if (item && ribbonSelection !== selection) {
+        if (item.type === 'image') preferred = 'picture';
+        if (item.type === 'chart') preferred = 'chart';
+        if (item.type === 'video' || item.type === 'audio') preferred = 'media';
+      }
+      ribbonSelection = selection;
+      ribbonInMaster = Boolean(slideMasterSelection);
+    }
+    officeRibbon.update(tabs, preferred);
+    if (document.format === 'pptx') syncSlideMediaButton();
     syncPdfSelectionStatus();
     renderInspector();
     syncSlidePreviewControls();
@@ -4065,6 +4242,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       ? ['动画', 'Animations'] : document.format === 'pptx' && !slideMasterSelection && slideInspector === 'objects'
         ? ['选择窗格', 'Selection pane'] : diagramPage ? ['图示文本', 'SmartArt text'] : document.format === 'pdf' && pdfOcrVisible ? ['扫描识别', 'Scan recognition']
         : document.format === 'pdf' && pdfScanVisible ? ['扫描校正', 'Correct scan'] : ['属性', 'Properties']);
+    endBackgroundPreview?.();
+    endBackgroundPreview = undefined;
     inspector.replaceChildren();
     slideObjectList = undefined;
     slideDiagramPane = undefined;
@@ -4192,6 +4371,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return;
       }
       const item = currentSlide();
+      if (slideInspector === 'background' && document.mode === 'edit' && slideContext) {
+        if (heading) heading.textContent = local(['设置背景格式', 'Format background']);
+        endBackgroundPreview = slideContext.background(inspector);
+        return;
+      }
       if (slideInspector === 'diagram') {
         if (!diagramShape) {
           inspector.append(element('p', 'muted', local(['请选择要编辑的图示。', 'Select a SmartArt graphic to edit.'])));
@@ -4257,8 +4441,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           inspector.append(actions);
         }
         mountSlideComments(app, inspector, list(obj(snapshot.presentation).slides), slideCommentSelection, editing, {
-          filter: author => { slideCommentSelection.author = author; renderInspector() },
-          showResolved: visible => { slideCommentSelection.showResolved = visible; renderInspector() },
+          filter: author => { slideCommentSelection.author = author; if (editing) syncRibbon(); else renderInspector() },
+          showResolved: visible => { slideCommentSelection.showResolved = visible; if (editing) syncRibbon(); else renderInspector() },
           locate: locateSlideComment, write: dispatch,
         });
         return;
@@ -4957,7 +5141,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function presentSlides(show: 'beginning' | 'current' | string[],
-    options: { audience?: SlideAudience; rehearsal?: boolean; restoreFocus?: () => void } = {}): void {
+    options: { audience?: SlideAudience; rehearsal?: boolean; recording?: boolean; restoreFocus?: () => void } = {}): void {
     stopSlidePreview();
     if (slideTableTool) {
       stopSlideTableTool();
@@ -4986,7 +5170,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     stage.append(viewport);
     const audience = options.audience;
     const presenter = audience ? mountSlidePresenter(app) : undefined;
-    const keepInk = keepSlideInk && document?.mode === 'edit';
+    const keepInk = !options.recording && keepSlideInk && document?.mode === 'edit';
     const annotations = new Map<string, SlideStroke[]>();
     const undoneAnnotations = new Map<string, SlideStroke[]>();
     let pointerTool: SlidePointerTool | undefined;
@@ -6253,6 +6437,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   }
 
+  function selectedMediaFrame() {
+    return shapeIds.length === 1 ? currentSlideSurface()?.querySelector<HTMLElement>(
+      '[data-slide-shape="' + CSS.escape(shapeIds[0]!) + '"] > .office-slide-media-frame') : undefined;
+  }
+
+  function syncSlideMediaButton() {
+    const button = ribbon.querySelector<HTMLButtonElement>('[data-slide-play-current]');
+    if (!button) return;
+    const frame = selectedMediaFrame();
+    const player = frame?.querySelector<HTMLMediaElement>('video,audio');
+    const playing = player && !player.paused && !player.ended;
+    button.disabled = !frame || Boolean(frame.dataset.slideMediaStatus);
+    button.setAttribute('aria-pressed', String(Boolean(playing)));
+    const name = local(playing ? ['暂停', 'Pause'] : ['播放', 'Play']);
+    button.setAttribute('aria-label', name);
+    button.dataset.hint = name;
+    const label = button.querySelector('.office-action-label');
+    if (label) label.textContent = name;
+  }
+
   function configureSlideMediaPlayer(media: HTMLMediaElement, playback: Fields): void {
     media.volume = typeof playback.volume === 'number' ? Math.min(1, Math.max(0, playback.volume / 100)) : .5;
     media.muted = Boolean(playback.muted);
@@ -6299,6 +6503,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         status.tabIndex = -1;
       }
       region.replaceChildren(cover, status);
+      if (editorNode) syncSlideMediaButton();
       if (focus && accessible) status.focus({ preventScroll: true });
     };
     if (!thumbnail && !resource) unavailable('missing-source');
@@ -6372,6 +6577,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (lifetime.aborted || !region.isConnected) return;
             const trim = obj(shape.mediaTrim);
             configureSlideMediaPlayer(media, playback);
+            if (presenting) {
+              const events = { signal: lifetime };
+              const node = region.closest<HTMLElement>('[data-presentation-shape]');
+              const reset = () => {
+                if (video && playback.fullScreen) node?.classList.remove('slide-media-maximized');
+                if (playback.showWhenStopped === false && playback.autoplay) region.style.visibility = 'hidden';
+                if (playback.rewind && !lifetime.aborted) media.currentTime = number(trim.startMs) / 1000;
+              };
+              media.addEventListener('playing', () => {
+                region.style.visibility = '';
+                if (video && playback.fullScreen) node?.classList.add('slide-media-maximized');
+              }, events);
+              media.addEventListener('ended', reset, events);
+              media.addEventListener('slide-clip-finished', reset, events);
+              if (video && playback.fullScreen) window.addEventListener('keydown', event => {
+                if (event.key !== 'Escape' || !node?.classList.contains('slide-media-maximized')) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                media.pause();
+                node.classList.remove('slide-media-maximized');
+              }, { ...events, capture: true });
+            }
             if (presenting) region.dispatchEvent(new CustomEvent(slideMediaReady, { detail: { media, signal: lifetime } }));
             const range = {
               startMs: number(trim.startMs), endMs: number(trim.endMs), loop: Boolean(playback.loop),
@@ -6389,6 +6616,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (editorControls) {
               editorMedia = media;
               editorControls.bind(media, range, lifetime);
+              for (const event of ['play', 'pause', 'ended']) media.addEventListener(event, syncSlideMediaButton, { signal: lifetime });
               play.remove();
               region.insertBefore(media, editorControls.group);
             } else region.replaceChildren(media);
@@ -6431,6 +6659,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           requestPlayback(false);
         });
       }
+      if (presenting && playback.showWhenStopped === false && playback.autoplay === true) region.style.visibility = 'hidden';
       if (presenting && playback.autoplay === true) {
         const delay = Math.min(2_147_483_647, Math.max(0, number(playback.startDelayMs)));
         const start = window.setTimeout(() => {
@@ -7774,13 +8003,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (slideClipboardEditorCurrent(editor, draft, range)) editor.replace('', range);
   }
 
-  async function pasteSlideText(editor: SlideInlineEditor, range = editor.selection()): Promise<void> {
+  async function pasteSlideText(editor: SlideInlineEditor, range = editor.selection(), mode: SlidePasteMode = 'source'): Promise<void> {
     const draft = editor.paragraphs();
     const source = await readSlideClipboardText();
-    if (slideClipboardEditorCurrent(editor, draft, range)) editor.paste(source, 'source', range);
+    if (slideClipboardEditorCurrent(editor, draft, range) && (source.plain || source.html)) editor.paste(source, mode, range);
   }
 
-  async function pasteSlideSelection(): Promise<void> {
+  async function pasteSlideSelection(mode: SlidePasteMode = 'source'): Promise<void> {
     const thumbnail = clipboardSlideThumbnail();
     if (thumbnail) {
       const { pages, signature } = slideClipboardRoster();
@@ -7789,7 +8018,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return;
     }
     const editor = currentSlideInlineEditor() ?? openClipboardCell();
-    if (editor) await pasteSlideText(editor);
+    if (editor) await pasteSlideText(editor, undefined, mode);
     else if (!slideCell) await pasteSlideObjects();
   }
 
@@ -8603,7 +8832,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       slideDiagramPane.sync(nodeId);
   }
 
-  function setSlideSelection(ids: string[], surface: Element | null, cell?: string, cellEnd?: string, chart?: ChartElement): void {
+  function setSlideSelection(ids: string[], surface: Element | null, cell?: string, cellEnd?: string, chart?: ChartElement, pivot = cell): void {
     foundSlideText = undefined;
     slideTextToolbarFrame.cancel();
     closeSlideTools?.();
@@ -8624,6 +8853,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (slidePathTarget && (ids.length !== 1 || ids[0] !== slidePathTarget.shapeId)) setSlidePathTarget();
     slideCell = cell;
     slideCellEnd = cellEnd;
+    tablePivot = pivot;
     slideChartElement = chart;
     if (slideDiagramSelection && (slideDiagramSelection.slideId !== currentSlide().id || ids.length !== 1
       || ids[0] !== slideDiagramSelection.shapeId)) slideDiagramSelection = undefined;
@@ -9040,6 +9270,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               if (td.isConnected) for (const arrangeTabs of tabs) arrangeTabs();
             };
             renderCell(cellParagraphs);
+            const direction = text(cell.textDirection);
+            if (direction && direction !== 'horizontal') {
+              content.style.writingMode = direction === 'vertical270' || direction === 'mongolianVertical' ? 'vertical-lr' : 'vertical-rl';
+              if (direction === 'vertical270') content.style.transform = 'rotate(180deg)';
+              if (direction.startsWith('wordArt') || direction === 'eastAsianVertical') content.style.textOrientation = 'upright';
+            }
             const valign = text(cell.verticalAlignment);
             if (valign) td.style.verticalAlign = valign;
             if (valign === 'top' || valign === 'bottom') content.style.alignContent = valign === 'top' ? 'start' : 'end';
@@ -10320,7 +10556,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           cancelObsoletePages: !editable,
           rememberSlideViewport: true,
           initialSlideViewport: slideModeViewport,
-          slideWorkspace: editable,
+          slideWorkspace: editable, slideZoomTools: editable ? slideZoomTools : undefined,
           slideSize: { width: (number(size.width) || 12_192_000) / 9525, height: (number(size.height) || 6_858_000) / 9525 },
           beforeSelect: number => {
             const previous = pages[number - 1];
@@ -10388,7 +10624,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const slidePageView = pageTools.querySelectorAll('.page-mode-controls, .slide-zoom-controls');
         if (editable) {
           slideEditPageView.replaceChildren(...slidePageView);
-          slideStatusTools.replaceChildren(...pageTools.querySelectorAll(':scope > .page-controls'), slideEditPageView, slideEditMore);
+          slideStatusTools.replaceChildren(...pageTools.querySelectorAll(':scope > .page-controls'), slideNotesButton, slideReviewButton,
+            slideStatusSorter, slideReadPresent, slideStatusStart, slideEditPageView, slideEditMore);
         } else slideReadPageView.append(...slidePageView, select);
         openPage = jumpToSlide;
         slideViewport = { mode: document.mode, remember: pagesView.rememberViewport, preserve: pagesView.preserveViewport,

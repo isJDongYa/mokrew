@@ -18,7 +18,7 @@ const mode = '.document-mode';
 const save = '.office-quick-actions button[aria-label="保存"]';
 const closeDialog = '.editor-close-dialog[open]';
 const tabTitle = name => '.tab button.title[aria-label=' + JSON.stringify(name) + ']';
-const area = '.document-ribbon [role=tab][aria-label="对象格式"]';
+const area = '.document-ribbon [role=tab][data-office-tab="shape"]';
 const angle = '.form-popover input[aria-label="角度"]';
 const quote = JSON.stringify;
 

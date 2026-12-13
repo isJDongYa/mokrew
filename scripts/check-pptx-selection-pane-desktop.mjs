@@ -124,7 +124,7 @@ export async function checkPptxSmallObjectsDesktop(context) {
   }
   assert.equal((await state()).revision, selected.revision);
   assert.equal((await state()).cursor, selected.cursor);
-  await hit('open shape formatting', tab('对象格式'));
+  await hit('open shape formatting', ribbon + ' [data-office-tab=shape]');
   await hit('remove the selected upper fill', ribbon + ' ' + button('无填充'));
   await until(async () => (await drawing('6')).fill.kind === 'none', 'write native no-fill');
   await painted();
@@ -297,7 +297,7 @@ export async function checkPptxSelectionReorderDesktop(context) {
   await order(originalRoot);
   assert.equal((await overlap()).id, '6');
   await click(choice('5'));
-  await hit('activate object formatting', tab('对象格式'));
+  await hit('activate object formatting', ribbon + ' [data-office-tab=shape]');
   const ribbonLayers = [
     ['上移一层', ['9', '2', '3', '4', '6', '5', '7', '8'], '5'],
     ['下移一层', ['9', '2', '3', '5', '4', '6', '7', '8'], '6'],
@@ -469,7 +469,7 @@ export async function checkPptxSelectionPaneDesktop(context) {
   assert.equal(await evaluate(`${ui(disclosure('43'))}.getAttribute('aria-expanded')`), 'true');
   const originalLayout = (await slide()).layout.partPath;
   await click(choice('66'));
-  await hit('open the selected object formatting tab', tab('对象格式'));
+  await hit('open the selected object formatting tab', ribbon + ' [data-office-tab=shape]');
   await hit('open native layer controls with the selection pane still open', ribbon + ' ' + button('图层顺序'));
   await hit('bring the selected original title to the front', '[role=menuitem][aria-label="置于顶层"]');
   await waitOrder([...nativeInOrder.slice(1), '66']);

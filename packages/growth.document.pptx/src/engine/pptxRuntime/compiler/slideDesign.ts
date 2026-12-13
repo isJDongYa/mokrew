@@ -8,7 +8,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { PPTX_DEFAULT_DESIGN_COLOR_MAP, PPTX_DEFAULT_DESIGN_COLORS, PPTX_DESIGN_MASTER_ID_MIN,
   PPTX_LAYOUT_PLACEHOLDER_TYPES } from '../ast/masterDesign.js';
-import { pptxTypefaceAttribute, pptxTypefaceKey, pptxTypefacePart, pptxTypefaceRoot } from '../ast/typefaces.js';
+import { pptxMatchesTypeface, pptxTypefaceAttribute, pptxTypefaceKey, pptxTypefacePart, pptxTypefaceRoot } from '../ast/typefaces.js';
 import {
   allocateRelationshipId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
   insertElementAt, relativeTarget, relationshipPart, removeNode, requiredShape, root, shapeIdentity, slideEditContext,
@@ -331,7 +331,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
   }
 
   function replacePresentationFonts() {
-    const from = pptxTypefaceKey(validatedName(command.from));
+    const from = command.all === true ? null : pptxTypefaceKey(validatedName(command.from));
     const destination = validatedName(command.to);
     for (const part of previous.keys()) {
       if (!pptxTypefacePart(part, ooxmlContentTypeForPart(packageModel.contentTypes, part))) continue;
@@ -341,7 +341,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       let changed = false;
       for (const element of allDescendants(parent)) {
         const family = pptxTypefaceAttribute(element)?.value;
-        if (family !== undefined && pptxTypefaceKey(family) === from) {
+        if (family !== undefined && pptxMatchesTypeface(family, from)) {
           changed = set(element, 'typeface', destination) || changed;
         }
       }

@@ -234,7 +234,7 @@ export async function checkPptxSlideSwitchCropDesktop(context) {
   const overlay = picture + ' .office-slide-crop-box';
   const controls = '.office-slide-quick-tools[aria-label="图片裁剪操作"]';
   await hit('select the rotated native picture', picture);
-  await hit('open native picture tools', '.document-ribbon [role=tab][aria-label="图片格式"]');
+  await hit('open native picture tools', '.document-ribbon [role=tab][aria-label="图片工具"]');
   await hit('enter the live canvas crop overlay', '.document-ribbon button[aria-label="在画布上裁剪"]:not(:disabled)');
   const handle = overlay + ' button[data-x="right"][data-y="center"]';
   const point = await mousePoint(handle);

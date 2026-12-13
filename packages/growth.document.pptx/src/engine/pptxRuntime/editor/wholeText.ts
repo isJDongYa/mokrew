@@ -1,6 +1,5 @@
 // @ts-nocheck
-import { createHash } from 'node:crypto';
-import { validateSafePptxHyperlinkTarget } from '../presentation/editorTextTransition.js';
+import { pptxTextLinks } from './textHyperlinks.js';
 import { validateParagraphs, replaceTextBodyParagraphs, createTextBody } from '../presentation/editorXmlSupport.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
 import { editPptxAstTextRange, textMarkupProfile } from './textRange.js';
@@ -10,31 +9,8 @@ import { editPptxAstTextRange, textMarkupProfile } from './textRange.js';
 export function planWholeText(ast, slide, input, entries) {
   const profile = textMarkupProfile(ast);
   const part = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
-  const source = ast.importedRelationships?.[part] ?? ast.source.relationshipSets.find(set => set.sourcePart === part)?.relationships ?? [];
-  const links = { ...ast.textLinks?.[slide.id] };
-  const byId = new Map([...source, ...Object.values(links)].map(link => [link.id, link]));
+  const { linkFor, links } = pptxTextLinks(ast, slide, part, profile);
   let assets = ast.textPictureAssets;
-  function linkFor(value) {
-    if (!value || typeof value !== 'object' || !['internal', 'external'].includes(value.kind)
-      || typeof value.target !== 'string' || !value.target.trim()) throw new TypeError('Invalid PPTX text hyperlink');
-    const { target, kind, relationshipId } = value;
-    const matches = link => kind === 'external'
-      ? link?.type.endsWith('/hyperlink') && link.targetMode === 'External' && link.target === target
-      : link?.type.endsWith('/slide') && link.targetMode === 'Internal' && link.resolvedTarget === target;
-    if (relationshipId !== undefined || kind === 'internal') {
-      if (!matches(byId.get(relationshipId))) throw new Error('PPTX text hyperlink relationship is stale or mismatched');
-      return { kind, target, relationshipId };
-    }
-    validateSafePptxHyperlinkTarget(target);
-    const existing = [...byId.values()].find(matches);
-    if (existing) return { kind, target, relationshipId: existing.id };
-    const stem = 'rIdMokrewLink' + createHash('sha256').update(target).digest('hex').slice(0, 24);
-    let id = stem;
-    for (let i = 1; byId.has(id); i++) id = stem + '_' + i;
-    links[id] = { id, type: profile.relationshipAttributes + '/hyperlink', targetMode: 'External', target };
-    byId.set(id, links[id]);
-    return { kind, target, relationshipId: id };
-  }
   function imageFor(image) {
     const { kind, resourceId, partPath, ...input } = image;
     if (input.relationshipId && input.dataBase64 === undefined) delete input.mimeType;

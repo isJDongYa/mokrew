@@ -236,3 +236,75 @@ test('Import | re-use a donor hyperlink from the current AST before the first ex
     return deck(s).slides.map(p => [p.id, p.partPath]);
   });
 });
+
+test('IN-07 range links and object actions are independent in the editor and agent AST', () => {
+  const d = fixture('07');
+  const target = { ...first, shapeId: '2' };
+  const range = { start: 9, end: 16 };
+  const hyperlink = { kind: 'external', target: 'https://example.com/station' };
+  const action = { kind: 'external', target: 'https://example.org/slide' };
+  edit(d, 'setTextHyperlink', { ...target, range, hyperlink });
+  edit(d, 'setShapeAction', { ...target, action });
+  const read = s => view(s, { scope: 'text', ...target, paragraph: 0 }).runs.items;
+  const project = s => [shape(s, '2').clickAction.target, read(s).map(r => [r.text, r.hyperlink?.target])];
+  assert.deepEqual(project(d), [action.target, [['Editable ', undefined], ['station', hyperlink.target], [' table', undefined]]]);
+  const check = open('station.pptx', d.serialize());
+  assert.deepEqual(project(check), project(d));
+  check.close();
+  const before = d.ast();
+  assert.throws(() => d.apply({ kind: 'presentation.setTextHyperlink', ...target, range,
+    hyperlink: { kind: 'external', target: 'javascript:alert(1)' } }));
+  assert.equal(d.ast(), before);
+  edit(d, 'setTextHyperlink', { ...target, range, hyperlink: null });
+  assert.ok(read(d).every(run => !run.hyperlink));
+  verify(d, project);
+});
+
+test('DS-07 master graphics can be hidden on one slide independently of backgrounds and slide content', () => {
+  const d = fixture('54');
+  const snapshot = s => deck(s).slides.map(page => [page.showMasterShapes,
+    page.inheritedElements.filter(e => e.inheritedFrom === 'master').map(e => e.id), page.background?.fill?.color,
+    page.elements.map(e => e.id)]);
+  const before = snapshot(d);
+  assert.ok(before[0][1].length);
+  edit(d, 'setSlideMasterShapes', { ...first, showMasterShapes: false });
+  const after = snapshot(d);
+  assert.deepEqual(after, [[false, [], ...before[0].slice(2)], ...before.slice(1)]);
+  verify(d, snapshot);
+});
+
+test('DS-05 unify presentation typefaces while retaining theme role references', () => {
+  const d = fixture('54');
+  const names = s => [...new Set(s.ast().authoredTypefaces)].sort();
+  const references = names(d).filter(name => name.startsWith('+'));
+  assert.ok(names(d).length > references.length + 1);
+  edit(d, 'replacePresentationFonts', { all: true, to: 'Verdana' });
+  assert.deepEqual(names(d).filter(name => name.startsWith('+')), references);
+  assert.ok(names(d).includes('Verdana'));
+  verify(d, names);
+});
+
+test('CH-03 and CH-05 point formatting round-trips without changing the sibling series or column conversion data', async () => {
+  const d = fixture('07');
+  const target = { slideId: '257', shapeId: '5' };
+  const chart = s => shape(s, '5', 1);
+  const before = chart(d);
+  const data = s => chart(s).series.map(({ name, categories, values }) => [name, categories, values]);
+  const point = { ...target, seriesIndex: 1, pointIndex: 0 };
+  assert.ok(before.canChangeChartType);
+  edit(d, 'setChartElementFill', { ...point, color: '#ba1478' });
+  assert.deepEqual(chart(d).chartAppearance.series[1].pointColors, { 0: '#BA1478' });
+  const marked = open('colored.pptx', d.serialize());
+  assert.deepEqual(chart(marked).chartAppearance.series, chart(d).chartAppearance.series);
+  assert.equal((await marked.validateSchema({ part: before.partPath })).issueCount, 0);
+  marked.close();
+  edit(d, 'setChartElementFill', { ...point, color: null });
+  assert.deepEqual(chart(d).chartAppearance.series, before.chartAppearance.series);
+  edit(d, 'setChartType', { ...target, chartType: 'line' });
+  assert.equal(chart(d).chartType, 'line');
+  assert.deepEqual(chart(d).series, before.series);
+  assert.deepEqual(chart(d).chartAppearance.legend, before.chartAppearance.legend);
+  const validation = await d.validateSchema({ part: before.partPath });
+  assert.equal(validation.issueCount, 0, JSON.stringify(validation.issues));
+  verify(d, s => [chart(s).chartType, chart(s).chartAppearance.legend, data(s)]);
+});

@@ -157,6 +157,30 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
 
 export function slideMasterRibbon(view: OfficeView, presentation: Fields, selection: SlideMasterSelection, close: () => void): OfficeTab[] {
   const tools = view.tools;
+  // Build only from master commands. Normal-slide callbacks and their pinned shortcuts must
+  // never survive the change of editing context.
+  const withTabs = (special: OfficeTab): OfficeTab[] => {
+    const closeGroup = special.groups.at(-1)!;
+    const groups = special.groups.slice(0, -1);
+    const disabled = (caption: Caption, glyph: string) => {
+      const control = tools.command(caption, glyph, undefined);
+      control.title = tools.label(['请先关闭母版视图', 'Close master view to use this command']);
+      return tools.group(caption, control);
+    };
+    const regular = [
+      tools.tab('home', ['开始', 'Home'], ...groups),
+      tools.tab('insert', ['插入', 'Insert'], groups.at(-1)!),
+      tools.tab('design', ['设计', 'Design'], ...groups.slice(0, 2)),
+      tools.tab('transition', ['切换', 'Transitions'], disabled(['切换效果', 'Transition effect'], 'layers')),
+      tools.tab('animation', ['动画', 'Animations'], disabled(['添加动画', 'Add animation'], 'sparkles')),
+      tools.tab('show', ['放映', 'Slide show'], disabled(['从当前页放映', 'From current slide'], 'presentation')),
+      tools.tab('review', ['审阅', 'Review'], disabled(['新建批注', 'New comment'], 'message-square')),
+      tools.tab('view', ['视图', 'View'], tools.group(['演示文稿视图', 'Presentation views'],
+        tools.action(['普通', 'Normal'], 'panels-top-left', close, { pressed: false }))),
+      tools.tab('tools', ['工具', 'Tools'], disabled(['导出幻灯片', 'Export slide'], 'download')),
+    ];
+    return [{ ...special, contextual: true }, ...regular.map(tab => ({ ...tab, groups: [...tab.groups, closeGroup] }))];
+  };
   const { master, layout, placeholder, kind: masterKind } = designTarget(presentation, selection);
   const options = master ? masterLayouts(presentation, master) : [];
   const position = options.findIndex(part => part.partPath === layout?.partPath);
@@ -188,7 +212,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
     ]);
     const bounds: Fields = numeric(selectedBounds.width) > 0 && numeric(selectedBounds.height) > 0 ? selectedBounds : initialBounds;
     const fields = boundsFields(bounds);
-    return [tools.tab('slide-master', caption,
+    return withTabs(tools.tab('slide-master', caption,
       tools.group(['占位符', 'Placeholder'], tools.form(['移动占位符', 'Move placeholder'], 'move',
         fields,
         placeholder ? values => masterCommand('setAuxiliaryMasterPlaceholder', {
@@ -211,7 +235,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           ], values => masterCommand('setHandoutPaper', { width: Math.round(Number(values.width) * 914400),
             height: Math.round(Number(values.height) * 914400) }))) ] : []),
       tools.group(['关闭', 'Close'], tools.action(['关闭母版视图', 'Close master view'], 'x', () => close())),
-    )];
+    ));
   }
   const currentName = stringValue(master?.name);
   const renameMaster = !layout && masterPartPath;
@@ -234,7 +258,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
     deleteLayout.setAttribute('aria-description', reason);
     showReferences.setAttribute('aria-haspopup', 'menu');
   }
-  return [tools.tab('slide-master', ['幻灯片母版', 'Slide Master'],
+  return withTabs(tools.tab('slide-master', ['幻灯片母版', 'Slide Master'],
     tools.group(['母版', 'Master'], tools.rows([
       tools.form(['新增母版', 'Add master'], 'plus', named(masterName), ({ name }) => masterCommand('addSlideMaster', { name })),
       tools.form(['复制母版', 'Duplicate master'], 'copy', named(masterName, currentName + tools.label([' 副本', ' Copy'])), masterPartPath
@@ -273,5 +297,5 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
       }) : undefined),
     ])),
     tools.group(['关闭', 'Close'], tools.action(['关闭母版视图', 'Close master view'], 'x', () => close())),
-  )];
+  ));
 }

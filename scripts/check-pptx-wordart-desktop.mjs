@@ -93,7 +93,7 @@ export async function checkPptxWordArtDesktop(context) {
   await evaluate(`${ui(color)}.value = '#005f32'; ${ui(color)}.dispatchEvent(new Event('change', { bubbles: true }))`);
   await until(async () => (await model(3)).textBody.paragraphs[0].runs[0].color === '#005F32', 'native run receives solid ink');
   await raster(plain, [0,95,50]);
-  await tab('对象格式');
+  await tab('绘图工具');
   await form('艺术字变形', { '形态': 'textInflate' });
   await envelope(art(3, 'textInflate'));
   await raster(art(3, 'textInflate'), [0,95,50]);

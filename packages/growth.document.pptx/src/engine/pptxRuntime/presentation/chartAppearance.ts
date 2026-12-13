@@ -8,6 +8,11 @@ export const CHART_DATA_LABEL_XML_FIELDS = { showValue:'showVal',showCategory:'s
   showPercent:'showPercent',showBubble:'showBubbleSize' };
 const DATA_TABLE_FLAGS = { horizontal:'showHorzBorder', vertical:'showVertBorder', outline:'showOutline', keys:'showKeys' };
 const valueOf = (node, child) => attribute(firstChild(node, child), 'val');
+function fillColor(node) {
+  const rgb = firstChild(firstChild(firstChild(node, 'spPr'), 'solidFill'), 'srgbClr');
+  const color = attribute(rgb, 'val');
+  return /^[0-9a-f]{6}$/iu.test(color) ? '#' + color.toUpperCase() : undefined;
+}
 const boolean = value => value == null ? undefined : value === '1' || value === 'true';
 const number = value => value != null && Number.isFinite(Number(value)) ? Number(value) : undefined;
 const compact = object => Object.fromEntries(Object.entries(object).filter(([,value]) => value !== undefined));
@@ -86,7 +91,12 @@ export function readPptxChartAppearance(root, area) {
   const series = pptxChartSeriesNodes(plot).map((element,index) => {
     const labels = firstChild(element,'dLbls');
     const marker = firstChild(element,'marker');
+    const overrides = elementChildren(element,'dPt').flatMap(point => {
+      const index = number(valueOf(point, 'idx')), color = fillColor(point);
+      return color && Number.isInteger(index) ? [[index, color]] : [];
+    });
     return compact({
+      fillColor: fillColor(element), pointColors: overrides.length ? Object.fromEntries(overrides) : undefined,
       index: number(valueOf(element,'idx')) ?? index,
       indices: elementChildren(pointCache(element),'pt').map(node => number(attribute(node,'idx')))
         .filter(value => Number.isSafeInteger(value) && value >= 0).sort((a,b) => a-b),

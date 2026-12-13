@@ -23,7 +23,7 @@ export function applyPptxTimingTreeEdit(context, command, previous) {
     const definition = PPTX_EDITABLE_ANIMATIONS[preset];
     if (!definition) throw new TypeError(`PPTX animation preset is unsupported: ${preset}`);
     const delayMs = command.delayMs === undefined ? 0 : nonnegativeInteger(command.delayMs, 'delayMs');
-    const durationMs = command.durationMs === undefined ? 500 : nonnegativeInteger(command.durationMs, 'durationMs');
+    const durationMs = command.durationMs === undefined ? (preset === 'crawl-in' ? 2500 : 500) : nonnegativeInteger(command.durationMs, 'durationMs');
     const trigger = animationTrigger(command.trigger);
     const mediaBookmarkTrigger = validateAnimationMediaBookmarkTrigger(context, command, trigger);
     const triggerShapeId = animationTriggerShape(context, trigger, command.triggerShapeId);
@@ -92,12 +92,12 @@ function addNativeAnimation(context, animation) {
     { name: ooxmlName('', 'dur', ''), value: String(animation.durationMs) },
     { name: ooxmlName('', 'fill', ''), value: 'hold' },
   ]);
-  const behavior = animation.effect === 'fade'
+  const behavior = animation.effect === 'fade' || animation.filter
     ? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'animEffect', p), [
       { name: ooxmlName('', 'transition', ''), value: animation.presetClass === 'exit' ? 'out' : 'in' },
-      { name: ooxmlName('', 'filter', ''), value: 'fade' },
+      { name: ooxmlName('', 'filter', ''), value: animation.filter ?? 'fade' },
     ], [ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cBhvr', p), [], [behaviorTime(), target()])])
-    : animation.effect === 'color' || animation.effect === 'path'
+    : animation.effect === 'color' || animation.effect === 'path' || ['fly-in', 'crawl-in'].includes(animation.effect)
       ? createSpecialAnimation(context, animation, behaviorTime(), target())
       : ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'set', p), [], [
       ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'cBhvr', p), [], [
@@ -117,7 +117,7 @@ function addNativeAnimation(context, animation) {
       { name: ooxmlName('', 'fill', ''), value: 'hold' },
       { name: ooxmlName('', 'presetID', ''), value: String(animation.presetId) },
       { name: ooxmlName('', 'presetClass', ''), value: animation.presetClass },
-      { name: ooxmlName('', 'presetSubtype', ''), value: '0' },
+      { name: ooxmlName('', 'presetSubtype', ''), value: String(animation.presetSubtype ?? 0) },
       { name: ooxmlName('', 'nodeType', ''), value: ANIMATION_TRIGGER_NODE_TYPES[animation.trigger] },
     ], [
       ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'stCondLst', p), [], [
@@ -139,6 +139,20 @@ function createSpecialAnimation(context, animation, time, target) {
   const name = local => ooxmlName(context.slideRoot.name.prefix, local, p);
   const attrs = fields => Object.entries(fields).map(([field, value]) => ({ name: ooxmlName('', field, ''), value }));
   const children = [time, target];
+  if (animation.effect === 'fly-in' || animation.effect === 'crawl-in') {
+    // A vertical entrance changes only ppt_y. Keep the endpoint relative to the
+    // authored shape so resizing or repositioning after insertion still works.
+    const valueAt = (tm, val) => ooxmlElement(name('tav'), attrs({ tm }), [
+      ooxmlElement(name('val'), [], [ooxmlElement(name('strVal'), attrs({ val }))]),
+    ]);
+    children.push(ooxmlElement(name('attrNameLst'), [], [
+      ooxmlElement(name('attrName'), [], [{ kind: 'text', value: 'ppt_y' }]),
+    ]));
+    return ooxmlElement(name('anim'), attrs({ calcmode: 'lin', valueType: 'num' }), [
+      ooxmlElement(name('cBhvr'), attrs({ additive: 'base' }), children),
+      ooxmlElement(name('tavLst'), [], [valueAt('0', '1+#ppt_h/2'), valueAt('100000', '#ppt_y')]),
+    ]);
+  }
   if (animation.effect === 'path') {
     return ooxmlElement(name('animMotion'), attrs({ origin: 'layout', pathEditMode: 'relative', path: animation.effectSettings.motionPath }), [
       ooxmlElement(name('cBhvr'), [], children),

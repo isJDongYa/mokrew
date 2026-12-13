@@ -196,7 +196,7 @@ export async function checkPptxMediaDesktop(context) {
   };
   const selectMedia = async id => {
     await hit('select the native media shape ' + id, active(1) + ' [data-slide-shape="' + id + '"]');
-    await hit('show the media playback ribbon for ' + id, tab('媒体播放'));
+    await hit('show the media playback ribbon for ' + id, ribbon + ' [role=tab][data-office-tab=media]');
   };
   const configure = async (label, values, applied) => {
     await hit('open ' + label, command(label));

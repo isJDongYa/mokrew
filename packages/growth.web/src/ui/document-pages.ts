@@ -83,6 +83,7 @@ type PageListOptions = {
   rememberSlideViewport?: boolean;
   initialSlideViewport?: SlideViewport | null;
   slideWorkspace?: boolean;
+  slideZoomTools?: HTMLElement;
 };
 
 export type SlideViewport = { slideId: string; x: number; y: number };
@@ -124,7 +125,7 @@ export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage:
 
 function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement, storage: string,
   dimensions: () => { width: number; height: number; gap?: number; inset?: number },
-  apply: (scale: number, point?: ZoomPoint) => void, signal: AbortSignal, paper = false) {
+  apply: (scale: number, point?: ZoomPoint) => void, signal: AbortSignal, paper = false, ribbon?: HTMLElement) {
   type Zoom = 'width' | 'page' | 'natural' | number;
   const saved = localStorage.getItem(storage);
   const savedNumber = Number(saved);
@@ -140,6 +141,14 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   const page = button(app.tr('fitPage'), () => change('page'), 'maximize-2');
   const actual = button(app.tr('actualSize'), () => change(100), 'ratio');
   tools.append(smaller, field, larger, width, page, actual);
+  const upper = ribbon ? input(officeLabel(app, ['显示比例', 'Zoom percentage'])) : undefined;
+  const fit = ribbon ? button(officeLabel(app, ['适应窗口', 'Fit to window']), () => change('page'), 'maximize-2') : undefined;
+  if (upper && fit) {
+    upper.dataset.officeCommand = upper.getAttribute('aria-label')!;
+    fit.dataset.officeCommand = fit.getAttribute('aria-label')!;
+    ribbon!.replaceChildren(upper, fit);
+  }
+  const fields = upper ? [field, upper] : [field];
   const slider = paper ? undefined : input(officeLabel(app, ['幻灯片缩放滑杆', 'Slide zoom slider']), '', 'range');
   if (slider) {
     slider.min = '10';
@@ -207,7 +216,8 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
       : mode === 'natural' ? Math.min(1, fitWidth) : mode / 100;
     apply(scale, point);
     const displayed = Math.round(scale * 100) + '%';
-    if (document.activeElement !== field) field.value = displayed;
+    for (const control of fields) if (document.activeElement !== control) control.value = displayed;
+    fit?.setAttribute('aria-pressed', String(mode === 'page'));
     if (slider) {
       slider.value = String(Math.round(scale * 100));
       slider.setAttribute('aria-valuetext', displayed);
@@ -224,12 +234,14 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
       localStorage.setItem(storage, String(mode));
     }
     resize(point);
-    field.value = Math.round(scale * 100) + '%';
+    for (const control of fields) control.value = Math.round(scale * 100) + '%';
   }
-  field.addEventListener('change', () => change(Number(field.value.replace(/\s*%$/u, ''))));
-  field.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
-  });
+  for (const control of fields) {
+    control.addEventListener('change', () => change(Number(control.value.replace(/\s*%$/u, ''))));
+    control.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); control.blur() }
+    });
+  }
   const observer = new ResizeObserver(() => resize());
   observer.observe(viewport);
   signal.addEventListener('abort', () => observer.disconnect(), { once: true });
@@ -595,7 +607,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   const zoomKey = options.modeKey.replace(/:edit-mode$/u, ':mode');
   if (options.slideSize) {
     resizeSlides = mountPageZoom(app, viewport, toolbar, zoomKey + ':slide-zoom',
-      () => ({ ...options.slideSize!, inset: options.slideWorkspace ? slideWorkspaceInset : 0 }), resizeSlide, options.signal);
+      () => ({ ...options.slideSize!, inset: options.slideWorkspace ? slideWorkspaceInset : 0 }), resizeSlide, options.signal, false, options.slideZoomTools);
   } else if (options.papers) {
     const papers = options.papers;
     const widest = papers.reduce((maximum, paper) => Math.max(maximum, paper.width), 1);

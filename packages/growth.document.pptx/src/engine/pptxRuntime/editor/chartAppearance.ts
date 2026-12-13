@@ -46,8 +46,30 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         && Object.entries(layout).every(([field, value]) => previous[field as keyof typeof previous] === value)) return undefined;
       return finish({ ...target, kind: 'chartLayout', layout }, { ...others, ...(layout ? { layout } : {}) });
     }
+    case 'presentation.setChartElementFill': {
+      const { seriesIndex, pointIndex, color } = command;
+      const current = appearance.series.find(series => series.index === seriesIndex);
+      if (!current || appearance.plot !== 'column' || (pointIndex !== undefined && !current.indices.includes(pointIndex))) {
+        throw new Error('Select a column series or data point');
+      }
+      if (color !== null && (typeof color !== 'string' || !/^#[0-9A-F]{6}$/iu.test(color))) throw new TypeError('Expected #RRGGBB');
+      const value = color?.toUpperCase();
+      const { pointColors, fillColor, ...other } = current;
+      if ((pointIndex === undefined ? fillColor : pointColors?.[pointIndex]) === value) return undefined;
+      const colors = { ...pointColors };
+      if (pointIndex !== undefined) {
+        if (value) colors[pointIndex] = value;
+        else delete colors[pointIndex];
+      }
+      const base = pointIndex === undefined ? value : fillColor;
+      const changed = Object.freeze({ ...other, ...(base ? { fillColor: base } : {}),
+        ...(Object.keys(colors).length ? { pointColors: Object.freeze(colors) } : {}) });
+      return finish({ ...target, kind: 'chartElementFill', seriesIndex, pointIndex, color: value ?? null }, {
+        ...appearance, series: Object.freeze(appearance.series.map(series => series === current ? changed : series)),
+      });
+    }
     case 'presentation.setChartStyle': {
-      if (command.style !== 10 && command.style !== 26) throw new TypeError('PPTX chart style must be preset 10 or 26');
+      if (![10, 11, 26, 27].includes(command.style)) throw new TypeError('PPTX chart style must be preset 10, 11, 26 or 27');
       if (!appearance.canSetStyle) throw new Error('PPTX chart uses an alternate style definition');
       if (appearance.style === command.style) return undefined;
       return finish({ ...target, kind: 'chartStyle', style: command.style }, { ...appearance, style: command.style });

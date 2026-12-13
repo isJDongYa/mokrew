@@ -69,7 +69,7 @@ export async function checkPptxPictureCropDesktop(context) {
   const single = { left: 22, top: 12.75, right: 10, bottom: 4 };
   await begin();
   await select(a.id);
-  await choose('图片格式');
+  await choose('图片工具');
   await applyCrop('裁剪', { '左 (%)': single.left, '上 (%)': single.top, '右 (%)': single.right, '下 (%)': single.bottom });
   await realCrop(a.id, -32, 146);
   await saveDocument();
@@ -87,7 +87,7 @@ export async function checkPptxPictureCropDesktop(context) {
   await select(a.id);
   await select(b.id, true);
   const batch = { left: 28, top: 6, right: 14, bottom: 5 };
-  await choose('图片格式');
+  await choose('图片工具');
   await applyCrop('批量裁剪', { '左 (%)': batch.left, '上 (%)': batch.top, '右 (%)': batch.right, '下 (%)': batch.bottom });
   await realCrop(a.id, -46, 171);
   await realCrop(b.id, -46, 171);

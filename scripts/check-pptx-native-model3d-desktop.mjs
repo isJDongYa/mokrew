@@ -54,7 +54,7 @@ export async function checkPptxNativeModel3dDesktop(context) {
     const shape=page(1)+' [data-slide-shape="'+id+'"]';
     await hit('select the model fallback by its actual displayed shape',shape);
     await until(()=>evaluate(`Boolean(${ui(shape+'.office-active-object')})`),'select the authored native model companion');
-    await hit('open native Picture format controls',ribbon+' [role=tab][aria-label="图片格式"]');
+    await hit('open native Picture format controls',ribbon+' [role=tab][aria-label="图片工具"]');
   };
   await resize(1580,970);
   await openOffice(file,page(1));

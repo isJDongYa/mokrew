@@ -1,7 +1,7 @@
 import { button, element, field } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { MenuAction } from './dom.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 import { readWordFieldProfile } from './word-field-profile.js';
 
@@ -69,6 +69,39 @@ const targetsOf = (comment: Fields) => {
 function matches(thread: Review, selection: SlideCommentSelection): boolean {
   return (selection.showResolved || !resolved(thread)) && (!selection.author
     || [thread.comment, ...records(thread.comment.replies)].some(comment => author(comment, thread.modern) === selection.author));
+}
+
+export type CommentRibbon = {
+  selection: SlideCommentSelection;
+  visible: boolean;
+  toggle: () => void;
+  locate: Actions['locate'];
+  create: (anchor: HTMLElement) => void;
+};
+
+export function slideCommentTools(tools: OfficeTools, slides: readonly Fields[], slideId: string, view: CommentRibbon) {
+  const items = slides.flatMap((slide, i) => slideComments(slide, i + 1));
+  const visible = items.filter(item => matches(item, view.selection));
+  const index = visible.findIndex(item => item.key === view.selection.active && item.slideId === slideId);
+  const current = visible[index];
+  const move = (delta: number) => {
+    const start = index >= 0 ? index : delta > 0 ? -1 : 0;
+    const item = visible[(start + delta + visible.length) % visible.length];
+    if (item) view.locate(item.key, item.page, commentTarget(targetsOf(item.comment)[0] ?? {}));
+  };
+  return {
+    create: () => tools.action(['新建批注', 'New comment'], 'message-square-plus', view.create, { disabled: !slideId }),
+    controls: [
+      tools.command(['删除批注', 'Delete comment'], 'trash-2', current ? {
+        kind: current.modern ? 'presentation.deleteModernComment' : 'presentation.deleteComment',
+        slideId, commentId: stringValue(current.comment.id),
+        ...(!current.modern ? { authorId: current.comment.authorId } : {}),
+      } : undefined),
+      tools.action(['上一条批注', 'Previous comment'], 'chevron-left', () => move(-1), { disabled: !visible.length }),
+      tools.action(['下一条批注', 'Next comment'], 'chevron-right', () => move(1), { disabled: !visible.length }),
+      tools.action(['显示批注标记', 'Show comment markers'], 'message-square', view.toggle, { pressed: view.visible }),
+    ],
+  };
 }
 
 function authorSwatch(thread: Review): number {

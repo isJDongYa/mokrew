@@ -134,7 +134,7 @@ export async function checkPptxVisualCropDesktop(context) {
     await wait(shape, 'paint the original picture in the editable slide');
     if (!await evaluate(ui(shape) + '.classList.contains("office-active-object")')) await mouseClick(shape);
     await wait(shape + '.office-active-object', 'select the genuine authored picture');
-    await hit('open the native picture-format ribbon', ribbon + ' [role=tab][aria-label="图片格式"]');
+    await hit('open the native picture-format ribbon', ribbon + ' [role=tab][aria-label="图片工具"]');
     await hit('enter the canvas crop tool', ribbon + ' button[aria-label="在画布上裁剪"]:not(:disabled)');
     await wait(frame, 'show the editable crop frame');
     await until(() => evaluate(ui(art + ' img') + '.naturalWidth > 0'), 'decode the unchanged picture into the crop preview');
@@ -419,7 +419,7 @@ export async function checkPptxCropContrastDesktop(context) {
     const target = page + ' [data-slide-shape=' + JSON.stringify(image.id) + ']';
     await until(() => evaluate('Boolean(' + ui(target) + ')'), 'mount the native picture');
     await mouseClick(target);
-    await hit('open the picture formatting tools', ribbon + ' [role=tab][aria-label="图片格式"]');
+    await hit('open the picture formatting tools', ribbon + ' [role=tab][aria-label="图片工具"]');
     const original = await status();
     await hit('show the crop box for this picture', ribbon + ' button[aria-label="在画布上裁剪"]:not(:disabled)');
     const edge = handle('left', 'center');

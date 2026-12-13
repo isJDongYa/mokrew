@@ -31,11 +31,12 @@ function presentationWindow(app: Workbench, className: string, title: Caption, p
 export function openSlideCompanion(app: Workbench, options: {
   source: () => SlideView;
   active: number;
+  workspace: HTMLElement;
   key: string;
   canvas: (index: number) => HTMLElement;
   render: (index: number, navigate: (index: number) => void, canvas: HTMLElement, signal: AbortSignal) => void | Promise<void>;
   parent: AbortSignal;
-}): SlideViewPanel {
+}): SlideViewPanel & { arrange: (workspace: HTMLElement) => void } {
   const { dialog, name, signal } = presentationWindow(app, 'office-slide-companion', ['演示文稿第二视图', 'Second presentation view'], options.parent);
   const toolbar = element('div', 'office-page-tools office-slide-companion-tools');
   const viewport = element('div', 'document-body office-slide-companion-body');
@@ -69,10 +70,24 @@ export function openSlideCompanion(app: Workbench, options: {
     }).jump;
   }
 
+  const dock = button(officeLabel(app, ['并排查看', 'View side by side']), () => {
+    if (parent) arrange(parent);
+  }, 'columns-2');
+  let parent: HTMLElement | undefined = options.workspace;
+  function arrange(workspace: HTMLElement) {
+    parent = workspace;
+    const split = !dialog.classList.contains('office-slide-docked-view');
+    dialog.classList.toggle('office-slide-docked-view', split);
+    (split ? workspace : document.body).append(dialog);
+    const label = split ? officeLabel(app, ['恢复浮动窗口', 'Restore floating window']) : officeLabel(app, ['并排查看', 'View side by side']);
+    dock.dataset.hint = label;
+    dock.setAttribute('aria-label', label);
+  }
+  dialog.querySelector('header')!.append(element('small', 'muted', officeLabel(app, ['只读', 'Read only'])), dock);
   document.body.append(dialog);
   dialog.show();
   refresh();
-  return { dialog, refresh };
+  return { dialog, refresh, arrange };
 }
 
 export function openSlideSorter(app: Workbench, options: {

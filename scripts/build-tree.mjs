@@ -163,6 +163,7 @@ function build(name) {
     bundleWebEngine(directory, 'tiff-engine');
     bundleWebEngine(directory, 'pptx-picture-batch');
     bundleWebEngine(directory, 'slide-qr-engine');
+    bundleWebEngine(directory, 'slide-chinese-engine');
     bundleWebEngine(directory, 'office-print');
   }
   if (name === '@mokrew/document' && process.platform === 'darwin') {

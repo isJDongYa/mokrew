@@ -121,7 +121,7 @@ export async function checkPptxFreeformDesktop(context) {
   const crossShape = await until(async () => (await native()).elements.find(item => !ids.has(item.id)
     && item.id !== polygon.id && item.name === '自由路径'), 'place a closed freeform for the self-intersection check');
   await clear();
-  await tab('对象格式');
+  await tab('绘图工具');
   await openSlidePathPointTool(context);
   const target = paper + ' [data-slide-shape="' + crossShape.id + '"]';
   const control = target + ' [data-path-point="0:1:0"]';

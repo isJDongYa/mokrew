@@ -34,7 +34,7 @@ export async function checkPptxShapeLinkDesktop(context) {
   const shape = page + ' [data-slide-shape="2"]';
   await until(() => evaluate('Boolean(' + ui(shape) + ')'), 'the linked shape appears in edit mode');
   await mouseClick(shape);
-  await hit('show native drawing actions', '.document-ribbon:not([hidden]) [role=tab][aria-label="对象格式"]');
+  await hit('show native drawing actions', '.document-ribbon:not([hidden]) [role=tab][data-office-tab="shape"]');
   await hit('open the selected shape’s hyperlink dialog', '.document-ribbon:not([hidden]) button[aria-label="对象超链接"]:not(:disabled)');
   await evaluate(`(() => {
     const form = document.querySelector('.form-popover form');

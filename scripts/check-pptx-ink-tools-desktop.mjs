@@ -84,8 +84,8 @@ export async function checkPptxInkToolsDesktop(context) {
   await mouse('mousePressed', beforeSelection);
   await mouse('mouseReleased', beforeSelection);
   assert.equal(await selected(), selectedId);
-  await tab('绘图');
-  await mouseClick(command('墨迹笔'));
+  await tab('审阅');
+  await mouseClick(command('画笔'));
   await until(async () => await root() === 'ink', 'engage the pen without selecting another object');
   const baseline = await status();
   const penBrush = await changeBrush('#2869a8', 6);

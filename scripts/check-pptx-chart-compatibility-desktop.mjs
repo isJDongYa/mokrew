@@ -42,7 +42,7 @@ export async function checkPptxChartCompatibilityDesktop(context) {
     const selection=page(index)+' [data-slide-shape="5"]';
     await hit('select the chart itself',selection);
     await ready(selection+'.office-active-object');
-    await hit('open actual chart object form',ribbon+' [role=tab][aria-label="对象格式"]');
+    await hit('open actual chart object form',ribbon+' [role=tab][data-office-tab="shape"]');
     await hit('set the native chart name',ribbon+' button[aria-label="重命名对象"]:not(:disabled)');
     await valueOf(form+' input[aria-label="名称"]',name);
     await hit('apply the native chart edit',form+' button[type=submit]');

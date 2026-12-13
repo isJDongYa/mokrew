@@ -14,10 +14,11 @@ import {
 } from '../presentation/editorXmlSupport.js';
 import { setPptxTextWarp } from '../presentation/textWarp.js';
 import { patchPptxTextEffect, patchPptxTextScene } from '../presentation/textAppearance.js';
+import { pptxTextLinks } from './textHyperlinks.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
 import { editPptxMathSlot } from './math.js';
 
-const pptxTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.insertTextToken',
+const pptxTextRangeCommands = new Set(['presentation.setTextHyperlink', 'presentation.formatTextRange', 'presentation.insertTextToken',
   'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties',
   'presentation.setMathSlot', 'presentation.setShapeTextCharacters']);
 export const pptxCellTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.clearTextFormatting',
@@ -143,6 +144,23 @@ function applyToRuns(map, range, patch, { breaks = false } = {}) {
   return edited;
 }
 
+function applyHyperlink(body, profile, command, linkFor) {
+  if (!command.range || command.range.start === command.range.end) throw new Error('Select text to change a hyperlink');
+  const map = textMap(body, profile);
+  const range = checkedRange(command.range, map, false);
+  const link = command.hyperlink === null ? undefined : linkFor(command.hyperlink);
+  const properties = link && textCharacterPropertiesElement('rPr', { hyperlink: link }, profile, { hyperlink: true });
+  const click = properties && firstChild(properties, 'hlinkClick');
+  applyToRuns(map, range, run => {
+    if (run.name.localName !== 'r') throw new Error('PPTX links require ordinary text');
+    if (click) formatProperties(run, undefined, {}, profile);
+    const target = firstChild(run, 'rPr');
+    if (!target || (!click && !firstChild(target, 'hlinkClick'))) return false;
+    replaceChildStyle(target, click && cloneOoxmlNode(click), ['hlinkClick'], profile);
+    return true;
+  });
+}
+
 function applyFormatting(map, range, change, profile) {
   assertChanges(change, allowedStyles, 'text character settings');
   if (change.fontSize !== undefined && !(change.fontSize >= 1 && change.fontSize <= 4000)) throw new RangeError('PPTX font size is out of range');
@@ -258,8 +276,12 @@ function replaceParagraphChoice(properties, next, names, following, profile) {
 }
 
 function setParagraphProperties(map, range, change, profile) {
-  assertChanges(change, new Set(['alignment', 'marginLeft', 'indent', 'lineSpacing', 'bullet']), 'paragraph settings');
+  assertChanges(change, new Set(['alignment', 'marginLeft', 'indent', 'lineSpacing', 'bullet', 'level']), 'paragraph settings');
   const attrs = [];
+  if ('level' in change) {
+    if (!Number.isInteger(change.level) || change.level < 0 || change.level > 8) throw new RangeError('PPTX paragraph level must be between 0 and 8');
+    attrs.push(['lvl', String(change.level)]);
+  }
   if ('alignment' in change) attrs.push(['algn', paragraphAlignment(change.alignment)]);
   if ('marginLeft' in change) attrs.push(['marL', lengthInEmus(change.marginLeft, 0, 51_206_400, 'paragraph margin')]);
   if ('indent' in change) attrs.push(['indent', lengthInEmus(change.indent, -51_206_400, 51_206_400, 'first-line indent')]);
@@ -436,7 +458,18 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
     ? createTextBody([], profile) : editableTextMarkup(native, element, pending, profile);
   const beforeMarkup = cloneOoxmlNode(body);
   const context = { inspection: { profile }, partPath: slide.partPath, body };
-  const picture = preparePptxTextPictures(ast, slide, nativeSlide?.sourcePart ?? slide.partPath,
+  let links;
+  if (command.kind === 'presentation.setTextHyperlink') {
+    if (element.textBody?.paragraphs.some(p => p.runs.some(run => run.math || run.fieldType || run.fieldId))) {
+      throw new Error('Select ordinary text without equations or fields to change a hyperlink');
+    }
+    const plan = pptxTextLinks(ast, slide, nativeSlide?.sourcePart ?? slide.partPath, profile);
+    applyHyperlink(body, profile, command, plan.linkFor);
+    if (Object.keys(plan.links).length !== Object.keys(ast.textLinks?.[slide.id] ?? {}).length) {
+      links = { ...ast.textLinks, [slide.id]: plan.links };
+    }
+  }
+  const picture = preparePptxTextPictures(links ? { ...ast, textLinks: links } : ast, slide, nativeSlide?.sourcePart ?? slide.partPath,
     resourceEntries, command.kind === 'presentation.formatTextRange' ? command.style?.textPaint : undefined, profile);
   const formatting = picture.prepared === command.style?.textPaint ? command.style : { ...command.style, textPaint: picture.prepared };
   const mathEdit = command.kind === 'presentation.setMathSlot';
@@ -448,7 +481,7 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
   } else if (command.kind === 'presentation.setShapeTextCharacters') {
     replaceEditableCharacters(body, nativeSlide, profile, command.replacements);
   } else if (updateSyntax) updateSyntax(body, profile);
-  else mutatePptxTextMarkup(body, context, command, formatting);
+  else if (command.kind !== 'presentation.setTextHyperlink') mutatePptxTextMarkup(body, context, command, formatting);
   if (isDeepStrictEqual(body, beforeMarkup)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
@@ -494,7 +527,7 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
   const addedPicture = assets !== ast.textPictureAssets;
   return Object.freeze({
     ast: Object.freeze({
-      ...ast, meta,
+      ...ast, meta, ...(links ? { textLinks: links } : {}),
       presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       textBodiesBySlide: Object.freeze({ ...ast.textBodiesBySlide, [slide.id]: Object.freeze({
         ...nativeSlide, boxes: Object.freeze({ ...nativeSlide?.boxes, [element.id]: nextSource }),
@@ -511,6 +544,7 @@ export function editPptxAstTextRange(ast, command, resourceEntries, updateSyntax
     changed: true,
     changedParts: Object.freeze([slide.partPath]),
     ...(textRelationshipsRemoved ? { textRelationshipsRemoved } : {}),
+    ...(links ? { textRelationshipsAdded: true } : {}),
     ...(addedPicture ? { reportChangedParts: true } : {}),
     changedNodeIds,
     structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property, before, after })]),

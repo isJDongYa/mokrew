@@ -1,6 +1,6 @@
 import { button, element } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 import { renderOfficeChart } from './office-chart.js';
 import { chartElementCaption } from './slide-chart-controls.js';
 import { mountSlideStyleGallery, slideStyleThumbnail } from './slide-style-gallery.js';
@@ -191,4 +191,60 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
     if (panel.isConnected) panel.querySelector<HTMLElement>('input:not([readonly]), button:not(:disabled)')?.focus({ preventScroll: true });
   });
   return () => dismiss?.();
+}
+
+export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fields, mode: 'layout' | 'style',
+  apply: (field: string, options: Fields) => void) {
+  const appearance = object(chart.chartAppearance);
+  const layout = object(appearance.layout);
+  const compact = layout.x === .20 && layout.y === .25 && layout.width === .65 && layout.height === .48;
+  const strip = element('div', 'office-chart-ribbon-gallery');
+  const card = (caption: Caption, preview: Fields, active: boolean, choose: () => void, disabled: boolean) => {
+    const control = tools.action(caption, 'chart-column', choose, { pressed: active, disabled });
+    control.dataset.chartGallery = mode;
+    control.replaceChildren();
+    slideStyleThumbnail(control, () => control.append(renderOfficeChart({ ...chart, chartAppearance: { ...appearance, ...preview } }, theme)));
+    strip.append(control);
+  };
+  if (mode === 'style') {
+    for (const [style, label] of [
+      [10, ['实色', 'Solid']], [26, ['渐变', 'Gradient']], [11, ['单色', 'Monochrome']], [27, ['单色渐变', 'Monochrome gradient']],
+    ] as const) card(label, { style }, appearance.style === style, () => apply('setChartStyle', { style }), appearance.canSetStyle !== true);
+  } else {
+    card(['自动布局', 'Automatic layout'], { layout: undefined }, !appearance.layout,
+      () => apply('setChartLayout', { mode: 'automatic' }), !appearance.plot);
+    card(['紧凑绘图区', 'Compact plot'], { layout: { target: 'inner', x: .20, y: .25, width: .65, height: .48 } }, compact,
+      () => apply('setChartLayout', { mode: 'compact' }), !appearance.plot);
+  }
+  return strip;
+}
+
+export function slideChartSources(tools: OfficeTools, series: Fields[], selected: number | undefined) {
+  const caption: Caption = ['选择数据', 'Select data'];
+  const control = tools.action(caption, 'table-2', anchor => {
+    const panel = element('div', 'menu office-chart-source-menu');
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-label', tools.label(caption));
+    const choose = element('select');
+    choose.setAttribute('aria-label', tools.label(['数据系列', 'Data series']));
+    for (const item of series) choose.append(new Option(stringValue(item.name) || String(numeric(item.index) + 1), stringValue(item.index)));
+    const area = element('div');
+    const value = (formula: unknown, values: unknown) => stringValue(formula)
+      || (Array.isArray(values) ? values.map(stringValue).join(', ') : '') || '—';
+    const render = () => {
+      const current = series[choose.selectedIndex];
+      area.replaceChildren(element('strong', '', tools.label(['分类区域', 'Categories'])),
+        element('p', '', value(current?.categoryFormula, current?.categories)),
+        element('strong', '', tools.label(['数值区域', 'Values'])),
+        element('p', '', value(current?.valueFormula, current?.values)));
+    };
+    if (selected !== undefined) choose.value = String(selected);
+    choose.onchange = render;
+    render();
+    panel.append(choose, area, button(tools.label(['关闭', 'Close']), () => tools.app.popups.close()));
+    tools.app.popups.open(anchor.getBoundingClientRect(), panel);
+    choose.focus();
+  }, { disabled: !series.length });
+  control.setAttribute('aria-haspopup', 'dialog');
+  return control;
 }

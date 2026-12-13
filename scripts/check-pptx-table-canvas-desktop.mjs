@@ -348,7 +348,8 @@ export async function checkPptxTableRangeDesktop(context) {
   await painted(1);
   await tab('表格工具');
   assert.equal(await evaluate(ui('.document-ribbon ' + tool('合并所选单元格')) + '.disabled'), true);
-  assert.equal(await evaluate(ui('.document-ribbon ' + tool('行高')) + '.disabled'), true);
+  assert.equal(await evaluate(ui('.document-ribbon input[aria-label="行高 (厘米)"]') + '.disabled'), true);
+  await tab('表格样式');
   await hit('apply a contextual fill to the selected native range', '.document-ribbon ' + tool('单元格填充') + ':not(:disabled)');
   await evaluate('(() => { const form = document.querySelector("form.form-popover") || document.querySelector(".form-popover form");'
     + ' form.querySelector("[aria-label=填充方式]").value = "rgb"; form.querySelector("[aria-label=颜色]").value = "#a9dce8"; form.requestSubmit(); })()');

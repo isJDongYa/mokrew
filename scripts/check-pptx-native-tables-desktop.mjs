@@ -415,7 +415,7 @@ export async function checkPptxNativeTablesDesktop(context) {
       await hit('enter editable presentation',caption('编辑') + '.document-mode');
       await until(() => evaluate('Boolean(' + ui('.document-body [data-slide-shape="6"]') + ')'), 'editable native table is mounted');
     };
-    const tab = () => hit('table tools ribbon', '[role=tab][aria-label="表格工具"]');
+    const tab = () => hit('table styles ribbon', '[role=tab][aria-label="表格样式"]');
     const brightness = (page,row,col,shape) => evaluate('getComputedStyle(' + ui(cell(page,row,col,shape)) + ').backgroundColor');
     const waitColor = (page,row,col,color) => until(async () => await brightness(page,row,col) === color, 'selected table displays ' + color);
     const page = async index => {

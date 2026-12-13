@@ -111,7 +111,8 @@ function animationTrigger(nodeType) {
 
 function animationPreset(presetClass, presetId) {
   const common = {
-    'entr:1': 'appear', 'entr:2': 'fly-in', 'entr:10': 'fade',
+    'entr:1': 'appear', 'entr:2': 'fly-in', 'entr:3': 'blinds', 'entr:4': 'box', 'entr:7': 'crawl-in',
+    'entr:8': 'diamond', 'entr:10': 'fade', 'entr:18': 'strips', 'entr:21': 'wheel', 'entr:22': 'wipe',
     'exit:1': 'disappear', 'exit:2': 'fly-out', 'exit:10': 'fade-out',
     'emph:1': 'change-fill-color', 'path:1': 'motion-path',
   };

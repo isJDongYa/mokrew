@@ -188,7 +188,10 @@ export function mountSlideMediaPlayback(media: HTMLMediaElement, range: SlideMed
     remainingPasses -= Math.min(remainingPasses, 1);
     remainingDuration -= consumed;
     completed = !(consumed > 0 && remainingPasses > 0 && remainingDuration > 0);
-    if (completed) media.pause();
+    if (completed) {
+      media.pause();
+      media.dispatchEvent(new Event('slide-clip-finished'));
+    }
     else setBoundary();
     if (media.currentTime !== start) media.currentTime = start;
     if (!completed && media.paused)

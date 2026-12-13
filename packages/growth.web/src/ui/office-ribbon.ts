@@ -6,7 +6,7 @@ export type Fields = Record<string, unknown>;
 export type Caption = readonly [chinese: string, english: string];
 export type OfficeOption = readonly [value: string, caption: Caption];
 export type OfficeField = { id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[] };
-type OfficeGroup = { caption: string; controls: HTMLElement[] };
+type OfficeGroup = { caption: string; controls: HTMLElement[]; priority?: number; overflow?: boolean };
 export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
 
 export const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -83,7 +83,10 @@ export class OfficeTools {
       binding?.begin();
       if (binding && !binding.valid()) return;
       binding?.focus();
-      const dismiss = this.app.form(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
+      // A slide ribbon can reflow as soon as the group popup closes. Retain its
+      // geometry so a replaced trigger cannot dismiss the form during that frame.
+      const stable = anchorMode === 'position' || anchor.closest('[data-slide-ribbon]') || (!anchor.getClientRects().length && Boolean(binding));
+      const dismiss = this.app.form(stable ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
       })), async values => {
@@ -231,8 +234,28 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       ? ['从快捷工具栏移除', 'Remove from Quick Access Toolbar'] : ['固定到快捷工具栏', 'Pin to Quick Access Toolbar']),
       run: () => changePin(id) }]);
   }
+  const managePins = button(officeLabel(app, ['自定义快速访问工具栏', 'Customize Quick Access Toolbar']), () => {
+    const groups = available.filter(tab => !tab.contextual).flatMap(tab => tab.groups.flatMap(group =>
+      groupCommands(group).flatMap(control => control instanceof HTMLButtonElement && control.dataset.officeCommandId
+        ? [{ id: pinId(tab, control), label: control.dataset.officeCommand!, tab: tab.caption }] : [])));
+    const byId = new Map(groups.map(item => [item.id, item]));
+    const common = ['New slide', 'Layout', 'Format Painter', 'Find', 'From current slide', 'Start show from', 'Animation pane'];
+    const keys = new Set([...pinned, ...groups.filter(item => common.includes(item.id.split(' / ')[1]!)).map(item => item.id)]);
+    app.popups.menu(managePins, [...keys].map(id => {
+      const item = byId.get(id);
+      return { label: item ? item.label + ' · ' + item.tab : id, icon: pinned.includes(id) ? 'check' : undefined, run: () => changePin(id) };
+    }));
+  }, 'chevron-down');
+  managePins.setAttribute('aria-haspopup', 'menu');
+  managePins.classList.add('office-manage-quick');
+  actions.append(managePins);
   function renderPins(): void {
     readPins();
+    const slides = pinFormat?.() === 'slide';
+    managePins.hidden = !slides;
+    head.classList.toggle('office-slide-head', slides);
+    if (slides) body.dataset.slideRibbon = current;
+    else delete body.dataset.slideRibbon;
     pinnedActions.hidden = !pinStorage;
     if (pinnedActions.hidden) { pinnedActions.replaceChildren(); return }
     const commands = new Map(available.filter(tab => !tab.contextual).flatMap(tab => tab.groups.flatMap((group, groupIndex) =>
@@ -273,11 +296,16 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     })));
   }, 'chevron-down', 'office-tab-overflow');
   allTabs.setAttribute('aria-haspopup', 'menu');
-  const search = button(officeLabel(app, ['查找命令', 'Find commands']), event => {
+  const searchLabel = officeLabel(app, ['查找命令', 'Find commands']);
+  const inlineQuery = input(searchLabel, '', 'search');
+  inlineQuery.className = 'office-command-inline';
+  inlineQuery.setAttribute('aria-expanded', 'false');
+  const showSearch = (anchor: HTMLElement, inline = false) => {
     const panel = element('div', 'menu office-command-search');
-    const query = input(officeLabel(app, ['查找命令', 'Find commands']), '', 'search');
+    const query = inline ? inlineQuery : input(searchLabel, '', 'search');
     const results = element('div', 'office-command-results');
-    panel.append(query, results);
+    if (!inline) panel.append(query);
+    panel.append(results);
     const searchControls = () => {
       const phrase = query.value.trim().toLocaleLowerCase();
       const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group)
@@ -303,18 +331,33 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       }));
       if (!matches.length) results.append(element('div', 'muted office-command-empty', app.tr('noMatch')));
     };
-    query.addEventListener('input', searchControls);
+    const controller = new AbortController();
+    query.addEventListener('input', searchControls, { signal: controller.signal });
     query.addEventListener('keydown', event => {
       if (event.key !== 'Enter' || event.isComposing) return;
       event.preventDefault();
       results.querySelector<HTMLButtonElement>('button:not(:disabled)')?.click();
-    });
+    }, { signal: controller.signal });
     searchControls();
-    app.popups.open(event.currentTarget as HTMLElement, panel);
-    query.focus();
-  }, 'search');
+    if (inline) {
+      inlineQuery.setAttribute('aria-expanded', 'true');
+      app.popups.listbox(anchor, panel, () => {
+        controller.abort();
+        inlineQuery.value = '';
+        inlineQuery.setAttribute('aria-expanded', 'false');
+      });
+    } else {
+      app.popups.open(anchor, panel);
+      query.focus();
+    }
+  };
+  const search = button(searchLabel, event => showSearch(event.currentTarget as HTMLElement), 'search');
+  const beginSearch = () => { if (inlineQuery.getAttribute('aria-expanded') === 'false') showSearch(inlineQuery, true) };
+  inlineQuery.addEventListener('focus', beginSearch);
+  inlineQuery.addEventListener('click', beginSearch);
+  inlineQuery.addEventListener('input', beginSearch);
   const collapse = button(officeLabel(app, ['折叠功能区', 'Collapse ribbon']), () => setFolded(!folded), 'chevron-up');
-  head.append(file, tabs, allTabs, actions, search, collapse);
+  head.append(file, tabs, allTabs, actions, inlineQuery, search, collapse);
   ribbon.append(head, body);
   const observer = new ResizeObserver(fit);
   for (const node of [head, body, tabTrack, groupTrack]) observer.observe(node);
@@ -339,9 +382,18 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       if (view.slot.contains(view.frame)) view.inlineWidth = Math.ceil(view.frame.getBoundingClientRect().width);
       return { inline: view.inlineWidth, compact: Math.ceil(view.trigger.getBoundingClientRect().width) };
     });
-    let layout = fitGroups(widths, groups.clientWidth + overflow.offsetWidth);
+    const selectedGroups = activeTab()?.groups;
+    const order = widths.map((_, index) => index).filter(index => !selectedGroups?.[index]?.overflow).sort((a, b) =>
+      (selectedGroups?.[b]?.priority ?? 0) - (selectedGroups?.[a]?.priority ?? 0));
+    const layoutFor = (room: number) => {
+      const compacted = fitGroups(order.map(index => widths[index]!), room);
+      const result: GroupDisplay[] = widths.map(() => 'hidden');
+      order.forEach((index, at) => { result[index] = compacted[at]! });
+      return result;
+    };
+    let layout = layoutFor(groups.clientWidth + overflow.offsetWidth);
     overflow.hidden = !layout.includes('hidden');
-    if (!overflow.hidden) layout = fitGroups(widths, groups.clientWidth);
+    if (!overflow.hidden) layout = layoutFor(groups.clientWidth);
     groupViews.forEach(({ slot, frame, trigger }, index) => {
       const mode = layout[index]!;
       slot.dataset.officeGroup = mode;
@@ -458,12 +510,17 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
 
   setFolded(folded);
   return {
-    update(next: OfficeTab[]) {
+    update(next: OfficeTab[], preferred?: string) {
       available = next;
+      if (preferred && next.some(tab => tab.id === preferred)) {
+        current = preferred;
+        setFolded(false);
+      }
       if (!next.some(tab => tab.id === current)) current = next[0]?.id ?? 'home';
       paint();
     },
     activate,
+    activeTab: () => current,
     dispose: () => {
       observer.disconnect();
       groupPopup?.dismiss();

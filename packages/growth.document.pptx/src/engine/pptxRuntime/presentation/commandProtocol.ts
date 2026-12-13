@@ -5,7 +5,7 @@ const groups: Readonly<Record<string, readonly string[]>> = {
   'chart': ['addChart', 'addChartSeries', 'setChartAxisTitle', 'setChartData', 'setChartDataLabels',
     'setChartDataTable', 'setChartElementPosition', 'setChartLayout', 'setChartLegend', 'setChartLogScale',
     'setChartMarker', 'setChartMinorGridlines', 'setChartPointLabel', 'setChartSeriesFilter',
-    'setChartSeriesSource', 'setChartStyle', 'setChartTitle', 'setChartType'],
+    'setChartSeriesSource', 'setChartElementFill', 'setChartStyle', 'setChartTitle', 'setChartType'],
   'comment': ['addComment', 'deleteComment', 'updateComment'],
   'comment-author': ['updateCommentAuthor'],
   'design': ['addLayoutPlaceholder', 'addSlideLayout', 'addSlideMaster', 'deleteSlideLayout',
@@ -36,7 +36,7 @@ const groups: Readonly<Record<string, readonly string[]>> = {
   'shapes': ['setShapesHidden'],
   'slide': ['addSlide', 'applySlideTransition', 'deleteSlide', 'duplicateSlide', 'importPictureSlides',
     'importSlides', 'moveSlide', 'moveSlides', 'resetSlidePlaceholders', 'setSlideBackground',
-    'setSlideBackgroundImage', 'setSlideFooter', 'setSlideHidden', 'setSlideLayout', 'setSlideTransition'],
+    'setSlideBackgroundImage', 'setSlideFooter', 'setSlideHidden', 'setSlideMasterShapes', 'setSlideLayout', 'setSlideTransition'],
   'table-cell': ['setTableCellCharacters', 'setTableCellText'],
   'table-cell-style': ['setTableCellPaint', 'setTableCellStyle'],
   'table-range': ['pasteTableRange'],
@@ -45,7 +45,7 @@ const groups: Readonly<Record<string, readonly string[]>> = {
     'setTableRowHeight', 'setTableTrackSizes', 'splitTableCell'],
   'table-style': ['clearTableDirectStyle', 'setTableStyle'],
   'text': ['clearTextFormatting', 'formatTextRange', 'insertMath', 'insertTextToken', 'replaceTextMatch',
-    'setMathSlot', 'setParagraphProperties', 'setShapeTextCharacters', 'setTextBoxProperties'],
+    'setMathSlot', 'setParagraphProperties', 'setShapeTextCharacters', 'setTextHyperlink', 'setTextBoxProperties'],
 };
 
 export const PPTX_COMMAND_CATALOG = Object.freeze([

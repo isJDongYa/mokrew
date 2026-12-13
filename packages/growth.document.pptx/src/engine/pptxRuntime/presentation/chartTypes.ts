@@ -17,7 +17,13 @@ export function editablePptxPlotType(plotArea) {
   if (column && attribute(firstChild(plot, 'barDir'), 'val') !== 'col') return undefined;
   const children = new Set([...PPTX_SHARED_PLOT_ELEMENTS, 'grouping', ...(column ? ['barDir','gapWidth','overlap'] : [])]);
   if (elementChildren(plot).some(({ name }) => !children.has(name.localName) || name.namespaceUri !== plot.name.namespaceUri)) return undefined;
-  if (pptxChartSeriesNodes(plot).some(series => elementChildren(series).some(({ name }) => !SERIES_ELEMENTS.has(name.localName)))) return undefined;
+  if (pptxChartSeriesNodes(plot).some(series => elementChildren(series).some(node => {
+    // Explicit false is common on imported columns and carries no inversion to the line plot.
+    if (column && node.name.localName === 'invertIfNegative' && node.name.namespaceUri === plot.name.namespaceUri) {
+      return !['0', 'false'].includes(attribute(node, 'val')) || elementChildren(node).length > 0;
+    }
+    return !SERIES_ELEMENTS.has(node.name.localName);
+  }))) return undefined;
   const axes = elementChildren(plot, 'axId').map(node => attribute(node, 'val'));
   if (axes.length !== 2 || new Set(axes).size !== 2
     || !axes.every(id => id && elementChildren(plotArea).some(item => /^(cat|date|val)Ax$/u.test(item.name.localName)

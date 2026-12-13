@@ -14,6 +14,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { normalizePptxTablePaint, pptxTablePaintRegion } from '../presentation/tablePaint.js';
+import { inheritedPptxSlideElements } from '../presentation/presentationModel.js';
 import { addPptxAstLayoutSlide, setPptxAstSlideLayout } from './slideLayout.js';
 import { editPptxAstMasterDesign } from './masterDesign.js';
 import { editPptxAstThemeDesign, pptxThemeDesignCommands } from './themeDesign.js';
@@ -195,19 +196,26 @@ export function applyPptxAstCommand(ast, command, options = {}) {
     return setShapeMetadata(ast, command);
   }
   if (command.kind === 'presentation.setShapesHidden') return setShapesHidden(ast, command);
-  if (command.kind !== 'presentation.setSlideHidden') return undefined;
+  const masterVisibility = command.kind === 'presentation.setSlideMasterShapes';
+  if (!masterVisibility && command.kind !== 'presentation.setSlideHidden') return undefined;
+  const property = masterVisibility ? 'showMasterShapes' : 'hidden';
+  const value = command[property];
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  if (typeof command.hidden !== 'boolean') throw new TypeError('hidden must be a boolean');
+  if (typeof value !== 'boolean') throw new TypeError(property + ' must be a boolean');
   const previous = ast.presentation.slides[slideIndex];
-  if (previous.hidden === command.hidden) {
+  if (previous[property] === value) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
+  const inheritedElements = masterVisibility ? inheritedPptxSlideElements(
+    ast.presentation.layouts.find(layout => layout.partPath === previous.layout?.partPath),
+    ast.presentation.masters.find(master => master.partPath === previous.master?.partPath), value,
+  ) : previous.inheritedElements;
   const nodeId = `pptx:slide:${previous.id}`;
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
     ...previous,
-    hidden: command.hidden,
+    [property]: value, inheritedElements,
     meta: dirtyNodeMeta(previous.meta),
   });
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
@@ -222,7 +230,7 @@ export function applyPptxAstCommand(ast, command, options = {}) {
       slides: Object.freeze(slides),
     }),
     dirtyNodeIds: Object.freeze([...dirtyNodeIds]),
-    dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, ['hidden']),
+    dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, [property]),
   });
   return Object.freeze({
     ast: next,
@@ -231,14 +239,14 @@ export function applyPptxAstCommand(ast, command, options = {}) {
     structuralChanges: Object.freeze([Object.freeze({
       kind: 'property',
       nodeId,
-      property: 'hidden',
-      before: previous.hidden,
-      after: command.hidden,
+      property,
+      before: previous[property],
+      after: value,
     })]),
     inverse: Object.freeze({
-      kind: 'presentation.setSlideHidden',
+      kind: command.kind,
       slideId: previous.id,
-      hidden: previous.hidden,
+      [property]: previous[property],
     }),
   });
 }

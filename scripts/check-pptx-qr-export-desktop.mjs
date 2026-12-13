@@ -60,7 +60,7 @@ for barcode in detector.results ?? [] { if let text = barcode.payloadStringValue
   await edit();
   const seal = (await deck()).slides[0].elements.find(shape => shape.name === 'Status seal');
   await hit('select only the existing native ellipse', canvas + ' [data-slide-shape=' + JSON.stringify(seal.id) + ']');
-  await tab('对象格式');
+  await tab('绘图工具');
   const asset = join(output, 'Status seal.png');
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: output });
   try {

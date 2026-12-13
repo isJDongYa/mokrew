@@ -462,7 +462,7 @@ export function applyPptxSlideStructureEdit(entries, command) {
   else if (command.kind === 'presentation.moveSlide') moveSlide(entries, command);
   else if (command.kind === 'presentation.deleteSlide') deleteSlide(entries, command);
   else if (command.kind === 'presentation.addSlide') addSlide(entries, command);
-  else if (command.kind === 'presentation.setSlideHidden') setSlideHidden(entries, command);
+  else if (command.kind === 'presentation.setSlideHidden' || command.kind === 'presentation.setSlideMasterShapes') setSlideHidden(entries, command);
   else if (command.kind === 'presentation.setSlideLayout') setSlideLayout(entries, command);
   else throw new Error(`Unsupported PPTX slide structure command: ${command.kind}`);
 }

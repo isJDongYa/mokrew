@@ -96,6 +96,9 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const current = editablePptxPlotType(plotArea);
       if (!current || pptxFilteredSeriesIndices(plot).length) throw new Error('This PPTX chart cannot be safely converted between column and line');
       const bar = edit.chartType === 'bar';
+      if (!bar) for (const series of pptxChartSeriesNodes(plot)) {
+        for (const flag of elementChildren(series, 'invertIfNegative')) removeNode(series, flag);
+      }
       const grouping = chartElement('grouping');
       setOoxmlAttribute(grouping, ooxmlName('', 'val', ''), bar ? 'clustered' : 'standard');
       const direction = chartElement('barDir');
@@ -151,6 +154,36 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const manual = ensure(ensure(target, 'layout', before), 'manualLayout', ['extLst']);
       for (const [field, value] of Object.entries({ xMode: 'edge', yMode: 'edge', ...position }))
         upsert(manual, field, value, MANUAL_ORDER);
+      break;
+    }
+    case 'chartElementFill': {
+      const series = selectedSeries(edit.seriesIndex);
+      const point = edit.pointIndex !== undefined;
+      const after = ['dLbls', 'trendline', 'errBars', 'cat', 'val', 'shape', 'smooth', 'extLst'];
+      let owner = series;
+      if (point) {
+        owner = elementChildren(series, 'dPt').find(item => Number(attribute(firstChild(item, 'idx'), 'val')) === edit.pointIndex);
+        if (!owner) {
+          if (!edit.color) break;
+          owner = chartElement('dPt');
+          upsert(owner, 'idx', edit.pointIndex, ['idx']);
+          insertBeforeNamedChildren(series, owner, after);
+        }
+      }
+      const props = ensure(owner, 'spPr', point ? ['pictureOptions', 'extLst'] : ['invertIfNegative', 'marker', 'pictureOptions', 'dPt', ...after]);
+      for (const child of elementChildren(props)) {
+        if (['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill'].includes(child.name.localName)) removeNode(props, child);
+      }
+      if (edit.color) {
+        const ns = context.inspection.profile.drawingml;
+        const rgb = ooxmlElement(ooxmlName('a', 'srgbClr', ns), [{ name: ooxmlName('', 'val', ''), value: edit.color.slice(1) }]);
+        const fill = ooxmlElement(ooxmlName('a', 'solidFill', ns), [], [rgb]);
+        setOoxmlAttribute(fill, ooxmlName('xmlns', 'a', 'http://www.w3.org/2000/xmlns/'), ns);
+        insertBeforeNamedChildren(props, fill, ['ln', 'effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst']);
+      } else {
+        if (!elementChildren(props).length && !props.attributes.length) removeNode(owner, props);
+        if (point && !owner.attributes.length && elementChildren(owner).every(item => item.name.localName === 'idx')) removeNode(series, owner);
+      }
       break;
     }
     case 'chartStyle': {

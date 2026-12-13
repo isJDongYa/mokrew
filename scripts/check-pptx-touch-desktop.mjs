@@ -91,8 +91,8 @@ export async function checkPptxTouchDesktop(context) {
 
     await valueOf(zoom,'200');
     await nextFrame();
-    await tab('绘图');
-    await mouseClick('.document-ribbon:not([hidden]) ' + button('墨迹笔'));
+    await tab('审阅');
+    await mouseClick('.document-ribbon:not([hidden]) ' + button('画笔'));
     const scrollTop = () => evaluate(`${ui(viewport)}.scrollTop`);
     const view = await box(viewport);
     const sheet = await box(paper);

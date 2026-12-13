@@ -5,7 +5,8 @@ import { suppressSlideGestureClick, trackPointer } from './slide-canvas-controls
 import { slideGestureReadout, slidePreviewFrame } from './slide-canvas-coordinates.js';
 import type { Workbench } from './web.js';
 
-export type SlideTableTool = { kind: 'insert' } | { kind: 'border'; line: { color: string; width: number; dash: string } };
+export type TablePen = { color: string; width: number; dash: string };
+export type SlideTableTool = { kind: 'insert' } | { kind: 'erase' } | { kind: 'border'; line: TablePen };
 type Axis = 'row' | 'column';
 type Edge = { axis: Axis; boundary: number; segment: number; invalid: boolean; start: [number, number]; end: [number, number] };
 const svgNamespace = 'http://www.w3.org/2000/svg';
@@ -120,6 +121,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
     if (!guide.isConnected) vector.append(guide);
     const index = edge.boundary + 1;
     const label = edge.invalid ? officeLabel(app, ['此边界穿过合并单元格', 'This boundary crosses a merged cell'])
+      : tool.kind === 'erase' ? officeLabel(app, ['擦除这条边框', 'Erase this border'])
       : tool.kind === 'border' ? officeLabel(app, [`绘制边框 · ${tool.line.width} pt`, `Draw border · ${tool.line.width} pt`])
       : edge.axis === 'row' ? officeLabel(app, index <= rows.length ? [`在第 ${index} 行上方插入`, `Insert above row ${index}`]
         : ['在末行后插入', 'Insert after the last row'])
@@ -176,7 +178,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
     const picked = new Map<string, Edge>();
     const outlines: SVGLineElement[] = [];
     const stage = (edge: Edge | undefined) => {
-      if (!edge || edge.invalid || tool.kind !== 'border') return;
+      if (!edge || edge.invalid || tool.kind === 'insert') return;
       const key = edge.axis + ':' + edge.boundary + ':' + edge.segment;
       if (picked.has(key)) return;
       picked.set(key, edge);
@@ -202,7 +204,7 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
       if (!finish) return;
       if (tool.kind === 'insert') {
         if (final && !final.invalid && final.axis === first.axis && final.boundary === first.boundary) apply([insert(final)]);
-      } else apply(paint(picked.values(), tool.line));
+      } else apply(paint(picked.values(), tool.kind === 'erase' ? { kind: 'none' } : tool.line));
     }, exit);
   }, options);
   layer.addEventListener('click', event => event.stopPropagation(), options);

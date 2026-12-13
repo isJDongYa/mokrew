@@ -124,7 +124,7 @@ export async function checkPptxMediaFidelityDesktop(context) {
 
   await hit('switch to native presentation editing', '.document-mode[aria-label="编辑"]');
   await hit('select the video shape', first + ' [data-slide-shape="90"]');
-  await hit('show the contextual media playback ribbon', ribbon + ' [role=tab][aria-label="媒体播放"]');
+  await hit('show the contextual media playback ribbon', ribbon + ' [role=tab][data-office-tab="media"]');
   await hit('open the attached video volume form', ribbon + ' [aria-label="音量与播放"]:not(:disabled)');
   const form = ui('.form-popover form');
   await evaluate(`(() => { const form = ${form}; form.querySelector('input').value = '27'; form.requestSubmit() })()`);

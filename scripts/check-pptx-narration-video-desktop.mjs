@@ -113,7 +113,7 @@ export async function checkPptxNarrationVideoDesktop(context) {
   passed('PPTX-E350');
 
   await hit('select the slide’s source audio', canvas + ' [data-slide-shape="91"]');
-  await tab('媒体播放');
+  await tab('音频工具');
   await tool('替换音频');
   const picker = '.path-picker[open]';
   await hit('choose the replacement local WAV', picker + ' [data-path=' + JSON.stringify(join(project, audio)) + ']');

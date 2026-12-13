@@ -1,5 +1,6 @@
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
+import { transitionStart } from './slide-transition-player.js';
 import { mountSlideMediaPlayback, observeSlideMediaBookmark } from './office-slide-media.js';
 
 export function slideAnimationMediaBookmark(effect: Fields, shapes: ReadonlyMap<string, Fields>) {
@@ -11,6 +12,39 @@ export function slideAnimationMediaBookmark(effect: Fields, shapes: ReadonlyMap<
   const bookmark = records(shape.mediaBookmarks).find(item => item.name === name);
   if (typeof bookmark?.timeMs !== 'number' || !Number.isFinite(bookmark.timeMs) || bookmark.timeMs < 0) return;
   return { shape, name, timeMs: bookmark.timeMs };
+}
+
+// Use the same reveal geometry in the editor and the show. The point count stays
+// constant across keyframes so Chromium interpolates each clip rather than jumping.
+function entranceClip(preset: string): Keyframe[] | undefined {
+  if (preset === 'blinds' || preset === 'wipe') return transitionStart(preset, 'u', 0, 0, {});
+  if (preset === 'box') return [{ clipPath: 'inset(50%)' }, { clipPath: 'inset(0)' }];
+  if (preset === 'diamond') return [
+    { clipPath: 'polygon(50% 50%, 50% 50%, 50% 50%, 50% 50%)' },
+    { clipPath: 'polygon(50% -50%, 150% 50%, 50% 150%, -50% 50%)' },
+  ];
+  if (preset === 'strips') {
+    const edge = (left: number) => {
+      const points = ['-100% 0'];
+      for (let i = 0; i < 10; i++) {
+        const x = left - i * 10;
+        points.push(x + '% ' + i * 10 + '%', x + '% ' + (i + 1) * 10 + '%');
+      }
+      return 'polygon(' + points.join(', ') + ', -100% 100%)';
+    };
+    return [{ clipPath: edge(0) }, { clipPath: edge(190) }];
+  }
+  if (preset === 'wheel') return Array.from({ length: 13 }, (_, frame) => {
+    const points = ['50% 50%'];
+    for (let spoke = 0; spoke < 4; spoke++) {
+      for (let step = 0; step <= 12; step++) {
+        const theta = (spoke + Math.min(step, frame) / 12) * Math.PI / 2;
+        points.push((50 + 75 * Math.sin(theta)) + '% ' + (50 - 75 * Math.cos(theta)) + '%');
+      }
+      points.push('50% 50%');
+    }
+    return { clipPath: 'polygon(' + points.join(', ') + ')' };
+  });
 }
 
 export function slideEffectDuration(effect: Fields): number {
@@ -70,6 +104,15 @@ export function playSlideEffect(node: HTMLElement, surface: HTMLElement, effect:
   };
   if (effect.presetClass === 'entr' || effect.presetClass === 'exit') {
     const entrance = effect.presetClass === 'entr';
+    const reveal = entrance && !reducedMotion && entranceClip(stringValue(effect.preset));
+    if (reveal) return [node.animate(reveal.map(frame => ({ ...frame, opacity: 1 })), options)];
+    if (entrance && (effect.preset === 'fly-in' || effect.preset === 'crawl-in') && !reducedMotion) {
+      const stage = surface.getBoundingClientRect();
+      const box = node.getBoundingClientRect();
+      const scale = stage.height / surface.offsetHeight || 1;
+      const dy = (stage.bottom - box.top) / scale;
+      return [node.animate([{ translate: '0 ' + dy + 'px', opacity: 1 }, { translate: '0 0', opacity: 1 }], options)];
+    }
     const fade = !reducedMotion && (effect.presetId === 10 || effect.preset === 'fade' || effect.preset === 'fade-out');
     const visible = { opacity: 1 }, hidden = { opacity: 0 };
     return [node.animate(entrance ? [fade ? hidden : visible, visible] : [visible, hidden], {

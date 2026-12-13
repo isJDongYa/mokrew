@@ -129,7 +129,7 @@ export async function checkPptxVisualReferenceDesktop(context) {
   await groupCoordinates(20);
   await shot('checklist-pptx-75-group-rotated-with-child');
   await hit('select the authored transformed parent group', page(4) + ' [data-slide-shape="7"]');
-  await hit('open geometric object commands', title('对象格式'));
+  await hit('open geometric object commands', ribbon + ' [data-office-tab=shape]');
   await hit('edit the actual native group rotation', ribbon + ' button[aria-label="旋转"]');
   await valueOf(form + ' input[aria-label="角度"]','-30');
   await hit('apply native group rotation',form + ' button[type=submit]');
@@ -146,7 +146,7 @@ export async function checkPptxVisualReferenceDesktop(context) {
   const shade = page(6) + ' [data-slide-shape="801"]';
   await hit('select chart inspection shade', shade);
   await findVisible(shade + '.office-active-object');
-  await hit('open native arrangement controls', title('对象格式'));
+  await hit('open native arrangement controls', ribbon + ' [data-office-tab=shape]');
   await hit('open native layer ordering menu', ribbon + ' button[aria-label="图层顺序"]:not(:disabled)');
   await hit('send the opaque shape beneath the native chart', '[role=menuitem][aria-label="置于底层"]:not(:disabled)');
   await until(async () => (await chartOrder())[1] === false,'render the actual native chart above the previously blocking shape');

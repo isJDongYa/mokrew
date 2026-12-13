@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('mokrew', {
   wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
   wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),
   wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),
+  presentationRecording: mode => ipcRenderer.invoke('mokrew/presentation-recording', mode),
   presentationDisplays: () => ipcRenderer.invoke('mokrew/presentation-displays'),
   presentationWindow: displayId => ipcRenderer.invoke('mokrew/presentation-window', displayId),
   terminalWindow: id => ipcRenderer.invoke('mokrew/terminal-window', id),

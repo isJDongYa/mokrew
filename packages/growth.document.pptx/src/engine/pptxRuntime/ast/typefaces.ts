@@ -18,6 +18,14 @@ export function pptxTypefaceKey(value: string) {
   return value.trim().normalize('NFC').toLowerCase();
 }
 
+// A theme placeholder is a reference. Unify the real typefaces in the theme
+// without replacing the reference itself or remapping symbol glyphs.
+export function pptxMatchesTypeface(family: string, source: string | null) {
+  const key = pptxTypefaceKey(family);
+  return source === null ? Boolean(key) && !key.startsWith('+')
+    && !/^(?:wingdings(?: [23])?|webdings|symbol|marlett)$/u.test(key) : key === source;
+}
+
 export function pptxTypefacePart(part: string, contentType?: string) {
   return part.endsWith('.xml') && /(?:presentationml\.|drawingml\.|\.theme(?:Override)?\+xml$)/u.test(contentType ?? '');
 }

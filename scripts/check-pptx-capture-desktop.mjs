@@ -117,7 +117,7 @@ export async function checkPptxCaptureDesktop(context) {
   const image = page + ' [data-slide-shape=' + JSON.stringify(picture.id) + ']';
   await hit('edit the saved capture', '.document-mode[aria-label="编辑"]');
   await hit('select the reopened native capture', image);
-  await tab('图片格式');
+  await tab('图片工具');
   await hit('recognize text from the selected native picture', ribbon + ' button[aria-label="识别图片文字"]');
   const pictureOcr = '.office-slide-ocr[open] textarea';
   await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize text from the actual reopened native picture');

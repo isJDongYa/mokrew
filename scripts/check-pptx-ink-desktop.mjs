@@ -53,8 +53,8 @@ export async function checkPptxInkDesktop(context) {
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${quote(legacy + ' polyline')})).map(node => node.getAttribute('stroke'))`), ['#256383', '#a34732']);
   await shot('checklist-pptx-68-authored-legacy-ink');
   await edit();
-  await ribbonTab('绘图');
-  await hit('select native ink pen', command('墨迹笔'));
+  await ribbonTab('审阅');
+  await hit('select native ink pen', command('画笔'));
   await drag(canvas, [[.15,.70],[.21,.60],[.27,.73],[.34,.64]], () =>
     until(async () => await count(canvas + ' .office-slide-ink-layer [data-live-ink]') === 1, 'see the real pointer trail before lifting the pen'));
   const added = await until(async () => (await nativeInk()).find(shape => shape.id !== '70'), 'create the native InkML stroke');
@@ -67,7 +67,7 @@ export async function checkPptxInkDesktop(context) {
   await capture('pptx-68-ink-added-desktop-reopened.pptx');
   await reopenSavedOffice(name, canvas);
   await edit();
-  await ribbonTab('绘图');
+  await ribbonTab('审阅');
   await hit('select the ink eraser', command('墨迹橡皮擦'));
   const mark = canvas + ' [data-slide-shape=' + quote(added.id) + '] .office-slide-ink polyline';
   const inkHit = await evaluate(`(() => {

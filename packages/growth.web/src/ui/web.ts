@@ -57,6 +57,7 @@ declare global {
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
+    presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string): Promise<void>;

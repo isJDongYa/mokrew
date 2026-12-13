@@ -23,7 +23,7 @@ export async function checkPptxTextPaintDesktop(context) {
   const select = async number => {
     await hit('select slide ' + number, '.office-nav [data-slide-number="' + number + '"]');
     await hit('select editable drawing on slide ' + number, node(number));
-    await tab('对象格式');
+    await tab('绘图工具');
   };
   const fitReader = async () => {
     const singlePage = '.document-reading-controls button[aria-label="单页查看"]';

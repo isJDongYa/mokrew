@@ -67,6 +67,7 @@ async function finishMacApp(app, program) {
   macInfo(info, 'CFBundleIdentifier', 'app.mokrew.desktop');
   macInfo(info, 'CFBundleShortVersionString', version);
   macInfo(info, 'CFBundleVersion', version);
+  run('/usr/bin/plutil', ['-replace', 'NSMicrophoneUsageDescription', '-string', '仅在选择录制讲解声音时使用麦克风。', info]);
   const plist = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', info]));
   const associationOption = Object.hasOwn(plist, 'CFBundleDocumentTypes') ? '-replace' : '-insert';
   run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(macDocumentTypes), info]);

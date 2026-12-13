@@ -7,7 +7,10 @@ import { slideAnimationMediaBookmark, slideAnimationTimeline, supportedSlideEffe
 import type { Workbench } from './web.js';
 
 export const animationPresets: readonly OfficeOption[] = [
-  ['appear', ['出现', 'Appear']], ['fade', ['淡入', 'Fade in']], ['change-fill-color', ['更改填充颜色', 'Change fill color']],
+  ['appear', ['出现', 'Appear']], ['fly-in', ['飞入', 'Fly in']], ['fade', ['淡入', 'Fade in']],
+  ['blinds', ['百叶窗', 'Blinds']], ['wipe', ['擦除', 'Wipe']], ['box', ['盒状', 'Box']],
+  ['crawl-in', ['缓慢进入', 'Crawl in']], ['strips', ['阶梯状', 'Strips']], ['diamond', ['菱形', 'Diamond']],
+  ['wheel', ['轮子', 'Wheel']], ['change-fill-color', ['更改填充颜色', 'Change fill color']],
   ['fade-out', ['淡出', 'Fade out']], ['motion-path', ['动作路径', 'Motion path']],
 ];
 export const animationStarts: readonly OfficeOption[] = [

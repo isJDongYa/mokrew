@@ -422,6 +422,7 @@ export async function checkPptxGuideSettingsDesktop(context) {
     else await shot('pptx-053-drag-' + axis + '-guide-position-readout');
     await mouse('mouseReleased', end);
     await guidePosition(index, abort ? old : target);
+    if (!abort) await painted();
     await clean();
     if (abort) assert.equal((await status()).revision, cleanRevision);
     assert.equal((await drawing('5')).bounds.x, reference);

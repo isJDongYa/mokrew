@@ -259,6 +259,14 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
         layoutPartPath: path || stringValue(blank?.partPath) || undefined }], { kind: 'insert' }),
     { blank: blank ?? {} });
   }
+  if (edit && layouts.length) {
+    const add = button(local('新建幻灯片', 'New slide'), () => {
+      const index = options.current();
+      insertSlide(add, insertionPoint(index + 1, sectionBySlide.get(slideIds[index]!)));
+    }, 'plus', 'office-slide-nav-add');
+    add.setAttribute('aria-haspopup', 'menu');
+    target.append(add);
+  }
   function duplicate(ids: readonly string[], active: string): void {
     const last = ids.at(-1)!;
     dropSlides(insertionPoint(slideIds.indexOf(last) + 1, sectionBySlide.get(last)), ids, active, true);

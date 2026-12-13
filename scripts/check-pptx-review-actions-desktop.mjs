@@ -42,13 +42,13 @@ export async function checkPptxReviewActionsDesktop(context) {
   await evaluate(ui(menuNotes) + '.blur()');
   await until(async () => (await native()).slides[0].notes?.text === notesText, 'write native notes independent of comments and slide text');
   await hit('select the native title object', titleShape);
-  await tab('对象格式');
+  await tab('绘图工具');
   await hit('configure a native click action', action('单击跳转到幻灯片'));
   await fill('select', second.id);
   const hoverShape = first.elements.find(item => item.clickAction?.kind === 'external') ?? first.elements.find(item => item.name === 'Reference link');
   assert.ok(hoverShape?.id && hoverShape.id !== source.id);
   await hit('select the different native action button', shape(hoverShape.id));
-  await tab('对象格式');
+  await tab('绘图工具');
   await hit('configure a separate hover action', action('悬停跳转到幻灯片'));
   await fill('select', second.id);
   const edited = (await native()).slides[0];

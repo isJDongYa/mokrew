@@ -55,7 +55,7 @@ export async function checkPptxDrawingOrderDesktop(context) {
 
   async function move(id, action) {
     await hit('select the drawing to move', shape(id));
-    await hit('display object formatting', tab('对象格式'));
+    await hit('display object formatting', ribbon + ' [data-office-tab=shape]');
     await hit('show the four native layer changes', ribbon + ' ' + button('图层顺序'));
     await hit(action, '[role="menuitem"][aria-label=' + JSON.stringify(action) + ']');
   }

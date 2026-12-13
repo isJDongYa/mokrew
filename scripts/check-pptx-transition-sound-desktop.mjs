@@ -43,6 +43,11 @@ export async function checkPptxTransitionSoundDesktop(context) {
   await edit();
   await slide(2);
   await hit('open native transition tools', activeTab('切换'));
+  const duration = ribbon + ' input[aria-label="切换时长 (秒)"]';
+  const summary = value => until(() => evaluate(ui(sound) + '?.title === ' + JSON.stringify(value)),
+    'show sound summary ' + value);
+  await summary('[无声音]');
+  const originalDuration = await evaluate(ui(duration) + '.value');
   await option('选择循环 WAV 声音');
   const picker = '.path-picker[open]';
   const row = picker + ' .path-picker-row[data-path=' + JSON.stringify(join(project, wave)) + ']';
@@ -50,8 +55,10 @@ export async function checkPptxTransitionSoundDesktop(context) {
   await hit('confirm the WAV file', picker + ' .path-picker-accept:not(:disabled)');
   await until(async () => (await status())[1].transition.sound?.name === wave, 'create an embedded native slide sound');
   await until(() => evaluate('!' + ui(picker)), 'sound picker closes');
+  await summary('循环 · ' + wave);
   await slide(4);
   await option('停止上一段声音');
+  await summary('停止上一段声音');
   await until(async () => (await status())[3].transition.stopSound === true, 'store the native stop action');
   await saveDocument();
   const saved = unzipSync(readFileSync(path));
@@ -91,6 +98,15 @@ export async function checkPptxTransitionSoundDesktop(context) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(path, join(savedChecklistSamples, 'pptx-53-transition-sound-desktop-reopened.pptx'));
   }
+  await hit('check saved slide sound', activeTab('切换'));
+  await slide(2);
+  await summary('循环 · ' + wave);
+  assert.equal(await evaluate(ui(duration) + '.value'), originalDuration);
+  await option('清除本页声音操作');
+  await summary('[无声音]');
+  assert.ok(!(await status())[1].transition.sound?.resourceId);
+  assert.equal(await evaluate(ui(duration) + '.value'), originalDuration);
+  passed('TR-08');
   await toggleMax(false);
   passed('PPTX-P202', 'PPTX-E273', 'PPTX-P226');
 }

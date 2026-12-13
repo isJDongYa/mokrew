@@ -16,7 +16,7 @@ const home = ribbon + ' [role=tab][aria-label="开始"]';
 const view = ribbon + ' [role=tab][aria-label="视图"]';
 const command = label => ribbon + ' button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
 const openProperties = command('属性窗格');
-const pictureTab = ribbon + ' [role=tab][aria-label="图片格式"]';
+const pictureTab = ribbon + ' [role=tab][aria-label="图片工具"]';
 const imageTools = command('下载图片源文件');
 const properties = '.office-properties:not([hidden])';
 const resizePane = '.word-properties-grip:not([hidden])';

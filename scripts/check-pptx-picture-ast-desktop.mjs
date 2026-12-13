@@ -69,7 +69,7 @@ export async function checkPptxPicturesDesktop({ activeDocument, call, evaluate,
 
   await selectPage(1);
   await mouseClick(node(1, installed.id));
-  await tab('图片格式');
+  await tab('图片工具');
   await chooseImage('替换图片');
   await until(async () => {
     const ready = await picture(1, 'Gauge original');
@@ -105,7 +105,7 @@ export async function checkPptxPicturesDesktop({ activeDocument, call, evaluate,
   const at = await mousePoint(node(1, spare.id));
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1, modifiers: 8 });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1, modifiers: 8 });
-  await tab('图片格式');
+  await tab('图片工具');
   await submit('批量裁剪', { '左 (%)': '28', '上 (%)': '6', '右 (%)': '14', '下 (%)': '5' });
   await until(async () => {
     const [a, b, c] = await Promise.all(['Gauge original', 'Gauge spare', 'Gauge locked'].map(name => picture(1, name)));
@@ -226,7 +226,7 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
     return { width:bmp.width, height:bmp.height, center:rgba(Math.floor(bmp.width/2),Math.floor(bmp.height/2)), edge:rgba(0,0), dark,
       left:rgba(Math.round(bmp.width*.20), Math.round(bmp.height*.28)) };
   })()`);
-  await select(1, north, '图片格式');
+  await select(1, north, '图片工具');
   await raster(1, north.id, 'image/svg+xml');
   await download('下载图片源文件', 0, 'North marker.svg');
   assert.match(await evaluate('window._slideDownloads[0].blob.text()'), /width="240" height="120"/u);
@@ -236,32 +236,32 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
   assert.ok(picturePng.width > 150 && picturePng.height > 90);
   assert.ok(picturePng.left[1] >= 100 && picturePng.left[1] <= 130 && picturePng.left[2] < 125, JSON.stringify(picturePng));
   assert.ok(picturePng.width / picturePng.height < 1.9, 'the PNG uses the cropped 350 × 195 object only');
-  await select(1, ellipse, '对象格式');
+  await select(1, ellipse, '绘图工具');
   await download('导出选中对象图片', 2, 'Status seal.png');
   const ellipsePng = await exported(2);
   assert.ok(Math.abs(ellipsePng.width / ellipsePng.height - 1) < .04);
   assert.deepEqual(ellipsePng.center, [223,171,80,255]);
   assert.equal(ellipsePng.edge[3], 0, 'outside the ellipse remains transparent');
-  await select(1, title, '对象格式');
+  await select(1, title, '绘图工具');
   await download('导出选中对象图片', 3, 'Title.png');
   const titlePng = await exported(3);
   assert.ok(titlePng.dark > 100, 'native text is painted in the exported object');
   await evaluate('window._restoreSlideDownloads()');
   passed('PPTX-E200');
 
-  await select(1, north, '图片格式');
+  await select(1, north, '图片工具');
   const prior = await measure(node(1, north.id), 'width');
   await action('还原原始尺寸');
   await until(async () => (await picture(1, north.name)).bounds.width === 2286000 && (await measure(node(1,north.id), 'width')) < prior * .80,
     'restoring SVG size updates both native xfrm and canvas');
   assert.deepEqual((await picture(1,north.name)).crop, north.crop);
   await selectPage(2);
-  await select(2, photo, '图片格式');
+  await select(2, photo, '图片工具');
   await action('还原原始尺寸');
   await until(async () => (await picture(2, photo.name)).bounds.width === photo.naturalSize.width, 'restore uses the photo layer DPI');
   passed('PPTX-E199');
 
-  await select(2, peer, '图片格式');
+  await select(2, peer, '图片工具');
   assert.equal(await evaluate(`${ui('button[aria-label="还原原始尺寸"]')}?.disabled`), true, 'an authored aspect lock prevents changing its ratio');
   const chooseVector = async label => {
     await action(label);
@@ -274,7 +274,7 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
     await until(() => evaluate('!' + pathPicker), 'SVG chosen and native transaction completed');
   };
   await selectPage(1);
-  await select(1, north, '图片格式');
+  await select(1, north, '图片工具');
   await chooseVector('替换矢量图形');
   await until(async () => (await picture(1, north.name))?.pictureSources.vector.resourceId !== north.pictureSources.vector.resourceId,
     'the same graphic has the replacement asset');
@@ -370,7 +370,7 @@ export async function checkPptxPictureAppearanceDesktop({ activeDocument, evalua
   const selectable = node(1, working.id) + '[data-slide-shape]';
   await until(() => evaluate(`Boolean(${ui(selectable)})`), 'the picture is selectable in edit mode');
   await mouseClick(selectable);
-  await tab('图片格式');
+  await tab('图片工具');
   await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
   await until(async () => {
     const sample = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20]]);

@@ -225,6 +225,9 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionPa
   if (dirtyNodeIds.has(slideNodeId) && fields.has('hidden')) applyPptxSlideStructureEdit(entries, {
     kind: 'presentation.setSlideHidden', slideId: slide.id, hidden: slide.hidden,
   });
+  if (dirtyNodeIds.has(slideNodeId) && fields.has('showMasterShapes')) applyPptxSlideStructureEdit(entries, {
+    kind: 'presentation.setSlideMasterShapes', slideId: slide.id, showMasterShapes: slide.showMasterShapes,
+  });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('layout')) applyPptxSlideStructureEdit(entries, {
     kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout.partPath,
   });

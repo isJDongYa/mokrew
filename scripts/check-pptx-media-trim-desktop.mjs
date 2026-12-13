@@ -28,7 +28,7 @@ export async function checkPptxMediaTrimDesktop(context) {
   };
   const select = async item => {
     await hit('select the native ' + item.element, `${first} [data-slide-shape="${item.id}"]`);
-    await hit('open media playback ribbon', ribbon + ' [role=tab][aria-label="媒体播放"]');
+    await hit('open media playback ribbon', ribbon + ' [role=tab][data-office-tab="media"]');
   };
   const configure = async (label, values, applied) => {
     await hit(label, `${ribbon} [aria-label=${JSON.stringify(label)}]:not(:disabled)`);

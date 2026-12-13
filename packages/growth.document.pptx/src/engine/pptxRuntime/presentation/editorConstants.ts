@@ -38,6 +38,14 @@ export const CATEGORY_VALUE_CHARTS = new Set([
 export const INSERTABLE_PRESET_SHAPES = new Set(pptxInsertableShapePresets);
 export const INSERTABLE_CONNECTOR_PRESETS = new Set(pptxInsertableConnectorPresets);
 export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze({
+  'fly-in': Object.freeze({ presetId: 2, presetClass: 'entr', presetSubtype: 4, effect: 'fly-in' }),
+  blinds: Object.freeze({ presetId: 3, presetClass: 'entr', presetSubtype: 5, effect: 'blinds', filter: 'blinds(horizontal)' }),
+  box: Object.freeze({ presetId: 4, presetClass: 'entr', presetSubtype: 32, effect: 'box', filter: 'box(out)' }),
+  'crawl-in': Object.freeze({ presetId: 7, presetClass: 'entr', presetSubtype: 4, effect: 'crawl-in' }),
+  diamond: Object.freeze({ presetId: 8, presetClass: 'entr', presetSubtype: 32, effect: 'diamond', filter: 'diamond(out)' }),
+  strips: Object.freeze({ presetId: 18, presetClass: 'entr', presetSubtype: 12, effect: 'strips', filter: 'strips(downRight)' }),
+  wheel: Object.freeze({ presetId: 21, presetClass: 'entr', presetSubtype: 4, effect: 'wheel', filter: 'wheel(4)' }),
+  wipe: Object.freeze({ presetId: 22, presetClass: 'entr', presetSubtype: 4, effect: 'wipe', filter: 'wipe(up)' }),
   appear: Object.freeze({ presetId: 1, presetClass: 'entr', effect: 'appear' }),
   fade: Object.freeze({ presetId: 10, presetClass: 'entr', effect: 'fade' }),
 });

@@ -25,6 +25,7 @@ type ChartLabels = Readonly<Partial<Record<(typeof PPTX_CHART_LABEL_FLAGS)[numbe
 }>;
 type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean; layout?: ChartLayout }>;
 type ChartSeriesStyle = Readonly<{
+  fillColor?: string; pointColors?: Readonly<Record<number, string>>;
   index: number; marker?: Readonly<{ symbol?: string; size?: number }>;
   labels?: ChartLabels; indices: readonly number[]; points: readonly ChartPointLabel[];
 }>;
@@ -65,6 +66,7 @@ type Target = Readonly<{ slideId: string; shapeId: string }>;
 export type PptxChartAppearanceCommand = Target & (
   Readonly<{ kind: 'presentation.setChartType'; chartType: PptxChartType }> |
   Readonly<{ kind: 'presentation.setChartLayout'; mode: 'automatic' | 'compact' }> |
+  Readonly<{ kind: 'presentation.setChartElementFill'; seriesIndex: number; pointIndex?: number; color: string | null }> |
   Readonly<{ kind: 'presentation.setChartStyle'; style: number }> |
   Readonly<{ kind: 'presentation.setChartTitle'; text: string }> |
   Readonly<{ kind: 'presentation.setChartElementPosition'; element: ChartLayoutElement; position: ChartElementPosition }> |
@@ -81,6 +83,7 @@ export type PptxChartAppearanceCommand = Target & (
 export type PptxChartAppearanceEdit = Target & (
   Readonly<{ kind: 'chartPlotType'; chartType: PptxChartType }> |
   Readonly<{ kind: 'chartLayout'; layout: typeof PPTX_COMPACT_CHART_LAYOUT | null }> |
+  Readonly<{ kind: 'chartElementFill'; seriesIndex: number; pointIndex?: number; color: string | null }> |
   Readonly<{ kind: 'chartStyle'; style: number }> |
   Readonly<{ kind: 'chartTitle'; text: string }> |
   Readonly<{ kind: 'chartElementPosition'; element: ChartLayoutElement; position: ChartElementPosition }> |
@@ -98,13 +101,13 @@ type LabelSettings = Readonly<{ position: string; showValue: boolean; showSeries
 
 const commandKinds = new Set<string>([
   'presentation.setChartMarker', 'presentation.setChartLogScale', 'presentation.setChartMinorGridlines', 'presentation.setChartDataTable',
-  'presentation.setChartType', 'presentation.setChartLayout', 'presentation.setChartStyle', 'presentation.setChartAxisTitle',
+  'presentation.setChartType', 'presentation.setChartLayout', 'presentation.setChartElementFill', 'presentation.setChartStyle', 'presentation.setChartAxisTitle',
   'presentation.setChartLegend', 'presentation.setChartDataLabels', 'presentation.setChartPointLabel',
   'presentation.setChartTitle', 'presentation.setChartElementPosition', 'presentation.setChartSeriesFilter',
 ]);
 const editKinds = new Set<string>([
   'chartSeriesMarker', 'chartValueScale', 'chartMinorGridlines', 'chartDataTable',
-  'chartPlotType', 'chartLayout', 'chartStyle', 'chartAxisTitle', 'chartLegend', 'chartLabels', 'chartPointLabel',
+  'chartPlotType', 'chartLayout', 'chartElementFill', 'chartStyle', 'chartAxisTitle', 'chartLegend', 'chartLabels', 'chartPointLabel',
   'chartTitle', 'chartElementPosition', 'chartSeriesFilter',
 ]);
 

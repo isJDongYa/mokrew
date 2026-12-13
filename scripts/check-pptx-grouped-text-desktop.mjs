@@ -244,7 +244,7 @@ export async function checkPptxGroupedTextDesktop(context, afterCaret, nativeVie
   await ready();
   await click((await glyph()).point);
   await selected(innerId);
-  await hit('open object format for the selected inner group', '.document-ribbon [role=tab][aria-label="对象格式"]');
+  await hit('open object format for the selected inner group', '.document-ribbon [role=tab][data-office-tab="shape"]');
   await hit('reflect the inner group horizontally', '.document-ribbon ' + button('水平翻转') + ':not(:disabled)');
   await until(async () => (await models()).inner.flipHorizontal, 'persist a distinct reflection on the inner group');
   await ready();

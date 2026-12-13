@@ -144,6 +144,7 @@ export async function checkPptxBackgroundsDesktop(context) {
   if (savedChecklistSamples) copyFileSync(part, join(output, 'pptx-56-backgrounds-desktop-before-removal.pptx'));
 
   await reopenSavedOffice(name, paper(1));
+  await select(1);
   const inserted = (await fill(1)).partPath;
   await colors(1, [[218,79,54], [15,124,106], [199,149,27], [18,60,113]]);
   await editDesign();

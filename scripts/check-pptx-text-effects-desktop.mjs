@@ -21,7 +21,7 @@ export async function checkPptxTextEffectsDesktop(context) {
   const select = async number => {
     await hit('select slide ' + number, '.office-nav [data-slide-number="' + number + '"]');
     await hit('select editable typography on slide ' + number, node(number));
-    await tab('对象格式');
+    await tab('绘图工具');
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   };
   const fitReader = async () => {
