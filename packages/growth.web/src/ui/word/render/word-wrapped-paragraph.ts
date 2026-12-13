@@ -36,6 +36,8 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
   const scratch = paragraph.cloneNode(false) as HTMLElement;
   scratch.removeAttribute('data-paragraph');
   scratch.style.width = area.width + 'px';
+  const indent=paragraph.style.textIndent;
+  const indentation=(parseFloat(indent)||0)*(indent.endsWith('pt')?4/3:1);
   scratch.style.textIndent = '0';
   const sample = element('span');
   Object.assign(sample.style, { display: 'inline-block', whiteSpace: 'pre', maxWidth: 'none' });
@@ -45,7 +47,6 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
   const lineHeight = Math.max(1, parseFloat(css.lineHeight) || (parseFloat(css.fontSize) || 15) * 1.2);
   const left = parseFloat(css.marginLeft) || 0;
   const right = parseFloat(css.marginRight) || 0;
-  const indentation = parseFloat(paragraph.style.textIndent) || 0;
   const rtl = css.direction === 'rtl';
   const range = document.createRange();
   const rootStart = { node: paragraph, offset: 0 };
@@ -55,7 +56,20 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
     const b = startAt(end);
     range.setStart(a.node, a.offset);
     range.setEnd(b.node, b.offset);
-    return range.cloneContents();
+    // Range.cloneContents omits the common ancestor. A slice inside a
+    // single text run must retain its own typeface, language and size in
+    // both the measuring probe and the painted interval.
+    let content=range.cloneContents();
+    const common=range.commonAncestorContainer;
+    let ancestor=common instanceof Element ? common : common.parentElement;
+    while(ancestor && ancestor!==paragraph) {
+      const wrapper=ancestor.cloneNode(false);
+      wrapper.appendChild(content);
+      content=paragraph.ownerDocument.createDocumentFragment();
+      content.appendChild(wrapper);
+      ancestor=ancestor.parentElement;
+    }
+    return content;
   }
   function measure(start: number, end: number): number {
     sample.replaceChildren(contents(start, end));

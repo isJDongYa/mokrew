@@ -1,3 +1,4 @@
+import { recordWordBreak, recordWordPlacement } from './word-page-metrics.js';
 import { element } from '../../dom.js';
 import { measureWordFloatingTable, paintWordFloatingTable } from './word-floating-table.js';
 import { numeric, object, stringValue } from '../../office-ribbon.js';
@@ -14,10 +15,20 @@ export type WordFloatingPlacement = {
   anchor: Fields; anchorParagraph: string; outline: Point[]; distances: Edges;
   referenceX: References; referenceY: References; defaultX: Interval; defaultY: Interval;
   anchorPoint: Point;
+  displacement?: number;
+  blocked?: boolean;
   tableOrigin?: { node: HTMLElement; x: number; y: number };
 };
 
 const px = (point: unknown) => numeric(point) * 4 / 3;
+function relativeExtent(raw:unknown, references:References, fallback:number) {
+  const size=object(raw);
+  const basis=references[stringValue(size.relativeFrom)];
+  if (!basis) return fallback;
+  const value=(basis[1]-basis[0])*numeric(size.percent)/100;
+  return value>0 && Number.isFinite(value) ? value : fallback;
+}
+
 const onPaper = new WeakMap<HTMLElement, WordFloatingPlacement>();
 
 export const wordFloatingPlacement = (frame: HTMLElement) => onPaper.get(frame);
@@ -42,6 +53,23 @@ function position(axis: Fields, references: Record<string, Interval>, length: nu
   return start;
 }
 
+// Possible y origins for an object of this height are bounded by the
+// preceding objects' edges. Test the union, so moving past one object
+// cannot move the frame back into an earlier one.
+export function avoidWordOverlap(y:number, height:number, bottom:number, obstacles:readonly Interval[]) {
+  const limits = [...obstacles].sort((a,b)=>a[0]-b[0]);
+  let below = y;
+  for (const [top,end] of limits) {
+    if (below < end && below + height > top) below = end;
+  }
+  if (below===y || below+height<=bottom) return {y:below,blocked:false};
+  let above = Math.min(y,bottom-height);
+  for (const [top,end] of limits.reverse()) {
+    if (above < end && above + height > top) above = top-height;
+  }
+  return above>=0 ? {y:above,blocked:false} : {y,blocked:true};
+}
+
 export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewport: HTMLElement,
   frames: ReadonlyMap<string, WordFloatingFrame>): WordFloatingPlacement[] {
   const resolved: WordFloatingPlacement[] = [];
@@ -58,6 +86,8 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
       const inner = { left: paper.margin.left, top: paper.margin.top, right: paper.width - paper.margin.right,
         bottom: paper.height - paper.margin.bottom };
       const odd = index % 2 === 0;
+      const notes=paper.node.querySelector<HTMLElement>('.word-page-notes');
+      const noteBounds=notes?.getBoundingClientRect();
       const occupied = new Set<string>();
       for (const origin of origins) {
         const id = origin.dataset.wordFloatingOrigin!;
@@ -83,8 +113,6 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
         const bottom: Interval = [inner.bottom, paper.height];
         const charX = localX(pointer.x);
         const tableSize = table ? measureWordFloatingTable(origin, table) : undefined;
-        const width = tableSize ? tableSize.width / scale : px(item.picture.width) || 192;
-        const height = tableSize ? tableSize.height / scale : px(item.picture.height) || 128;
         const paragraphY: Interval = [localY(p.top), localY(p.bottom)];
         const referenceX: References = {
           page: [0, paper.width], margin: marginX, column: columnX, character: [charX, charX],
@@ -95,16 +123,27 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
           page: [0, paper.height], margin: marginY, paragraph: paragraphY, line,
           topMargin: top, bottomMargin: bottom, insideMargin: odd ? top : bottom, outsideMargin: odd ? bottom : top,
         };
+        const width = tableSize ? tableSize.width / scale :
+          relativeExtent(anchor.relativeWidth,referenceX,px(item.picture.width) || 192);
+        const height = tableSize ? tableSize.height / scale :
+          relativeExtent(anchor.relativeHeightSize,referenceY,px(item.picture.height) || 128);
         const defaultY = table ? marginY : paragraphY;
         const x = anchor.simple ? px(object(anchor.simple).x) : position(object(anchor.horizontal), referenceX, width, columnX, odd);
-        let y = anchor.simple ? px(object(anchor.simple).y) : position(object(anchor.vertical), referenceY, height, defaultY, odd);
-        if (anchor.allowOverlap === false) {
-          for (const previous of resolved.filter(item => item.page === index && item.anchor.behindText === anchor.behindText)) {
-            if (x < previous.x + previous.width && x + width > previous.x && y < previous.y + previous.height && y + height > previous.y) {
-              y = previous.y + previous.height;
-            }
-          }
+        const preferred = anchor.simple ? px(object(anchor.simple).y) : position(object(anchor.vertical), referenceY, height, defaultY, odd);
+        const obstacles: Interval[] = [];
+        // Page notes have already reserved a band. Body objects with an
+        // exclusion zone must leave that band free, even on a pass where
+        // no previous drawing would otherwise prevent overlap.
+        if (noteBounds && anchor.wrap!=='none' && !anchor.behindText &&
+            x<localX(noteBounds.right) && x+width>localX(noteBounds.left)) {
+          obstacles.push([localY(noteBounds.top)-px(object(anchor.distances).bottom),paper.height]);
         }
+        for (const previous of resolved) {
+          if (previous.page !== index || !!previous.anchor.behindText !== !!anchor.behindText ||
+            (previous.anchor.allowOverlap !== false && anchor.allowOverlap !== false)) continue;
+          if (x < previous.x + previous.width && x + width > previous.x) obstacles.push([previous.y,previous.y+previous.height]);
+        }
+        const {y,blocked} = avoidWordOverlap(preferred,height,paper.height,obstacles);
         const rotation = numeric(item.picture.rotation) * Math.PI / 180;
         const outlineSource = object(anchor.polygon).points;
         const outline = (Array.isArray(outlineSource) ? outlineSource.map(object) : []).map(point => {
@@ -114,7 +153,7 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
             y: y + height / 2 + a * Math.sin(rotation) + b * Math.cos(rotation) };
         });
         const distance = (side: string) => px(object(anchor.distances)[side]) + px(object(anchor.effect)[side]);
-        resolved.push({ id, page: index, x, y, width, height, rotation, anchor, anchorParagraph: paragraph.dataset.paragraph ?? id,
+        resolved.push({ id, page: index, x, y, width, height, rotation, displacement:y-preferred, blocked, anchor, anchorParagraph: paragraph.dataset.paragraph ?? id,
           referenceX, referenceY, defaultX: columnX, defaultY, anchorPoint: { x: Math.max(4, localX(p.left) - 24), y: paragraphY[0] },
           ...(table ? { tableOrigin: { node: origin, x: localX(pointer.x), y: localY(pointer.y) } } : {}),
           outline, distances: { left: distance('left'), top: distance('top'), right: distance('right'), bottom: distance('bottom') } });
@@ -130,7 +169,12 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
 export function paintFloatingWordObjects(pages: readonly WordFloatingPage[], placements: readonly WordFloatingPlacement[],
   frames: ReadonlyMap<string, WordFloatingFrame>): void {
   for (const [index, paper] of pages.entries()) {
-    for (const item of placements.filter(value => value.page === index && value.tableOrigin)) {
+    for (const item of placements) {
+      if (item.page!==index) continue;
+      recordWordPlacement(paper.node,item);
+      if (item.blocked || item.y+item.height>paper.height) recordWordBreak(paper.node,
+        item.blocked ? 'float-overlap' : 'float-overflow',item.id,0,item.height,paper.height-item.y);
+      if (!item.tableOrigin) continue;
       const table = frames.get(item.id)?.frame;
       if (table) paintWordFloatingTable(table, item);
     }
@@ -150,6 +194,8 @@ export function paintFloatingWordObjects(pages: readonly WordFloatingPage[], pla
         frame.dataset.wordFloatingAnchor = item.anchorParagraph;
         frame.style.setProperty('--word-anchor-left', item.anchorPoint.x - item.x + 'px');
         frame.style.setProperty('--word-anchor-top', item.anchorPoint.y - item.y + 'px');
+        if (item.anchor.relativeWidth) frame.style.width = item.width + 'px';
+        if (item.anchor.relativeHeightSize) frame.style.height = item.height + 'px';
         frame.dataset.wordWrap = stringValue(item.anchor.wrap);
         if (['tight', 'through'].includes(frame.dataset.wordWrap) && item.outline.length < 3) frame.dataset.wordWrapOutline = 'rectangle';
         Object.assign(frame.style, { position: 'absolute', left: item.x + 'px', top: item.y + 'px', zIndex: String(order) });

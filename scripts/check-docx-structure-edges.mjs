@@ -382,7 +382,7 @@ test('DOCX-K-158 from floating to inline and back after an insertion restores au
   roundTrip(s,'k158-conversion.docx',doc=>{
     assert.equal(images(doc).length,1);
     assert.equal(paragraph(doc).text,'新前缀'+p.text);
-    assert.deepEqual(drawing(doc),{...initial,width:201});
+    assert.deepEqual(drawing(doc),{...initial,width:201,startOffset:initial.startOffset+3,endOffset:initial.endOffset+3});
     const out=unzipSync(doc.saveAs('inspect.docx'));
     for(const path of ['word/_rels/document.xml.rels',initial.resourceId])assert.deepEqual(out[path],original[path]);
   });

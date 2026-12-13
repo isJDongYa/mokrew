@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { bindWordFormatSources } from '../ast/formatSources.js';
 import { wordBoolean } from './wordSchemaValues.js';
 import { parseWordThemePalette, resolveWordThemeColor } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
@@ -963,6 +964,7 @@ function parseWordBlocks(nodes, relationships, context, tableTextStyle, sourcePa
                     const items = directWordChildren(content, 'sdt');
                     for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
                         blocks.push(...parseWordBlocks([items[itemIndex]], relationships, context, tableTextStyle, sourcePartPath, {
+                            ...location,
                             parentContentControlId: control.contentControlId,
                             repeatingSectionParentId: control.contentControlId,
                             repeatingSectionItemIndex: itemIndex,
@@ -971,13 +973,7 @@ function parseWordBlocks(nodes, relationships, context, tableTextStyle, sourcePa
                 }
                 else {
                     blocks.push(...parseWordBlocks(content.children, relationships, context, tableTextStyle, sourcePartPath, {
-                        parentContentControlId: control.contentControlId,
-                        ...('repeatingSectionParentId' in location ? {
-                            repeatingSectionParentId: location.repeatingSectionParentId,
-                        } : {}),
-                        ...('repeatingSectionItemIndex' in location ? {
-                            repeatingSectionItemIndex: location.repeatingSectionItemIndex,
-                        } : {}),
+                        ...location, parentContentControlId: control.contentControlId,
                     }));
                 }
             }
@@ -1035,21 +1031,36 @@ function parseAltChunk(element, relationships, context) {
 // context here would also retain counters, the original package and every previous draft.
 const inlineIds = new WeakMap();
 const inlineInputs = new WeakMap();
+function bindParagraphInputs(runs, entry) {
+    inlineInputs.set(runs, entry);
+    bindWordFormatSources(runs, entry.input);
+}
+
 export function inlineParagraphId(source) { return inlineIds.get(source); }
 export function inlineParagraphInput(source, paragraph) {
     const entry = inlineInputs.get(paragraph.runs);
-    if (!entry || entry.source !== source || entry.input.id !== paragraph.id) return;
+    if (!entry?.source || entry.source !== source || entry.input.id !== paragraph.id) return;
     return entry.input;
 }
 
-export function projectEditedInlineParagraph(source, input, propertiesChanged = false) {
+export function projectEditedInlineParagraph(source, input, propertiesChanged = false, literal) {
+    // A validated w:t edit in the only run cannot change its inherited
+    // properties. Read the new value back from the updated AST leaf.
+    if (literal && !propertiesChanged) {
+        const [runIndex, textIndex, childIndex] = literal.path;
+        const text = source.children[runIndex].children[textIndex].children[childIndex].value;
+        const runs = [{ ...literal.run, text }];
+        inlineIds.set(source, input.id);
+        bindParagraphInputs(runs, { source, input });
+        return { runs, text };
+    }
     const { paragraphRun, relationships, styles, themeFonts, documentPart } = input;
     const inline = parseInlineNodes(source.children, {
         paragraphRun, relationships,
         hardBreaks: new Map(wordHardBreaks(source).map(({ node }, index) => [node, index])),
     }, { documentPart, styles, themeFonts, hiddenFieldText: new WeakSet(), fieldResultNodes: new WeakMap() });
     inlineIds.set(source, input.id);
-    inlineInputs.set(inline.runs, { source, input });
+    bindParagraphInputs(inline.runs, { source, input });
     const result = { runs: inline.runs, text: inline.runs.map(run => run.text).join('') };
     if (!propertiesChanged) return result;
     const directParagraphFormat = parseParagraphProperties(directWordChild(source, 'pPr'));
@@ -1094,6 +1105,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         hardBreaks: new Map(wordHardBreaks(paragraph).map(({ node }, index) => [node, index])),
     }, context, sourcePartPath, {
         ...location,
+        paragraphId: id,
         ...(sourcePartPath === context.documentPart ? { mathRoots: new Map(wordMathRoots(paragraph).map((root, index) => [root, index])) } : {}),
     });
     const numberingFormat = numberingDefinition?.format;
@@ -1131,10 +1143,15 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         // Looking up its formatting context by the XML node alone lets a later
         // preview contaminate an earlier revision after undo.
         inlineIds.set(anchor.source, id);
-        inlineInputs.set(block.runs, { source: anchor.source, input: { id, paragraphRun, relationships,
-            formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
-            styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart } });
     }
+    const editableSource = sourcePartPath === context.documentPart && !location.parentContentControlId ? anchor?.source : undefined;
+    bindParagraphInputs(block.runs, { source: editableSource, input: { id, paragraphRun, relationships,
+        defaultRun: context.defaultRun, tableRun: tableTextStyle?.run, styleRun: style?.run,
+        formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, style?.paragraph],
+        styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart } });
+    // VML/OLE and retained drawings have a separate display block, but
+    // the owning paragraph is still the original XML anchor.
+    for (const image of inline.images) if (!image.inParagraph) image.anchorParagraphId = id;
     return [block, ...inline.images];
 }
 export { wordRevisionMarkers, DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph };

@@ -1,5 +1,6 @@
 import { docxReadScopes as scopes, docxReviewModes, wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
 import { checkDocxReference, docxNodeReference } from '@mokrew/contracts/docx-reference';
+import { wordFormatSources } from './formatSources.js';
 import { assertDocxProjection } from './projectionBinding.js';
 import { docxReadingOrder } from './readingOrder.js';
 import { currentDocxLayout, matchingDocxLayout, readDocxLayout } from './layout.js';
@@ -47,9 +48,11 @@ type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
 
 const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
-  'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepNext', 'keepLines', 'pageBreakBefore',
+  'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
+  'spaceBeforeLines', 'spaceAfterLines', 'hangingChars', 'firstLineChars', 'bidi', 'kinsoku', 'overflowPunctuation', 'pageBreakBefore',
   'numberingId', 'numberingLevel'];
 const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle', 'fontFamily', 'fontSize',
+  'asciiFont', 'highAnsiFont', 'eastAsiaFont', 'complexScriptFont', 'complexScriptFontSize', 'fontHint', 'rightToLeft',
   'color', 'highlight', 'styleId', 'href', 'fieldId', 'verticalAlign'];
 
 function pickProperties(record: Fields | undefined, keys: readonly string[]): Fields {
@@ -203,6 +206,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
     runs.push({
       startOffset: from, endOffset: to, text: text.slice(from, to),
       ...pickProperties(run, textProperties), directFormat: run.directFormat,
+      formatSources: wordFormatSources(paragraph, run, textProperties),
       fontReferences: run.fontReferences, language: run.language, fieldId: run.fieldId,
       drawingId: run.image?.drawingId, noteReference: run.noteReference, revision: run.revision && { id: run.revision.id, type: run.revision.type },
     });
@@ -215,6 +219,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
     offsetUnit: 'utf-16', directParagraphFormat: paragraph.directParagraphFormat,
     drawingId: paragraph.drawingId, ordinal: paragraph.ordinal, parentContentControlId: paragraph.parentContentControlId,
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
+    formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
   };
 }
 
@@ -296,6 +301,41 @@ function lookup(ast:DocxReadAst, storyId:string | undefined, kind:string, normal
   return result;
 }
 
+// Expose operations supported by the native model. Actual edits still
+// resolve the snapshot, document protection and locks at transaction time.
+function describeObject(object: Fields, location: Location, equation: boolean) {
+  const kind = equation ? 'equation' : String(object.drawingKind ?? (object.type === 'image' ? 'image' : 'retained'));
+  const commands: Record<string, string[]> = {
+    image: ['word.setImageProperties','word.replaceImage'],
+    chart: ['word.updateChart'], diagram: ['word.updateDiagram','word.refreshDiagramDrawing'],
+    ink: ['word.updateInk'], 'text-box': ['word.updateDrawing'], shape: ['word.updateDrawing'],
+    equation: ['word.editMathSlot', ...(typeof object.linear === 'string' ? ['word.writeMathLinear'] : [])],
+    'embedded-object': object.previewResourceId ? ['word.setEmbeddedObjectPreview'] : [],
+  };
+  const editable = location.storyKind === 'body' && (equation || !!object.drawingId);
+  const operations = editable ? commands[kind] ?? [] : [];
+  const access = kind === 'embedded-object' || kind === 'retained' ? 'preserve'
+    : operations.length ? 'editable' : 'read-only';
+  return { ...object, ...location, objectKind:kind, access, operations,
+    ...(object.partPath ? { objectPartPath:object.partPath } : {}),
+    ...(kind === 'embedded-object' ? { previewOnly: true } : {}) };
+}
+
+function *separateDrawings(blocks: readonly Block[], location: Location): Generator<Fields> {
+  for (const block of blocks) {
+    if (isTable(block)) {
+      for (const row of block.rows) for (const cell of row.cells) {
+        yield* separateDrawings(cell.blocks, { ...location, tableId:block.id, rowId:row.id, cellId:cell.id });
+      }
+    } else if (block.type === 'drawing' || block.type === 'image') {
+      const object = block as Fields;
+      if (object.inParagraph) continue;
+      yield { ...describeObject(object,location,false), id: object.drawingId ?? object.id,
+        paragraphId:object.anchorParagraphId };
+    }
+  }
+}
+
 function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined, offset: number, limit: number) {
   if (scope === 'stories') {
     const { list, blocks } = storyIndex(ast);
@@ -338,10 +378,21 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
   } else if (scope === 'drawings' || scope === 'equations') {
     for (const entry of walkSelected(ast, '*')) {
       if (entry.kind !== 'paragraph') continue;
+      let cursor = 0;
       for (const [index, run] of entry.node.runs.entries()) {
         const detail = (scope === 'drawings' ? run.image : run.math ?? run.equation) as Fields | undefined;
-        if (detail) items.push({ ...detail, id: detail.drawingId ?? detail.id ?? entry.node.id + ':' + index,
-          paragraphId: entry.node.id, ...entry.location });
+        if (detail) items.push({ ...describeObject(detail,entry.location,scope === 'equations'),
+          id:detail.drawingId ?? detail.id ?? entry.node.id + ':' + index,
+          paragraphId:entry.node.id, startOffset:cursor, endOffset:cursor+run.text.length });
+        cursor += run.text.length;
+      }
+    }
+    if (scope === 'drawings') {
+      const {list,blocks} = storyIndex(ast);
+      for (const story of list) {
+        for (const item of separateDrawings(blocks.get(story.id) ?? [], {
+          storyId:story.id, storyKind:story.kind, partPath:story.partPath,
+        })) items.push(item);
       }
     }
   } else {
@@ -354,7 +405,8 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
   }
   return arrayPage(items, offset, limit, item => pickProperties(item, ['id', 'name', 'type', 'mimeType', 'path', 'text',
     'partPath', 'storyId', 'paragraphId', 'startParagraphId', 'endParagraphId', 'startOffset', 'endOffset', 'drawingKind', 'resourceId',
-    'author','date','pairedRevisionId','moveName','locations']));
+    'author','date','pairedRevisionId','moveName','locations','objectPartPath','objectKind','operations',
+    'access','width','height','previewOnly','objectResourceId','previewResourceId','relationshipId','graphicUri']));
 }
 
 const styleHashes = new WeakMap<object, string>();

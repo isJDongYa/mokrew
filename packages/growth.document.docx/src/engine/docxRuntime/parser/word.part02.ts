@@ -84,17 +84,11 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
             continue;
         }
         if (isWord(node, 'sdt')) {
-            const control = registerContentControl(node, context, sourcePartPath, location);
+            const control = registerContentControl(node, context, sourcePartPath, location, 'inline');
             const content = directWordChild(node, 'sdtContent');
             if (content) {
                 const children = parseInlineNodes(content.children, state, context, sourcePartPath, {
-                    parentContentControlId: control.contentControlId,
-                    ...('repeatingSectionParentId' in location ? {
-                        repeatingSectionParentId: location.repeatingSectionParentId,
-                    } : {}),
-                    ...('repeatingSectionItemIndex' in location ? {
-                        repeatingSectionItemIndex: location.repeatingSectionItemIndex,
-                    } : {}),
+                    ...location, parentContentControlId: control.contentControlId,
                 });
                 for (const run of children.runs) run.contentControl ??= { id: control.contentControlId, type: control.type, title: control.title };
                 mergeInline(runs, images, children);
@@ -744,6 +738,16 @@ function parseRunImages(run, relationships, context) {
             ...optional('anchor', anchor),
         });
     }
+    if (!output.length && drawingElement && placementContainer) {
+        const data = descendantsByLocalName(placementContainer, 'graphicData')[0];
+        output.push({
+            type: 'drawing', id: `word:drawing:${context.drawingIndex++}`, drawingKind: 'retained',
+            placement, width: width ?? 36, height: height ?? 18, ...visibility,
+            ...optional('drawingId', drawingId), ...optional('name', name), ...optional('alt', alt),
+            ...optional('graphicUri', getOoxmlAttribute(data, undefined, 'uri')),
+            ...optional('anchor', anchor), ...optional('wrap', wrap),
+        });
+    }
     return output;
 }
 
@@ -767,10 +771,40 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
     const directTableProperties = parseTableSurface(properties);
     const inheritedTableProperties = { layout: 'autofit', ...resolvedStyle.table };
     const tableSurface = mergeTableSurface(inheritedTableProperties, directTableProperties);
-    const rows = directWordChildren(table, 'tr');
+    // Only descend through SDT content. A nested table owns its own rows.
+    const wrappers = new Map();
+    function members(parent, kind, owner = []) {
+        const children = [];
+        for (const node of childOoxmlElements(parent)) {
+            if (isWord(node, kind)) {
+                if (owner.length) wrappers.set(node, owner);
+                children.push(node);
+            } else if (isWord(node, 'sdt')) {
+                const content = directWordChild(node, 'sdtContent');
+                if (content) children.push(...members(content, kind, [...owner, node]));
+            }
+        }
+        return children;
+    }
+    const registered = new Map();
+    function locate(node, level, scope) {
+        const key = level === 'row' ? 'rowId' : 'cellId';
+        for (const wrapper of wrappers.get(node) ?? []) {
+            let control = registered.get(wrapper);
+            if (!control) {
+                control = registerContentControl(wrapper, context, sourcePartPath, scope, level);
+                control.memberIds = [];
+                registered.set(wrapper, control);
+            }
+            control.memberIds.push(scope[key]);
+            scope = { ...scope, parentContentControlId: control.contentControlId };
+        }
+        return scope;
+    }
+    const rows = members(table, 'tr');
     const look = parseTableLook(directWordChild(properties, 'tblLook'));
     const authored = directWordChildren(grid, 'gridCol').map(column => twipPoints(wordAttribute(column, 'w')));
-    const rowGrids = rows.map(row => wordTableRowGrid(row, authored.length || undefined));
+    const rowGrids = rows.map(row => wordTableRowGrid(row, authored.length || undefined, members(row, 'tc')));
     const columnCount = rowGrids.reduce((count, row) => Math.max(count, row.before + row.occupied + row.after), authored.length);
     const columnWidths = Array.from({ length: columnCount }, (_, index) => authored[index] ?? 0);
     return {
@@ -800,9 +834,12 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             const directRowProperties = parseTableRowSurface(rowProperties);
             const rowExceptionProperties = parseTableSurface(directWordChild(row, 'tblPrEx'));
             let logicalColumn = shape.before;
+            const rowId = stableWordNodeId('row', getOoxmlAttribute(row, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
+                ?? syntheticWordStructuralId(sourcePartPath, 'row', rowAnchor?.index ?? stableRowIndex));
+            const rowLocation = locate(row, 'row', { ...location, tableId: id, rowId });
             return {
-                id: stableWordNodeId('row', getOoxmlAttribute(row, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
-                    ?? syntheticWordStructuralId(sourcePartPath, 'row', rowAnchor?.index ?? stableRowIndex)),
+                id: rowId,
+                ...optional('parentContentControlId', rowLocation.parentContentControlId),
                 ...optional('sourceSpan', rowAnchor?.span),
                 ...(reviewMarkers.length ? { reviewMarkers } : {}),
                 ...rowSurface,
@@ -839,9 +876,12 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                     });
                     const directCellProperties = parseTableCellSurface(cellProperties);
                     const resolvedCell = mergeTableCellSurface(styledCell, directCellProperties);
+                    const cellId = stableWordNodeId('cell', getOoxmlAttribute(cell, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
+                        ?? syntheticWordStructuralId(sourcePartPath, 'cell', cellAnchor?.index ?? stableCellIndex));
+                    const cellLocation = locate(cell, 'cell', { ...rowLocation, cellId });
                     return {
-                        id: stableWordNodeId('cell', getOoxmlAttribute(cell, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
-                            ?? syntheticWordStructuralId(sourcePartPath, 'cell', cellAnchor?.index ?? stableCellIndex)),
+                        id: cellId,
+                        ...optional('parentContentControlId', cellLocation.parentContentControlId),
                         ...optional('sourceSpan', cellAnchor?.span),
                         ...(reviewMarkers.length ? { reviewMarkers } : {}),
                         ...resolvedCell,
@@ -850,7 +890,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                         directCellProperties,
                         inheritedCellProperties: styledCell,
                         gridColumnIndex,
-                        blocks: parseWordBlocks(cell.children.filter((node) => node !== cellProperties), relationships, context, styledText, sourcePartPath, location),
+                        blocks: parseWordBlocks(cell.children.filter((node) => node !== cellProperties), relationships, context, styledText, sourcePartPath, cellLocation),
                         ...(colSpan !== undefined && colSpan > 1 ? { colSpan } : {}),
                         ...(mergeValue ? { verticalMerge: mergeValue } : {}),
                     };

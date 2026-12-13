@@ -928,3 +928,76 @@ test('DOCX-K-201 typed and Agent insertions in the same tracked paragraph stay i
     check(await word((await call('document.open',{path})).id));
     writeFileSync(join(output,'k201-authors.json'),JSON.stringify(after.revisions));
   }));
+
+
+test('DOCX-K-013/032 live reads, indirect context, resources and explicit snapshots agree on their source',()=>
+  withDocument('docx-04-multilingual-formatting.docx',async({call,id,path,runtime,project})=>{
+    const reads=[],sources=channel('mokrew.docx.source');
+    const capture=event=>reads.push(event);
+    const invoke=async(name,input)=>{
+      let reply=await call('tool.invoke',{name,input});
+      if(reply.detailResource)reply=JSON.parse(runtime.resources.bytes(reply.detailResource).toString());
+      if(!reply.ok)throw Error(reply.text);
+      return reply;
+    };
+    const read=async(target,word)=>JSON.parse((await invoke('document_read',{...target,word})).text);
+    const resource=await call('resource.import',{path});
+    const attachment=await call('document.open',{resource:resource.id});
+    const term='对照混排文字';
+    const search={scope:'search',query:term};
+    await call('document.mode',{id,edit:true});
+    sources.subscribe(capture);
+    try {
+      const seeded=await read({id},search);
+      assert.equal(seeded.content.word.items.length,1);
+      const {paragraphId,startOffset,endOffset}=seeded.content.word.items[0];
+      const selector={scope:'paragraph',id:paragraphId};
+      const original=await read({id},selector);
+      const cached=await read({id});
+      await call('document.command',{id,revision:original.document.revision,
+        command:{kind:'word.editTextSelection',paragraphId,startOffset,endOffset,text:'本次校验'}});
+      const revision=(await call('document.status',{id})).revision;
+      const visible={kind:'session',id,revision};
+      for(const sel of [undefined,{scope:'body'},{scope:'readingOrder'},selector,search,{scope:'search',query:term,storyId:'*'}]) {
+        const reply=await read({id},sel);
+        assert.deepEqual(reply.source,visible);
+        assert.ok(!JSON.stringify(reply.content).includes(term));
+        if(sel?.scope==='search')assert.equal(reply.content.word.items.length,0);
+      }
+      assert.notEqual(cached.source.revision,revision);
+      const anchor={format:'docx',start:{paragraphId,offset:startOffset},end:{paragraphId,offset:startOffset+4}};
+      for(const params of [{},{view:'word-agent-ast',selector},{view:'word-reference-selection',anchor,materialize:true}]) {
+        const reply=await call('document.preview',{id,...params});
+        assert.deepEqual(reply.source,visible);
+        assert.ok(JSON.stringify(reply.content).includes('本次校验'));
+        assert.ok(!JSON.stringify(reply.content).includes(term));
+      }
+      const disk=await read({path},search);
+      assert.deepEqual(disk.source,{kind:'saved',path,version:hash(readFileSync(path))});
+      assert.ok(disk.content.word.items.some(i=>i.paragraphId===paragraphId));
+      assert.equal((await read({id:attachment.id},search)).content.word.items[0].paragraphId,paragraphId);
+      await assert.rejects(invoke('file_read',{path}),/document_read/u);
+      await assert.rejects(invoke('file_read',{resource:resource.id}),/document_read/u);
+      for (const [name,input] of [['file_inspect',{path,preview:true}],['file_search',{path:project,kind:'content',query:term}]]) {
+        const data=await invoke(name,input);
+        assert.ok(!data.text.includes(term) && !data.value?.base64);
+      }
+      for(const alias of ['docx_read','word_read','read_document'])
+        await assert.rejects(invoke(alias,{id}));
+      const imagePath=join(project,'pictures.docx');
+      copyFileSync(join(fixtures,'docx-23-valve-marker-pictures.docx'),imagePath);
+      const {id:doc}=await call('document.open',{path:imagePath});
+      const first=(await read({id:doc},{scope:'resources'})).content.word.items.find(item=>item.path.endsWith('.png'));
+      assert.ok(first);
+      const asset=await call('document.resource',{id:doc,resource:first.path,nodeRef:first.nodeRef});
+      assert.ok(asset.base64);
+      for(const target of [{id:doc},{path:imagePath}])await invoke('document_render',{...target,resource:first.path});
+      assert.ok(reads.some(e=>e.route==='resource'));
+      assert.ok(reads.some(e=>e.scope==='word-reference-selection'));
+      for (const route of ['document_read','document_render'])for(const source of ['session','saved'])
+        assert.ok(reads.some(e=>e.route===route && e.source===source),route+' '+source);
+      for(const event of reads)assert.match(event.snapshot,/^[a-f0-9]{64}$/u);
+      assert.ok(!JSON.stringify(reads).includes(term) && !JSON.stringify(reads).includes(path));
+      writeFileSync(join(output,'k013-source-trace.json'),JSON.stringify(reads,null,2));
+    } finally {sources.unsubscribe(capture)}
+  }));

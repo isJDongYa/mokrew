@@ -506,11 +506,11 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert');
   }
   if (command.kind === 'word.refreshFields') {
-    const { writes, unresolved } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
-    if (!writes.length) return Object.freeze({ ...noChange(ast), skipWrite: true });
+    const { writes, unresolved, problems } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
+    const diagnostics = Object.freeze(unresolved.map(id => Object.freeze({ id, reason: problems.get(id) ?? 'field-value-unavailable' })));
+    if (!writes.length) return Object.freeze({ ...noChange(ast), diagnostics, skipWrite: true });
     const edits = nativeWordFieldEdits(writes);
-    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
-      diagnostics: Object.freeze(unresolved.map(id => ({ id, reason: 'field-value-unavailable' }))),
+    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), diagnostics,
       writeCommand: { kind: 'word.applyFieldEdits', edits },
     });
   }

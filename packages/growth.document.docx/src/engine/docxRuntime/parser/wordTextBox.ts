@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseParagraphProperties } from './word.part03.js';
 import { paint } from './wordDiagramDrawing.js';
 
 const wps = OOXML_NAMESPACE.wordprocessingShape;
@@ -40,7 +41,8 @@ function wordStoryParagraph(paragraph) {
             ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
             bold: explicit('b'), italic: explicit('i') };
     });
-    return { runs, ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
+    const paragraphFormat=parseParagraphProperties(style);
+    return { runs, ...(Object.keys(paragraphFormat).length ? {paragraphFormat} : {}), ...(nativeId ? { nativeId } : {}), ...(alignment ? { alignment } : {}), text: runs.map(run => run.text).join('') };
 }
 
 export const wordArtPresets = ['textArchUp', 'textArchDown', 'textWave1'];

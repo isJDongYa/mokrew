@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
@@ -460,4 +460,168 @@ test('DOCX-K-095/210 block and inline control ranges preserve rich runs, literal
   const n=control.text.length;
   checkpoint(a,{...cmd(n,n,'\n'),contentControlId:control.contentControlId});
   roundTrip(a,'k095-inline-newline.docx',doc=>assert.equal(doc.ast().word.contentControls[0].text,'NB-012\n'));
+});
+
+
+test('DOCX-K-209 imported nested row, cell, block and inline controls remain addressable and independent',()=>{
+  const name='docx-06-content-controls.docx';
+  const archive=unzipSync(fixture(name));
+  const sdt=(id,tag,content,extra='')=>'<w:sdt><w:sdtPr><w:alias w:val="'+tag+'"/><w:tag w:val="'+tag+'"/><w:id w:val="'+id+'"/>'+extra+'</w:sdtPr><w:sdtContent>'+content+'</w:sdtContent></w:sdt>';
+  const inline=sdt(700,'key','<w:r><w:t>待填</w:t></w:r>','<w:text/>');
+  const blank=sdt(701,'blank','<w:r><w:t></w:t></w:r>','<w:text/>');
+  const hint=sdt(702,'hint','<w:r><w:t>待填</w:t></w:r>','<w:placeholder><w:docPart w:val="HeaderPrompt"/></w:placeholder><w:showingPlcHdr/><w:text/>');
+  const block=sdt(703,'block','<w:p>'+inline+blank+hint+'</w:p>');
+  const cell=sdt(704,'cell','<w:tc>'+block+'</w:tc>');
+  const row=sdt(705,'row','<w:tr>'+cell+'<w:tc><w:p><w:r><w:t>相邻</w:t></w:r></w:p></w:tc></w:tr>');
+  const table='<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>'+row+'</w:tbl>';
+  const xml=strFromU8(archive['word/document.xml']);
+  assert.ok(xml.includes('<w:body>'));
+  archive['word/document.xml']=strToU8(xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+table+'<w:p/></w:body>'));
+  const base64=Buffer.from(zipSync(archive)).toString('base64');
+  const list=s=>query(s,{scope:'controls',limit:100}).items;
+  const form=load(name), original=list(form);
+  for(const item of original) {
+    assert.equal(item.level,'inline');
+    assert.ok(item.paragraphId);
+    assert.equal(query(form,{scope:'controls',id:item.id}).control.text,item.text);
+  }
+  for(let i=1;i<=2;i++) {
+    form.apply({kind:'word.insertDocumentContent',base64});
+    assert.equal(list(form).length,original.length+i*6);
+    form.undo();
+    assert.equal(list(form).length,original.length+(i-1)*6);
+    form.redo();
+  }
+  const keys=list(form).filter(x=>x.tag==='key');
+  assert.equal(keys.length,2);
+  form.apply({kind:'word.updateContentControl',contentControlId:keys[1].id,value:'单独编辑'});
+  roundTrip(form,'k209-control-levels.docx',s=>{
+    const controls=list(s);
+    assert.equal(new Set(controls.map(x=>x.id.split(':').at(-1))).size,controls.length);
+    assert.deepEqual(controls.filter(x=>x.tag==='key').map(x=>x.text),['待填','单独编辑']);
+    for(const key of controls.filter(x=>x.tag==='key')) {
+      const parent=c=>controls.find(p=>p.id===c.parentContentControlId);
+      const block=parent(key),cell=parent(block),row=parent(cell);
+      assert.deepEqual([key,block,cell,row].map(c=>c.level),['inline','block','cell','row']);
+      assert.equal(key.rowId,row.rowId);
+      assert.equal(key.cellId,cell.cellId);
+      assert.equal(query(s,{scope:'controls',id:cell.id}).control.members.items[0],cell.cellId);
+      const adjacent=controls.filter(c=>c.parentContentControlId===block.id);
+      assert.equal(adjacent.find(c=>c.tag==='blank').text,'');
+      assert.ok(!key.showingPlaceholder);
+      const placeholder=adjacent.find(c=>c.tag==='hint');
+      assert.equal(placeholder.showingPlaceholder,true);
+      assert.equal(placeholder.placeholderDocumentPart,'HeaderPrompt');
+    }
+    assert.equal(getParagraphs(s).filter(p=>p.text==='相邻').length,2);
+    artifact('k209-controls.json',controls);
+  });
+});
+
+
+
+test('DOCX-K-168 object capabilities, owning paragraphs and untouched linked parts survive edits on both sides',()=>{
+  const report=[];
+  for(const [prefix,kind,operation] of [['07','equation','word.editMathSlot'],['45','chart','word.updateChart'],
+    ['55','diagram','word.updateDiagram'],['87','embedded-object','word.setEmbeddedObjectPreview'],['07','retained',null]]) {
+    const name=readdirSync(input).find(f=>f.startsWith('docx-'+prefix+'-') && f.endsWith('.docx'));
+    const parts=unzipSync(fixture(name));
+    if(kind==='retained') {
+      const xml=strFromU8(parts['word/document.xml']);
+      const updated=xml.replace(/<a:graphicData\b[^>]*>[\s\S]*?<\/a:graphicData>/u,
+        '<a:graphicData uri="urn:opaque-probe"><p:test xmlns:p="urn:opaque-probe"/></a:graphicData>');
+      assert.notEqual(xml,updated);
+      parts['word/document.xml']=strToU8(updated);
+    }
+    const s=open(name,zipSync(parts));
+    const scope=kind==='equation'?'equations':'drawings';
+    const find=doc=>query(doc,{scope}).items.find(x=>x.objectKind===kind);
+    const item=find(s);
+    assert.ok(item?.paragraphId,kind);
+    assert.equal(item.access,kind==='embedded-object'||!operation?'preserve':'editable');
+    if(operation)assert.ok(item.operations.includes(operation));
+    else assert.deepEqual(item.operations,[]);
+    const full=query(s,{scope,id:item.id}).item;
+    if(kind==='embedded-object') {
+      assert.equal(item.previewOnly,true);
+      assert.ok(parts[item.previewResourceId]);
+      assert.equal(item.objectResourceId,item.objectPartPath);
+    }
+    if(kind!=='equation')assert.ok(item.width>0 && item.height>0);
+    const intact=doc=>{
+      const after=find(doc);
+      assert.ok(after);
+      for(const key of ['access','operations','objectPartPath','relationshipId','width','height','objectResourceId','previewResourceId','graphicUri'])
+        assert.deepEqual(after[key],item[key],kind+' '+key);
+      assert.ok(getParagraphs(doc).some(p=>p.id===after.paragraphId));
+      if(kind==='equation')assert.deepEqual(query(doc,{scope,id:after.id}).item.linear,full.linear);
+    };
+    const checkSaved=doc=>{
+      const archive=unzipSync(doc.serialize());
+      for(const [path,data] of Object.entries(parts))if(path.endsWith('.rels')||path===item.objectPartPath||path===item.previewResourceId)
+        assert.deepEqual(archive[path],data,path);
+      if(kind==='retained')assert.match(strFromU8(archive['word/document.xml']),/urn:opaque-probe/u);
+    };
+    const body=getParagraphs(s);
+    const index=body.findIndex(p=>p.id===item.paragraphId);
+    assert.ok(index>0);
+    for(const [i,id] of [body[index-1].id,item.paragraphId].entries()) {
+      s.apply({kind:'word.insertParagraph',afterParagraphId:id,text:'插入'+i});
+      intact(s);s.undo();intact(s);s.redo();intact(s);
+    }
+    checkSaved(s);
+    const reopened=open(name,s.save());s.close();
+    intact(reopened);
+    for(const i of [1,0]) {
+      const paragraphId=getParagraphs(reopened).find(p=>p.text==='插入'+i).id;
+      reopened.apply({kind:'word.deleteParagraph',paragraphId});
+      intact(reopened);reopened.undo();intact(reopened);reopened.redo();intact(reopened);
+    }
+    const bytes=reopened.save();
+    reopened.close();
+    artifact('k168-'+kind+'.docx',bytes);
+    const cold=open(name,bytes);intact(cold);checkSaved(cold);cold.close();
+    report.push({name,item});
+  }
+  artifact('k168-access.json',report);
+});
+
+
+
+test('DOCX-K-179 heading dependents refresh once, cyclic and missing sources retain their cached text',()=>{
+  const name='docx-06-content-controls.docx';
+  const parts=unzipSync(fixture(name));
+  const f=(code,result)=>'<w:fldSimple w:instr="'+code+'"><w:r><w:t>'+result+'</w:t></w:r></w:fldSimple>';
+  let count=0;
+  const p=(v,mark)=>'<w:p>'+(mark?'<w:bookmarkStart w:id="'+ ++count+'" w:name="'+mark+'"/>'+v+'<w:bookmarkEnd w:id="'+count+'"/>':v)+'</w:p>';
+  const xml=p(f('REF Later','old0'))+p(f('REF Caption','old1'),'Later')+
+    p('<w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>title</w:t></w:r>','Caption')+
+    p(f('REF B','cacheA'),'A')+p(f('REF A','cacheB'),'B')+p(f('REF A','wait'))+
+    p(f('REF Gone','keep'))+p(f('DATE','pinned'))+p(f('PAGEREF Caption','0'))+
+    p(f('TOC \\o &quot;1-3&quot;','old contents'));
+  parts['word/document.xml']=strToU8(strFromU8(parts['word/document.xml']).replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+xml+'</w:body>'));
+  const s=open(name,zipSync(parts));
+  const ids=s.ast().word.fields.map(r=>r.id);
+  const heading=getParagraphs(s)[2].id;
+  const view=doc=>getParagraphs(doc).map(p=>p.text);
+  const problem=ids.slice(2,6);
+  const original=s.ast();
+  const warning=s.apply({kind:'word.refreshFields',fieldIds:problem});
+  assert.equal(warning.changed,false);
+  assert.strictEqual(s.ast(),original);
+  assert.deepEqual(warning.diagnostics.map(d=>d.reason).sort(),['field-bookmark-missing','field-cycle','field-cycle','field-dependency-blocked']);
+  assert.equal(s.undo(),false);
+  const graph=ids.map(id=>query(s,{scope:'fields',id}).dependencies);
+  assert.deepEqual(graph[0].inputs.items,[ids[1]]);
+  assert.equal(graph[3].problem,'field-cycle');
+  artifact('k179-dependencies.json',{graph,diagnostics:warning.diagnostics});
+  s.apply({kind:'word.editTextSelection',paragraphId:heading,startOffset:0,endOffset:5,text:'新标题'});
+  const before=view(s);
+  const refresh={kind:'word.refreshFields',changedParagraphIds:[heading],pagination:{
+    count:8,paragraphs:{[heading]:{label:'8',physical:8,section:1,sectionPages:8}},fields:{}}};
+  s.apply(refresh);
+  s.undo();assert.deepEqual(view(s),before);s.redo();
+  roundTrip(s,'k179-fields.docx',doc=>{
+    assert.deepEqual(view(doc),['新标题','新标题','新标题','cacheA','cacheB','wait','keep','pinned','8','新标题\t8']);
+  });
 });

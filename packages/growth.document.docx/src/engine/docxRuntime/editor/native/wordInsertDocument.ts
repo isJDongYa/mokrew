@@ -12,7 +12,7 @@ import {findRelatedWordPart} from './wordDocumentEditor.part03.js';
 import {requireParagraph} from './wordDocumentEditor.part04.js';
 import {nextNumericId} from './wordDocumentEditor.part05.js';
 import {descendantElementsByLocalName, directWordChild, ensureContentTypeOverride, ensurePartRelationship, isWord,
-  randomWordId, uniquePartPath, wordName, wordRelationshipNamespace} from './wordDocumentEditor.part09.js';
+  randomWordId, uniquePartPath, wordName, wordRelationshipNamespace, wordValElement} from './wordDocumentEditor.part09.js';
 
 const styleRefs=new Set(['pStyle','rStyle','tblStyle','basedOn','next','link','styleLink','numStyleLink']);
 const unsupported=new Set(['altChunk','object','subDoc','footnoteReference','endnoteReference','commentReference',
@@ -85,6 +85,9 @@ export function insertWordDocument(entries,dest,context,command) {
   }
   const styleIds=new Map(),numIds=new Map(),abstractIds=new Map(),relationIds=new Map(),bookmarkIds=new Map(),names=new Map();
   const used=(node,key)=>new Set(descendantElementsByLocalName(context.root,node).map(el=>getOoxmlAttribute(el,node==='docPr'?'':ns,key)));
+  const controlIds=new Set(descendantElementsByLocalName(context.root,'sdtPr')
+    .map(pr=>read(directWordChild(pr,'id'),'val')).filter(Boolean));
+  let controlNumber=1;
   const drawingIds=used('docPr','id'), bookmarks=used('bookmarkStart','id');
   function style(old) {
     if (!old||styleIds.has(old)) return styleIds.get(old)??old;
@@ -173,6 +176,18 @@ export function insertWordDocument(entries,dest,context,command) {
       if (styleRefs.has(kind)&&read(node,'val')) write(node,'val',style(read(node,'val')));
       if (kind==='lvlPicBulletId') write(node,'val',pictureBullet(read(node,'val')));
       if (kind==='numId'||kind==='abstractNumId') write(node,'val',list(read(node,'val'),kind==='abstractNumId'));
+      if (kind==='sdtPr') {
+        const id=directWordChild(node,'id');
+        const previous=read(id,'val');
+        if (previous && !controlIds.has(previous)) controlIds.add(previous);
+        else {
+          const key=nextNumericId(controlIds,controlNumber);
+          controlIds.add(key);
+          controlNumber=Number(key)+1;
+          if (id) write(id,'val',key);
+          else node.children.push(wordValElement(context,'id',key));
+        }
+      }
       if (kind==='bookmarkStart'||kind==='bookmarkEnd') {
         const id=read(node,'id');
         if (!bookmarkIds.has(id)) {

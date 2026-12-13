@@ -575,9 +575,14 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       width: mode === 'spread' ? spreadRows.reduce((maximum, row) => Math.max(maximum, row.width), 1) : widest,
       height: tallest, gap: mode === 'spread' ? 12 : 0,
     }), scale => relayout(() => {
-      for (const page of pages) {
-        page.style.zoom = String(scale);
+      // CSS zoom rounds each inline and table row during layout. Reserve
+      // the scaled sheet footprint but scale only its painted output.
+      for (const [index, page] of pages.entries()) {
+        const paper = papers[index]!;
+        const paintedScale = scale * (Number(page.style.getPropertyValue('--word-device-scale')) || 1);
         page.style.setProperty('--word-page-zoom', String(scale));
+        page.style.setProperty('--word-scale-inline', (paintedScale - 1) * paper.width / 2 + 'px');
+        page.style.setProperty('--word-scale-block', (paintedScale - 1) * paper.height + 'px');
       }
       for (const row of spreadRows) if (row.spacer) row.spacer.style.inlineSize = row.spacerWidth! * scale + 'px';
     }), options.signal, stack);

@@ -8,6 +8,7 @@ import { createWordListFieldCounter, type FieldNumbering } from './wordListField
 import { readWordReferenceEntry, wordReferenceFieldResult } from './wordReferenceEntries.js';
 import type { WordBibliography } from './wordBibliography.js';
 import { evaluateWordBibliography } from './wordBibliographyFields.js';
+import { bookmarkFragments, fieldDependencies, type FieldProblem } from './ast/fieldDependencies.js';
 import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 
 type FieldRecord = {
@@ -40,6 +41,7 @@ type FieldAst = {
 };
 type RefreshInput = {
   fieldIds?: string[];
+  changedParagraphIds?: string[];
   filePath?: string;
   sourceByteLength?: number;
   userProfile?: unknown;
@@ -97,7 +99,7 @@ export function evaluateWordReferenceField(ast: FieldAst, instruction: string, o
   });
 }
 
-export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): { writes: FieldWrite[]; unresolved: string[]; skipped?: boolean } {
+export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): { writes: FieldWrite[]; unresolved: string[]; problems: Map<string, FieldProblem>; skipped?: boolean } {
   const bodyFields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
   const requested = options.fieldIds;
   if (requested !== undefined && (!Array.isArray(requested) || requested.length === 0 || requested.length > 10_000
@@ -106,10 +108,37 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
   }
   const byId = new Map(bodyFields.map(field => [field.id, field]));
   if (requested?.some(id => !byId.has(id))) throw new Error('DOCX field refresh selection is no longer available');
-  const chosen = requested && new Set(requested);
+  let chosen = requested && new Set(requested);
   const blocks = paragraphs(ast.word.blocks);
   const positions = new Map(blocks.map((block, index) => [block.id, index]));
   const bookmarks = new Map(ast.word.bookmarks.map(bookmark => [keyOf(bookmark.name), bookmark]));
+  const sorted = [...bodyFields].sort((a,b) =>
+    (positions.get(a.paragraphId) ?? 0) - (positions.get(b.paragraphId) ?? 0)
+      || (a.sourceOrder ?? a.ordinal) - (b.sourceOrder ?? b.ordinal));
+  const dependencies = fieldDependencies({ ...ast.word, fields: sorted });
+  const problems = new Map<string, FieldProblem>();
+  if (options.changedParagraphIds !== undefined) {
+    const changed = options.changedParagraphIds;
+    if (requested || !Array.isArray(changed) || !changed.length || changed.length>10_000 ||
+        changed.some(id=>typeof id!=='string' || !positions.has(id))) {
+      throw new Error('DOCX field refresh requires current source paragraphs or an explicit field selection');
+    }
+    const affected = new Set(changed);
+    const affectedMarks = new Set<string>();
+    for (const [name,mark] of bookmarks) {
+      const start=positions.get(mark.startParagraphId), end=positions.get(mark.endParagraphId ?? mark.startParagraphId);
+      if (start!==undefined && end!==undefined && changed.some(id=>positions.get(id)!>=start && positions.get(id)!<=end))
+        affectedMarks.add(name);
+    }
+    const heading = blocks.some(p=>p.id && affected.has(p.id) && (p.outlineLevel!==undefined || p.styleId));
+    chosen = new Set<string>();
+    for (const id of dependencies.order) {
+      const {sources,inputs}=dependencies.nodes.get(id)!;
+      if (inputs.some(upstream=>chosen!.has(upstream)) || sources.some(source=>
+        source.type==='bookmark' && affectedMarks.has(source.key) || source.type==='headings' && heading ||
+        source.type==='pagination' && !!options.pagination || source.type==='numbering')) chosen.add(id);
+    }
+  }
   const variables = new Map(ast.word.settings?.documentVariables?.map(item => [keyOf(item.name), item.value]));
   const properties = ast.container.properties;
   const profile = fieldUserProfile(options.userProfile);
@@ -130,9 +159,16 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
   function bookmarkText(bookmark: Bookmark): string | undefined {
     const start = positions.get(bookmark.startParagraphId), end = positions.get(bookmark.endParagraphId ?? '');
     if (start === undefined || end === undefined || start > end || bookmark.endOffset === undefined) return undefined;
-    return blocks.slice(start, end + 1).map((block, index) => (block.text ?? '').slice(
-      index === 0 ? bookmark.startOffset : undefined, start + index === end ? bookmark.endOffset : undefined,
-    )).join('\n');
+    return blocks.slice(start, end + 1).map((block, index) => bookmarkFragments(block,
+      index === 0 ? bookmark.startOffset : 0, start + index === end ? bookmark.endOffset : undefined,
+    ).map(part => {
+      const field = part.fieldId && byId.get(part.fieldId);
+      // A selective refresh must see the value that will actually be
+      // published. In particular a manually overridden SEQ outside the
+      // requested set must not be replaced by its hypothetical counter.
+      return part.whole && field && (!chosen || chosen.has(field.id)) && part.text === field.result
+        ? results.get(field.id) ?? part.text : part.text;
+    }).join('')).join('\n');
   }
 
   function readProperty(location: [string, string] | undefined): FieldValue | undefined {
@@ -288,11 +324,17 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     return undefined;
   }
 
-  // XML order is stable within each paragraph, including locked counters and SET fields.
-  const ordered = [...bodyFields].sort((left, right) =>
-    (positions.get(left.paragraphId) ?? 0) - (positions.get(right.paragraphId) ?? 0)
-    || (left.sourceOrder ?? left.ordinal) - (right.sourceOrder ?? right.ordinal));
-  for (const field of ordered) {
+  for (const id of dependencies.order) {
+    const field = byId.get(id)!;
+    const problem = dependencies.nodes.get(id)?.problem;
+    if (problem) {
+      results.set(id,field.result);
+      if ((!chosen || chosen.has(id)) && !field.locked) {
+        unresolved.push(id);
+        problems.set(id,problem);
+      }
+      continue;
+    }
     const source = field.instructionSegments?.map(part =>
       typeof part === 'string' ? part : JSON.stringify(results.get(part.fieldId) ?? byId.get(part.fieldId)?.result ?? ''),
     ).join('') ?? field.instruction;
@@ -312,7 +354,7 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
       writes.push({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result, dirty: false });
     }
   }
-  return { writes, unresolved, ...(mailMerge ? { skipped: mailMerge.skipped } : {}) };
+  return { writes, unresolved, problems, ...(mailMerge ? { skipped: mailMerge.skipped } : {}) };
 }
 
 function fieldUserProfile(input: unknown): { name?: string; initials?: string; address?: string } {

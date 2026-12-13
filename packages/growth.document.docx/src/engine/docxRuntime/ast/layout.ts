@@ -7,7 +7,34 @@ import type { DocxReadAst } from './agentView.js';
 type Point = { paragraphId: string; offset: number };
 type Range = { start: Point; end: Point; backward?: boolean };
 type Span = { paragraphId: string; start: number; end?: number; repeated?: boolean };
-type Page = { label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
+type LayoutBox = { top:number; right:number; bottom:number; left:number; notesHeight:number; bodyHeight:number;
+  decisions: {reason:string; nodeId:string; column:number; available:number; required:number}[];
+  objects: {id:string; x:number; y:number; width:number; height:number; anchorParagraph:string; behind:boolean;
+    z:number; horizontal:string; vertical:string; locked:boolean; wrap:string; displacement:number}[] };
+
+// The paper reporter is allowed to supply geometry, never alternative text
+// or arbitrary object properties. Copy validated numbers into this snapshot.
+function pageMetrics(input:LayoutBox) {
+  const measure=(value:number)=>{
+    if (!Number.isFinite(value) || Math.abs(value)>1e9) throw new Error('Word 布局量值无效');
+    return value;
+  };
+  const name=(value:string)=>{
+    if(typeof value!=='string'||value.length>512)throw new Error('Word 布局标识无效');
+    return value;
+  };
+  if (!Array.isArray(input.decisions) || input.decisions.length>128 || !Array.isArray(input.objects) || input.objects.length>256)
+    throw new Error('Word 布局记录无效');
+  return {top:measure(input.top),right:measure(input.right),bottom:measure(input.bottom),left:measure(input.left),
+    notesHeight:measure(input.notesHeight),bodyHeight:measure(input.bodyHeight),
+    decisions:input.decisions.map(r=>({reason:name(r.reason),nodeId:name(r.nodeId),column:measure(r.column),
+      available:measure(r.available),required:measure(r.required)})),
+    objects:input.objects.map(o=>({id:name(o.id),anchorParagraph:name(o.anchorParagraph),x:measure(o.x),y:measure(o.y),
+      width:measure(o.width),height:measure(o.height),behind:o.behind===true,z:measure(o.z),horizontal:name(o.horizontal),
+      vertical:name(o.vertical),locked:o.locked===true,wrap:name(o.wrap),displacement:measure(o.displacement)}))};
+}
+
+type Page = { blank?:boolean; sectionPage?: number; sectionPages?:number; metrics?: LayoutBox; label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
 type Layout = { key: string; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
 const layouts = new WeakMap<DocxReadAst, Layout>();
 // Undo can restore the very same immutable root at a newer revision. Keep
@@ -37,19 +64,25 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const bounded = (n: number) => Number.isSafeInteger(n) && n >= 0;
   const valid = (p: Point) => p && typeof p.paragraphId === 'string' && bounded(p.offset);
   if (selection && !(valid(selection.start) && valid(selection.end))) throw new Error('Word 选区位置无效');
-  const normalized = pages.map(page => {
+  const normalized:Page[] = pages.map(page => {
     if (typeof page.label !== 'string' || !Array.isArray(page.spans)) throw new Error('Word 页面信息无效');
     const dimensions = Number.isFinite(page.width) && Number.isFinite(page.height) && page.width!>0 && page.height!>0
       ? { width:page.width, height:page.height } : {};
     if (page.storyType !== undefined && !['default','first','even'].includes(page.storyType))
       throw new Error('Word 页眉页脚类型无效');
-    return { label: page.label, ...dimensions, ...(page.storyType ? {storyType:page.storyType} : {}), ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
+    return { label: page.label, ...dimensions, ...(page.blank===true ? {blank:true}:{}), ...(page.metrics ? { metrics:pageMetrics(page.metrics) } : {}), ...(page.storyType ? {storyType:page.storyType} : {}), ...(typeof page.sectionId==='string' ? {sectionId:page.sectionId} : {}),
       spans: page.spans.map(({ paragraphId, start, end, repeated }: Span) => {
       if (typeof paragraphId !== 'string' || !bounded(start) || end !== undefined && (!bounded(end) || end < start))
         throw new Error('Word 分页片段无效');
       return { paragraphId, start, end, repeated: repeated === true };
     }) };
   });
+  const counts=new Map<string,number>();
+  for (const page of normalized) if (page.sectionId) {
+    page.sectionPage=(counts.get(page.sectionId) ?? 0)+1;
+    counts.set(page.sectionId,page.sectionPage);
+  }
+  for (const page of normalized) if (page.sectionId)page.sectionPages=counts.get(page.sectionId);
   const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized])));
   const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
   const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
@@ -140,6 +173,8 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   return { offset, items, nextOffset, pageCount: layout.pages.length, environment: layout.environment,
     layoutId: layout.fingerprint, offsetUnit: 'utf-16', interval: 'half-open',
     ...(selected ? { backward: !!selection?.backward } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
+      sectionPage:pages[0]!.sectionPage, sectionPages:pages[0]!.sectionPages, blank:pages[0]!.blank===true,
       ...pageStories(ast,pages[0]!),
+      ...(pages[0]!.metrics ? {metrics:pageMetrics(pages[0]!.metrics)} : {}),
       ...(pages[0]!.width ? {paper:{width:pages[0]!.width,height:pages[0]!.height,unit:'css-px'}} : {}) }) };
 }

@@ -14,7 +14,8 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wo
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { channel } from 'node:diagnostics_channel';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { now, optionalString, record, string } from '@mokrew/contracts/schema';
@@ -31,6 +32,22 @@ import { convertPdfToXlsx } from './pdfXlsxConversion.js';
 import { readOfficeSelection } from './reference-selection.js';
 
 type Fields = Record<string, unknown>;
+// Use the same snapshot identity for indirect and explicit DOCX reads.
+const wordReads = channel('mokrew.docx.source');
+function wordReadSource(entry: {id:string; revision:number} | {path:string; version:string}, route:string, scope?:unknown) {
+  const source = 'revision' in entry
+    ? { kind:'session' as const, id:entry.id, revision:entry.revision }
+    : { kind:'saved' as const, path:entry.path, version:entry.version };
+  if (wordReads.hasSubscribers) {
+    // Paths, excerpts, searches and resource data stay out of diagnostic events.
+    const snapshot = createHash('sha256').update(JSON.stringify(source)).digest('hex');
+    wordReads.publish({ route, source:source.kind, snapshot,
+      ...(source.kind==='session' ? {revision:source.revision} : {version:source.version}),
+      ...(typeof scope==='string' && /^[a-zA-Z][a-zA-Z-]{0,58}$/u.test(scope) ? {scope} : {}) });
+  }
+  return source;
+}
+
 type PdfXrefCompanion = { id: string; name: string; path: string; hash: string };
 const xrefCompanionLimit = 8;
 const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
@@ -656,7 +673,9 @@ export class Documents {
     const excerpt = await readOfficeSelection(request => provider.project(entry.id, request, context.signal), item.anchor, materialize);
     const latest = this.get(entry.id);
     if (latest.revision !== entry.revision && this.selectionVersion(latest) !== selectionVersion) throw changed();
-    return { ...item, name: latest.name, revision: latest.revision, version: latest.version, selectionVersion, ...(materialize ? {
+    if (entry.format === 'docx') wordReadSource(latest,'reference',materialize?'excerpt':'validate');
+    return { ...item, ...(entry.format === 'docx' && !materialize ? {excerpt:undefined} : {}),
+      name: latest.name, revision: latest.revision, version: latest.version, selectionVersion, ...(materialize ? {
       path: latest.path, workspaceId: latest.workspaceId, resourceId: latest.resourceId, excerpt,
       savedSelection: latest.path && latest.cursor === latest.cleanCursor ? true : undefined,
     } : {}) };
@@ -721,14 +740,17 @@ export class Documents {
       }
       return { document: this.view(entry), content };
     }
-    if (wordAst && this.get(id).revision !== entry.revision)
+    const versionedWord = entry.format === 'docx';
+    if (versionedWord && this.get(id).revision !== entry.revision)
       throw new Error('Word 文档版本在读取期间发生变化，请重新读取');
     const content = await provider.project(id, wordAst ? { ...request, snapshotKey: JSON.stringify([id, entry.revision]) } : request, signal);
-    if ((wordAst || pdfAst) && this.get(id).revision !== entry.revision) {
-      throw new Error((wordAst ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
+    if ((versionedWord || pdfAst) && this.get(id).revision !== entry.revision) {
+      throw new Error((versionedWord ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
     }
     if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
-    return { document: this.view(entry), content };
+    const source = versionedWord && wordReadSource(entry, 'preview', request.view === 'word-agent-ast'
+      ? (request.selector as Fields | undefined)?.scope ?? 'overview' : request.view ?? 'paper');
+    return { document: this.view(entry), content, ...(source ? {source} : {}) };
   }
 
   private async previewPptx(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
@@ -850,6 +872,7 @@ export class Documents {
       throw new Error('演示文稿版本已更改，请重新读取资源。');
     }
     if (!asset) throw new Error('找不到文档资源');
+    if (entry.format === 'docx') wordReadSource(entry, 'resource');
     return { mime: asset.mimeType, base64: Buffer.from(asset.bytes).toString('base64') };
   }
 
@@ -1112,11 +1135,15 @@ export class Documents {
       }
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) {
         if (replaceWordPaste) native.redo(id);
+        if (entry.format==='docx' && 'diagnostics' in result && Array.isArray(result.diagnostics) && result.diagnostics.length)
+          return { ...this.view(entry), change: { changed:false, documentId:id, revision:entry.revision,
+            baseRevision:entry.revision, warnings:result.diagnostics } };
         return this.view(entry);
       }
       if (entry.format === 'docx' && result && typeof result === 'object') {
         const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result as Fields;
         receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup,
+          ...(Array.isArray((result as Fields).diagnostics) ? {warnings:(result as Fields).diagnostics} : {}),
           ...(paragraphUpdate && !fromAgent ? {paragraphUpdate} : {}) };
       }
       const replay = result && typeof result === 'object' && 'replayCommand' in result
@@ -1175,7 +1202,7 @@ export class Documents {
     }
     if (entry.format === 'docx') return { ...updated, change: {
       ...receipt, documentId:id, baseRevision: entry.revision, revision: updated.revision, requestId: args.requestId,
-      warnings:[],
+      warnings:receipt?.warnings ?? [],
       origin: fromAgent ? 'agent' : 'editor', action: verb ?? 'apply',
     } };
     return updated;
@@ -1690,8 +1717,8 @@ export class Documents {
           const response = record(content, '文档读取结果');
           const metadata = record(response.document, '文档读取来源');
           const result = metadata.format === 'docx' ? { ...response,
-            source: entry ? { kind: 'session', id: entry.id, revision: metadata.revision }
-              : { kind: 'saved', path, version: metadata.version } } : content;
+            source: wordReadSource(entry ? {id:entry.id,revision:Number(metadata.revision)}
+              : {path:path!,version:String(metadata.version)}, 'document_read', (args.word as Fields | undefined)?.scope ?? 'overview') } : content;
           return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
         }),
       };
@@ -1701,12 +1728,15 @@ export class Documents {
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
       return { canRetry: true, execute: () => withTarget(view, async () => {
-        const rendered = entry ? { image: await this.image(entry.id, args, context), format: entry.format }
+        const scope = args.resource === undefined ? 'page' : 'resource';
+        const rendered = entry ? { image: await this.image(entry.id, args, context), format: entry.format,
+          source: entry.format==='docx' && wordReadSource(entry, 'document_render',scope) }
           : await this.withSavedDocument(path!, context.signal, async (document, provider) => ({
             image: await this.renderImage(document, provider, args, context), format: document.format,
+            source: document.format==='docx' && wordReadSource(document, 'document_render',scope),
           }));
         return { ok: true, text: rendered.image.name, resources: [rendered.image.id],
-          summary: { name: view.name, format: rendered.format }, views: [view] };
+          summary: { name: view.name, format: rendered.format, ...(rendered.source ? {source:rendered.source} : {}) }, views: [view] };
       }) };
     }, true));
     const editDocument = (args: Record<string, unknown>, context: ToolContext) => {

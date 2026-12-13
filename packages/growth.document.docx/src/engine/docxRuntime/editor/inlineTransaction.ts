@@ -77,7 +77,7 @@ function local(node: any, ns: string, parent = ''): boolean {
 function replace(node: any, path: (string | number)[], depth: number, value: any): any {
   if (depth === path.length) return value;
   const key = path[depth]!;
-  const copy = Array.isArray(node) ? node.slice() : { ...node };
+  const copy = Array.isArray(node) ? [...node] : { ...node };
   copy[key] = replace(node[key], path, depth + 1, value);
   return Object.freeze(copy);
 }
@@ -176,7 +176,11 @@ export function editInlineParagraph(ast: any, command: any) {
     if (isDeepStrictEqual(source, updated)) return ast;
     if (!local(updated, source.name.namespaceUri)) return;
   }
-  const projected = projectEditedInlineParagraph(updated, input, !!properties);
+  const run = previous.runs.length === 1 && previous.runs[0];
+  const literal = leaf && run && run.text === previous.text &&
+    source.children[leaf.path[0]].children[leaf.path[1]].children[0].value === previous.text
+    ? { path:leaf.path, run } : undefined;
+  const projected = projectEditedInlineParagraph(updated, input, !!properties, literal);
   const replacement = freezeDocxTree({ ...previous, ...projected });
   let schemaFamilies = word.schemaFamilies;
   if (!leaf) {

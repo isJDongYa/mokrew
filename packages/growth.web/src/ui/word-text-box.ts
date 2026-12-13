@@ -1,4 +1,5 @@
 import { element } from './dom.js';
+import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
@@ -61,7 +62,7 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
       const part: TextBoxFragment[] = [];
       while (remaining.length && room > 0 && width > 0) {
         const current = remaining[0]!;
-        const result = fitTextBoxParagraph(painter, current.paragraph, width, room);
+        const result = fitTextBoxParagraph(painter, current.paragraph, width, room, current.offset>0);
         if (!result.taken) break;
         part.push({ ...current, paragraph: result.taken });
         room -= result.height;
@@ -77,12 +78,14 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
   return flows;
 }
 
-function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, width: number, height: number) {
+function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, width: number, height: number, continued:boolean) {
   const runs = records(paragraph.runs);
   const line = Math.max(11, ...runs.map(size)) * 4 / 3 * 1.23;
   const allowed = Math.floor(height / line);
   if (!allowed) return { height: 0 };
-  let current = 1, advance = 0, seen = 0, limit = 0;
+  const {start,end,first:indent}=wordParagraphInsets(object(paragraph.paragraphFormat),size(runs[0]??{}),continued);
+  width=Math.max(1,width-(start+end)*4/3);
+  let current = 1, advance = indent*4/3, seen = 0, limit = 0;
   const words = new Intl.Segmenter(undefined, { granularity: 'word' });
   for (const run of runs) {
     ctx.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + measure(size(run)) + ' serif';
@@ -90,7 +93,7 @@ function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, w
       if (segment === '\n') { current++; advance = 0 }
       else {
         const length = ctx.measureText(segment).width;
-        if (advance && advance + length > width && !/^\s+$/u.test(segment)) { current++; advance = 0 }
+        if (seen && advance && advance + length > width && !/^\s+$/u.test(segment)) { current++; advance = 0 }
         advance += length;
       }
       seen += segment.length;
@@ -148,8 +151,8 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
     const { paragraph } = fragment;
     const row = element('span', 'word-text-box-paragraph');
     if (authored.wrap === false) row.style.whiteSpace = 'pre';
-    const align = stringValue(paragraph.alignment);
-    if (['left','right','center','justify'].includes(align)) row.style.textAlign = align;
+    paintWordParagraphWidth(row,object(paragraph.paragraphFormat),size(records(paragraph.runs)[0]??{}),
+      paragraph.alignment,fragment.offset>0);
     for (const run of records(paragraph.runs)) {
       const span = element('span', '', stringValue(run.text));
       span.style.fontSize = measure(size(run));

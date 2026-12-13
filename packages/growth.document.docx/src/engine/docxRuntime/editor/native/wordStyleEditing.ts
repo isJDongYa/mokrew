@@ -176,7 +176,7 @@ function validateFormat(type, command) {
         for (const [key, value] of Object.entries(command.paragraphFormat)) {
             if (!paragraphKeys.has(key)) throw new TypeError(`Unsupported DOCX style paragraph property: ${key}`);
             if (value === null) continue;
-            if (key === 'alignment' && ['left', 'right', 'center', 'justify', 'start', 'end'].includes(value)) continue;
+            if (key === 'alignment' && ['left', 'right', 'center', 'justify', 'distribute', 'start', 'end'].includes(value)) continue;
             if (key === 'lineRule' && ['auto', 'exact', 'atLeast'].includes(value)) continue;
             if (key === 'outlineLevel') {
                 if (Number.isInteger(value) && value >= 0 && value <= 9) continue;

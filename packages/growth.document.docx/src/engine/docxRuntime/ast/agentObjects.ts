@@ -1,3 +1,5 @@
+import { fieldDependencies } from './fieldDependencies.js';
+
 type Fields = Record<string, unknown>;
 type ChartSeries = Fields & { name?: string; categories?: readonly string[]; values?: readonly number[] };
 type Chart = { format: string; title?: string; workbook?: Fields; plots: readonly { type: string; series: readonly ChartSeries[] }[] };
@@ -7,7 +9,7 @@ type Diagram = Fields & {
   connections: readonly { type: string; sourceId: string; destinationId: string; sourceOrder?: number }[];
 };
 export type DocxAgentDrawing = { id: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
-type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing }[]; rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[] };
+type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing; text?:string; fieldId?:string }[]; rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[] };
 type Control = Fields & { contentControlId: string; text: string; dataBinding?: Fields; listItems?: readonly Fields[] };
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
 type Comment = Fields & { id: string; replyToCommentId?: string };
@@ -78,7 +80,7 @@ function summarizeChart({ id, drawingId, paragraphId, partPath, chart }: DocxAge
 function summarizeControl(control: Control) {
   return {
     id: control.contentControlId, text: excerpt(control.text),
-    ...compact(control, ['sourcePartPath', 'title', 'tag', 'type', 'lock', 'paragraphId', 'tableId', 'cellId', 'checked', 'selectedValue']),
+    ...compact(control, ['sourcePartPath', 'title', 'tag', 'type', 'lock', 'level', 'parentContentControlId', 'paragraphId', 'tableId', 'rowId', 'cellId', 'checked', 'selectedValue', 'showingPlaceholder', 'placeholderDocumentPart']),
     choiceCount: control.listItems?.length ?? 0,
   };
 }
@@ -131,7 +133,11 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
     const field = requireObject(fields, id, item => item.id, 'fields');
     const nested = page(field.nestedFieldIds ?? [], offset, limit);
     const segments = page(field.instructionSegments ?? [field.instruction ?? ''], offset, limit);
-    return { field: summarizeField(field), ...nested, syntax: {
+    const node = fieldDependencies(word).nodes.get(id)!;
+    const dependencies = { sources: node.sources.map(item => ({ ...item })), dirty: node.dirty,
+      inputs: page(node.inputs,offset,limit), consumers: page(node.consumers,offset,limit),
+      ...(node.problem ? { problem: node.problem } : {}) };
+    return { field: summarizeField(field), dependencies, ...nested, syntax: {
       ...segments,
       items: segments.items.map(segment => typeof segment === 'string'
         ? { kind: 'text', text: excerpt(segment) } : { kind: 'field', id: segment.fieldId }),
@@ -173,6 +179,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
     const control = requireObject(controls, id, item => item.contentControlId, scope);
     const options = page(control.listItems ?? [], offset, limit);
     return { control: { ...summarizeControl(control),
+      ...(Array.isArray(control.memberIds) ? { members: page(control.memberIds, offset, limit) } : {}),
       binding: compact(control.dataBinding, ['storeItemId', 'xpath', 'prefixMappings', 'connected', 'matchedNodeCount', 'customXmlPartPath', 'value']),
     }, ...options, items: options.items.map(item => compact(item, ['displayText', 'value'])) };
   }

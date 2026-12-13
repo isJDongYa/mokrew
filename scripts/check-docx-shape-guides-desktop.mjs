@@ -50,7 +50,7 @@ export async function checkDocxShapeGuides({ openOffice, reopenSavedOffice, save
 
   async function paperMetrics(percent) {
     await valueOf(zoom,percent+'%');
-    await until(()=>evaluate('Math.abs(parseFloat(getComputedStyle('+ui(first)+').zoom)-'+percent/100+') < .0001'),
+    await until(()=>evaluate('Math.abs('+ui(first)+'.getBoundingClientRect().width/parseFloat('+ui(first)+'.style.inlineSize)-'+percent/100+') < .0001'),
       'paint the complete Word page at '+percent+'%');
     return evaluate(`(() => {
       const page = ${ui(first)}.getBoundingClientRect();

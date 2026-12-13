@@ -46,6 +46,16 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
   if (style.writingMode !== 'horizontal-tb') return;
   const forward = (event.key === 'ArrowRight') !== (style.direction === 'rtl');
   const point = wordPaperPoint(root, focus, selection.focusOffset);
+  if (point && /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}]/u.test(owner.textContent ?? '')) {
+    const next=visualWordCaret(owner,selection,point.offset,event.key==='ArrowRight');
+    if (next) {
+      if(event.shiftKey && selection.anchorNode) selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, next.node, next.offset);
+      else selection.collapse(next.node,next.offset);
+      revealCaret(root,owner,next.node,next.offset);
+      event.preventDefault();
+      return owner;
+    }
+  }
   const boundary = forward ? wordFragmentEnd(owner) : wordFragmentStart(owner);
   if (!point || point.offset !== boundary) return;
   const cellId = owner.closest<HTMLElement>('[data-word-cell]')?.dataset.wordCell;
@@ -57,6 +67,46 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
   const target = index >= 0 ? candidates[index + (forward ? 1 : -1)] : undefined;
   if (!target || target.closest('.office-page') === page && target.closest('.word-column') === owner.closest('.word-column')) return;
   return moveTo(root, selection, target, forward ? wordFragmentStart(target) : wordFragmentEnd(target), event);
+}
+
+const clusters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+
+// In a mixed line Chromium's "right" selection command can advance the
+// logical offset while the caret moves left. Compare shaped caret rectangles
+// on the current line, keeping both DOM edges at opposite-direction runs.
+function visualWordCaret(owner:HTMLElement,selection:Selection,current:number,right:boolean) {
+  if (!selection.focusNode || owner.querySelector('br,[data-word-inline-length],ruby,[hidden]')) return;
+  const range=owner.ownerDocument.createRange();
+  range.setStart(selection.focusNode,selection.focusOffset);
+  range.collapse(true);
+  const here=range.getClientRects()[0];
+  if(!here?.height)return;
+  const middle=here.y+here.height/2;
+  const walker=owner.ownerDocument.createTreeWalker(owner,NodeFilter.SHOW_TEXT);
+  let base=wordFragmentStart(owner);
+  let best:{node:Text;offset:number;distance:number;steps:number}|undefined;
+  for(let node=walker.nextNode() as Text|null;node;node=walker.nextNode() as Text|null) {
+    range.selectNodeContents(node);
+    const bounds=range.getBoundingClientRect();
+    if (bounds.bottom>=middle && bounds.top<=middle) {
+      const consider=(offset:number)=>{
+        const steps=Math.abs(base+offset-current);
+        if (!steps) return;
+        range.setStart(node,offset);
+        range.collapse(true);
+        const other=range.getClientRects()[0];
+        if(!other || other.top>middle || other.bottom<middle)return;
+        const distance=right ? other.x-here.x : here.x-other.x;
+        if (distance<=.25 || best && (distance>best.distance+.25 ||
+            Math.abs(distance-best.distance)<=.25 && steps>=best.steps))return;
+        best={node,offset,distance,steps};
+      };
+      for (const {index} of clusters.segment(node.data)) consider(index);
+      consider(node.length);
+    }
+    base+=node.length;
+  }
+  return best;
 }
 
 // Chromium can treat an inline text box as one object and jump to the body on ArrowRight.

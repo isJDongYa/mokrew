@@ -36,7 +36,9 @@ function referencePath(reference: string): string {
 }
 
 function checkTextFormat(path: string, sample: Buffer): void {
-  if (fileKind(path, sample).kind !== 'text') throw new Error('此文件格式不支持作为文本打开');
+  const kind = fileKind(path, sample);
+  if (kind.kind === 'document' && kind.format === 'docx') throw new Error('此文件格式不支持作为文本打开，请用 document_read 读取 Word AST。');
+  if (kind.kind !== 'text') throw new Error('此文件格式不支持作为文本打开');
 }
 function readText(path: string, bytes: Buffer, encoding?: string): ReturnType<typeof decoded> {
   checkTextFormat(path, bytes.subarray(0, 8192));

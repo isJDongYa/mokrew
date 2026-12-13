@@ -160,6 +160,20 @@ try {
       coreOverlayTargets: ['./check-docx-visual-desktop.mjs','paperPictureFixtures','checkDocxCoreOverlayTargets'],
       coreThemePrint: ['./check-docx-theme-print-desktop.mjs','paperPictureFixtures','checkDocxThemePrint'],
       coreSectionInstances: ['./check-docx-section-instances-desktop.mjs','sectionFieldFixtures','checkSectionFields'],
+      corePageLimits: ['./check-docx-page-geometry-desktop.mjs','limitFixtures','checkPageLimits'],
+      coreTableFlow: ['./check-docx-page-geometry-desktop.mjs','tableFixtures','checkTableFlow'],
+      coreFloatingFlow: ['./check-docx-page-geometry-desktop.mjs','floatFixtures','checkFloatFlow'],
+      coreHeaderFlow: ['./check-docx-page-geometry-desktop.mjs','headerFixtures','checkHeaderFlow'],
+      coreTypeMetrics: ['./check-docx-type-metrics-desktop.mjs','typeFixtures','checkTypeMetrics'],
+      coreParagraphMetrics: ['./check-docx-type-metrics-desktop.mjs','spacingFixtures','checkSpacing'],
+      coreBidiFlow: ['./check-docx-type-metrics-desktop.mjs','bidiFixtures','checkBidi'],
+      coreNoteFlow: ['./check-docx-page-geometry-desktop.mjs','noteFixtures','checkNoteFlow'],
+      corePageNumbers: ['./check-docx-page-geometry-desktop.mjs','numberFixtures','checkNumbers'],
+      coreLedgerNumbers: ['./check-docx-page-geometry-desktop.mjs','ledgerFixtures','checkLedgerNumbers'],
+      corePaperUnits: ['./check-docx-output-metrics-desktop.mjs','unitFixtures','checkOutput'],
+      coreFloatUnits: ['./check-docx-output-metrics-desktop.mjs','floatFixtures','checkFloatOutput'],
+      coreWidths: ['./check-docx-type-metrics-desktop.mjs','widthFixtures','checkWidths'],
+      corePunctuation: ['./check-docx-type-metrics-desktop.mjs','cjkFixtures','checkPunctuation'],
       coreVisualDiff: ['./check-docx-comparison-desktop.mjs','visualDiffFixtures','checkDocxVisualDiff'],
       coreDetachedPages: ['./check-docx-visual-desktop.mjs','coreDetachedFixtures','checkDocxCoreDetachedPages'],
       corePageStories: ['./check-docx-visual-desktop.mjs', 'corePageStoryFixtures', 'checkDocxCorePageStories'],
@@ -1160,7 +1174,9 @@ try {
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
   const visible = process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
-  const args = [...(visible ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+  const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
+  const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
+  const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
@@ -1260,6 +1276,7 @@ try {
     if (docxScenarioOnly) recordDocx('screenshot',{file:basename(frame),sha256:sha256(frame)});
   };
   try {
+    if (fixedDocxScale && renderScale===2)await resize(1570,910);
     const workbenchReady = docxScenarioOnly
       ? 'document.querySelector("#activity [data-rail-view=files]")'
       : 'document.querySelectorAll(".dock").length === 2';

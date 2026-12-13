@@ -591,7 +591,8 @@ function noteBodyText(note) {
     return note.children.map(cloneWithoutMarkers).join('').replace(/^\t/u, '');
 }
 
-function registerContentControl(element, context, sourcePartPath, location) {
+function registerContentControl(element, context, sourcePartPath, location, level = 'block') {
+    const { mathRoots: _mathRoots, ...address } = location;
     const properties = directWordChild(element, 'sdtPr');
     const content = directWordChild(element, 'sdtContent');
     const binding = directWordChild(properties, 'dataBinding');
@@ -637,7 +638,7 @@ function registerContentControl(element, context, sourcePartPath, location) {
         ...optional('tag', wordAttribute(directWordChild(properties, 'tag'), 'val')),
         type,
         text: content ? type === 'rich-text' ? controlStoryText(content) : visibleText(content) : '',
-        ...location,
+        ...address, level,
         ...optional('lock', lock === 'sdtLocked'
             ? 'control'
             : lock === 'contentLocked'
@@ -962,9 +963,9 @@ function parseParagraphProperties(node) {
     const styleId = wordAttribute(directWordChild(node, 'pStyle'), 'val');
     const numbering = directWordChild(node, 'numPr');
     const alignmentValue = wordAttribute(directWordChild(node, 'jc'), 'val');
-    const alignment = alignmentValue === 'both' || alignmentValue === 'distribute'
+    const alignment = alignmentValue === 'both'
         ? 'justify'
-        : ['left', 'center', 'right', 'start', 'end'].includes(alignmentValue)
+        : ['left', 'center', 'right', 'start', 'end', 'distribute'].includes(alignmentValue)
             ? alignmentValue
             : undefined;
     const spacing = directWordChild(node, 'spacing');
@@ -1009,6 +1010,9 @@ function parseParagraphProperties(node) {
             'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
         ...optional('lineSpacing', lineSpacing),
         ...(lineRule ? { lineRule } : {}),
+        ...optionalOnOffAttribute(spacing, 'beforeAutospacing', 'spaceBeforeAuto'),
+        ...optionalOnOffAttribute(spacing, 'afterAutospacing', 'spaceAfterAuto'),
+        ...onOffProperty(directWordChild(node, 'contextualSpacing'), 'contextualSpacing'),
         ...relative(spacing,'beforeLines','spaceBeforeLines'),
         ...relative(spacing,'afterLines','spaceAfterLines'),
         ...relative(indentation,'firstLineChars','firstLineChars'),

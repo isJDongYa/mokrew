@@ -11,7 +11,7 @@ import { chooseWorkbenchTheme, paperPictureFixtures } from './check-docx-visual-
 export { paperPictureFixtures };
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 
-async function renderedPages(bytes) {
+export async function renderedPages(bytes) {
   const task=getDocument({data:new Uint8Array(bytes),verbosity:0,isEvalSupported:false});
   const result=[];
   try {
@@ -33,7 +33,7 @@ async function renderedPages(bytes) {
   return result;
 }
 
-function collectDownloads() {
+export function collectDownloads() {
   const original=URL.createObjectURL, click=HTMLAnchorElement.prototype.click;
   const blobs=new Map();
   URL.createObjectURL=function(blob){

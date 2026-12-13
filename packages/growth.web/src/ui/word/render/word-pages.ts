@@ -1,4 +1,5 @@
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
+import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
 import { paintWordDropCaps } from './word-typography-layout.js';
 import { element } from '../../dom.js';
 import { paintWordPageMargins } from './word-page-margins.js';
@@ -31,6 +32,22 @@ type PageStories = { header?: HTMLElement; footer?: HTMLElement };
 type Paper = { node: HTMLDivElement; section: Fields; margin: Margin; width: number; height: number; used: number;
   notes: HTMLElement[]; separator?: HTMLElement; reserved: number; stories: PageStories; first: boolean; blank: boolean };
 type WordPageLayout = { papers: Paper[]; revisedFootnoteLabels?: ReadonlyMap<string, string> };
+
+// Spacing belongs to the logical neighbours. Resolve it once before
+// measuring or splitting, including a table cell's outside edges.
+export function applyWordContextSpacing(blocks: Fields[], nodes: HTMLElement[], cell=false) {
+  for (let i=0;i<blocks.length;i++) {
+    const block=blocks[i]!;
+    const node=nodes[i];
+    if (block.type!=='paragraph'||!node) continue;
+    const style=object(block.paragraphFormat);
+    const sibling=(other?:Fields)=>other?.type==='paragraph' && other.styleId===block.styleId;
+    if ((style.contextualSpacing===true && sibling(blocks[i-1])) ||
+        (cell && i===0 && style.spaceBeforeAuto===true)) node.style.marginTop='0px';
+    if ((style.contextualSpacing===true && sibling(blocks[i+1])) ||
+        (cell && i===blocks.length-1 && style.spaceAfterAuto===true)) node.style.marginBottom='0px';
+  }
+}
 
 function explicitPages(block: Fields): PageChunk[] {
   let before: Break | undefined = object(block.paragraphFormat).pageBreakBefore === true ? 'page' : undefined;
@@ -99,7 +116,11 @@ function blockSize(node: HTMLElement) {
   const style = getComputedStyle(node);
   const before = parseFloat(style.marginTop) || 0;
   const after = parseFloat(style.marginBottom) || 0;
-  return { before, after, height: node.getBoundingClientRect().height + before + after };
+  const rect=node.getBoundingClientRect();
+  const available=rect.width-(parseFloat(style.textIndent)||0);
+  const required=parseFloat(style.fontSize)||1;
+  return { before, after, height: rect.height + before + after,
+    ...(available<required && node.tagName==='P' ? {narrow:{available,required}} : {}) };
 }
 
 function pageNumberText(value: number, format: unknown): string {
@@ -193,6 +214,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
 function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
   floating: readonly WordFloatingPlacement[], watermark: ((mark: Fields) => HTMLElement | undefined) | undefined,
   footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>, reflow?:WordReflowPass): WordPageLayout {
+  const deviceScale = wordDeviceScale();
   const blocks = items(word.blocks);
   const originalSections = items(word.sections);
   const sections = originalSections.length ? originalSections : [{ startBlockIndex: 0, endBlockIndex: blocks.length, pageLayout: word.pageLayout }];
@@ -284,6 +306,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       const node = element('div', 'office-page');
       node.dataset.section = sectionId;
       node.dataset.wordSection = sectionId;
+      node.style.setProperty('--word-device-scale', String(deviceScale));
       if (blank) node.dataset.blankSectionPage = '';
       node.style.inlineSize = paperWidth + 'px';
       node.style.minBlockSize = paperHeight + 'px';
@@ -372,6 +395,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         }
         return { ...item, node };
       });
+    applyWordContextSpacing(painted.map(item=>item.block),painted.map(item=>item.node));
     const initials = paintWordDropCaps(painted.map(item => item.node));
     const flow = painted.filter(item => !initials.has(item.node));
     const previousSection = sections[sectionIndex - 1];
@@ -442,7 +466,26 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
 
     if (layout.sectionStart === 'oddPage' || layout.sectionStart === 'evenPage') {
       const wantsOdd = layout.sectionStart === 'oddPage';
-      if (Boolean((pages.length + 1) % 2) !== wantsOdd) pages.push(makePaper(false, true));
+      if (Boolean((pages.length + 1) % 2) !== wantsOdd) {
+        const blank=makePaper(false,true);
+        // A parity filler ends the preceding section. It consumes a physical
+        // page and the old numbering sequence before the new restart.
+        const previous=pages.at(-1);
+        if(previous) {
+          blank.section=previous.section;
+          blank.node.dataset.wordSection=blank.node.dataset.section=previous.node.dataset.wordSection!;
+          blank.width=previous.width;
+          blank.height=previous.height;
+          blank.node.style.inlineSize=previous.width+'px';
+          blank.node.style.minBlockSize=previous.height+'px';
+          const prior=paperMargin(object(previous.section.pageLayout),settings,pages.length+1);
+          blank.margin=prior.margin;
+          blank.node.dataset.gutterSide=prior.gutterSide;
+          for (const side of ['left','top','right','bottom'] as const)
+            blank.node.style.setProperty('--page-'+side,blank.margin[side]+'px');
+        }
+        pages.push(blank);
+      }
     }
     const preceding = pages.at(-1);
     const shared = layout.sectionStart === 'continuous' && preceding && !preceding.blank
@@ -563,6 +606,11 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if (recording) pass?.fallback();
       recording=undefined;
     }
+    function decision(reason:string, node:HTMLElement, required:number) {
+      invalidate();
+      recordWordBreak(page.node,reason,node.dataset.paragraph ?? node.dataset.wordRow ?? node.dataset.wordTable ?? '',
+        column,required,capacity-page.reserved-used);
+    }
     function measureParagraph(node: HTMLElement) {
       probeBody.style.width = columns[column]!.width + 'px';
       probeBody.append(node);
@@ -576,6 +624,11 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       for (;;) {
         if (!split) restoreWordTabs(node, measure(index).tabs);
         const measuredSize = split ? measureParagraph(node) : measure(index);
+        if (measuredSize.narrow) {
+          invalidate();
+          recordWordBreak(page.node,'insufficient-line-width',node.dataset.paragraph??'',column,
+            measuredSize.narrow.required,measuredSize.narrow.available);
+        }
         const collapsed = Math.min(trailingMargin, measuredSize.before);
         const obstructions = floating.filter(item => item.page === pages.length - 1 && item.anchor.wrap !== 'none');
         let wrapped: ReturnType<typeof planWordWrappedParagraph>;
@@ -599,7 +652,16 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           const following = measure(next);
           chain += (following.tableStart ?? following.height) - Math.min(after, following.before);
           after = following.after;
-          if (chain + reserved > capacity) { chain = size.height; break }
+          if (chain + reserved > capacity) {
+            // A continuous band can be shorter than a full page. Move an
+            // otherwise feasible chain before relaxing any keep constraint.
+            const full = paperHeight - sample.margin.top - sample.margin.bottom;
+            if (!offset || chain + reserved > full) {
+              decision('keep-next-relaxed',node,chain + reserved);
+              chain = size.height;
+              break;
+            }
+          }
         }
         const canAdvance = used > 0 || offset > 0 || page.reserved > 0;
         const fits = (bodyHeight: number, notesHeight: number) =>
@@ -613,7 +675,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         }
         const emptyPageCapacity = paperHeight - sample.margin.top - sample.margin.bottom;
         const keep = canAdvance && (chain > size.height || style.keepLines === true && size.height <= emptyPageCapacity);
+        if (keep) decision(chain > size.height ? 'keep-next' : 'keep-lines',node,chain+reserved);
         if (!keep) {
+          if (style.keepLines === true && size.height > emptyPageCapacity) decision('keep-lines-relaxed',node,size.height);
           const width = columns[column]!.width;
           function fitFragment(noteHeight: number) {
             const room = capacity - used - page.reserved - noteHeight - (size.before - collapsed);
@@ -636,7 +700,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
               }
             }
             if (part && fits(piece.height - collapsed, noteSpace(pieceNotes, piece.height - collapsed))) {
-              invalidate();
+              decision('paragraph-split',node,height+reserved);
               body.append(part.take());
               used += piece.height - collapsed;
               addNotes(pieceNotes);
@@ -647,6 +711,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           }
         }
         if (!canAdvance) {
+          decision('paragraph-overflow',node,height+reserved);
           body.append(shown);
           used += height;
           trailingMargin = size.after;
@@ -696,6 +761,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
       if (!(node instanceof HTMLTableElement) || Math.max(tallest, used + height) + page.reserved + noteHeight <= capacity || !measurement.rows.length) {
         if (remeasured.has(index)) pass?.replan(pages.length);
+        if (used + height + noteHeight + page.reserved > capacity + .05)
+          decision('block-overflow',node,height+noteHeight);
         restoreWordTabs(node, measurement.tabs);
         body.append(node);
         used += height;
@@ -795,7 +862,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
                 restoreWordTabs(header, measure(index).rowTabs[rowIndex + position] ?? []);
                 fragment.append(header);
               }
-              invalidate();
+              decision(last.dataset.wordCanSplit === 'false' ? 'cant-split-relaxed' : 'row-split',last,total);
               fragment.append(split.take());
               used += headerPrefix + split.height;
               addNotes(partNotes);
@@ -810,6 +877,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             table = undefined;
             continue;
           }
+          if (mustBreak) decision('row-overflow',last,total+repeated);
           const fragment = openTable(repeatHeader);
           for (const [relative, row] of group.entries()) {
             if (!continued) restoreWordTabs(row, measure(index).rowTabs[rowIndex + relative] ?? []);
@@ -832,10 +900,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         pendingEndnotes.delete(key);
         const node = noteBody(key);
         body.append(node);
+        page.node.classList.add('word-measure');
         viewport.append(page.node);
         layoutWordTabs(node);
         const { height } = blockSize(node);
         page.node.remove();
+        page.node.classList.remove('word-measure');
         if (used > 0 && used + height > capacity) advance();
         body.append(node);
         used += height;
@@ -846,8 +916,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
   let nextPageNumber = 1;
   for (const [index, page] of pages.entries()) {
     const { node, section } = page;
-    if (page.blank) { node.dataset.pageLabel = String(nextPageNumber++); continue }
+    recordWordPageUsage(node,page.used,page.reserved);
     const layout = object(section.pageLayout);
+    if (page.blank) { node.dataset.pageLabel = pageNumberText(nextPageNumber++,layout.pageNumberFormat); continue }
     if (page.notes.length) {
       const region = element('div', 'word-notes word-page-notes');
       if (page.separator) region.append(page.separator);
@@ -858,7 +929,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
       node.append(region);
       const occupied = page.used + page.reserved + page.margin.top + page.margin.bottom;
-      if (occupied > page.height) node.style.minBlockSize = occupied + 'px';
+      if (occupied > page.height + .05) recordWordBreak(node,'note-overflow',node.dataset.wordSection ?? '',
+        0,page.reserved,page.height-page.used-page.margin.top-page.margin.bottom);
     }
     if (page.stories.header) node.prepend(page.stories.header);
     if (page.stories.footer) node.append(page.stories.footer);

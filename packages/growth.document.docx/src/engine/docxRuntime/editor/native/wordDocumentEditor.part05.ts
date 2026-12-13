@@ -312,7 +312,16 @@ function patchParagraphFormat(context, paragraph, format) {
         if (!Number.isFinite(value)||value<0||value>1584) throw new Error('Invalid relative paragraph measurement');
         return String(Math.round(value*100));
     };
+    const auto = (value, manual) => {
+        if (value === undefined) return manual !== undefined ? '0' : undefined;
+        if (value === null) return null;
+        if (typeof value !== 'boolean') throw new Error('Invalid automatic paragraph spacing');
+        return value ? '1' : '0';
+    };
+    patchToggleChild(context, properties, 'contextualSpacing', format.contextualSpacing);
     patchNumericProperty(context, properties, 'spacing', {
+        beforeAutospacing:auto(format.spaceBeforeAuto,format.spaceBefore ?? format.spaceBeforeLines),
+        afterAutospacing:auto(format.spaceAfterAuto,format.spaceAfter ?? format.spaceAfterLines),
         beforeLines:relative(format.spaceBeforeLines,format.spaceBefore!==undefined),
         afterLines:relative(format.spaceAfterLines,format.spaceAfter!==undefined),
         before: pointUpdate(format.spaceBefore),

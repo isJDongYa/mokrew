@@ -976,7 +976,7 @@ export async function checkDocxPaperInputLoad(context) {
   const other = paper + '[data-document-page="80"]';
   await evaluate(`(() => {
     const surface = ${ui(root)};
-    const witness = window.docxInputLoad = { surface, page: ${ui(page)}, other: ${ui(other)}, start: [], painted: [], frames: [], pageMutations: [] };
+    const witness = window.docxInputLoad = { surface, originalRun:${ui(line)}.querySelector('.word-run'), page: ${ui(page)}, other: ${ui(other)}, start: [], painted: [], frames: [], pageMutations: [] };
     surface.addEventListener('beforeinput', event => {
       if (event.inputType === 'insertText') witness.start.push(performance.now());
     });
@@ -993,6 +993,12 @@ export async function checkDocxPaperInputLoad(context) {
   })()`);
   const samples = [];
   let content = original;
+  const profileKeys=process.env.MOKREW_DOCX_PROFILE_INPUT==='1' && context.savedChecklistSamples;
+  if(profileKeys) {
+    await context.call('Profiler.enable',{});
+    await context.call('Profiler.setSamplingInterval',{interval:200});
+    await context.call('Profiler.start',{});
+  }
   for (const [index, key] of [...'QAZ'].entries()) {
     const offset = 7 + index;
     content = content.slice(0, offset) + key + content.slice(offset);
@@ -1004,6 +1010,7 @@ export async function checkDocxPaperInputLoad(context) {
     const timing = await evaluate(`(() => {
       const witness = docxInputLoad;
       return { paragraphRevision: Number(witness.surface.dataset.wordParagraphRevision),
+        sameRun:witness.originalRun?.isConnected && witness.originalRun===${ui(line)}.querySelector('.word-run'),
         frameMs:witness.frames.at(-1)-witness.start.at(-1),
         elapsedMs: witness.painted.at(-1) - witness.start.at(-1), totalPages: ${ui(root)}.querySelectorAll('.office-page').length,
         samePage: witness.page === ${ui(page)}, sameDistantPage: witness.other === ${ui(other)},
@@ -1013,8 +1020,13 @@ export async function checkDocxPaperInputLoad(context) {
     assert.ok(timing.paragraphRevision>0,'typing must transfer the committed paragraph only');
     assert.ok(timing.frameMs>=timing.elapsedMs);
     if (samples.length) assert.equal(timing.paragraphRevision,samples.at(-1).paragraphRevision+1);
-    assert.ok(timing.samePage && timing.sameDistantPage && !timing.replacedPages);
+    assert.ok(timing.sameRun && timing.samePage && timing.sameDistantPage && !timing.replacedPages);
     samples.push(timing);
+  }
+  if(profileKeys) {
+    const {profile}=await context.call('Profiler.stop',{});
+    writeFileSync(join(profileKeys,'typing.cpuprofile'),JSON.stringify(profile));
+    await context.call('Profiler.disable',{});
   }
   const docId=await context.activeDocument();
   const agentStart=performance.now();

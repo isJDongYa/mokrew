@@ -98,7 +98,7 @@ if(desktop){
       paperPlaceholder:'38',paperTrackedEditing:'38',localFooterLinks:'38',auxiliary:'38',paperAuthoredTheme:'38',
       localControlBoundaries:'38',localFontSources:'38',corePageStories:'38',corePictureGeometry:'38',
       themes:'41',numbering:'41',controls:'41',paperList:'38',
-      coreOverlayTargets:'38',coreThemePrint:'38',paperOverlayTheme:'38',localPagePaint:'38',localOverlayModes:'38',coreSectionInstances:'38',coreVisualDiff:'38',coreDetachedPages:'38',coreLineBreaks:'38',localCjk:'38',localCjkBreaks:'38',localAutoFitWidths:'38',
+      coreOverlayTargets:'38',coreThemePrint:'38',paperOverlayTheme:'38',localPagePaint:'38',localOverlayModes:'38',coreSectionInstances:'38',corePageLimits:'38',coreTableFlow:'38',coreFloatingFlow:'38',coreHeaderFlow:'38',coreTypeMetrics:'38',coreParagraphMetrics:'38',coreBidiFlow:'38',coreNoteFlow:'38',corePageNumbers:'38',coreLedgerNumbers:'38',corePaperUnits:'38',coreFloatUnits:'38',coreWidths:'38',corePunctuation:'38',coreVisualDiff:'38',coreDetachedPages:'38',coreLineBreaks:'38',localCjk:'38',localCjkBreaks:'38',localAutoFitWidths:'38',
       paperCleanup:'38',paperCaretBoundaries:'38',paperAnchorReflow:'38',paperLigature:'38',paperSectionColumns:'38',
       localUnequalColumns:'38',coreColumns:'38',coreClusters:'38',coreTextBoxEdges:'38',
       paperExistingBox:'38',textboxes:'41',nativeNotes:'42',localNoteScope:'38'};

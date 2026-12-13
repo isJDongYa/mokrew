@@ -62,7 +62,9 @@ export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit
       return draft;
     }
     const i = path[depth]!;
-    const children = node.children.slice();
+    // The XML child lists are dense frozen arrays. The array iterator
+    // avoids the generic per-index slice path on frozen V8 arrays.
+    const children = [...node.children];
     children[i] = descend(children[i], depth + 1);
     // All siblings and the parent's attributes belong to the frozen input snapshot.
     // Walking the entire body again here makes each keystroke visit every paragraph.

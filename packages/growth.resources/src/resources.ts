@@ -11,6 +11,7 @@ import { inside } from '@mokrew/contracts/tool';
 import { inlineToolResultBytes, optionalString, string, toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
 
 import { mimeOf } from '@mokrew/contracts/mime';
+import { documentFormat } from '@mokrew/contracts/file-format';
 
 export interface ResourceScope { workspaceId?: string; sessionId?: string }
 export interface CapturedText { text: string; bytes: number; resource?: Resource }
@@ -143,6 +144,8 @@ export class Resources {
       execute: async () => {
         context.signal.throwIfAborted();
         const asset = this.get(id, scope);
+        // Attachments go through the same AST policy as path-based file_read.
+        if (documentFormat(asset.name)==='docx') throw new Error('请用 document_open 打开 Word 附件，再用 document_read 读取当前 AST。');
         const path = this.store.resourceFile(asset.file);
         const encoding = optionalString(args.encoding, '编码');
         const utf8 = encoding === undefined && (asset.mime === capturedTextMime || asset.mime === toolResultMime);

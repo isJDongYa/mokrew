@@ -5,7 +5,7 @@ export const wordAnchorWraps = new Map([
   ['wrapNone', 'none'], ['wrapSquare', 'square'], ['wrapTight', 'tight'],
   ['wrapThrough', 'through'], ['wrapTopAndBottom', 'top-bottom'],
 ]);
-const wp14 = 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing';
+const wp14 = OOXML_NAMESPACE.word2010Drawing;
 const wpFamily = new Set([OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing]);
 const text = child => child?.children.filter(node => node.kind === 'text' || node.kind === 'cdata').map(node => node.value).join('').trim();
 const integer = token => typeof token === 'string' && /^[+-]?\d+$/u.test(token) && Number.isSafeInteger(Number(token)) ? Number(token) : undefined;
@@ -30,6 +30,16 @@ function axis(position, percentName) {
     ...(Number.isFinite(percent) ? { percent } : {}) };
 }
 
+function relativeSize(anchor, suffix) {
+  const container = childOoxmlElements(anchor, wp14, 'sizeRel' + suffix)[0];
+  if (!container) return;
+  const relativeFrom = attr(container, 'relativeFrom');
+  const token = text(child(container, suffix === 'H' ? 'pctWidth' : 'pctHeight'));
+  const percent = token?.endsWith('%') ? Number(token.slice(0, -1)) : (integer(token) ?? 0) / 1000;
+  // A zero percentage requests the fixed wp:extent fallback.
+  if (relativeFrom && Number.isFinite(percent) && percent > 0) return {relativeFrom, percent};
+}
+
 export function readWordDrawingAnchor(node) {
   if (!isWordDrawingAnchor(node)) return undefined;
   const wrap = childOoxmlElements(node, node.name.namespaceUri).find(item => wordAnchorWraps.has(item.name.localName));
@@ -41,9 +51,13 @@ export function readWordDrawingAnchor(node) {
       const y = scalar(point, 'y');
       return x !== undefined && y !== undefined ? [{ x, y }] : [];
     }) : [];
+  const relativeWidth = relativeSize(node, 'H');
+  const relativeHeightSize = relativeSize(node, 'V');
   const simple = child(node, 'simplePos');
   const effect = child(wrap, 'effectExtent') ?? child(node, 'effectExtent');
   return {
+    ...(relativeWidth ? {relativeWidth} : {}),
+    ...(relativeHeightSize ? {relativeHeightSize} : {}),
     horizontal: axis(child(node, 'positionH'), 'pctPosHOffset'),
     vertical: axis(child(node, 'positionV'), 'pctPosVOffset'),
     ...(on(node, 'simplePos') && simple ? { simple: { x: distance(simple, 'x'), y: distance(simple, 'y') } } : {}),

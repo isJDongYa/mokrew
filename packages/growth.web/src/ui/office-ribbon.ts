@@ -306,6 +306,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     })));
   }, 'chevron-down', 'office-tab-overflow');
   allTabs.setAttribute('aria-haspopup', 'menu');
+  let openWordSearch: { panel: HTMLElement; refresh():void } | undefined;
   const search = button(officeLabel(app, ['查找命令', 'Find commands']), event => {
     const panel = element('div', 'menu office-command-search');
     const query = input(officeLabel(app, ['查找命令', 'Find commands']), '', 'search');
@@ -389,6 +390,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     });
     searchControls();
     app.popups.open(event.currentTarget as HTMLElement, panel);
+    if (wordRibbon) openWordSearch = { panel, refresh:searchControls };
     query.focus();
   }, 'search');
   search.classList.add('office-command-launcher');
@@ -560,6 +562,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     update(next: OfficeTab[]) {
       available = next;
       const isWord = pinFormat?.() === 'word';
+      // A split or reflow may complete while the command menu is already
+      // open. Resolve enabled states against the newly published targets.
+      if (openWordSearch) {
+        if (!isWord || !openWordSearch.panel.isConnected) openWordSearch = undefined;
+        else openWordSearch.refresh();
+      }
       if (wordRibbon !== isWord) {
         wordRibbon = isWord;
         ribbon.toggleAttribute('data-word-ribbon',isWord);

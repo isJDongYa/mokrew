@@ -1767,6 +1767,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.document-pane[data-office-format="docx"] .document-body .word-preserved-object {
+  overflow: hidden;
+  outline: 1px dashed var(--word-control-stroke);
+  outline-offset: -1px;
+  color: var(--word-marker-ink);
+  font: 11px/1.4 system-ui;
+}
 .word-measure { position: absolute; visibility: hidden; pointer-events: none }
 .office-page[data-word-bordered] { isolation: isolate; }
 .document-pane[data-office-format="docx"] .document-body .office-page {
@@ -1820,10 +1827,25 @@
 .word-column[style*="--word-column-rule"]::after { content: ''; position: absolute; inset-block: 0; inset-inline-end: calc(-1 * var(--word-column-rule)); border-inline-end: 1px solid #888; pointer-events: none }
 .document-pages { display: grid; gap: 12px; align-content: start; min-block-size: 100% }
 .document-pages:is([data-slide-pages],[data-word-pages]) { inline-size: max-content; min-inline-size: 100% }
+.document-pages[data-word-pages] { overflow: clip; overflow-clip-margin: 32px }
+.office-page[data-word-section]:is(.word-measure, [data-document-page]) {
+  /* Measure in CSS pixels on every display. Blink otherwise rounds each
+     line box and collapsed edge to its native device grid. Restore the
+     physical size when painting, outside of line and table layout. */
+  zoom: calc(1 / var(--word-device-scale, 1));
+  transform-origin: top center;
+  scale: calc(var(--word-device-scale, 1) * var(--word-page-zoom, 1));
+}
+.document-pages[data-word-pages] .office-page[data-document-page] {
+  justify-self: center;
+  margin-inline: var(--word-scale-inline, 0px);
+  margin-block-end: var(--word-scale-block, 0px);
+}
 .document-body:not([data-word-story-editing]) .document-pages[data-word-trim-whitespace] > .office-page {
   --word-hidden-margin-top: max(0px, calc(var(--page-top, 26px) - 4px));
   --word-hidden-margin-bottom: max(0px, calc(var(--page-bottom, 26px) - 4px));
-  margin-block: calc(-1 * var(--word-hidden-margin-top)) calc(-1 * var(--word-hidden-margin-bottom));
+  margin-block: calc(-1 * var(--word-device-scale, 1) * var(--word-page-zoom, 1) * var(--word-hidden-margin-top))
+    calc(var(--word-scale-block, 0px) - var(--word-device-scale, 1) * var(--word-page-zoom, 1) * var(--word-hidden-margin-bottom));
   clip-path: inset(var(--word-hidden-margin-top) 0 var(--word-hidden-margin-bottom));
 }
 .document-pages[data-word-whitespace-edge], .document-pages[data-word-whitespace-edge] > .office-page { cursor: ns-resize }

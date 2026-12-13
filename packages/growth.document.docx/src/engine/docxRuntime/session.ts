@@ -206,7 +206,11 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (!wordCommand && !supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
     const change = wordCommand ? prepareDocxCommand(working.ast, command, { filePath, sourceByteLength }) : undefined;
     const { ast: _plannedAst, writeCommand = command, skipWrite, ...metadata } = change ?? {};
-    if (skipWrite) return { ...working, result: partChangeResult(command, []) };
+    if (skipWrite) {
+      const result = partChangeResult(command, []);
+      return { ...working, result: metadata.diagnostics?.length
+        ? Object.freeze({ ...result, diagnostics: metadata.diagnostics }) : result };
+    }
     const local = editInlineParagraph(working.ast, writeCommand);
     if (local === working.ast) return { ...working, result: partChangeResult(command, []) };
     if (local) {
@@ -631,10 +635,13 @@ function partChangeResult(command, changedParts) {
 
 function mergeChangeResults(command, results) {
   const changed = results.filter((result) => result.changed);
-  if (!changed.length) return Object.freeze({ changed: false, changedParts: Object.freeze([]) });
+  const diagnostics = results.some(r => r.diagnostics?.length)
+    ? { diagnostics: Object.freeze(results.flatMap(r => r.diagnostics ?? [])) } : {};
+  if (!changed.length) return Object.freeze({ changed: false, changedParts: Object.freeze([]), ...diagnostics });
   const unique = (values) => Object.freeze([...new Set(values)]);
   return Object.freeze({
     changed: true,
+    ...diagnostics,
     changedParts: unique(changed.flatMap(({ changedParts = [] }) => changedParts)),
     changedNodeIds: unique(changed.flatMap(({ changedNodeIds = [] }) => changedNodeIds)),
     structuralChanges: Object.freeze(changed.flatMap(({ structuralChanges = [] }) => structuralChanges)),

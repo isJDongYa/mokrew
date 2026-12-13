@@ -188,6 +188,7 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
   }));
   if (selected.length === 1) {
     const [selection] = selected;
+    span.dataset.wordFontRole=selection!.role;
     set(span, selection!.family, selection!.language, selection!.role === 'complex');
   } else if (selected.some(group => group.family !== baseFamily || group.language !== baseLanguage || group.role === 'complex')) {
     span.replaceChildren(...selected.map(group => {
@@ -273,6 +274,27 @@ export function wordFontReplacement(name: string, typography?: WordTypography): 
   const available = typography?.availability ?? new Map();
   const families = wordFontFamily(name, typography).split(',').map(family => family.trim().replace(/^["']|["']$/gu, ''));
   return families.find(family => family.toLowerCase() !== name.toLowerCase() && officeFontAvailable(family, available)) ?? 'sans-serif';
+}
+
+// Snapshot actual local metrics as well as the requested family. A late
+// font activation can change line breaks without a document revision.
+const measurements=new WeakMap<WordTypography,{count:number; id:string}>();
+export function wordFontMetricsId(typography?:WordTypography, refresh=false) {
+  if(!typography)return '';
+  const previous=measurements.get(typography);
+  if (!refresh && previous?.count===typography.used.size)return previous.id;
+  const ctx=document.createElement('canvas').getContext('2d');
+  if(!ctx)return '';
+  let hash=2166136261;
+  for(const name of Array.from(typography.used).sort()) {
+    ctx.font='32px '+wordFontFamily(name,typography);
+    const m=ctx.measureText('Mwi1文、𠮷あ한عא∫👩‍💻');
+    const record=[name,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent].join('/');
+    for(let i=0;i<record.length;i++)hash=Math.imul(hash^record.charCodeAt(i),16777619);
+  }
+  const id=(hash>>>0).toString(16);
+  measurements.set(typography,{count:typography.used.size,id});
+  return id;
 }
 
 export function missingWordFonts(typography: WordTypography | undefined): string[] {

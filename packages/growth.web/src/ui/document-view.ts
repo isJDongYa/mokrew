@@ -22,6 +22,7 @@ import type { Caption } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
 import type { OfficeDisplay, OfficeFile, OfficeView, PdfSelection, SheetSelection, SheetSelectionEdit, SheetFillEdit, WordSelection } from './office-workbench.js';
 import { wordRibbon } from './office-word.js';
+import { wordPageMetrics } from './word/render/word-page-metrics.js';
 import { isWordTextEditable, wordRangeAllowed, wordRangePermission, wordFontControls, wordRunFormatting, wordSelectionFormatBar, wordTextFormatMenu, type WordFormatRange } from './word-format-controls.js';
 import { paintWordFontHover } from './word-font-hover.js';
 import { createWordCopySelection, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands } from './word-clipboard.js';
@@ -204,7 +205,8 @@ import { mountSheetView, type SheetGestureFill, type SheetRangeTransfer, type Sh
 import { createSheetCompanion } from './sheet-companion.js';
 import type { SheetTrace } from './sheet-view.js';
 import type { Workbench } from './web.js';
-import { wordPages } from './word/render/word-pages.js';
+import { paintWordParagraphWidth } from './word/render/word-paragraph-width.js';
+import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
 import { readWordFieldProfile } from './word-field-profile.js';
@@ -236,7 +238,7 @@ import { renderWordMath, wordMathFont, wordMathNode, wordMathSlot } from './word
 import { equationHandles,wordLatexForm } from './word-equation-tools.js';
 import { wordEquationModes } from './word-equation-mode.js';
 import type { WordEquationAddress } from './word-equation-mode.js';
-import { missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
+import { wordFontMetricsId, missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
 import { paintSlideTypeface, readSlideTypography } from './slide-typography.js';
 import type { SlideTypography } from './slide-typography.js';
@@ -644,6 +646,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: page.dataset.pageLabel || String(i + 1),
         sectionId: page.dataset.wordSection,
         storyType: page.dataset.wordStoryType,
+        blank: page.hasAttribute('data-blank-section-page'),
+        metrics: wordPageMetrics(page),
         width: parseFloat(page.style.inlineSize),
         height: parseFloat(page.style.minBlockSize),
         spans: Array.from((roots[i] ?? page).querySelectorAll<HTMLElement>('p[data-paragraph]')).filter(p =>
@@ -654,7 +658,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         })),
       }));
       void get({ view: 'word-paper-positions', revision, serial,
-        environment: [wordReview.mode, wordLayout, window.document.fonts.status, fontEpoch, navigator.language].join('/'),
+        environment: [wordReview.mode, wordLayout, window.document.fonts.status, fontEpoch, navigator.language, wordFontMetricsId(wordTypography)].join('/'),
         pages, selection: wordPaperSelection(documentRoot) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
@@ -1752,10 +1756,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (copied) await navigator.clipboard.writeText(copied);
   }), 'copy');
   const viewEvents = new AbortController();
-  window.document.fonts.addEventListener('loadingdone', () => {
+  const refreshWordFontMetrics = () => {
+    if (disposed || document?.format!=='docx' || !wordTypography || !documentRoot.isConnected) return;
+    if (paperInput.composing) {
+      documentRoot.addEventListener('compositionend',refreshWordFontMetrics,{once:true,signal:viewEvents.signal});
+      return;
+    }
+    const before=wordFontMetricsId(wordTypography);
+    if (before===wordFontMetricsId(wordTypography,true)) return;
+    wordTypography.availability.clear();
     fontEpoch++;
+    content();
     schedulePaperPositions();
-  },{signal:viewEvents.signal});
+  };
+  window.document.fonts.addEventListener('loadingdone', refreshWordFontMetrics,{signal:viewEvents.signal});
+  window.addEventListener('focus',refreshWordFontMetrics,{signal:viewEvents.signal});
   window.document.addEventListener('copy', event => {
     if (document?.format !== 'docx' || wordIndependentClipboardTarget(event.target)) return;
     if (!event.clipboardData) return;
@@ -3619,6 +3634,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     syncRibbon();
     officeRibbon.activate(outlineTools.enabled()?'word-outline':'view');
   }
+  let ribbonPaints=0;
   function syncRibbon(): void {
     if (!wordAssistance.pane.hidden) wordAssistance.update();
     if (!document || document.mode !== 'edit') { paragraphLayout.update(); wordReview.hidePane(); return }
@@ -4117,6 +4133,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
     }
     officeRibbon.update(tabs);
+    ribbonPaints++;
     syncPdfSelectionStatus();
     renderInspector();
     paintSlideTextRange();
@@ -6701,6 +6718,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     return blocks.filter(block => block.inParagraph !== true).map(block => {
       if (block.drawingKind === 'embedded-object') return renderWordEmbeddedObject(block, picture, local);
+      if (block.drawingKind === 'retained') {
+        const placeholder = element('div', 'word-preserved-object');
+        placeholder.contentEditable = 'false';
+        placeholder.dataset.wordRetained = text(block.drawingId || block.id);
+        placeholder.style.inlineSize = Math.max(0, number(block.width)) + 'pt';
+        placeholder.style.blockSize = Math.max(0, number(block.height)) + 'pt';
+        placeholder.setAttribute('role', 'img');
+        placeholder.setAttribute('aria-label', text(block.alt || block.name) || local(['保留的对象', 'Preserved object']));
+        if (!printing) placeholder.textContent = placeholder.getAttribute('aria-label');
+        if (block.hidden) placeholder.hidden = true;
+        return placeholder;
+      }
       if (block.type === 'alt-chunk' && obj(block.recovery).state === 'source-retained') {
         const retained = element('p', 'word-alt-chunk-retained');
         retained.dataset.wordAltChunk = text(block.partPath);
@@ -6765,6 +6794,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               left: column > span ? borders.insideVertical : undefined, right: column < widths.length ? borders.insideVertical : undefined,
             });
             const children = wordBlocks(list(cell.blocks), render, story);
+            applyWordContextSpacing(list(cell.blocks).filter(block=>block.inParagraph!==true), children, true);
             wordTableCellContent(td, cell, children);
             if (!children.length) td.textContent = text(cell.text);
             appendReview(td.querySelector('p') ?? td, cell.reviewMarkers);
@@ -6805,27 +6835,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (style.keepLines === true) paragraph.dataset.wordKeepLines = '';
       if (style.widowControl === false) paragraph.dataset.wordWidowControl = 'false';
-      const align = text(style.align ?? style.alignment ?? block.alignment);
-      if (['left', 'right', 'center', 'justify', 'start', 'end'].includes(align)) paragraph.style.textAlign = align;
       const sizePt=number(list(block.runs)[0]?.fontSize)||11;
+      paintWordParagraphWidth(paragraph,style,sizePt,block.alignment);
       const leading=style.lineRule==='exact'?number(style.lineSpacing):style.lineRule==='atLeast'?
         Math.max(sizePt*1.2,number(style.lineSpacing)):sizePt*1.2*(number(style.lineSpacing)||1);
-      const gap=(key:string)=>typeof style[key+'Lines']==='number'?number(style[key+'Lines'])*leading:style[key];
+      const gap=(key:string)=>style[key+'Auto']===true ? 14 :
+        typeof style[key+'Lines']==='number'?number(style[key+'Lines'])*leading:style[key];
       paragraph.style.marginTop = points(gap('spaceBefore')) || '0px';
       paragraph.style.marginBottom = points(gap('spaceAfter')) || '0px';
-      paragraph.style.marginLeft = points(style.leftIndent);
-      paragraph.style.marginRight = points(style.rightIndent);
-      if (typeof style.startIndent === 'number') paragraph.style.marginInlineStart = points(style.startIndent);
-      if (typeof style.endIndent === 'number') paragraph.style.marginInlineEnd = points(style.endIndent);
-      paragraph.style.textIndent = points(typeof style.firstLineChars==='number'?style.firstLineChars*sizePt:
-        typeof style.hangingChars==='number'?-style.hangingChars*sizePt:
-        style.firstLineIndent ?? (style.hangingIndent ? -number(style.hangingIndent) : undefined));
       if (typeof style.lineSpacing === 'number') {
         paragraph.style.lineHeight = style.lineRule === 'exact' || style.lineRule === 'atLeast'
           ? points(style.lineSpacing) : String(style.lineSpacing);
         paragraph.dataset.wordLineRule = text(style.lineRule || 'auto');
       }
-      if (typeof style.bidi === 'boolean') paragraph.dir = style.bidi ? 'rtl' : 'ltr';
       const paper = obj(block.wordPageLayout ?? word.pageLayout);
       const direction = text(style.textDirection ?? paper.textDirection);
       const vertical = wordVerticalParagraph(direction);
@@ -6861,6 +6883,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (style.kinsoku === false) paragraph.style.lineBreak = 'loose';
       if (typeof style.wordWrap === 'boolean') paragraph.style.wordBreak = style.wordWrap ? 'break-all' : 'normal';
       if (typeof style.topLinePunctuation === 'boolean') paragraph.style.setProperty('text-spacing-trim',style.topLinePunctuation ? 'trim-start' : 'space-all');
+      else if (word.characterSpacingControl==='doNotCompress') paragraph.style.setProperty('text-spacing-trim','space-all');
+      else if (word.characterSpacingControl==='compressPunctuation' || word.characterSpacingControl==='compressPunctuationAndJapaneseKana')
+        paragraph.style.setProperty('text-spacing-trim','normal');
       if (style.overflowPunctuation === false) paragraph.style.setProperty('hanging-punctuation','none');
       if (style.textAlignment && style.textAlignment !== 'auto')
         paragraph.style.setProperty('--word-text-align',style.textAlignment === 'center' ? 'middle' : text(style.textAlignment));
@@ -11918,6 +11943,31 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       : local(['正文词数 ', 'Body words ']) + count;
   }
 
+  // The AST remains authoritative. A text-only projection can retain the
+  // existing shaped runs when their entire formatting tree still matches.
+  // Avoid invalidating layout for every table in a large editable root.
+  function patchWordRunText(paragraph:HTMLElement, rendered:HTMLElement):boolean {
+    const edits:{node:Text;value:string}[]=[];
+    function compare(old:Node,next:Node):boolean {
+      if (old instanceof Text && next instanceof Text) {
+        if (old.data!==next.data) edits.push({node:old,value:next.data});
+        return true;
+      }
+      if (!(old instanceof HTMLSpanElement && next instanceof HTMLSpanElement) ||
+          old.attributes.length!==next.attributes.length || old.childNodes.length!==next.childNodes.length) return false;
+      for (const attr of old.attributes) if (next.getAttribute(attr.name)!==attr.value) return false;
+      for (let i=0;i<old.childNodes.length;i++) if (!compare(old.childNodes[i]!,next.childNodes[i]!)) return false;
+      return true;
+    }
+    if (paragraph.childNodes.length!==rendered.childNodes.length) return false;
+    for (let i=0;i<paragraph.childNodes.length;i++) {
+      const child=paragraph.childNodes[i]!;
+      if (!(child instanceof HTMLElement && child.classList.contains('word-run')) ||
+          !compare(child,rendered.childNodes[i]!))return false;
+    }
+    for (const {node,value} of edits) node.data=value;
+    return true;
+  }
   function repaintWordText(paragraphId: string): boolean {
     if (!wordEditable() || !placeWordRange || !wordHistorySelection || paperInput.composing
       || wordPair.paired() || wordStoryEdit || wordDesignMode || wordBoxTool || pictureCrop || wordTableBorderMode) return false;
@@ -11952,7 +12002,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     paragraph.lang = rendered.lang;
     paragraph.style.lineBreak = rendered.style.lineBreak;
     paragraph.style.overflowWrap = rendered.style.overflowWrap;
-    paragraph.replaceChildren(...rendered.childNodes);
+    if (!patchWordRunText(paragraph,rendered)) paragraph.replaceChildren(...rendered.childNodes);
     const measured = paragraph.getBoundingClientRect();
     if (measured.height !== bounds.height || measured.width !== bounds.width || paragraph.scrollWidth > width) return false;
     clearWordSearch();
@@ -11963,11 +12013,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     refreshWordThumbnail?.(numberOnPaper);
     refreshWordFormattingMarks?.();
     wordSpelling?.refresh();
+    const paints=ribbonPaints;
     placeWordRange(wordHistorySelection, true);
     schedulePaperPositions();
     wordHistorySelection = undefined;
     restoreWordSelection = false;
-    syncRibbon();
+    if (ribbonPaints===paints) {
+      if (ribbonFrame) flushWordRibbon();
+      else syncRibbon();
+    }
     return true;
   }
 
