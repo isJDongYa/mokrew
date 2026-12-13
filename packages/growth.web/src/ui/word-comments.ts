@@ -67,6 +67,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
 
   let showAll = false;
   let selected = '';
+  let selectedReply = '';
   let threads: Thread[] = [];
   let navigate: (paragraph: HTMLElement, range?: Range) => void;
   let painted: { name: string; range: StaticRange }[] = [];
@@ -131,6 +132,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
 
   function setFilter(value: boolean): void {
     showAll = value;
+    if (!threads.some(thread=>thread.id===selected && visible(thread))) selected=selectedReply='';
     paint();
     render();
     options.changeVisibility();
@@ -170,8 +172,9 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     scheduleLeader();
   }
 
-  function choose(thread: Thread, reveal = true): void {
+  function choose(thread: Thread, reveal = true, reply = ''): void {
     selected = thread.id;
+    selectedReply = reply;
     paint();
     if (pane.hidden) setOpen(true);
     else render();
@@ -240,7 +243,19 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         const stamp = date(reply);
         if (stamp) author.append(stamp);
         if (editing) author.append(deleteButton(replyId, ['删除回复', 'Delete reply']));
-        row.append(author, element('div', 'word-comment-text', stringValue(reply.text)));
+        const content=element('div','word-comment-text',stringValue(reply.text));
+        content.setAttribute('role','button');
+        content.tabIndex=0;
+        content.setAttribute('aria-pressed',String(id===selected && replyId===selectedReply));
+        const chooseReply=()=>{
+          choose(thread,true,replyId);
+          cards.querySelector<HTMLElement>('[data-word-comment-reply] [aria-pressed=true]')?.focus({preventScroll:true});
+        };
+        content.addEventListener('click',chooseReply);
+        content.addEventListener('keydown',event=>{
+          if (event.key==='Enter' || event.key===' ') { event.preventDefault(); chooseReply() }
+        });
+        row.append(author,content);
         card.append(row);
       }
       if (!editing) return card;
@@ -259,7 +274,10 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
             type: 'textarea', value: stringValue(comment.text) }], async ({ text }) => {
             if (text?.trim() && text !== comment.text) await options.write({ kind: 'word.updateComment', commentId: id, text });
           }) },
-          { label: remove, icon: 'trash-2', separated: true, run: () => app.act(() => options.write({ kind: 'word.deleteComment', commentId: id })) },
+          { label: remove, icon: 'trash-2', separated: true, run: () => {
+            if (drafts.get(id)?.trim()) confirmThreads(anchor,[thread]);
+            else app.act(() => options.write({ kind:'word.deleteComment',commentId:id }));
+          } },
         ]);
       }, 'ellipsis');
       more.setAttribute('aria-haspopup', 'menu');
@@ -346,6 +364,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     });
     for (const id of drafts.keys()) if (!byId.has(id)) drafts.delete(id);
     if (!threads.some(thread => thread.id === selected)) selected = '';
+    if (!byId.has(selectedReply)) selectedReply='';
     documentBody.addEventListener('click', event => {
       if (!(event.target instanceof Element) || event.target.closest('a,button,input,textarea,[contenteditable="false"]')
         || !window.getSelection()?.isCollapsed) return;
@@ -364,6 +383,11 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       });
       const hit = hits.find(thread => thread.id === selected) ?? hits[0];
       if (hit) choose(hit, false);
+      else if (selected) {
+        selected=selectedReply='';
+        paint();
+        render();
+      }
     }, { signal });
     documentBody.addEventListener('scroll', scheduleLeader, { passive: true, signal });
     const resize = new ResizeObserver(scheduleLeader);
@@ -379,5 +403,36 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     render();
   }
 
-  return { pane, mount, select, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
+  function confirmThreads(anchor:HTMLElement,items:Thread[]) {
+      const ids=items.map(item=>item.id);
+      const unsent=ids.filter(id=>drafts.get(id)?.trim()).length;
+      const labelText=label(['确认删除线程','Confirm deleting threads'])+' · '+ids.length+
+        (unsent?' · '+label(['同时丢弃未发送草稿','Also discard unsent drafts'])+' '+unsent:'');
+      app.popups.menu(anchor,[{label:labelText,icon:'trash-2',run:()=>{
+        if (!options.editable() || !ids.every(id=>threads.some(t=>t.id===id))) return;
+        const commands=ids.map(commentId=>({kind:'word.deleteComment',commentId}));
+        app.act(()=>options.write(commands.length===1?commands[0]!:{kind:'document.batch',commands}));
+      }}]);
+  }
+
+  function deleteMenu(anchor:HTMLElement):void {
+    const activeThread=threads.find(thread=>thread.id===selected && visible(thread));
+    const current=activeThread?.replies.find(reply=>reply.id===selectedReply);
+    const choice=(caption:Caption,items:Thread[])=>({
+      label:label(caption),disabled:!options.editable() || !items.length,run:()=>confirmThreads(anchor,items),
+    });
+    app.popups.menu(anchor,[
+      { label:label(['删除当前回复','Delete current reply']),disabled:!options.editable()||!current,
+        run:()=>{ if (current && options.editable() && current.id===selectedReply) app.act(()=>options.write({kind:'word.deleteComment',commentId:current.id})) } },
+      choice(['删除当前线程','Delete current thread'],activeThread?[activeThread]:[]),
+      ...(activeThread?.replies??[]).filter(reply=>reply!==current).map(reply=>({
+        label:label(['删除回复','Delete reply'])+' · '+stringValue(reply.text).slice(0,28),
+        disabled:!options.editable(),
+        run:()=>app.act(()=>options.write({kind:'word.deleteComment',commentId:reply.id})),
+      })),
+      choice(['删除已解决批注','Delete resolved comments'],threads.filter(item=>item.comment.resolved===true)),
+      choice(['删除全部批注','Delete all comments'],threads),
+    ]);
+  }
+  return { pane, mount, select, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
 }

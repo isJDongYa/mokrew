@@ -5,6 +5,7 @@ import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 export function mountWordTextDrag<T extends { range: WordPaperRange }>(root: HTMLElement, signal: AbortSignal, options: {
   start: () => T | undefined;
   writable: (id: string, source: T) => boolean;
+  contains: (source: T, target: WordPaperPoint) => boolean;
   collapse: (target: WordPaperPoint) => void;
   drop: (source: T, target: WordPaperPoint, copy: boolean) => void;
 }): void {
@@ -23,8 +24,7 @@ export function mountWordTextDrag<T extends { range: WordPaperRange }>(root: HTM
     const paragraphId = owner?.dataset.paragraph;
     if (!owner || !position || !paragraphId || !root.contains(owner) || !options.writable(paragraphId, source)) return;
     const offset = wordSourceOffset(owner, { node: position.startContainer, offset: position.startOffset });
-    const { start, end } = source.range;
-    if (!allowSource && paragraphId === start.paragraphId && start.offset <= offset && offset <= end.offset) return;
+    if (!allowSource && options.contains(source, { paragraphId, offset })) return;
     return { target: { paragraphId, offset }, rect: position.getBoundingClientRect(), vertical: getComputedStyle(owner).writingMode !== 'horizontal-tb' };
   }
 

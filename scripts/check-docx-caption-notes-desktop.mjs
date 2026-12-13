@@ -22,14 +22,15 @@ export async function checkDocxCaptionNotes({ openOffice, reopenSavedOffice, sav
 
   async function fill(label, values) {
     await hit(label, command(label));
-    const form = ui('.form-popover form');
+    const form = ui(label === '题注' ? 'dialog.word-settings form' : '.form-popover form');
     await until(() => evaluate('Boolean(' + form + ')'), 'open form ' + label);
     await evaluate('(() => { const form = ' + form + '; for (const [label, value] of Object.entries(' + JSON.stringify(values)
       + ')) { const input = form.querySelector("[aria-label=" + JSON.stringify(label) + "]");'
       + 'if (input instanceof HTMLSelectElement && value.startsWith("text:")) {'
       + ' const option = [...input.options].find(opt => opt.text === value.slice(5)); if (!option) throw new Error("missing caption option"); input.value = option.value;'
-      + ' } else { input.value = value; } } form.requestSubmit(); })()');
-    await waitForForm();
+      + ' } else { input.value = value; } input.dispatchEvent(new Event("input",{bubbles:true})); } form.requestSubmit(); })()');
+    if (label==='题注') await until(()=>evaluate('!document.querySelector("dialog.word-settings")'),'insert native caption');
+    else await waitForForm();
   }
 
   async function setCaret(label) {
@@ -61,11 +62,11 @@ export async function checkDocxCaptionNotes({ openOffice, reopenSavedOffice, sav
     'native picture edit handles are mounted');
   await selectFigure('.document-body [data-word-picture="1"]');
   await hit('open references for the selected picture', references);
-  await fill('题注', { 题注文字: 'Control console close-up' });
+  await fill('题注', { 标签: '', 新标签: 'Figure', 题注文字: 'Control console close-up' });
   await previewedCaption(pictureCaption);
   await selectFigure('.document-body [data-word-chart="11"]');
   await hit('open references for the selected chart', references);
-  await fill('题注', { 题注文字: 'Inspection pressure chart' });
+  await fill('题注', { 标签: '', 新标签: 'Figure', 题注文字: 'Inspection pressure chart' });
   await previewedCaption(chartCaption);
   await setCaret('For the inspection see:');
   await fill('题注交叉引用', { 题注: 'text:' + chartCaption });

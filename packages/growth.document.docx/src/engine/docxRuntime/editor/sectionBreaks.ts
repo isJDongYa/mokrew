@@ -25,6 +25,8 @@ export function prepareDocxBreakEdit(ast, command) {
       sections.slice(index).map(section => section.meta.nodeId));
   }
 
+  if (command.blankOrientation !== undefined && (!['landscape','portrait'].includes(command.blankOrientation) ||
+      command.sectionStart !== 'nextPage' || ast.word.trackChanges)) throw new Error('Cannot insert an oriented page here');
   if (!sectionStarts.has(command.sectionStart)) throw new TypeError('Invalid DOCX section start');
   const paragraphId = command.paragraphId ?? command.afterParagraphId;
   const paragraphIndex = blocks.findIndex(block => block.type === 'paragraph' && block.id.toLowerCase() === paragraphId?.toLowerCase());
@@ -42,7 +44,8 @@ export function prepareDocxBreakEdit(ast, command) {
   }
   const nodeId = section.meta.nodeId;
   if (offset !== undefined) {
-    return describeEdit(ast, { ...command, paragraphId: paragraph.id }, 'insert', nodeId, [paragraph.meta.nodeId, nodeId]);
+    return describeEdit(ast, { ...command, paragraphId: paragraph.id,
+      ...(command.blankOrientation ? {atDocumentEnd:paragraphIndex===blocks.length-1 && offset===paragraph.text.length} : {}) }, 'insert', nodeId, [paragraph.meta.nodeId, nodeId]);
   }
   return describeEdit(ast, command, 'insert', nodeId,
     [...sections.slice(index).map(item => item.meta.nodeId), 'docx:word:section:' + sections.length],

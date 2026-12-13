@@ -94,7 +94,7 @@ function numbering(section: Fields): LineNumbering | undefined {
   return { restart: raw.restart, countBy, start: Math.max(0, numeric(raw.start)) + 1, distance: px(numeric(raw.distance ?? 9)) };
 }
 
-function visibleLines(paragraph: HTMLElement): number[] {
+export function visibleLines(paragraph: HTMLElement): number[] {
   const wrapped = [...paragraph.querySelectorAll<HTMLElement>(':scope > .word-wrap-line')];
   if (wrapped.length) return wrapped.map(line => {
     const rect = line.getBoundingClientRect();

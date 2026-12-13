@@ -1,0 +1,61 @@
+import {object,records,stringValue,type OfficeTools,type Fields,type Caption} from './office-ribbon.js';
+import {changes,openWordSettings,opt,unit,type Field} from './word-settings.js';
+
+export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,paragraphId:string) {
+  const sections=records(word.sections);
+  const current=sections.find(s=>s.id===sectionId)??sections[0];
+  const disabled=word.trackChanges===true||object(object(word.settings).documentProtection).enforcement===true;
+  const types=['footnote','endnote'] as const;
+  const title=(foot:boolean):Caption=>foot?['脚注','Footnote']:['尾注','Endnote'];
+  const convert=types.map(type=>{
+    const foot=type==='footnote';
+    const notes=records(word[type+'s']).filter(n=>n.paragraphId);
+    return tools.form(foot?['脚注转尾注','Convert footnote to endnote']:['尾注转脚注','Convert endnote to footnote'],'replace',[{
+      id:'id',label:title(foot),options:notes.map(n=>{
+        const label=stringValue(n.text).trim().replace(/\s+/gu,' ').slice(0,90)||stringValue(n.id);
+        return [stringValue(n.id),[label,label]] as const;
+      }),value:stringValue((notes.find(n=>n.paragraphId===paragraphId)??notes[0])?.id),
+    }],notes.length&&!disabled?v=>({kind:foot?'word.convertFootnoteToEndnote':'word.convertEndnoteToFootnote',noteId:v.id}):undefined);
+  });
+  const settings=tools.action(['脚注和尾注','Footnotes and endnotes'],'settings',anchor=>{
+    const pages=types.map(type=>{
+      const foot=type==='footnote';
+      const props={...object(object(word.noteNumbering)[type]),...object(object(current?.noteNumbering)[type])};
+      const fields:Field[]=[
+        {key:type+'Position',title:['位置','Position'],value:props.position??(foot?'pageBottom':'docEnd'),
+          options:foot?opt(['pageBottom','页面底端','Bottom of page'],['beneathText','文字下方','Below text']):
+            opt(['sectEnd','节的结尾','End of section'],['docEnd','文档结尾','End of document'])},
+        {key:type+'Format',title:['编号格式','Number format'],value:props.format??'decimal',
+          options:opt(['decimal','1, 2, 3','1, 2, 3'],['lowerRoman','i, ii, iii','i, ii, iii'],['upperRoman','I, II, III','I, II, III'],
+            ['lowerLetter','a, b, c','a, b, c'],['upperLetter','A, B, C','A, B, C'],['decimalZero','01, 02, 03','01, 02, 03'])},
+        {...unit(type+'Start',['起始编号','Start at'],props.start??1,1,32767),step:1},
+        {key:type+'Restart',title:['编号方式','Numbering'],value:props.restart??'continuous',
+          options:[...opt(['continuous','连续','Continuous'],['eachSect','每节重新编号','Restart each section']),
+            ...foot?opt(['eachPage','每页重新编号','Restart each page']):[]]},
+        {key:type+'Scope',title:['应用于','Apply to'],value:'section',options:opt(['section','本节','This section'],['all','整篇文档','Whole document'])},
+      ];
+      for (const kind of ['separator','continuation-separator']) {
+        const story=records(word.noteSpecialStories).find(s=>s.noteType===type&&s.kind===kind);
+        fields.push({key:type+kind,title:kind==='separator'?['分隔线文字','Separator text']:['延续分隔线文字','Continuation separator text'],
+          value:records(story?.blocks).map(b=>stringValue(b.text)).join('')});
+      }
+      return {name:title(foot),fields};
+    });
+    openWordSettings(tools,anchor,['脚注和尾注','Footnotes and endnotes'],pages,(d,dirty)=>{
+      const commands:Fields[]=[];
+      for (const type of types) {
+        if (['Position','Format','Start','Restart','Scope'].some(k=>dirty.has(type+k))) {
+          for (const section of d[type+'Scope']==='all'?sections:[current]) {
+            commands.push({kind:'word.setSectionLayout',sectionId:section?.id,noteNumbering:{noteType:type,
+              position:d[type+'Position'],start:Number(d[type+'Start']),format:d[type+'Format'],restart:d[type+'Restart']}});
+          }
+        }
+        for (const kind of ['separator','continuation-separator']) if (dirty.has(type+kind)) {
+          commands.push({kind:'word.updateNoteSpecialStory',noteType:type,storyKind:kind,text:d[type+kind]});
+        }
+      }
+      return commands.length?changes(commands):undefined;
+    },(node,d)=>{node.textContent=types.map(t=>tools.label(title(t==='footnote'))+' '+d[t+'Start']+' · '+(d[t+'separator']||'────')).join('     ')});
+  },{disabled:disabled||!current});
+  return [settings,...convert];
+}

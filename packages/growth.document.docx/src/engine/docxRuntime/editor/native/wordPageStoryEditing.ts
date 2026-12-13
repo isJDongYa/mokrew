@@ -21,7 +21,7 @@ import { formatWordRunRange } from './runFormatting.js';
 const sectionPattern = /^word:section:(0|[1-9]\d*)$/u;
 const storyTypes = new Set(['default', 'first', 'even']);
 const storyKinds = new Set(['header', 'footer']);
-const storyActions = new Set(['link', 'independent', 'setText', 'editRange', 'insertPageNumber', 'watermark']);
+const storyActions = new Set(['link', 'independent', 'setText', 'editRange', 'insertPageNumber', 'deletePageNumbers', 'watermark', 'decorate']);
 export function writeWordPageStory(entries, documentPartPath, context, command) {
   const parts = context.partChanges;
   if (command.action === 'oddEven') {
@@ -56,7 +56,10 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     const id = candidate && relationshipId(candidate, context);
     return id && relationshipTargetById(entries, documentPartPath, id, parts);
   };
-  const source = relatedPart(effective);
+  // When enabling different even pages, seed missing variants with the currently
+  // visible content. Never overwrite a stored even-page header or footer.
+  const seed = command.action === 'independent' && command.copyDefault === true && command.type === 'even';
+  const source = relatedPart(effective ?? (seed ? storyReference(section, context, command.story, 'default') : undefined));
   if (effective && (!source || !parts.has(source))) throw new Error('DOCX page story part is missing');
   const rootName = command.story === 'header' ? 'hdr' : 'ftr';
   const doc = source ? parts.read(source)
@@ -76,15 +79,27 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     } else {
       writeWordTextSelectionEdit(storyContext, {
         kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection',
-        startOffset, endOffset, expectedLength, text,
+        startOffset, endOffset, expectedLength, text, runs:command.runs, styleMode:command.styleMode,
       }, paragraph);
     }
   }
-  if (command.action === 'insertPageNumber') insertPageNumber(root, storyContext, command.paragraph);
+  if (command.action === 'decorate') decorateStory(root,storyContext,command);
+  const positioned = command.action === 'insertPageNumber' && command.alignment !== undefined;
+  if (command.action === 'insertPageNumber' && !positioned) insertPageNumber(root, storyContext, command.paragraph);
+  if (command.action === 'deletePageNumbers' || positioned) {
+    // A following section inheriting this variant must keep its old content.
+    const following = sections[index + 1];
+    if (following && !storyReference(following, context, command.story, command.type)) {
+      writeWordPageStory(entries,documentPartPath,context,{...command,action:'independent',sectionId:'word:section:'+(index+1)});
+    }
+    const removed = removePageNumbers(root, storyContext);
+    if (positioned) positionPageNumber(root, storyContext, command.alignment);
+    else if (!removed) throw new Error('此区域没有可移除的 PAGE 页码域。');
+  }
   const shared = source && sections.some(candidate => childOoxmlElements(candidate).some(ref => ref !== reference
     && (isWord(ref, 'headerReference') || isWord(ref, 'footerReference')) && relatedPart(ref) === source));
   let target = source;
-  const editsLinkedStory = command.action === 'editRange' && Boolean(source);
+  const editsLinkedStory = ['editRange','decorate'].includes(command.action) && Boolean(source);
   if ((!reference || shared) && !editsLinkedStory) {
     target = nextWordStoryPartPath(parts, documentPartPath, command.story);
     cloneStoryRelationships(parts, source, target);
@@ -260,8 +275,104 @@ function setStoryText(root, context, command) {
   return true;
 }
 
+function removePageNumbers(root, context) {
+  let removed = 0;
+  const attr = (node,key) => getOoxmlAttribute(node, context.wordNamespace, key);
+  const isPage = value => /^\s*PAGE(?:\s|$)/iu.test(value ?? '');
+  const locked = node => ['1','true','on'].includes(attr(node,'fldLock'));
+  function visit(parent) {
+    let depth = 0, pending, instruction = '', safe = true;
+    const drop = new Set();
+    for (const node of childOoxmlElements(parent)) {
+      if (!depth && isWord(node,'fldSimple')) {
+        if (isPage(attr(node,'instr')) && !locked(node)) { drop.add(node); removed++ }
+        continue;
+      }
+      if (!isWord(node,'r')) {
+        if (!depth) visit(node);
+        else safe = false;
+        continue;
+      }
+      if (pending) pending.push(node);
+      const parts = childOoxmlElements(node).filter(part=>!isWord(part,'rPr'));
+      for (const part of parts) {
+        if (isWord(part,'fldChar')) {
+          const kind = attr(part,'fldCharType');
+          if (kind === 'begin') {
+            if (!depth) {
+              pending = [node];
+              instruction = '';
+              safe = !locked(part) && parts[0] === part;
+            } else safe = false;
+            depth++;
+          } else if (kind === 'end' && depth && --depth === 0) {
+            if (safe && isPage(instruction) && parts.at(-1) === part) {
+              for (const run of pending) drop.add(run);
+              removed++;
+            }
+            pending = undefined;
+          }
+        } else if (depth && isWord(part,'instrText')) instruction += pageStoryText(part);
+        else if (depth && !isWord(part,'t')) safe = false;
+      }
+    }
+    if (drop.size) parent.children = parent.children.filter(node=>!drop.has(node));
+  }
+  visit(root);
+  return removed;
+}
+
+function decorateStory(root,context,command) {
+  const {paragraph}=getStoryParagraph(root,context,command.paragraph);
+  if (['single','double','dashed','none'].includes(command.rule)) {
+    const pPr=ensureWordChild(context,paragraph,'pPr',0);
+    let borders=directWordChild(pPr,'pBdr');
+    if (!borders) {
+      borders=wordElement(context,'pBdr');
+      insertWordPropertyChild(context,pPr,borders);
+    }
+    const edge=command.story==='header'?'bottom':'top';
+    const old=directWordChild(borders,edge);
+    if (old) removeNode(borders,old);
+    if (command.rule!=='none') {
+      const rule=wordElement(context,edge,[wordAttribute(context,'val',command.rule),wordAttribute(context,'sz','6'),
+        wordAttribute(context,'space','2'),wordAttribute(context,'color','auto')]);
+      insertWordPropertyChild(context,borders,rule);
+    }
+    if (!childOoxmlElements(borders).length) removeNode(pPr,borders);
+  } else if (['left','center','right'].includes(command.tab)) {
+    const tab=wordElement(context,'ptab',[wordAttribute(context,'alignment',command.tab),
+      wordAttribute(context,'relativeTo','margin'),wordAttribute(context,'leader','none')]);
+    paragraph.children.push(wordElement(context,'r',[],[tab]));
+  } else if (['DATE','NUMPAGES'].includes(command.field)) {
+    const instruction=command.field==='DATE'?' DATE \\@ "yyyy-MM-dd" ':' NUMPAGES ';
+    if (!/^\d{4}-\d{2}-\d{2}$|^\d+$/u.test(command.result)) throw new Error('Invalid DOCX header field');
+    paragraph.children.push(wordElement(context,'fldSimple',[wordAttribute(context,'instr',instruction)],
+      [createRun(context,{text:command.result})]));
+  } else throw new Error('Unknown DOCX header tool');
+}
+
+function positionPageNumber(root, context, alignment) {
+  if (!['left','center','right'].includes(alignment)) throw new TypeError('Invalid DOCX page number alignment');
+  // A separate line keeps any existing text, tab stops and manual numbers intact.
+  let paragraph = childOoxmlElements(root).at(-1);
+  if (!paragraph || !isWord(paragraph,'p') || childOoxmlElements(paragraph).some(n=>!isWord(n,'pPr'))) {
+    paragraph = wordElement(context,'p');
+    root.children.push(paragraph);
+  }
+  const properties = ensureWordChild(context,paragraph,'pPr',0);
+  const current = directWordChild(properties,'jc');
+  if (current) removeNode(properties,current);
+  insertWordPropertyChild(context,properties,wordElement(context,'jc',[wordAttribute(context,'val',alignment)]));
+  appendPageField(context, paragraph);
+}
+
 function insertPageNumber(root, context, index) {
   const { paragraph } = getStoryParagraph(root, context, index);
+  appendPageField(context,paragraph);
+}
+
+function appendPageField(context, paragraph) {
   paragraph.children.push(wordElement(context, 'fldSimple', [wordAttribute(context, 'instr', ' PAGE ')], [
     createRun(context, { text: '1' }),
   ]));

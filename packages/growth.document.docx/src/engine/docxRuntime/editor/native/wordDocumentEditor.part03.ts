@@ -85,6 +85,16 @@ function insertWordField(context, command) {
             ], [createRun(context, { text: result })])]
         : createComplexFieldNodes(context, instruction, result, command);
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
+    if (command.representation === 'simple' && /^(?:REF|PAGEREF|NOTEREF)\s/iu.test(instruction)) {
+        const visible = node => wordVisibleTextLength(node) > 0;
+        const adjacent = split.before.findLast(visible) ?? split.after.find(visible);
+        const properties = adjacent && isWord(adjacent, 'r') && directWordChild(adjacent, 'rPr');
+        if (properties) {
+            const format = cloneOoxmlNode(properties);
+            format.children = format.children.filter(node => node.kind !== 'element' || !isWord(node, 'rPrChange'));
+            if (format.children.length) nodes[0].children[0].children.unshift(format);
+        }
+    }
     paragraph.children = [...split.before, ...nodes, ...split.after];
 }
 
@@ -794,7 +804,8 @@ function wordVisibleTextLength(node) {
         if (isMathTextElement(node)) {
             return node.children.reduce((total, child) => total + (child.kind === 'text' || child.kind === 'cdata' ? child.value.length : 0), 0);
         }
-        if (isWord(node, 'instrText') || isWord(node, 'delInstrText') || isWord(node, 'fldChar'))
+        // Tab stops in paragraph properties are layout metadata, not caret positions.
+        if (isWord(node,'pPr') || isWord(node,'rPr') || isWord(node, 'instrText') || isWord(node, 'delInstrText') || isWord(node, 'fldChar'))
             return 0;
         if (isWord(node, 'ruby')) {
             const base = childOoxmlElements(node).find((child) => isWord(child, 'rubyBase'));

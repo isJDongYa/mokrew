@@ -17,7 +17,7 @@ import { readWordShapeGeometry } from './wordShapeGeometry.js';
 import { paint } from './wordDiagramDrawing.js';
 import { stableWordNodeId, syntheticWordParagraphId, syntheticWordStructuralId } from '../wordIdentifiers.js';
 import { wordTableCellSpan, wordTableRowGrid } from '../wordTableGrid.js';
-import { readWordPictureCrop, wordPicturePart } from '../wordPictures.js';
+import { readWordPictureCrop, readWordPictureStyle, wordPicturePart } from '../wordPictures.js';
 import { readWordDrawingAnchor } from '../wordAnchor.js';
 import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { wordRevisionMarkers, DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordContent, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph } from './word.part01.js';
@@ -150,8 +150,9 @@ function parseRun(run, state, context) {
             ...(state.revision ? { revision: state.revision } : {}),
         });
     };
+    let customMarkNode;
     for (const child of run.children) {
-        if (child.kind !== 'element')
+        if (child.kind !== 'element' || child === customMarkNode)
             continue;
         if (isWord(child, 't') || isWord(child, 'delText')) {
             if (context.hiddenFieldText.has(child)) continue;
@@ -272,13 +273,16 @@ function parseRun(run, state, context) {
             pushText();
             const noteId = wordAttribute(child, 'id');
             if (noteId) {
+                const following = run.children.slice(run.children.indexOf(child)+1).find(node=>node.kind==='element');
+                customMarkNode = ['1','true','on'].includes(wordAttribute(child,'customMarkFollows')) && following && isWord(following,'t') ? following : undefined;
+                const customMark = customMarkNode ? elementText(customMarkNode) : '';
                 runs.push({
-                    text: '',
+                    text: customMark,
                     ...format,
                     verticalAlign: 'superscript',
                     noteReference: {
                         noteType: child.name.localName === 'footnoteReference' ? 'footnote' : 'endnote',
-                        noteId,
+                        noteId, ...(customMark ? {customMark} : {}),
                     },
                     ...(state.href ? { href: state.href } : {}),
                     ...(state.revision ? { revision: state.revision } : {}),
@@ -531,6 +535,7 @@ function parseRunImages(run, relationships, context) {
             ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipV')) ? { flipV:true } : {}),
             ...optional('anchor', anchor),
             ...optional('crop', crop),
+            ...optional('pictureStyle',primary && readWordPictureStyle(primary)),
         });
     }
     const vmlShapes = allElements(run).filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml && isVmlDrawable(element));
@@ -923,6 +928,7 @@ function parseTableCellSurface(properties) {
         ...optional('shading', parseShading(directWordChild(properties, 'shd'))),
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tcBorders'))),
         ...optional('margins', parseCellMargins(directWordChild(properties, 'tcMar'))),
+        ...(directWordChild(properties, 'tcFitText') ? { fitText:onOffElement(directWordChild(properties, 'tcFitText')) } : {}),
         ...optional('conditionalRegion', tableConditionalRegion(directWordChild(properties, 'cnfStyle'))),
     };
 }

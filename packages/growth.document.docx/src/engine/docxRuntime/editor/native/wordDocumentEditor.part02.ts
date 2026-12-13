@@ -205,7 +205,7 @@ function insertWordBookmark(context, command) {
     insertCommentBoundary(context, startParagraph, start, startMarker);
 }
 
-function deleteWordBookmark(context, bookmarkId) {
+function deleteWordBookmark(context, bookmarkId, rename) {
     const id = bookmarkId.trim();
     if (!/^\d+$/u.test(id))
         throw new TypeError('DOCX bookmark id must be a non-negative decimal number');
@@ -217,6 +217,39 @@ function deleteWordBookmark(context, bookmarkId) {
     const ends = markers.filter((element) => element.name.localName === 'bookmarkEnd');
     if (starts.length !== 1 || ends.length !== 1) {
         throw new Error(`DOCX bookmark range is missing or malformed: ${id}`);
+    }
+    if (rename !== undefined) {
+        const name=validatedWordBookmarkName(rename);
+        const ns=context.wordNamespace;
+        const previous=getOoxmlAttribute(starts[0],ns,'name');
+        const replace=code=>code.replace(/(\b(?:REF|PAGEREF|NOTEREF)\s+"?|\\[lb]\s+"?)([\p{L}\p{N}_]+)(?="|\s|$)/giu,
+            (all,prefix,target)=>target===previous ? prefix+name : all);
+        setOoxmlAttribute(starts[0],wordName(context,'name'),name);
+        for(const [kind,key] of [['hyperlink','anchor'],['fldSimple','instr']]) {
+            for(const element of findOoxmlElements(context.root,ns,kind)) {
+                const value=getOoxmlAttribute(element,ns,key);
+                const next=kind==='hyperlink' ? value===previous?name:value : value && replace(value);
+                if(next!==value) setOoxmlAttribute(element,wordName(context,key),next);
+            }
+        }
+        for (const p of findOoxmlElements(context.root,ns,'p')) {
+            let parts=[];
+            const flush=()=>{
+                const code=parts.map(n=>n.value).join('');
+                const next=replace(code);
+                if (next!==code) parts.forEach((n,i)=>n.value=i===0?next:'');
+                parts=[];
+            };
+            for (const r of childOoxmlElements(p)) {
+                if (!isWord(r,'r')) { flush(); continue }
+                for(const item of childOoxmlElements(r)) {
+                    if (isWord(item,'fldChar')) flush();
+                    else if (isWord(item,'instrText')) parts.push(...item.children.filter(n=>n.kind==='text'||n.kind==='cdata'));
+                }
+            }
+            flush();
+        }
+        return;
     }
     for (const marker of markers)
         removeNode(context.root, marker);

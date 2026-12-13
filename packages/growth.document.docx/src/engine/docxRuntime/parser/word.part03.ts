@@ -54,6 +54,7 @@ function parseTableBorders(element) {
         ['left', 'left'],
         ['insideH', 'insideHorizontal'],
         ['insideV', 'insideVertical'],
+        ['tl2br','diagonalDown'], ['tr2bl','diagonalUp'],
     ];
     const output = {};
     for (const [xmlName, propertyName] of entries) {
@@ -769,7 +770,8 @@ function bookmarkOffsetsInParagraph(paragraph, markerNames = ['bookmarkStart', '
     const visitNode = (node) => {
         if (node.kind !== 'element')
             return;
-        if (node !== paragraph && isWord(node, 'p'))
+        // Paragraph tab stops do not consume a character in the bookmark range.
+        if (node !== paragraph && (isWord(node, 'p') || isWord(node, 'pPr') || isWord(node, 'rPr')))
             return;
         if (wordNamespaces.has(node.name.namespaceUri)
             && markerNames.includes(node.name.localName)) {
@@ -969,6 +971,10 @@ function parseParagraphProperties(node) {
         ? lineRuleValue
         : undefined;
     const pointsSpacing = lineRule === 'exact' || lineRule === 'atLeast';
+    const relative=(element,key,name)=>{
+        const value=wordDecimal(wordAttribute(element,key));
+        return value===undefined?{}:{[name]:value/100};
+    };
     const lineUnits = pointsSpacing ? undefined : wordDecimal(line);
     const lineSpacing = pointsSpacing ? points(line) : lineUnits === undefined ? undefined : lineUnits / 240;
     const textDirectionValue = wordAttribute(directWordChild(node, 'textDirection') ?? directWordChild(node, 'textFlow'), 'val');
@@ -995,6 +1001,10 @@ function parseParagraphProperties(node) {
             'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
         ...optional('lineSpacing', lineSpacing),
         ...(lineRule ? { lineRule } : {}),
+        ...relative(spacing,'beforeLines','spaceBeforeLines'),
+        ...relative(spacing,'afterLines','spaceAfterLines'),
+        ...relative(indentation,'firstLineChars','firstLineChars'),
+        ...relative(indentation,'hangingChars','hangingChars'),
         ...pointProperty(spacing, 'before', 'spaceBefore'),
         ...pointProperty(spacing, 'after', 'spaceAfter'),
         ...pointProperty(indentation, 'left', 'leftIndent'),
@@ -1013,6 +1023,7 @@ function parseParagraphProperties(node) {
         ...(textDirection ? { textDirection } : {}),
         ...(dropCap ? { dropCap } : {}),
         ...(collapsed ? { collapsed: collapsedValue === undefined || !['0', 'false', 'off'].includes(collapsedValue.toLowerCase()) } : {}),
+        ...optional('textAlignment', wordAttribute(directWordChild(node, 'textAlignment'), 'val')),
         ...onOffProperty(directWordChild(node, 'kinsoku'), 'kinsoku'),
         ...onOffProperty(directWordChild(node, 'wordWrap'), 'wordWrap'),
         ...onOffProperty(directWordChild(node, 'overflowPunct'), 'overflowPunctuation'),
@@ -1078,8 +1089,16 @@ function mergeParagraphFormats(...formats) {
         const previousStops = merged.tabStops;
         const previousBorders = merged.borders;
         merged = { ...merged, ...format };
-        if (format.hangingIndent !== undefined) delete merged.firstLineIndent;
-        else if (format.firstLineIndent !== undefined) delete merged.hangingIndent;
+        for (const property of ['spaceBefore','spaceAfter']) {
+            if (format[property]!==undefined&&format[property+'Lines']===undefined) delete merged[property+'Lines'];
+        }
+        if (format.hangingIndent!==undefined||format.hangingChars!==undefined) {
+            delete merged.firstLineIndent;delete merged.firstLineChars;
+            if (format.hangingChars===undefined) delete merged.hangingChars;
+        } else if (format.firstLineIndent!==undefined||format.firstLineChars!==undefined) {
+            delete merged.hangingIndent;delete merged.hangingChars;
+            if (format.firstLineChars===undefined) delete merged.firstLineChars;
+        }
         if (format.tabStops)
             merged.tabStops = mergeTabStops(previousStops, format.tabStops);
         if (format.borders) merged.borders = { ...previousBorders, ...format.borders };

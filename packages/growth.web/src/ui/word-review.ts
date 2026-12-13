@@ -1,4 +1,4 @@
-import { wordRevisionAuthors, wordRevisionMembers } from '@mokrew/document/docx/revision-selection';
+import { wordRevisionAuthors, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/document/docx/revision-selection';
 import { button, element } from './dom.js';
 import { officeLabel, stringValue } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
@@ -38,14 +38,15 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   changeVisibility: () => void) {
   const label = (value: Caption) => officeLabel(app, value);
   const unknownAuthor = label(['未知作者', 'Unknown author']);
-  let preferred: { mode?: unknown; hidden?: unknown; colors?: unknown } = {};
+  let preferred: { mode?: unknown; hidden?: unknown; colors?: unknown; hiddenKinds?:unknown } = {};
   try { preferred = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {} } catch { /* Use defaults. */ }
   let mode: WordReviewMode = wordReviewModes.find(([value]) => value === preferred.mode)?.[0] ?? 'markup';
   let activeId: string | undefined;
   const hidden = new Set(Array.isArray(preferred.hidden) ? preferred.hidden.filter((author): author is string => typeof author === 'string') : []);
+  const hiddenKinds=new Set(Array.isArray(preferred.hiddenKinds)?preferred.hiddenKinds.filter((v):v is string=>typeof v==='string'):[]);
   const colors = new Map<string, string>(preferred.colors && typeof preferred.colors === 'object' && !Array.isArray(preferred.colors)
     ? Object.entries(preferred.colors).filter((entry): entry is [string, string] => isColor(entry[1])) : []);
-  const save = () => localStorage.setItem(key, JSON.stringify({ mode, hidden: [...hidden], colors: Object.fromEntries(colors) }));
+  const save = () => localStorage.setItem(key, JSON.stringify({ mode, hidden: [...hidden], hiddenKinds:[...hiddenKinds], colors: Object.fromEntries(colors) }));
   const caption = (kind: string, author: string) => (author || unknownAuthor) + ' · ' + label(kinds[kind] ?? ['修订', 'Change']);
 
   function colorFor(author: string): string {
@@ -61,11 +62,14 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
 
   function paint(node: HTMLElement, printMarkup = false): void {
     const author = node.dataset.wordRevisionAuthor ?? '';
-    const visible = printMarkup || !hidden.has(author);
+    const visible = printMarkup || !hidden.has(author) && !hiddenKinds.has(node.dataset.wordRevisionType??'');
     node.dataset.wordRevisionVisible = String(visible);
     node.style.setProperty('--word-review-color', colorFor(author));
     if (visible) node.title = caption(node.dataset.wordRevisionType ?? '', author);
-    else node.removeAttribute('title');
+    else {
+      node.removeAttribute('title');
+      node.removeAttribute('data-word-revision-located');
+    }
     if (node.dataset.wordRevisionBadge !== undefined) {
       node.setAttribute('aria-hidden', String(!visible));
       if (visible) node.setAttribute('aria-label', node.title);
@@ -106,7 +110,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   }
 
   function showAuthors(anchor: HTMLElement, revisions: Fields[]): void {
-    const panel = element('div', 'office-word-review-authors');
+    const panel = element('div', 'menu office-word-review-authors');
     panel.setAttribute('aria-label', label(['修订作者', 'Review authors']));
     panel.append(element('strong', '', label(['修订作者', 'Review authors'])));
     for (const author of wordRevisionAuthors(revisions)) {
@@ -116,13 +120,14 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
       const toggle = element('input');
       toggle.type = 'checkbox';
       toggle.checked = !hidden.has(author);
+      toggle.setAttribute('aria-label',name);
       toggleLabel.append(toggle, element('span', '', name));
       toggle.addEventListener('change', () => {
         if (toggle.checked) hidden.delete(author);
         else hidden.add(author);
         save();
         paintAuthor(author);
-        changeVisibility();
+        filtersChanged(revisions);
       });
       const color = element('input');
       color.type = 'color';
@@ -137,12 +142,12 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
       row.append(toggleLabel, color);
       panel.append(row);
     }
-    app.popups.open(anchor, panel);
+    app.popups.open(anchor.getBoundingClientRect(), panel);
   }
 
   function showMoves(anchor: HTMLElement, revisions: Fields[], jump: (id: string, members: string[]) => void,
     resolve: (revisionId: string, resolution: 'accept' | 'reject') => Promise<void>): void {
-    const panel = element('div', 'office-word-review-authors office-word-review-moves');
+    const panel = element('div', 'menu office-word-review-authors office-word-review-moves');
     panel.setAttribute('aria-label', label(['移动修订组', 'Tracked moves']));
     for (const source of revisions) {
       if (source.type !== 'move-from' || !source.pairedRevisionId) continue;
@@ -170,7 +175,85 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
       card.append(controls);
       panel.append(card);
     }
-    app.popups.open(anchor, panel);
+    app.popups.open(anchor.getBoundingClientRect(), panel);
+  }
+
+  const visible = (revision: Fields) => mode === 'markup' && wordRevisionMembers(revision).some(member =>
+    !hidden.has(stringValue(member.author)) && !hiddenKinds.has(stringValue(member.type)));
+  function filtersChanged(revisions:Fields[]) {
+    if (activeId && !wordLogicalRevisions(revisions).some(r=>visible(r) && wordRevisionMembers(r).some(m=>m.id===activeId))) {
+      activeId=undefined;
+    }
+    changeVisibility();
+  }
+  function showKinds(anchor:HTMLElement,revisions:Fields[]) {
+    const panel=element('div','menu word-review-filter');
+    for (const name of new Set(revisions.flatMap(wordRevisionMembers).map(r=>stringValue(r.type)))) {
+      const item=element('label');
+      const toggle=element('input');
+      toggle.type='checkbox';
+      toggle.checked=!hiddenKinds.has(name);
+      toggle.setAttribute('aria-label',label(kinds[name]??['其他','Other']));
+      toggle.onchange=()=>{
+        if (toggle.checked) hiddenKinds.delete(name);
+        else hiddenKinds.add(name);
+        save();
+        for (const node of doc.querySelectorAll<HTMLElement>('[data-word-revision]')) paint(node);
+        filtersChanged(revisions);
+      };
+      item.append(toggle,element('span','',toggle.getAttribute('aria-label')!));
+      panel.append(item);
+    }
+    app.popups.open(anchor.getBoundingClientRect(),panel);
+  }
+  let orientation:'vertical'|'horizontal'|undefined;
+  const pane=element('aside','word-local-review');
+  pane.setAttribute('aria-label',label(['审阅窗格','Reviewing pane']));
+  const list=element('div','word-local-review-list');
+  const title=element('strong');
+  const header=element('header');
+  const sizes = new Map<string,string>();
+  const hidePane=()=>{pane.remove();orientation=undefined};
+  const setOrientation=(value:typeof orientation)=>{
+    if (orientation) sizes.set(orientation,orientation==='horizontal'?pane.style.height:pane.style.width);
+    if (!value) hidePane();
+    else {
+      pane.style.height=value==='horizontal'?sizes.get(value)??'':'';
+      pane.style.width=value==='vertical'?sizes.get(value)??'':'';
+      orientation=value;
+    }
+    changeVisibility();
+  };
+  header.append(title,button(label(['垂直','Vertical']),()=>setOrientation('vertical'),'panel-right'),
+    button(label(['水平','Horizontal']),()=>setOrientation('horizontal'),'panel-bottom'),
+    button(label(['关闭审阅窗格','Close reviewing pane']),()=>setOrientation(undefined),'x'));
+  pane.append(header,list);
+  function renderPane(workspace:HTMLElement,center:HTMLElement,revisions:Fields[],jump:(id:string,members:string[])=>void) {
+    if (!orientation || mode!=='markup') {pane.remove();return}
+    const filtered=wordLogicalRevisions(revisions).filter(visible);
+    pane.dataset.orientation=orientation;
+    header.querySelectorAll('button').forEach((button,i)=>{
+      if (i<2) button.setAttribute('aria-pressed',String(orientation===(i===0?'vertical':'horizontal')));
+    });
+    const owner=orientation==='vertical'?workspace:center;
+    if (owner!==pane.parentElement) owner.append(pane);
+    const scroll=list.scrollTop;
+    title.textContent=label(['修订','Changes'])+' · '+filtered.length;
+    const buttons = filtered.map(revision=>{
+      const id=stringValue(revision.id), members=wordRevisionMembers(revision).map(item=>stringValue(item.id));
+      const name=caption(stringValue(revision.type),stringValue(revision.author));
+      const row=button(name,()=>jump(id,members));
+      row.dataset.change=id;
+      row.setAttribute('aria-pressed',String(id===activeId||!!activeId&&members.includes(activeId)));
+      row.append(element('span','',stringValue(revision.text).slice(0,140)));
+      return row;
+    });
+    list.replaceChildren(...buttons);
+    list.scrollTop=scroll;
+    if (pane.dataset.active!==(activeId??'')) {
+      pane.dataset.active=activeId??'';
+      list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+    }
   }
 
   function modeButton(): HTMLButtonElement {
@@ -187,7 +270,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     get activeId() { return activeId },
     setMode(value: WordReviewMode) { mode = value; save() },
     select(id?: string) { activeId = id },
-    visible(revision: Fields) { return mode === 'markup' && wordRevisionMembers(revision).some(member => !hidden.has(stringValue(member.author))) },
+    visible,showKinds,renderPane,hidePane,setOrientation,get orientation(){return orientation},
     mark, badge, showAuthors, showModes, showMoves, modeButton, caption,
   };
 }

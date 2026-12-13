@@ -319,7 +319,7 @@ export async function checkDocxEmbeddedFlow(context) {
   }
   const original = contents(project,name);
   await click('button.document-mode[aria-label="编辑"]');
-  await hit('native Word layout ribbon', '[role=tab][aria-label="布局"]');
+  await hit('native Word layout ribbon', '[role=tab][data-office-tab=layout]');
   await select('HANDOFF CHAIN A');
   await hit('disable the first paragraph’s keep-with-next flag', 'button[aria-label="与下段同页"][aria-pressed=true]:not(:disabled)');
   await until(async () => await onPage('HANDOFF CHAIN A') === '2' && await onPage('HANDOFF CHAIN B') === '3', 'turning off the native flag reflows the paragraph independently');
@@ -653,7 +653,7 @@ export async function checkDocxParagraphSurfaces(context) {
   await click('button.document-mode[aria-label="编辑"]');
   await evaluate(`${p('Pressure gate')}.scrollIntoView({ block: 'center' })`);
   await select('Pressure gate');
-  await hit('open column boundary controls', '[role=tab][aria-label="布局"]');
+  await hit('open column boundary controls', '[role=tab][data-office-tab=layout]');
   const columnOf = prefix => evaluate(`(() => {
     const col = ${p(prefix)}?.closest('.word-column');
     return col ? Array.from(col.parentElement.children).indexOf(col) : -1;
@@ -717,7 +717,7 @@ export async function checkDocxParagraphPagination(context) {
   assert.ok(oversized.length > 1);
   assert.deepEqual(oversized.flatMap(([, lines]) => lines), Array.from({ length: 30 }, (_, index) => index + 1));
   await click('button.document-mode[aria-label="编辑"]');
-  await hit('open paragraph pagination controls', '[role=tab][aria-label="布局"]');
+  await hit('open paragraph pagination controls', '[role=tab][data-office-tab=layout]');
   const select = async label => {
     await until(() => evaluate(`(() => {
       const paragraph = ${paragraphs(label)}[0];
@@ -762,7 +762,7 @@ export async function checkDocxParagraphPagination(context) {
   assert.deepEqual((await groups('STAY TOGETHER')).map(([, lines]) => lines), [[1, 2], [3, 4]]);
   passed('DOCX-E087');
   await click('button.document-mode[aria-label="编辑"]');
-  await hit('show the saved paragraph pagination controls', '[role=tab][aria-label="布局"]');
+  await hit('show the saved paragraph pagination controls', '[role=tab][data-office-tab=layout]');
   await select('PAGE FLOW END');
   await setHeight('atLeast', '14.25');
   await until(async () => await height() > fixedHeight, 'minimum spacing grows to fit the original 30-point text');
@@ -812,7 +812,7 @@ export async function checkDocxSectionPaper(context) {
   assert.ok(Math.abs(await evaluate('parseFloat(' + ui(secondPaper) + '.style.getPropertyValue("--page-left"))') - (46 + 24) * 4 / 3) < .001);
   await valueOf('.document-reading-controls input[type=number]', '2');
   await click('button.document-mode[aria-label="编辑"]');
-  await hit('Word paper layout tab', '[role=tab][aria-label="布局"]');
+  await hit('Word paper layout tab', '[role=tab][data-office-tab=layout]');
   await hit('native Word binding gutter', 'button[aria-label="装订线"]');
   const wordGutter = '.form-popover input[aria-label="装订线宽度（pt）"]';
   assert.equal(await evaluate(ui(wordGutter) + '.value'), '24');
@@ -898,7 +898,7 @@ export async function checkDocxExplicitBreaks(context) {
   })()`);
   assert.deepEqual(await order(), ['2', '2', '3']);
   await click('button.document-mode[aria-label="编辑"]');
-  await hit('Word layout for a break inside a formatted run', '[role=tab][aria-label="布局"]');
+  await hit('Word layout for a break inside a formatted run', '[role=tab][data-office-tab=layout]');
   const caretText = 'Start check. Crossing gate crew logged evidence. Handoff checklist';
   await caretIn(caretText, caretText.indexOf('gate'));
   await hit('open the section break menu', 'button[aria-label="分节符"]:not(:disabled)');

@@ -89,6 +89,8 @@ export function writeWordTableContentEdit(context, command) {
         if (rows.some(scan)) throw new Error('Resolve DOCX review ranges before sorting the table');
         let headers = 0;
         while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
+        if (command.headers === 'first') headers = 1;
+        if (command.headers === 'none') headers = 0;
         const keys = new Map(rows.map((row, index) => [row, cells[index][column].children.map(wordVisibleTextValue).join('\n')]));
         const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node), command)];
         let next = 0;
@@ -128,7 +130,8 @@ function requiredSeparator(separator) {
     if (separator === 'tab') return '\t';
     if (separator === 'comma') return ',';
     if (separator === 'paragraph') return '\n';
-    throw new TypeError('DOCX table separator must be tab, comma, or paragraph');
+    if (typeof separator==='string' && separator.length===1 && !/[\u0000-\u001f\ud800-\udfff]/u.test(separator)) return separator;
+    throw new TypeError('请选择制表符、段落、逗号或一个自定义分隔字符。');
 }
 
 function assertPlainParagraph(paragraph) {

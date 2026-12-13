@@ -56,6 +56,35 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
   return [create, edit, remove, ...(cycles.length ? [diagnosis] : [])];
 }
 
+export function updateWordStyleFromSelection(tools: OfficeTools, word: Fields, current: string, paragraph: Fields,
+  selection: { format: Fields; uniform: (key: string) => boolean }) {
+  const styles = records(object(word.styleSheet).styles);
+  const style = styles.find(item => item.id === current && item.type === 'paragraph');
+  if (!style || style.inheritanceCycle) return;
+  const names = new Set([current]);
+  for (const id of names) {
+    for (const child of styles) if (child.type === 'paragraph' && child.basedOn === id) names.add(stringValue(child.id));
+  }
+  const affected = (blocks: Fields[]): number => blocks.reduce((total, block) => total + (block.type === 'table'
+    ? records(block.rows).reduce((n, row) => n + records(row.cells).reduce((m, cell) => m + affected(records(cell.blocks)), 0), 0)
+    : Number(block.type === 'paragraph' && names.has(stringValue(block.styleId)))), 0);
+  const count = affected(records(word.blocks));
+  const runFormat = Object.fromEntries(['fontFamily','fontSize','bold','italic','strike','color','underlineStyle',
+    'characterSpacing','verticalAlign','highlightName'].filter(key => selection.uniform(key) && selection.format[key] != null)
+    .map(key => [key, selection.format[key]]));
+  const paragraphFormat = Object.fromEntries(['alignment','spaceBefore','spaceAfter','lineSpacing','lineRule','leftIndent',
+    'rightIndent','firstLineIndent','hangingIndent','bidi','keepWithNext','keepLines','widowControl','pageBreakBefore']
+    .filter(key => paragraph[key] != null).map(key => [key, paragraph[key]]));
+  const title = stringValue(style.name || style.id);
+  const next = styles.find(item => item.id === style.nextStyle);
+  return (anchor: HTMLElement) => tools.app.popups.menu(anchor, [
+    { label: tools.label(['引用及继承此样式的段落','Paragraphs using this style']) + ' · ' + count, disabled: true, run: () => {} },
+    { label: tools.label(['派生样式','Based on this style']) + ' · ' + (names.size - 1), disabled: true, run: () => {} },
+    { label: tools.label(['后续样式','Following style']) + ' · ' + stringValue(next?.name ?? next?.id ?? title), disabled: true, run: () => {} },
+    tools.item(['根据选区更新样式','Update style to match selection'], { kind:'word.updateStyle', styleId:current, paragraphFormat, runFormat }),
+  ], { caption: title });
+}
+
 function editFields(style: Fields, definitions: Fields[]): OfficeField[] {
   const r = object(style.runFormat);
   const p = object(style.paragraphFormat);

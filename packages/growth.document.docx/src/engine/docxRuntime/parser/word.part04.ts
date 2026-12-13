@@ -69,6 +69,7 @@ function parseRunProperties(node, themeFonts) {
         ...underlineProperty(directWordChild(node, 'u')),
         ...onOffProperty(strike ?? doubleStrike, 'strike'),
         ...onOffProperty(doubleStrike, 'doubleStrike'),
+        ...optional('emphasis', wordAttribute(directWordChild(node, 'em'), 'val')),
         ...(capitalization ? { capitalization } : {}),
         ...onOffProperty(directWordChild(node, 'outline'), 'outline'),
         ...onOffProperty(directWordChild(node, 'shadow'), 'shadow'),
@@ -329,9 +330,38 @@ function nextListMarker(context, numberingId, level) {
         return definition.legal ? String(value) : formatListCounter(value, referencedDefinition?.format ?? 'decimal', referencedDefinition?.customFormat);
     });
     if (!text) return undefined;
+    // Build each context from the numbering definitions, including ancestors
+    // omitted by a level's display pattern. Keep punctuation and numeral styles.
+    const referenceNumbers = [];
+    if (definition.format !== 'bullet') {
+        const parts = [];
+        for (let index = 0; index <= level; index++) {
+            const style = context.numbering.get(numberingId)?.get(index);
+            if (!style || style.format === 'none' || style.format === 'bullet') continue;
+            const pattern = style.levelText;
+            const token = '%' + (index + 1);
+            const start = pattern.indexOf(token);
+            if (start < 0) continue;
+            const prefix = pattern.slice(0, start);
+            const local = /%[1-9]/u.test(prefix) ? pattern.slice(start) : pattern;
+            const value = counters[index] ?? style.start ?? 0;
+            const formatted = definition.legal || style.legal ? String(value) : formatListCounter(value, style.format, style.customFormat);
+            const previous = parts.at(-1);
+            if (previous && /%[1-9]/u.test(prefix)) {
+                const joiner = prefix.split(/%[1-9]/u).at(-1);
+                previous.text = previous.text.replace(/[.、。:：)）-]+$/u, '') + joiner;
+            }
+            parts.push({ index, text: local.replaceAll(token, formatted) });
+        }
+        for (let first = 0; first <= level; first++) {
+            const label = parts.filter(part => part.index >= first).map(part => part.text).join('');
+            referenceNumbers.push((label || text).replace(/[.。]$/u, ''));
+        }
+    }
     return {
         kind: 'text',
         text,
+        ...(referenceNumbers.length ? { referenceNumbers } : {}),
         numberFormat: definition.format,
         fieldCounters: counters.slice(),
         ...optional('customNumberFormat', definition.customFormat),

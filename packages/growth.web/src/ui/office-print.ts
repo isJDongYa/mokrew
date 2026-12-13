@@ -12,6 +12,8 @@ const printableCss = `
   .word-page-story { position: absolute; inset-inline: var(--page-left, 20px) var(--page-right, 20px) }
   .office-page p { margin: .36em 0 }
   .word-list-marker[data-list-marker]::before { content: attr(data-list-marker) }
+  .office-page .word-hanging-punctuation { margin-inline-start:-1ic; position:relative; inset-inline-start:1ic }
+  .office-page .word-hanging-punctuation::after { content:"\\3000"; white-space:pre-wrap; letter-spacing:0 }
   .word-run { font-size: var(--run-size) }
   [data-word-line-rule="exact"] .word-run { line-height: 0 }
   [data-word-line-rule="atLeast"] .word-run { line-height: normal }

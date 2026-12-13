@@ -50,7 +50,7 @@ export function assertWordStructureEdits(word, { breaks, sections }) {
 }
 
 export async function checkDocxStructure({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-  hit, activeDocument, toggleMax, resize, project, savedChecklistSamples, host }) {
+  hit, activeDocument, toggleMax, resize, project, savedChecklistSamples, host, mouseClick }) {
   const q = JSON.stringify;
   const body = '.document-body';
   const paper = '.office-page[data-document-page]';
@@ -82,16 +82,20 @@ export async function checkDocxStructure({ openOffice, reopenSavedOffice, saveDo
       ? after.page === before.page && after.column > before.column
       : after.page === before.page + count;
   }
-  const editTab = () => hit('Open the editable layout ribbon', '[role=tab][aria-label="布局"]');
+  const editTab = () => hit('Open the editable layout ribbon', '[role=tab][data-office-tab=layout]');
   const chooseColumns = async (count, gap) => {
-    await hit('Choose section columns', 'button[aria-label="分栏"]:not(:disabled)');
+    await mouseClick('.document-ribbon:not([hidden]) button[data-office-command-id="Columns"]:not(:disabled)');
+    await hit('Open detailed columns', '[role=menuitem][aria-label="更多分栏"]');
     await evaluate(`(() => {
-      const form = document.querySelector('.form-popover form');
-      form.querySelector('[aria-label="栏数"]').value = ${q(String(count))};
-      form.querySelector('[aria-label="间距（pt）"]').value = ${q(String(gap))};
+      const form = document.querySelector('dialog.word-settings[open] form');
+      for (const [name,value] of [['count',${q(String(count))}],['spacing',${q(String(gap))}]]) {
+        const field=form.elements.namedItem(name);
+        field.value=value;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      }
       form.requestSubmit();
     })()`);
-    await until(() => evaluate('!document.querySelector(".form-popover")'), 'The settings are committed to the section');
+    await until(() => evaluate('!document.querySelector("dialog.word-settings[open]")'), 'The settings are committed to the section');
   };
   const selectParagraph = async id => {
     const selector = body + ' p[data-paragraph=' + q(id) + ']';

@@ -1,4 +1,5 @@
 import { element } from './dom.js';
+import { wordCentimeters } from './word-settings.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
@@ -135,6 +136,7 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   const block = element('span', 'word-text-box-story');
   const direction = stringValue(authored.direction);
   if (direction !== 'horz') {
+    block.dataset.wordTextDirection = direction;
     block.style.writingMode = direction === 'vert270' || direction === 'mongolianVert' ? 'vertical-lr' : 'vertical-rl';
     block.style.textOrientation = ['eaVert','wordArtVert','wordArtVertRtl'].includes(direction) ? 'upright' : 'mixed';
     if (direction === 'vert270') block.style.transform = 'rotate(180deg)';
@@ -164,19 +166,20 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   return frame;
 }
 
-export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterParagraphId: string, place?: () => void) {
+export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterParagraphId: string, place?: (vertical?:boolean) => void, vertical=false) {
   const tools = view.tools;
+  const caption = vertical ? ['竖排文本框','Vertical text box'] as const : ['插入文本框','Insert text box'] as const;
   if (place) {
-    const trigger = tools.action(['插入文本框', 'Insert text box'], 'square-pen', place, { disabled });
+    const trigger = tools.action(caption, 'square-pen', ()=>place(vertical), { disabled });
     trigger.dataset.wordInsertTextBox = '';
     return trigger;
   }
-  return tools.form(['插入文本框', 'Insert text box'], 'square-pen', [
+  return tools.form(caption, 'square-pen', [
     { id: 'name', label: ['名称', 'Name'], value: tools.label(['文本框', 'Text box']) },
     { id: 'text', label: ['文本', 'Text'], type: 'textarea' },
     { id: 'width', label: ['宽（pt）', 'Width (pt)'], type: 'number', value: '252' },
     { id: 'height', label: ['高（pt）', 'Height (pt)'], type: 'number', value: '90' },
-  ], disabled ? undefined : values => ({ kind: 'word.insertTextBox', text: values.text ?? '', name: values.name,
+  ], disabled ? undefined : values => ({ kind: 'word.insertTextBox', direction:vertical?'eaVert':'horz', text: values.text ?? '', name: values.name,
     width: Number(values.width), height: Number(values.height), ...(afterParagraphId ? { afterParagraphId } : {}) }));
 }
 
@@ -190,7 +193,17 @@ export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates:
     const name = stringValue(item.name) || id;
     return [[id, [name, name]]];
   });
-  return { ...tools.tab('word-text-box', ['文本框', 'Text box'], tools.group(['文本流', 'Text flow'],
+  const dimensions = wordCentimeters(tools, [
+    { name:['文本框宽度（厘米）','Text box width (cm)'],value:numeric(drawing.width),
+      update:width=>({kind:'word.setImageProperties',drawingId,width}) },
+    { name:['文本框高度（厘米）','Text box height (cm)'],value:numeric(drawing.height),
+      update:height=>({kind:'word.setImageProperties',drawingId,height}) },
+  ], !readOnly && !!drawingId && drawing.noResize !== true && numeric(drawing.width)>0 && numeric(drawing.height)>0);
+  for (const field of dimensions.querySelectorAll('input')) field.min = '.01';
+  return { ...tools.tab('word-text-box', ['文本框', 'Text box'],tools.group(['大小','Size'],dimensions),tools.group(['文本流', 'Text flow'],
+    ...(['horz','eaVert'] as const).map(direction=>tools.command(direction==='horz'?['横排文字','Horizontal text']:['竖排文字','Vertical text'],
+      direction==='horz'?'align-left':'columns-3',readOnly||!drawingId||object(drawing.box).continuation||object(drawing.box).sequence!==undefined
+        ?undefined:{kind:'word.setTextBoxDirection',drawingId,direction},{pressed:object(drawing.box).direction===direction})),
     tools.form(['链接到空文本框', 'Link to an empty text box'], 'link-2', [
       { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, value: empty[0]?.[0] },
     ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({

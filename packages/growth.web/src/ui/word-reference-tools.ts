@@ -1,0 +1,282 @@
+import { referenceNumber } from '@mokrew/document/docx/reference-number';
+import { element } from './dom.js';
+import { numeric, object, records, stringValue, type Fields, type Caption, type OfficeOption, type OfficeTools } from './office-ribbon.js';
+import { changes,flag,openWordSettings,opt, type Values } from './word-settings.js';
+
+const levels:OfficeOption[] = Array.from({length:9},(_,i)=>[String(i+1),[String(i+1),String(i+1)]]);
+const labelOf = (name:string):Caption => [name,name];
+const captionLabel = (block:Fields) => records(block.runs).map(run=>/^SEQ\s+["]?([^\s"]+)/iu.exec(stringValue(run.field))?.[1]).find(Boolean);
+function sequenceLabel(value:number,style:string) {
+  if (style==='ARABIC') return String(value);
+  let result='';
+  if (style.toLowerCase()==='roman') {
+    for (const [amount,symbol] of [[1000,'M'],[900,'CM'],[500,'D'],[400,'CD'],[100,'C'],[90,'XC'],[50,'L'],[40,'XL'],
+      [10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']] as const) while (value>=amount) {result+=symbol;value-=amount}
+  } else while (value>0) {value--;result=String.fromCharCode(65+value%26)+result;value=Math.trunc(value/26)}
+  return style===style.toLowerCase()?result.toLowerCase():result;
+}
+
+export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,
+  target:{objectKind:string;objectId:string}) {
+  const table=target.objectKind==='table';
+  const categories=[tools.label(['图','Figure']),tools.label(['表','Table']),tools.label(['公式','Equation'])];
+  const blocks=records(word.blocks);
+  const labels=[...new Set([...categories,...blocks.map(captionLabel).filter((s):s is string=>!!s)])];
+  const actual=(d:Values)=>d.label||d.custom?.trim()||'';
+  openWordSettings(tools,anchor,['题注','Insert caption'],[{name:['题注','Caption'],fields:[
+    {key:'label',title:['标签','Label'],value:categories[table?1:target.objectKind==='equation'?2:0],
+      options:[...labels.map((s):OfficeOption=>[s,labelOf(s)]),['',['新建标签','New label']]]},
+    {key:'custom',title:['新标签','New label'],disabled:d=>!!d.label},
+    {key:'placement',title:['位置','Placement'],value:table?'before':'after',
+      options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
+    {key:'format',title:['编号','Numbering'],value:'ARABIC',options:['ARABIC','ROMAN','roman','ALPHABETIC','alphabetic'].map((v,i):OfficeOption=>
+      [v,labelOf(['1, 2, 3','I, II, III','i, ii, iii','A, B, C','a, b, c'][i]!)])},
+    flag('omitLabel',['不含标签','Exclude label'],false),flag('omitSpace',['不含空格','Omit space'],false,d=>d.omitLabel==='true'),
+    {key:'text',title:['题注文字','Caption text']},
+  ]}],d=>{
+    if (!actual(d)) throw new Error(tools.label(['请填写标签','Enter a label']));
+    return {kind:'word.insertCaption',paragraphId,...target,label:actual(d),placement:d.placement,format:d.format,text:d.text,
+      omitLabel:d.omitLabel==='true',omitSpace:d.omitSpace==='true'};
+  },(node,d)=>{
+    const location=blocks.findIndex(b=>b.id===(table?target.objectId:paragraphId));
+    let count=0;
+    for (const block of blocks.slice(0,location<0?blocks.length:location+(d.placement==='before'?0:1))) {
+      for (const run of records(block.runs)) {
+        const field=stringValue(run.field);
+        if (captionLabel({runs:[run]})?.toLowerCase()!==actual(d).toLowerCase() || run.fieldContinuation) continue;
+        const reset=/\\r\s+(\d+)/iu.exec(field);
+        if (reset) count=Number(reset[1]);
+        else if (!/\\c\b/iu.test(field)) count++;
+      }
+    }
+    node.textContent=(d.omitLabel==='true'?'':actual(d)+(d.omitSpace==='true'?'':' '))+sequenceLabel(count+1,d.format!)
+      +(d.text?.trim()?' — '+d.text.trim():'');
+  });
+}
+
+function pageLabel(pane:Element|null,id:string) {
+  const node = pane?.querySelector<HTMLElement>('.document-body [data-paragraph="'+ CSS.escape(id)+'"]');
+  const owner = node?.closest<HTMLElement>('[data-document-page]');
+  return owner?.dataset.wordPageLabel ?? owner?.dataset.documentPage;
+}
+
+export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,table:Fields|undefined,
+  settle:(command:Fields)=>Promise<Fields>) {
+  const pane=anchor.closest('.document-pane');
+  const options = object(table?.headingOptions);
+  const ignored = new Set(records(word.contentsTables).flatMap(tab=>Array.isArray(tab.paragraphIds)?tab.paragraphIds:[]));
+  const blocks = records(word.blocks).filter(block=>block.type==='paragraph' && !ignored.has(block.id));
+  const used = new Set(blocks.map(block=>block.styleId));
+  const mappings = records(options.styles);
+  const styles = records(word.styles).filter(style=>style.type==='paragraph' && (used.has(style.id)||mappings.some(m=>m.name===style.name)));
+  const styleLevels:OfficeOption[]=[['',['不映射','None']],...levels];
+  const captions = [...new Set(blocks.map(captionLabel).filter((s):s is string=>!!s))];
+  const settings = (values:Values)=>({
+    pages:values.pages==='true',alignRight:values.right==='true',leader:values.leader,hyperlinks:values.links==='true',
+    caption:values.caption,styles:styles.flatMap(style=>values['style-'+style.id] ? [{styleId:style.id,level:Number(values['style-'+style.id])}]:[]),
+  });
+  openWordSettings(tools,anchor,['目录设置','Table of contents settings'],[
+    {name:['目录','Contents'],fields:[
+      {key:'caption',title:['收录内容','Entries'],value:options.caption??'',options:[['',['标题和样式','Headings and styles']],...captions.map((s):OfficeOption=>[s,labelOf(s)])]},
+      {key:'depth',title:['显示级数','Show levels'],value:Array.isArray(options.levels)?options.levels[1]:3,options:levels,disabled:v=>!!v.caption},
+      flag('pages',['显示页码','Show page numbers'],!options.omit),
+      flag('right',['页码右对齐','Right align page numbers'],table?.alignRight!==false,v=>v.pages!=='true'),
+      {key:'leader',title:['制表符前导符','Tab leader'],value:table?.leader??'dot',
+        options:opt(['dot','……','……'],['hyphen','----','----'],['underscore','____','____'],['none','无','None']),
+        disabled:v=>v.pages!=='true'||v.right!=='true'},
+      flag('links',['使用超链接','Use hyperlinks'],options.hyperlinks!==false),
+    ]},
+    {name:['样式映射','Style mapping'],fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
+      value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:v=>!!v.caption}))},
+  ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:table.id,scope:'all'}:
+    {kind:'word.insertHeadingContents',afterParagraphId:paragraphId}),depth:Number(values.depth),contentsOptions:settings(values)}),(preview,values)=>{
+    const draft=settings(values);
+    preview.classList.add('word-contents-preview');
+    preview.replaceChildren();
+    for (const block of blocks) {
+      const mapped=draft.styles.find(style=>style.styleId===block.styleId);
+      const level = draft.caption ? captionLabel(block)===draft.caption?1:0
+        : mapped?.level ?? (typeof block.outlineLevel==='number' && block.outlineLevel<Number(values.depth) ? block.outlineLevel+1 : 0);
+      if (!level || !stringValue(block.text).trim()) continue;
+      const row=element('div');
+      row.style.paddingInlineStart=(level-1)*14+'pt';
+      const title=element('span','',stringValue(block.text).trim());
+      if (draft.hyperlinks) title.style.textDecoration='underline';
+      row.append(title);
+      if (draft.pages) {
+        const leader=element('i');
+        if (draft.alignRight) {
+          leader.style.flex='1';
+          if (draft.leader!=='none') leader.style.borderBottom='1px '+(draft.leader==='hyphen'?'dashed':draft.leader==='dot'?'dotted':'solid');
+        }
+        row.append(leader,element('span','',pageLabel(pane,stringValue(block.id))??'–'));
+      }
+      preview.append(row);
+    }
+    if (!preview.childElementCount) preview.textContent=tools.label(['没有匹配条目','No matching entries']);
+    const submit=preview.closest('form')?.querySelector<HTMLButtonElement>('button[type=submit]');
+    if (submit) submit.disabled=!preview.childElementCount;
+  });
+}
+
+export const referenceTarget = (instruction: unknown) =>
+  /^(?:REF|PAGEREF|NOTEREF)\s+"?([^\s"]+)/iu.exec(stringValue(instruction).trim())?.[1]?.toLowerCase();
+
+export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,locate?: (id:string)=>void) {
+  const blocks=records(word.blocks);
+  const bookmarks=records(word.bookmarks);
+  const known=new Set(bookmarks.map(item=>stringValue(item.name).toLowerCase()));
+  const fields=records(word.fields).filter(f=>f.sourcePartPath===word.documentPart);
+  const missing=fields.filter(f=>{
+    const name=referenceTarget(f.instruction);
+    return name && !known.has(name);
+  });
+  const controls:HTMLElement[]=[];
+  if (missing.length && locate) {
+    const label=['定位失效引用','Find missing reference'] as const;
+    controls.push(missing.length===1 ? tools.action(label,'map-pin',()=>locate(stringValue(missing[0]!.id))) :
+      tools.menu(label,'map-pin',missing.map((field,index)=>({
+        label:(index+1)+' · '+stringValue(field.result).slice(0,60)+' · '+stringValue(field.instruction),
+        run:()=>locate(stringValue(field.id)),
+      }))));
+  }
+  const source=blocks.find(block=>block.type==='paragraph' && block.id===paragraphId);
+  const caption=source?.styleId==='Caption' && captionLabel(source);
+  const attached=bookmarks.filter(b=>b.startParagraphId===paragraphId);
+  if (!source || !(caption || attached.length && (source.listMarker || typeof source.outlineLevel==='number'))
+    || word.trackChanges || object(object(word.settings).documentProtection).enforcement || source.contentControl) return controls;
+  const toc=new Set(records(word.contentsTables).flatMap(t=>Array.isArray(t.paragraphIds)?t.paragraphIds:[]));
+  const markers=[...bookmarks,...records(word.comments)];
+  if (toc.has(paragraphId) || markers.some(m=>m.startParagraphId!==m.endParagraphId &&
+    (m.startParagraphId===paragraphId || m.endParagraphId===paragraphId))) return controls;
+  const index=blocks.indexOf(source);
+  const sections=records(word.sections);
+  if (sections.slice(0,-1).some(s=>s.endBlockIndex===index+1)) return controls;
+  const names=new Set(attached.map(b=>stringValue(b.name).toLowerCase()));
+  const references=fields.filter(f=>!toc.has(f.paragraphId) && names.has(referenceTarget(f.instruction)??''));
+  const destinations:OfficeOption[]=blocks.flatMap((b,i)=>b.type==='paragraph' && b!==source && !b.contentControl &&
+    !toc.has(b.id) && stringValue(b.text).trim()?[[stringValue(b.id),labelOf((i+1)+' · '+stringValue(b.text).slice(0,76))] as const]:[]);
+  if (!destinations.length) return controls;
+  const allowDelete=!!caption && !records(word.comments).some(c=>c.startParagraphId===paragraphId)
+    && !records(source.runs).some(run=>run.drawing || run.image || run.noteReference || run.revision || run.contentControl)
+    && !fields.some(f=>f.paragraphId===paragraphId && f.locked);
+  const title=caption ? ['管理题注','Manage caption'] as const : ['移动引用源','Move reference source'] as const;
+  controls.push(tools.action(title,'move',anchor=>openWordSettings(tools,anchor,title,[{name:title,fields:[
+    {key:'operation',title:['操作','Action'],value:'before',options:[...opt(['before','移到段落之前','Move before paragraph'],
+      ['after','移到段落之后','Move after paragraph']),...(allowDelete?opt(['delete','删除题注','Delete caption']):[])]},
+    {key:'destination',title:['目标段落','Destination'],options:destinations,visible:v=>v.operation!=='delete'},
+  ]}],v=>v.operation==='delete' && allowDelete ? {kind:'word.deleteParagraph',paragraphId} :
+    {kind:'word.moveParagraphs',paragraphIds:[paragraphId],targetParagraphId:v.destination,position:v.operation},
+    (preview,v)=>{
+      const removing=v.operation==='delete';
+      preview.textContent=stringValue(source.text)+'\n'+tools.label(['交叉引用','Cross-references'])+' × '+references.length
+        + (removing && references.length ? '\n'+tools.label(['删除后可用“定位失效引用”逐项检查。','Use Find missing reference after deletion.']) : '')
+        + (caption ? '\n'+tools.label(['更新整个目录时将按新顺序编号。','Update the entire table to renumber the captions.']) : '');
+    })));
+  return controls;
+}
+
+type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; bookmark?:string; note?:string; from?:number; to?:number };
+export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
+  const blocks = records(word.blocks);
+  const pane=anchor.closest('.document-pane');
+  const entries:Candidate[]=[];
+  const positions=new Map<string,number>();
+  const sources=new Map<string,Fields>();
+  let tableIndex=0;
+  for (const [index,b] of blocks.entries()) {
+    const id=stringValue(b.id);
+    positions.set(id,index);
+    sources.set(id,b);
+  }
+  const kinds = opt(['heading','标题','Heading'],['list','编号项','Numbered item'],['bookmark','书签','Bookmark'],
+    ['footnote','脚注','Footnote'],['endnote','尾注','Endnote'],['table','表格','Table'],['picture','图','Figure'],['equation','公式','Equation']);
+  const add=(candidate:Omit<Candidate,'key'>)=>entries.push({...candidate,key:candidate.kind+'-'+entries.length});
+  const position = (id:string)=>positions.get(id)??-1;
+  for (const b of blocks) {
+    if (b.type==='table') {
+      const rows=records(b.rows);
+      const cells=rows.flatMap(row=>records(row.cells));
+      // Without a SEQ caption, use an actual paragraph as the table's link destination.
+      const paragraphs=cells.flatMap(cell=>records(cell.blocks)).filter(p=>p.type==='paragraph');
+      for (const p of paragraphs) {
+        const key=stringValue(p.id);
+        positions.set(key,position(stringValue(b.id)));
+        sources.set(key,p);
+      }
+      tableIndex++;
+      const source=paragraphs.find(p=>stringValue(p.text).trim() && p.id!==paragraphId);
+      if (source) {
+        const text=stringValue(source.text);
+        const title=tools.label(['表格 ','Table '])+tableIndex+' · '+rows.length+' × '+records(rows[0]?.cells).length+' · '+text.slice(0,70);
+        add({id:stringValue(source.id),text,title,kind:'table'});
+      }
+      continue;
+    }
+    if (b.type!=='paragraph'||b.id===paragraphId) continue;
+    const id=stringValue(b.id),text=stringValue(b.text).trim();
+    const number=referenceNumber(b, sources.get(paragraphId), 'n');
+    const base={id,title:text.slice(0,110),text,number};
+    if (typeof b.outlineLevel==='number'&&b.outlineLevel<9&&text) add({...base,kind:'heading'});
+    if (b.listMarker&&text) add({...base,kind:'list',title:[number,base.title].filter(Boolean).join(' ')});
+    const label=captionLabel(b);
+    if (label) add({...base,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
+    let runStart=0;
+    for (const run of records(b.runs)) {
+      const runEnd=runStart+stringValue(run.text).length;
+      const ref=object(run.noteReference);
+      if (ref.noteId!==undefined) {
+        const kind=stringValue(ref.noteType);
+        const note=records(word[kind+'s']).find(n=>n.id===ref.noteId);
+        const title=records(note?.blocks).map(p=>stringValue(p.text)).join(' ')||text;
+        const key=kind+':'+stringValue(ref.noteId);
+        const label=pane?.querySelector<HTMLElement>('.document-body [data-word-note-ref="'+CSS.escape(key)+'"]')?.textContent;
+        if (label) add({...base,kind,note:label,title:label+' · '+title.slice(0,110)});
+      }
+      if (run.math || run.equation) {
+        const expression=stringValue(object(run.math??run.equation).linear)||stringValue(run.text);
+        add({...base,kind:'equation',title:expression||text||tools.label(['公式','Equation']),
+          text:expression||text,from:runStart,to:runEnd});
+      }
+      runStart=runEnd;
+    }
+  }
+  for (const item of records(word.bookmarks)) {
+    const name=stringValue(item.name),id=stringValue(item.startParagraphId);
+    const b=sources.get(id);
+    if (!name || !b || id===paragraphId || !item.endParagraphId) continue;
+    const text=stringValue(b.text).slice(numeric(item.startOffset),item.endParagraphId===id?numeric(item.endOffset):undefined);
+    add({kind:'bookmark',id,bookmark:name,title:name+' · '+text.slice(0,60),text});
+  }
+  const selected=(v:Values)=>entries.find(e=>v.target===e.key&&e.kind===v.kind);
+  const numberSwitch=(mode:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
+  const result=(e:Candidate,mode:string)=>mode==='page'?pageLabel(pane,e.id) : mode==='relative'
+    ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
+    :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.text;
+  openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],fields:[
+    {key:'kind',title:['引用类型','Reference type'],options:kinds,value:'heading'},
+    {key:'target',title:['引用目标','Reference target'],required:true,choices:v=>[['',['请选择','Select an item']],
+      ...entries.filter(e=>e.kind===v.kind).map((e):OfficeOption=>[e.key,labelOf(e.title)])]},
+    {key:'mode',title:['引用内容','Insert reference to'],choices:v=>[
+      ...(['footnote','endnote'].includes(v.kind!)?opt(['note','注释编号','Note number']):opt(['text','文字','Text'])),
+      ...opt(['page','页码','Page number'],['relative','上方或下方','Above/below']),
+      ...(selected(v)?.number?opt(['relativeNumber','段落编号（相对上下文）','Paragraph number (relative context)'],
+        ['number','段落编号（无上下文）','Paragraph number (no context)'],['fullNumber','段落编号（完整上下文）','Paragraph number (full context)']):[])]},
+    flag('link',['插入为超链接','Insert as hyperlink'],true),
+  ]}],v=>{
+    const entry=selected(v);
+    if (!entry) return;
+    const name=entry.bookmark??'_Ref'+crypto.randomUUID().replaceAll('-','');
+    const source=sources.get(entry.id)!;
+    const command:Fields = {kind:'word.insertField',paragraphId,offset,representation:'simple',
+      instruction:(v.mode==='page'?'PAGEREF ':v.mode==='note'?'NOTEREF ':'REF ')+name+
+        (v.mode==='relative'?' \\p':numberSwitch(v.mode!)?' \\'+numberSwitch(v.mode!):'')+(v.link==='true'?' \\h':''),
+      result:result(entry,v.mode!)??''};
+    return entry.bookmark?command:changes([{kind:'word.insertBookmark',name,startParagraphId:entry.id,startOffset:entry.from??0,
+      endParagraphId:entry.id,endOffset:entry.to??stringValue(source.text).length},command]);
+  },(preview,v)=>{
+    const entry=selected(v);
+    preview.textContent=entry ? [entry.title,tools.label(['第 ','Page '])+(pageLabel(pane,entry.id)??'–'),result(entry,v.mode!)].join(' · '):
+      tools.label(['选择目标以预览引用内容','Select a target to preview']);
+  });
+}

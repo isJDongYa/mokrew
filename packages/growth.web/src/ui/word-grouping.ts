@@ -13,15 +13,37 @@ export function wordCanGroup(drawing: Fields): boolean {
       || objectKind === 'shape-group' || drawing.type === 'image' && drawing.resourceId)) return false;
   const anchor = object(drawing.anchor);
   const axes = [object(anchor.horizontal),object(anchor.vertical)];
-  return ['none','square','top-bottom'].includes(stringValue(anchor.wrap)) && !anchor.locked && !anchor.simple
-    && axes.every(axis => ['page','margin'].includes(stringValue(axis.relativeFrom))
-      && typeof axis.offset === 'number' && axis.percent === undefined);
+  const supported = axes.every(axis=>['page','margin'].includes(stringValue(axis.relativeFrom))) ||
+    axes[0]?.relativeFrom==='column' && axes[1]?.relativeFrom==='paragraph';
+  return supported && ['none','square','top-bottom'].includes(stringValue(anchor.wrap)) && !anchor.locked && !anchor.simple
+    && axes.every(axis => typeof axis.offset === 'number' && axis.percent === undefined);
 }
 
 export function wordGroupSelection(root: HTMLElement, change: (active: boolean) => void, editable: () => boolean,
   label: (caption: Caption) => string, commit: (command: Fields) => void) {
   const view = root.ownerDocument.defaultView!;
   const selected = new Set<HTMLElement>();
+  const children=new Set<HTMLElement>();
+  const resetChildren=()=>{
+    for(const item of children) item.removeAttribute('data-word-child-selected');
+    children.clear();
+  };
+  function chooseChild(parent:HTMLElement,member:string,additive:boolean) {
+    const node=parent.querySelector<HTMLElement>('[data-word-group-child="'+CSS.escape(member)+'"]');
+    if (!node || !editable() || !parent.matches(selector) || !root.contains(parent)) return;
+    if (!selected.has(parent) || selected.size!==1) {
+      clear();
+      selected.add(parent);
+      paint(parent);
+    }
+    if (!additive) resetChildren();
+    if (children.has(node)) children.delete(node);
+    else children.add(node);
+    node.toggleAttribute('data-word-child-selected',children.has(node));
+    parent.focus({preventScroll:true});
+    showOutline();
+    change(true);
+  }
   const paint = (node: HTMLElement) => node.toggleAttribute('data-word-group-selected', selected.has(node));
   const outline = element('div', 'word-group-selection-outline');
   outline.setAttribute('role', 'group');
@@ -41,6 +63,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   let stopBox: (() => void) | undefined, stopTransform: (() => void) | undefined;
   const boxActive = () => root.hasAttribute('data-word-object-box');
   function showOutline(): void {
+    if (children.size) {outline.remove();return}
     const visible = [...selected].filter(node => node.isConnected);
     if (visible.length < 2 && visible[0]?.dataset.wordGroupKind !== 'shape-group') { outline.remove(); return }
     const boxes = visible.map(node => node.getBoundingClientRect());
@@ -53,6 +76,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     if (!outline.isConnected) root.append(outline);
   }
   function clear(notify = false): void {
+    resetChildren();
     stopBox?.();
     stopTransform?.();
     delete root.dataset.wordObjectBox;
@@ -62,15 +86,21 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     showOutline();
     if (notify) change(false);
   }
+  function sameLayer(first:HTMLElement,other:HTMLElement) {
+    const layer=first.dataset.wordGroupLayer;
+    return layer===other.dataset.wordGroupLayer && first.closest('[data-document-page]')===other.closest('[data-document-page]')
+      && (!layer?.startsWith('column:paragraph:') || !!first.dataset.wordFloatingAnchor &&
+        first.dataset.wordFloatingAnchor===other.dataset.wordFloatingAnchor);
+  }
   function choose(node: HTMLElement | undefined, additive: boolean): void {
     const page = node?.closest('[data-document-page]');
     if (!editable() || !node || !page || !root.contains(node) || !node.matches(selector)) {
       if (selected.size) clear(true);
       return;
     }
+    resetChildren();
     const siblings = [...selected];
-    if (!additive || siblings.some(previous => previous.closest('[data-document-page]') !== page
-      || previous.dataset.wordGroupLayer !== node.dataset.wordGroupLayer)) clear();
+    if (!additive || siblings.some(previous => !sameLayer(previous,node))) clear();
     if (additive && selected.has(node)) selected.delete(node);
     else selected.add(node);
     paint(node);
@@ -79,13 +109,18 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   }
   root.addEventListener('click', event => {
     if (boxActive()) return;
-    choose(event.target instanceof Element ? event.target.closest<HTMLElement>(selector) ?? undefined : undefined,
-      event.metaKey || event.ctrlKey || event.shiftKey);
+    const target=event.target instanceof Element?event.target:undefined;
+    const frame=target?.closest<HTMLElement>(selector);
+    const child=target?.closest<HTMLElement>('[data-word-group-child]')?.dataset.wordGroupChild;
+    const additive=event.metaKey || event.ctrlKey || event.shiftKey;
+    if(frame && child && (event.detail===2 || children.size && selected.has(frame))) chooseChild(frame,child,additive);
+    else choose(frame??undefined,additive);
   });
   root.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.isComposing && (boxActive() || selected.size)) {
       event.preventDefault();
-      clear(true);
+      if (children.size) {resetChildren(); showOutline(); change(true)}
+      else clear(true);
     }
     else if ((event.key === ' ' || event.key === 'Enter') && event.target instanceof Element && event.target.matches(selector)) {
       event.preventDefault();
@@ -214,7 +249,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
           && rect.top >= area.top && rect.bottom <= area.bottom;
       });
       clear();
-      for (const node of targets.filter(node => node.dataset.wordGroupLayer === targets[0]?.dataset.wordGroupLayer)) {
+      for (const node of targets.filter(node => sameLayer(targets[0]!,node))) {
         selected.add(node);
         paint(node);
       }
@@ -240,33 +275,88 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
 
   function ribbon(view: OfficeView): OfficeTab | undefined {
     const active = [...selected].filter(node => root.contains(node));
-    if (!active.length) return;
+    if (!active.length || active.length===1 && active[0]?.hasAttribute('data-word-picture')) return;
     const ids = active.map(node=>stringValue(node.dataset.wordGroupMember));
     const tools = view.tools;
+    const nested=[...children].filter(n=>root.contains(n));
+    if (nested.length && active.length===1) {
+      const op=(operation:string,minimum=2)=>nested.length<minimum?undefined:{
+        kind:'word.transformGroupMembers',drawingId:ids[0],drawingIds:nested.map(n=>n.dataset.wordGroupChild),operation,
+      };
+      const names=nested.map(node=>node.dataset.wordGroupLabel).join('、');
+      return {...tools.tab('word-shapes',['图形格式','Shape format'],
+        tools.group(['组内选择','Group selection'],
+          tools.action(['返回父组','Select parent group'],'arrow-up-left',()=>choose(active[0],false)),
+          tools.action([names,names],'shapes',()=>active[0]?.focus(),{pressed:true})),
+        tools.group(['排列','Arrange'],
+          tools.command(['左对齐所选对象','Align selected objects left'],'align-start-vertical',op('left')),
+          tools.menu(['对象对齐','Align objects'],'align-center',[
+            tools.item(['水平居中所选对象','Center horizontally'],op('center')),tools.item(['右对齐所选对象','Align right'],op('right')),
+            tools.item(['顶端对齐所选对象','Align top'],op('top')),tools.item(['垂直居中所选对象','Center vertically'],op('middle')),
+            tools.item(['底端对齐所选对象','Align bottom'],op('bottom'))]),
+          tools.command(['横向分布','Distribute horizontally'],'align-horizontal-distribute-center',op('distributeX',3)),
+          tools.command(['纵向分布','Distribute vertically'],'align-vertical-distribute-center',op('distributeY',3)),
+          tools.command(['向右旋转 90°','Rotate right 90°'],'rotate-cw',op('clockwise',1)),
+          tools.command(['向左旋转 90°','Rotate left 90°'],'rotate-ccw',op('counterclockwise',1)))),contextual:true};
+    }
     const positioned = active.map(wordFloatingPlacement).filter(item => item !== undefined);
-    const left = Math.min(...positioned.map(item => item.x));
-    const align = positioned.length === active.length && positioned.length > 1 ? positioned.map(item => ({
-      kind: 'word.setImageProperties', drawingId: item.id, horizontalOffset: wordFloatingOffset(item, 'x', left),
-    })) : undefined;
+    const aligned = (axis:'x'|'y',edge:0|.5|1|'distribute')=>{
+      if (positioned.length!==active.length || positioned.length < (edge==='distribute'?3:2)) return;
+      const size=axis==='x'?'width':'height';
+      const attr=axis==='x'?'horizontalOffset':'verticalOffset';
+      const ordered=[...positioned].sort((a,b)=>a[axis]-b[axis]);
+      const first=ordered[0]![axis];
+      const last=Math.max(...ordered.map(item=>item[axis]+item[size]));
+      const gap=(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1);
+      let next=first;
+      const commands=ordered.map(item=>{
+        const at=edge==='distribute'?next:first+(last-first-item[size])*edge;
+        next+=item[size]+gap;
+        return {kind:'word.setImageProperties',drawingId:item.id,[attr]:wordFloatingOffset(item,axis,at)};
+      });
+      return {kind:'document.batch',commands};
+    };
+    const turn=(by:number)=>positioned.length===active.length ? {kind:'document.batch',commands:positioned.map(item=>({
+      kind:'word.setImageProperties',drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
+    }))}:undefined;
     return { ...tools.tab('word-shapes', ['图形格式','Shape format'],
       tools.group(['排列','Arrange'],
         tools.command(['组合','Group'],'group', ids.length > 1 ? { kind:'word.groupShapes', drawingIds:ids } : undefined),
         tools.command(['取消组合','Ungroup'],'ungroup', ids.length === 1 && active[0]?.dataset.wordGroupKind === 'shape-group'
           ? { kind:'word.ungroupShapes', drawingId:ids[0] } : undefined),
         tools.command(['左对齐所选对象', 'Align selected objects left'], 'align-start-vertical',
-          align ? { kind: 'document.batch', commands: align } : undefined))), contextual:true };
+          aligned('x',0)),
+        tools.menu(['对象对齐','Align objects'],'align-center',[
+          tools.item(['水平居中所选对象','Center horizontally'],aligned('x',.5)),
+          tools.item(['右对齐所选对象','Align right'],aligned('x',1)),
+          tools.item(['顶端对齐所选对象','Align top'],aligned('y',0)),
+          tools.item(['垂直居中所选对象','Center vertically'],aligned('y',.5)),
+          tools.item(['底端对齐所选对象','Align bottom'],aligned('y',1)),
+        ]),
+        tools.command(['横向分布','Distribute horizontally'],'align-horizontal-distribute-center',aligned('x','distribute')),
+        tools.command(['纵向分布','Distribute vertically'],'align-vertical-distribute-center',aligned('y','distribute')),
+        tools.command(['向右旋转 90°','Rotate right 90°'],'rotate-cw',turn(90)),
+        tools.command(['向左旋转 90°','Rotate left 90°'],'rotate-ccw',turn(-90)))), contextual:true };
   }
 
-  return { clear, ribbon, choose, boxActive, toggleBox() {
+  return { clear, ribbon, choose, chooseChild, childIds:()=>[...children].map(n=>n.dataset.wordGroupChild!), boxActive, toggleBox() {
     if (!editable()) return;
     root.toggleAttribute('data-word-object-box');
     if (!boxActive()) stopBox?.();
     change(selected.size > 0);
   }, ids() { return [...selected].map(node => node.dataset.wordGroupMember!) },
-  restore(ids: readonly string[]) {
+  restore(ids: readonly string[], nested:readonly string[]=[]) {
     if (!editable() || !ids.length) return;
     for (const node of root.querySelectorAll<HTMLElement>(selector)) {
-      if (ids.includes(node.dataset.wordGroupMember!)) { selected.add(node); paint(node) }
+      if (ids.includes(node.dataset.wordGroupMember!)) {
+        selected.add(node); paint(node);
+        if (ids.length===1 && nested.length) for(const item of node.querySelectorAll<HTMLElement>('[data-word-group-child]')){
+          if (nested.includes(item.dataset.wordGroupChild!)) {
+            children.add(item);
+            item.dataset.wordChildSelected='';
+          }
+        }
+      }
     }
     showOutline();
   } };

@@ -24,6 +24,24 @@ const prefixNamespace = (root, name) => {
 
 export function writeWordCoverPage(entries, pkg, context, command) {
   const main = context.partPath;
+  const old = children(context.body)[0];
+  const oldProperties = old && isWord(old, 'sdt') ? wordChild(old,'sdtPr') : undefined;
+  const existingCover = coverGallery(val(wordChild(oldProperties,'docPartObj'),'docPartGallery')) ? old : undefined;
+  if (existingCover && ['sdtLocked','contentLocked','sdtContentLocked'].includes(val(oldProperties,'lock')))
+    throw new Error('请先解除封面内容控件的锁定。');
+  const namespace = wordRelationshipNamespace(context);
+  const oldImageIDs = new Set();
+  if (existingCover) visitOoxmlElements({children:[existingCover]},node=>{
+    if (wrapNames.has(node.name.localName)) throw new Error('封面含分节、批注或修订，无法无损移除。');
+    const id = getOoxmlAttribute(node,namespace,'embed');
+    if (id) oldImageIDs.add(id);
+  });
+  if (command.remove === true) {
+    if (!existingCover) throw new Error('文档开头没有可移除的封面部件。');
+    context.body.children.splice(context.body.children.indexOf(existingCover),1);
+    pruneCoverImages(entries,main,context,namespace,oldImageIDs);
+    return;
+  }
   const glossaryRel = [...parseRelationships(pkg, main).values()].find(item => item.type.endsWith('/glossaryDocument') && item.targetMode !== 'External');
   if (!glossaryRel) throw new Error('This DOCX has no native cover page gallery');
   const location = glossaryRel.target;
@@ -41,18 +59,9 @@ export function writeWordCoverPage(entries, pkg, context, command) {
     throw new Error('The selected DOCX cover needs native paragraphs or tables');
   }
 
-  const old = children(context.body)[0];
-  const oldProperties = isWord(old, 'sdt') ? wordChild(old, 'sdtPr') : undefined;
-  const existingCover = coverGallery(val(wordChild(oldProperties, 'docPartObj'), 'docPartGallery')) ? old : undefined;
-  const namespace = wordRelationshipNamespace(context);
   const sourceRelations = parseRelationships(pkg, location);
-  const oldImageIDs = new Set();
   const occupiedDrawingIDs = new Set();
   const sdtIDs = new Set(findOoxmlElements(context.root, context.wordNamespace, 'sdtPr').map(node => val(node, 'id')));
-  if (existingCover) visitOoxmlElements({ children: [existingCover] }, node => {
-    const embedded = getOoxmlAttribute(node, namespace, 'embed');
-    if (embedded) oldImageIDs.add(embedded);
-  });
   visitOoxmlElements(context.root, node => {
     if (node.name.localName === 'docPr') occupiedDrawingIDs.add(getOoxmlAttribute(node, '', 'id'));
   });
@@ -109,6 +118,10 @@ export function writeWordCoverPage(entries, pkg, context, command) {
   if (existingCover) context.body.children.splice(context.body.children.indexOf(existingCover), 1, newCover);
   else context.body.children.unshift(newCover);
   ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
+  pruneCoverImages(entries,main,context,namespace,oldImageIDs);
+}
+
+function pruneCoverImages(entries,main,context,namespace,oldImageIDs) {
   if (oldImageIDs.size) {
     visitOoxmlElements(context.root, node => {
       for (const attr of node.attributes) if (attr.name.namespaceUri === namespace) oldImageIDs.delete(attr.value);

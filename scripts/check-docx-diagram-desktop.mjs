@@ -100,8 +100,15 @@ export async function checkDocxDiagram({ openOffice, reopenSavedOffice, saveDocu
     return lines.length > 0 && lines.every(line => line.top >= frame.top && line.bottom <= frame.bottom
       && line.left >= frame.left && line.right <= frame.right);
   })()`);
-  await host.runtime.dispatch('document.command', { id, command: { kind: 'word.updateDiagram', drawingId: drawing.drawingId,
-    nodes: [{ id: gate.id, text: edited[1] }] } });
+  const presentation = drawing.diagram.nodes.find(node => node.presentationAssociationId === gate.id);
+  const label = selected + ' [data-diagram-model="' + (presentation?.id ?? gate.id) + '"] .word-diagram-label';
+  await mouseClick(label);
+  await until(() => evaluate(ui(selected) + '.dataset.wordDiagramNode === ' + JSON.stringify(gate.id)), 'resolve the selected presentation node');
+  await hit('edit the selected process node', 'button[aria-label="编辑节点文字"]:not(:disabled)');
+  await until(() => evaluate(ui(field) + '?.value === ' + JSON.stringify(corrected[1])), 'read the native node text');
+  await valueOf(field, edited[1]);
+  await click('.form-popover form button[type=submit]');
+  await waitForForm();
   await rendered(edited);
   assert.equal(await editedInsideFrame(), true);
   await shot('docx-55-smartart-edited-before-save');

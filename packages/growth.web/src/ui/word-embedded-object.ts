@@ -49,7 +49,13 @@ export function wordEmbeddedObjectTools(view: OfficeView, word: Fields, afterPar
       run: () => pick(stringValue(object.drawingId)),
     })));
   }, { disabled: !editable || !objects.length });
-  return [add, select];
+  const body:Caption=['插入文件内容','Insert text from file'];
+  const content=tools.action(body,'file-input',anchor=>view.file(body,anchor,['docx'],async data=>{
+    await tools.dispatch({kind:'word.insertDocumentContent',base64:data.base64,afterParagraphId});
+  }),{disabled:!editable||inTable});
+  content.title=tools.label(['在当前段落后插入本地 DOCX 正文，沿用当前页面设置。','Insert a local DOCX after this paragraph using the current page layout.']);
+  add.title=tools.label(['保留本地文件作为附件。','Keep the local file as an attachment.']);
+  return [content,add,select];
 }
 
 function embeddedObjects(blocks: Fields[]): Fields[] {

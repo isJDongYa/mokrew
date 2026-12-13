@@ -61,8 +61,8 @@ export function collectWordContentsGroups(body: WordFieldElement, active?: WeakS
 }
 
 export function wordHeadingContentsOptions(instruction: string) {
-  const field = parseWordFieldInstruction(instruction, ['o'], ['n']);
-  const flags = new Set(['o', 'h', 'u', 'z', 'n']);
+  const field = parseWordFieldInstruction(instruction, ['o','t','c'], ['n']);
+  const flags = new Set(['o', 'h', 'u', 'z', 'n', 't', 'c']);
   if (field?.command !== 'TOC' || field.args.length || [...field.switches.keys()].some(key => !flags.has(key))) return undefined;
   const range = (input: string | true | undefined, fallback: [number, number]): [number, number] | undefined => {
     if (input === undefined || input === true) return fallback;
@@ -74,5 +74,32 @@ export function wordHeadingContentsOptions(instruction: string) {
   const levels = range(field.switches.get('o')?.at(-1), [1, 9]);
   const omit = field.switches.has('n') ? range(field.switches.get('n')?.at(-1), [1, 9]) : undefined;
   if (!levels || field.switches.has('n') && !omit) return undefined;
-  return { levels, omit, hyperlinks: field.switches.has('h') };
+  const raw = field.switches.get('t')?.at(-1);
+  const caption = field.switches.get('c')?.at(-1);
+  if (caption && (typeof caption !== 'string' || raw)) return undefined;
+  const styles: Array<{name:string; level:number}> = [];
+  if (raw) {
+    if (typeof raw !== 'string') return undefined;
+    const entries = raw.split(/[,;]/u).map(item=>item.trim());
+    for (let i=0;i<entries.length;i+=2) {
+      if (!entries[i] || !/^[1-9]$/u.test(entries[i+1] ?? '')) return undefined;
+      styles.push({name:entries[i]!, level:Number(entries[i+1])});
+    }
+  }
+  return { levels, omit, hyperlinks: field.switches.has('h'), ...(styles.length ? {styles}:{}), ...(caption ? {caption}:{}) };
+}
+
+export function wordContentsLevel(block:{styleId?:string; outlineLevel?:number; runs?:Array<{field?:string}>},
+  styles: Array<{id:string;name?:string}>, options:NonNullable<ReturnType<typeof wordHeadingContentsOptions>>) {
+  if (options.caption) {
+    const label = options.caption.toLowerCase();
+    return block.runs?.some(run=>/^SEQ\s+/iu.test(run.field ?? '') &&
+      run.field?.split(/\s+/u)[1]?.replaceAll('"','').toLowerCase() === label) ? 1 : undefined;
+  }
+  const name = styles.find(style=>style.id===block.styleId)?.name ?? block.styleId;
+  const mapped = options.styles?.find(item=>item.name===name)?.level;
+  if (mapped) return mapped;
+  const level = (block.outlineLevel ?? 9)+1;
+  return level>=options.levels[0] && level<=options.levels[1] ? level : undefined;
+
 }

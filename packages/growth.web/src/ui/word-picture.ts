@@ -1,3 +1,5 @@
+import { paintPictureStyle,pictureStyleTool } from './word-picture-style.js';
+import { cm, wordCentimeters } from './word-settings.js';
 import { element, icon } from './dom.js';
 import { numeric, object, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeTab } from './office-ribbon.js';
@@ -14,12 +16,16 @@ type CropSide = keyof typeof cropLabels;
 type PictureCrop = Record<CropSide, number>;
 export type WordPictureCropActions = {
   active?: string;
+  ratios: Map<string,boolean>;
+  originals: Map<string,{width:number; height:number; rotation:number}>;
+  sizes?: HTMLElement;
   start: (drawingId: string) => void;
   apply: () => void;
   cancel: () => void;
 };
 
-export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields, contentControl = false): void {
+export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields, contentControl = false,
+  place?:(command:Fields)=>void): void {
   const caption = contentControl ? ['图片内容控件', 'Picture content control'] as const : ['插入图片', 'Insert picture'] as const;
   view.file(caption, anchor, pictureTypes, async file => {
     const sample = new Image();
@@ -27,8 +33,10 @@ export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target:
     await sample.decode();
     const scale = Math.min(0.75, 260 / sample.naturalWidth, 220 / sample.naturalHeight);
     const command = contentControl ? { kind: 'word.insertContentControl', controlType: 'picture', title: file.name, value: '' } : { kind: 'word.insertImage' };
-    await view.tools.dispatch({ ...command, ...target, ...fileValues(file),
-      width: sample.naturalWidth * scale, height: sample.naturalHeight * scale });
+    const data = { ...command, ...target, ...fileValues(file),
+      width: sample.naturalWidth * scale, height: sample.naturalHeight * scale };
+    if (place) place(data);
+    else await view.tools.dispatch(data);
   });
 }
 
@@ -44,20 +52,89 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
   const update = (values: Fields) => ({ kind: 'word.setImageProperties', drawingId, ...values });
   const move = (direction: 'forward' | 'backward') => {
     const index = peers.indexOf(drawingId);
-    if (readOnly || index < 0 || !peers[index + (direction === 'forward' ? 1 : -1)]) return undefined;
+    if (readOnly || picture.placement !== 'floating' || index < 0 || !peers[index + (direction === 'forward' ? 1 : -1)]) return undefined;
     return { kind: 'word.shiftImageLayer', drawingId, direction, peerIds: peers };
   };
   if (cropActions?.active === drawingId && !readOnly) {
     return { ...tools.tab('picture', ['图片格式', 'Picture format'], tools.group(['裁剪', 'Crop'],
       tools.primary(tools.action(['应用裁剪', 'Apply crop'], 'check', cropActions.apply)),
-      tools.action(['取消裁剪', 'Cancel crop'], 'x', cropActions.cancel),
+      tools.action(['取消裁剪', 'Cancel crop'], 'x', cropActions.cancel), cropActions.sizes,
     )), contextual: true };
+  }
+  const w = numeric(picture.width), h = numeric(picture.height);
+  const locked = () => cropActions?.ratios.get(drawingId) === true;
+  const lock = tools.action(['锁定纵横比','Lock aspect ratio'],'lock',()=>{
+    cropActions?.ratios.set(drawingId,!locked());
+    lock.setAttribute('aria-pressed',String(locked()));
+  },{pressed:locked(),disabled:readOnly || !cropActions || !w || !h});
+  const size = wordCentimeters(tools,[
+    {name:['图片宽度（厘米）','Picture width (cm)'],value:w,update:width=>update({width,...(locked()?{height:h*width/w}:{})})},
+    {name:['图片高度（厘米）','Picture height (cm)'],value:h,update:height=>update({height,...(locked()?{width:w*height/h}:{})})},
+  ],!readOnly && w>0 && h>0);
+  for (const input of size.querySelectorAll('input')) input.min='.01';
+  const original = cropActions?.originals.get(drawingId);
+  const resetSize = tools.command(['还原初始尺寸','Restore initial size'],'undo-2',
+    !readOnly && original && (original.width !== w || original.height !== h) ? update({width:original.width,height:original.height}) : undefined);
+  const resetRotation = tools.command(['还原初始旋转','Restore initial rotation'],'rotate-ccw',
+    !readOnly && original && original.rotation !== numeric(picture.rotation) ? update({rotation:original.rotation}) : undefined);
+  const resetStyle = tools.command(['重设图片样式','Reset picture style'],'rotate-ccw',
+    !readOnly && picture.pictureStyle ? update({pictureStyle:{borderWidth:0,effect:'none',brightness:0,contrast:0,grayscale:false}}) : undefined);
+  const preview = (button:HTMLButtonElement, next:Fields, description:string) => {
+    if (button.disabled) return;
+    button.setAttribute('aria-description',description);
+    let sample:HTMLElement|undefined;
+    function close() { sample?.remove(); sample = undefined }
+    function show() {
+      if (sample || !button.isConnected) return;
+      const pane = button.closest('.document-pane') ?? document;
+      const img = pane.querySelector<HTMLImageElement>('[data-word-picture="'+CSS.escape(drawingId)+'"][data-selected] .word-picture-surface > img');
+      if (!img) return;
+      const width = numeric(next.width), height = numeric(next.height);
+      const scale = Math.min(1, 124 / Math.max(width,height,1));
+      const source = img.cloneNode() as HTMLImageElement;
+      source.style.filter = '';
+      const thumb = renderWordPicture({...next,width:width*scale,height:height*scale},source);
+      const box = element('span','word-picture-reset-sample');
+      box.setAttribute('aria-hidden','true');
+      box.popover = 'manual';
+      const stage = element('span');
+      stage.append(thumb);
+      box.append(stage,element('span','',description));
+      button.append(box);
+      sample = box;
+      box.showPopover();
+      const bounds = button.getBoundingClientRect();
+      box.style.left = Math.max(4,Math.min(innerWidth-box.offsetWidth-4,bounds.left))+'px';
+      box.style.top = (bounds.bottom+box.offsetHeight+6 < innerHeight ? bounds.bottom+4 : Math.max(4,bounds.top-box.offsetHeight-4))+'px';
+    }
+    button.addEventListener('pointerenter',show);
+    button.addEventListener('focus',show);
+    for (const event of ['pointerleave','blur','click']) button.addEventListener(event,close);
+    button.addEventListener('keydown',e=>{ if (e.key==='Escape') close() });
+  };
+  if (original) {
+    const sizeText = cm(original.width)+' × '+cm(original.height)+' cm';
+    preview(resetSize,{...picture,width:original.width,height:original.height},sizeText+tools.label(['，保留样式、旋转与裁剪',' · Keep style, rotation and crop']));
+    preview(resetRotation,{...picture,rotation:original.rotation},original.rotation+'°'+tools.label(['，保留样式、尺寸与裁剪',' · Keep style, size and crop']));
+  }
+  preview(resetStyle,{...picture,pictureStyle:undefined},tools.label(
+    ['清除边框、效果与颜色调整，保留尺寸、旋转与裁剪','Clear border, effects and color changes. Keep size, rotation and crop.']));
+  function layer(direction: 'forward' | 'backward') {
+    const control = tools.command(direction==='forward' ? ['上移一层','Bring forward'] : ['下移一层','Send backward'],'layers',move(direction));
+    if (control.disabled) {
+      const reason = tools.label(readOnly ? ['文档保护或修订限制此操作','Unavailable under protection or tracking']
+        : picture.placement !== 'floating' ? ['嵌入型图片随文字排列，请先切换文字环绕。','Choose floating text wrapping first.']
+        : ['当前图层没有可交换的相邻对象。','No adjacent picture in this layer.']);
+      control.dataset.hint = control.title = reason;
+      control.setAttribute('aria-description',reason);
+    }
+    return control;
   }
   return { ...tools.tab('picture', ['图片格式', 'Picture format'],
     tools.group(['图片', 'Picture'],
       tools.action(['替换图片', 'Replace picture'], 'image-up', anchor => view.file(['替换图片', 'Replace picture'], anchor,
         pictureTypes, async file => tools.dispatch({ kind: 'word.replaceImage', drawingId, ...fileValues(file) })), { disabled: readOnly }),
-      cropActions && tools.action(['裁剪图片', 'Crop picture'], 'crop', () => cropActions.start(drawingId), { disabled: readOnly }),
+      cropActions && tools.primary(tools.action(['裁剪图片', 'Crop picture'], 'crop', () => cropActions.start(drawingId), { disabled: readOnly })),
       tools.form(cropActions ? ['裁剪数值', 'Crop values'] : ['裁剪图片', 'Crop picture'], 'ruler', Object.entries(cropLabels).map(([id, label]) => ({
         id, label, type: 'number', value: String(numeric(crop[id])),
       })), readOnly ? undefined : values => update({
@@ -69,10 +146,15 @@ export function wordPictureRibbon(view: OfficeView, picture: Fields, readOnly: b
       tools.form(['替代文本', 'Alternative text'], 'text', [
         { id: 'alt', label: ['图片说明', 'Image description'], type: 'textarea', value: stringValue(picture.alt) },
       ], readOnly ? undefined : values => update({ alt: values.alt ?? '' }))),
+    tools.group(['大小','Size'],size,lock,resetSize,resetRotation),
     tools.group(['排列', 'Arrange'],
-      tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false)),
-      tools.command(['上移一层', 'Bring forward'], 'layers', move('forward')),
-      tools.command(['下移一层', 'Send backward'], 'layers', move('backward')))), contextual: true };
+      tools.primary(tools.menu(['文字环绕', 'Wrap text'], 'text-wrap', readOnly ? [] : wordPictureWrapActions(view, picture, false))),
+      layer('forward'),layer('backward'),
+      view.wordObjects && tools.action(['选择窗格','Selection pane'],'list-tree',view.wordObjects.toggle,{pressed:view.wordObjects.active()}),
+      view.wordObjects && tools.action(['框选对象','Select objects by rectangle'],'box-select',view.wordObjects.toggleBox,
+        {pressed:view.wordObjects.boxActive(),disabled:readOnly || picture.placement!=='floating'})),
+    tools.group(['图片效果','Picture effects'],pictureStyleTool(tools,picture,readOnly),resetStyle),
+  ), contextual: true };
 }
 
 export function wordPictureWrapActions(view: OfficeView, picture: Fields, radio: boolean) {
@@ -129,11 +211,14 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
   const origin = { x: Math.min(0, initial.left), y: Math.min(0, initial.top) };
   const bounds = { width: 100 - Math.min(0, initial.right) - origin.x, height: 100 - Math.min(0, initial.bottom) - origin.y };
   const stage = element('span', 'word-picture-crop-stage');
-  const ratios = { x: bounds.width / previous.width, y: bounds.height / previous.height };
-  const fit = Math.max(ratios.x, ratios.y);
-  const stageSize = { x: ratios.x / fit, y: ratios.y / fit };
+  // Match the saved frame exactly. A second crop exposes the full source at
+  // the document scale, rotating around the visible frame's original center.
+  const stageSize = { x: bounds.width / previous.width, y: bounds.height / previous.height };
+  const offsetX = (initial.left - origin.x) / previous.width;
+  const offsetY = (initial.top - origin.y) / previous.height;
   Object.assign(stage.style, {
-    left: 50 * (1 - stageSize.x) + '%', top: 50 * (1 - stageSize.y) + '%',
+    left: -100 * offsetX + '%', top: -100 * offsetY + '%',
+    transformOrigin: 100 * (.5 + offsetX) / stageSize.x + '% ' + 100 * (.5 + offsetY) / stageSize.y + '%',
     width: 100 * stageSize.x + '%', height: 100 * stageSize.y + '%', transform: pictureTransform(picture),
   });
   const source = original.cloneNode() as HTMLImageElement;
@@ -147,8 +232,58 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
   const plane = frame.closest<HTMLElement>('[data-word-float-plane="behind"]');
   if (plane) plane.dataset.wordCropping = '';
   let crop = { ...initial };
+  const sizes = element('div','word-crop-dimensions');
+  const mode = element('select');
+  mode.setAttribute('aria-label',local(['裁剪度量','Crop measurements']));
+  mode.append(new Option(local(['裁剪位置','Crop position']),'box'),new Option(local(['图片位置','Picture position']),'source'));
+  sizes.append(mode);
+  const sourceWidth = width * 100 / previous.width, sourceHeight = height * 100 / previous.height;
+  const boxLabels=[['裁剪宽度','Crop width'],['裁剪高度','Crop height'],['左偏移','Left offset'],['上偏移','Top offset']] as const;
+  const imageLabels=[['原图宽度','Source width'],['原图高度','Source height'],['原图水平偏移','Source X offset'],['原图垂直偏移','Source Y offset']] as const;
+  const values = (['width','height','left','top'] as const).map((property,index)=>{
+    const label = element('label');
+    const field = element('input');
+    field.type = 'number';
+    field.step = '.01';
+    label.append(element('span','',local(([['宽','W'],['高','H'],['水平','X'],['垂直','Y']] as const)[index]!)),field,element('small','','cm'));
+    sizes.append(label);
+    field.onkeydown = event=>{
+      if (event.key === 'Enter' || event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation();
+        if (event.key === 'Escape') paint();
+        field.blur();
+      }
+    };
+    field.onchange = ()=>{
+      const horizontal = property === 'width' || property === 'left';
+      const delta = field.valueAsNumber * 72 / 2.54 * 100 / (horizontal ? sourceWidth : sourceHeight);
+      const side = horizontal ? 'left' : 'top', opposite = horizontal ? 'right' : 'bottom';
+      if (Number.isFinite(delta)) {
+        if (index < 2 && mode.value === 'box') crop[opposite] = clamp(100 - crop[side] - delta,Math.min(initial[opposite],0),99 - crop[side]);
+        if (index >= 2) {
+          const limit = crop[side]+crop[opposite];
+          const position = clamp(mode.value === 'box' ? delta : -delta,Math.min(0,initial[side]),limit - Math.min(0,initial[opposite]));
+          crop[side] = position;
+          crop[opposite] = limit - position;
+        }
+      }
+      paint();
+    };
+    return field;
+  });
+  mode.onchange = () => paint();
   const paint = () => {
     const extent = visible(crop);
+    const isBox = mode.value === 'box', sign = isBox ? 1 : -1;
+    const fields = [isBox ? sourceWidth * extent.width / 100 : sourceWidth,isBox ? sourceHeight * extent.height / 100 : sourceHeight,
+      sign * sourceWidth * crop.left / 100, sign * sourceHeight * crop.top / 100];
+    values.forEach((field,i)=>{
+      field.readOnly = !isBox && i < 2;
+      const name=local((isBox?boxLabels:imageLabels)[i]!);
+      field.setAttribute('aria-label',name);
+      field.title=field.readOnly ? name+local(['（只读）',' (read only)']) : name;
+      field.value = String(cm(fields[i]!));
+    });
     Object.assign(box.style, { left: 100 * (crop.left - origin.x) / bounds.width + '%', top: 100 * (crop.top - origin.y) / bounds.height + '%',
       width: 100 * extent.width / bounds.width + '%', height: 100 * extent.height / bounds.height + '%' });
   };
@@ -178,6 +313,7 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
     paint();
   }
   const lifetime = new AbortController();
+  let abortDrag: (() => void) | undefined;
   function bindCropDrag(handle: HTMLElement, horizontal: 'left' | 'right' | null, vertical: 'top' | 'bottom' | null): void {
     let drag: { id: number; x: number; y: number; crop: PictureCrop } | undefined;
     let frameRequest = 0;
@@ -185,6 +321,8 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       if (event.button !== 0) return;
       event.preventDefault();
       event.stopPropagation();
+      abortDrag?.();
+      abortDrag = cancel;
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, crop: { ...crop } };
       handle.setPointerCapture(event.pointerId);
     });
@@ -209,11 +347,13 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
       event.stopPropagation();
       move(event);
       drag = undefined;
+      abortDrag = undefined;
     });
     const cancel = () => {
       if (!drag) return;
       cancelFrame();
       const { id } = drag;
+      abortDrag = undefined;
       crop = drag.crop;
       drag = undefined;
       if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
@@ -248,6 +388,12 @@ export function wordPictureCrop(frame: HTMLElement, picture: Fields, local: (cap
     bindCropDrag(handle, horizontal, vertical);
   }
   return {
+    sizes,
+    cancelDrag() {
+      if (!abortDrag) return false;
+      abortDrag();
+      return true;
+    },
     close() {
       lifetime.abort();
       stage.remove();
@@ -275,6 +421,8 @@ export type WordDrawingControls = {
   rotate?: (rotation: number) => Promise<void>;
   signal?: AbortSignal;
   failed: (error: unknown) => void;
+  ratio?:()=>boolean | undefined;
+  quick?: {local:(caption:readonly [string,string])=>string; crop:()=>void; rotate:()=>void};
   layout?: { label: string; open: (anchor: HTMLElement) => void };
   anchor?: { label: string; locked: boolean; at: (x: number, y: number) => HTMLElement | undefined; move: (paragraph: HTMLElement) => Promise<void> };
 };
@@ -302,6 +450,7 @@ export function renderWordPicture(picture: Fields, image: HTMLImageElement, edit
   image.alt = stringValue(picture.alt);
   image.draggable = false;
   surface.append(image);
+  if (picture.pictureStyle) paintPictureStyle(surface,object(picture.pictureStyle));
   frame.append(surface);
   if (edit) {
     frame.contentEditable = 'false';
@@ -338,7 +487,43 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
     layout.append(icon('text-wrap'));
     layout.addEventListener('pointerdown', event => { event.preventDefault(); event.stopPropagation() });
     layout.addEventListener('click', event => { event.stopPropagation(); open(layout) });
+    layout.title = label;
     frame.append(layout);
+    if (edit.quick) {
+      const {local,crop,rotate} = edit.quick;
+      const preview = () => {
+        const dialog = element('dialog','word-picture-preview');
+        dialog.setAttribute('aria-label',local(['图片预览','Picture preview']));
+        const content = surface.cloneNode(true) as HTMLElement;
+        content.style.position = 'relative';
+        content.style.width = 'min(75vw, ' + 65 * width / height + 'vh)';
+        content.style.aspectRatio = width + '/' + height;
+        const close = element('button');
+        close.type = 'button';
+        close.setAttribute('aria-label',local(['关闭预览','Close preview']));
+        close.append(icon('x'));
+        close.onclick = () => dialog.close();
+        dialog.append(close,content);
+        document.body.append(dialog);
+        dialog.addEventListener('close',()=>{dialog.remove();frame.focus({preventScroll:true})},{once:true});
+        dialog.showModal();
+      };
+      for (const [i,[glyph,title,run]] of ([
+        ['crop',local(['裁剪图片','Crop picture']),crop],
+        ['eye',local(['图片预览','Picture preview']),preview],
+        ['rotate-cw',local(['向右旋转 90°','Rotate right 90°']),rotate],
+      ] as const).entries()) {
+        const button = element('button','word-picture-layout-handle');
+        button.type = 'button';
+        button.title = title;
+        button.style.insetBlockStart = 'calc('+(12+i*26)+'px / var(--word-page-zoom,1))';
+        button.setAttribute('aria-label',title);
+        button.append(icon(glyph));
+        button.onpointerdown = event=>{event.preventDefault();event.stopPropagation()};
+        button.onclick = event=>{event.stopPropagation();run()};
+        frame.append(button);
+      }
+    }
   }
   function dragHandle(handle: HTMLButtonElement, preview: (event: PointerEvent, start: PointerEvent, bounds: DOMRect) => void,
     commit: () => Promise<void>, reset: () => void): void {
@@ -422,8 +607,8 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
       const factor = centered ? 2 : 1;
       const dw = x * flipX * (cosine * dx + sine * dy) * factor;
       const dh = y * flipY * (-sine * dx + cosine * dy) * factor;
-      if (x && y && !event.altKey || event.shiftKey) {
-        const ratio = 1 + (dw * width + dh * height) / (width ** 2 + height ** 2);
+      if ((edit.ratio?.() ?? (x && y && !event.altKey)) || event.shiftKey) {
+        const ratio = 1 + (!y ? dw/width : !x ? dh/height : (dw * width + dh * height) / (width ** 2 + height ** 2));
         const bounded = Math.max(4 / Math.min(width, height), Math.min(1000 / Math.max(width, height), ratio));
         nextWidth = width * bounded;
         nextHeight = height * bounded;
@@ -451,7 +636,10 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
       event.preventDefault();
       event.stopPropagation();
       const step = direction * (event.shiftKey ? 12 : 2);
-      void resize(dimension(width + step * Math.abs(x)), dimension(height + step * Math.abs(y))).catch(edit.failed);
+      if (edit.ratio?.()) {
+        const factor = Math.max(4/Math.min(width,height),Math.min(1000/Math.max(width,height),1+step/(x?width:height)));
+        void resize(width * factor,height * factor).catch(edit.failed);
+      } else void resize(dimension(width + step * Math.abs(x)), dimension(height + step * Math.abs(y))).catch(edit.failed);
     });
   }
   paintResizeCursors(rotation);

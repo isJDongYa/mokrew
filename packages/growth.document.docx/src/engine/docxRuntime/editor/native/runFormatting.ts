@@ -11,9 +11,9 @@ const underlineStyles = new Set(['none', 'single', 'words', 'double', 'thick', '
 const highlightNames = new Set(['none', 'black', 'blue', 'cyan', 'green', 'magenta', 'red', 'yellow', 'white', 'darkBlue',
     'darkCyan', 'darkGreen', 'darkMagenta', 'darkRed', 'darkYellow', 'darkGray', 'lightGray']);
 const verticalPositions = new Set(['baseline', 'superscript', 'subscript']);
-const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']]]);
+const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']], ['doubleStrike', ['dstrike']], ['hidden', ['vanish']]]);
 const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions]]);
-const pointRanges = new Map([['fontSize', [1, 400]], ['characterSpacing', [-1584, 1584]]]);
+const pointRanges = new Map([['fontSize', [1, 400]], ['characterSpacing', [-1584, 1584]], ['position', [-1584, 1584]], ['scaling', [1,600]]]);
 const eastAsianBrackets = new Set(['none', 'round', 'square', 'angle', 'curly']);
 const eastAsianToggles = { combine: 'combine', vertical: 'vert', verticalCompress: 'vertCompress' };
 const themeColors = /^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u;
@@ -32,7 +32,9 @@ export function validateWordRunFormat(format) {
         if (tokens.get(key)?.has(value)) continue;
         const bounds = pointRanges.get(key);
         if (bounds && Number.isFinite(value) && value >= bounds[0] && value <= bounds[1]) continue;
-        if (key === 'fontFamily' && typeof value === 'string' && value.trim() && value.length <= 255) continue;
+        if (key === 'underlineColor' && (value === 'auto' || validColor(value))) continue;
+        if (key === 'emphasis' && ['none','dot','comma','circle','underDot'].includes(value)) continue;
+        if (['fontFamily','asciiFont','complexScriptFont','eastAsiaFont'].includes(key) && typeof value === 'string' && value.trim() && value.length <= 255) continue;
         if (key === 'eastAsianLayout' && validEastAsianLayout(value)) continue;
         if (key === 'language' && typeof value === 'string' && value.length <= 63 && validLanguage(value)) continue;
         if (key === 'color' && (value === null || value === 'auto' || validColor(value))) continue;
@@ -114,7 +116,8 @@ export function patchRunProperties(context, properties, format) {
             || ['rStyle', 'lang', 'rtl', 'cs', 'noProof', 'specVanish', 'oMath'].some(name => isWord(node, name)));
     }
     for (const [key, names] of toggles) for (const name of names) patchToggleChild(context, properties, name, format[key]);
-    if (format.strike !== undefined && directWordChild(properties, 'dstrike')) patchToggleChild(context, properties, 'dstrike', false);
+    if (format.doubleStrike && directWordChild(properties,'strike')) patchToggleChild(context, properties, 'strike', false);
+    if (format.strike !== undefined && !format.doubleStrike && directWordChild(properties, 'dstrike')) patchToggleChild(context, properties, 'dstrike', false);
     if (format.fontFamily !== undefined) {
         const fonts = ensureWordChild(context, properties, 'rFonts', directWordChild(properties, 'rStyle') ? 1 : 0);
         for (const theme of ['asciiTheme', 'hAnsiTheme', 'eastAsiaTheme', 'csTheme', 'cstheme']) {
@@ -122,11 +125,28 @@ export function patchRunProperties(context, properties, format) {
         }
         for (const name of ['ascii', 'hAnsi', 'eastAsia', 'cs']) setOoxmlAttribute(fonts, wordName(context, name), format.fontFamily.trim());
     }
+    for (const [key, slots] of [['asciiFont',['ascii','hAnsi']], ['eastAsiaFont',['eastAsia']], ['complexScriptFont',['cs']]]) {
+        if (format[key] === undefined) continue;
+        const fonts = ensureWordChild(context, properties, 'rFonts', directWordChild(properties, 'rStyle') ? 1 : 0);
+        for (const slot of slots) {
+            setOoxmlAttribute(fonts, wordName(context, slot + 'Theme'), undefined);
+            if (slot === 'cs') setOoxmlAttribute(fonts, wordName(context, 'cstheme'), undefined);
+            setOoxmlAttribute(fonts, wordName(context, slot), format[key].trim());
+        }
+    }
+    if (format.position !== undefined) patchValChild(context, properties, 'position', String(Math.round(format.position*2)));
+    if (format.scaling !== undefined) patchValChild(context, properties, 'w', String(Math.round(format.scaling)));
+    patchValChild(context, properties, 'em', format.emphasis);
     if (format.fontSize !== undefined) {
         const halfPoints = String(Math.round(format.fontSize * 2));
         for (const name of ['sz', 'szCs']) patchValChild(context, properties, name, halfPoints);
     }
     patchValChild(context, properties, 'u', format.underlineStyle);
+    if (format.underlineColor !== undefined) {
+        const line = ensureWordChild(context, properties, 'u');
+        setOoxmlAttribute(line, wordName(context, 'color'), format.underlineColor === 'auto' ? 'auto' : normalizeColor(format.underlineColor));
+        for (const name of ['themeColor','themeShade','themeTint']) setOoxmlAttribute(line, wordName(context, name), undefined);
+    }
     patchValChild(context, properties, 'vertAlign', format.verticalAlign);
     patchValChild(context, properties, 'highlight', format.highlightName);
     if (format.characterSpacing !== undefined) patchValChild(context, properties, 'spacing', String(Math.round(format.characterSpacing * 20)));

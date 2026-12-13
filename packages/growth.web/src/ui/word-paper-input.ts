@@ -65,7 +65,8 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
         for (const node of change.removedNodes) change.target.insertBefore(node, next);
       }
     }
-    if (active.range && root.isConnected) {
+    const owner = root.ownerDocument.activeElement;
+    if (active.range && root.isConnected && (!owner || owner === root.ownerDocument.body || root.contains(owner))) {
       const { anchor, focus } = active;
       if (anchor && focus && root.contains(anchor.node) && root.contains(focus.node)) {
         root.ownerDocument.getSelection()?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
@@ -112,6 +113,15 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
 
   return {
     get composing() { return Boolean(composition) },
+    async finish() {
+      if (!composition) return true;
+      const active = root.ownerDocument.activeElement;
+      if (active instanceof HTMLElement && root.contains(active)) active.blur();
+      // Blur fires compositionend. Its queued handler restores the DOM and
+      // enqueues the actual edit before we hand focus to a format control.
+      await new Promise<void>(resolve => window.setTimeout(resolve, 0));
+      return !composition && !signal.aborted;
+    },
     cancel: () => restoreComposition(),
     discard() {
       if (!composition) return;

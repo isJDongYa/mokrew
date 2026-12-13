@@ -11,7 +11,7 @@ import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import type { InteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { errorText } from '@mokrew/contracts/schema';
 import { DesktopBrowser } from './browser-host.js';
-import { macCheckSpelling, macCheckWordGrammar, macWordSuggestions } from './word-spelling.js';
+import { macCheckSpelling, macCheckWordGrammar, macWordDictionaries, macWordSuggestions } from './word-spelling.js';
 
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
@@ -169,6 +169,10 @@ async function launch(): Promise<void> {
     address.searchParams.set('terminal', id);
     try { await child.loadURL(address.href) }
     catch (error) { if (!child.isDestroyed()) child.destroy(); throw error }
+  });
+  ipcMain.handle('mokrew/word-dictionaries',event=>{
+    authorize(event);
+    return process.platform==='darwin' ? macWordDictionaries() : event.sender.session.getSpellCheckerLanguages();
   });
   ipcMain.handle('mokrew/word-spelling', (event, word: unknown, language: unknown) => {
     authorize(event);

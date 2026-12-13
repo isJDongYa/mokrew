@@ -59,6 +59,7 @@ declare global {
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string): Promise<void>;
+    wordDictionaries?(): Promise<string[]>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
     checkWordGrammar?(texts: string[], language: string): Promise<{ start: number; length: number; description: string; suggestions: string[] }[][]>;
@@ -306,6 +307,9 @@ export class Workbench {
   private editorTabs(owner = this.toolOwner): EditorTabs | undefined {
     const key = toolOwnerKey(owner);
     return key ? this.content.editors[key] : undefined;
+  }
+  openDocumentTabs(): readonly Tab[] {
+    return this.editorTabs()?.files.filter(file => file.type === 'document' && file.resource) ?? [];
   }
   activeEditorFile(): Tab | undefined {
     const editor = this.editorTabs();

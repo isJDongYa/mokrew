@@ -8,13 +8,14 @@ const edges = [
   ['insideVertical', ['内部竖线', 'Inside vertical borders']],
 ] as const;
 type Edge = typeof edges[number][0];
+export type WordTablePen = { border?: Border; start: () => void };
 type Border = { style: string; size: number; color: string };
 export type WordPreviewTableBorder = (tableId: string, edge?: Edge, border?: Border) => void;
 
-export function openWordTableBorderPanel(tools: OfficeTools, anchor: HTMLElement, table: Fields, preview: WordPreviewTableBorder): void {
+export function openWordTableBorderPanel(tools: OfficeTools, anchor: HTMLElement, table: Fields, preview: WordPreviewTableBorder, pen:WordTablePen): void {
   const id = stringValue(table.id);
   const borders = object(table.borders);
-  const sample = edges.map(([edge]) => object(borders[edge])).find(border => border.style && border.style !== 'nil') ?? {};
+  const sample = pen.border ?? edges.map(([edge]) => object(borders[edge])).find(border => border.style && border.style !== 'nil') ?? {};
   const panel = element('div', 'menu word-table-border-panel');
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', tools.label(['表格边框面板', 'Table borders panel']));
@@ -33,6 +34,13 @@ export function openWordTableBorderPanel(tools: OfficeTools, anchor: HTMLElement
     color: tools.label(['边框颜色', 'Border color']) };
   kind.setAttribute('aria-label', labels.kind);
   panel.append(field(labels.kind, kind), field(labels.size, size), field(labels.color, color), diagram);
+  const draw = button(tools.label(['使用此线型绘制边框','Draw with this pen']),()=>{
+    if (!size.reportValidity() || !Number.isFinite(size.valueAsNumber)) return;
+    pen.border={style:kind.value,size:size.valueAsNumber,color:color.value};
+    tools.app.popups.close();
+    pen.start();
+  },'pencil-line','word-table-pen-start');
+  panel.append(draw);
   let customizing = false;
   function active(edge: Edge): boolean {
     const style = object(borders[edge]).style;
@@ -55,6 +63,7 @@ export function openWordTableBorderPanel(tools: OfficeTools, anchor: HTMLElement
     const control = button(tools.label(caption), () => {
       if (!size.reportValidity() || !Number.isFinite(size.valueAsNumber)) return;
       const border = read(edge);
+      if (customizing && border.style!=='nil') pen.border=border;
       tools.app.popups.close();
       tools.app.act(() => tools.dispatch({ kind: 'word.setTableBorderEdge', tableId: id, edge, border }));
     }, undefined, 'word-table-border-side');

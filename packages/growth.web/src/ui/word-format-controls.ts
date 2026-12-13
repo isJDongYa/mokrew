@@ -3,7 +3,8 @@ import { object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { fontSizes, typefaces } from './office-workbench.js';
 import { wordColorPicker } from './word-color-picker.js';
-import { wordFontCombo } from './word-font-combo.js';
+import type { WordTypography } from './word-typography.js';
+import { wordFontCombo, wordPointSizes } from './word-font-combo.js';
 
 export const isWordTextEditable = (runs: Fields[]) => runs.every(run => !run.resourceId && !run.image && !run.field && !run.revision && !run.contentControl
   && !run.reviewMarkers && !run.href && !run.lastRenderedPageBreak && (!run.break || object(run.break).kind === 'line') && !run.ruby && !run.noteReference && !run.drawing && !run.dynamicBlock && !run.math);
@@ -139,7 +140,45 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
   return action;
 }
 
-export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fields) {
+// Mirrors the native permission check for tool availability. The session validates
+// the range again for every command, including each member of a batch.
+export function wordRangePermission(word:Fields) {
+  const protection=object(object(word.settings).documentProtection);
+  if (protection.enforcement && protection.edit==='comments') return () => false;
+  if (!protection.enforcement || protection.edit!=='readOnly') return undefined;
+  const order=new Map<string,number>();
+  const visit=(blocks:Fields[])=>{
+    for(const block of blocks){
+      if(block.type==='paragraph') order.set(stringValue(block.id),order.size);
+      if(block.type==='table') for(const row of records(block.rows)) for(const cell of records(row.cells)) visit(records(cell.blocks));
+    }
+  };
+  visit(records(word.blocks));
+  const allowed=records(word.editableRanges).filter(r=>r.group==='everyone' && !r.editor && r.colFirst===undefined && r.colLast===undefined);
+  return (paragraphId:string,from:number,to:number)=>{
+    const index=order.get(paragraphId);
+    if(index===undefined) return false;
+    return allowed.some(range=>{
+      const first=object(range.start),last=object(range.end);
+      const a=order.get(stringValue(first.paragraphId)),b=order.get(stringValue(last.paragraphId));
+      return a!==undefined && b!==undefined && (a<index || a===index && Number(first.offset)<=from)
+        && (b>index || b===index && to<=Number(last.offset));
+    });
+  };
+}
+export function wordRangeAllowed(word:Fields, ranges:WordFormatRange[]) {
+  const permits=wordRangePermission(word);
+  return !permits || ranges.length>0 && ranges.every(({paragraph,start,end})=>permits(stringValue(paragraph?.id),start,end));
+}
+const wordSizeSteps = [...new Set([1, ...wordPointSizes.values(), ...fontSizes.map(([pt]) => Number(pt))])].sort((a,b) => a - b);
+function nextSize(value: unknown, step: 1 | -1): number {
+  const size = Number(value) || 11;
+  if (step > 0) return wordSizeSteps.find(pt => pt > size) ?? Math.min(400, size + 10);
+  if (size > 72) return Math.max(72, size - 10);
+  return wordSizeSteps.findLast(pt => pt < size) ?? 1;
+}
+
+export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fields, permitted=true) {
   const selections = ranges.map(({ paragraph, start, end }) => ({ paragraphId: stringValue(paragraph?.id), start, end,
     plainControl: paragraph?.wordPlainTextControl === true, runs: records(paragraph?.runs) }));
   const formats = selections.flatMap(({ runs, start, end }) => {
@@ -152,10 +191,14 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
     return (selected.length ? selected : runs.slice(0, 1)).map(run => ({ ...run, ...object(run.style) }));
   });
   const [first] = selections;
-  const insertionMode = typingFormat !== undefined && selections.length === 1 && first?.paragraphId && !first.plainControl && first.start === first.end;
-  if (insertionMode) formats.splice(0, formats.length, { ...formats[0], ...typingFormat });
+  const insertionMode = permitted && typingFormat !== undefined && selections.length === 1 && first?.paragraphId && !first.plainControl && first.start === first.end;
+  if (insertionMode) {
+    const inherited = { ...formats[0] };
+    if (typingFormat?.clear) for (const name of Object.keys(object(inherited.directFormat))) delete inherited[name];
+    formats.splice(0, formats.length, { ...inherited, ...typingFormat });
+  }
   const format = formats[0] ?? {};
-  const canFormat = Boolean(insertionMode) || selections.length > 0 && selections.every(({ paragraphId, start, end, plainControl, runs }) =>
+  const canFormat = Boolean(insertionMode) || permitted && selections.length > 0 && selections.every(({ paragraphId, start, end, plainControl, runs }) =>
     paragraphId && !plainControl && start < end && isWordTextEditable(runs.map(({ href: _, ...run }) => run)));
   const patch = (changes: Fields): Fields | undefined => insertionMode
     ? { kind: 'word.setTypingFormat', paragraphId: first.paragraphId, offset: first.start, format: changes }
@@ -164,12 +207,36 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
   const uniform = (key: string) => formats.every(item => item[key] === format[key]);
   const pressed = (key: string) => formats.length > 0 && formats.every(item => item[key] === true);
   const toggle = (key: string) => patch({ [key]: !pressed(key) });
-  return { canFormat, format, formats, patch, pressed, toggle, uniform };
+  // Apply a relative step to each intersecting run, including partial first and last runs.
+  function stepSize(step: 1 | -1) {
+    if (!canFormat) return;
+    if (insertionMode || uniform('fontSize')) {
+      const size = nextSize(format.fontSize, step);
+      return size === format.fontSize ? undefined : patch({fontSize: size});
+    }
+    return batch(selections.flatMap(({ paragraphId, start, end, runs }) => {
+      let pos = 0;
+      return runs.flatMap(run => {
+        const startOffset = Math.max(start, pos);
+        pos += stringValue(run.text).length;
+        const endOffset = Math.min(end, pos);
+        if (startOffset >= endOffset) return [];
+        const old = object(run.style).fontSize ?? run.fontSize;
+        const fontSize = nextSize(old, step);
+        return old === fontSize ? [] : [{kind: 'word.setRunFormat', paragraphId, startOffset, endOffset, format: { fontSize }}];
+      });
+    }));
+  }
+  const underlineStates = formats.map(style=>Boolean(style.underlineStyle && style.underlineStyle !== 'none'));
+  const underlined = underlineStates.length > 0 && underlineStates.every(Boolean);
+  const mixedUnderline = !underlined && underlineStates.some(Boolean);
+  const toggleUnderline = () => patch({underlineStyle:underlined ? 'none' : 'single'});
+  return { canFormat, format, formats, patch, pressed, toggle, uniform, stepSize, underlined, mixedUnderline, toggleUnderline };
 }
 
 export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
   word: Fields = {}, previewColor?: (color?: string) => void, holdColorTarget?: () => (() => void) | undefined,
-  previewFont?: (format?: Fields) => void) {
+  previewFont?: (format?: Fields) => void, typography?: WordTypography) {
   const { canFormat, format, formats, patch, pressed, toggle, uniform } = formatting;
   const valueFor = (key: string) => uniform(key) ? stringValue(format[key]) : tools.label(['混合', 'Mixed']);
   const anchor = floating ? 'position' : 'element';
@@ -178,8 +245,12 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
       ...tools.item(caption, patch(update(value))), checked: uniform(key) && valueFor(key) === value,
     })), true, anchor) : wordFontCombo(tools, label, key === 'fontSize' ? 'size' : 'family', valueFor(key), options,
       canFormat ? value => tools.app.act(() => tools.dispatch(patch(update(value))!)) : undefined, holdColorTarget,
-      value => previewFont?.(value ? update(value) : undefined));
-  const family = selection(['字体', 'Font family'], 'type', 'fontFamily', typefaces, value => ({ fontFamily: value }));
+      value => previewFont?.(value ? update(value) : undefined), typography);
+  const family = selection(['字体', 'Font family'], 'type', 'fontFamily',
+    floating ? typefaces : [...typefaces, ...records(word.fonts).flatMap(font => {
+      const name = stringValue(font.name);
+      return name && !typefaces.some(([family]) => family === name) ? [[name, [name, name]] as const] : [];
+    })], value => ({ fontFamily: value }));
   const size = selection(['字号', 'Font size'], 'a-large-small', 'fontSize', fontSizes, value => ({ fontSize: Number(value) }));
   const switches = emphasis.map(([key, caption, glyph]) => {
     const control = tools.command(caption, glyph, toggle(key), { pressed: pressed(key), compact: true });
@@ -211,7 +282,8 @@ export function wordSelectionFormatBar(tools: OfficeTools, ranges: WordFormatRan
   const toolbar = element('div', 'word-selection-toolbar');
   toolbar.setAttribute('role', 'toolbar');
   toolbar.setAttribute('aria-label', tools.label(['选区格式栏', 'Selection formatting']));
-  toolbar.append(family, size, ...switches, underline, highlight, color, styles);
+  toolbar.append(family, size, ...switches, underline, highlight, color);
+  if (!object(object(word.settings).documentProtection).enforcement) toolbar.append(styles);
   for (const control of toolbar.querySelectorAll<HTMLButtonElement>('button')) control.title = control.getAttribute('aria-label') ?? '';
   toolbar.addEventListener('mousedown', event => event.preventDefault());
   return toolbar;

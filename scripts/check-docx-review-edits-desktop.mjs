@@ -338,6 +338,13 @@ export async function checkDocxComparison({ openOffice, activeDocument, saveDocu
   assert.deepEqual(await located(), ['blue', 'green']);
   await hit('locate the changed value in the two-page Word table', change(7) + ' [data-word-compare-locate]');
   assert.deepEqual(await located(), ['SR-18', 'SR-27']);
+  const filter = dialog+' select[aria-label="差异类型"]';
+  await valueOf(filter,'format');
+  assert.deepEqual(await changes(),['run-format','paragraph-format']);
+  await shot('docx-format-differences');
+  await valueOf(filter,'text');
+  assert.deepEqual(await changes(),expected.filter(kind=>!kind.includes('format')));
+  await valueOf(filter,'all');
   const unit = dialog + ' select[aria-label="比对粒度"]';
   await valueOf(unit, 'character');
   await until(async () => (await changes()).length > expected.length, 'character comparison splits the word-level differences');

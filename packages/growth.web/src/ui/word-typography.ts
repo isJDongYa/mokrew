@@ -20,12 +20,104 @@ const defaultFamilies = new Map([['roman', 'serif'], ['swiss', 'sans-serif'], ['
 const symbolUppercase = 'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ';
 const symbolLowercase = 'αβχδεφγηιϕκλμνοπθρστυϖωξψζ';
 const symbolOperators = new Map([[0x22, '∀'], [0x24, '∃'], [0x27, '∋'], [0x2a, '∗'], [0x2d, '−'],
-  [0x40, '≅'], [0x5c, '∴'], [0x5e, '⊥'], [0x7e, '∼'], [0xa5, '∞'], [0xb4, '×'],
+  [0x40, '≅'], [0x5c, '∴'], [0x5e, '⊥'], [0x7e, '∼'], [0xa5, '∞'], [0xb4, '×'], [0xb7, '•'],
   [0xb8, '÷'], [0xb9, '≠'], [0xba, '≡'], [0xbb, '≈'], [0xd6, '√'], [0xe5, '∑'], [0xf2, '∫']]);
+
+// Both w:sym and w:lvlText can contain legacy Symbol private-use code
+// points. Convert only for display, keeping the original OOXML value intact.
+export function wordSymbolGlyph(family: unknown, codePoint: unknown): string | undefined {
+  if (typeof family !== 'string' || family.toLowerCase() !== 'symbol'
+    || typeof codePoint !== 'number' || codePoint < 0xf020 || codePoint > 0xf0ff) return;
+  const slot = codePoint - 0xf000;
+  return symbolUppercase[slot - 0x41] ?? symbolLowercase[slot - 0x61] ?? symbolOperators.get(slot);
+}
 
 export function officeFontList(names: readonly string[]): string {
   return [...new Set(names.filter(name => name && !/[\u0000-\u001f\u007f]/u.test(name)))]
     .map(name => generics.has(name) ? name : JSON.stringify(name)).join(', ');
+}
+
+// Chromium ignores hanging-punctuation. Keep each mark as one selectable
+// character. Its advance is supplied by a generated ideographic space that
+// can hang past the line end without inserting a space in the document.
+export function paintWordHangingPunctuation(paragraph: HTMLElement) {
+  if (CSS.supports('hanging-punctuation','allow-end')) {
+    paragraph.style.setProperty('hanging-punctuation','allow-end');
+    return;
+  }
+  const walker = document.createTreeWalker(paragraph,NodeFilter.SHOW_TEXT);
+  const sources:Text[]=[];
+  while (walker.nextNode()) {
+    const node=walker.currentNode as Text;
+    if (/[、。，．]/u.test(node.data)
+      && !node.parentElement?.closest('button,rt,ruby,math,[hidden],[aria-hidden="true"],[data-word-inline-length]')) sources.push(node);
+  }
+  for (const node of sources) {
+    const fragment=document.createDocumentFragment();
+    for (const part of node.data.split(/([、。，．])/u)) {
+      if (!part) continue;
+      if (part.length===1 && /[、。，．]/u.test(part)) {
+        const mark=document.createElement('span');
+        mark.className='word-hanging-punctuation';
+        mark.textContent=part;
+        fragment.append(mark);
+      } else fragment.append(part);
+    }
+    node.replaceWith(fragment);
+  }
+}
+
+// Some desktop engines support only the combined CSS setting. In that case add
+// spacing at each requested script boundary without changing any source characters.
+export function paintWordAutospace(paragraph:HTMLElement, latin:boolean, numbers:boolean) {
+  const setting=[latin && 'ideograph-alpha',numbers && 'ideograph-numeric'].filter(Boolean).join(' ');
+  if (setting && CSS.supports('text-autospace',setting)) {
+    paragraph.style.setProperty('text-autospace',setting);
+    return;
+  }
+  paragraph.style.setProperty('text-autospace','no-autospace');
+  if (!setting) return;
+  let previous='';
+  function visit(node:Node) {
+    if (node instanceof Element && node.matches('br,button,rt,ruby,math,[hidden],[aria-hidden="true"],[data-word-inline-length]')) {
+      previous='';
+      return;
+    }
+    if (!(node instanceof Text)) {
+      for (const child of [...node.childNodes]) visit(child);
+      return;
+    }
+    const value=node.data;
+    let start=0;
+    let output:DocumentFragment|undefined;
+    for (const {segment,index} of graphemes.segment(value)) {
+      const kind=/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(segment)?'east':
+        latin && /^\p{Script=Latin}/u.test(segment)?'latin':numbers && /^[0-9]/u.test(segment)?'number':'';
+      if (kind && previous && (kind==='east')!==(previous==='east')) {
+        output??=document.createDocumentFragment();
+        if (index>start) output.append(value.slice(start,index));
+        const item=document.createElement('span');
+        item.dataset.wordAutospace=kind==='east'?previous:kind;
+        item.style.marginInlineStart='.125em';
+        item.textContent=segment;
+        output.append(item);
+        start=index+segment.length;
+      }
+      previous=kind;
+    }
+    if (output) {
+      if (start<value.length) output.append(value.slice(start));
+      node.replaceWith(output);
+    }
+  }
+  visit(paragraph);
+}
+
+export function paintWordEmphasis(node: HTMLElement, mark: unknown) {
+  const style = mark === 'circle' ? 'open circle' : mark === 'comma' ? 'filled sesame'
+    : mark === 'dot' || mark === 'underDot' ? 'filled dot' : 'none';
+  node.style.textEmphasisStyle = style;
+  node.style.textEmphasisPosition = mark === 'underDot' ? 'under right' : 'over right';
 }
 
 export function wordFontFamily(name: string, typography?: WordTypography): string {
@@ -63,6 +155,7 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
   const set = (element: HTMLElement, family: unknown, language: unknown, complex = false) => {
     if (typeof family === 'string' && family) {
       element.style.fontFamily = wordFontFamily(family, typography);
+      element.dataset.wordDeclaredFont = family;
       if (!span.hidden && element.textContent?.trim() && !generics.has(family.toLowerCase())) typography?.used.add(family);
     }
     if (typeof language === 'string' && language) element.lang = language;
@@ -72,12 +165,8 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
     if (typeof run.complexItalic === 'boolean') element.style.fontStyle = run.complexItalic ? 'italic' : 'normal';
   };
   if (symbol) {
-    if (typeof symbol.fontFamily === 'string' && symbol.fontFamily.toLowerCase() === 'symbol'
-      && typeof symbol.codePoint === 'number' && symbol.codePoint >= 0xf020 && symbol.codePoint <= 0xf0ff) {
-      const slot = symbol.codePoint - 0xf000;
-      const glyph = symbolUppercase[slot - 0x41] ?? symbolLowercase[slot - 0x61] ?? symbolOperators.get(slot);
-      if (glyph) span.textContent = glyph;
-    }
+    const glyph = wordSymbolGlyph(symbol.fontFamily, symbol.codePoint);
+    if (glyph) span.textContent = glyph;
     set(span, symbol.fontFamily, baseLanguage);
     return;
   }
@@ -178,6 +267,12 @@ export function officeFontAvailable(name: string, availability: Map<string,boole
   const installed = fallbacks.some(fallback => metric(officeFontList([name,fallback])) !== metric(fallback));
   availability.set(key,installed);
   return installed;
+}
+
+export function wordFontReplacement(name: string, typography?: WordTypography): string {
+  const available = typography?.availability ?? new Map();
+  const families = wordFontFamily(name, typography).split(',').map(family => family.trim().replace(/^["']|["']$/gu, ''));
+  return families.find(family => family.toLowerCase() !== name.toLowerCase() && officeFontAvailable(family, available)) ?? 'sans-serif';
 }
 
 export function missingWordFonts(typography: WordTypography | undefined): string[] {

@@ -10,13 +10,15 @@ import {
 
 export function writeWordCaption(context, command) {
     const reference = command.objectKind === 'table' ? requireTable(context, command.objectId)
+        : command.objectKind === 'equation' ? requireParagraph(context, command.objectId)
         : findAncestor(context.root, requireWordDrawing(context, command.objectId, command.objectKind === 'chart' ? 'chart' : 'pic'),
             node => isWord(node, 'p'));
     if (!reference) throw new Error('DOCX caption requires a native document object');
     const parent = findParent(context.root, reference);
     if (!parent) throw new Error('The DOCX caption target became detached');
     const heading = createParagraph(context, [], { styleId: 'Caption' });
-    heading.children.push(createRun(context, { text: command.label + ' ' }), wordElement(context, 'fldSimple', [
+    if (!command.omitLabel) heading.children.push(createRun(context, { text: command.label + (command.omitSpace ? '' : ' ') }));
+    heading.children.push(wordElement(context, 'fldSimple', [
         wordAttribute(context, 'instr', command.instruction),
     ], [createRun(context, { text: command.number })]));
     if (command.text) heading.children.push(createRun(context, { text: ' — ' + command.text }));

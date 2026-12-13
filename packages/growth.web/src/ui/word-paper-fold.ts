@@ -16,7 +16,7 @@ export function wordPaperHeadingRanges(word: Fields): Map<string, HeadingRange> 
     const first = Number(section.startBlockIndex), end = Number(section.endBlockIndex);
     for (let index = first; index < end; index++) {
       const block = blocks[index];
-      if (block?.type !== 'paragraph' || typeof block.outlineLevel !== 'number' || block.parentContentControlId) continue;
+      if (block?.type !== 'paragraph' || typeof block.outlineLevel !== 'number' || block.outlineLevel < 0 || block.outlineLevel >= 9 || block.parentContentControlId) continue;
       while (open.length && open.at(-1)!.level >= block.outlineLevel) close(index);
       const id = stringValue(block.id);
       if (id) open.push({ id, index, level: block.outlineLevel });

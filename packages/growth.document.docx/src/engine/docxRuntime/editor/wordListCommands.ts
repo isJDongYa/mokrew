@@ -12,7 +12,14 @@ export function applyWordListCommand(ast, command) {
   const blocks = first.container;
   const index = Math.min(first.index, last.index);
   const end = Math.max(first.index, last.index);
-  const selection = blocks.slice(index, end + 1);
+  let from = index, to = end;
+  const instance = blocks[index].numberingId;
+  if (action==='set' && instance && ['entire','following'].includes(command.scope)) {
+    to = index;
+    if (command.scope==='entire') while (from>0 && blocks[from-1].numberingId===instance) from--;
+    while (blocks[to+1]?.numberingId===instance) to++;
+  }
+  const selection = blocks.slice(from, to + 1);
   if (selection.some(block => block.type !== 'paragraph')) throw new Error('Select a range consisting of DOCX paragraphs');
   const instances = new Map((ast.word.numbering?.instances ?? []).map(instance => [instance.id, instance]));
   const hasLevel = (id, level) => instances.get(id)?.levels.some(item => item.index === level);
@@ -25,6 +32,27 @@ export function applyWordListCommand(ast, command) {
     if (!['bullet', 'number', 'none'].includes(command.listType)) throw new TypeError('Unknown DOCX list type');
     if (command.listType === 'none') {
       edits = selection.filter(block => block.numberingId).map(block => edit(block, '0'));
+    } else if (command.levels) {
+      if (!Array.isArray(command.levels) || command.levels.length!==9) throw new TypeError('A list needs nine level definitions');
+      const formats = ['bullet','decimal','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'];
+      const levels = command.levels.map((item,i)=>{
+        const {format,pattern,start,restart,suffix,indent,hanging,font,styleId} = item;
+        if (!formats.includes(format) || !['tab','space','nothing'].includes(suffix)
+          || typeof pattern!=='string' || !pattern || pattern.length>80 || /[\x00-\x1f]/u.test(pattern)
+          || !Number.isInteger(start) || start<0 || start>2147483647
+          || !Number.isInteger(restart) || restart<0 || restart>i
+          || !Number.isFinite(indent) || indent<0 || indent>720 || !Number.isFinite(hanging) || hanging<0 || hanging>indent
+          || (styleId && !ast.word.styles.some(s=>s.id===styleId&&s.type==='paragraph'))
+          || (font && (typeof font!=='string'||font.length>100))) throw new TypeError('Invalid DOCX list definition at level '+(i+1));
+        return {format,pattern,start,restart,suffix,indent,hanging,font,styleId};
+      });
+      create={listType:command.listType,levels};
+      const { paragraphLevels } = command;
+      if (paragraphLevels !== undefined && (command.scope!=='selected' || !Array.isArray(paragraphLevels)
+        || paragraphLevels.length!==selection.length || paragraphLevels.some(level=>!Number.isInteger(level)||level<0||level>8))) {
+        throw new TypeError('Invalid DOCX paragraph list levels');
+      }
+      edits=selection.map((block,index)=>edit(block,undefined,paragraphLevels?.[index]??block.numberingLevel??0));
     } else if (source && selection.every(block => block.numberingId === source && block.listType === command.listType)) {
       edits = [];
     } else {
@@ -61,12 +89,71 @@ export function applyWordListCommand(ast, command) {
     }
   }
   if (!edits.length) return { ast, changed: false, skipWrite: true, changedNodeIds: [], structuralChanges: [] };
+  const continuations = create?.levels && command.scope
+    ? preserveFollowingCounters(ast.word.blocks, selection, instances, edits) : [];
   const changedNodeIds = Object.freeze(edits.map(({ nodeId }) => nodeId));
   return Object.freeze({ ast, changed: true, reparseAfterWrite: true, changedNodeIds,
     structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'replace', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
-    writeCommand: { kind: 'word.applyListEdits', edits, create },
+    writeCommand: { kind: 'word.applyListEdits', edits, create, continuations },
   });
+}
+
+// Removing paragraphs from a numId changes later counters even across ordinary paragraphs.
+// Reuse the old instance until a visible number would drift. At that point continue the
+// original abstract definition with local starts, leaving other instances unmodified.
+function preserveFollowingCounters(blocks, selection, instances, edits) {
+  const changed = new Set(selection.map(p => p.id));
+  const sources = new Map();
+  for (const p of selection) {
+    const instance = instances.get(p.numberingId);
+    if (instance && p.listMarker?.fieldCounters) sources.set(instance.id, {
+      definitions: new Map(instance.levels.map(def => [def.index, def])), counters: [], starts: {},
+    });
+  }
+  const continuations = [];
+  if (!sources.size) return continuations;
+  function visit(blocks) {
+    for (const p of blocks) {
+      if (p.type === 'table') {
+        for (const row of p.rows) for (const cell of row.cells) visit(cell.blocks);
+        continue;
+      }
+      const state = sources.get(p.numberingId);
+      if (!state || p.type !== 'paragraph') continue;
+      if (changed.has(p.id)) { state.affected = true; continue; }
+      const expected = p.listMarker?.fieldCounters;
+      if (!state.affected) {
+        if (expected) state.counters = expected.slice();
+        continue;
+      }
+      const level = p.numberingLevel ?? 0;
+      const def = state.definitions.get(level);
+      if (!def || !expected || def.format === 'bullet') continue;
+      const counters = state.counters;
+      const start = index => state.starts[index] ?? state.definitions.get(index)?.start ?? 1;
+      for (let deeper = level + 1; deeper < counters.length; deeper++) {
+        const restart = state.definitions.get(deeper)?.restartAfterLevel;
+        if (restart !== null && level <= (restart ?? deeper - 1)) counters[deeper] = undefined;
+      }
+      counters[level] = (counters[level] ?? start(level) - 1) + 1;
+      const references = [...def.levelText.matchAll(/%([1-9])/gu)].map(match => Number(match[1]) - 1);
+      if (references.some(i => (counters[i] ?? start(i)) !== (expected[i] ?? state.definitions.get(i)?.start ?? 1))) {
+        const starts = {};
+        for (let i = 0; i <= level; i++) {
+          if (Number.isSafeInteger(expected[i]) && expected[i] !== state.definitions.get(i)?.start) starts[i] = expected[i];
+        }
+        state.starts = starts;
+        state.counters = [];
+        state.counters[level] = expected[level];
+        state.continuation = continuations.length;
+        continuations.push({ source: p.numberingId, starts });
+      }
+      if (state.continuation !== undefined) edits.push({ ...edit(p), continuation: state.continuation });
+    }
+  }
+  visit(blocks);
+  return continuations;
 }
 
 function edit(block, numberingId, level = block.numberingLevel ?? 0) {

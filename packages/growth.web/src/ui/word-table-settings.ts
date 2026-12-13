@@ -1,0 +1,304 @@
+import { wordTableStyleGallery } from './word-table-style-gallery.js';
+import { isWordTextEditable } from './word-format-controls.js';
+import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/document/docx/table-formula';
+import { button, element } from './dom.js';
+import { type Caption, type Fields, type OfficeTools, type OfficeTab, object, records, numeric, stringValue } from './office-ribbon.js';
+import type { WordSelection } from './office-workbench.js';
+import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
+
+const title:Caption = ['表格属性','Table properties'];
+const sides = [['top',['上边距（厘米）','Top (cm)']],['bottom',['下边距（厘米）','Bottom (cm)']],
+  ['left',['左边距（厘米）','Left (cm)']],['right',['右边距（厘米）','Right (cm)']]] as const;
+function cellMetrics(target:WordSelection) {
+  const table = target.table!, row = target.row!, cell = target.cell!;
+  const tableId = table.id, rowId = row.id, cellId = cell.id;
+  const metrics = target.tableMetrics;
+  const height = numeric(row.height) || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
+  const columns = metrics?.columns ?? (Array.isArray(table.columnWidths) ? table.columnWidths.map(numeric) : []);
+  const column = numeric(cell.gridColumnIndex);
+  const width = columns[column] ?? 0;
+  const setRow = (properties:Fields) => ({kind:'word.setTableRowProperties',tableId,rowId,properties});
+  const setCell = (properties:Fields) => ({kind:'word.setTableCellProperties',tableId,cellId,properties});
+  const setTable = (properties:Fields) => ({kind:'word.setTableProperties',tableId,properties});
+  const resize = (value:number) => ({kind:'word.resizeTableColumn',tableId,column,measuredColumns:columns,delta:value-width,growTable:true});
+  return {table,row,cell,height,width,column,columns,setRow,setCell,setTable,resize};
+}
+// Each column edit sees the grid produced by the preceding edit. No neighboring
+// column is used to absorb the difference when setting an explicit width.
+function columnChanges(table:Fields, columns:number[], values:Map<number,number>) {
+  const grid = columns.slice();
+  const result:Fields[] = [];
+  for (const [column, value] of values) {
+    const delta = value - grid[column]!;
+    if (Math.abs(delta)<.025) continue;
+    result.push({kind:'word.resizeTableColumn',tableId:table.id,column,measuredColumns:grid.slice(),delta,growTable:true});
+    grid[column] = value;
+  }
+  return result;
+}
+export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabled:boolean, cells:Fields[]) {
+  if (!target.row || !target.cell) return;
+  const {table,columns} = cellMetrics(target);
+  const ids = new Set(cells.map(c=>c.id));
+  const rows = records(table.rows).filter(r=>records(r.cells).some(c=>ids.has(c.id)));
+  const indices = [...new Set(cells.map(c=>numeric(c.gridColumnIndex)))];
+  const uniform = (items:number[])=>items.length && items.every(num=>cm(num)===cm(items[0]!)) ? items[0] : undefined;
+  const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,r.height]));
+  return wordCentimeters(tools,[
+    {name:['行高（厘米）','Row height (cm)'],value:uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0)),
+      update:next=>changes(rows.map(row=>({kind:'word.setTableRowProperties',tableId:table.id,rowId:row.id,
+        properties:{height:next,heightRule:row.heightRule === 'exact'?'exact':'at-least'}})))},
+    {name:['列宽（厘米）','Column width (cm)'],value:uniform(indices.map(i=>columns[i]||0)),
+      disabled:indices.some(i=>!columns[i]) || cells.some(c=>numeric(c.colSpan)>1),
+      update:next=>changes(columnChanges(table,columns,new Map(indices.map(i=>[i,next]))))},
+  ],enabled && rows.length>0 && !cells.some(c=>c.verticalMerge));
+}
+export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
+  if (!target.table || !target.cell || !target.row) return;
+  const {table,row,cell,columns,column,setTable,setCell} = cellMetrics(target);
+  const columnKey = (index:number)=>index===column?'column':'column'+index;
+  const rows = records(table.rows), index = rows.findIndex(r=>r.id === row.id);
+  const inherited = object(table.cellMargins), direct = object(object(cell.directCellProperties).margins);
+  const margins = {...inherited,...object(cell.margins)};
+  const tableWidth = object(table.width);
+  const position = object(table.floatingPosition);
+  const horizontal = object(position.horizontal), vertical = object(position.vertical), distances = object(position.distances);
+  const anchors = opt(['margin','页边距','Margin'],['page','页面','Page'],['text','文字','Text']);
+  const floating:Field[] = [
+    {key:'xBase',title:['水平基准','Horizontal anchor'],value:horizontal.anchor??'margin',options:anchors},
+    {key:'yBase',title:['垂直基准','Vertical anchor'],value:vertical.anchor??'margin',options:anchors},
+    unit('x',['水平位置（厘米）','Horizontal position (cm)'],cm(numeric(horizontal.offset)),-55,55),
+    unit('y',['垂直位置（厘米）','Vertical position (cm)'],cm(numeric(vertical.offset)),-55,55),
+    ...sides.map(([key,name])=>unit('gap'+key,['距正文'+name[0],'Text distance '+name[1]],cm(numeric(distances[key])),0,55)),
+  ];
+  const rowKey = (at:number,key:string) => at===index ? key : key+'-'+at;
+  const header = (d:Record<string,string>,at:number) => (d[rowKey(at,'header')] ?? String(!!rows[at]?.repeatHeader)) === 'true';
+  const measured = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,r.height]));
+  const visited = new Set<number>();
+  function rowFields(at:number):Field[] {
+    visited.add(at);
+    const current = rows[at]!, key = (name:string)=>rowKey(at,name);
+    const height = numeric(current.height) || measured.get(stringValue(current.id)) || 0;
+    const inactive = (d:Record<string,string>)=>d[key('specified')]!=='true';
+    return [
+      flag(key('specified'),['指定高度','Specify height'],current.height!==undefined),
+      {...unit(key('height'),[`第 ${at+1} 行高（厘米）`,`Row ${at+1} height (cm)`],cm(height),.01),disabled:inactive},
+      {key:key('rule'),title:['行高规则','Height rule'],value:current.heightRule==='exact'?'exact':'at-least',disabled:inactive,
+        options:opt(['at-least','最小值','At least'],['exact','固定值','Exact'])},
+      flag(key('split'),['允许跨页断行','Allow row to split'],!current.cantSplit),
+      flag(key('header'),['重复标题行','Repeat header'],!!current.repeatHeader,d=>
+        !header(d,at) && at>0 && !header(d,at-1) || !!current.repeatHeader && header(d,at) && at+1<rows.length && header(d,at+1)),
+    ];
+  }
+  const fixedWidth = tableWidth.type !== 'auto' && tableWidth.value!==undefined;
+  openWordSettings(tools,anchor,title,[
+    { name:['表格','Table'],fields:[
+      {key:'alignment',title:['表格对齐','Alignment'],value:table.alignment ?? 'left',
+        options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'])},
+      unit('indent',['左缩进（厘米）','Indent (cm)'],cm(numeric(table.indent))),
+      {key:'layout',title:['布局','Layout'],value:table.layout??'autofit',options:opt(['autofit','自动调整','Autofit'],['fixed','固定列宽','Fixed'])},
+      unit('cellSpacing',['单元格间距（厘米）','Cell spacing (cm)'],cm(numeric(table.cellSpacing))),
+      {key:'widthType',title:['首选宽度单位','Width unit'],value:fixedWidth ? tableWidth.type==='percent'?'percent':'point':'auto',
+        options:opt(['auto','自动','Auto'],['point','厘米','cm'],['percent','百分比','Percent'])},
+      {...unit('tableWidth',['首选宽度','Preferred width'],tableWidth.type==='percent'?tableWidth.value:cm(numeric(tableWidth.value)),.01),
+        disabled:d=>d.widthType==='auto'},
+      flag('floating',['文字环绕','Wrap text'],!!table.floatingPosition),
+    ], options:{name:['表格定位','Table positioning'],fields:floating,disabled:d=>d.floating!=='true'}},
+    { name:['表格边距','Table margins'],fields:sides.map(([key,name])=>
+      unit('default-'+key,name,cm(numeric(inherited[key])))) },
+    { name:['行','Row'],fields:[],sequence:{
+      current:index,count:rows.length,previous:['上一行','Previous row'],next:['下一行','Next row'],fields:rowFields,
+    }},
+    { name:['列','Column'],fields:[],sequence:{
+      current:column,count:columns.length,previous:['上一列','Previous column'],next:['下一列','Next column'],
+      fields:i=>[{...unit(columnKey(i),[`第 ${i+1} 列宽（厘米）`,`Column ${i+1} width (cm)`],cm(columns[i]!),.01),
+        disabled:()=>!columns[i]}],
+    }},
+    { name:['单元格','Cell'],fields:[
+      {key:'verticalAlign',title:['垂直对齐','Vertical alignment'],value:cell.verticalAlign??'top',
+        options:opt(['top','顶端','Top'],['center','居中','Center'],['bottom','底端','Bottom'])},
+      {key:'direction',title:['文字方向','Direction'],value:cell.textDirection??'lrTb',
+        options:opt(['lrTb','横向','Horizontal'],['tbRl','纵向','Vertical'],['btLr','纵向反转','Reverse vertical'])},
+    ], options:{name:['单元格选项','Cell options'],fields:[
+      flag('inherit',['与整张表格相同','Use table margins'],!Object.keys(direct).length),flag('fitText',['适应文字','Fit text'],!!cell.fitText),
+      ...sides.map(([key,name]):Field=>({...unit(key,name,cm(numeric(margins[key]))),inheritFrom:'default-'+key,disabled:d=>d.inherit==='true'})),
+    ]}},
+    { name:['替代文字','Alt text'],fields:[
+      {key:'caption',title:['标题','Title'],value:table.caption},{key:'description',title:['说明','Description'],value:table.description},
+    ]},
+  ],(d,dirty)=>{
+    const t:Fields={},c:Fields={},commands:Fields[]=[];
+    for (const key of ['alignment','layout','caption','description']) if (dirty.has(key)) t[key] = d[key]?.trim() || null;
+    for (const key of ['indent','cellSpacing']) if (dirty.has(key)) t[key] = pts(Number(d[key]));
+    const editedSides = sides.filter(([side])=>dirty.has('default-'+side));
+    if (editedSides.length) t.cellMargins = {
+      ...object(object(table.directTableProperties).cellMargins),
+      ...Object.fromEntries(editedSides.map(([side])=>[side,pts(Number(d['default-'+side]))])),
+    };
+    if (dirty.has('widthType')||dirty.has('tableWidth')) {
+      if (d.widthType !== 'auto' && Number(d.tableWidth)<=0) throw new Error(tools.label(['请输入首选宽度','Enter a preferred width']));
+      t.width = d.widthType==='auto'?{type:'auto'}:d.widthType==='percent'?{type:'percent',value:Number(d.tableWidth)}:
+        {type:'points',value:pts(Number(d.tableWidth))};
+    }
+    const rowCommands:Fields[]=[];
+    for (const at of visited) {
+      const key = (name:string)=>rowKey(at,name);
+      const r:Fields = {};
+      if (['specified','height','rule'].some(name=>dirty.has(key(name)))) {
+        r.height = d[key('specified')] === 'true' ? pts(Number(d[key('height')])) : null;
+        if (r.height!==null) r.heightRule = d[key('rule')];
+      }
+      if (dirty.has(key('split'))) r.cantSplit = d[key('split')]!=='true';
+      if (dirty.has(key('header'))) {
+        if (header(d,at) && rows.slice(0,at).some((_,n)=>!header(d,n))) {
+          throw new Error(tools.label(['请从首行开始连续设置标题行。','Repeat contiguous header rows starting at the top.']));
+        }
+        r.repeatHeader = header(d,at);
+      }
+      if (Object.keys(r).length) rowCommands.push({kind:'word.setTableRowProperties',tableId:table.id,rowId:rows[at]!.id,properties:r});
+    }
+    if (dirty.has('verticalAlign')) c.verticalAlign=d.verticalAlign;
+    if (dirty.has('direction')) c.textDirection=d.direction;
+    if (dirty.has('fitText')) c.fitText=d.fitText==='true';
+    if (dirty.has('inherit')||sides.some(([s])=>dirty.has(s))) c.margins = d.inherit==='true'?null:
+      Object.fromEntries(sides.map(([key])=>[key,dirty.has(key)?pts(Number(d[key])):numeric(margins[key])]));
+    if (dirty.has('floating') || floating.some(field=>dirty.has(field.key))) {
+      commands.push({kind:'word.positionTable',tableId:table.id,position:d.floating!=='true'?null:{
+        horizontal:d.xBase,vertical:d.yBase,x:pts(Number(d.x)),y:pts(Number(d.y)),
+        ...Object.fromEntries(sides.map(([key])=>[key,pts(Number(d['gap'+key]))])),
+      }});
+    }
+    if (Object.keys(t).length) commands.push(setTable(t));
+    commands.push(...rowCommands);
+    if (Object.keys(c).length) commands.push(setCell(c));
+    const widths = new Map<number,number>();
+    columns.forEach((_,i)=>{ if (dirty.has(columnKey(i))) widths.set(i,pts(Number(d[columnKey(i)]))) });
+    commands.push(...columnChanges(table,columns,widths));
+    if (commands.length) return changes(commands);
+  },undefined,restore);
+}
+
+export function tableFormPreview(describe:(fields:Record<string,string>)=>{message:string;valid:boolean}) {
+  return (form:HTMLFormElement,read:()=>Record<string,string>)=>{
+    const accept = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const summary = element('output','word-table-form-preview');
+    summary.setAttribute('aria-live','polite');
+    accept.before(summary);
+    const update = ()=>{
+      const {message,valid}=describe(read());
+      summary.textContent=message;
+      summary.toggleAttribute('data-invalid',!valid);
+      accept.disabled=!valid;
+    };
+    form.addEventListener('input',update);
+    form.addEventListener('change',update);
+    update();
+    return ()=>{form.removeEventListener('input',update);form.removeEventListener('change',update)};
+  };
+}
+
+export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fields,readOnly:boolean) {
+  const paragraphId = stringValue(target.paragraph?.id);
+  const table = target.table!;
+  const fields = records(word.fields).filter(field=>field.paragraphId===paragraphId && /^\s*=/u.test(stringValue(field.instruction)));
+  const existing = fields[0];
+  const available = paragraphId && !readOnly && fields.length<2 && !existing?.locked;
+  const compute = (instruction:string) => {
+    const result = wordTableFormula([table],paragraphId,instruction);
+    if (result===undefined) throw new Error(tools.label(['请检查函数、计算方向及数值。合并单元格无法按方向计算。','Check the formula, direction and numeric cells. Merged ranges cannot be calculated.']));
+    return existing ? {kind:'word.updateField',fieldId:existing.id,instruction,result}
+      : {kind:'word.insertField',paragraphId,offset:target.end??0,representation:'simple',instruction,result};
+  };
+  const ops = ['SUM','AVERAGE','MAX','MIN','COUNT','SUM'];
+  const names = ['求和','平均值','最大值','最小值','计数','人民币大写'];
+  const preferred = wordTableFormula([table],paragraphId,'=SUM(ABOVE)')!==undefined ? 'ABOVE'
+    : wordTableFormula([table],paragraphId,'=SUM(LEFT)')!==undefined?'LEFT':'ABOVE';
+  const base = stringValue(existing?.instruction) || '=SUM('+preferred+')';
+  const format = base.match(/\\#\s*"([^"]+)"|\\\*\s*DBNUM2/iu);
+  const expression=(d:Record<string,string>)=>(d.formula??'').trim() +
+    (!d.number?'':d.number==='DBNUM2'?' \\* DBNUM2':' \\# "'+d.number+'"');
+  const preview=tableFormPreview(d=>{
+    const info=wordTableFormulaDetails([table],paragraphId,expression(d));
+    if (!info) return {valid:false,message:tools.label(['请检查公式和方向。合并单元格不支持按方向计算。','Check the formula and direction. Merged cells are unsupported.'])};
+    const {range,target,numeric,blank,text,result}=info;
+    const empty=tools.label(['无可用数值','No numeric result']);
+    const counts=tools.label(['数值 '+numeric+'，跳过空白 '+blank+'、文本 '+text,
+      numeric+' numeric, skipped '+blank+' blanks and '+text+' text cells']);
+    return {valid:result!==undefined,message:(range||'∅')+' → '+target+'   '+(result??empty)+'\n'+counts};
+  });
+  const quick=wordTableFormulaDetails([table],paragraphId,'=SUM('+preferred+')');
+  return tools.group(['计算','Calculate'],tools.form(['表格公式','Table formula'],'function-square',[
+    {id:'formula',label:['公式','Formula'],value:base.split('\\')[0]?.trim()},
+    {id:'number',label:['数字格式','Number format'],value:format?.[1]??(format?'DBNUM2':''),
+      options:opt(['','常规','General'],['0','整数','Integer'],['0.00','0.00','0.00'],['#,##0.00','#,##0.00','#,##0.00'],['DBNUM2','人民币大写','RMB in words'])},
+  ],available ? d=>compute(expression(d)):undefined,'position',preview),
+  tools.menu(['快速计算','Quick calculation'],'sigma',available?ops.map((op,i)=>({
+    label:tools.label([names[i]!,op])+' ('+preferred+')',
+    shortcut:quick?.range ? quick.range+' → '+quick.target : undefined,
+    disabled: !quick || (!quick.numeric && op!=='COUNT'),
+    disabledReason:tools.label(['此方向没有可用于该计算的数值','No usable numbers in this direction']),
+    run:()=>tools.app.act(()=>tools.dispatch(compute('='+op+'('+preferred+')'+(i===5?' \\* DBNUM2':'')))),
+  })):[]));
+}
+
+export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:Fields, readOnly:boolean, tab:OfficeTab):OfficeTab {
+  const table = target.table!;
+  const selected = target.cell;
+  const diagonal = (name:string) => {
+    const borders = {...object(selected?.borders)};
+    delete borders.diagonalDown; delete borders.diagonalUp;
+    if (name !== 'none') borders[name]={style:'single',size:.5,color:'#555555'};
+    return selected && !readOnly ? {kind:'word.setTableCellProperties',tableId:table.id,cellId:selected.id,properties:{borders}}:undefined;
+  };
+  const blocks = records(selected?.blocks);
+  const labels = tools.action(['编辑斜线表头','Edit diagonal header'],'pencil',anchor=>{
+    const {height,width,setRow,resize} = cellMetrics(target);
+    const top = stringValue(blocks[0]?.text), bottom = stringValue(blocks[1]?.text);
+    const direction = object(selected?.borders).diagonalUp ? 'diagonalUp' : 'diagonalDown';
+    openWordSettings(tools,anchor,['编辑斜线表头','Edit diagonal header'],[{
+      name:['方向和文字','Direction and labels'], fields:[
+        {key:'direction',title:['斜线方向','Direction'],value:direction,options:opt(
+          ['diagonalDown','左上至右下','Top left to bottom right'],['diagonalUp','左下至右上','Bottom left to top right'])},
+        {key:'top',title:['上侧文字','Upper label'],value:top},
+        {key:'bottom',title:['下侧文字','Lower label'],value:bottom},
+        unit('height',['行高（厘米）','Height (cm)'],cm(height),.1,55),
+        {...unit('width',['列宽（厘米）','Width (cm)'],cm(width),.1,55),disabled:()=>numeric(selected?.colSpan)>1 || !width},
+      ],
+    }],(d,dirty)=>{
+      const down = d.direction === 'diagonalDown';
+      const commands:Fields[] = [diagonal(d.direction!)!];
+      if (dirty.has('height')) commands.push(setRow({height:pts(Number(d.height)),heightRule:'at-least'}));
+      if (dirty.has('width')) commands.push(resize(pts(Number(d.width))));
+      const first = blocks[0]!.id;
+      function label(paragraphId:unknown, before:string, after:string, right:boolean) {
+        if (before !== after) commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:before.length,text:after});
+        commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{alignment:right?'right':'left'}});
+      }
+      label(first,top,d.top!,down);
+      if (blocks[1] || d.bottom) {
+        const second = blocks[1]?.id ?? 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
+        if (!blocks[1]) commands.push({kind:'word.splitAtSelection',paragraphId:first,startOffset:d.top!.length,endOffset:d.top!.length,newParagraphId:second});
+        label(second,bottom,d.bottom!,!down);
+      }
+      return changes(commands);
+    }, (node,d)=>{
+      const cell = element('div','word-diagonal-header-preview');
+      const scale = Math.min(38,290 / (Number(d.width)||1),120 / (Number(d.height)||1));
+      cell.style.width = Math.max(48,Number(d.width)*scale)+'px';
+      cell.style.height = Math.max(44,Number(d.height)*scale)+'px';
+      cell.dataset.direction = d.direction;
+      cell.append(element('span','',d.top),element('span','',d.bottom));
+      node.replaceChildren(cell);
+    });
+  },{disabled:readOnly || !target.row || !selected || !!target.cellRange || !blocks.length || blocks.length>2 ||
+    blocks.some(p=>p.type!=='paragraph' || !isWordTextEditable(records(p.runs)))});
+  return {...tools.tab('table-style',['表格样式','Table styles'],
+    wordTableStyleGallery(tools,word,table,readOnly),
+    ...tab.groups.filter(g=>g.caption===tools.label(['边框工具','Border tools'])||g.caption===tools.label(['单元格','Cell'])),
+    tools.group(['表头','Header'],tools.menu(['斜线表头','Diagonal header'],'slash',[
+      tools.item(['左上至右下','Top left to bottom right'],diagonal('diagonalDown')),
+      tools.item(['左下至右上','Bottom left to top right'],diagonal('diagonalUp')),
+      tools.item(['移除斜线','Remove diagonal'],diagonal('none')),
+    ]),labels),
+  ),contextual:true};
+}

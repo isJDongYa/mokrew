@@ -7,6 +7,8 @@ export function wordObjectPane(items: WordObjectItem[], selected: string | undef
   label: (caption: Caption) => string;
   select: (id: string, additive: boolean) => void;
   grouped?: readonly string[];
+  children?:(item:WordObjectItem)=>{id:string;name:string;selected:boolean}[];
+  selectChild?:(id:string,member:string,additive:boolean)=>void;
   visibility: (item: WordObjectItem) => void;
   reorder?: (id: string, target: string, above: boolean) => void;
 }): HTMLElement {
@@ -64,6 +66,16 @@ export function wordObjectPane(items: WordObjectItem[], selected: string | undef
     row.append(grip, name, visibility, locked);
     rows.set(row, item);
     list.append(row);
+    for(const child of options.children?.(item)??[]){
+      const sub=element('li','word-object-child');
+      const name=button(child.name,event=>options.selectChild?.(item.id,child.id,event.metaKey||event.ctrlKey||event.shiftKey),'corner-down-right');
+      name.append(element('span','',child.name));
+      name.dataset.wordObjectChild=child.id;
+      name.setAttribute('aria-pressed',String(child.selected));
+      name.disabled=item.hidden || item.locked;
+      sub.append(name);
+      list.append(sub);
+    }
   }
   list.addEventListener('pointermove', event => {
     if (!drag || drag.id !== event.pointerId) return;

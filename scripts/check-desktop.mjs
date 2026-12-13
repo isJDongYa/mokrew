@@ -203,6 +203,150 @@ try {
       paperCaretBoundaries: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperCaretBoundaries'],
       paperGlyphHits: ['./check-docx-visual-desktop.mjs', 'paperGlyphHitFixtures', 'checkDocxPaperGlyphHits'],
       paperKeyboardLines: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperKeyboardLines'],
+      localClipboard: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxLocalClipboard'],
+      localLayout: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxLocalLayout'],
+      localSettings: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxLocalSettings'],
+      localTable: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalTable'],
+      localNavigation: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalNavigation'],
+      localNumber: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalNumber'],
+      localOutline: ['./check-docx-visual-desktop.mjs', 'paperHeadingTreeFixtures', 'checkDocxLocalOutline'],
+      localReferences: ['./check-docx-visual-desktop.mjs', 'paperHeadingTreeFixtures', 'checkDocxLocalReferences'],
+      localLists: ['./check-docx-visual-desktop.mjs', 'paperListFixtures', 'checkDocxLocalLists'],
+      localRegionPaste: ['./check-docx-visual-desktop.mjs', 'localPasteFixtures', 'checkDocxLocalRegionPaste'],
+      localReview: ['./check-docx-visual-desktop.mjs', 'localReviewFixtures', 'checkDocxLocalReview'],
+      localTypography: ['./check-docx-visual-desktop.mjs', 'localTypographyFixtures', 'checkDocxLocalTypography'],
+      localSections: ['./check-docx-visual-desktop.mjs', 'localSectionFixtures', 'checkDocxLocalSections'],
+      localTableStructure: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalTableStructure'],
+      localHandbook: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalHandbook'],
+      localCalculate: ['./check-docx-visual-desktop.mjs', 'paperCellEditingFixtures', 'checkDocxLocalCalculate'],
+      localNotes: ['./check-docx-visual-desktop.mjs', 'paperNoteFixtures', 'checkDocxLocalNotes'],
+      localCaption: ['./check-docx-visual-desktop.mjs', 'paperNoteFixtures', 'checkDocxLocalCaption'],
+      localPages: ['./check-docx-visual-desktop.mjs', 'paperInsertFixtures', 'checkDocxLocalPages'],
+      localSymbol: ['./check-docx-visual-desktop.mjs', 'paperInsertFixtures', 'checkDocxLocalSymbol'],
+      localFinal: ['./check-docx-visual-desktop.mjs', 'paperInsertFixtures', 'checkDocxLocalFinal'],
+      localSplit: ['./check-docx-visual-desktop.mjs', 'localOutlineFixtures', 'checkDocxLocalSplit'],
+      localSideBySide: ['./check-docx-visual-desktop.mjs', 'localCompareFixtures', 'checkDocxLocalSideBySide'],
+      localFloatingSettings: ['./check-docx-visual-desktop.mjs', 'paperFloatingTableMoveFixtures', 'checkDocxLocalFloatingSettings'],
+      localPagePaint: ['./check-docx-visual-desktop.mjs', 'localPagePaintFixtures', 'checkDocxLocalPagePaint'],
+      localDeleteScope: ['./check-docx-visual-desktop.mjs', 'paperCommentCardFixtures', 'checkDocxLocalDeleteScope'],
+      localVisibleReview: ['./check-docx-visual-desktop.mjs', 'localReviewFixtures', 'checkDocxLocalVisibleReview'],
+      localReviewOrientation: ['./check-docx-visual-desktop.mjs', 'paperReviewNavigationFixtures', 'checkDocxLocalReviewOrientation'],
+      localProofing: ['./check-docx-visual-desktop.mjs', 'paperSpellingFixtures', 'checkDocxLocalProofing'],
+      localProtectionModes: ['./check-docx-visual-desktop.mjs', 'paperPermissionFixtures', 'checkDocxLocalProtectionModes'],
+      localIndexEntries: ['./check-docx-visual-desktop.mjs', 'localIndexFixtures', 'checkDocxLocalIndexEntries'],
+      localNoteScope: ['./check-docx-visual-desktop.mjs', 'localNumberedNoteFixtures', 'checkDocxLocalNoteScope'],
+      localDiagramNode: ['./check-docx-visual-desktop.mjs', 'localNodeFixtures', 'checkDocxLocalDiagramNode'],
+      localCaptionOrder: ['./check-docx-visual-desktop.mjs', 'paperNoteFixtures', 'checkDocxLocalCaptionOrder'],
+      localCrossModes: ['./check-docx-visual-desktop.mjs', 'paperNoteFixtures', 'checkDocxLocalCrossModes'],
+      localCrossNumbers: ['./check-docx-visual-desktop.mjs', 'localNumberReferenceFixtures', 'checkDocxLocalCrossNumbers'],
+      localCompositionFocus: ['./check-docx-visual-desktop.mjs', 'localCompositionFocusFixtures', 'checkDocxLocalCompositionFocus'],
+      localImeReflow: ['./check-docx-visual-desktop.mjs', 'localImeReflowFixtures', 'checkDocxLocalImeReflow'],
+      localCompositionCommands: ['./check-docx-visual-desktop.mjs', 'localTypographyFixtures', 'checkDocxLocalCompositionCommands'],
+      localHorizontalIme: ['./check-docx-visual-desktop.mjs', 'paperLinkedBoxFixtures', 'checkDocxLocalHorizontalIme'],
+      localWriting: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalWriting'],
+      localHeader: ['./check-docx-visual-desktop.mjs', 'paperInsertFixtures', 'checkDocxLocalHeader'],
+      localPicture: ['./check-docx-visual-desktop.mjs', 'paperPictureFixtures', 'checkDocxLocalPicture'],
+      localMixedFace: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalMixedFace'],
+      localCjk: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalCjk'],
+      localGrid: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalGrid'],
+      localParagraphs: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalParagraphs'],
+      localLines: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalLines'],
+      localGoContents: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalGoContents'],
+      localImport: ['./check-docx-visual-desktop.mjs', 'paperImportFixtures', 'checkDocxLocalImport'],
+      localPins: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalPins'],
+      localZoom: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalZoom'],
+      localCell: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalCell'],
+      localTransfer: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalTransfer'],
+      localEquation: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalEquation'],
+      localMathGallery: ['./check-docx-visual-desktop.mjs', 'paperEquationSlotFixtures', 'checkDocxLocalMathGallery'],
+      localDrag: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalDrag'],
+      localUnits: ['./check-docx-visual-desktop.mjs', 'localParagraphFixtures', 'checkDocxLocalUnits'],
+      localVertical: ['./check-docx-visual-desktop.mjs', 'localPasteFixtures', 'checkDocxLocalVertical'],
+      localGrips: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalGrips'],
+      localFindFlags: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxLocalFindFlags'],
+      localNoteMark: ['./check-docx-visual-desktop.mjs', 'paperNoteFixtures', 'checkDocxLocalNoteMark'],
+      localFindSpecial: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxLocalFindSpecial'],
+      localGuardedReplace: ['./check-docx-visual-desktop.mjs', 'paperPermissionFixtures', 'checkDocxLocalGuardedReplace'],
+      localGripStyles: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalGripStyles'],
+      localSeamGrips: ['./check-docx-visual-desktop.mjs', 'localParagraphFixtures', 'checkDocxLocalSeamGrips'],
+      localPlace: ['./check-docx-visual-desktop.mjs', 'paperInlineObjectFixtures', 'checkDocxLocalPlace'],
+      localCropTop: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalCropTop'],
+      localGroupParts: ['./check-docx-visual-desktop.mjs', 'paperShapeHitFixtures', 'checkDocxLocalGroupParts'],
+      localPermissionTools: ['./check-docx-visual-desktop.mjs', 'paperPermissionFixtures', 'checkDocxLocalPermissionTools'],
+      localNarrow: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalNarrow'],
+      localSpacing: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalSpacing'],
+      localUpdateStyle: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalUpdateStyle'],
+      localCountMargins: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalCountMargins'],
+      localScripts: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxLocalScripts'],
+      localClear: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalClear'],
+      localCutPaths: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxLocalCutPaths'],
+      localCombined: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalCombined'],
+      localSizes: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalSizes'],
+      localTableStyles: ['./check-docx-visual-desktop.mjs', 'localTableStyleFixtures', 'checkDocxLocalTableStyles'],
+      localTableSizes: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalTableSizes'],
+      localLayoutDialog: ['./check-docx-visual-desktop.mjs', 'paperTableMoveScopeFixtures', 'checkDocxLocalLayoutDialog'],
+      localBreakRules: ['./check-docx-visual-desktop.mjs', 'localParagraphFixtures', 'checkDocxLocalBreakRules'],
+      localPagePositions: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalPagePositions'],
+      localContexts: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalContexts'],
+      localOutlineReturn: ['./check-docx-visual-desktop.mjs', 'localOutlineFixtures', 'checkDocxLocalOutlineReturn'],
+      localSpecialClipboard: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxLocalSpecialClipboard'],
+      localClipboardList: ['./check-docx-visual-desktop.mjs', 'localClipboardListFixtures', 'checkDocxLocalClipboardList'],
+      localOverlayModes: ['./check-docx-visual-desktop.mjs', 'localOverlayFixtures', 'checkDocxLocalOverlayModes'],
+      localNavigationEdit: ['./check-docx-visual-desktop.mjs', 'localNavigationEditFixtures', 'checkDocxLocalNavigationEdit'],
+      localCjkBreaks: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalCjkBreaks'],
+      localRibbonHome: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalRibbonHome'],
+      localRibbonPage: ['./check-docx-visual-desktop.mjs', 'localSectionFixtures', 'checkDocxLocalRibbonPage'],
+      localRibbonPicture: ['./check-docx-visual-desktop.mjs', 'paperPictureFixtures', 'checkDocxLocalRibbonPicture'],
+      localPictureEdges: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalPictureEdges'],
+      localTablePager: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalTablePager'],
+      localRibbonFocus: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalRibbonFocus'],
+      localLinkSelection: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalLinkSelection'],
+      localTableRange: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalTableRange'],
+      localQuickPreview: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalQuickPreview'],
+      localKeyboardMenus: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxLocalKeyboardMenus'],
+      localSearchOrigins: ['./check-docx-visual-desktop.mjs', 'localSearchOrigins', 'checkDocxLocalSearchOrigins'],
+      localIrregularRanges: ['./check-docx-visual-desktop.mjs', 'localIrregularTables', 'checkDocxLocalIrregularRanges'],
+      localUnequalColumns: ['./check-docx-visual-desktop.mjs', 'paperSectionColumnFixtures', 'checkDocxLocalUnequalColumns'],
+      localControlBoundaries: ['./check-docx-visual-desktop.mjs', 'localBoundaryFixtures', 'checkDocxLocalControlBoundaries'],
+      localListRanges: ['./check-docx-visual-desktop.mjs', 'paperListFixtures', 'checkDocxLocalListRanges'],
+      localCrossTargets: ['./check-docx-visual-desktop.mjs', 'localTargetFixtures', 'checkDocxLocalCrossTargets'],
+      localWholePages: ['./check-docx-visual-desktop.mjs', 'localWholeFixtures', 'checkDocxLocalWholePages'],
+      localObjectAnchors: ['./check-docx-visual-desktop.mjs', 'paperFloatingFixtures', 'checkDocxLocalObjectAnchors'],
+      localContentsPreview: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalContentsPreview'],
+      localFooterLinks: ['./check-docx-visual-desktop.mjs', 'localWholeFixtures', 'checkDocxLocalFooterLinks'],
+      localCropPositions: ['./check-docx-visual-desktop.mjs', 'localCropFixtures', 'checkDocxLocalCropPositions'],
+      localGridModes: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalGridModes'],
+      localCellLayout: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalCellLayout'],
+      localTransposePreview: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalTransposePreview'],
+      localContentsScope: ['./check-docx-visual-desktop.mjs', 'paperHeadingTreeFixtures', 'checkDocxLocalContentsScope'],
+      localFontDiscovery: ['./check-docx-visual-desktop.mjs', 'localTypographyFixtures', 'checkDocxLocalFontDiscovery'],
+      localFontSources: ['./check-docx-visual-desktop.mjs', 'localFontSourceFixtures', 'checkDocxLocalFontSources'],
+      localCleanSelection: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalCleanSelection'],
+      localCleanBoundaries: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalCleanBoundaries'],
+      localHeaderHeights: ['./check-docx-visual-desktop.mjs', 'paperTableScrollFixtures', 'checkDocxLocalHeaderHeights'],
+      localCellInheritance: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalCellInheritance'],
+      localAutoFitWidths: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalAutoFitWidths'],
+      localSortRows: ['./check-docx-visual-desktop.mjs', 'paperCellEditingFixtures', 'checkDocxLocalSortRows'],
+      localFormulaScope: ['./check-docx-visual-desktop.mjs', 'paperCellEditingFixtures', 'checkDocxLocalFormulaScope'],
+      localTransferEdges: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalTransferEdges'],
+      localGuardedCollection: ['./check-docx-visual-desktop.mjs', 'paperCollectedRangeFixtures', 'checkDocxLocalGuardedCollection'],
+      localReplacementRevision: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxLocalReplacementRevision'],
+      localFindStories: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxLocalFindStories'],
+      localGoToAnchors: ['./check-docx-visual-desktop.mjs', 'localGoToFixtures', 'checkDocxLocalGoToAnchors'],
+      localTablePen: ['./check-docx-visual-desktop.mjs', 'localTableStyleFixtures', 'checkDocxLocalTablePen'],
+      localCellDirections: ['./check-docx-visual-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxLocalCellDirections'],
+      localSeparatorMenu: ['./check-docx-visual-desktop.mjs', 'paperInsertFixtures', 'checkDocxLocalSeparatorMenu'],
+      localMirrorSpreads: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalMirrorSpreads'],
+      localStoryFocus: ['./check-docx-visual-desktop.mjs', 'paperStoryFixtures', 'checkDocxLocalStoryFocus'],
+      localPictureReplace: ['./check-docx-visual-desktop.mjs', 'paperInlineObjectFixtures', 'checkDocxLocalPictureReplace'],
+      localBoxLayers: ['./check-docx-visual-desktop.mjs', 'paperLinkedBoxFixtures', 'checkDocxLocalBoxLayers'],
+      localShapePlacement: ['./check-docx-visual-desktop.mjs', 'paperShapeAdjustmentFixtures', 'checkDocxLocalShapePlacement'],
+      localOutlineChapters: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalOutlineChapters'],
+      localOutlineContents: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalOutlineContents'],
+      localPrintGuides: ['./check-docx-visual-desktop.mjs', 'paperFormatFixtures', 'checkDocxLocalPrintGuides'],
+      localEquationCaption: ['./check-docx-visual-desktop.mjs', 'localObjectCaptionFixtures', 'checkDocxLocalEquationCaption'],
+      localDateFields: ['./check-docx-visual-desktop.mjs', 'localDateFieldFixtures', 'checkDocxLocalDateFields'],
+      localBuildingBlocks: ['./check-docx-visual-desktop.mjs', 'localGalleryFixtures', 'checkDocxLocalBuildingBlocks'],
       paperPasteResult: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperPasteResult'],
       paperGraphemes: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperGraphemes'],
       paperLigature: ['./check-docx-visual-desktop.mjs', 'paperVisualFixtures', 'checkDocxPaperLigature'],
@@ -1015,12 +1159,16 @@ try {
   const desktopPid = launchedPid ?? child.pid;
   child.stderr.on('data', chunk => { logs = (logs + chunk).slice(-2300) });
   const marker = join(profile, 'DevToolsActivePort');
-  const port = await until(() => existsSync(marker) && readFileSync(marker, 'utf8').split(/\r?\n/)[0], 'Desktop debugging port');
-  const http = 'http://127.0.0.1:' + port;
-  const page = await until(async () => (await fetch(http + '/json/list', { signal: AbortSignal.timeout(1000) }).then(res => res.json()))
-    .find(page => page.type === 'page' && page.url === host.address.url + '/'), 'Electron window on the existing runtime');
-  socket = new WebSocket(page.webSocketDebuggerUrl);
-  await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
+  async function connectDesktop() {
+    const port = await until(() => existsSync(marker) && readFileSync(marker, 'utf8').split(/\r?\n/)[0], 'Desktop debugging port');
+    const http = 'http://127.0.0.1:' + port;
+    const page = await until(async () => (await fetch(http + '/json/list', { signal: AbortSignal.timeout(1000) }).then(res => res.json()))
+      .find(page => page.type === 'page' && page.url === host.address.url + '/'), 'Electron window on the existing runtime');
+    socket = new WebSocket(page.webSocketDebuggerUrl);
+    await once(socket, 'open', { signal: AbortSignal.timeout(8000) });
+    return http;
+  }
+  const http = await connectDesktop();
   let id = 0;
   const call = (method, params) => {
     const request = ++id;
@@ -1211,7 +1359,27 @@ try {
     || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
-    for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
+    // Restart only the isolated DOCX test client. The runtime and temporary user profile stay the same.
+    const restartDocxWindow = async () => {
+      assert.ok(docxScenarioOnly && !launchServices && child?.pid);
+      const pid = child.pid;
+      socket.close();
+      const stopped = once(child, 'exit', { signal: AbortSignal.timeout(10000) });
+      child.kill('SIGTERM');
+      await stopped;
+      rmSync(marker, { force: true });
+      child = spawn(program, args, { env: environment, stdio: ['ignore','ignore','pipe'] });
+      child.stderr.on('data', chunk => { logs = (logs + chunk).slice(-2300) });
+      assert.notEqual(child.pid, pid);
+      await connectDesktop();
+      await until(() => evaluate('Boolean(window.mokrew && document.querySelector("#activity [data-rail-view=files]"))'),
+        'isolated DOCX client restarted with the original profile');
+      if (!await evaluate('Boolean(' + ui('#activity [data-rail-view=files][aria-pressed=true]') + ')')) {
+        await hit('restore fixture tree', '#activity [data-rail-view="files"]');
+      }
+      await until(() => evaluate('Boolean(' + ui('.file-row') + ')'), 'restored DOCX sample list');
+    };
+    for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument, restartDocxWindow,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, mousePoint, ui, mediaFixture, waitForForm, readable, workspace, gridValue, tree, desktopPid, debugHttp: http,
       pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder });

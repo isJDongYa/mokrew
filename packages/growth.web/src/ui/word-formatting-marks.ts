@@ -154,7 +154,12 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
         const sectionId = node.dataset.wordSectionBreakBefore;
         if (sectionId !== undefined) {
           const box = kind ? new DOMRect(bounds.x, bounds.y - 13, bounds.width, bounds.height) : bounds;
-          place('section', options.label(['分节符', 'Section break']), box, undefined, sectionId ? { sectionId } : undefined);
+          const start=node.dataset.wordSectionStart;
+          const title=options.label(start==='continuous'?['分节符（连续）','Section break (continuous)']:
+            start==='oddPage'?['分节符（奇数页）','Section break (odd page)']:
+            start==='evenPage'?['分节符（偶数页）','Section break (even page)']:
+            ['分节符（下一页）','Section break (next page)']);
+          place('section', title, box, undefined, sectionId ? { sectionId } : undefined);
         }
       }
       for (const paragraph of page.querySelectorAll<HTMLElement>('p[data-paragraph]')) {

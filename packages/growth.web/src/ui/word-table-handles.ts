@@ -55,7 +55,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
   handles.contentEditable = 'false';
   const move = button(options.label(['选择或移动表格', 'Select or move table']), event => {
     if (!event.detail && hover) { selectTable(hover); options.selectionFinished() }
-  }, 'move');
+  }, 'grip-vertical');
   const resize = button(options.label(['调整整表尺寸', 'Resize entire table']), () => {});
   resize.textContent = '';
   move.dataset.wordTableHandle = 'move';

@@ -96,7 +96,7 @@ export async function checkDocxTableLayout({
 
   const fit = async option => {
     await tool('自动调整');
-    await hit(option, '[role=menuitem][aria-label="' + option + '"]');
+    await hit(option, '[role=menuitemradio][aria-label="' + option + '"]');
   };
   await select('Task name');
   await fit('根据内容调整');

@@ -9,13 +9,16 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
   const byRegion = !event.altKey && (mac && event.metaKey && !event.ctrlKey && ['ArrowUp', 'ArrowDown'].includes(event.key)
     || !mac && event.ctrlKey && !event.metaKey && startEnd);
   const byCharacter = horizontal && !event.altKey && !event.ctrlKey && !event.metaKey;
-  if (!byLine && !byRegion && !byCharacter) return;
+  const vertical = ['ArrowUp','ArrowDown'].includes(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey;
+  if (!byLine && !byRegion && !byCharacter && !vertical) return;
   const document = root.ownerDocument;
   const selection = document.getSelection();
   const focus = selection?.focusNode;
   const element = focus instanceof Element ? focus : focus?.parentElement;
   const owner = element?.closest<HTMLElement>('[data-word-paper-text]');
-  if (!owner || !focus || !selection || !root.contains(owner) || byCharacter && !selection.isCollapsed && !event.shiftKey) return;
+  if (!owner || !focus || !selection || !root.contains(owner)) return;
+  if (!byRegion && owner.closest('.word-text-box-story')) return moveInsideBox(root,owner,selection,event,byLine);
+  if (vertical || byCharacter && !selection.isCollapsed && !event.shiftKey) return;
   const special = '[data-word-story], .word-page-notes, [data-word-graphic], .word-paper-control';
   if (byLine) {
     selection.modify(event.shiftKey ? 'extend' : 'move', event.key === 'End' || event.key === 'ArrowRight' ? 'forward' : 'backward', 'lineboundary');
@@ -54,6 +57,58 @@ export function moveWordPaperBoundary(root: HTMLElement, event: KeyboardEvent): 
   const target = index >= 0 ? candidates[index + (forward ? 1 : -1)] : undefined;
   if (!target || target.closest('.office-page') === page && target.closest('.word-column') === owner.closest('.word-column')) return;
   return moveTo(root, selection, target, forward ? wordFragmentStart(target) : wordFragmentEnd(target), event);
+}
+
+// Chromium can treat an inline text box as one object and jump to the body on ArrowRight.
+function moveInsideBox(root: HTMLElement, owner: HTMLElement, selection: Selection, event: KeyboardEvent, byLine: boolean) {
+  const style = getComputedStyle(owner);
+  const vertical = style.writingMode.startsWith('vertical');
+  const horizontal = event.key === 'ArrowRight' || event.key === 'ArrowLeft';
+  const alongText = horizontal !== vertical;
+  const reversed = owner.closest<HTMLElement>('.word-text-box-story')?.dataset.wordTextDirection === 'vert270';
+  const increasing = horizontal ? (event.key === 'ArrowRight') !== (vertical ? style.writingMode === 'vertical-rl' : style.direction === 'rtl')
+    : event.key === 'ArrowDown';
+  const forward = byLine ? event.key === 'End' || event.key === 'ArrowRight' : increasing !== reversed;
+  const point = wordPaperPoint(root,selection.focusNode!,selection.focusOffset);
+  if (!point) return;
+  if (!byLine && !event.shiftKey && !selection.isCollapsed) {
+    if (forward) selection.collapseToEnd(); else selection.collapseToStart();
+    event.preventDefault();
+    const focus = selection.focusNode!;
+    const target = (focus instanceof Element ? focus : focus.parentElement)?.closest<HTMLElement>('[data-word-paper-text]') ?? owner;
+    revealCaret(root,target,focus,selection.focusOffset);
+    return target;
+  }
+  const start = wordFragmentStart(owner);
+  const end = wordFragmentEnd(owner);
+  if (alongText && !byLine) {
+    const offset = point.offset - start;
+    const segment = new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(owner.textContent ?? '')
+      .containing(forward ? offset : offset - 1);
+    if (segment) return moveTo(root,selection,owner,start + segment.index + (forward ? segment.segment.length : 0),event);
+  } else {
+    const anchor = selection.anchorNode!, original = selection.focusNode!;
+    const from = selection.anchorOffset, to = selection.focusOffset;
+    selection.modify(event.shiftKey ? 'extend' : 'move',forward ? 'forward' : 'backward',byLine ? 'lineboundary' : 'line');
+    const focus = selection.focusNode;
+    const next = (focus instanceof Element ? focus : focus?.parentElement)?.closest<HTMLElement>('[data-word-paper-text]');
+    if (focus && next && owner.closest('.word-text-box-story')?.contains(next)) {
+      event.preventDefault();
+      revealCaret(root,next,focus,selection.focusOffset);
+      return next;
+    }
+    selection.setBaseAndExtent(anchor,from,original,to);
+    if (byLine) return moveTo(root,selection,owner,forward ? end : start,event);
+  }
+  const box = owner.closest<HTMLElement>('[data-word-text-box]');
+  if (!box) return;
+  const link = box.dataset.textBoxStory;
+  const frames = link === undefined ? [box] : [...root.querySelectorAll<HTMLElement>('[data-text-box-story="'+CSS.escape(link)+'"]')]
+    .sort((a,b)=>Number(a.dataset.textBoxSequence)-Number(b.dataset.textBoxSequence));
+  const rows = frames.flatMap(frame=>[...frame.querySelectorAll<HTMLElement>('[data-word-paper-text]')]);
+  const next = rows[rows.indexOf(owner) + (forward ? 1 : -1)];
+  if (next) return moveTo(root,selection,next,forward ? wordFragmentStart(next) : wordFragmentEnd(next),event);
+  return moveTo(root,selection,owner,forward ? end : start,event);
 }
 
 function moveTo(root: HTMLElement, selection: Selection, target: HTMLElement, offset: number, event: KeyboardEvent): HTMLElement {

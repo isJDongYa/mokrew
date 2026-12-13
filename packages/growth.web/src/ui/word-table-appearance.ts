@@ -37,11 +37,22 @@ export function wordTableGap(count: unknown, preferredWidth: unknown): HTMLTable
 }
 
 export function wordTableCellContent(cellNode: HTMLTableCellElement, cell: Fields, children: HTMLElement[]): void {
+  const width = object(cell.width);
+  if (width.type === 'percent' && numeric(width.value) > 0) cellNode.style.width = numeric(width.value) + '%';
   const margins = object(cell.margins);
   for (const side of ['top', 'right', 'bottom', 'left']) {
     const padding = points(margins[side]);
     if (padding) cellNode.style.setProperty('padding-' + side, padding);
   }
+  const diagonals = [['diagonalDown','top right'],['diagonalUp','bottom right']].flatMap(([name, corner])=>{
+    const line = object(object(cell.borders)[name!]);
+    if (!line.style || line.style === 'nil' || line.style === 'none') return [];
+    const weight = Math.max(.25,numeric(line.size)/2);
+    const ink = typeof line.color === 'string' && /^#?[0-9a-f]{6}$/iu.test(line.color) ? '#' + line.color.replace('#','') : 'currentColor';
+    return ['linear-gradient(to '+corner+',transparent calc(50% - '+weight+'pt),'+ink+' 50%,transparent calc(50% + '+weight+'pt))'];
+  });
+  if (diagonals.length) cellNode.style.backgroundImage = diagonals.join(',');
+  if (cell.fitText) cellNode.style.overflowWrap = 'anywhere';
   if (cell.verticalAlign === 'center') cellNode.style.verticalAlign = 'middle';
   else if (cell.verticalAlign === 'bottom' || cell.verticalAlign === 'top') cellNode.style.verticalAlign = cell.verticalAlign;
   if (typeof cell.textDirection === 'string') cellNode.dataset.wordTextDirection = cell.textDirection;

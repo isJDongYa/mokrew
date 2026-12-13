@@ -23,7 +23,7 @@ export async function checkDocxMailMerge(context) {
   const ready = (selector, label) => until(() => evaluate('Boolean(' + ui(selector) + ')'), label);
   const waitFrame = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   const chooseMailings = async () => {
-    await hit('Edit the native DOCX', 'button.document-mode[aria-label="编辑"]');
+    if (!await evaluate('Boolean(' + ui(ribbon) + ')')) await hit('Edit the native DOCX', 'button.document-mode[aria-label="编辑"]');
     await ready(ribbon, 'Word editing ribbon');
     await hit('Mailings tab', mailings);
   };
@@ -112,7 +112,18 @@ export async function checkDocxMailMerge(context) {
     return p.classList.contains('office-active-object');
   })()`), 'Select the native Word caret for Next Record');
   await waitFrame();
+  let template = await context.activeDocument();
+  const inspect = async () => (await context.host.runtime.dispatch('document.preview',{id:template})).content.word;
+  const fieldCount = async () => (await inspect()).fields.filter(f=>f.instruction.trim()==='NEXT').length;
+  const previous = await fieldCount();
   await hit('Insert Next Record field', enabled('下一条记录域'));
+  await until(async()=>await fieldCount()===previous+1,'new NEXT field');
+  await waitFrame();
+  await hit('Undo field insertion', '.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async()=>await fieldCount()===previous,'NEXT undone');
+  await waitFrame();
+  await hit('Redo field insertion', '.office-quick-actions button[aria-label="重做"]:enabled');
+  await until(async()=>await fieldCount()===previous+1,'NEXT redone');
   await saveDocument();
   const savedBytes = readFileSync(join(project, file));
   const saved = unzipSync(savedBytes);
@@ -133,6 +144,8 @@ export async function checkDocxMailMerge(context) {
   await until(() => evaluate(`JSON.stringify([...document.querySelectorAll(${q(rows)})].map(row => row.cells[2].textContent))
     === '["Asha Lane","Cleo Ford","Denu Ali"]'`), 'Filtering the reopened native recipient list removes the held record');
   await closeMenu();
+  template = await context.activeDocument();
+  const originalFields = (await inspect()).fields;
   await hit('Preview the first recipient', enabled('预览合并结果'));
   await assertParagraphs(aLetter);
   assert.equal(await evaluate(`${ui('[data-word-merge-position]')}.textContent`), '1 / 3');
@@ -140,6 +153,15 @@ export async function checkDocxMailMerge(context) {
   await hit('Preview the next selected recipient', enabled('下一收件人'));
   await assertParagraphs({ Recipient: 'Cleo Ford', 'Source ordinal': '3', 'Merge ordinal': '2' });
   assert.equal(await evaluate(`${ui('[data-word-merge-position]')}.textContent`), '2 / 3');
+  await hit('Leave merge preview', enabled('预览合并结果'));
+  await assertParagraphs({ Recipient: 'Previous recipient' }, activePaper, 'Template with editable field values restored');
+  await ready(enabled('插入合并域'),'merge fields enabled when preview ends');
+  assert.deepEqual((await inspect()).fields,originalFields);
+  assert.equal((await context.host.runtime.dispatch('document.status',{id:template})).dirty,false);
+  await shot('docx-65-restored-fields');
+  await hit('Resume the current recipient',enabled('预览合并结果'));
+  await assertParagraphs({ Recipient:'Cleo Ford','Merge ordinal':'2' });
+  passed('DOCX-L2-137-preserved-template-preview');
 
   await evaluate(`(() => {
     window.__mergeDownloads = [];

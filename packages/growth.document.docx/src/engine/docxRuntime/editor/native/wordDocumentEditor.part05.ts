@@ -160,6 +160,7 @@ function sliceWordTextRunEdits(runs, start, end) {
 }
 
 function wordVisibleTextValue(node) {
+    if (node.kind === 'element' && (isWord(node,'pPr') || isWord(node,'rPr'))) return '';
     if (node.kind === 'text' || node.kind === 'cdata')
         return '';
     if (node.kind !== 'element')
@@ -298,8 +299,20 @@ function patchParagraphFormat(context, paragraph, format) {
     } else {
         patchValChild(context, properties, 'pStyle', format.styleId);
     }
+    if (format.outlineLevel !== undefined) {
+        if (!Number.isInteger(format.outlineLevel) || format.outlineLevel < 0 || format.outlineLevel > 9) throw new Error('Invalid Word outline level');
+        patchValChild(context, properties, 'outlineLvl', String(format.outlineLevel));
+    }
     patchValChild(context, properties, 'jc', format.alignment === 'justify' ? 'both' : format.alignment);
+    const relative=(value,reset)=>{
+        if (value===undefined) return reset?null:undefined;
+        if (value===null) return null;
+        if (!Number.isFinite(value)||value<0||value>1584) throw new Error('Invalid relative paragraph measurement');
+        return String(Math.round(value*100));
+    };
     patchNumericProperty(context, properties, 'spacing', {
+        beforeLines:relative(format.spaceBeforeLines,format.spaceBefore!==undefined),
+        afterLines:relative(format.spaceAfterLines,format.spaceAfter!==undefined),
         before: pointUpdate(format.spaceBefore),
         after: pointUpdate(format.spaceAfter),
         line: format.lineSpacing === null
@@ -310,12 +323,14 @@ function patchParagraphFormat(context, paragraph, format) {
         lineRule: effectiveLineRule,
     });
     patchNumericProperty(context, properties, 'ind', {
+        start: pointUpdate(format.startIndent),
+        end: pointUpdate(format.endIndent),
         left: pointUpdate(format.leftIndent),
         right: pointUpdate(format.rightIndent),
         firstLine: pointUpdate(typeof format.hangingIndent === 'number' ? null : format.firstLineIndent),
         hanging: pointUpdate(typeof format.firstLineIndent === 'number' ? null : format.hangingIndent),
-        firstLineChars: format.firstLineIndent !== undefined || format.hangingIndent !== undefined ? null : undefined,
-        hangingChars: format.firstLineIndent !== undefined || format.hangingIndent !== undefined ? null : undefined,
+        firstLineChars: relative(format.firstLineChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
+        hangingChars: relative(format.hangingChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
     });
     patchToggleChild(context, properties, 'keepNext', format.keepWithNext);
     patchToggleChild(context, properties, 'keepLines', format.keepLines);
@@ -323,6 +338,10 @@ function patchParagraphFormat(context, paragraph, format) {
     patchToggleChild(context, properties, 'pageBreakBefore', format.pageBreakBefore);
     patchWordParagraphDirection(context, properties, format.bidi);
     patchValChild(context, properties, 'textDirection', format.textDirection);
+    if (format.textAlignment !== undefined && format.textAlignment !== null &&
+        !['auto','top','center','baseline','bottom'].includes(format.textAlignment)) throw new Error('Invalid paragraph text alignment');
+    patchValChild(context, properties, 'textAlignment', format.textAlignment);
+    patchToggleChild(context, properties, 'suppressLineNumbers', format.suppressLineNumbers);
     patchToggleChild(context, properties, 'kinsoku', format.kinsoku);
     patchToggleChild(context, properties, 'wordWrap', format.wordWrap);
     patchToggleChild(context, properties, 'overflowPunct', format.overflowPunctuation);
@@ -850,14 +869,19 @@ function findCompatibleNumbering(root, wordNamespace, format) {
     return undefined;
 }
 
-function createListAbstract(context, id, format) {
+function createListAbstract(context, id, format, definitions) {
     const abstract = wordElement(context, 'abstractNum', [wordAttribute(context, 'abstractNumId', id)]);
     abstract.children.push(wordValElement(context, 'multiLevelType', 'hybridMultilevel'));
     const bulletCharacters = ['•', 'o', '▪'];
     for (let level = 0; level < 9; level += 1) {
-        const left = 720 * (level + 1);
+        const custom = definitions?.[level];
+        const left = custom ? Math.round(custom.indent*20) : 720 * (level + 1);
         const levelElement = wordElement(context, 'lvl', [wordAttribute(context, 'ilvl', String(level))]);
-        levelElement.children.push(wordValElement(context, 'start', '1'), wordValElement(context, 'numFmt', format === 'bullet' ? 'bullet' : 'decimal'), wordValElement(context, 'lvlText', format === 'bullet'
+        levelElement.children.push(wordValElement(context, 'start', String(custom?.start??1)), wordValElement(context, 'numFmt', custom?.format??(format === 'bullet' ? 'bullet' : 'decimal')),
+            ...(custom && level ? [wordValElement(context,'lvlRestart',String(custom.restart))] : []),
+            ...(custom?.styleId ? [wordValElement(context,'pStyle',custom.styleId)] : []),
+            ...(custom ? [wordValElement(context,'suff',custom.suffix)]:[]),
+            wordValElement(context, 'lvlText', custom ? custom.pattern : format === 'bullet'
             ? bulletCharacters[level % bulletCharacters.length]
             : Array.from({ length: level + 1 }, (_, index) => `%${index + 1}`).join('.') + '.'), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
             wordElement(context, 'tabs', [], [
@@ -868,10 +892,13 @@ function createListAbstract(context, id, format) {
             ]),
             wordElement(context, 'ind', [
                 wordAttribute(context, 'left', String(left)),
-                wordAttribute(context, 'hanging', '360'),
+                wordAttribute(context, 'hanging', custom ? String(Math.round(custom.hanging*20)) : '360'),
             ]),
         ]));
-        if (format === 'bullet') {
+        if (custom?.font) {
+            levelElement.children.push(wordElement(context,'rPr',[],[wordElement(context,'rFonts',
+                ['ascii','hAnsi','eastAsia'].map(name=>wordAttribute(context,name,custom.font)))]));
+        } else if (format === 'bullet' && !custom) {
             levelElement.children.push(wordElement(context, 'rPr', [], [
                 wordElement(context, 'rFonts', [
                     wordAttribute(context, 'ascii', 'Symbol'),

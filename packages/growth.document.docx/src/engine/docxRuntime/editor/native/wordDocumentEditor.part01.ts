@@ -14,7 +14,8 @@ import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXml
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
 import { removeWordMailMergeSettings, writeWordMailMergeSettings } from './wordMailMergeSettings.js';
 import { writeWordCaption, writeWordCaptionReference } from './wordCaptions.js';
-import { convertWordFootnoteToEndnote } from './wordNoteConversion.js';
+import { insertWordDocument } from './wordInsertDocument.js';
+import { convertWordNote } from './wordNoteConversion.js';
 import { writeWordHeadingContents } from './wordContentsNative.js';
 import { editWordBibliographyStyle } from './wordBibliographyEditing.js';
 import { applyWordFieldEdits, flattenWordMailMergeFields } from './wordDocumentEditor.part03.js';
@@ -25,7 +26,7 @@ import { setWordParagraphColumnBreak } from './paragraphSurface.js';
 import { editWordStyles, isWordStyleEdit } from './wordStyleEditing.js';
 import { writeWordListEdits } from './wordListEditing.js';
 import { isWordTableLayoutEdit, writeWordTableLayoutEdit } from './wordTableLayoutEditing.js';
-import { isWordTextSelectionEdit, writeWordTextSelectionEdit } from './wordTextSelection.js';
+import { isWordTextSelectionEdit, writeWordTextSelectionEdit, moveWordParagraphRange } from './wordTextSelection.js';
 import { writeWordHyperlink } from './wordHyperlinkEditing.js';
 import { patchWordCellBorderEdges } from './wordDocumentEditor.part06.js';
 import { isWordTableContentEdit, writeWordTableContentEdit } from './wordTableContentEditing.js';
@@ -232,7 +233,10 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         removeNode(context.root, paragraph);
     }
     else if (command.kind === 'word.moveText') {
-        moveWordText(context, command, trackChanges);
+        if (command.startParagraphId !== command.endParagraphId && command.newParagraphIds) {
+            if (trackChanges) throw new Error('Turn off change tracking to move text across paragraphs');
+            moveWordParagraphRange(context, command);
+        } else moveWordText(context, command, trackChanges);
     }
     else if (command.kind === 'word.moveParagraphs') {
         moveWordParagraphs(context, command, trackChanges);
@@ -371,8 +375,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.updateNoteSpecialStory') {
         updateWordNoteSpecialStory(entries, partPath, context, command);
     }
-    else if (command.kind === 'word.convertFootnoteToEndnote') {
-        convertWordFootnoteToEndnote(entries, partPath, context, command.noteId);
+    else if (command.kind === 'word.convertFootnoteToEndnote' || command.kind === 'word.convertEndnoteToFootnote') {
+        convertWordNote(entries, partPath, context, command.noteId, command.kind === 'word.convertEndnoteToFootnote');
     }
     else if (command.kind === 'word.deleteNote') {
         deleteWordNote(entries, partPath, context, command);
@@ -457,6 +461,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (isWordTextBoxCommand(command)) {
         writeWordTextBoxCommand(context, command);
     }
+    else if (command.kind === 'word.insertDocumentContent') {
+        insertWordDocument(entries,partPath,context,command);
+    }
     else if (command.kind === 'word.insertFileAttachment') {
         insertWordFileAttachment(entries, partPath, context, command);
     }
@@ -524,6 +531,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         writeWordDatabaseCache(context, command);
     }
     else if (command.kind === 'word.writeHeadingContents') {
+        if (command.sequenceEdits?.length) applyWordFieldEdits(context, command.sequenceEdits);
         writeWordHeadingContents(context, command);
     }
     else if (command.kind === 'word.applyFieldEdits' || command.kind === 'word.applyBibliographyStyle') {
@@ -577,6 +585,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertBookmark') {
         insertWordBookmark(context, command);
     }
+    else if (command.kind === 'word.renameBookmark') {
+        deleteWordBookmark(context, command.bookmarkId, command.name);
+    }
     else if (command.kind === 'word.deleteBookmark') {
         deleteWordBookmark(context, command.bookmarkId);
     }
@@ -594,6 +605,12 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.setSectionLayout') {
         patchSectionLayout(context, command);
+        for (const name of ['mirrorMargins','gutterAtTop']) {
+            if (command[name] === undefined) continue;
+            if (typeof command[name] !== 'boolean') throw new Error('Invalid page binding setting');
+            removeWordDocumentSetting(entries, partPath, context, name);
+            if (command[name]) ensureWordDocumentSetting(entries, partPath, context, name);
+        }
     }
     else {
         const exhaustive = command;
@@ -906,7 +923,11 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     }
     if (edit) {
         const { startOffset, endOffset, text } = edit;
-        const style = type === 'rich-text' && edit.format ? { runs: [{ text, format: edit.format }], styleMode: 'destination' } : { text };
+        if (edit.runs && (type!=='rich-text' || !Array.isArray(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
+            throw new Error('The content control does not accept this formatted text');
+        }
+        const style = edit.runs ? {runs:edit.runs,styleMode:edit.styleMode}
+            : type === 'rich-text' && edit.format ? { runs: [{ text, format: edit.format }], styleMode: 'destination' } : { text };
         writeWordTextSelectionEdit(mainContext, { kind: 'word.editTextSelection', startOffset, endOffset, ...style }, content);
     } else replaceWordContentControlText(target.sdt, displayValue);
     const placeholder = directWordChild(properties, 'showingPlcHdr');

@@ -120,17 +120,12 @@ export async function checkDocxInspection(context) {
     await call('Input.dispatchKeyEvent', { ...spec, type:'keyDown', text });
     await call('Input.dispatchKeyEvent', { ...spec, type:'keyUp' });
   };
-  const inline = paper + ' .document-inline-input';
   await select(0, 9);
   await key('X');
-  await present(inline);
-  await evaluate(ui(inline) + '.blur()');
   await shown('#notice', '超出了允许编辑的区间');
   await shown(paper, permissionText);
   await select(from, to);
   await key('V');
-  await present(inline);
-  await evaluate(ui(inline) + '.blur()');
   await shown(paper, updatedPermissionText);
   const rangesInNativeView = async () =>
     (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.word.editableRanges;

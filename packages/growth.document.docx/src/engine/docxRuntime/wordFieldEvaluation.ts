@@ -1,3 +1,5 @@
+import { referenceNumber } from '@mokrew/document/docx/reference-number';
+import { wordTableFormula } from '@mokrew/document/docx/table-formula';
 import { readWordInteractiveField } from './wordInteractiveFields.js';
 import { createWordMailMergeCursor, wordMergeOpcodes, wordMergeSwitches, type WordMergeRequest } from './wordMailMergeRules.js';
 import type { WordMailMergeSource } from './wordMailMergeSource.js';
@@ -16,7 +18,7 @@ type FieldRecord = {
 };
 type Block = {
   type: string; id?: string; text?: string; styleId?: string; outlineLevel?: number;
-  numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: number[] };
+  numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: number[]; text?:string; label?:string };
   runs?: Array<{ text?: string; fieldId?: string; field?: string; language?: string; noteReference?: { noteId: string; noteType: string } }>;
   rows?: Array<{ cells?: Array<{ blocks: Block[] }> }>;
 };
@@ -222,8 +224,16 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
       return !switches.has('p') && anchor ? options.pagination?.paragraphs?.[anchor.startParagraphId]?.label : undefined;
     }
     if (command === 'REF' && name) {
-      if (['n', 'r', 'w', 'p'].some(key => switches.has(key))) return undefined;
       const bookmark = bookmarks.get(name);
+      const position = bookmark && positions.get(bookmark.startParagraphId);
+      if (switches.has('p') && position !== undefined && location !== undefined) {
+        const chinese = /^zh/iu.test(locale) || (!options.locale && /^(上方|下方)$/u.test(field.result));
+        return position < location ? (chinese ? '上方' : 'above') : (chinese ? '下方' : 'below');
+      }
+      const numbering = (['n','r','w'] as const).find(key => switches.has(key));
+      if (numbering && position !== undefined) {
+        return referenceNumber(blocks[position], location === undefined ? undefined : blocks[location], numbering);
+      }
       return assigned.get(name) ?? (bookmark && bookmarkText(bookmark));
     }
     if (command === 'NOTEREF' && name && !switches.has('p')) {
@@ -293,8 +303,8 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     const evaluated = instruction && (!field.locked || keyword === 'SET' || keyword === 'SEQ' || keyword === 'LISTNUM' || keyword === 'ASK') ? evaluate(field, instruction, source) : undefined;
     const currentBlock = blocks[positions.get(field.paragraphId) ?? -1];
     const fieldLanguage = options.locale !== undefined ? locale : supportedFieldLanguage(currentBlock?.runs?.find(run => run.fieldId === field.id)?.language) ?? locale;
-    const result = instruction && evaluated !== undefined
-      ? formatWordFieldResult(evaluated, instruction, fieldLanguage, options.timeZone) : undefined;
+    const result = source.trimStart().startsWith('=') ? wordTableFormula(ast.word.blocks, field.paragraphId, source)
+      : instruction && evaluated !== undefined ? formatWordFieldResult(evaluated, instruction, fieldLanguage, options.timeZone) : undefined;
     results.set(field.id, field.locked ? original : result ?? original);
     if (!selected || field.hiddenByParent && !chosen?.has(field.id)) continue;
     if (result === undefined) unresolved.push(field.id);

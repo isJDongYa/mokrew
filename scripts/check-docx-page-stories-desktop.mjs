@@ -38,6 +38,9 @@ export async function checkDocxRelayPageStories({ openOffice, reopenSavedOffice,
       await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount });
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount });
     }
+    const settings = target + '[data-word-story-active] [aria-label="页眉页脚设置"]';
+    await until(()=>evaluate('!!'+ui(settings)),'double click edits the actual page story');
+    await click(settings);
     await ready();
     assert.equal(await evaluate(`${ui(dialog)}.dataset.wordStory`), story);
     assert.equal(await evaluate(`${ui(dialog)}.dataset.wordStoryType`), type);
@@ -54,6 +57,8 @@ export async function checkDocxRelayPageStories({ openOffice, reopenSavedOffice,
   const closeStory = async () => {
     await click(control('关闭'));
     await until(() => evaluate('!' + ui(dialog)), 'dismiss Word page story');
+    const close = '[data-word-story-active] button[aria-label="关闭页眉页脚编辑"]';
+    if (await evaluate('!!'+ui(close))) await click(close);
   };
   const file = join(project, name);
   const original = readFileSync(file);
@@ -105,11 +110,18 @@ export async function checkDocxRelayPageStories({ openOffice, reopenSavedOffice,
   await ready();
   assert.equal(await evaluate(`document.activeElement === ${ui(control('插入页码字段'))}`), true);
   await closeStory();
-  const section = (await preview(id)).word.sections[1];
-  await host.runtime.dispatch('document.command', {
-    id, command: { kind: 'word.setSectionLayout', sectionId: section.id, pageNumberStart: 20 },
-  });
+  const pageNumber = region(4,'footer')+' [data-word-page-field="PAGE"]';
+  await evaluate(ui(pageNumber)+'.scrollIntoView({block:"center"})');
+  const point = await mousePoint(pageNumber);
+  for (const clickCount of [1,2]) {
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',buttons:1,clickCount});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount});
+  }
+  await hit('restart the current section from its page number','.word-page-number-actions:not([hidden]) button[aria-label="重新编号"]');
+  await until(()=>evaluate('!!document.querySelector(".form-popover input[type=number]")'),'restart form');
+  await evaluate('(()=>{const n=document.querySelector(".form-popover input[type=number]"); n.value="20"; n.dispatchEvent(new Event("input",{bubbles:true})); n.form.requestSubmit()})()');
   await shown(region(4, 'footer') + ' [data-word-page-field="PAGE"]', '22');
+  await click('[data-word-story-active] button[aria-label="关闭页眉页脚编辑"]');
   assert.deepEqual(readFileSync(file), original);
   await saveDocument();
   const saved = unzipSync(readFileSync(join(project, name)));

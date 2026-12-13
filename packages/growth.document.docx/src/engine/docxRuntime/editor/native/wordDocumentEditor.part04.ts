@@ -326,6 +326,10 @@ function wordTrackChangesEnabled(entries, documentPartPath, parts) {
         return false;
     const settings = parts?.inspect(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = settings.children.find((node) => node.kind === 'element' && node.name.localName === 'settings');
+    // Forced recording is independent of the user's ordinary tracking preference.
+    const protection = root && directWordChild(root, 'documentProtection');
+    if (protection && getOoxmlAttribute(protection, protection.name.namespaceUri, 'edit') === 'trackedChanges'
+        && ['true','1','on'].includes(getOoxmlAttribute(protection, protection.name.namespaceUri, 'enforcement')?.toLowerCase())) return true;
     const tracking = root && directWordChild(root, 'trackRevisions');
     if (!tracking)
         return false;

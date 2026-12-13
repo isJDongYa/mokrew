@@ -41,6 +41,14 @@ export async function macCheckSpelling(words: unknown, language: unknown): Promi
   }));
 }
 
+export async function macWordDictionaries(): Promise<string[]> {
+  const query='ObjC.import("AppKit"); JSON.stringify(ObjC.deepUnwrap($.NSSpellChecker.sharedSpellChecker.availableLanguages))';
+  const {stdout}=await runFile('/usr/bin/osascript',['-l','JavaScript','-e',query],{timeout:5000});
+  const languages:unknown=JSON.parse(stdout);
+  if (!Array.isArray(languages)) throw new Error('The system spelling service is unavailable');
+  return languages.filter((item):item is string=>typeof item==='string').map(item=>item.replaceAll('_','-'));
+}
+
 export async function macWordSuggestions(word: unknown, language: unknown): Promise<string[]> {
   try { return (await macCheckSpelling([word],language))[0]?.suggestions ?? [] }
   catch { return [] }

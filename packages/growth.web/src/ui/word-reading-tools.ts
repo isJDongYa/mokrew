@@ -13,7 +13,15 @@ let characters: Intl.Segmenter | undefined;
 export function countWordText(text: string): number {
   words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
   let count = 0;
-  for (const segment of words.segment(text)) if (segment.isWordLike) count += 1;
+  for (const { segment, isWordLike } of words.segment(text)) {
+    // CJK punctuation and inline objects each occupy one position. Do not count
+    // spaces, paragraph separators or the punctuation inside a Latin number twice.
+    if (!isWordLike) {
+      count += segment.match(/[\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\ufffc]/gu)?.length ?? 0;
+    } else {
+      count += segment.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length || 1;
+    }
+  }
   return count;
 }
 
@@ -239,6 +247,11 @@ export function wordOutlineFlow(blocks: HTMLElement[], collapsed: Set<string>) {
     group.open = !collapsed.has(id);
     group.dataset.wordOutlineHeading = id;
     const heading = element('summary', 'word-outline-summary');
+    // Keep the disclosure separate from the editable title and preserve the active text range.
+    heading.addEventListener('mousedown',event=>{ if (event.target === heading) event.preventDefault() });
+    heading.addEventListener('click',event=>{
+      if (event.target instanceof Node && block.contains(event.target)) event.preventDefault();
+    });
     heading.append(block);
     const body = element('div', 'word-outline-body');
     group.append(heading, body);

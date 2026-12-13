@@ -18,6 +18,7 @@ type WordPrintSource = {
   prepare?: (indices: readonly number[]) => Promise<void>;
 };
 type PrintOptions = {
+  exportPdf?: boolean;
   name: string;
   current: number;
   hasRevisions: boolean;
@@ -94,11 +95,11 @@ function previewPage(source: HTMLElement, index: number, background: boolean, ma
   content.style.backgroundColor = 'transparent';
   if (!background) content.querySelector('.word-page-background-image')?.remove();
   const editingControls = ['.word-comment-rail', '.word-picture-handles', '.word-picture-anchor-handle', '.word-picture-layout-handle',
-    '.word-page-story[data-empty]', '.word-path-points', '.word-shape-adjustments', '.word-connector-site', '.word-paper-heading-toggle'];
+    '.word-page-story[data-empty]', '.word-story-editor-controls', '.word-page-number-actions', '.word-path-points', '.word-shape-adjustments', '.word-connector-site', '.word-paper-heading-toggle'];
   for (const node of content.querySelectorAll(editingControls.join(','))) node.remove();
   const markers = ['tabindex', 'contenteditable', 'data-inline-editable', 'data-selected', 'data-word-cell-selected',
     'data-word-revision-located', 'data-word-anchor-target', 'data-word-paper-text', 'data-word-fill-control', 'data-word-text-control',
-    'data-word-control-design', 'data-word-text-edit', 'data-word-story-active', 'data-word-group-selected', 'data-word-borderless',
+    'data-word-control-design', 'data-word-text-edit', 'data-word-story-active', 'data-word-group-selected', 'data-word-child-selected', 'data-word-borderless',
     'data-word-path-edit', 'data-word-path-drag', 'data-word-equation-ordinal', 'data-word-field-focused'];
   for (const node of content.querySelectorAll(markers.map(attribute => '[' + attribute + ']').join(','))) {
     for (const attribute of markers) node.removeAttribute(attribute);
@@ -155,7 +156,7 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[]): void {
 export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTMLDialogElement {
   const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const dialog = element('dialog', 'office-print-preview word-print-preview');
-  const caption = app.tr('printPreview');
+  const caption = options.exportPdf ? title('导出 PDF','Export PDF') : app.tr('printPreview');
   dialog.setAttribute('aria-label', caption);
   const toolbar = element('div', 'panel-toolbar');
   const settings = element('div', 'word-print-settings');
@@ -248,11 +249,16 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   const exportImages = window.mokrew?.wordPrintPdf ? textButton(title('导出页面图片', 'Export page images'), () =>
     app.act(() => produce('image')), 'image-down') : undefined;
   if (exportPdf) exportPdf.dataset.wordPrintExportPdf = '';
+  if (exportPdf && options.exportPdf) exportPdf.classList.add('primary-button');
   if (exportImages) exportImages.dataset.wordPrintExportImages = '';
   const controls = [print, exportPdf, exportImages].filter(control => Boolean(control));
   for (const control of controls) control!.disabled = true;
+  // Workbench hints sit behind native modal dialogs and could consume the first Escape.
+  const close = button(app.tr('close'), () => dialog.close(), 'x');
+  close.title = app.tr('close');
+  delete close.dataset.hint;
   toolbar.append(element('strong', '', caption), element('span', 'spacer'), status, print, ...(exportPdf ? [exportPdf, exportImages!] : []),
-    button(app.tr('close'), () => dialog.close(), 'x'));
+    close);
 
   function printSettings(): WordPrintSettings | undefined {
     const number = copies.valueAsNumber;

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { wordDrawingFrame } from './wordDrawingFrame.js';
 import { wordSvgExtension, wordSvgMime, wordVectorIconBytes } from '../../wordVectorIcon.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part07.mjs
 import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
@@ -12,7 +13,7 @@ import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribu
 import { resolveOoxmlInternalRelationshipTarget } from '@mokrew/document/opc/ooxml/packageModel';
 import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { wordPicturePart, writeWordPictureCrop } from '../../wordPictures.js';
+import { wordPicturePart, writeWordPictureCrop, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
 import { setWordShapeAdjustment, setWordShapePathPoint } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
@@ -268,6 +269,24 @@ function patchSectionLayout(context, command) {
         section = wordElement(context, 'sectPr');
         context.body.children.push(section);
     }
+    if (command.noteNumbering !== undefined) {
+        const {noteType,position,format,start,restart} = command.noteNumbering;
+        const foot = noteType === 'footnote';
+        if (!foot && noteType !== 'endnote' || !Number.isInteger(start) || start < 1 || start > 32767
+            || !(foot ? ['pageBottom','beneathText'] : ['sectEnd','docEnd']).includes(position)
+            || !['decimal','lowerRoman','upperRoman','lowerLetter','upperLetter','decimalZero'].includes(format)
+            || !['continuous','eachSect'].includes(restart) && !(foot && restart === 'eachPage')) throw new Error('Invalid DOCX note settings');
+        const key = noteType + 'Pr';
+        let properties = directWordChild(section,key);
+        if (!properties) {
+            properties = wordElement(context,key);
+            insertWordPropertyChild(context, section, properties);
+        }
+        const values = {pos:position,numFmt:format,numStart:start,numRestart:restart};
+        const entries = Object.entries(values).map(([name,val])=>wordElement(context,name,[wordAttribute(context,'val',String(val))]));
+        properties.children = [...entries,...properties.children.filter(node=>node.kind !== 'element' ||
+            !Object.keys(values).some(name=>isWord(node,name)))];
+    }
     if (command.pageWidth !== undefined || command.pageHeight !== undefined || command.orientation !== undefined) {
         let pageSize = directWordChild(section, 'pgSz');
         if (!pageSize) {
@@ -398,6 +417,11 @@ function insertWordSectionBreak(context, command) {
     const revision = directWordChild(properties, 'pPrChange');
     properties.children.splice(revision ? properties.children.indexOf(revision) : properties.children.length, 0, section);
     const nextSection = source ?? ensureWordChild(context, context.body, 'sectPr');
+    const insertBlank = command.blankOrientation !== undefined;
+    const originalFirst = bodyIndex === context.body.children.findIndex(node=>node.kind==='element' && !isWord(node,'sectPr'));
+    const initialBlank = insertBlank && originalFirst && command.offset === 0;
+    const followingBlocks = context.body.children.slice(bodyIndex+1).filter(node=>node.kind==='element'&&!isWord(node,'sectPr'));
+    const finalBlank = insertBlank && followingBlocks.length===1 && command.atDocumentEnd;
     let type = directWordChild(nextSection, 'type');
     if (!type) {
         type = wordElement(context, 'type');
@@ -408,6 +432,19 @@ function insertWordSectionBreak(context, command) {
     if (numbering) {
         setOoxmlAttribute(numbering, wordName(context, 'start'), undefined);
         if (!numbering.attributes.length) removeNode(nextSection, numbering);
+    }
+    if (insertBlank) {
+        let blank = initialBlank ? section : nextSection;
+        if (!initialBlank && !finalBlank) {
+            blank = cloneOoxmlNode(nextSection);
+            removeDirectWordChild(blank,'sectPrChange');
+            const page = createParagraph(context,[]);
+            ensureWordChild(context,page,'pPr',0).children.push(blank);
+            context.body.children.splice(bodyIndex+1,0,page);
+        }
+        const index = bodySectionProperties(context).indexOf(blank);
+        if (index<0) throw new Error('Blank DOCX section could not be located');
+        patchSectionLayout(context,{sectionId:'word:section:'+index,orientation:command.blankOrientation});
     }
 }
 
@@ -616,13 +653,19 @@ function insertWordNote(entries, documentPartPath, context, command) {
         throw new Error('DOCX note identity is invalid or already in use');
     }
     const story = notePartContext(context, notes.root);
-    notes.root.children.push(createWordNoteElement(story, command.noteType, noteId, text));
+    const mark = command.customMark ?? '';
+    if (typeof mark !== 'string' || [...mark].length > 10 || /[\s\p{Cc}]/u.test(mark)) throw new Error('Invalid DOCX custom note mark');
+    notes.root.children.push(createWordNoteElement(story, command.noteType, noteId, text, mark));
     const referenceRun = wordElement(context, 'r', [], [
         wordElement(context, `${command.noteType}Reference`, [wordAttribute(context, 'id', noteId)]),
     ]);
     const properties = wordElement(context, 'rPr', [], [
         wordElement(context, 'rStyle', [wordAttribute(context, 'val', command.noteType === 'footnote' ? 'FootnoteReference' : 'EndnoteReference')]),
     ]);
+    if (mark) {
+        referenceRun.children[0].attributes.push(wordAttribute(context,'customMarkFollows','1'));
+        referenceRun.children.push(...createRun(context,{text:mark}).children.filter(node=>isWord(node,'t')));
+    }
     referenceRun.children.unshift(properties);
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
     paragraph.children = [...split.before, referenceRun, ...split.after];
@@ -711,6 +754,10 @@ function deleteWordNote(entries, documentPartPath, context, command) {
         throw new Error(`DOCX ${command.noteType} reference does not exist: ${command.noteId}`);
     for (const reference of references) {
         const run = findParent(context.root, reference);
+        if (run && ['1','true','on'].includes(getOoxmlAttribute(reference, context.wordNamespace,'customMarkFollows'))) {
+            const next = run.children.slice(run.children.indexOf(reference)+1).find(node=>node.kind==='element');
+            if (next && isWord(next,'t')) removeNode(run,next);
+        }
         removeNode(context.root, reference);
         if (run && isWord(run, 'r') && run.children.every(child => child.kind === 'element' && isWord(child, 'rPr')))
             removeNode(context.root, run);
@@ -796,7 +843,7 @@ function ensureWordSpecialNoteSettings(entries, documentPartPath, context, noteT
     writeWordSettingsPart(entries, context, settings);
 }
 
-function createWordNoteElement(context, noteType, id, text) {
+function createWordNoteElement(context, noteType, id, text, mark = '') {
     const referenceStyle = noteType === 'footnote' ? 'FootnoteReference' : 'EndnoteReference';
     const textStyle = noteType === 'footnote' ? 'FootnoteText' : 'EndnoteText';
     return wordElement(context, noteType, [wordAttribute(context, 'id', id)], [
@@ -804,7 +851,7 @@ function createWordNoteElement(context, noteType, id, text) {
             wordElement(context, 'pPr', [], [wordElement(context, 'pStyle', [wordAttribute(context, 'val', textStyle)])]),
             wordElement(context, 'r', [], [
                 wordElement(context, 'rPr', [], [wordElement(context, 'rStyle', [wordAttribute(context, 'val', referenceStyle)])]),
-                wordElement(context, `${noteType}Ref`),
+                ...(mark ? createRun(context,{text:mark}).children.filter(node=>isWord(node,'t')) : [wordElement(context, `${noteType}Ref`)]),
             ]),
             wordElement(context, 'r', [], [wordElement(context, 'tab')]),
             createRun(context, { text }),
@@ -907,7 +954,8 @@ function addWordImage(entries, documentPartPath, context, command) {
     const drawingName = command.svgBase64 === undefined ? requestedName : sanitizeImageName(command.fileName, 'svg');
     const alt = escapeXml(command.alt ?? drawingName);
     const name = escapeXml(drawingName);
-    const xml = `<w:p xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:wp="${wordDrawingNamespace}" xmlns:a="${drawingNamespace}" xmlns:pic="${pictureNamespace}"><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${docPrId}" name="${name}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${pictureNamespace}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${name}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+    const frame = wordDrawingFrame(command);
+    const xml = `<w:p xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:wp="${wordDrawingNamespace}" xmlns:a="${drawingNamespace}" xmlns:pic="${pictureNamespace}"><w:r><w:drawing>${frame.start}<wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${frame.wrap}<wp:docPr id="${docPrId}" name="${name}" descr="${alt}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="${pictureNamespace}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${name}" descr="${alt}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>${frame.end}</w:drawing></w:r></w:p>`;
     const parsed = parseOoxmlXml(xml);
     const paragraph = parsed.children.find((node) => node.kind === 'element');
     if (!paragraph)
@@ -976,7 +1024,7 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
             .filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml)
             .filter((element) => getOoxmlAttribute(element, undefined, 'id') === command.drawingId)
             .filter((element) => descendantElementsByLocalName(element, 'imagedata').length > 0);
-        if (legacy.length === 1 && command.crop === undefined && command.hidden === undefined
+        if (legacy.length === 1 && command.pictureStyle === undefined && command.crop === undefined && command.hidden === undefined
             && command.layerTarget === undefined && command.shapeAdjustment === undefined && command.shapePathPoint === undefined) {
             updateWordLegacyDrawing(entries, documentPartPath, context, {
                 kind: 'word.updateDrawing',
@@ -1035,6 +1083,11 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     if (command.layerTarget !== undefined) reorderWordDrawingLayer(context, placement, command);
     if (command.shapeAdjustment !== undefined) setWordShapeAdjustment(placement, command.shapeAdjustment);
     if (command.shapePathPoint !== undefined) setWordShapePathPoint(context, placement, command.shapePathPoint);
+    if (command.pictureStyle !== undefined) {
+        const target=wordPicturePart(placement);
+        if (!target) throw new Error('Select a DrawingML picture');
+        writeWordPictureStyle(target,command.pictureStyle);
+    }
     if (command.crop !== undefined) {
         const target = wordPicturePart(placement);
         if (!target) throw new Error(`DOCX DrawingML picture was not found: ${command.drawingId}`);

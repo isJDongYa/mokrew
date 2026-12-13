@@ -60,7 +60,16 @@ export function openWordComparison(app: Workbench, options: {
   const next = button(local(['下一处差异', 'Next difference']), () => step(1), 'chevron-down');
   const reload = button(local(['重新比对', 'Compare again']), () => { void load() }, 'refresh-cw');
   mode.addEventListener('change', () => { void load() });
-  toolbar.append(mode, previous, next, reload);
+  const filter = element('select','office-select');
+  filter.setAttribute('aria-label',local(['差异类型','Difference type']));
+  filter.append(new Option(local(['全部差异','All differences']),'all'),new Option(local(['仅格式','Formatting only']),'format'),
+    new Option(local(['不含格式','Exclude formatting']),'text'));
+  filter.addEventListener('change',()=>{
+    selection.clear();
+    active=changes()[0]?.id??'';
+    render();
+  });
+  toolbar.append(mode,filter,previous,next,reload);
 
   const area = element('div', 'word-compare-area');
   const documents = element('div', 'word-compare-documents');
@@ -97,7 +106,8 @@ export function openWordComparison(app: Workbench, options: {
   let merging = false;
   let granularity: Granularity = 'word';
   const selection = new Set<string>();
-  const changes = () => comparison?.content.changes ?? [];
+  const changes = () => (comparison?.content.changes ?? []).filter(change => filter.value==='all' ||
+    (filter.value==='format') === ['run-format','paragraph-format'].includes(change.kind));
   const scope = () => changes().filter(change => change.mergeable);
   const label = (change: Change) => local(names[change.kind] ?? names.structure!);
   const formatValue = (value: unknown) => value === undefined || value === null ? local(['默认', 'Default'])
@@ -112,7 +122,7 @@ export function openWordComparison(app: Workbench, options: {
     all.disabled = busy || !options.editable() || !eligible.length;
     merge.disabled = busy || !options.editable() || !selection.size;
     previous.disabled = next.disabled = busy || !changes().length;
-    reload.disabled = mode.disabled = busy;
+    reload.disabled = mode.disabled = filter.disabled = busy;
     error.textContent = stateError;
     if (busy) {
       state.textContent = merging ? local(['正在合并…', 'Merging…']) : local(['正在比对…', 'Comparing…']);
@@ -133,6 +143,7 @@ export function openWordComparison(app: Workbench, options: {
     const choice = changes().find(change => change.id === id);
     if (!choice) return;
     active = id;
+    state.dataset.position=String(changes().findIndex(change=>change.id===id)+1);
     for (const row of list.querySelectorAll<HTMLElement>('[data-word-compare-change]')) {
       row.dataset.active = String(row.dataset.wordCompareChange === id);
     }
@@ -186,6 +197,7 @@ export function openWordComparison(app: Workbench, options: {
     const right = element('span', '', local(options.columns?.[1] ?? ['对照稿', 'Revised']) + ' · ' + reference.name
       + (reference.version ? ' · ' + reference.version.slice(0, 12) : ''));
     if (reference.version) right.title = reference.version;
+    if (options.merge) left.append(' · '+local(['合并到此稿','Merge destination']));
     columns.replaceChildren(left, right);
     const byRow = new Map<number, Change[]>();
     for (const item of changes()) {
@@ -232,6 +244,7 @@ export function openWordComparison(app: Workbench, options: {
       row.append(checkbox, heading);
       return row;
     }));
+    delete state.dataset.position;
     if (active) pick(active);
     controls();
   }
@@ -260,7 +273,7 @@ export function openWordComparison(app: Workbench, options: {
       const value = await options.read(granularity, loading.signal);
       if (controller !== loading || loading.signal.aborted) return;
       comparison = value;
-      active = value.content.changes[0]?.id ?? '';
+      active = changes()[0]?.id ?? '';
     } catch (reason) {
       if (!loading.signal.aborted) stateError = reason instanceof Error ? reason.message : String(reason);
     } finally {

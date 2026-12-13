@@ -14,15 +14,18 @@ const beforeNumbering = new Set(['pStyle', 'keepNext', 'keepLines', 'pageBreakBe
 export function writeWordListEdits(context, command) {
   if (!context.root.name.prefix) ensureNamespace(context.root, context.wordPrefix, context.wordNamespace);
   const newId = command.create ? appendNumberingInstance(context, command.create) : undefined;
+  const continuations = (command.continuations ?? []).map(item => appendNumberingInstance(context, item));
   for (const edit of command.edits) {
     const paragraph = requireParagraph(context, edit.paragraphId);
     const properties = ensureWordChild(context, paragraph, 'pPr', 0);
+    const styleId = edit.continuation === undefined && command.create?.levels?.[edit.level]?.styleId;
+    if (styleId) setOoxmlAttribute(ensureWordChild(context,properties,'pStyle',0),ooxmlName(context.wordPrefix,'val',context.wordNamespace),styleId);
     let numbering = directWordChild(properties, 'numPr');
     if (!numbering) {
       const position = properties.children.findIndex(node => node.kind === 'element' && !beforeNumbering.has(node.name.localName));
       numbering = ensureWordChild(context, properties, 'numPr', position === -1 ? undefined : position);
     }
-    const id = edit.numberingId ?? newId;
+    const id = edit.continuation !== undefined ? continuations[edit.continuation] : edit.numberingId ?? newId;
     if (id === '0') removeDirectWordChild(numbering, 'ilvl');
     else {
       const level = ensureWordChild(context, numbering, 'ilvl', 0);
@@ -57,16 +60,19 @@ function appendNumberingInstance(context, create) {
     instance = cloneOoxmlNode(previous);
     setOoxmlAttribute(instance, ooxmlName(part.wordPrefix, 'numId', wordNamespace), id);
     const overrides = childOoxmlElements(instance).filter(node => isWord(node, 'lvlOverride'));
-    let override = overrides.find(node => getOoxmlAttribute(node, wordNamespace, 'ilvl') === String(create.level));
-    if (!override) {
-      override = wordElement(part, 'lvlOverride', [wordAttribute(part, 'ilvl', String(create.level))]);
-      instance.children.push(override);
+    const starts = create.starts ?? { [create.level]: create.start };
+    for (const [level, start] of Object.entries(starts)) {
+      let override = overrides.find(node => getOoxmlAttribute(node, wordNamespace, 'ilvl') === level);
+      if (!override) {
+        override = wordElement(part, 'lvlOverride', [wordAttribute(part, 'ilvl', level)]);
+        instance.children.push(override);
+      }
+      const starter = ensureWordChild(part, override, 'startOverride', 0);
+      setOoxmlAttribute(starter, ooxmlName(part.wordPrefix, 'val', wordNamespace), String(start));
     }
-    const starter = ensureWordChild(part, override, 'startOverride', 0);
-    setOoxmlAttribute(starter, ooxmlName(part.wordPrefix, 'val', wordNamespace), String(create.start));
   } else {
     const abstractId = nextNumericId(abstractIds, 0);
-    const abstract = createListAbstract(part, abstractId, create.listType);
+    const abstract = createListAbstract(part, abstractId, create.listType, create.levels);
     const following = root.children.findIndex(node => node.kind === 'element' && (isWord(node, 'num') || isWord(node, 'numIdMac')));
     root.children.splice(following === -1 ? root.children.length : following, 0, abstract);
     instance = wordElement(part, 'num', [wordAttribute(part, 'numId', id)], [wordValElement(part, 'abstractNumId', abstractId)]);

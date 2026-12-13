@@ -495,11 +495,14 @@ function patchTrackedWordProperties(context, owner, propertiesName, revisionName
 
 function patchWordTableProperties(context, properties, edit) {
     patchWordPropertyValue(context, properties, 'tblStyle', edit.styleId, 'val');
+    patchWordPropertyValue(context, properties, 'tblCaption', edit.caption, 'val');
+    patchWordPropertyValue(context, properties, 'tblDescription', edit.description, 'val');
     patchWordTableWidth(context, properties, 'tblW', edit.width);
     patchWordPropertyValue(context, properties, 'jc', edit.alignment, 'val');
     patchWordPropertyValue(context, properties, 'tblLayout', edit.layout, 'type');
     patchWordPointMeasure(context, properties, 'tblInd', edit.indent);
     patchWordPointMeasure(context, properties, 'tblCellSpacing', edit.cellSpacing);
+    patchWordCellMargins(context, properties, edit.cellMargins, 'tblCellMar');
     patchWordShading(context, properties, edit.shading);
     patchWordBorders(context, properties, 'tblBorders', edit.borders);
 }
@@ -542,6 +545,7 @@ function patchWordTableCellProperties(context, properties, edit) {
     patchWordShading(context, properties, edit.shading);
     patchWordBorders(context, properties, 'tcBorders', edit.borders);
     patchWordCellMargins(context, properties, edit.margins);
+    patchWordPropertyToggle(context, properties, 'tcFitText', edit.fitText);
 }
 
 function patchWordPropertyValue(context, properties, localName, value, attributeName) {
@@ -663,6 +667,7 @@ function patchWordBorders(context, properties, localName, borders) {
     const entries = [
         ['top', 'top'], ['left', 'left'], ['bottom', 'bottom'], ['right', 'right'],
         ['insideHorizontal', 'insideH'], ['insideVertical', 'insideV'],
+        ...(localName === 'tcBorders' ? [['diagonalDown','tl2br'],['diagonalUp','tr2bl']] : []),
     ];
     for (const [propertyName, xmlName] of entries) {
         const border = borders[propertyName];
@@ -704,16 +709,16 @@ export function patchWordCellBorderEdges(context, cell, edges) {
     }
 }
 
-function patchWordCellMargins(context, properties, margins) {
+function patchWordCellMargins(context, properties, margins, name = 'tcMar') {
     if (margins === undefined)
         return;
-    const existing = directWordChild(properties, 'tcMar');
+    const existing = directWordChild(properties, name);
     if (margins === null || Object.keys(margins).length === 0) {
         if (existing)
             removeNode(properties, existing);
         return;
     }
-    const target = existing ?? wordElement(context, 'tcMar');
+    const target = existing ?? wordElement(context, name);
     target.attributes = [];
     target.children = [];
     for (const side of ['top', 'left', 'bottom', 'right']) {

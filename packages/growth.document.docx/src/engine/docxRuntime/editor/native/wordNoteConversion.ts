@@ -12,18 +12,20 @@ import {
 const relationNamespaces = new Set([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]);
 const officeVml = 'urn:schemas-microsoft-com:office:office';
 
-export function convertWordFootnoteToEndnote(entries, documentPart, context, noteId) {
-    const footnotes = openWordNotesPart(entries, documentPart, context, 'footnote');
+export function convertWordNote(entries, documentPart, context, noteId, reverse) {
+    const from = reverse ? 'endnote' : 'footnote';
+    const to = reverse ? 'footnote' : 'endnote';
+    const footnotes = openWordNotesPart(entries, documentPart, context, from);
     if (!footnotes) throw new Error('DOCX footnotes part is unavailable');
-    const old = requireWordNote(footnotes.root, context, 'footnote', noteId);
+    const old = requireWordNote(footnotes.root, context, from, noteId);
     const active = activeWordElements(context);
-    const references = findOoxmlElements(context.body, context.wordNamespace, 'footnoteReference')
+    const references = findOoxmlElements(context.body, context.wordNamespace, from + 'Reference')
         .filter(reference => getOoxmlAttribute(reference, context.wordNamespace, 'id') === noteId);
     if (!references.some(reference => active.has(reference))) throw new Error('DOCX footnote has no active body reference');
-    const endnotes = ensureWordNotesPart(entries, documentPart, context, 'endnote');
-    const endnoteId = nextEndnoteId(endnotes.root, context, noteId);
+    const endnotes = ensureWordNotesPart(entries, documentPart, context, to);
+    const endnoteId = nextNoteId(endnotes.root, context, noteId, to);
     const moved = cloneOoxmlNode(old);
-    rename(moved, 'endnote');
+    rename(moved, to);
     setOoxmlAttribute(moved, ooxmlName(old.name.prefix, 'id', old.name.namespaceUri), endnoteId);
     preservePartContext(footnotes.root, moved);
     const copied = new Map();
@@ -49,17 +51,17 @@ export function convertWordFootnoteToEndnote(entries, documentPart, context, not
     convertAttributes(moved);
     visitOoxmlElements(moved, node => {
         const name = node.name.localName;
-        if (isWord(node, 'footnoteRef')) rename(node, 'endnoteRef');
-        if (name === 'rStyle' || name === 'pStyle') patchStyle(node, context.wordNamespace);
+        if (isWord(node, from + 'Ref')) rename(node, to + 'Ref');
+        if (name === 'rStyle' || name === 'pStyle') patchStyle(node, context.wordNamespace, reverse);
         convertAttributes(node);
     });
     for (const marker of references) {
-        rename(marker, 'endnoteReference');
+        rename(marker, to + 'Reference');
         setOoxmlAttribute(marker, ooxmlName(marker.name.prefix, 'id', marker.name.namespaceUri), endnoteId);
         const run = findParent(context.root, marker);
         const properties = run?.kind === 'element' && isWord(run, 'r') ? directWordChild(run, 'rPr') : undefined;
         const style = properties && directWordChild(properties, 'rStyle');
-        if (style) patchStyle(style, context.wordNamespace);
+        if (style) patchStyle(style, context.wordNamespace, reverse);
     }
     removeNode(footnotes.root, old);
     endnotes.root.children.push(moved);
@@ -67,8 +69,8 @@ export function convertWordFootnoteToEndnote(entries, documentPart, context, not
     writeWordNotePart(context, endnotes);
 }
 
-function nextEndnoteId(root, context, requested) {
-    const occupied = new Set(directWordChildrenInEngine(root, 'endnote')
+function nextNoteId(root, context, requested, type) {
+    const occupied = new Set(directWordChildrenInEngine(root, type)
         .map(note => getOoxmlAttribute(note, context.wordNamespace, 'id')));
     if (!occupied.has(requested)) return requested;
     const largest = [...occupied].reduce((max, value) => {
@@ -84,11 +86,12 @@ function rename(node, localName) {
     node.name = ooxmlName(prefix, localName, namespaceUri);
 }
 
-function patchStyle(node, namespace) {
+function patchStyle(node, namespace, reverse) {
     if (node.name.namespaceUri !== namespace) return;
     const attribute = node.attributes.find(item => item.name.namespaceUri === namespace && item.name.localName === 'val');
-    if (attribute?.value === 'FootnoteText') attribute.value = 'EndnoteText';
-    else if (attribute?.value === 'FootnoteReference') attribute.value = 'EndnoteReference';
+    const from = reverse ? 'Endnote' : 'Footnote';
+    const to = reverse ? 'Footnote' : 'Endnote';
+    for (const part of ['Text','Reference']) if (attribute?.value === from + part) attribute.value = to + part;
 }
 
 function preservePartContext(source, target) {

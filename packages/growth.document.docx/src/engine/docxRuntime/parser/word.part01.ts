@@ -96,7 +96,8 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         : [];
     const customXmlStores = parseWordCustomXmlStores(pkg);
     const bibliography = parseWordBibliography(pkg, documentPart);
-    const trackChanges = wordToggleEnabled(directWordChild(settingsRoot, 'trackRevisions'));
+    const trackChanges = wordToggleEnabled(directWordChild(settingsRoot, 'trackRevisions'))
+        || (documentSettings?.documentProtection?.enforcement === true && documentSettings.documentProtection.edit === 'trackedChanges');
     const evenAndOddHeaders = wordToggleEnabled(directWordChild(settingsRoot, 'evenAndOddHeaders'));
     const defaultTabStop = points(wordAttribute(directWordChild(settingsRoot, 'defaultTabStop'), 'val')) ?? 36;
     const noteNumbering = parseWordNoteNumbering(settingsRoot);
@@ -156,7 +157,11 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         const start = context.nativeParagraphIds.get(group.start);
         const paragraphs = group.paragraphs.map(node => context.nativeParagraphIds.get(node)).filter(Boolean);
         if (!start || paragraphs.length !== group.paragraphs.length) return [];
-        return [{ id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
+        const props = group.start.children.find(node=>node.name?.localName==='pPr');
+        const tab = props?.children.find(node=>node.name?.localName==='tabs')?.children.find(node=>node.name?.localName==='tab');
+        const leader = tab?.attributes.find(a=>a.name?.localName==='leader')?.value;
+        const alignRight = tab?.attributes.some(a=>a.name?.localName==='val' && a.value==='right') ?? false;
+        return [{ leader, alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
             instruction: group.instruction, locked: group.locked, headingOptions: wordHeadingContentsOptions(group.instruction) }];
     });
     const legacyNumberingRevisions = [];
@@ -1076,7 +1081,7 @@ function parseParagraph(paragraph, relationships, context, tableTextStyle, sourc
         ...(listMarker ? { listMarker } : {}),
         ...(outlineLevel !== undefined ? { outlineLevel } : {}),
     };
-    if (outlineLevel !== undefined && text.trim())
+    if (outlineLevel !== undefined && outlineLevel >= 0 && outlineLevel < 9 && text.trim())
         context.outline.push({ paragraphId: id, level: outlineLevel, text });
     return [block, ...inline.images];
 }

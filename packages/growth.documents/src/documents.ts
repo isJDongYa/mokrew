@@ -1619,11 +1619,46 @@ const historyFormat = (format: Format) => format === 'docx' || format === 'xlsx'
 
 function isWordPasteEdit(command: Fields): boolean {
   if (typeof command.wordPasteId !== 'string' || !/^[a-f0-9-]{36}$/u.test(command.wordPasteId)) return false;
-  if (command.kind === 'word.editTextSelection') return true;
+  const insertionAllowed = (value:Fields) => value.kind === 'word.editTextSelection' || !value.split && !value.format &&
+    (value.kind==='word.editTextBoxParagraph' || value.kind==='word.editNoteRange' || value.kind==='word.editPageStory' && value.action==='editRange'
+      || value.kind==='word.updateContentControl' && typeof value.range==='object' && value.range!==null && typeof (value.range as Fields).text==='string');
+  if (insertionAllowed(command)) return true;
   const actions = command.commands;
-  return command.kind === 'document.batch' && Array.isArray(actions)
-    && actions.every(item => item?.kind === 'word.createStyle' || item?.kind === 'word.editTextSelection')
-    && actions.filter(item => item?.kind === 'word.editTextSelection').length === 1;
+  if (command.kind !== 'document.batch' || !Array.isArray(actions)) return false;
+  // Only changes confined to one text paste may replace its history entry.
+  let n = 0;
+  const start = actions.find(item => item?.kind === 'word.joinParagraphs')?.paragraphId;
+  while (start && n < actions.length) {
+    const drop = actions[n]?.kind === 'word.editTextSelection' && actions[n].text === '' ? actions[n] : undefined;
+    const join = actions[n + (drop ? 1 : 0)];
+    if (join?.kind !== 'word.joinParagraphs') break;
+    if (join.paragraphId !== start || drop && (drop.paragraphId !== join.nextParagraphId || drop.startOffset !== 0)) return false;
+    n += drop ? 2 : 1;
+  }
+  while (actions[n]?.kind === 'word.createStyle') n++;
+  const insertion = actions[n++];
+  if (!insertion || !insertionAllowed(insertion) || start && insertion.paragraphId !== start) return false;
+  if (insertion.kind !== 'word.editTextSelection') return !start && n===actions.length;
+  let id = insertion.paragraphId;
+  const paragraphs = [id];
+  for (; n < actions.length && actions[n]?.kind==='word.splitAtSelection'; n++) {
+    const split = actions[n];
+    if (split?.kind !== 'word.splitAtSelection' || split.paragraphId !== id || !split.newParagraphId) return false;
+    id = split.newParagraphId;
+    paragraphs.push(id);
+  }
+  // Only newly split paragraphs, or a replaced first paragraph without a prefix, can adopt a list.
+  let next = insertion.startOffset === 0 ? 0 : 1;
+  for (; n<actions.length;n++) {
+    const list=actions[n];
+    if (list?.kind!=='word.editList' || list.action!=='set' || list.scope!=='selected'
+      || !Array.isArray(list.levels) || !Array.isArray(list.paragraphLevels)) return false;
+    const first=paragraphs.indexOf(list.startParagraphId,next);
+    const last=paragraphs.indexOf(list.endParagraphId,first);
+    if (first<next || last<first || last-first+1!==list.paragraphLevels.length) return false;
+    next=last+1;
+  }
+  return true;
 }
 
 const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owner.documentInScope(string(args.id, '文档 ID'),

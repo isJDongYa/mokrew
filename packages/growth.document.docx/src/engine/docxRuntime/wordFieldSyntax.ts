@@ -52,7 +52,7 @@ export function parseWordFieldInstruction(
 
 export function hyperlinkFieldTarget(source: string): string | undefined {
   const field = parseWordFieldInstruction(source, ['l', 'o', 't']);
-  if (field?.command === 'GOTOBUTTON' || field?.command === 'REF' && field.switches.has('h')) return field.args[0] ? '#' + field.args[0] : undefined;
+  if (field?.command === 'GOTOBUTTON' || field && ['REF', 'PAGEREF', 'NOTEREF'].includes(field.command) && field.switches.has('h')) return field.args[0] ? '#' + field.args[0] : undefined;
   if (field?.command !== 'HYPERLINK') return undefined;
   const anchor = field.switches.get('l')?.at(-1);
   const address = field.args[0];

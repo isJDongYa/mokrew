@@ -13,7 +13,7 @@ export function writeWordHeadingContents(context, command) {
     const existing = command.startParagraphId && requireParagraph(context, command.startParagraphId);
     const active = existing ? activeWordElements(context) : undefined;
     const group = existing && collectWordContentsGroups(context.body, active).find(item => item.start === existing);
-    if (existing && (!group || group.locked || group.instruction !== command.instruction)) {
+    if (existing && (!group || group.locked || group.instruction !== (command.previousInstruction ?? command.instruction))) {
         throw new Error('DOCX table of contents changed before the update');
     }
     if (group && !hasReplaceableContentsBoundary(group)) throw new Error('This DOCX table of contents contains content outside its field boundaries');
@@ -48,22 +48,23 @@ export function writeWordHeadingContents(context, command) {
         return name;
     };
 
+    const leader = ['none','dot','hyphen','underscore','middleDot'].includes(command.leader) ? command.leader : 'dot';
     const nodes = command.rows.map((row, index) => {
         const source = row.referenced ? undefined : requireParagraph(context, row.paragraphId);
         const name = source && nameFor(source);
         const pad = (row.level - 1) * 280;
         const properties = wordElement(context, 'pPr', [], [
             wordValElement(context, 'pStyle', 'TOC' + row.level),
-            wordElement(context, 'tabs', [], [wordElement(context, 'tab', [
-                wordAttribute(context, 'val', 'right'), wordAttribute(context, 'leader', 'dot'), wordAttribute(context, 'pos', String(command.tabStop)),
-            ])]),
+            ...(command.alignRight === false ? [] : [wordElement(context, 'tabs', [], [wordElement(context, 'tab', [
+                wordAttribute(context, 'val', 'right'), wordAttribute(context, 'leader', leader), wordAttribute(context, 'pos', String(command.tabStop)),
+            ])])]),
             wordElement(context, 'spacing', [wordAttribute(context, 'after', '100')]),
             ...(pad ? [wordElement(context, 'ind', [wordAttribute(context, 'left', String(pad))])] : []),
             wordValElement(context, 'outlineLvl', '9'),
         ]);
         const runs = [createRun(context, { text: row.text })];
         if (row.page !== undefined) {
-            runs.push(createRun(context, { text: '\t' }));
+            runs.push(createRun(context, { text: command.alignRight === false ? ' ' : '\t' }));
             const value = createRun(context, { text: row.page });
             runs.push(name ? wordElement(context, 'fldSimple', [
                 wordAttribute(context, 'instr', 'PAGEREF ' + name + (command.hyperlinks ? ' \\h' : '')),

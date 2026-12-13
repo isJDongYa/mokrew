@@ -143,7 +143,13 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   passed('DOCX-E145');
 
   await enterDesign();
-  await evaluate(q(center(2))+'.scrollIntoView({block:"center"});'+q(center(2))+'.focus({preventScroll:true})');
+  await evaluate(`(()=>{
+    const p=${q(center(2))};
+    p.scrollIntoView({block:'center'});
+    p.closest('.document-body').focus({preventScroll:true});
+    getSelection().collapse(p,0);
+    p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));
+  })()`);
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   await hit('remove the final section watermark',action('Remove section watermark'));
   const noPictures = () => evaluate('!'+q(watermark(1))+'&&!'+q(watermark(2)));

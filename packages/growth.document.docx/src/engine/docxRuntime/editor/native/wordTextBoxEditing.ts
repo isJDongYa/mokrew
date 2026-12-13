@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { wordDrawingFrame } from './wordDrawingFrame.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
@@ -14,12 +15,19 @@ const attribute = (node, name) => getOoxmlAttribute(node, undefined, name);
 const shapeChild = (node, name) => node && childOoxmlElements(node, shapeNamespace, name)[0];
 
 export function isWordTextBoxCommand(command) {
-    return ['word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.editTextBoxParagraph', 'word.linkTextBoxes'].includes(command.kind);
+    return ['word.insertShape','word.insertTextBox', 'word.insertWordArt', 'word.setTextBoxText', 'word.editTextBoxParagraph', 'word.linkTextBoxes', 'word.setTextBoxDirection'].includes(command.kind);
 }
 
 export function writeWordTextBoxCommand(context, command) {
-    if (command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
+    if (command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') return insertTextBox(context, command);
     const box = requireTextBox(context, command.drawingId);
+    if (command.kind === 'word.setTextBoxDirection') {
+        const body = shapeChild(box,'bodyPr');
+        if (!body || wordArtPreset(box) || !['horz','eaVert'].includes(command.direction) || shapeChild(box,'linkedTxbx')
+            || attribute(shapeChild(box,'txbx')??{attributes:[]},'id')) throw new Error('Select an unlinked Word text box');
+        setOoxmlAttribute(body,property('vert'),command.direction);
+        return;
+    }
     if (command.kind === 'word.editTextBoxParagraph') {
         const story = childOoxmlElements(shapeChild(box, 'txbx') ?? { children: [] }, context.wordNamespace, 'txbxContent')[0];
         const paragraph = story && childOoxmlElements(story, context.wordNamespace, 'p')[command.paragraphIndex];
@@ -111,35 +119,32 @@ function insertTextBox(context, command) {
     const strict = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml;
     const wp = strict ? OOXML_NAMESPACE.strictWordprocessingDrawing : OOXML_NAMESPACE.wordprocessingDrawing;
     const a = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+    const shape = command.kind === 'word.insertShape';
+    const geometry = shape ? command.geometry : 'rect';
+    if (!['rect','roundRect','ellipse','diamond','rightArrow','triangle'].includes(geometry))
+        throw new TypeError('Unsupported drawing geometry');
     const art = command.kind === 'word.insertWordArt';
     if (art && !wordArtPresets.includes(command.preset)) throw new TypeError('Choose a supported WordArt preset');
     const color = art ? String(command.color ?? '125A7C').replace(/^#/u, '') : '';
     if (art && !/^[0-9a-f]{6}$/iu.test(color)) throw new TypeError('Enter a hex WordArt color');
     const taken = new Set(descendantElementsByLocalName(context.root, 'docPr').map(node => attribute(node, 'id')));
     const id = nextNumericId(taken, 1);
-    const title = command.name ?? (art ? 'WordArt ' : 'Text Box ') + id;
+    const title = command.name ?? (art ? 'WordArt ' : shape ? 'Shape ' : 'Text Box ') + id;
     if (typeof title !== 'string' || title.length > 255 || /[\u0000-\u001f]/u.test(title)) throw new Error('Enter a valid text-box name');
     const width = Number(command.width ?? (art ? 280 : 252)), height = Number(command.height ?? 90);
     if (!(width >= 24 && width <= 1200 && height >= 24 && height <= 1200)) throw new RangeError('Text box width and height must be between 24 and 1,200 points');
     const cx = Math.round(width * 12_700), cy = Math.round(height * 12_700);
-    const surface = art ? '<a:noFill/><a:ln><a:noFill/></a:ln>'
+    const surface = shape ? '<a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"><a:shade val="65000"/></a:schemeClr></a:solidFill></a:ln>' : art ? '<a:noFill/><a:ln><a:noFill/></a:ln>'
         : '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="646C73"/></a:solidFill></a:ln>';
     const flow = art
         ? `wrap="none" anchor="ctr" lIns="0" tIns="0" rIns="0" bIns="0" fromWordArt="1"><a:prstTxWarp prst="${command.preset}"><a:avLst/></a:prstTxWarp>`
         : 'wrap="square" anchor="t">';
-    const floating = !art && command.placement === 'floating';
-    const position = value => {
-        if (!Number.isFinite(value) || value < 0 || value > 10000) throw new RangeError('Invalid text box position on the page');
-        return Math.round(value * 12_700);
-    };
-    const start = floating
-        ? `<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${position(command.horizontalOffset)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${position(command.verticalOffset)}</wp:posOffset></wp:positionV>`
-        : '<wp:inline>';
-    const wrap = floating ? '<wp:wrapNone/>' : '';
-    const end = floating ? '</wp:anchor>' : '</wp:inline>';
-    const raw = `<w:p xmlns:w="${context.wordNamespace}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:wps="${shapeNamespace}" xmlns:mc="${OOXML_NAMESPACE.markupCompatibility}" mc:Ignorable="wps"><w:r><w:drawing>${start}<wp:extent cx="${cx}" cy="${cy}"/>${wrap}<wp:docPr id="${id}" name="${escapeXml(title)}"/><a:graphic><a:graphicData uri="${shapeNamespace}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${surface}</wps:spPr><wps:txbx><w:txbxContent/></wps:txbx><wps:bodyPr vert="horz" ${flow}<a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>${end}</w:drawing></w:r></w:p>`;
+    const {start,wrap,end} = wordDrawingFrame(command);
+    const nonVisual = shape ? '<wps:cNvSpPr/>' : '<wps:cNvSpPr txBox="1"/>';
+    const content = shape ? '' : '<wps:txbx><w:txbxContent/></wps:txbx>';
+    const raw = `<w:p xmlns:w="${context.wordNamespace}" xmlns:wp="${wp}" xmlns:a="${a}" xmlns:wps="${shapeNamespace}" xmlns:mc="${OOXML_NAMESPACE.markupCompatibility}" mc:Ignorable="wps"><w:r><w:drawing>${start}<wp:extent cx="${cx}" cy="${cy}"/>${wrap}<wp:docPr id="${id}" name="${escapeXml(title)}"/><a:graphic><a:graphicData uri="${shapeNamespace}"><wps:wsp>${nonVisual}<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="${geometry}"><a:avLst/></a:prstGeom>${surface}</wps:spPr>${content}<wps:bodyPr vert="${!art&&command.direction==='eaVert'?'eaVert':'horz'}" ${flow}<a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>${end}</w:drawing></w:r></w:p>`;
     const paragraph = parseOoxmlXml(raw).children.find(node => node.kind === 'element');
-    findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
+    if (!shape) findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]
         : storyParagraphs(context, command.text ?? '');
     insertBodyBlock(context, command.afterParagraphId, paragraph);

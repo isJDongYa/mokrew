@@ -16,6 +16,84 @@ export function wordPicturePart(placement) {
   if (picture && fill && blip) return { picture, fill, blip };
 }
 
+const drawingChild = (parent, name) => directChild(parent,name,drawingNamespaces);
+const shape = target => directChild(target.picture,'spPr',pictureNamespaces);
+function percentage(node,key) {
+  const raw=node && getOoxmlAttribute(node,'',key);
+  return !raw ? 0 : raw.endsWith('%') ? Number(raw.slice(0,-1)) : Number(raw)/1000;
+}
+export function readWordPictureStyle(target) {
+  const properties=shape(target);
+  const line=drawingChild(properties,'ln');
+  const color=drawingChild(drawingChild(line,'solidFill'),'srgbClr');
+  const effects=drawingChild(properties,'effectLst');
+  const light=drawingChild(target.blip,'lum');
+  const result={};
+  if (color) {
+    result.borderColor=getOoxmlAttribute(color,'','val');
+    result.borderWidth=Number(getOoxmlAttribute(line,'','w')??12700)/12700;
+  }
+  if (drawingChild(effects,'outerShdw')) result.effect='shadow';
+  else if (drawingChild(effects,'glow')) result.effect='glow';
+  if (drawingChild(target.blip,'grayscl')) result.grayscale=true;
+  if (light) {
+    result.brightness=percentage(light,'bright');
+    result.contrast=percentage(light,'contrast');
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
+// Only touch the selected DrawingML properties. Keep embedded media, relationships and unrelated effects.
+export function writeWordPictureStyle(target,changes) {
+  const props=shape(target);
+  if (!props || !changes || typeof changes!=='object') throw new Error('Cannot style this picture');
+  const {blip}=target;
+  const draw=(name,attrs={},children=[])=>{
+    const node=ooxmlElement(ooxmlName(blip.name.prefix,name,blip.name.namespaceUri));
+    for (const [attr,value] of Object.entries(attrs)) setOoxmlAttribute(node,ooxmlName('',attr,''),String(value));
+    node.children.push(...children);
+    return node;
+  };
+  function replace(parent,name,node,successors=[]) {
+    const current=drawingChild(parent,name);
+    if (current) parent.children.splice(parent.children.indexOf(current),1,...(node?[node]:[]));
+    else if (node) {
+      const index=parent.children.findIndex(item=>item.kind==='element' && successors.includes(item.name.localName));
+      parent.children.splice(index<0?parent.children.length:index,0,node);
+    }
+  }
+  const {borderWidth,borderColor,effect,grayscale,brightness,contrast}=changes;
+  if (borderWidth!==undefined) {
+    if (!Number.isFinite(borderWidth)||borderWidth<0||borderWidth>96||borderWidth && !/^[a-f0-9]{6}$/iu.test(borderColor))
+      throw new Error('Invalid DOCX picture border');
+    const line=borderWidth?draw('ln',{w:Math.round(borderWidth*12700)},[draw('solidFill',{},[draw('srgbClr',{val:borderColor})])]):undefined;
+    replace(props,'ln',line,['effectLst','effectDag','scene3d','sp3d','extLst']);
+  }
+  if (effect!==undefined) {
+    if (!['none','shadow','glow'].includes(effect)) throw new Error('Invalid picture effect');
+    let effects=drawingChild(props,'effectLst');
+    if (drawingChild(props,'effectDag')) throw new Error('This picture contains a custom effects graph');
+    if (!effects && effect!=='none') {
+      effects=draw('effectLst');
+      replace(props,'effectLst',effects,['scene3d','sp3d','extLst']);
+    }
+    if (effects) {
+      const shade=(val,alpha)=>draw('srgbClr',{val},[draw('alpha',{val:alpha})]);
+      replace(effects,'glow',effect==='glow'?draw('glow',{rad:76200},[shade('6495ED',65000)]):undefined,
+        ['innerShdw','outerShdw','prstShdw','reflection','softEdge']);
+      replace(effects,'outerShdw',effect==='shadow'?draw('outerShdw',{blurRad:50800,dist:53882,dir:2700000,algn:'ctr',rotWithShape:'0'},
+        [shade('000000',35000)]):undefined,['prstShdw','reflection','softEdge']);
+      if (!childOoxmlElements(effects).length) replace(props,'effectLst');
+    }
+  }
+  if (grayscale!==undefined) replace(blip,'grayscl',grayscale?draw('grayscl'):undefined,['lum','extLst']);
+  if (brightness!==undefined||contrast!==undefined) {
+    if (![brightness,contrast].every(n=>Number.isFinite(n)&&Math.abs(n)<=100)) throw new Error('Invalid picture adjustments');
+    const value=n=>blip.name.namespaceUri===OOXML_NAMESPACE.strictDrawingml?n+'%':Math.round(n*1000);
+    replace(blip,'lum',brightness||contrast?draw('lum',{bright:value(brightness),contrast:value(contrast)}):undefined,['extLst']);
+  }
+}
+
 export function readWordPictureCrop(fill) {
   const source = directChild(fill, 'srcRect', drawingNamespaces);
   if (!source) return undefined;

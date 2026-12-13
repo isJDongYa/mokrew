@@ -1,12 +1,12 @@
 import type { Fields } from './office-ribbon.js';
-import { officeLabel } from './office-ribbon.js';
-import { plainWordRange } from './word-reading-tools.js';
+import { officeLabel, object, stringValue } from './office-ribbon.js';
+import { countWordText, plainWordRange } from './word-reading-tools.js';
 import type { Workbench } from './web.js';
 
 export type WordPasteMode = 'source' | 'destination' | 'plain';
 export type WordClipboardData = { plain: string; html?: string; images?: Blob[] };
 
-type ClipboardRun = { text: string; format?: Fields; named?: { name: string; format: Fields }; styleId?: string; paragraphBreak?: boolean };
+type ClipboardRun = { text: string; href?: string; format?: Fields; named?: { name: string; format: Fields }; styleId?: string; paragraphBreak?: boolean };
 type SelectedWordRange = { paragraphId: string; startOffset: number; endOffset: number };
 const qualifiedImages = new Set(['image/png', 'image/jpeg', 'image/gif']);
 const clipboardStyle = ['fontFamily', 'fontSize', 'color', 'bold', 'italic', 'underlineStyle', 'strike',
@@ -99,27 +99,83 @@ function namedStyle(value: string | undefined): ClipboardRun['named'] {
   } catch { /* Clipboard markup may come from another application. */ }
 }
 
-function richRuns(html: string, mode: WordPasteMode): ClipboardRun[] {
+// Preserve ordinary links without resolving clipboard-relative addresses against the editor.
+function clipboardHref(value: string | null): string | undefined {
+  const href = value?.trim();
+  if (!href || href.length > 8192) return;
+  if (/^#[\p{L}\p{N}_][\p{L}\p{N}_.:-]*$/u.test(href)) return href;
+  if (URL.canParse(href) && ['http:', 'https:', 'mailto:'].includes(new URL(href).protocol)) return href;
+}
+
+// Use logical list membership, never source document relationship IDs, when
+// rebuilding copied paragraphs in a second document.
+type ClipboardList = { group:string; level:number; definition:Fields };
+function serializeList(block:Fields | undefined) {
+  if (!block?.numberingId || !block.numberingDefinition) return;
+  const level = object(block.numberingDefinition);
+  const format = object(level.paragraphFormat);
+  return JSON.stringify({group:block.numberingId, level:block.numberingLevel ?? 0,
+    format:level.format, pattern:level.levelText, start:level.start, suffix:level.suffix,
+    restart:level.restartAfterLevel === null ? 0 : typeof level.restartAfterLevel === 'number' ? level.restartAfterLevel+1 : undefined,
+    indent:format.leftIndent, hanging:format.hangingIndent, font:object(level.textStyle).fontFamily});
+}
+function clipboardList(value:string|null):ClipboardList | undefined {
+  if (!value || value.length>2048) return;
+  let data:Fields;
+  try { data=object(JSON.parse(value)) } catch { return }
+  const group=stringValue(data.group), level=Number(data.level);
+  if (!/^\d{1,12}$/u.test(group) || !Number.isInteger(level) || level<0 || level>8) return;
+  const within=(n:unknown,max:number,fallback:number)=>typeof n==='number' && Number.isFinite(n) && n>=0 && n<=max ? n : fallback;
+  const indent=within(data.indent,720,(level+1)*24);
+  const format=stringValue(data.format), suffix=stringValue(data.suffix);
+  const clean=(v:unknown,max:number)=>stringValue(v).replace(/[\u0000-\u001f\u007f]/gu,'').slice(0,max);
+  if (!['decimal','bullet','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'].includes(format)) return;
+  const pattern=clean(data.pattern,80);
+  if (!pattern) return;
+  return {group,level,definition:{format,pattern,indent,hanging:within(data.hanging,indent,Math.min(18,indent)),
+    font:clean(data.font,100), suffix:['space','nothing'].includes(suffix)?suffix:'tab',
+    restart:Math.floor(within(data.restart,level,level)), start:Math.floor(within(data.start,2147483647,1))}};
+}
+
+function pasteLists(commands:Fields[],ids:string[],lists:(ClipboardList|undefined)[],hasPrefix:boolean,hasSuffix:boolean) {
+  if (ids.length!==lists.length) return;
+  // A paragraph containing the existing start or end of the destination keeps its list.
+  const end = ids.length - Number(hasSuffix);
+  for (let i=Number(hasPrefix);i<end;) {
+    const first=lists[i];
+    if (!first) { i++; continue }
+    const start=i, paragraphLevels:number[]=[];
+    const levels:Fields[]=Array.from({length:9},(_,k)=>({format:'decimal',pattern:'%'+(k+1)+'.',indent:(k+1)*24,
+      hanging:18,start:1,restart:k,suffix:'tab'}));
+    while (i<end && lists[i]?.group===first.group) {
+      const item=lists[i++]!;
+      levels[item.level]=item.definition;
+      paragraphLevels.push(item.level);
+    }
+    commands.push({kind:'word.editList',action:'set',scope:'selected',startParagraphId:ids[start],endParagraphId:ids[i-1],
+      listType:first.definition.format==='bullet'?'bullet':'number',levels,paragraphLevels});
+  }
+}
+
+function richRuns(html: string, mode: WordPasteMode, lists:(ClipboardList|undefined)[]): ClipboardRun[] {
   if (!html || html.length > 3_000_000) return [];
   const template = document.createElement('template');
   template.innerHTML = html;
-  const independentParagraphs = mode === 'source'
-    ? Array.from(template.content.children).find(node => node.hasAttribute('data-echo-word-selection'))
-    : undefined;
+  const independentParagraphs = Array.from(template.content.children).find(node => node.hasAttribute('data-echo-word-selection'));
   const output: ClipboardRun[] = [];
   let separateBlock = false, budget = 5000;
-  const append = (text: string, format?: Fields, named?: ClipboardRun['named']) => {
+  const append = (text: string, format?: Fields, named?: ClipboardRun['named'], href?: string) => {
     if (!text) return;
-    if (separateBlock && output.length && !output.at(-1)!.text.endsWith('\n')) output.push({ text: '\n' });
+    if (separateBlock && output.length && !output.at(-1)!.text.endsWith('\n')) output.push({ text: '\n', paragraphBreak: true });
     separateBlock = false;
-    output.push({ text: normalizeNewlines(text), ...(format && Object.keys(format).length ? { format } : {}), ...(named ? { named } : {}) });
+    output.push({ text: normalizeNewlines(text), ...(href ? { href } : {}), ...(format && Object.keys(format).length ? { format } : {}), ...(named ? { named } : {}) });
   };
-  function walk(node: Node, format: Fields, named: ClipboardRun['named'], depth: number): void {
+  function walk(node: Node, format: Fields, named: ClipboardRun['named'], depth: number, link?: string): void {
     if (--budget < 0 || depth > 48) return;
     if (node.nodeType === Node.TEXT_NODE) {
       const value = node.textContent ?? '';
       if ((!value.trim() && separateBlock) || !value) return;
-      append(value, format, named);
+      append(value, format, named, link);
       return;
     }
     if (!(node instanceof HTMLElement) || ignored.has(node.tagName) || node.hidden || node.getAttribute('aria-hidden') === 'true') return;
@@ -129,11 +185,13 @@ function richRuns(html: string, mode: WordPasteMode): ClipboardRun[] {
     const style = { ...format, ...directClipboardFormat(node) };
     if (mode === 'destination') for (const key of ['fontFamily', 'fontSize', 'color', 'characterSpacing']) delete style[key];
     const inherited = mode === 'source' ? namedStyle(node.dataset.echoWordStyle) ?? named : undefined;
-    for (const child of node.childNodes) walk(child, style, inherited, depth + 1);
+    const href = node.tagName === 'A' ? clipboardHref(node.getAttribute('href')) : link;
+    for (const child of node.childNodes) walk(child, style, inherited, depth + 1, href);
     if (block) separateBlock = true;
   }
   if (independentParagraphs?.childElementCount) {
     for (const [index, paragraph] of Array.from(independentParagraphs.children).entries()) {
+      if (mode==='source') lists.push(clipboardList(paragraph.getAttribute('data-echo-word-list')));
       if (index) output.push({ text: '\n', paragraphBreak: true });
       separateBlock = false;
       for (const child of paragraph.childNodes) walk(child, {}, undefined, 0);
@@ -148,8 +206,9 @@ function importedRuns(runs: ClipboardRun[], styles: WordClipboardStyle[], comman
   const lookup = new Map(styles.filter(item => item.type === 'character').map(item => [styleKey(item.name || item.id), item]));
   const used = new Set(styles.map(item => styleKey(item.id)));
   const normalized = (item: Fields) => JSON.stringify(Object.entries(allowedFormat(item)).sort(([first],[last]) => first.localeCompare(last)));
-  return runs.map(({ named, format, text }) => {
-    if (!named) return { text, format };
+  return runs.map(({ named, format, text, href }) => {
+    const run = { text, format, ...(href ? { href } : {}) };
+    if (!named) return run;
     let name = named.name;
     let index = 1;
     let candidate = lookup.get(styleKey(name));
@@ -157,14 +216,14 @@ function importedRuns(runs: ClipboardRun[], styles: WordClipboardStyle[], comman
       name = named.name + ' (' + ++index + ')';
       candidate = lookup.get(styleKey(name));
     }
-    if (candidate) return { text, format, styleId: candidate.id };
+    if (candidate) return { ...run, styleId: candidate.id };
     const base = name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu,'').slice(0,120) || 'PastedStyle';
     let id = base, suffix = 1;
     while (used.has(styleKey(id))) id = base + ++suffix;
     used.add(styleKey(id));
     lookup.set(styleKey(name), { id, name, type: 'character', runFormat: named.format });
     commands.push({ kind: 'word.createStyle', styleId: id, name, styleType: 'character', runFormat: named.format });
-    return { text, format, styleId: id };
+    return { ...run, styleId: id };
   });
 }
 
@@ -174,8 +233,16 @@ export function setWordClipboardStyle(node: HTMLElement, styles: WordClipboardSt
   if (style) node.dataset.echoWordStyle = JSON.stringify({ name: style.name || style.id, format: allowedFormat(style.runFormat ?? {}) });
 }
 
-export function wordClipboardMarkup(selection: Selection | null): string {
-  return selection?.rangeCount && !selection.isCollapsed ? wordClipboardRangeMarkup(selection.getRangeAt(0)) : '';
+export function wordClipboardMarkup(selection: Selection | null, nodes?:ReadonlyMap<string,Fields>): string {
+  if (!selection?.rangeCount || selection.isCollapsed) return '';
+  const range = selection.getRangeAt(0);
+  const owner = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest('p[data-paragraph]');
+  const first = owner(range.startContainer), last = owner(range.endContainer);
+  const root = first?.closest<HTMLElement>('.document-body');
+  if (first && last && root?.contains(last) && first !== last) {
+    return '<div data-echo-word-selection>' + bodyMarkup(root, range, nodes) + '</div>';
+  }
+  return wordClipboardRangeMarkup(range);
 }
 
 function wordClipboardRangeMarkup(range: Range): string {
@@ -189,11 +256,43 @@ function wordClipboardRangeMarkup(range: Range): string {
     inserted.append(...wrapper.childNodes);
     wrapper.append(inserted);
   }
+  const ancestor = range.commonAncestorContainer;
+  const link = (ancestor instanceof Element ? ancestor : ancestor.parentElement)?.closest('a.office-word-link');
+  if (link && !wrapper.querySelector('a')) {
+    const copy = link.cloneNode(false) as HTMLElement;
+    copy.append(...wrapper.childNodes);
+    return copy.outerHTML;
+  }
   return wrapper.innerHTML;
 }
 
+function bodyMarkup(documentBody: HTMLElement, range: Range, nodes?:ReadonlyMap<string,Fields>): string {
+  const parts: { id?: string; html: string }[] = [];
+  for (const paragraph of documentBody.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
+    if (paragraph.closest('[data-word-story], .word-page-notes, [hidden], [data-word-repeated-header]') || !range.intersectsNode(paragraph)) continue;
+    const fragment = document.createRange();
+    fragment.selectNodeContents(paragraph);
+    if (paragraph.contains(range.startContainer)) fragment.setStart(range.startContainer, range.startOffset);
+    if (paragraph.contains(range.endContainer)) fragment.setEnd(range.endContainer, range.endOffset);
+    const prior = parts.at(-1);
+    const id = paragraph.dataset.paragraph;
+    const markup = wordClipboardRangeMarkup(fragment);
+    if (prior && id && prior.id === id && paragraph.dataset.wordFragmentStart) prior.html += markup;
+    else if (!fragment.collapsed || !paragraph.textContent) parts.push({ id, html: markup });
+  }
+  return parts.map(part => {
+    const list = part.id && serializeList(nodes?.get(part.id));
+    if (!list) return '<div>'+part.html+'</div>';
+    const paragraph = document.createElement('div');
+    paragraph.dataset.echoWordList = list;
+    return paragraph.outerHTML.replace('</div>',()=>part.html+'</div>');
+  }).join('');
+}
+
 export function createWordCopySelection(app: Workbench, documentBody: HTMLElement, options?: {
-  edit: (ranges: readonly Range[], action: 'delete' | 'bold') => (() => Promise<void>) | undefined;
+  edit: (ranges: readonly Range[], action: 'delete' | 'bold' | 'italic' | 'font', fontFamily?:string) => (() => Promise<void>) | undefined;
+  locked?: (ranges:readonly Range[])=>number;
+  notify?: (description:string) => void;
 }) {
   const label = (chinese: string, english: string) => officeLabel(app, [chinese, english]);
   const key = 'word-copy-selection';
@@ -203,24 +302,15 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     && !(node instanceof Element ? node : node.parentElement)?.closest('[data-word-story], .word-page-notes, [hidden], [data-word-repeated-header]');
   const validRange = (range: Range) => !range.collapsed && isBodyPosition(range.startContainer) && isBodyPosition(range.endContainer);
 
-  function bodyMarkup(range: Range): string {
-    const parts: { id?: string; html: string }[] = [];
-    for (const paragraph of documentBody.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
-      if (!isBodyPosition(paragraph) || !range.intersectsNode(paragraph)) continue;
-      const fragment = document.createRange();
-      fragment.selectNodeContents(paragraph);
-      if (paragraph.contains(range.startContainer)) fragment.setStart(range.startContainer, range.startOffset);
-      if (paragraph.contains(range.endContainer)) fragment.setEnd(range.endContainer, range.endOffset);
-      const prior = parts.at(-1);
-      const id = paragraph.dataset.paragraph;
-      const markup = wordClipboardRangeMarkup(fragment);
-      if (prior && id && prior.id === id && paragraph.dataset.wordFragmentStart) prior.html += markup;
-      else if (!fragment.collapsed || !paragraph.textContent) parts.push({ id, html: markup });
-    }
-    return parts.map(part => '<div>' + part.html + '</div>').join('');
-  }
-
+  const summary = () => {
+    if (!ranges.length) return '';
+    const count=ranges.reduce((sum,r)=>sum+countWordText(plainWordRange(documentBody,r)),0);
+    const locked=options?.locked?.(ranges)??0;
+    return label('已收集选区','Collected selections')+' · '+ranges.length+' · '+label('字数 ','Words ')+count+
+      (locked?' · '+label('只读 ','Read-only ')+locked:'');
+  };
   function paint(): void {
+    options?.notify?.(summary());
     if (!CSS.highlights) return;
     if (ranges.length) {
       highlight = new Highlight(...ranges);
@@ -253,7 +343,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   async function copy(selected: readonly Range[]): Promise<void> {
     const whole = selected.filter(validRange).map(range => ({
       text: plainWordRange(documentBody, range),
-      html: bodyMarkup(range),
+      html: bodyMarkup(documentBody, range),
     })).filter(part => part.text);
     if (!whole.length) return;
     const plain = whole.map(part => part.text).join('\n');
@@ -274,9 +364,10 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       && validRange(selected) && plainWordRange(documentBody, selected) ? selected.cloneRange() : undefined;
     for (let index = ranges.length - 1; index >= 0; index--) if (!validRange(ranges[index]!)) ranges.splice(index, 1);
     paint();
-    const edit = (action: 'delete' | 'bold') => options?.edit(ranges, action);
-    const erase = edit('delete'), emphasize = edit('bold');
-    const unavailable = label('收集同一段内可编辑的文字范围。', 'Collect editable text ranges contained within individual paragraphs.');
+    const edit = (action: 'delete' | 'bold' | 'italic') => options?.edit(ranges, action);
+    const erase = edit('delete'), emphasize = edit('bold'), slant = edit('italic');
+    const unavailable = options?.locked?.(ranges) ? label('已收集选区包含只读文字。可复制，不能批量修改。','Collected ranges include read-only text. Copying is available, editing is disabled.')
+      : label('收集同一段内可编辑的文字范围。', 'Collect editable text ranges contained within individual paragraphs.');
     app.popups.menu(anchor, [
       { label: label('复制当前正文选区', 'Copy current body selection'), icon: 'copy', disabled: !current,
         run: () => { if (current) app.act(() => copy([current])) } },
@@ -287,6 +378,15 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
       ...(ranges.length ? [
         { label: label('加粗已收集选区', 'Bold collected selections'), icon: 'bold', disabled: !emphasize,
           disabledReason: unavailable, separated: true, run: () => { if (emphasize) app.act(emphasize) } },
+        { label: label('已收集选区字体','Font for collected selections'), icon:'type',disabled:!emphasize,disabledReason:unavailable,
+          run:()=>app.form(anchor,[{id:'font',label:label('字体','Font')}],async values=>{
+            const font=values.font?.trim();
+            if (!font || font.length>255 || /[\r\n\0]/u.test(font)) throw new Error(label('请输入有效字体名称。','Enter a valid font name.'));
+            const apply=options?.edit(ranges,'font',font);
+            if (apply) await apply();
+          }) },
+        { label: label('倾斜已收集选区', 'Italicize collected selections'), icon:'italic', disabled: !slant,
+          disabledReason: unavailable, run: () => { if (slant) app.act(slant) } },
         { label: label('删除已收集选区', 'Delete collected selections'), icon: 'trash-2', disabled: !erase,
           disabledReason: unavailable, run: () => { if (erase) app.act(erase) } },
       ] : []),
@@ -294,18 +394,19 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
         disabledReason: label('纸面当前按连续文字范围选取，多个位置可逐段收集。', 'The paper selects text in reading order. Collect separate ranges to act on multiple locations.'),
         run: () => {} },
       { label: label('清空已收集选区', 'Clear collected selections'), icon: 'x', disabled: !ranges.length, run: clear },
-    ], { caption: label('已收集选区', 'Collected selections') + ' · ' + ranges.length });
+    ], { caption: summary() || label('已收集选区','Collected selections')+' · 0' });
   }
 
-  return { open, clear };
+  return { open, clear, summary };
 }
 
 export async function wordPasteCommands(clipboard: WordClipboardData, mode: WordPasteMode, selection: SelectedWordRange,
-  styles: WordClipboardStyle[]): Promise<Fields[]> {
+  styles: WordClipboardStyle[], hasSuffix=false): Promise<Fields[]> {
   const commands: Fields[] = [];
   let offset = selection.startOffset;
   let consumed = false;
-  const formatted = mode !== 'plain' && clipboard.html ? richRuns(clipboard.html, mode) : [];
+  const lists:(ClipboardList|undefined)[]=[];
+  const formatted = mode !== 'plain' && clipboard.html ? richRuns(clipboard.html, mode, lists) : [];
   const plain = normalizeNewlines(clipboard.plain);
   if (formatted.length) {
     const runs = importedRuns(formatted, styles, commands);
@@ -313,19 +414,32 @@ export async function wordPasteCommands(clipboard: WordClipboardData, mode: Word
     if (!clipboard.images?.length) {
       let at = selection.startOffset;
       let paragraphId = selection.paragraphId;
+      const ids = [paragraphId];
       for (const run of formatted) {
         if (run.paragraphBreak) {
           const newParagraphId = 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase();
           commands.push({ kind: 'word.splitAtSelection', paragraphId, startOffset: at, endOffset: at + 1, newParagraphId });
           paragraphId = newParagraphId;
+          ids.push(paragraphId);
           at = 0;
         } else at += run.text.length;
       }
+      if (lists.some(Boolean)) pasteLists(commands,ids,lists,selection.startOffset>0,hasSuffix);
     }
     offset += runs.reduce((total, item) => total + item.text.length, 0);
     consumed = true;
   } else if (plain) {
     commands.push({ kind: 'word.editTextSelection', ...selection, text: plain });
+    if (mode === 'plain' || !clipboard.images?.length) {
+      const lines = plain.split('\n');
+      let paragraphId = selection.paragraphId;
+      for (const [index, line] of lines.slice(0, -1).entries()) {
+        const at = line.length + (index ? 0 : selection.startOffset);
+        const newParagraphId = 'word:para:' + crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8, '0').toUpperCase();
+        commands.push({ kind:'word.splitAtSelection', paragraphId, startOffset:at, endOffset:at+1, newParagraphId });
+        paragraphId = newParagraphId;
+      }
+    }
     offset += plain.length;
     consumed = true;
   }

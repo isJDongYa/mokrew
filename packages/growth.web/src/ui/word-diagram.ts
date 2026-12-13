@@ -141,8 +141,50 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
   frame.style.height = (numeric(drawing.height) || 100) + 'pt';
   frame.setAttribute('role', 'img');
   frame.setAttribute('aria-label', stringValue(drawing.alt || drawing.name) || label);
-  if (viewport.width > 0 && viewport.height > 0) frame.append(...surfaces(records(group.items),viewport,viewport.width,picture));
+  if (viewport.width > 0 && viewport.height > 0) {
+    const items=records(group.items);
+    const layers=surfaces(items,viewport,viewport.width,picture);
+    if (group.kind!=='locked-canvas' && layers.length===1 && items[0]?.kind==='group') {
+      const members=records(items[0].items);
+      for (const node of layers[0]!.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
+        const member=members.find(m=>m.modelId===node.dataset.diagramModel);
+        if(!member) continue;
+        node.dataset.wordGroupChild=node.dataset.diagramModel;
+        node.dataset.wordGroupLabel=stringValue(member.name || member.geometry || member.kind)+' '+node.dataset.diagramModel;
+      }
+    }
+    frame.append(...layers);
+  }
   return frame;
+}
+
+export function clearDiagramNode(frame: HTMLElement) {
+  delete frame.dataset.wordDiagramNode;
+  frame.querySelector('[data-word-node-active]')?.removeAttribute('data-word-node-active');
+}
+
+export function bindDiagramNodes(frame: HTMLElement, drawing: Fields, selected: (frame: HTMLElement) => void) {
+  const nodes = records(object(drawing.diagram).nodes);
+  const models = new Map(nodes.map(node => [stringValue(node.id), node]));
+  let wasSelected = false;
+  frame.addEventListener('pointerdown', () => { wasSelected = frame.hasAttribute('data-selected') });
+  frame.addEventListener('click', event => {
+    if (event.defaultPrevented || event.button !== 0 || !frame.hasAttribute('data-selected')) return;
+    window.getSelection()?.removeAllRanges();
+    frame.focus({ preventScroll: true });
+    clearDiagramNode(frame);
+    // A presentation shape carries a different id from the editable data node.
+    if (wasSelected && event.target instanceof Element) {
+      const visual = event.target.closest<HTMLElement>('[data-diagram-model]');
+      const model = models.get(visual?.dataset.diagramModel ?? '');
+      const source = model?.presentationAssociationId ? models.get(stringValue(model.presentationAssociationId)) : model;
+      if (visual && source && (source.type === 'node' || source.type === 'assistant')) {
+        visual.dataset.wordNodeActive = '';
+        frame.dataset.wordDiagramNode = stringValue(source.id);
+      }
+    }
+    selected(frame);
+  });
 }
 
 export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: boolean): OfficeTab {
@@ -151,10 +193,11 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
   const drawingId = stringValue(drawing.drawingId);
   const cache = object(diagram.parts).drawing;
   const editable = !readOnly && drawingId;
+  const active = records(diagram.nodes).find(node => node.id && node.id === drawing.selectedNodeId);
   const hierarchy = records(diagram.hierarchy);
   const level = (direction: 'promote' | 'demote') => {
     const promote = direction === 'promote';
-    const options = hierarchy.filter(node => node[promote ? 'canPromote' : 'canDemote'] === true).map(node => {
+    const options = hierarchy.filter(node => (!active || active.id === node.id) && node[promote ? 'canPromote' : 'canDemote'] === true).map(node => {
       const name = stringValue(node.title) || tools.label(['空节点', 'Empty node']);
       const label = '  '.repeat(Math.max(0, numeric(node.depth) - 1)) + name;
       return [stringValue(node.id), [label, label]] as const;
@@ -165,6 +208,8 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
   };
   return { ...tools.tab('word-diagram', ['SmartArt 设计', 'SmartArt Design'],
     tools.group(['图形', 'Diagram'],
+      tools.form(['编辑节点文字', 'Edit node text'], 'pencil', [{ id: 'text', label: ['节点文字', 'Node text'], value: stringValue(active?.text) }],
+        editable && active ? values => ({ kind: 'word.updateDiagram', drawingId, nodes: [{ id: active.id, text: values.text }] }) : undefined),
       tools.form(['添加节点', 'Add node'], 'plus', [{ id: 'text', label: ['节点文字', 'Node text'] }],
         editable && diagram.canAppendNode === true ? values => ({ kind: 'word.insertDiagramNode', drawingId, text: values.text }) : undefined),
       tools.command(['刷新图形', 'Refresh drawing'], 'rotate-cw', editable && cache

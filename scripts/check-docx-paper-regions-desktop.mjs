@@ -59,6 +59,7 @@ export async function checkDocxPaperRegions({ activeDocument, openOffice, reopen
     await call('Input.insertText', { text: marker });
     const expected = before.slice(0, offset) + marker + before.slice(offset);
     await expect(selector, expected);
+    await until(async () => (await state()).cursor === revision.cursor + 1, 'paper input is committed exactly once');
     assert.equal((await state()).cursor, revision.cursor + 1);
     await shot(fixture.slice(0, 7) + '-paper-region-typed');
     const primary = (await evaluate('navigator.platform')).startsWith('Mac') ? 4 : 2;
@@ -66,6 +67,7 @@ export async function checkDocxPaperRegions({ activeDocument, openOffice, reopen
     await expect(selector, before);
     await key('Z', 'KeyZ', 90, primary | 8);
     await expect(selector, expected);
+    await until(async () => (await state()).cursor === revision.cursor + 1, 'paper input is committed exactly once');
     assert.equal((await state()).cursor, revision.cursor + 1);
     assert.deepEqual(readFileSync(filename), initial);
     await saveDocument();

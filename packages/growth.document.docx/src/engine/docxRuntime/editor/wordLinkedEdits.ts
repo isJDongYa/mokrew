@@ -80,12 +80,14 @@ export function readWordReferencedDocument(ast, command) {
   return parseDocxDocumentAst(readOoxmlArchive(source), parsed.name);
 }
 
+import { wordContentsLevel } from '../wordContentsGroups.js';
+
 export function wordReferencedHeadingRows(source, options, pagination) {
   const skip = new Set(source.word.contentsTables?.flatMap(item => item.paragraphIds) ?? []);
   return source.word.blocks.flatMap(block => {
     if (block.type !== 'paragraph' || skip.has(block.id)) return [];
-    const level = block.outlineLevel === undefined ? undefined : block.outlineLevel + 1;
-    if (!level || level < options.levels[0] || level > options.levels[1]) return [];
+    const level = wordContentsLevel(block,source.word.styles,options);
+    if (!level) return [];
     const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => run.text).join('').replace(/\s+/gu, ' ').trim();
     if (!text) return [];
     const omit = options.omit && level >= options.omit[0] && level <= options.omit[1];

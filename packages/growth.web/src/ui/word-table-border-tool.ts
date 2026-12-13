@@ -1,5 +1,6 @@
 import { element } from './dom.js';
 import type { Fields } from './office-ribbon.js';
+import type { WordTablePen } from './word-table-border-panel.js';
 import { wordCell } from './word-table-selection.js';
 
 export type WordTableBorderMode = 'draw' | 'erase';
@@ -16,10 +17,12 @@ type Patch = { tableId: string; cellId: string; borders: Fields };
 
 export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal, options: {
   mode: () => WordTableBorderMode | undefined;
+  pen: WordTablePen;
   exit: () => void;
   commit: (command: Fields) => void;
 }) {
   const layer = element('div', 'word-table-border-preview');
+  const ink = () => options.pen.border ?? { style:'single', color:'#405A73', size:.75 };
   layer.setAttribute('aria-hidden', 'true');
   let gesture: { pointer: number; table: string; edges: Map<string, Edge> } | undefined;
   let frame = 0;
@@ -66,6 +69,14 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
       Object.assign(line.style, { left: (side.vertical ? box[side.edge] : box.left) + 'px',
         top: (side.vertical ? box.top : box[side.edge]) + 'px', width: (side.vertical ? 2 : box.width) + 'px',
         height: (side.vertical ? box.height : 2) + 'px' });
+      if (mode==='draw') {
+        const {size,color,style}=ink();
+        const stroke=style==='single'||style==='thick'?'solid':style;
+        const width=Math.max(style==='double'?3:1,size*4/3);
+        line.style.background='transparent';
+        line.style[side.vertical?'width':'height']='0';
+        line.style[side.vertical?'borderLeft':'borderTop']=width+'px '+stroke+' '+color;
+      }
       return line;
     }));
     layer.dataset.wordTableBorderPreview = mode;
@@ -95,10 +106,14 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
   }, { signal, capture: true });
   root.addEventListener('pointerdown', event => {
     if (!options.mode() || event.button !== 0) return;
+    const edge = hit(event);
+    if (!edge) {
+      // Hand ordinary text clicks back to the paper without consuming the first click.
+      if (event.target instanceof Element && event.target.closest('p[data-paragraph]')) options.exit();
+      return;
+    }
     event.preventDefault();
     event.stopImmediatePropagation();
-    const edge = hit(event);
-    if (!edge) return;
     gesture = { pointer: event.pointerId, table: edge.tableId, edges: new Map() };
     root.setPointerCapture(event.pointerId);
     show(event);
@@ -110,7 +125,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
     if (gesture?.pointer !== event.pointerId) return;
     show(event);
     const changes = new Map<string, Patch>();
-    const property = mode === 'erase' ? { style: 'nil' } : { style: 'single', color: '#405A73', size: .75 };
+    const property = mode === 'erase' ? { style: 'nil' } : ink();
     function apply(cell: HTMLTableCellElement | undefined, side: string, tableId: string): void {
       const cellId = cell?.dataset.wordCell;
       if (!cellId) return;

@@ -60,9 +60,20 @@ export function layoutWordTabs(root: HTMLElement): void {
         return { x: rtl ? origin - rect.right : rect.left - origin, y: rect.bottom };
       };
       const start = caret();
+      const rule = tab.closest<HTMLElement>('[data-word-positional-tab]');
       const next = layout.stops.find(stop => stop.alignment !== 'bar' && stop.alignment !== 'clear' && pt(stop.position) > start.x + .05);
       const interval = Math.max(1, pt(layout.distance));
-      const stop = next ?? { position: Math.ceil((start.x + .05) / interval) * interval * 3 / 4, alignment: 'start' };
+      let stop: Stop = next ?? { position: Math.ceil((start.x + .05) / interval) * interval * 3 / 4, alignment: 'start' };
+      if (rule) {
+        // A positional tab follows the live text area, independently of the paragraph's tab grid.
+        const indent = rule.dataset.wordTabRelativeTo === 'indent';
+        const left = bounds.left - (indent ? 0 : parseFloat(style.marginLeft) || 0);
+        const right = bounds.right + (indent ? 0 : parseFloat(style.marginRight) || 0);
+        const side = rule.dataset.wordPositionalTab;
+        const target = side === 'center' ? (left + right) / 2 : side === 'right' ? right : left;
+        const alignment = side === 'center' ? 'center' : (side === 'right') !== rtl ? 'end' : 'start';
+        stop = { position: (rtl ? origin - target : target - origin) * 3 / 4, alignment, leader: rule.dataset.wordTabFill };
+      }
       const anchor = followingAnchor(paragraph, tab, tabs[index + 1], stop, layout.separator);
       tab.style.width = Math.max(0, pt(stop.position) - start.x - anchor) + 'px';
       const placed = caret();

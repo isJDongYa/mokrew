@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('mokrew', {
   onLocalFiles: handler => { ipcRenderer.on('mokrew/local-files-pending', () => handler()) },
   nextLocalFile: () => ipcRenderer.invoke('mokrew/next-local-file'),
   completeLocalFile: path => ipcRenderer.invoke('mokrew/complete-local-file', path),
+  wordDictionaries: () => ipcRenderer.invoke('mokrew/word-dictionaries'),
   wordSuggestions: async (word, language) => {
     if (typeof word !== 'string' || word.length > 128 || !/^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u.test(word)) return [];
     return process.platform === 'darwin'

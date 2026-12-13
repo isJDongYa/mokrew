@@ -45,8 +45,23 @@ export function wordProofingRange(text: string, start: number, end: number): Wor
   return undefined;
 }
 
+export function wordSpellingIgnores() {
+  const words=new Set<string>();
+  const occurrences=new Set<string>();
+  const key=(language:string,word:string)=>language+'\u0000'+word.normalize('NFC');
+  const at=(language:string,word:string,paragraph:string,start:number)=>key(language,word)+'\u0000'+paragraph+'\u0000'+start;
+  return {
+    has:(language:string,word:string,paragraph:string,start:number)=>
+      words.has(key(language,word)) || occurrences.has(at(language,word,paragraph,start)),
+    once:(language:string,target:WordSpellingTarget)=>occurrences.add(at(language,target.word,target.paragraphId,target.start)),
+    all:(language:string,word:string)=>words.add(key(language,word)),
+    clear:()=>{ words.clear(); occurrences.clear() },
+    get count(){ return words.size+occurrences.size },
+  };
+}
+
 export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getParagraph: (id: string) => Fields | undefined,
-  fallbackLanguage: () => string, cached: Map<string, string[] | null>, flags: Fields) {
+  fallbackLanguage: () => string, cached: Map<string, string[] | null>, flags: Fields, ignored:ReturnType<typeof wordSpellingIgnores>) {
   const desktop = window.mokrew;
   if (!desktop?.checkSpelling || !CSS.highlights) return;
   const check = desktop.checkSpelling;
@@ -64,7 +79,7 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
       cursor += stringValue(run.text).length;
       return offset < cursor;
     });
-    if (run?.noProof === true || object(run?.style).noProof === true) return;
+    if (run?.noProof === true || object(run?.style).noProof === true || ignored.has(locale,word,stringValue(block.id),offset)) return;
     return { locale, key: key(locale, word) };
   }
   async function paint(ticket: number) {
@@ -266,16 +281,21 @@ export function openWordAutoCorrect(app: Workbench, anchor: HTMLElement, languag
   ], { caption: label('自动更正', 'AutoCorrect') + ' · ' + current });
 }
 
+export function wordCorrection(app:Workbench, value:string, end:number, delimiter:string, languageAt:(offset:number)=>string) {
+  if (!/^[\p{Zs}\p{P}]$/u.test(delimiter) || /^[\p{Pd}'’]$/u.test(delimiter)) return;
+  const word=wordProofingRange(value,end,end);
+  if (!word || word.end!==end) return;
+  const rule=rules(ruleKey(app,languageAt(word.start))).find(item=>item.word===word.word.normalize('NFC'));
+  if (rule && rule.replacement!==word.word) return {start:word.start,end:word.end,replacement:rule.replacement};
+}
+
 export function correctWordOnInput(app: Workbench, editor: HTMLTextAreaElement, event: InputEvent,
   languageAt: (offset: number) => string): void {
-  if (event.inputType !== 'insertText' || !event.data || !/^[\p{Zs}\p{P}]$/u.test(event.data)
-    || /^[\p{Pd}'’]$/u.test(event.data)) return;
+  if (event.inputType !== 'insertText' || !event.data) return;
   const caret = editor.selectionStart;
   if (caret !== editor.selectionEnd || caret < event.data.length) return;
   const end = caret - event.data.length;
   if (editor.value.slice(end, caret) !== event.data) return;
-  const word = wordProofingRange(editor.value, end, end);
-  if (!word || word.end !== end) return;
-  const rule = rules(ruleKey(app, languageAt(word.start))).find(rule => rule.word === word.word.normalize('NFC'));
-  if (rule) editor.setRangeText(rule.replacement, word.start, word.end, 'preserve');
+  const rule=wordCorrection(app,editor.value,end,event.data,languageAt);
+  if (rule) editor.setRangeText(rule.replacement,rule.start,rule.end,'preserve');
 }

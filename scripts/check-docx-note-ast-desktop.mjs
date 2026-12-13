@@ -32,25 +32,16 @@ export async function checkDocxNoteAst({ activeDocument, evaluate, hit, host, op
   await openOffice(name, paper);
   const activeId = await activeDocument();
   const { content } = await snapshot();
-  const entry = host.runtime.store.read().documents.find(item => item.id === activeId);
-  const scope = {
-    workspace: entry.workspaceId,
-    ...(entry.homeWorkspaceId ? { homeWorkspace: entry.homeWorkspaceId } : {}),
-    ...(entry.sessionId ? { session: entry.sessionId } : {}),
-  };
   const applyBatch = async commands => {
-    const latest = await snapshot();
-    const result = await host.runtime.dispatch('tool.invoke', {
-      ...scope,
-      name: 'document_edit',
-      input: { id: activeId, revision: latest.document.revision, command: { kind: 'document.batch', commands } },
-    });
-    assert.equal(result.ok, true, result.text);
-    assert.equal(result.value.revision, latest.document.revision + 1);
+    const latest=await snapshot();
+    await host.runtime.dispatch('document.command', { id:activeId, revision:latest.document.revision,
+      command:{kind:'document.batch',commands} });
+    assert.equal((await snapshot()).document.revision,latest.document.revision+1);
   };
   await until(async () => (await references('footnote')).length === 2, 'Paint both authored footnote anchors');
   assert.deepEqual(await references('footnote'), [['footnote:1', '1'], ['footnote:2', '2']]);
   await hit('Enable DOCX editor', 'button.document-mode[aria-label="编辑"]');
+  await until(()=>evaluate('Boolean(document.querySelector(".document-body[data-word-paper-editor]"))'),'The document is in paper edit mode');
 
   const paragraph = text => {
     const target = content.word.blocks.find(node => node.text?.startsWith(text));

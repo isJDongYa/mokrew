@@ -5,16 +5,15 @@ type FootnotePosition = {
   page?: number;
 };
 
-function properties(owner: Fields): Fields {
-  const notes = owner.noteNumbering as { footnote?: Fields } | undefined;
-  return notes?.footnote ?? {};
+function properties(owner: Fields, type='footnote'): Fields {
+  return (owner.noteNumbering as Record<string, Fields> | undefined)?.[type] ?? {};
 }
 
-export function wordFootnoteCounter(word: Fields) {
-  const defaults = properties(word);
+export function wordFootnoteCounter(word: Fields, type='footnote') {
+  const defaults = properties(word,type);
   let previous: { position: FootnotePosition; value: number } | undefined;
   return (position: FootnotePosition) => {
-    const settings = { ...defaults, ...properties(position.section) };
+    const settings = { ...defaults, ...properties(position.section,type) };
     const start = typeof settings.start === 'number' && Number.isSafeInteger(settings.start) && settings.start >= 0 ? settings.start : 1;
     let value = start;
     if (previous) {

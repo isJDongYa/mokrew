@@ -1,6 +1,8 @@
+import { changes, openWordSettings, opt, wordCentimeters } from './word-settings.js';
+import { wordDate } from './word-insert-tools.js';
 import { button, element, input } from './dom.js';
-import { records } from './office-ribbon.js';
-import type { Caption, Fields } from './office-ribbon.js';
+import { records, object } from './office-ribbon.js';
+import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 
 type StoryKind = 'header' | 'footer';
 type StoryType = 'default' | 'first' | 'even';
@@ -12,6 +14,105 @@ export function wordPageStoryTarget(region: HTMLElement): WordPageStory | undefi
   if (sectionId && (story === 'header' || story === 'footer') && (type === 'default' || type === 'first' || type === 'even')) {
     return { sectionId, story, type };
   }
+}
+
+export function wordPageNumberGallery(tools:OfficeTools, word:Fields, sectionId:string, enabled:boolean, area:StoryKind='footer') {
+  const sections=records(word.sections);
+  const section=sections.find(s=>s.id===sectionId);
+  const title:Caption=['页码位置','Page number position'];
+  const placement=(side:string|undefined,even:boolean)=>side==='inside' ? even?'right':'left' :
+    side==='outside' ? even?'left':'right' : side;
+  const variants = opt(['default','常规页','Regular pages']);
+  if (section?.differentFirstPage) variants.push(...opt(['first','首页','First page']));
+  if (word.evenAndOddHeaders) variants.push(...opt(['even','偶数页','Even pages']));
+  return tools.action(title,'hash',anchor=>{
+    openWordSettings(tools,anchor,title,[{name:['本节页码','Section page numbers'],fields:[
+      {key:'story',title:['区域','Area'],value:area,options:opt(['header','页顶','Top of page'],['footer','页底','Bottom of page'])},
+      {key:'side',title:['位置','Position'],value:'center',options:opt(['left','左','Left'],['center','中','Center'],
+        ['right','右','Right'],['inside','内侧','Inside'],['outside','外侧','Outside'],['remove','无页码','No page number'])},
+      {key:'variant',title:['应用于本节','In this section'],value:'default',options:variants,
+        disabled:d=>d.side==='inside'||d.side==='outside'},
+    ]}],d=>{
+      const base={kind:'word.editPageStory',story:d.story,sectionId};
+      if (d.side==='remove') return {...base,action:'deletePageNumbers',type:d.variant};
+      const mirror=d.side==='inside'||d.side==='outside';
+      const commands:Fields[]=[];
+      if (mirror&&!word.evenAndOddHeaders) {
+        for (const part of sections) for (const story of ['header','footer']) {
+          const stories=records(part[story+'s']);
+          if (stories.some(s=>s.type==='default'&&!s.inherited)&&!stories.some(s=>s.type==='even'))
+            commands.push({...base,story,sectionId:part.id,action:'independent',type:'even',copyDefault:true});
+        }
+        commands.push({...base,action:'oddEven',enabled:true});
+      }
+      for (const type of mirror?['default','even']:[d.variant]) commands.push({...base,type,
+        action:'insertPageNumber',alignment:placement(d.side,type==='even')});
+      return changes(commands);
+    },(node,d)=>{
+      node.replaceChildren();
+      const mirror=d.side==='inside'||d.side==='outside';
+      for (const even of mirror?[true,false]:[d.variant==='even']) {
+        const sheet=element('div','word-number-sample');
+        sheet.style.alignItems=d.story==='header'?'start':'end';
+        if (d.side!=='remove') {
+          const mark=element('strong','',even?'2':'3');
+          mark.style.textAlign=placement(d.side,even)??'center';
+          sheet.append(mark);
+        }
+        node.append(sheet);
+      }
+      node.append(tools.label(d.side==='remove'?['仅删除本节所选区域的页码域，保留手工数字。','Remove PAGE fields only in this area of the section.']:
+        mirror?['启用奇偶页不同，本节常规页和偶数页分别对齐。','Enable different even pages and align both sides in this section.']:
+        ['替换本节所选区域的页码域。','Replace PAGE fields in this part of the section.']));
+    });
+  },{disabled:!enabled || !section});
+}
+
+export function wordStoryTab(tools:OfficeTools, target:WordPageStory, word:Fields, canVisit:(offset:number)=>boolean,
+  visit:(side:StoryKind,offset:number)=>void, close:()=>void, paragraph=0) {
+  const sections = records(word.sections);
+  const index = sections.findIndex(section=>section.id === target.sectionId);
+  const section = sections[index];
+  if (!section) return;
+  const command = (action:string,fields:Fields={})=>({kind:'word.editPageStory',...target,action,...fields});
+  const link = (story:StoryKind, name:Caption)=>{
+    const value = records(section[story === 'header'?'headers':'footers']).find(v=>v.type === target.type);
+    const inherited = index > 0 && (!value || value.inherited === true);
+    const action = tools.command(name,inherited?'link':'unlink',index>0 ? command(inherited?'independent':'link',{story}) : undefined,{pressed:inherited});
+    action.title = tools.label(index<=0?['首节没有前一节','No previous section']:inherited?['继承上一节','Inherited from previous section']:['本节独立','Independent']);
+    return action;
+  };
+  const layout = object(section.pageLayout);
+  const distances = wordCentimeters(tools, [
+    { name:['页眉距顶端（厘米）','Header from top (cm)'], value: Number(layout.headerDistance ?? 36),
+      update:headerDistance=>({kind:'word.setSectionLayout',sectionId:target.sectionId,headerDistance}) },
+    { name:['页脚距底端（厘米）','Footer from bottom (cm)'], value: Number(layout.footerDistance ?? 36),
+      update:footerDistance=>({kind:'word.setSectionLayout',sectionId:target.sectionId,footerDistance}) },
+  ],!word.trackChanges);
+  const tab = tools.tab('story',['页眉页脚工具','Header and footer'],
+    tools.group(['导航','Navigation'],
+      tools.action(['转到页眉','Go to header'],'panel-top',()=>visit('header',0),{pressed:target.story==='header'}),
+      tools.action(['转到页脚','Go to footer'],'panel-bottom',()=>visit('footer',0),{pressed:target.story==='footer'}),
+      tools.action(['前一项','Previous'],'chevron-left',()=>visit(target.story,-1),{disabled:!canVisit(-1)}),
+      tools.action(['后一项','Next'],'chevron-right',()=>visit(target.story,1),{disabled:!canVisit(1)})),
+    tools.group(['节与变体','Section and variant'],link('header',['页眉同前节','Link header to previous']),link('footer',['页脚同前节','Link footer to previous']),
+      tools.command(['首页不同','Different first page'],'file',command('firstPage',{enabled:!section.differentFirstPage}),{pressed:section.differentFirstPage===true}),
+      tools.command(['奇偶页不同','Different odd and even pages'],'files',command('oddEven',{enabled:!word.evenAndOddHeaders}),{pressed:word.evenAndOddHeaders===true})),
+    tools.group(['位置','Position'],distances,
+      tools.command(['插入页码','Insert page number'],'hash',command('insertPageNumber',{paragraph})),
+      wordPageNumberGallery(tools,word,target.sectionId,!word.trackChanges,target.story)),
+    tools.group(['段落与域','Paragraph and fields'],
+      tools.form(['页眉横线','Header rule'],'minus',[
+        {id:'rule',label:['线型','Style'],value:'single',options:[['single',['单线','Single']],['double',['双线','Double']],
+          ['dashed',['虚线','Dashed']],['none',['删除横线','Remove rule']]]},
+      ],v=>command('decorate',{paragraph,rule:v.rule}),'position'),
+      tools.form(['对齐制表位','Alignment tab'],'align-center',[
+        {id:'tab',label:['对齐到页边距','Align to margins'],value:'right',options:[['left',['左','Left']],['center',['居中','Center']],['right',['右','Right']]]},
+      ],v=>command('decorate',{paragraph,tab:v.tab}),'position'),
+      tools.command(['插入动态日期','Insert dynamic date'],'calendar',command('decorate',{paragraph,field:'DATE',result:wordDate('yyyy-MM-dd')})),
+      tools.command(['插入总页数','Insert page count'],'files',command('decorate',{paragraph,field:'NUMPAGES',result:'1'}))),
+    tools.group(['关闭','Close'],tools.action(['返回正文','Return to text'],'x',close)));
+  return {...tab,contextual:true};
 }
 
 export function openWordPageStory(host: HTMLElement, target: WordPageStory, current: () => Fields,
@@ -87,8 +188,9 @@ export function openWordPageStory(host: HTMLElement, target: WordPageStory, curr
       render();
     });
     const links = element('div', 'word-story-options');
-    if (previous) {
+    {
       const link = toggle(['链接到上一节', 'Link to previous section'], inherited, inherited ? 'independent' : 'link');
+      link.querySelector('input')!.disabled = !previous;
       links.append(link);
     }
     const paragraphs = Array.isArray(story?.textParagraphs) ? story.textParagraphs as unknown[][] : [];

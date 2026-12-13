@@ -4,6 +4,7 @@ import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection
 import { button, element } from './dom.js';
 import { OfficeTools } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
+import type { WordTypography } from './word-typography.js';
 import type { WordListRange } from './word-list-marker.js';
 import type { WordCellRange, WordTableMetrics } from './word-table-selection.js';
 
@@ -17,6 +18,7 @@ export type OfficeView = {
   search: (replace?: boolean) => void;
   wordObjects?: { active: () => boolean; toggle: () => void; boxActive: () => boolean; toggleBox: () => void };
   previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
+  readonly wordTypography?: WordTypography;
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
   previewWordWrap?: (drawingId: string, wrap?: string) => void;
   holdWordColorTarget?: () => (() => void) | undefined;
@@ -48,6 +50,8 @@ export type WordSelection = {
   typingFormat?: Fields;
   listRange?: WordListRange;
   revisionRange?: WordRevisionRange;
+  nestedTextRange?: boolean;
+  backward?: boolean;
   cellRange?: WordCellRange;
   tableMetrics?: WordTableMetrics;
   table?: Fields;

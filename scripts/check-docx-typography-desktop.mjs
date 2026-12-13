@@ -69,13 +69,13 @@ export async function checkDocxTypography({ openOffice, reopenSavedOffice, saveD
   const source = unzipSync(readFileSync(join(project, name)));
   const specimenFace = /w:ascii="([^"]*Absent Typography Specimen 53)"/u.exec(Buffer.from(source['word/document.xml']).toString())?.[1];
   assert.ok(specimenFace, 'the test document declares its missing-font specimen');
-  const missingFace = '[role=menuitem][aria-label=' + JSON.stringify(specimenFace) + ']';
+  const missingFace = '[role=menuitem][aria-label^=' + JSON.stringify(specimenFace+' → ') + ']';
   await shown(missingFont,'Word status warns about a used face with fallback metrics');
   assert.match(await evaluate(q(missingFont)+'.textContent'),/缺失字体 [1-9]/u);
   await click(missingFont);
   await shown(missingFace,'missing-font details identify the authored family');
-  await call('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', windowsVirtualKeyCode:27});
-  await call('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', windowsVirtualKeyCode:27});
+  await click(missingFace);
+  await until(()=>evaluate('getSelection().toString().includes("Missing glyph-family")'),'locate the missing font in the document');
   assert.equal(await evaluate(q(paragraph(11)) + '.textContent'),'Missing glyph-family diagnostic specimen');
   passed('DOCX-R031');
   await gridCheck();
@@ -127,8 +127,8 @@ export async function checkDocxTypography({ openOffice, reopenSavedOffice, saveD
 
   await select(paragraph(9),'Native symbol marker: '.length,'Native symbol marker: '.length);
   await action('特殊符号','符号与域');
-  await shown(form);
-  await submit({ '字符':'©' });
+  await shown('dialog.word-settings[open]');
+  await click('dialog.word-settings button[type=submit]');
   await until(() => evaluate(q(paragraph(9)) + '?.textContent.includes("©")'),'the selected symbol paints in the actual document');
 
   await click(tab('开始'));

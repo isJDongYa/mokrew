@@ -54,6 +54,7 @@ export function stripBlockMetadata(blocks) {
     if (block.type !== 'table') return plain;
     return {
       ...plain,
+      ...(_directTableProperties?.cellMargins && { directTableProperties: { cellMargins: _directTableProperties.cellMargins } }),
       rows: block.rows.map((row) => {
         const {
           meta: _rowMeta,
@@ -68,7 +69,16 @@ export function stripBlockMetadata(blocks) {
             inheritedCellProperties: _inheritedCellProperties,
             ...plainCell
           } = cell;
-          return { ...plainCell, blocks: stripBlockMetadata(cell.blocks) };
+          // Explicit overrides can equal the effective style. The properties
+          // dialog and the style gallery need their origin, not just the value.
+          const { margins, shading, borders } = _directCellProperties ?? {};
+          return {
+            ...plainCell,
+            ...(margins || shading || borders ? { directCellProperties: {
+              ...(margins && { margins }), ...(shading && { shading }), ...(borders && { borders }),
+            } } : {}),
+            blocks: stripBlockMetadata(cell.blocks),
+          };
         }) };
       }),
     };
