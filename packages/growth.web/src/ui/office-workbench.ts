@@ -21,6 +21,8 @@ export type OfficeView = {
   readonly wordTypography?: WordTypography;
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
   previewWordWrap?: (drawingId: string, wrap?: string) => void;
+  wordStyles?: ReturnType<typeof import('./word-style-pane.js').wordStylePane>;
+  wordGoTo?: (anchor:HTMLElement)=>void;
   holdWordColorTarget?: () => (() => void) | undefined;
   sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;

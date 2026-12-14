@@ -72,7 +72,9 @@ function explicitPages(block: Fields): PageChunk[] {
   let offset = 0;
   let chunkOffset = 0;
   function push(): void {
-    pages.push({ block: { ...block, id: chunk.length ? block.id : undefined, wordSourceParagraph: block,
+    // Even a zero-length fragment between two explicit breaks is an editable
+    // position in the same AST paragraph.
+    pages.push({ block: { ...block, wordSourceParagraph: block,
       wordSourceOffset: chunkOffset, runs: chunk, text: chunk.map(run => run.text ?? '').join('') },
       before, breakFormat, breakOrdinal, breakParagraph });
     chunk = [];

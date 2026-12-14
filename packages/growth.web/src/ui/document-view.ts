@@ -31,6 +31,8 @@ import { openSheetFindReplace } from './sheet-find-replace.js';
 import { openSheetSmartFill } from './sheet-smart-fill.js';
 import type { SheetFindHit } from './sheet-find-replace.js';
 import { openWordAdvancedFind, wordFindFormatting, wordFindMatches } from './word-advanced-find.js';
+import { wordStylePane } from './word-style-pane.js';
+import { wordZoomTools } from './word-zoom.js';
 import { wordGoTo } from './word-go-to.js';
 import { createWordOutlineTools } from './word-outline-tools.js';
 import { wordNavigationFind } from './word-navigation-find.js';
@@ -597,6 +599,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordSearchHits: WordFindHit[] = [];
   let wordSearchFrame = 0;
   let wordSearchDialog: HTMLDialogElement | undefined;
+  let wordLastFind: WordFindState | undefined;
   let refreshNavFind: (()=>void) | undefined;
   const navFindState: WordFindState = { query:'', index:-1, direction:'all', scope:'main' };
   const navScroll = new Map<WordNavMode,number>();
@@ -605,7 +608,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let navOrigin: { revision: number; range?: WordHistorySelection; story?: typeof wordFindStory; format?: Fields } | undefined;
   let sheetSearchDialog: HTMLDialogElement | undefined;
   let smartFillDialog: HTMLDialogElement | undefined;
-  let wordFormatBrush: { format: Fields; persistent: boolean } | undefined;
+  let wordFormatBrush: { format: Fields; persistent: boolean; marker?:boolean } | undefined;
   let closeWordFormatBar: (() => void) | undefined;
   let wordTableBorderMode: WordTableBorderMode | undefined;
   const previewTableBorder = wordTableBorderPreview(documentRoot);
@@ -1128,6 +1131,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         resolved: text(mutation.revisionId),
         order: wordLogicalRevisions(list(obj(snapshot.word).revisions)).filter(wordReview.visible),
       } : undefined;
+      const lastWordEdit = mutation.kind === 'document.batch' ? list(mutation.commands).at(-1) : mutation;
+      const newNote = document.format === 'docx' && lastWordEdit?.kind === 'word.insertNote' && lastWordEdit.text === ''
+        ? { type: lastWordEdit.noteType === 'footnote' ? 'footnote' as const : 'endnote' as const,
+          previous: new Set(list(obj(snapshot.word)[text(lastWordEdit.noteType)+'s']).map(note=>note.id)) } : undefined;
       const beforeComments = document.format === 'docx' && mutation.kind === 'word.addComment'
         ? new Set(list(obj(snapshot.word).comments).map(comment => comment.id)) : undefined;
       const drawingsBefore = document.format==='docx' && data.selectPlacedDrawing === true
@@ -1173,6 +1180,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       if (document.format==='docx' && !data.direction) {
+        if (!wordSelection && mutation.kind === 'word.insertHardBreak') {
+          // The first break moves to the next page/column. With a blank page the
+          // caret belongs between the two breaks, not after the second one.
+          const id = text(mutation.paragraphId);
+          const offset = number(mutation.offset) + 1;
+          wordSelection = { before: beforeSelection, after: wordParagraphSelection(id, offset, offset) };
+        }
         commandData={...commandData,beforeSelection,afterSelection:wordSelection?.after};
       }
       const previousCursor = document.cursor;
@@ -1267,6 +1281,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await load(false, textUpdate);
       paperChange?.committed(update.revision);
       if (movedWordCursor && !data.direction && document.format==='docx' && !wordSelection) {
+        if (newNote) {
+          const entry = list(obj(snapshot.word)[newNote.type+'s']).find(note=>!newNote.previous.has(note.id));
+          const id = entry && wordNoteParagraphId(newNote.type,text(entry.id),0);
+          if (id && wordNodes.has(id)) {
+            const offset=text(wordNodes.get(id)?.text).length;
+            const after=wordParagraphSelection(id,offset,offset);
+            wordSelection={before:beforeSelection,after};
+            const focusNote=()=>{
+              if(disposed || document?.revision!==update.revision || !wordEditable() || !wordNodes.has(id))return;
+              placeWordRange?.(after,true);
+            };
+            const dialog=host.querySelector('dialog.word-settings[open]');
+            if(dialog)dialog.addEventListener('close',focusNote,{once:true});
+            else focusNote();
+          }
+        }
         const operations=mutation.kind==='document.batch'?list(mutation.commands):[mutation];
         const field=operations.at(-1);
         // A cross-reference may create a bookmark in another paragraph before inserting the field.
@@ -1398,7 +1428,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const requestedSlot = mutation.kind === 'word.editMathSlot' && Array.isArray(mutation.path)
           ? paragraph?.querySelector(`[data-word-math-ordinal="${number(mutation.ordinal)}"] [data-word-math-slot="${mutation.path.map(number).join('.')}"]`)
           : undefined;
-        const source = requestedSlot || paragraph;
+        let insertedSlot: MathMLElement | undefined;
+        if (mutation.kind === 'word.insertMath' && obj(mutation.expression).kind !== 'text') {
+          const id = text(mutation.paragraphId);
+          const runs = list(wordNodes.get(id)?.runs);
+          let position = 0;
+          const inserted = runs.find(run => {
+            const match = position === mutation.offset && run.math && typeof obj(run.math).ordinal === 'number';
+            position += text(run.text).length;
+            return match;
+          });
+          if (inserted) {
+            const ordinal = number(obj(inserted.math).ordinal);
+            const frame = documentRoot.querySelector(`[data-paragraph="${CSS.escape(id)}"] [data-word-equation-ordinal="${ordinal}"]`);
+            const slot = '[data-word-math-slot][tabindex]';
+            insertedSlot = [...(frame?.querySelectorAll<MathMLElement>(slot) ?? [])].find(node => !node.querySelector(slot));
+          }
+        }
+        const source = insertedSlot || requestedSlot || paragraph;
+        insertedSlot?.focus({preventScroll:true});
         const page = Number(source?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
         if (page > 0 && page !== wordPage) openPage?.(page);
         source?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1837,8 +1885,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     else delete documentRoot.dataset.wordFormatBrush;
     for (const control of ribbon.querySelectorAll('[data-office-command-id="Format painter"]')) {
-      control.setAttribute('aria-pressed', String(Boolean(value)));
+      control.setAttribute('aria-pressed', String(Boolean(value&&!value.marker)));
     }
+    for(const control of ribbon.querySelectorAll('[data-office-command-id="Highlight color"]'))
+      control.setAttribute('aria-pressed',String(!!value?.marker));
   }
   function brushFormat(): Fields | undefined {
     if (!wordEditable() || !wordTarget.paragraph || obj(obj(obj(snapshot.word).settings).documentProtection).enforcement === true) return;
@@ -2273,6 +2323,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['原始签名', 'Original signature']) + ' · ' + wordSeal.map(wordSignatureStatus).join(' · '),
         icon: 'shield-check', disabled: true, run: () => undefined,
       }] : []),
+      ...(item.format==='docx' ? [{
+        label:local(['打开','Open']), icon:'folder-open', run:()=>{
+          openPathPicker(app,{kind:'file',workspace:scope.workspace,title:local(['打开文档','Open document']),accept:local(['打开','Open']),
+            confirm:async ([path])=>{
+              await commitInput(true);
+              await pendingMutation;
+              await app.openPath(path,tab.workspaceId,undefined,tab);
+            },
+          });
+        },
+      }]:[]),
       { label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
       { label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
       ...(item.format==='docx' && window.mokrew?.wordPrintPdf ? [{label:local(['导出 PDF','Export PDF']),
@@ -3149,7 +3210,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },
     };
   }
-  function advancedWordSearch(replace: boolean): void {
+  function locateWordTarget(anchor:HTMLElement) {
+    const original=currentWordRange(), revision=document?.revision;
+    const point = original?.start;
+    const valid=()=>!disposed && wordEditable() && document?.revision===revision;
+    wordGoTo(tools,anchor,obj(snapshot.word),wordPapers,
+      {id:point?.paragraphId??text(wordTarget.paragraph?.id),offset:point?.offset??0,page:wordPage},target=>{
+        if(!valid()) return;
+        wordWindow?.holdRange(target.page,target.page);
+        placeWordRange?.(wordParagraphSelection(target.id,target.offset,target.offset),true);
+        if (target.comment) wordComments.select(target.comment);
+      },()=>{ if(original && valid()) placeWordRange?.(original,true) });
+  }
+  function advancedWordSearch(replace: boolean, compact = false): void {
     if (document?.format !== 'docx') return;
     wordSearchDialog?.close();
     // The non-modal finder owns its own surface. A retained overflow group
@@ -3160,8 +3233,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const originalRevision = document.revision;
     const fromNav = wordNavMode === 'find' && !navigation.hidden;
     if (!fromNav) syncWordSearchSelection();
-    const state: WordFindState = fromNav ? navFindState : {query:'',index:-1,scope:wordFindStory?'current':'main',direction:'all'};
-    const dialog = openWordAdvancedFind(app, host, replace, wordSearchSource(state));
+    const state: WordFindState = fromNav ? navFindState : compact && wordLastFind ? {
+      ...wordLastFind,index:-1,options:wordLastFind.options && {...wordLastFind.options,format:undefined,selection:false},
+      scope:wordFindStory?'current':'main',
+    } : {query:'',index:-1,scope:wordFindStory?'current':'main',direction:'all'};
+    if (compact && !fromNav) wordLastFind=state;
+    const dialog = openWordAdvancedFind(app, host, replace, {
+      ...wordSearchSource(state),compact,locate:()=>locateWordTarget(ribbon),
+    });
     wordSearchDialog = dialog;
     const place = () => {
       if (!dialog.open) return;
@@ -3278,8 +3357,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     ], { caption: source ? source.name + (source.stale ? ' · ' + local(['等待更新','Waiting for update']) : '')
       : local(['实时数据连接','Real-time data connection']) });
   }
-  const view: OfficeView = { tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
-    search: replace => searchForm(ribbon, replace),
+  const stylesPane=wordStylePane(tools,workspace);
+  const view: OfficeView = { wordStyles:stylesPane, tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
+    search: replace => searchForm(ribbon, replace), wordGoTo:locateWordTarget,
     holdWordColorTarget,
     previewWordFont,
     get wordTypography() { return wordTypography },
@@ -3678,11 +3758,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (tables.length===1) {visit(tables[0]!);return}
     app.popups.menu(anchor,tables.map((table,i)=>({label:local(['目录 ','Contents '])+(i+1)+' · '+text(table.instruction),run:()=>visit(table)})));
   });
+  let wordWebEditing = false;
   function toggleOutline() {
+    switchWordEditLayout(outlineTools.enabled() ? 'pages' : 'outline');
+  }
+  function switchWordEditLayout(layout:WordLayout) {
     if (document?.format!=='docx' || document.mode!=='edit' || paperInput.composing || wordStoryEdit) return;
     const range = currentWordRange();
     wordViewportToRestore = wordViewportAnchor();
-    outlineTools.toggle();
+    if (outlineTools.enabled() !== (layout === 'outline')) outlineTools.toggle();
+    wordWebEditing = layout === 'web';
     content();
     if (range) placeWordRange?.(range,true);
     syncRibbon();
@@ -3690,6 +3775,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   let ribbonPaints=0;
   function syncRibbon(sameWordRun=false): void {
+    if (document?.format!=='docx' || !wordEditable()) stylesPane.close();
     if (!wordAssistance.pane.hidden) wordAssistance.update();
     if (!document || document.mode !== 'edit') { paragraphLayout.update(); wordReview.hidePane(); return }
     undo.disabled = !document.canUndo;
@@ -3705,7 +3791,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const wordRibbonTarget = insertionPoint ? { ...wordTarget, typingFormat: wordTyping?.paragraphId === paperRange.start.paragraphId
       && wordTyping.offset === paperRange.start.offset ? wordTyping.format : {} } : wordTarget;
     const tabs = document.format === 'docx' ? wordRibbon(view, obj(snapshot.word), wordRibbonTarget, wordSection, wordReview, wordComments,
-      (story, focusPageNumber) => editPageStory(story, undefined, focusPageNumber), locateWordReview, chooseWordComparison, selectedEquation ? {
+      (story, focusPageNumber, onPaper) => {
+        const word = obj(snapshot.word);
+        if (onPaper && wordEditable() && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
+          // A short page may be visible next to the caret's page. Use the
+          // paragraph that owns the insertion point ahead of the scroll index.
+          const paper = wordFocusElement()?.closest<HTMLElement>('.office-page')
+            ?? wordPapers[wordPage - 1];
+          const region = paper?.querySelector<HTMLElement>('[data-word-story="' + story + '"]');
+          const target = region && wordPageStoryTarget(region);
+          if (region && target && target.sectionId === wordSection) {
+            enterWordPageStory(region, target);
+            return;
+          }
+        }
+        editPageStory(story, undefined, focusPageNumber);
+      }, locateWordReview, chooseWordComparison, selectedEquation ? {
         linear: equationModes.linear(selectedEquation),
         switch: linear => app.act(() => switchWordEquationView(linear)),
         latex: anchor => openWordLatex(anchor),
@@ -3756,8 +3857,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }),
         paste: mode => { wordRibbonPasteMode = mode; app.act(() => pasteWord(mode)) },
       }, advancedWordSearch, {
-        available: Boolean(brushFormat()), armed: Boolean(wordFormatBrush),
+        available: Boolean(brushFormat()), armed: Boolean(wordFormatBrush&&!wordFormatBrush.marker),
+        marker:!!wordFormatBrush?.marker,
+        mark:highlightName=>setWordFormatBrush(wordFormatBrush?.marker?undefined:{format:{highlightName},persistent:true,marker:true}),
         toggle: event => {
+          if(wordFormatBrush?.marker)setWordFormatBrush();
           const format = wordFormatBrush?.format ?? brushFormat();
           if (format && event.detail === 2) setWordFormatBrush({ format, persistent: true });
           else if (wordFormatBrush) setWordFormatBrush();
@@ -3775,7 +3879,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const selection = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
             ? input.value.slice(input.selectionStart, input.selectionEnd)
             : plainWordSelection(documentRoot, window.getSelection());
-          showWordCount(view.tools, anchor, selection, () => Array.from(wordBodyText(list(obj(snapshot.word).blocks))).join('\n'));
+          const live=window.getSelection();
+          const pageOf=(node?:Node|null)=>Number(node?.parentElement?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1;
+          const pages=selection ? Math.abs(pageOf(live?.focusNode)-pageOf(live?.anchorNode))+1 : wordPapers.length;
+          showWordCount(view.tools, anchor, selection, obj(snapshot.word), pages, selection ? wordQuickSelection()?.parts : undefined);
         },
         select: scope => {
           if (scope === 'paragraph') {
@@ -4141,17 +4248,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       focusMode.dataset.wordPreserveTab='';
       viewTab?.groups[0]?.controls.push(focusMode);
       const editGroup = tabs.find(tab=>tab.id==='home')?.groups.find(g=>g.caption===local(['编辑','Editing']));
-      editGroup?.controls.push(tools.action(['定位','Go to'],'map-pin',anchor=>{
-        const original=currentWordRange(), revision=document?.revision;
-        const point = original?.start;
-        const valid=()=>!disposed && wordEditable() && document?.revision===revision;
-        wordGoTo(tools,anchor,word,wordPapers,{id:point?.paragraphId??owner,offset:point?.offset??0,page:wordPage},target=>{
-          if(!valid()) return;
-          wordWindow?.holdRange(target.page,target.page);
-          placeWordRange?.(wordParagraphSelection(target.id,target.offset,target.offset),true);
-          if (target.comment) wordComments.select(target.comment);
-        },()=>{ if(original && valid()) placeWordRange?.(original,true) });
-      }));
+      editGroup?.controls.push(tools.action(['定位','Go to'],'map-pin',locateWordTarget));
       const back = beforeContents;
       if (back && wordNodes.has(back.start.paragraphId)) tabs.find(tab=>tab.id==='reference')?.groups.unshift(
         tools.group(['返回','Return'],tools.action(['返回大纲编辑处','Return to outline'],'undo-2',()=>{
@@ -4159,8 +4256,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (!outlineTools.enabled()) toggleOutline();
           placeWordRange?.(back,true);
         })));
-      viewTab?.groups[0]?.controls.push(tools.action(['大纲视图','Outline view'],'list-tree',toggleOutline,
-        {pressed:outlineTools.enabled(),disabled:!!wordStoryEdit}));
+      viewTab?.groups[0]?.controls.push(
+        tools.action(['页面视图','Print layout'],'file',()=>switchWordEditLayout('pages'),
+          {pressed:!wordWebEditing && !outlineTools.enabled(),disabled:!!wordStoryEdit}),
+        tools.action(['网页布局','Web layout'],'globe',()=>switchWordEditLayout('web'),
+          {pressed:wordWebEditing,disabled:!!wordStoryEdit}),
+        tools.action(['大纲视图','Outline view'],'list-tree',toggleOutline,
+          {pressed:outlineTools.enabled(),disabled:!!wordStoryEdit}));
+      if (wordEditable() && viewTab) {
+        const zoom=tools.group(['缩放','Zoom'],...wordZoomTools(tools,wordStatusTools));
+        const windows=viewTab.groups.findIndex(group=>group.caption===local(['窗口','Window']));
+        const show=viewTab.groups.findIndex(group=>group.caption===local(['显示','Show']));
+        if(windows>=0 && show>windows) viewTab.groups.splice(windows,0,...viewTab.groups.splice(show,1));
+        viewTab.groups.splice(2,0,zoom);
+      }
       if (outlineTools.enabled()) tabs.push(outlineTools.tab(word,owner,wordEditable(),syncRibbon));
       const section = list(word.sections).find(item => item.id === wordSection);
       const grid = obj(obj(section?.pageLayout ?? word.pageLayout).grid).type;
@@ -6710,9 +6819,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const initials = paintWordDropCaps(painted);
     const lines = painted.filter(line => !initials.has(line));
     page.append(mode === 'outline' ? wordOutlineFlow(lines, collapsedHeadings) : fragmentOf(lines));
-    if (mode==='outline' && document?.mode==='edit') {
+    if (document?.mode==='edit') {
       page.dataset.documentPage='1';
-      outlineTools.paint(page);
+      if (mode==='outline') outlineTools.paint(page);
     }
     for (const type of ['footnote', 'endnote'] as const) {
       const notes = new Map(list(word[type + 's']).map(note => [text(note.id), note]));
@@ -7345,7 +7454,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const link = element('a', 'office-word-link');
           link.href = external ?? href;
           if (!printing) {
-            link.title = href;
+            link.title = text(run.linkTip) || href;
             if (!run.fieldId && !story && !controlRun && !contentControl.id && typeof run.text === 'string' && run.text) {
               link.dataset.wordDirectLink = href;
             }
@@ -9360,6 +9469,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       flushWordRibbon();
       if (wordFormatBrush && paragraph && wordEditable()) {
         const selected = wordQuickSelection(undefined, false, true);
+        if(wordFormatBrush.marker && !selected?.plain)return;
         const ranges = selected?.parts.map(part => part.start === part.end
           ? { ...part, start: 0, end: text(part.paragraph?.text).length } : part);
         const native = ranges && wordRunFormatting(ranges).patch(wordFormatBrush.format);
@@ -11024,7 +11134,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             selectionFinished: showWordTableSelectionTools,
           });
         } else if (wordTableBorderMode) setWordTableBorderMode();
-        const flowMode = editable && outlineTools.enabled() ? 'outline' : !editable && wordLayout !== 'pages' ? wordLayout : undefined;
+        const flowMode = editable ? (outlineTools.enabled() ? 'outline' : wordWebEditing ? 'web' : undefined)
+          : wordLayout !== 'pages' ? wordLayout : undefined;
         documentRoot.setAttribute('role', 'document');
         documentRoot.setAttribute('aria-label', document.name);
         documentRoot.dataset.wordReviewMode = wordReview.mode;
@@ -11359,7 +11470,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const fragments = bodyParagraphs.get(id);
           const repeated = repeatedOnPage && fragments?.filter(node => node.closest('[data-word-repeated-header]') && pageOf(node) === repeatedOnPage);
           const candidates = repeated && repeated.length ? repeated : fragments?.filter(node => !node.closest('[data-word-repeated-header]'));
-          return candidates?.find(node => offset < wordFragmentEnd(node) || end && offset === wordFragmentEnd(node)) ?? candidates?.at(-1);
+          return candidates?.find((node,index) => {
+            const boundary = wordFragmentEnd(node);
+            const next = candidates[index+1];
+            // Soft wraps share an offset. An explicit break consumes a character
+            // so a caret immediately before it stays on the preceding fragment.
+            return offset < boundary || offset === boundary && (end || !next || wordFragmentStart(next) > offset);
+          }) ?? candidates?.at(-1);
         };
         const pageOf = (node?: HTMLElement) => stream?.pageOf(node) ?? (Number(node?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1);
         placeWordRange = (range, reveal) => {

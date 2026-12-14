@@ -415,6 +415,21 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       }}]);
   }
 
+  function deleteCurrent(anchor:HTMLElement):void {
+    if (!options.editable()) return;
+    const thread = threads.find(item => item.id === selected && visible(item));
+    if (!thread) {
+      deleteMenu(anchor);
+      return;
+    }
+    if (selectedReply) {
+      const reply = thread.replies.find(item => item.id === selectedReply);
+      if (reply) app.act(() => options.write({ kind: 'word.deleteComment', commentId: reply.id }));
+      return;
+    }
+    confirmThreads(anchor,[thread]);
+  }
+
   function deleteMenu(anchor:HTMLElement):void {
     const activeThread=threads.find(thread=>thread.id===selected && visible(thread));
     const current=activeThread?.replies.find(reply=>reply.id===selectedReply);
@@ -434,5 +449,5 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       choice(['删除全部批注','Delete all comments'],threads),
     ]);
   }
-  return { pane, mount, select, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
+  return { pane, mount, select, deleteCurrent, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
 }

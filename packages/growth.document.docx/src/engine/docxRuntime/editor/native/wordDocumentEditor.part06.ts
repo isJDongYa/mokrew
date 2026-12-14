@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
 import { docxStage } from '../../diagnostics.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part06.mjs
 import * as path from 'node:path';
@@ -223,6 +224,22 @@ function createRun(context, edit) {
             ...(layout.verticalCompress === undefined ? [] : [wordAttribute(context, 'vertCompress', layout.verticalCompress ? '1' : '0')]),
         ];
         properties.children.push(wordElement(context, 'eastAsianLayout', attributes));
+    }
+    // Paragraph edits (including splitting a run for a hyperlink) carry the
+    // per-script attributes. Do not flatten them into the ASCII font or size.
+    if (!symbol) {
+        const values = {};
+        for (const key of ['asciiFont','eastAsiaFont','complexScriptFont','complexScriptFontSize','complexBold','complexItalic',
+            'capitalization','hidden','kerning','characterSpacing','scaling','position','snapToGrid','emphasis','highlightName',
+            'underlineStyle','underlineColor','doubleStrike']) {
+            if (edit[key] !== undefined) values[key] = edit[key];
+        }
+        if (Object.keys(values).length) {
+            validateWordRunFormat(values);
+            patchRunProperties(context, properties, values);
+        }
+        if (edit.highAnsiFont && typeof edit.highAnsiFont === 'string' && edit.highAnsiFont !== edit.asciiFont)
+            setOoxmlAttribute(ensureWordChild(context,properties,'rFonts'),wordName(context,'hAnsi'),edit.highAnsiFont);
     }
     if (properties.children.length > 0)
         run.children.push(properties);

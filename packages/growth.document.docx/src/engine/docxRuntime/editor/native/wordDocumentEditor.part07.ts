@@ -644,7 +644,7 @@ function wordStoryReferenceInsertionIndex(section, story) {
 }
 
 function insertWordNote(entries, documentPartPath, context, command) {
-    const text = validatedWordNoteText(command.text);
+    const text = command.text === '' ? '' : validatedWordNoteText(command.text);
     const paragraph = requireParagraph(context, command.paragraphId);
     const offset = validatedTextOffset(command.offset, wordVisibleTextLength(paragraph), 'offset');
     const notes = ensureWordNotesPart(entries, documentPartPath, context, command.noteType);

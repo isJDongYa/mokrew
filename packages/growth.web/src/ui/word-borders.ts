@@ -1,0 +1,151 @@
+import {button,element} from './dom.js';
+import {object,stringValue,type Caption,type Fields,type OfficeTools} from './office-ribbon.js';
+import {changes,flag,openWordSettings,opt,unit,type Field,type Values} from './word-settings.js';
+
+const sides = ['top','left','bottom','right'] as const;
+const titles = {top:['上','Top'],left:['左','Left'],bottom:['下','Bottom'],right:['右','Right']} as const;
+const textGaps = {top:1,left:4,bottom:1,right:4};
+const widths = [.25,.5,.75,1,1.5,2.25,3,4.5,6];
+const lineTypes = opt(['single','实线','Solid'],['double','双线','Double'],['dashed','虚线','Dashed'],
+  ['dotted','点线','Dotted'],['thick','粗线','Thick']);
+const styles = opt(['none','无','None'],['box','方框','Box'],['custom','自定义','Custom']);
+const colorValue=(value:unknown,fallback='#000000')=>{
+  const color=stringValue(value).replace(/^#/u,'');
+  return /^[\da-f]{6}$/iu.test(color)?'#'+color:fallback;
+};
+
+function strokeFields(prefix:string,edges:Fields,enabled:boolean) {
+  const active=sides.filter(side=>edges[side] && !['nil','none'].includes(stringValue(object(edges[side]).style)));
+  const first=object(edges[active[0]??'top']);
+  const name=(key:string)=>prefix+key;
+  const mode=active.length===4?'box':active.length?'custom':'none';
+  const fields:Field[]=[
+    {key:name('mode'),title:['设置','Setting'],value:mode,options:styles,link:d=>{
+      const setting=d[name('mode')];
+      return setting==='custom'?{}:Object.fromEntries(sides.map(side=>[name(side),String(setting==='box')]));
+    }},
+    {key:name('style'),title:['线型','Style'],value:first.style??'single',options:lineTypes},
+    {key:name('color'),title:['颜色','Color'],type:'color',value:colorValue(first.color)},
+    {key:name('width'),title:['宽度','Width'],value:first.size??.5,options:widths.map(w=>[String(w),[w+' 磅',w+' pt']])},
+    ...sides.map(side=>({
+      ...flag(name(side),titles[side],active.includes(side)),link:(d:Values)=>{
+        const count=sides.filter(s=>d[name(s)]==='true').length;
+        return {[name('mode')]:count===4?'box':count?'custom':'none'};
+      },
+    })),
+  ];
+  if(!enabled)for(const field of fields)field.disabled=()=>true;
+  return fields;
+}
+
+export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fields[],sectionId:string,layout:Fields,
+  paragraph:Fields,format?: (data:Fields)=>Fields|undefined) {
+  const page=object(layout.pageBorders),edges=object(page.edges);
+  const shade=object(paragraph.shading);
+  const shading:Field[]=[
+    {key:'pattern',title:['图案','Pattern'],value:shade.pattern??'clear',options:opt(['clear','纯色背景','Clear'],
+      ['pct25','25% 网点','25%'],['pct50','50% 网点','50%'],['diagStripe','斜线','Diagonal stripes'],['nil','无底纹','No shading'])},
+    {key:'fill',title:['填充','Fill'],value:colorValue(shade.fill,'#ffffff'),type:'color'},
+    {key:'ink',title:['图案色','Pattern color'],value:colorValue(shade.color),type:'color'},
+  ];
+  if(!format)for(const field of shading)field.disabled=()=>true;
+  const offset=page.offsetFrom??'text';
+  const options:Field[]=[
+    ...sides.map(side=>({...unit('gap'+side,titles[side],object(edges[side]).space??(offset==='page'?24:textGaps[side]),0,31),step:1})),
+    {key:'offset',title:['度量依据','Measure from'],value:offset,options:opt(['text','文字','Text'],['page','页边','Page edge']),
+      link:d=>Object.fromEntries(sides.map(s=>['gap'+s,String(d.offset==='page'?24:textGaps[s])]))},
+    flag('front',['总在前面显示','Always display in front'],page.zOrder!=='back'),
+  ];
+  const display=page.display==='firstPage'||page.display==='notFirstPage'?page.display:
+    sections.length>1&&Object.keys(edges).length?'section':'all';
+  openWordSettings(tools,owner,['边框和底纹','Borders and shading'],[
+    {name:['边框','Borders'],fields:strokeFields('p',object(paragraph.borders),!!format)},
+    {name:['页面边框','Page border'],initial:true,fields:[
+      ...strokeFields('b',edges,true),
+      {key:'scope',title:['应用于','Apply to'],value:display,options:opt(['all','整篇文档','Whole document'],
+        ['section','本节','This section'],['firstPage','本节 - 只有首页','This section – first page only'],
+        ['notFirstPage','本节 - 除首页外所有页','This section – all except first page'])},
+    ],options:{name:['选项…','Options…'],fields:options}},
+    {name:['底纹','Shading'],fields:shading},
+  ],(d,dirty)=>{
+    const commands:Fields[]=[];
+    const changed=(prefix:string)=>[...dirty].some(key=>key.startsWith(prefix));
+    // Only touch edited sides, retaining heterogeneous source widths, colors and unrecognized edge metadata.
+    const paint=(prefix:string,source:Fields,all:boolean)=>{
+      const result:Fields={};
+      for(const side of sides){
+        const key=prefix+side;
+        const previous=object(source[side]);
+        const has=!!source[side] && !['nil','none'].includes(stringValue(previous.style));
+        if(d[key]!=='true'){
+          if(all||dirty.has(key))result[side]=prefix==='b'?null:{style:'nil'};
+          continue;
+        }
+        if(!all&&!dirty.has(key)&&!dirty.has('gap'+side)&&!['style','color','width'].some(f=>dirty.has(prefix+f)))continue;
+        const prop=(field:string,original:unknown)=>has&&!dirty.has(prefix+field)&&original!==undefined?original:d[prefix+field];
+        result[side]={style:prop('style',previous.style),size:Number(prop('width',previous.size)),
+          color:colorValue(prop('color',previous.color)),space:prefix==='b'?Number(d['gap'+side]):Number(previous.space??2)};
+      }
+      return result;
+    };
+    if(changed('b')||changed('gap')||dirty.has('offset')||dirty.has('front')||dirty.has('scope')){
+      const entire=d.scope==='all';
+      const targets=entire?sections:sections.filter(s=>s.id===sectionId);
+      const patch=paint('b',edges,(entire&&sections.length>1)||dirty.has('front')||dirty.has('scope')||dirty.has('offset'));
+      const clear=d.bmode==='none';
+      for(const section of targets){
+        if(clear && !object(section.pageLayout).pageBorders)continue;
+        if(!clear&&!Object.keys(patch).length)continue;
+        commands.push({kind:'word.setSectionPageBorders',sectionId:section.id,borders:clear?null:{
+          display:entire||d.scope==='section'?'allPages':d.scope,offsetFrom:d.offset,zOrder:d.front==='true'?'front':'back',edges:patch,
+        }});
+      }
+    }
+    const props:Fields={};
+    const paragraphPatch=paint('p',object(paragraph.borders),false);
+    if(Object.keys(paragraphPatch).length)props.borders=paragraphPatch;
+    if(shading.some(field=>dirty.has(field.key)))props.shading=d.pattern==='nil'?{pattern:'nil'}:{pattern:d.pattern,fill:d.fill,color:d.ink};
+    const change=Object.keys(props).length?format?.(props):undefined;
+    if(change?.kind==='document.batch' && Array.isArray(change.commands))commands.push(...change.commands);
+    else if(change)commands.push(change);
+    return commands.length?changes(commands):undefined;
+  },(node,d)=>preview(tools,node,d));
+}
+
+function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
+  const form=node.closest('form')!;
+  const current=Array.from(form.querySelectorAll('.word-settings-tabs [role=tab]')).findIndex(
+    tab=>tab.getAttribute('aria-selected')==='true');
+  const prefix=current===1?'b':'p';
+  if(!node.childElementCount) {
+    node.classList.add('word-border-preview');
+    const sample=element('div','word-border-sample',tools.label(['示例文字','Sample text']));
+    node.append(sample);
+    for(const side of sides){
+      const name:Caption=[titles[side][0]+'边框',titles[side][1]+' border'];
+      const control=button(tools.label(name),()=>{
+        const field=form.elements.namedItem(node.dataset.prefix+side);
+        if(field instanceof HTMLInputElement)field.click();
+      });
+      control.dataset.side=side;
+      control.textContent=tools.label(name);
+      node.append(control);
+    }
+  }
+  node.dataset.prefix=prefix;
+  const sample=node.firstElementChild as HTMLElement;
+  sample.style.backgroundColor=current===2&&values.pattern!=='nil'?values.fill!:'';
+  sample.style.color=sample.style.backgroundColor?'#222':'';
+  for(const side of sides){
+    const control=node.querySelector<HTMLButtonElement>('[data-side='+side+']')!;
+    control.hidden=current===2;
+    const input=form.elements.namedItem(prefix+side) as HTMLInputElement;
+    control.disabled=input.disabled;
+    const enabled=values[prefix+side]==='true';
+    control.setAttribute('aria-pressed',String(enabled));
+    const style=values[prefix+'style'];
+    const stroke=style==='thick'||style==='single'?'solid':style;
+    const width=Math.max(style==='double'?3:1,Number(values[prefix+'width'])*(style==='thick'?3:2));
+    sample.style.setProperty('border-'+side,enabled?width+'px '+stroke+' '+values[prefix+'color']:'1px dashed #bbc1c6');
+  }
+}

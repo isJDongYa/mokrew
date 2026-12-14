@@ -10,7 +10,7 @@ type WordFindOptions = {
   matchCase: boolean; wholeWord: boolean; format?: Fields; font?: string; prefix?: boolean; suffix?: boolean;
   exactWidth?: boolean; skipSpaces?: boolean; skipPunctuation?: boolean; wildcard?: boolean; selection?: boolean;
 };
-export type WordFindState = { query: string; index: number; direction: string; scope: string; options?: WordFindOptions };
+export type WordFindState = { query: string; index: number; direction: string; scope: string; expanded?:boolean; replacement?:string; options?: WordFindOptions };
 export type WordReplaceRange = { paragraphId: string; startOffset: number; endOffset: number; expected: string };
 export type WordFindHit = { first: FindEnd; last: FindEnd; story: string; result: string; excerpt: string; replace?: WordReplaceRange };
 
@@ -133,6 +133,8 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   story: string;
   state?: WordFindState;
   revision?: () => number;
+  compact?: boolean;
+  locate?: () => void;
   hasSelection?: boolean;
   format?: Fields;
   search: (query: string, currentStory: boolean, options: WordFindOptions) => { revision: number; matches: WordFindHit[]; wrapAt?: number };
@@ -150,6 +152,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   const state = source.state ?? {query:'', index:-1, scope:'main', direction:'all'};
   const query = input(label(['查找内容', 'Find what']), state.query, 'search');
   const replacement = input(label(['替换为', 'Replace with']));
+  replacement.value = state.replacement ?? '';
   query.dir = replacement.dir = 'auto';
   const formItem = (title: Caption, control: HTMLInputElement | HTMLSelectElement) => {
     const row = element('label','word-find-form-row');
@@ -197,9 +200,13 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     control.checked = Boolean(state.options?.[key as keyof WordFindOptions]);
   }
   matchFormat.checked = !!state.options?.format && !matchFormat.disabled;
+  if (source.compact && !state.options) exactWidth.checked=true;
   const dependencies = () => {
+    const eastAsian = source.compact && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query.value);
+    wholeWord.disabled = !!eastAsian;
+
     syntax.hidden = !wildcard.checked;
-    prefix.disabled = suffix.disabled = wholeWord.checked;
+    prefix.disabled = suffix.disabled = wholeWord.checked || !!eastAsian;
     prefix.title = suffix.title = wholeWord.checked ? label(['全字已包含词首和词尾','Whole words includes both boundaries']) : '';
   };
   dependencies();
@@ -223,9 +230,23 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   if (replace) footer.append(one, all);
   const switchMode = button('', () => { replace = !replace; mode(); refresh() });
   const replacementRow = formItem(['替换为','Replace with'],replacement);
+  const modes=element('div','word-settings-tabs');
+  const showMode=(next:boolean)=>{
+    if (replace!==next) {replace=next;mode();refresh()}
+    (replace?replacement:query).focus();
+  };
+  const findTab=button(label(['查找','Find']),()=>showMode(false));
+  const replaceTab=button(label(['替换','Replace']),()=>showMode(true));
+  modes.append(findTab,replaceTab);
+  if(source.locate) modes.append(button(label(['定位','Go to']),()=>{
+    dialog.close();
+    source.locate?.();
+  }));
   function mode() {
+    findTab.setAttribute('aria-pressed',String(!replace));
+    replaceTab.setAttribute('aria-pressed',String(replace));
     replacementRow.hidden = !replace;
-    const caption = label(replace ? ['查找和替换','Find and replace'] : ['高级查找','Advanced find']);
+    const caption = label(replace || source.compact ? ['查找和替换','Find and replace'] : ['高级查找','Advanced find']);
     bar.querySelector('strong')!.textContent = caption;
     dialog.setAttribute('aria-label',caption);
     const action = label(replace ? ['预览替换范围','Preview replacements'] : ['查找','Find']);
@@ -237,9 +258,19 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     else { one.remove(); all.remove() }
   }
   mode();
-  footer.append(switchMode);
+  if (source.compact) form.append(modes);
+  else footer.append(switchMode);
   form.append(formItem(['查找','Find'], query));
-  form.append(replacementRow, formItem(['范围','Scope'], scope),formItem(['方向','Direction'],direction),flags,advanced,footer,status,matches);
+  form.append(replacementRow);
+  const scopeField=formItem(['范围','Scope'], scope), directionField=formItem(['方向','Direction'],direction);
+  if(source.compact){
+    const more=element('details','word-find-more');
+    more.open = !!state.expanded;
+    more.ontoggle = ()=>{state.expanded=more.open};
+    more.append(element('summary','',label(['高级搜索','More options'])),scopeField,directionField,flags);
+    form.append(more);
+  } else form.append(scopeField,directionField,flags);
+  form.append(advanced,footer,status,matches);
   dialog.append(bar, form);
   host.append(dialog);
 
@@ -288,7 +319,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     if (start + 100 < current.length) matches.append(button(label(['下100项','Next 100 results']), () => render(start + 100), 'chevron-down'));
   }
   function options(): WordFindOptions {
-    return { matchCase: matchCase.checked, wholeWord: wholeWord.checked, prefix: !prefix.disabled && prefix.checked,
+    return { matchCase: matchCase.checked, wholeWord: !wholeWord.disabled && wholeWord.checked, prefix: !prefix.disabled && prefix.checked,
       suffix: !suffix.disabled && suffix.checked, font: font.value.trim(), skipSpaces: skipSpaces.checked, skipPunctuation: skipPunctuation.checked,
       wildcard: wildcard.checked, exactWidth: exactWidth.checked, selection: scope.value === 'selection', ...(matchFormat.checked ? {format: source.format} : {}) };
   }
@@ -348,6 +379,11 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     }
     const value = decodeWordFindQuery(replacement.value);
     if (value.includes(paragraphBreak)) { app.alert(label(['如需分段，请在正文中按回车。', 'Use Enter in the document to insert a paragraph break.'])); return }
+    const anchor = ranges[0]!;
+    const nextHit = !multiple && selected && current.length > 1
+      ? current[(current.indexOf(selected) + 1) % current.length] : undefined;
+    const nextOffset = nextHit && nextHit.first.source.id === anchor.paragraphId && nextHit.first.offset >= anchor.endOffset
+      ? nextHit.first.offset + value.length - (anchor.endOffset-anchor.startOffset) : nextHit?.first.offset;
     pending = true;
     previous.disabled = next.disabled = one.disabled = all.disabled = true;
     app.act(async () => {
@@ -359,6 +395,15 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
         state.index = -1;
         if (dialog.open) {
           refresh();
+          if (written && nextHit && nextHit.first.source.id) {
+            const found = current.find(hit => hit.story === nextHit.story && hit.first.source.id === nextHit.first.source.id
+              && hit.first.offset === nextOffset && hit.result === nextHit.result);
+            if (found) {
+              activate(found);
+              render(Math.floor(state.index / 100) * 100);
+              matches.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+            }
+          }
           status.textContent += ' · ' + label(['已替换 ','Replaced ']) + written + label(['，跳过 ', ', skipped ']) +
             (total - ranges.length) + label(['，失败 ',', failed ']) + (ranges.length - written);
         }
@@ -367,7 +412,8 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   }
   form.addEventListener('submit', event => { event.preventDefault(); refresh() });
   form.addEventListener('input', event => {
-    if (event.target === replacement || event.target === special) return;
+    if (event.target === replacement) {state.replacement=replacement.value;return}
+    if (event.target === special) return;
     state.index = -1;
     if (event instanceof InputEvent && event.isComposing) { clear(); return }
     refresh();
@@ -379,5 +425,6 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   dialog.show();
   if (query.value) refresh();
   query.focus();
+  if(source.compact)query.select();
   return dialog;
 }

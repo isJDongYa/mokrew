@@ -1,5 +1,5 @@
-import { button, element } from './dom.js';
-import type { OfficeTools } from './office-ribbon.js';
+import { button, element, input } from './dom.js';
+import { type Fields, type OfficeTools, records, stringValue, object } from './office-ribbon.js';
 
 type TextCursor = Pick<Range, 'endContainer' | 'endOffset'>;
 type PageRoot = HTMLElement | DocumentFragment;
@@ -27,38 +27,139 @@ export function countWordText(text: string): number {
   return count;
 }
 
-export function showWordCount(tools: OfficeTools, anchor: HTMLElement, selection: string, bodyText: () => string): void {
-  const value = selection || bodyText();
-  characters ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-  let withSpaces = 0;
-  let withoutSpaces = 0;
-  for (const { segment } of characters.segment(value)) {
-    if (/^\p{White_Space}+$/u.test(segment)) {
-      if (/^\p{Zs}+$/u.test(segment)) withSpaces += 1;
-    } else {
-      withSpaces += 1;
-      withoutSpaces += 1;
+type CountPart = { paragraph?:Fields; start:number; end:number };
+const asianCharacter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
+
+// Count model paragraphs once, independently of repeated table headings, page
+// fragments, generated list markers and decorations on the editing surface.
+export function wordStatistics(word: Fields, selected: string, ranges: CountPart[] | undefined, extras: boolean) {
+  characters ??= new Intl.Segmenter(undefined, {granularity:'grapheme'});
+  let asian=0, western=0, spaces=0, chars=0, paragraphs=0;
+  const notes = new Set<string>();
+  const boxes:Fields[]=[];
+  function text(value:string, math=false) {
+    let inWord=false;
+    for (const {segment} of characters!.segment(value)) {
+      if (/^\p{White_Space}+$/u.test(segment)) {
+        if (/^\p{Zs}+$/u.test(segment)) spaces++;
+        inWord=false;
+        continue;
+      }
+      chars++;
+      if (asianCharacter.test(segment)) {
+        asian++;
+        inWord=false;
+      } else if (math && /^\p{Sm}$/u.test(segment)) inWord=false;
+      else {
+        if(!inWord)western++;
+        inWord=true;
+      }
     }
   }
-  const title = tools.label(selection ? ['选区字数', 'Selection word count'] : ['正文词数统计', 'Body word count']);
-  const panel = element('div', 'menu word-count-panel');
-  panel.dataset.wordCountScope = selection ? 'selection' : 'document';
-  panel.setAttribute('role', 'region');
-  panel.setAttribute('aria-label', title);
-  const stats = element('dl');
-  const format = new Intl.NumberFormat();
-  const rows = [
-    ['words', tools.label(['词数', 'Words']), countWordText(value)],
-    ['characters', tools.label(['字符数（不计空格）', 'Characters excluding spaces']), withoutSpaces],
-    ['characters-with-spaces', tools.label(['字符数（计空格）', 'Characters including spaces']), withSpaces],
-  ] as const;
-  for (const [kind, label, count] of rows) {
-    const result = element('dd', '', format.format(count));
-    result.dataset.wordCount = kind;
-    stats.append(element('dt', '', label), result);
+  function equation(node:Fields) {
+    // A fraction has two bounded argument slots and a separator. Neither
+    // the separator nor arithmetic operators are independent Latin words.
+    if(node.name==='f') {asian+=4; chars+=5}
+    if(node.name==='num'||node.name==='den'||node.name==='e') {
+      const collect=(n:Fields):string=>n.kind==='text'?stringValue(n.value ?? n.text):records(n.children).map(collect).join('');
+      if(!records(node.children).some(child=>child.name==='f')) {
+        text(collect(node),true);
+        return;
+      }
+    }
+    if(node.kind==='text')text(stringValue(node.value ?? node.text),true);
+    for(const child of records(node.children))equation(child);
   }
-  panel.append(element('strong', '', title), stats);
-  tools.app.popups.open(anchor.getBoundingClientRect(), panel);
+  function paragraph(p:Fields, start=0, end=stringValue(p.text).length) {
+    if (end===stringValue(p.text).length) paragraphs++;
+    const runs=records(p.runs);
+    if (!runs.some(r=>r.math||r.noteReference||r.storyReferenceMark||r.image)) {
+      text(stringValue(p.text).slice(start,end));
+      return;
+    }
+    let pos=0, value='';
+    for(const run of runs) {
+      const raw=stringValue(run.text);
+      const from=pos;
+      pos+=raw.length;
+      if (pos<start||from>end)continue;
+      if(run.noteReference||run.storyReferenceMark) {
+        if(!raw)chars++;
+        if(run.noteReference) {
+          const ref=object(run.noteReference);
+          notes.add(ref.noteType+':'+ref.noteId);
+        }
+      }
+      if (extras && run.image) boxes.push(...records(object(object(run.image).box).paragraphs));
+      if (run.math && from>=start && pos<=end) {
+        text(value);
+        value='';
+        const math=object(run.math);
+        if (math.ast && records(object(math.ast).children).some(child=>child.name==='f')) equation(object(math.ast));
+        else text(raw,true);
+      } else value+=raw.slice(Math.max(0,start-from),end-from);
+    }
+    text(value);
+  }
+  function visit(blocks:Fields[]) {
+    for (const block of blocks) {
+      if(block.type==='paragraph')paragraph(block);
+      else if(block.type==='table') {
+        for(const row of records(block.rows)) for(const cell of records(row.cells))
+          if(cell.verticalMerge!=='continue')visit(records(cell.blocks));
+      } else if(block.type==='alt-chunk')visit(records(block.blocks));
+    }
+  }
+  if(selected && ranges?.length && ranges.every(r=>r.paragraph)) {
+    for(const r of ranges)paragraph(r.paragraph!,r.start,r.end);
+  } else if(selected) {
+    for(const line of selected.split(/\r\n?|\n/)) {paragraphs++;text(line)}
+  } else visit(records(word.blocks));
+  if(extras) {
+    for(const p of boxes)paragraph(p);
+    for (const kind of ['footnote','endnote']) for(const note of records(word[kind+'s']))
+      if(notes.has(kind+':'+note.id))visit(records(note.blocks));
+  }
+  return {words:asian+western,characters:chars,'characters-with-spaces':chars+spaces,paragraphs,western,asian};
+}
+
+export function showWordCount(tools:OfficeTools, anchor:HTMLElement, selected:string, word:Fields, pages:number,
+  ranges?:CountPart[]) {
+  const title=tools.label(['字数统计','Word Count']);
+  const panel=element('dialog','word-settings word-count-panel');
+  panel.dataset.wordCountScope=selected?'selection':'document';
+  panel.setAttribute('aria-label',title);
+  const stats=element('dl');
+  const check=input(tools.label(['包括文本框、脚注和尾注','Include text boxes, footnotes and endnotes']),'','checkbox');
+  check.checked=true;
+  const label=element('label');
+  label.append(check,element('span','',check.placeholder));
+  const format=new Intl.NumberFormat();
+  const paint=()=>{
+    const values={pages,...wordStatistics(word,selected,ranges,check.checked)};
+    const labels=[
+      ['pages',['页数','Pages']],['words',['字数','Words']],
+      ['characters',['字符数（不计空格）','Characters excluding spaces']],
+      ['characters-with-spaces',['字符数（计空格）','Characters including spaces']],
+      ['paragraphs',['段落数','Paragraphs']],['western',['非中文单词','Non-Asian words']],['asian',['中文字符','Asian characters']],
+    ] as const;
+    stats.replaceChildren();
+    for(const [kind,caption] of labels) {
+      const result=element('dd','',values[kind] || kind!=='pages' ? format.format(values[kind]) : '—');
+      result.dataset.wordCount=kind;
+      stats.append(element('dt','',tools.label(caption)),result);
+    }
+  };
+  check.onchange=paint;
+  paint();
+  const footer=element('div','word-settings-footer');
+  footer.append(button(tools.label(['关闭','Close']),()=>panel.close(),undefined,'primary-button'));
+  panel.append(element('h2','',title),element('strong','',tools.label(selected?['选区','Selection']:['全文','Document'])),stats,label,footer);
+  panel.onclose=()=>panel.remove();
+  tools.app.popups.closeAll();
+  (anchor.closest('.document-pane')??document.body).append(panel);
+  panel.showModal();
+  check.focus();
 }
 
 function sourceText(paragraph: HTMLElement): Text[] {

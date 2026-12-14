@@ -11,7 +11,10 @@ export const isWordTextEditable = (runs: Fields[]) => runs.every(run => !run.res
 
 const underlineOptions: OfficeOption[] = [
   ['none', ['无下划线', 'None']], ['single', ['单线', 'Single']], ['double', ['双线', 'Double']],
+  ['words',['只为单词加下划线','Words only']],['thick',['粗线','Thick']],
   ['dotted', ['点线', 'Dotted']], ['dash', ['虚线', 'Dashed']], ['wave', ['波浪线', 'Wavy']],
+  ['dashLong',['长虚线','Long dash']],['dotDash',['点划线','Dot dash']],['dotDotDash',['双点划线','Dot dot dash']],
+  ['dottedHeavy',['粗点线','Heavy dotted']],['dashedHeavy',['粗虚线','Heavy dashed']],['wavyDouble',['双波浪线','Double wave']],
 ];
 const highlightOptions: OfficeOption[] = [
   ['none', ['无高亮', 'None']], ['yellow', ['黄色', 'Yellow']], ['green', ['绿色', 'Green']],
@@ -234,9 +237,20 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
   return { canFormat, format, formats, patch, pressed, toggle, uniform, stepSize, underlined, mixedUnderline, toggleUnderline };
 }
 
+type LastFormat = { script:'superscript'|'subscript'; underlineStyle:string; underlineColor?:string; color:Fields; highlightName:string };
+const lastFormats=new WeakMap<OfficeTools,LastFormat>();
+export function lastWordFormat(tools:OfficeTools):LastFormat {
+  let last=lastFormats.get(tools);
+  if(!last) {
+    last={script:'superscript',underlineStyle:'single',color:{color:'#FF0000',themeColor:null},highlightName:'yellow'};
+    lastFormats.set(tools,last);
+  }
+  return last;
+}
+
 export function wordFontControls(tools: OfficeTools, formatting: ReturnType<typeof wordRunFormatting>, floating = false,
   word: Fields = {}, previewColor?: (color?: string) => void, holdColorTarget?: () => (() => void) | undefined,
-  previewFont?: (format?: Fields) => void, typography?: WordTypography) {
+  previewFont?: (format?: Fields) => void, typography?: WordTypography, split=false) {
   const { canFormat, format, formats, patch, pressed, toggle, uniform } = formatting;
   const valueFor = (key: string) => uniform(key) ? stringValue(format[key]) : tools.label(['混合', 'Mixed']);
   const anchor = floating ? 'position' : 'element';
@@ -257,12 +271,25 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
     if (!uniform(key) && formats.some(item => item[key] === true)) control.setAttribute('aria-pressed', 'mixed');
     return control;
   });
+  const last=lastWordFormat(tools);
+  function pick(option:OfficeOption, key:'underlineStyle'|'highlightName') {
+    const [value,label]=option;
+    const action=tools.item(label,patch({[key]:value}));
+    return {...action,run:()=>{
+      if(key==='highlightName'||value!=='none')last[key]=value;
+      if(key==='underlineStyle' && typeof format.underlineColor==='string')last.underlineColor=format.underlineColor;
+      action.run?.();
+    }};
+  }
   const underline = tools.menu(['下划线样式', 'Underline style'], 'underline', canFormat
-    ? underlineOptions.map(([value, label]) => tools.item(label, patch({ underlineStyle: value }))) : [], true, anchor);
-  const highlight = tools.menu(['文字高亮', 'Highlight color'], 'highlighter', canFormat
-    ? highlightOptions.map(([value, label]) => tools.item(label, patch({ highlightName: value }))) : [], true, anchor);
+    ? underlineOptions.map(option=>pick(option,'underlineStyle')) : [], true, anchor);
+  const highlight = tools.menu(split?['文字高亮选项','Highlight options']:['文字高亮', 'Highlight color'], 'highlighter', canFormat
+    ? highlightOptions.map(option=>pick(option,'highlightName')) : [], true, anchor);
   const color = wordColorPicker(tools, word, format.color,
-    canFormat ? values => tools.app.act(() => tools.dispatch(patch(values)!)) : undefined, previewColor, holdColorTarget);
+    canFormat ? values => {
+      last.color=values;
+      tools.app.act(() => tools.dispatch(patch(values)!));
+    } : undefined, previewColor, holdColorTarget,split);
   if (!uniform('color')) {
     color.dataset.wordMixedColor = '';
     color.setAttribute('aria-description', tools.label(['混合', 'Mixed']));

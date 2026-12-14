@@ -466,12 +466,12 @@ export async function checkDocxCharacterFormat(context) {
   await form('字符间距', { '字距（pt）': '-1.25' });
   await expectRunStyle('letterSpacing', 'Math.abs(parseFloat(value) + 5/3) < .02');
   passed('DOCX-E075');
-  await hit('open the Word color palette', 'button[aria-label="字体颜色"]:not(:disabled)');
+  await hit('open the Word color palette', 'button[aria-label="字体颜色选项"]:not(:disabled)');
   await hit('set the custom hexadecimal Word color', '.word-font-palette input[aria-label="十六进制颜色"]');
   await valueOf('.word-font-palette input[aria-label="自定义字体颜色"]', '#136ba3');
   await expectRunStyle('color', 'value === "rgb(19, 107, 163)"');
   passed('DOCX-E076');
-  await menu('文字高亮', '黄色');
+  await menu('文字高亮选项', '黄色');
   await expectRunStyle('backgroundColor', 'value === "rgb(255, 255, 0)"');
   passed('DOCX-E077');
   await form('字形填充', { '填充颜色': '#7246ba' });

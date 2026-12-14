@@ -370,6 +370,44 @@ try {
       localOverlayModes: ['./check-docx-visual-desktop.mjs', 'localOverlayFixtures', 'checkDocxLocalOverlayModes'],
       localNavigationEdit: ['./check-docx-visual-desktop.mjs', 'localNavigationEditFixtures', 'checkDocxLocalNavigationEdit'],
       localCjkBreaks: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalCjkBreaks'],
+      topCount: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopCount'],
+      topStyles: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopStyles'],
+      topFont: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopFont'],
+      topSplit: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopSplit'],
+      topBullets: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopBullets'],
+      topMargins: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopMargins'],
+      topBorders: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopBorders'],
+      topPresets: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopPresets'],
+      topNotes: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopNotes'],
+      topAgent: ['./check-docx-top-desktop.mjs', 'agentOriginals', 'checkDocxTopAgent'],
+      topHistory: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopHistory'],
+      topRows: ['./check-docx-top-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxTopRows'],
+      topParagraph: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopParagraph'],
+      topCompare: ['./check-docx-review-edits-desktop.mjs','reviewEditFixtures','checkDocxComparison'],
+      topFiles: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopFiles'],
+      topImages: ['./check-docx-top-desktop.mjs', 'topImageFixtures', 'checkDocxTopImages'],
+      topBreaks: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopBreaks'],
+      topReview: ['./check-docx-top-desktop.mjs', 'paperReviewNavigationFixtures', 'checkDocxTopReview'],
+      topComments: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopComments'],
+      topReplace: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopReplace'],
+      topColumns: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopColumns'],
+      topView: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopView'],
+      topStory: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopStory'],
+      topEquation: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopEquation'],
+      topCross: ['./check-docx-top-desktop.mjs', 'topCrossFixtures', 'checkDocxTopCross'],
+      topMixed: ['./check-docx-top-desktop.mjs', 'mixedFontFixtures', 'checkDocxTopMixed'],
+      topTabs: ['./check-docx-top-desktop.mjs', 'topTabFixtures', 'checkDocxTopTabs'],
+      topLong: ['./check-docx-top-desktop.mjs', 'longTopFixtures', 'checkDocxTopLong'],
+      topSelectionLink: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopSelectionLink'],
+      topScriptMixed: ['./check-docx-top-desktop.mjs', 'mixedFontFixtures', 'checkDocxTopScriptMixed'],
+      topScript: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopScript'],
+      topSectionMargins: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopSectionMargins'],
+      topEndFlow: ['./check-docx-top-desktop.mjs', 'noteFlowFixtures', 'checkDocxTopEndFlow'],
+      topFootFlow: ['./check-docx-top-desktop.mjs', 'noteFlowFixtures', 'checkDocxTopFootFlow'],
+      topCountExtras: ['./check-docx-top-desktop.mjs', 'countExtraFixtures', 'checkDocxTopCountExtras'],
+      topRibbon: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopRibbon'],
+      topLinks: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopLinks'],
+      topPanels: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopPanels'],
       localRibbonHome: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalRibbonHome'],
       localRibbonPage: ['./check-docx-visual-desktop.mjs', 'localSectionFixtures', 'checkDocxLocalRibbonPage'],
       localRibbonPicture: ['./check-docx-visual-desktop.mjs', 'paperPictureFixtures', 'checkDocxLocalRibbonPicture'],
@@ -524,6 +562,9 @@ try {
       const module = await import(path);
       for (const name of module[fixtureExport]) {
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name), join(project, name));
+      }
+      if (checkExport === 'checkDocxTopAgent') {
+        copyFileSync(join(project, module.agentOriginals[0]), join(project, module.agentCopyName));
       }
       docxScenarios.push(module[checkExport]);
     }

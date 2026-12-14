@@ -34,7 +34,8 @@ export function applyDocxNoteCommand(ast, command) {
       inverse:Object.freeze({kind:'word.updateNote',noteType:type,noteId:before.id,
         moveTo:Object.freeze({paragraphId,offset:origin})})});
   }
-  const noteText = deleting ? undefined : validatedNoteText(command.text);
+  // An empty note is a valid insertion point. Updating the text still requires a non-blank value.
+  const noteText = deleting ? undefined : inserting && command.text === '' ? '' : validatedNoteText(command.text);
   const noteId = inserting ? nextNoteId(notes, ast.word.noteSpecialStories, type) : before.id;
   const after = deleting ? undefined : noteStory(noteId, noteText, paragraphId, type);
 

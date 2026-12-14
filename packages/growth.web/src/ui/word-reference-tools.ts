@@ -27,7 +27,7 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     {key:'label',title:['标签','Label'],value:categories[table?1:target.objectKind==='equation'?2:0],
       options:[...labels.map((s):OfficeOption=>[s,labelOf(s)]),['',['新建标签','New label']]]},
     {key:'custom',title:['新标签','New label'],disabled:d=>!!d.label},
-    {key:'placement',title:['位置','Placement'],value:table?'before':'after',
+    {key:'placement',title:['位置','Placement'],disabled:()=>target.objectKind==='paragraph',value:table?'before':'after',
       options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
     {key:'format',title:['编号','Numbering'],value:'ARABIC',options:['ARABIC','ROMAN','roman','ALPHABETIC','alphabetic'].map((v,i):OfficeOption=>
       [v,labelOf(['1, 2, 3','I, II, III','i, ii, iii','A, B, C','a, b, c'][i]!)])},
@@ -189,7 +189,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     positions.set(id,index);
     sources.set(id,b);
   }
-  const kinds = opt(['heading','标题','Heading'],['list','编号项','Numbered item'],['bookmark','书签','Bookmark'],
+  const kinds = opt(['list','编号项','Numbered item'],['heading','标题','Heading'],['bookmark','书签','Bookmark'],
     ['footnote','脚注','Footnote'],['endnote','尾注','Endnote'],['table','表格','Table'],['picture','图','Figure'],['equation','公式','Equation']);
   const add=(candidate:Omit<Candidate,'key'>)=>entries.push({...candidate,key:candidate.kind+'-'+entries.length});
   const position = (id:string)=>positions.get(id)??-1;
@@ -218,7 +218,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     const number=referenceNumber(b, sources.get(paragraphId), 'n');
     const base={id,title:text.slice(0,110),text,number};
     if (typeof b.outlineLevel==='number'&&b.outlineLevel<9&&text) add({...base,kind:'heading'});
-    if (b.listMarker&&text) add({...base,kind:'list',title:[number,base.title].filter(Boolean).join(' ')});
+    if (b.listMarker && b.listType!=='bullet' && object(b.listMarker).numberFormat!=='bullet' && text) add({...base,kind:'list',title:[number,base.title].filter(Boolean).join(' ')});
     const label=captionLabel(b);
     if (label) add({...base,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
     let runStart=0;
@@ -253,12 +253,15 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   const result=(e:Candidate,mode:string)=>mode==='page'?pageLabel(pane,e.id) : mode==='relative'
     ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
     :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.text;
-  openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],fields:[
-    {key:'kind',title:['引用类型','Reference type'],options:kinds,value:'heading'},
+  openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],submitName:['插入','Insert'],fields:[
+    {key:'kind',title:['引用类型','Reference type'],options:kinds,value:'list',link:v=>({
+      target:entries.find(e=>e.kind===v.kind)?.key??'',mode:v.kind==='list'?'page':['footnote','endnote'].includes(v.kind!)?'note':'text',
+    })},
     {key:'target',title:['引用目标','Reference target'],required:true,choices:v=>[['',['请选择','Select an item']],
       ...entries.filter(e=>e.kind===v.kind).map((e):OfficeOption=>[e.key,labelOf(e.title)])]},
-    {key:'mode',title:['引用内容','Insert reference to'],choices:v=>[
-      ...(['footnote','endnote'].includes(v.kind!)?opt(['note','注释编号','Note number']):opt(['text','文字','Text'])),
+    {key:'mode',title:['引用内容','Insert reference to'],value:'page',choices:v=>[
+      ...(['footnote','endnote'].includes(v.kind!)?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
+        opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':'段落文字','Text'])),
       ...opt(['page','页码','Page number'],['relative','上方或下方','Above/below']),
       ...(selected(v)?.number?opt(['relativeNumber','段落编号（相对上下文）','Paragraph number (relative context)'],
         ['number','段落编号（无上下文）','Paragraph number (no context)'],['fullNumber','段落编号（完整上下文）','Paragraph number (full context)']):[])]},

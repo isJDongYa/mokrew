@@ -1455,7 +1455,7 @@ export async function checkDocxPaperAuthoredTheme(context) {
       scrollTop: root.scrollTop, scrollLeft: root.scrollLeft, selected: getSelection().toString() };
   })()`);
   const palette = async theme => {
-    await mouseClick(action('字体颜色'));
+    await mouseClick(action('字体颜色选项'));
     const panel = '.word-font-palette';
     await observe(panel);
     const result = await evaluate(`(() => {
@@ -1472,7 +1472,7 @@ export async function checkDocxPaperAuthoredTheme(context) {
     await until(() => evaluate('!document.querySelector(".word-font-palette")'), 'the color palette dismisses without leaving a preview');
     return result;
   };
-  await mouseClick(action('文字高亮'));
+  await mouseClick(action('文字高亮选项'));
   await hit('mark the selected native word', '[role=menuitem][aria-label="黄色"]');
   const yellow = await until(async () => {
     const result = await authored();
@@ -1742,7 +1742,7 @@ export async function checkDocxPaperColorPalette(context) {
   const line = paper + ' p[data-paragraph="word:para:00007357"]';
   const panel = '.word-font-palette';
   const chip = panel + ' [data-word-theme-color="accent1"]';
-  const target = action('字体颜色');
+  const target = action('字体颜色选项');
   await resize(1520, 960);
   await scenario(fixture);
   const original = unzipSync(readFileSync(join(project, fixture)));
@@ -4376,6 +4376,9 @@ export async function checkDocxPaperHyperlink(context) {
   };
   const selectLink = async (target, button = 'left', modifiers = 0) => {
     await evaluate(`document.querySelector(${JSON.stringify(target)}).scrollIntoView({ block: 'center', inline: 'nearest' })`);
+    // The page may be waiting for document fonts and an initial zoom pass.
+    // Get the actual hit point after layout settles.
+    await evaluate('document.fonts.ready.then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))');
     const at = await mousePoint(target);
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button, buttons: button === 'left' ? 1 : 2, modifiers, clickCount: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button, modifiers, clickCount: 1 });
@@ -6260,6 +6263,7 @@ export async function checkDocxPaperObjectPane(context) {
   await until(() => visible('3'), 'redo displays the drawing without changing active object');
   await mouseClick(row('3') + ' [aria-label="隐藏对象"]');
   await until(async () => !(await visible('3')), 'hide the drawing again for the native roundtrip');
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   const from = await mousePoint(row('2') + ' [aria-label="调整叠放顺序"]');
   const to = await evaluate(`(() => {
     const box = document.querySelector(${JSON.stringify(row('4'))}).getBoundingClientRect();
@@ -9772,7 +9776,7 @@ export async function checkDocxLocalHandbook(context) {
   await until(async()=>(await status()).cursor===n+1,'italic applied to three paragraphs');
   await observe(action('斜体')+'[aria-pressed=true]');
   await checkDirection();
-  await mouseClick(action('字体颜色'));
+  await mouseClick(action('字体颜色选项'));
   const hex='.word-font-palette input[aria-label="十六进制颜色"]';
   await observe(hex);
   await mouseClick(hex);
@@ -10362,6 +10366,8 @@ export async function checkDocxLocalPagePaint(context) {
   const original=graphic(readHeader());
   assert.ok(original?.includes('HeaderBadge079') && marked(await word()));
   await mouseClick(layout);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  await shot('docx-badge-controls');
   await mouseClick(action('移除本节水印'));
   await until(async()=>!marked(await word()),'remove watermark separately');
   await roundtrip(marked,w=>!marked(w));
@@ -10554,9 +10560,12 @@ export async function checkDocxLocalReviewOrientation(context) {
   assert.notEqual(first.page,last.page);
   assert.match(last.label,/Marta Chen/);
   await mouseClick(pane+' [aria-label="垂直"]');
+  await observe(pane+'[data-orientation=vertical]');
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   assert.deepEqual(await visible('417'),last);
   await mouseClick(pane+' [aria-label="水平"]');
-  assert.ok(Math.abs((await box()).h-resized.h)<2);
+  await observe(pane+'[data-orientation=horizontal]');
+  await until(async()=>Math.abs((await box()).h-resized.h)<2,'horizontal pane restores its user height');
   assert.deepEqual(await rows(),initial);
   await shot('docx-review-last-format');
   await mouseClick(pane+' [aria-label="关闭审阅窗格"]');
@@ -11686,7 +11695,7 @@ export async function checkDocxLocalMixedFace(context) {
   const n=(await status()).cursor;
   await mouseClick(action('字体设置'));
   await observe(modal);
-  assert.equal(await evaluate('document.querySelector("dialog [name=bold]").indeterminate'),true);
+  assert.equal(await evaluate('document.querySelector("dialog [name=face]").value'),'');
   await fill('color','#bb7799');
   await press('Escape','Escape',27);
   await until(()=>evaluate('!document.querySelector("dialog.word-settings")'),'dismiss without applying');
@@ -11935,6 +11944,8 @@ export async function checkDocxLocalLines(context) {
   await press('Enter','Enter',13);
   const empty=w=>w.blocks.find(p=>p.type==='paragraph'&&!p.text);
   await until(async()=>!!empty(await word()),'create blank line in sample copy');
+  await observe(action('撤销')+':enabled');
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   await command('空行取消行号');
   const skip=w=>empty(w)?.paragraphFormat?.suppressLineNumbers===true;
   await until(async()=>skip(await word()),'blank paragraphs have their own exception');
@@ -12560,6 +12571,8 @@ export async function checkDocxLocalGrips(context) {
   await mouseClick(action('上一段'));
   await until(async()=>(await driver(context).cursor())?.id?.endsWith('000004'),'prior paragraph');
   assert.equal((await status()).cursor,count);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  await shot('docx-grip-controls');
   await mouseClick('.word-layout-exit');
   await observe(grip);
   assert.equal(await evaluate('document.querySelectorAll(".word-layout-grip:not([hidden])").length'),0);
@@ -13362,7 +13375,7 @@ export async function checkDocxLocalSpacing(context) {
   const edit=async()=>{
     await clickGlyph(paragraph,2);
     await mouseClick(action('段落设置'));await observe(modal);
-    await mouseClick(modal+' [role=tab][aria-label="制表位"]');
+    await mouseClick(modal+' .word-settings-footer [aria-label="制表位"]');
     assert.equal(await field('align0'),'decimal');
     await fill('delete1',true);
     await fill('tab3',360);await fill('align3','right');await fill('leader3','dot');
@@ -13370,9 +13383,16 @@ export async function checkDocxLocalSpacing(context) {
   await edit();
   await shot('docx-tab-stops');
   await press('Escape','Escape',27);
+  await observe(modal+' .word-settings-tabs:not([hidden])');
+  assert.equal(await field('tab3'),'0');
+  await press('Escape','Escape',27);
   await until(()=>evaluate('!document.querySelector("dialog.word-settings")'),'cancel tab stops');
   assert.deepEqual(stops(await word()),original);
-  await edit();await submit();
+  await edit();
+  await mouseClick(modal+' button[type=submit]');
+  await observe(modal+' .word-settings-tabs:not([hidden])');
+  assert.deepEqual(stops(await word()),original);
+  await submit();
   const changed=w=>stops(w).length===3&&stops(w)[1].position===308&&stops(w)[2].position===360&&stops(w)[2].alignment==='right'&&stops(w)[2].leader==='dot';
   await roundtrip(w=>stops(w)[1].position===284,changed);
   await clickGlyph(paragraph,2);
@@ -15472,7 +15492,7 @@ export async function checkDocxLocalCrossTargets(context) {
   const {resize,mouseClick,mousePoint,evaluate,shot,passed,until,call,saveDocument,reopenSavedOffice,project,toggleMax,waitForForm}=context;
   const {scenario,word,line,command,record,roundtrip,observe,status,history,select,press,clickGlyph,modal,fill,submit,typing}=localDocxDriver(context);
   await resize(1760,1002);
-  const cases=[['list','heading','footnote','table','equation'],['footnote','endnote','table'],['heading','bookmark']];
+  const cases=[['heading','footnote','table','equation'],['footnote','endnote','table'],['heading','bookmark']];
   for (const [i,name] of localTargetFixtures.entries()) {
     if (i) await toggleMax(false);
     await scenario(name);
@@ -15487,13 +15507,23 @@ export async function checkDocxLocalCrossTargets(context) {
     const submitButton=modal+' button[type=submit]';
     await observe(submitButton+':disabled');
     const get=key=>evaluate('document.querySelector("dialog [name='+key+']").value');
+    assert.equal(await get('kind'),'list');
+    assert.equal(await get('mode'),'page');
+    assert.equal(await evaluate('document.querySelector("dialog [name=link]").checked'),true);
+    if(i===0){
+      assert.equal(await evaluate('document.querySelector("dialog [name=target]").options.length'),1,'bullet points are not numbered references');
+      await shot('top-225-empty-list');
+    }
     for(const kind of cases[i]){
       await fill('kind',kind);
-      assert.equal(await get('target'),'');
-      await observe(submitButton+':disabled');
+      await observe(submitButton+':enabled');
       const options=await evaluate('Array.from(document.querySelector("dialog [name=target]").options,o=>[o.value,o.textContent]).filter(o=>o[0])');
       assert.ok(options.length,kind+' has destinations in '+name);
       const [value,title]=options[0];
+      assert.equal(await get('target'),value);
+      if(i===0&&kind==='heading')assert.deepEqual(options.map(([,title])=>title),['设备交接','数据核对','巡检路线','异常复核','结案归档']);
+      await fill('target','');
+      await observe(submitButton+':disabled');
       await fill('target',value);
       await observe(submitButton+':enabled');
       const preview=await evaluate('document.querySelector("dialog .word-settings-preview").textContent');
@@ -16467,13 +16497,18 @@ export async function checkDocxLocalAutoFitWidths(context) {
   await roundtrip(w=>preferred(table(w)),w=>manual(table(w)));
   const user=await inspect();
   const windowed=t=>t.layout==='autofit' && t.width.type==='percent' && t.width.value===100;
-  const windowSize=await fit('固定列宽','根据窗口调整',windowed);
+  await fit('固定列宽','根据窗口调整',windowed);
   const shares=table(await word()).rows[0].cells.map(c=>c.width.value);
   assert.ok(Math.abs(shares[0]-37)<.1 && Math.abs(shares[1]-63)<.1,JSON.stringify(shares));
   // A paginated fragment freezes measured widths in pixels so its header and continuation stay aligned.
   const area=(await word()).sections[0].pageLayout;
   const available=(area.width-area.margins.left-area.margins.right)*96/72;
-  assert.ok(Math.abs(windowSize.width-available)<2 && windowSize.width>user.width,JSON.stringify({windowSize,user,available}));
+  // The AST notification can arrive before reflow of the first table fragment.
+  const windowSize=await until(async()=>{
+    const current=await inspect();
+    return Math.abs(current.width-available)<2 && current;
+  },'first fragment fills the available page width');
+  assert.ok(windowSize.width>user.width,JSON.stringify({windowSize,user,available}));
   assert.ok(Math.abs(windowSize.cells[0]/windowSize.width-.37)<.03,JSON.stringify(windowSize));
   await roundtrip(w=>manual(table(w)),w=>windowed(table(w)));
   const contents=t=>t.layout==='autofit' && t.width.type==='auto' && t.columnWidths.every(v=>!v);
@@ -16525,8 +16560,10 @@ export async function checkDocxLocalSortRows(context) {
   const link='https://example.invalid/transfer';
   await select(cell('1E'),cell('1E'),0,5);
   await command('链接');
-  await field('网址',link);
-  await confirm();
+  const address='dialog.word-link-dialog[open] input[aria-label="网址"]';
+  await observe(address);
+  await mouseClick(address); await call('Input.insertText',{text:link});
+  await mouseClick('dialog.word-link-dialog button[type=submit]');
   const linked=w=>table(w).rows.some(r=>r.cells[2].blocks[0].runs.some(s=>s.href===link));
   await until(async()=>linked(await word()),'link is on a field team run');
   await roundtrip(w=>!linked(w),linked);
@@ -19201,7 +19238,7 @@ export async function checkDocxPaperHeadingTree(context) {
   const original = await entries();
   const baseline = (await status()).cursor;
   const close = '.word-heading-move-dialog[open]';
-  const drag = async () => {
+  const drag = async (result) => {
     const grip = row(second) + ' .word-heading-grip';
     const from = await mousePoint(grip);
     const to = await evaluate(`(() => {
@@ -19211,16 +19248,16 @@ export async function checkDocxPaperHeadingTree(context) {
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, button: 'left', buttons: 1 });
     await observe(row(first) + '[data-word-heading-drop="before"]');
-    await shot('docx-heading-tree-reorder-target');
+    await shot('docx-heading-tree-reorder-target-' + result);
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', clickCount: 1 });
     await observe(close);
   };
-  await drag();
+  await drag('cancel');
   await press('Escape', 'Escape', 27);
   await until(() => evaluate('!document.querySelector(".word-heading-move-dialog")'), 'cancel closes heading reorder confirmation');
   assert.equal((await status()).cursor, baseline);
   assert.deepEqual(await entries(), original);
-  await drag();
+  await drag('confirm');
   await mouseClick(close + ' button[aria-label="确认"]');
   const ordered = await until(async () => {
     const ids = await entries();
@@ -20198,16 +20235,23 @@ export async function checkDocxPaperSectionColumns(context) {
   const before = await widths();
   assert.deepEqual(before.map(Math.round), [190,260]);
   const start = await clickGlyph(location(1), 3);
+  // A break-only fragment in column B now has an editable paragraph id.
+  // Hit the actual heading text rather than the first editable position.
   const second = await evaluate(`(() => {
-    const para = document.querySelector(${JSON.stringify(location(2))});
+    const column = [...document.querySelectorAll(${JSON.stringify(location(2))})];
+    const para = column.find(node => node.textContent.startsWith('Column B'));
+    if (!para) throw new Error('missing heading in the second column');
     const rect = para.getBoundingClientRect();
-    return { x: rect.left + 85, y: rect.top + Math.min(8, rect.height / 2) };
+    const x = rect.left + 85, y = rect.top + Math.min(8, rect.height / 2);
+    if (!para.contains(document.elementFromPoint(x, y))) throw new Error('column B is obscured');
+    return { x, y };
   })()`);
   await pointer('mousePressed', start, 1);
   await pointer('mouseMoved', second, 1);
   await pointer('mouseReleased', second, 0);
   const selected = await evaluate('getSelection().toString()');
   assert.match(selected, /umn A[\s\S]*Column B/u);
+  await shot('docx-columns-drag-range');
   const blank = await evaluate(`(() => {
     const column = document.querySelector(${JSON.stringify(band + ' > .word-column:nth-of-type(2)')});
     const last = [...column.querySelectorAll('p[data-paragraph]')].find(p => p.textContent.startsWith('Keep the annotated'));

@@ -3,7 +3,7 @@ import { type Caption, type OfficeTools, type Fields, stringValue } from './offi
 
 export type Values = Record<string,string>;
 export type Field = {
-  key: string; title: Caption; value?: unknown; type?: 'text' | 'number' | 'color' | 'check';
+  key: string; title: Caption; value?: unknown; explicit?:boolean; type?: 'text' | 'number' | 'color' | 'check';
   options?: readonly (readonly [string,Caption])[];
   disabled?: (draft:Values) => boolean;
   visible?: (draft:Values) => boolean;
@@ -19,7 +19,9 @@ export type Field = {
   min?:number; max?:number; step?:number;
 };
 export type Page = {
-  name:Caption; fields:Field[]; initial?:boolean;
+  name:Caption; fields:Field[]; initial?:boolean; footer?:boolean; submitName?:Caption; requireChanges?:boolean;
+  insert?:{name:Caption; disabled?:boolean};
+  submitDisabled?:(values:Values)=>boolean;
   sequence?: { current:number; count:number; previous:Caption; next:Caption; fields:(index:number)=>Field[] };
   options?: { name:Caption; fields:Field[]; disabled?:(values:Values)=>boolean };
 };
@@ -35,7 +37,8 @@ export const flag = (key:string,title:Caption,value:unknown,disabled?:Field['dis
 // Only changed, enabled fields are written. Blank mixed selections and inherited values are not defaults.
 export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Caption, pages:Page[],
   submit:(values:Values, dirty:Set<string>) => Fields | Promise<Fields> | undefined,
-  preview?:(node:HTMLElement, values:Values) => void, restore?:()=>void, committed?: (values:Values)=>void) {
+  preview?:(node:HTMLElement, values:Values) => void, restore?:()=>void, committed?: (values:Values)=>void,
+  insert?:(values:Values,dirty:Set<string>,index:number)=>Fields|undefined) {
   const text = (name:Caption) => tools.label(name);
   const dialog = element('dialog','word-settings');
   const form = element('form');
@@ -49,10 +52,13 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
   const feedback = element('div','word-settings-error');
   feedback.setAttribute('role','alert');
   const footer = element('div','word-settings-footer');
-  const cancel = button(text(['取消','Cancel']),()=>dialog.close());
-  const ok = button(text(['确定','OK']),()=>{},undefined,'primary-button');
+  const cancel = button(text(['取消','Cancel']),()=>{if(!returnToParent(false))dialog.close()});
+  const ok = button(text(pages[0]?.submitName??['确定','OK']),()=>{},undefined,'primary-button');
   ok.type = 'submit';
+  const extra = insert && pages[0]?.insert ? button(text(pages[0].insert.name),()=>{}) : undefined;
+  let currentPage = 0;
   footer.append(cancel,ok);
+  if(extra){ extra.type='submit';extra.dataset.wordInsert='';footer.append(extra) }
   form.noValidate = true;
   form.append(heading,tabs,fields,sample,feedback,footer);
   dialog.append(form);
@@ -60,12 +66,36 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
   const draft:Values = {};
   const controls = new Map<string,{node:HTMLSelectElement | HTMLInputElement; spec:Field; page:number; reveal?:()=>void}>();
   const selectTab = (index:number) => {
+    currentPage=index;
+    const footerPage=pages[index]?.footer;
+    tabs.hidden=!!footerPage;
+    heading.textContent=dialog.ariaLabel=text(footerPage?pages[index]!.name:title);
+    for(const button of footer.querySelectorAll<HTMLElement>('[data-word-settings-page]'))button.hidden=!!footerPage;
     Array.from(tabs.children).forEach((tab,i) => {
       tab.setAttribute('aria-selected',String(i === index));
       (tab as HTMLElement).tabIndex = i === index ? 0 : -1;
       (fields.children[i] as HTMLElement).hidden = i !== index;
     });
   };
+  let parent:{page:number; draft:Values; changes:Set<string>; trigger:HTMLButtonElement}|undefined;
+  function returnToParent(keep:boolean) {
+    if (!parent) return false;
+    if (!keep) {
+      Object.assign(draft,parent.draft);
+      changes.clear();
+      for (const key of parent.changes) changes.add(key);
+      for (const [key,{node,spec,page}] of controls) if (page===currentPage) {
+        if (spec.type==='check' && node instanceof HTMLInputElement) node.checked=draft[key]==='true';
+        else node.value=draft[key]!;
+      }
+    }
+    selectTab(parent.page);
+    const trigger = parent.trigger;
+    parent = undefined;
+    refresh();
+    trigger.focus({preventScroll:true});
+    return true;
+  }
   const submenus = new Map<HTMLButtonElement,NonNullable<Page['options']>>();
   function refresh() {
     for (const [trigger, options] of submenus) trigger.disabled = !!options.disabled?.(draft);
@@ -90,11 +120,24 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
         }
       }
     }
-    ok.disabled = [...controls.values()].some(({spec,node})=>spec.required && !node.disabled && !node.value);
+    const missing = [...controls.values()].some(({spec,node})=>spec.required && !node.disabled && !node.value);
+    ok.disabled = missing || !!pages[0]?.submitDisabled?.(draft) || !!pages[0]?.requireChanges && ![...changes].some(key=>!controls.get(key)?.node.disabled);
+    if(extra)extra.disabled = missing || !!pages[currentPage]?.insert?.disabled;
     preview?.(sample,draft);
   }
   for (const [index,page] of pages.entries()) {
-    const tab = button(text(page.name),()=>selectTab(index));
+    const tab = button(text(page.name),()=>{selectTab(index); refresh()});
+    if(page.footer) {
+      tab.hidden=true;
+      const open=button(text(page.name),()=>{
+        parent = {page:currentPage,draft:{...draft},changes:new Set(changes),trigger:open};
+        selectTab(index);
+        refresh();
+        panel.querySelector<HTMLInputElement>('input')?.focus();
+      });
+      open.dataset.wordSettingsPage=String(index);
+      footer.prepend(open);
+    }
     tab.setAttribute('role','tab');
     tabs.append(tab);
     const panel = element('div','word-settings-page');
@@ -132,7 +175,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
         const update = () => {
           draft[key] = node instanceof HTMLInputElement && type === 'check' ? String(node.checked) : node.value;
           const switched = spec.alternate && changes.delete(spec.alternate);
-          if (draft[key] !== original || switched) changes.add(key); else changes.delete(key);
+          if (draft[key] !== original || switched || spec.explicit) changes.add(key); else changes.delete(key);
           for (const [other,value] of Object.entries(spec.link?.(draft) ?? {})) {
             const linked = controls.get(other);
             if (!linked) continue;
@@ -211,18 +254,21 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const current = Array.from(tabs.children).findIndex(tab=>tab.getAttribute('aria-selected') === 'true');
-    const index = (current + pages.length + (event.key === 'ArrowRight' ? 1 : -1)) % pages.length;
+    const count=pages.filter(p=>!p.footer).length;
+    const index = (current + count + (event.key === 'ArrowRight' ? 1 : -1)) % count;
     selectTab(index);
+    refresh();
     (tabs.children[index] as HTMLElement).focus();
   });
   selectTab(Math.max(0,pages.findIndex(page=>page.initial)));
   refresh();
   form.addEventListener('submit',event => {
     event.preventDefault();
-    if (ok.disabled) return;
+    const inserting = !!extra && event.submitter===extra;
+    if (cancel.disabled || (inserting ? extra?.disabled : ok.disabled)) return;
     const touched = new Set([...changes].filter(key => !controls.get(key)?.node.disabled));
     for (const [key,{node,page,spec,reveal}] of controls) {
-      if (node.disabled || !touched.has(key)) continue;
+      if (node.disabled || !touched.has(key) || parent && page!==currentPage) continue;
       if (!node.checkValidity() || spec.type === 'number' && !node.value) {
         selectTab(page);
         reveal?.();
@@ -232,16 +278,21 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       }
     }
     try {
-      const command = submit(draft,touched);
+      if (returnToParent(true)) return;
+      const command = inserting ? insert?.(draft,touched,currentPage) : submit(draft,touched);
       if (!command) { dialog.close(); return }
       ok.disabled = cancel.disabled = true;
+      if(extra)extra.disabled=true;
       Promise.resolve(command).then(value=>tools.dispatch(value)).then(()=>{dialog.close();committed?.(draft)},error=>{
-        ok.disabled = cancel.disabled = false;
+        cancel.disabled = false;
+        refresh();
         feedback.textContent = String(error instanceof Error ? error.message : error);
       });
     } catch (error) { feedback.textContent = String(error instanceof Error ? error.message : error) }
   });
-  dialog.addEventListener('cancel',event => { if (cancel.disabled) event.preventDefault() });
+  dialog.addEventListener('cancel',event => {
+    if (cancel.disabled || returnToParent(false)) event.preventDefault();
+  });
   dialog.addEventListener('close',()=>{
     dialog.remove();
     restore?.();
@@ -249,6 +300,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
   tools.app.popups.close();
   (owner.closest('.document-pane') ?? document.body).append(dialog);
   dialog.showModal();
+  return dialog;
 }
 
 export function wordLauncher(tools:OfficeTools, caption:Caption, open:(anchor:HTMLElement)=>void, enabled:boolean) {
@@ -259,7 +311,7 @@ export function wordLauncher(tools:OfficeTools, caption:Caption, open:(anchor:HT
 }
 
 export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption; value?:number; disabled?:boolean; update:(pt:number)=>Fields }[],
-  enabled:boolean) {
+  enabled:boolean, increment=.01) {
   const rows = element('div','word-centimeters');
   for (const item of items) {
     const label = tools.label(item.name);
@@ -270,6 +322,14 @@ export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption
     if (!control.disabled && item.value === undefined) control.placeholder = tools.label(['混合','Mixed']);
     control.dataset.officeCommand = label;
     control.addEventListener('keydown',event => {
+      if(increment!==.01 && (event.key==='ArrowUp'||event.key==='ArrowDown') && !event.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        const value=control.valueAsNumber || 0;
+        control.value=String(Number(Math.min(352,Math.max(0,value+(event.key==='ArrowUp'?increment:-increment))).toFixed(2)));
+        control.dispatchEvent(new Event('change',{bubbles:true}));
+        return;
+      }
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); control.value = saved; control.blur() }
       if (event.key === 'Enter') { event.preventDefault(); control.blur() }
     });
@@ -277,6 +337,19 @@ export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption
       if (!control.value || !control.reportValidity()) { control.value = saved; return }
       if (saved === '' || control.valueAsNumber !== Number(saved)) tools.app.act(()=>tools.dispatch(item.update(pts(control.valueAsNumber))));
     });
+    // Native spinners normally snap to the nearest valid step. Use a
+    // separate increment so that a 1.98 cm source can step to 2.08 cm.
+    if(increment!==.01) {
+      let spinner=false;
+      control.addEventListener('pointerdown',()=>{spinner=true});
+      control.addEventListener('pointerup',()=>{spinner=false});
+      control.addEventListener('pointercancel',()=>{spinner=false});
+      control.addEventListener('input',()=>{
+        if(!spinner || !saved)return;
+        const direction=Math.sign(control.valueAsNumber-Number(saved));
+        if(direction)control.value=String(Number(Math.min(352,Math.max(0,Number(saved)+direction*increment)).toFixed(2)));
+      });
+    }
     const row = element('label');
     row.append(element('span','',label.replace(/（厘米）| \(cm\)/gu,'')),control,element('small','','cm'));
     rows.append(row);

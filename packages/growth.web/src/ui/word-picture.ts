@@ -28,7 +28,7 @@ export type WordPictureCropActions = {
 export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target: Fields, contentControl = false,
   place?:(command:Fields)=>void): void {
   const caption = contentControl ? ['图片内容控件', 'Picture content control'] as const : ['插入图片', 'Insert picture'] as const;
-  view.file(caption, anchor, pictureTypes, async file => {
+  const prepare=async (file:FileData)=>{
     const sample = new Image();
     sample.src = 'data:' + file.mime + ';base64,' + file.base64;
     await sample.decode();
@@ -36,8 +36,21 @@ export function chooseWordPicture(view: OfficeView, anchor: HTMLElement, target:
     const command = contentControl ? { kind: 'word.insertContentControl', controlType: 'picture', title: file.name, value: '' } : { kind: 'word.insertImage' };
     const data = { ...command, ...target, ...fileValues(file),
       width: sample.naturalWidth * scale, height: sample.naturalHeight * scale };
-    if (place) place(data);
-    else await view.tools.dispatch(data);
+    return data;
+  };
+  if(contentControl||place) {
+    view.file(caption,anchor,pictureTypes,async file=>{
+      const data=await prepare(file);
+      if(place)place(data);
+      else await view.tools.dispatch(data);
+    });
+    return;
+  }
+  view.files(caption,pictureTypes,async files=>{
+    const commands=await Promise.all(files.map(prepare));
+    if(!commands.length)return;
+    // At a shared text offset the editor appends inline drawings in command order.
+    await view.tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
   });
 }
 
@@ -499,6 +512,8 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
     if (edit.quick) {
       const {local,crop,rotate} = edit.quick;
       const preview = () => {
+        const editor=frame.closest('.document-body');
+        const drawingId=frame.dataset.wordPicture;
         const dialog = element('dialog','word-picture-preview');
         dialog.setAttribute('aria-label',local(['图片预览','Picture preview']));
         const content = surface.cloneNode(true) as HTMLElement;
@@ -512,7 +527,19 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
         close.onclick = () => dialog.close();
         dialog.append(close,content);
         document.body.append(dialog);
-        dialog.addEventListener('close',()=>{dialog.remove();frame.focus({preventScroll:true})},{once:true});
+        // Restore the selected object before the Escape key reaches the
+        // document. Some platforms also restore the previous element on close.
+        const restore=()=>{
+          const selected=drawingId ? editor?.querySelector<HTMLElement>('[data-word-picture="'+CSS.escape(drawingId)+'"][data-selected]') : frame;
+          if(selected?.isConnected)selected.focus({preventScroll:true});
+        };
+        dialog.addEventListener('cancel',event=>{
+          event.preventDefault();
+          event.stopPropagation();
+          dialog.close();
+          restore();
+        });
+        dialog.addEventListener('close',()=>{restore();dialog.remove()},{once:true});
         dialog.showModal();
       };
       for (const [i,[glyph,title,run]] of ([

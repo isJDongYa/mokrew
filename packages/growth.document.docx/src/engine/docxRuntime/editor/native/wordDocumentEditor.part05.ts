@@ -984,9 +984,10 @@ function createEditableRunNode(context, edit) {
     if (!edit.href)
         return run;
     const href = validatedWordHyperlink(edit.href);
+    const tip = typeof edit.linkTip === 'string' && edit.linkTip ? [wordAttribute(context, 'tooltip', edit.linkTip)] : [];
     if (href.startsWith('#')) {
         return wordElement(context, 'hyperlink', [
-            wordAttribute(context, 'anchor', href.slice(1)),
+            wordAttribute(context, 'anchor', href.slice(1)), ...tip,
         ], [run]);
     }
     const relationshipType = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
@@ -996,7 +997,7 @@ function createEditableRunNode(context, edit) {
     const relationshipNamespace = wordRelationshipNamespace(context);
     ensureNamespace(context.root, 'r', relationshipNamespace);
     return wordElement(context, 'hyperlink', [
-        attribute(ooxmlName('r', 'id', relationshipNamespace), relationshipId),
+        attribute(ooxmlName('r', 'id', relationshipNamespace), relationshipId), ...tip,
     ], [run]);
 }
 

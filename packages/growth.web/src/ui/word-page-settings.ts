@@ -9,7 +9,8 @@ const sides = [
 const title:Caption = ['页面设置','Page setup'];
 
 export function wordPageControls(view:OfficeView, sections:Fields[], id:string, layout:Fields,
-  enabled:boolean, selection:boolean, sectionBreak:Fields|undefined, context:{flags:Fields;index:number;length:number;fontSize:number}) {
+  enabled:boolean, selection:boolean, sectionBreak:Fields|undefined, context:{flags:Fields;index:number;length:number;fontSize:number;
+    selected?:{from:number;to:number;start:number;end:number;blocks:Fields[]}}) {
   const {tools} = view;
   const margins = object(layout.margins);
   const current = Math.max(0,sections.findIndex(item=>item.id === id));
@@ -31,7 +32,7 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
     const gutter = numeric(layout.gutter);
     validate({...margins,[key]:value},width,height-(top?gutter:0),top?0:gutter);
     return {kind:'word.setSectionLayout',sectionId:id,margins:{[key]:value}};
-  }})),enabled && !selection);
+  }})),enabled && !selection,.1);
   const columns = object(layout.columns), items = records(columns.items);
   const count = numeric(columns.count) || 1;
   const spacing = Number(columns.spacing ?? items[0]?.spacing ?? 36);
@@ -45,9 +46,36 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
     return {count:n,spacing:gap,separator:n>1 && separator,
       ...(unequal ? {items:[{width:first,spacing:gap},{width:room-first}]} : {})};
   };
+  // Isolate the selected material from the end first. The original paragraph
+  // then keeps its id and the leading split still uses the original offset.
+  const selectedLayout = (() => {
+    const range = context.selected;
+    const section = sections[current];
+    if (!selection || !range || !section) return;
+    const {from,to,start,end,blocks} = range;
+    const first = numeric(section.startBlockIndex), last = numeric(section.endBlockIndex)-1;
+    if (from<first || to>last || from===to && end<=start) return;
+    const splits:Fields[] = [];
+    const splitAt = (index:number,offset:number) => {
+      if (offset===0 && index>first) {
+        index--;
+        offset=stringValue(blocks[index]?.text).length;
+      }
+      const block=blocks[index];
+      if (block?.type!=='paragraph' || !block.id || block.parentContentControlId || block.wordAltChunkPath) return false;
+      splits.push({kind:'word.insertSectionBreak',paragraphId:block.id,offset,sectionStart:'continuous'});
+      return true;
+    };
+    if ((to<last || end<stringValue(blocks[to]?.text).length) && !splitAt(to,end)) return;
+    const leading = from>first || start>0;
+    if (leading && !splitAt(from,start)) return;
+    return (patch:Fields) => changes([...splits,
+      {kind:'word.setSectionLayout',sectionId:'word:section:'+(current+Number(leading)),...patch}]);
+  })();
   const open = (anchor:HTMLElement, columnTab=false) => {
     const grid = object(layout.grid);
     const scope = [
+      ...(columnTab && selectedLayout ? opt(['selection','所选文字','Selected text']) : []),
       ...(sections.length>1 ? opt(['one','本节','This section']) : []),
       ...opt(['all','整篇文档','Whole document']),
       ...(sectionBreak && !selection && context.index >= 0 ? opt(['after','插入点之后','From this point forward']) : []),
@@ -105,18 +133,31 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
       const {tall,m,gutter,top}=measure(draft);
       return tall-numeric(m.top)-numeric(m.bottom)-(top?gutter:0);
     };
+    const pageSizes=opt(['custom','自定义','Custom'],['21/29.7','A4','A4'],['29.7/42','A3','A3'],
+      ['14.8/21','A5','A5'],['18.2/25.7','B5 (JIS)','B5 (JIS)'],['21.59/27.94','Letter','Letter'],['21.59/35.56','Legal','Legal']);
+    const paperSize=(w:number,h:number)=>pageSizes.find(([value])=>{
+      const [small,large]=value.split('/').map(Number);
+      return Math.abs(Math.min(w,h)-small!)<.02 && Math.abs(Math.max(w,h)-large!)<.02;
+    })?.[0]??'custom';
+    const editDimensions=(d:Values)=>({paperSize:paperSize(Number(d.pageWidth),Number(d.pageHeight))});
     openWordSettings(tools,anchor,title,[
       {name:['页边距','Margins'],fields:[
         ...sides.map(([s,name])=>unit(s,name,cm(side(s)),0,352)),
+        {key:'orientation',title:['方向','Orientation'],value:layout.orientation ?? (width>height?'landscape':'portrait'),
+          options:opt(['portrait','纵向','Portrait'],['landscape','横向','Landscape'])},
         unit('gutter',['装订线（厘米）','Gutter (cm)'],cm(numeric(layout.gutter)),0,352),
         {key:'binding',title:['装订方式（整篇）','Binding (document)'],value:context.flags.mirrorMargins?'mirror':context.flags.gutterAtTop?'top':'left',
           options:opt(['left','左侧','Left'],['top','上侧','Top'],['mirror','对称页边距','Mirror margins'])},
         {key:'scope',title:['应用于','Apply to'],value:scope[0]?.[0],options:scope},
       ]},
       {name:['纸张','Paper'],fields:[
-        {key:'orientation',title:['方向','Orientation'],value:layout.orientation ?? (width>height?'landscape':'portrait'),
-          options:opt(['portrait','纵向','Portrait'],['landscape','横向','Landscape'])},
-        unit('pageWidth',['宽度（厘米）','Width (cm)'],cm(width),1,352),unit('pageHeight',['高度（厘米）','Height (cm)'],cm(height),1,352),
+        {key:'paperSize',title:['纸张大小','Paper size'],value:paperSize(cm(width),cm(height)),
+          options:pageSizes,link:(d):Values=>{
+              const [short,long]=d.paperSize!.split('/');
+              return !long?{}:d.orientation==='landscape'?{pageWidth:long,pageHeight:short!}:{pageWidth:short!,pageHeight:long};
+          }},
+        {...unit('pageWidth',['宽度（厘米）','Width (cm)'],cm(width),1,352),link:editDimensions},
+        {...unit('pageHeight',['高度（厘米）','Height (cm)'],cm(height),1,352),link:editDimensions},
       ]},
       {name:['版式','Layout'],fields:[
         {key:'sectionStart',title:['节的起始位置','Section start'],value:layout.sectionStart??'nextPage',
@@ -181,6 +222,7 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
       }
       const global = dirty.has('binding') ? {mirrorMargins:d.binding==='mirror',gutterAtTop:top} : {};
       if (!Object.keys(changed).length) return dirty.has('binding') ? {kind:'word.setSectionLayout',sectionId:id,...global} : undefined;
+      if (d.scope === 'selection' && selectedLayout) return selectedLayout({...changed,...global});
       const after = d.scope === 'after';
       const ids = d.scope === 'all' ? sections.map(s=>s.id) : after ?
         Array.from({length:sections.length-current-Number(atNext)},(_,i)=>'word:section:'+(current+Number(!atStart)+i)) : [id];
@@ -233,10 +275,31 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
   const button = tools.menu(['分栏','Columns'],'columns-2',enabled ? [
     ...presets.map(([key,caption])=>({
       label:tools.label(caption),checked:key===preset,
-      run:()=>tools.app.act(()=>tools.dispatch({kind:'word.setSectionLayout',sectionId:id,
-        columns:presetColumns(key,available,spacing,columns.separator===true)})),
+      disabled:selection && !selectedLayout,
+      run:()=>tools.app.act(()=>{
+        const patch={columns:presetColumns(key,available,spacing,columns.separator===true)};
+        const command = selection ? selectedLayout?.(patch) : {kind:'word.setSectionLayout',sectionId:id,...patch};
+        if (command) return tools.dispatch(command);
+      }),
     })),
     {label:tools.label(['更多分栏','More columns']),separated:true,run:()=>open(button,true)},
   ]:[],false,'position');
-  return {quick,launch,columns:button};
+  const presetsCm:[Caption,number,number][]=[
+    [['普通','Normal'],2.54,3.18],[['窄','Narrow'],1.27,1.27],[['适中','Moderate'],2.54,1.91],[['宽','Wide'],2.54,5.08],
+  ];
+  const marginMenu=tools.menu(['页边距预设','Margin presets'],'chevron-down',enabled && !selection ? [
+    ...presetsCm.map(([caption,vertical,horizontal])=>{
+      const margins={top:pts(vertical),bottom:pts(vertical),left:pts(horizontal),right:pts(horizontal)};
+      return {label:tools.label(caption)+'  '+vertical+' × '+horizontal+' cm',
+        checked:Object.entries(margins).every(([s,v])=>cm(side(s))===cm(v)),
+        run:()=>tools.app.act(async()=>{
+          const top=context.flags.gutterAtTop===true && !context.flags.mirrorMargins;
+          const gutter=numeric(layout.gutter);
+          validate(margins,width,height-(top?gutter:0),top?0:gutter);
+          await tools.dispatch({kind:'word.setSectionLayout',sectionId:id,margins});
+        })};
+    }),
+    {label:tools.label(['自定义页边距','Custom margins']),separated:true,run:()=>open(marginMenu)},
+  ]:[],true,'position');
+  return {quick,launch,columns:button,marginMenu};
 }

@@ -1280,10 +1280,11 @@ export class Workbench {
     }
   }
 
-  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string },
+  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string },
     accepted: () => void | Promise<void>): void {
     openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
       name: document.name, path: document.path, confirm: async ([path]) => {
+        if (document.format==='docx' && !/\.docx$/iu.test(path)) path += '.docx';
         const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {

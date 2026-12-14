@@ -424,7 +424,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await hit('open the overflow of collapsed Word ribbon groups', ribbon + ' .office-group-overflow:not([hidden])');
   await hit('unfold the Editing group at narrow width', '[role=menuitem][aria-label="编辑"]');
   await hit('run the hidden Word Find command', '.office-group-popup button[aria-label="查找"]');
-  await wait('.form-popover input[aria-label="查找"]', 'the command in the overflow opens its actual form');
+  await wait('.word-advanced-find[open] input[aria-label="查找内容"]', 'the overflow opens the same find and replace dialog');
   await key('Escape');
   await resize(1536, 960);
   await frame();

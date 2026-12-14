@@ -13,7 +13,9 @@ function preset(name:string) {
     const pattern = name==='bullet'?['•','○','▪'][i%3]!:name==='square'?'▪':name==='chinese'?['%1、','（%2）','%3.','（%4）'][i]??'%'+(i+1)+'.'
       :name==='multi'?multi:'%'+(i+1)+'.';
     const format = name==='chinese'&&i<2?'chineseCounting':['bullet','square'].includes(name)?'bullet':name==='letter'?'lowerLetter':'decimal';
-    return {format,pattern,start:1,restart:i,suffix:'tab',indent:(i+1)*24,hanging:18,font:'',styleId:''};
+    const marker=name==='circle'?'○':name==='diamond'?'◆':name==='check'?'✓':name==='brackets'?'（%'+(i+1)+'）':name==='chineseNumber'?'%'+(i+1)+'、':pattern;
+    const style=['circle','diamond','check'].includes(name)?'bullet':name==='chineseNumber'?'chineseCounting':name==='roman'?'upperRoman':format;
+    return {format:style,pattern:marker,start:1,restart:i,suffix:'tab',indent:(i+1)*24,hanging:18,font:'',styleId:''};
   });
 }
 function preview(node:HTMLElement,levels:ReturnType<typeof preset>,count:number) {
@@ -39,7 +41,7 @@ function preview(node:HTMLElement,levels:ReturnType<typeof preset>,count:number)
     node.append(row);
   }
 }
-export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOption[],enabled:boolean) {
+export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOption[],enabled:boolean,kind:'multi'|'bullet'|'number'='multi') {
   const command=(levels:ReturnType<typeof preset>,scope:string)=>({kind:'word.editList',action:'set',...range,levels,scope,
     listType:levels[0]?.format==='bullet'?'bullet':'number'});
   function custom(anchor:HTMLElement,name:string) {
@@ -87,10 +89,14 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
     },
       (frame,v)=>{frame.classList.add('word-numbering-sample');preview(frame,read(v),9)});
   }
-  return tools.action(['多级编号','Multilevel list'],'list-ordered',anchor=>{
+  const label:Caption=kind==='bullet'?['项目符号选项','Bullet options']:kind==='number'?['编号选项','Numbering options']:['多级编号','Multilevel list'];
+  const trigger=tools.action(label,kind==='multi'?'list-ordered':'chevron-down',anchor=>{
     const menu=element('div','menu word-numbering-menu');
     const choices:[string,Caption][]=[['bullet',['项目符号','Bullets']],['square',['方形项目符号','Square bullets']],
       ['decimal',['编号','Numbers']],['letter',['字母编号','Letters']],['chinese',['中文多级编号','Chinese outline']],['multi',['多级编号','Decimal outline']]];
+    if(kind==='bullet')choices.splice(2,choices.length-2,['circle',['空心圆','Hollow circle']],['diamond',['菱形','Diamond']],['check',['对勾','Check']]);
+    if(kind==='number')choices.splice(0,choices.length,...choices.slice(2,4),['chineseNumber',['中文编号','Chinese numerals']],
+      ['brackets',['括号编号','Parenthesized numbers']],['roman',['罗马数字','Roman numerals']]);
     for (const [key,title] of choices) {
       const levels=preset(key);
       const item=button(tools.label(title),()=>{
@@ -98,12 +104,14 @@ export function wordListGallery(tools:OfficeTools,range:Fields,styles:OfficeOpti
         tools.app.act(()=>tools.dispatch(command(levels,'selected')));
       });
       const example=element('span');
-      preview(example,levels,3);
+      preview(example,kind==='multi'?levels:[1,2,3].map(start=>({...levels[0]!,start})),3);
       item.append(example);
       menu.append(item);
     }
-    menu.append(button(tools.label(['自定义列表','Custom list']),()=>custom(anchor,'multi')),
+    menu.append(button(tools.label(['自定义列表','Custom list']),()=>custom(anchor,kind==='number'?'decimal':kind)),
       button(tools.label(['取消列表','Remove list']),()=>{tools.app.popups.close();tools.app.act(()=>tools.dispatch({kind:'word.editList',action:'set',...range,listType:'none'}))}));
     tools.app.popups.open(anchor.getBoundingClientRect(),menu);
   },{disabled:!enabled,compact:true});
+  trigger.setAttribute('aria-haspopup','dialog');
+  return trigger;
 }

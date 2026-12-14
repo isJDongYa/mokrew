@@ -41,8 +41,9 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
         if (isWord(node, 'hyperlink')) {
             const relationshipId = relationshipAttribute(node, 'id');
             const anchor = wordAttribute(node, 'anchor');
+            const linkTip = wordAttribute(node, 'tooltip');
             const href = relationshipId ? state.relationships.get(relationshipId)?.target : anchor ? `#${anchor}` : undefined;
-            mergeInline(runs, images, parseInlineNodes(node.children, { ...state, ...(href ? { href } : {}) }, context, sourcePartPath, location));
+            mergeInline(runs, images, parseInlineNodes(node.children, { ...state, ...(href ? { href, linkTip } : {}) }, context, sourcePartPath, location));
             continue;
         }
         const revisionType = revisionKind(node);
@@ -70,7 +71,7 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
             runs.push({
                 text,
                 ...state.paragraphRun,
-                ...(state.href ? { href: state.href } : {}),
+                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
                 math: {
                     id: `word:math:${context.mathIndex++}`,
@@ -140,7 +141,7 @@ function parseRun(run, state, context) {
         runs.push({
             text,
             ...format,
-            ...(state.href ? { href: state.href } : {}),
+            ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
             ...(state.revision ? { revision: state.revision } : {}),
         });
     };
@@ -170,7 +171,7 @@ function parseRun(run, state, context) {
                 images.push(image);
                 if (image.inParagraph) runs.push({
                     text: '', image,
-                    ...(state.href ? { href: state.href } : {}),
+                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -192,7 +193,7 @@ function parseRun(run, state, context) {
                 text: '\t',
                 ...format,
                 ...(positionalTab ? { positionalTab } : {}),
-                ...(state.href ? { href: state.href } : {}),
+                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -235,7 +236,7 @@ function parseRun(run, state, context) {
                 text: '\uFFFC',
                 ...format,
                 dynamicBlock: { kind: wordDynamicBlockKind(child) },
-                ...(state.href ? { href: state.href } : {}),
+                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -246,7 +247,7 @@ function parseRun(run, state, context) {
                 text: optionalHyphen ? '\u00AD' : '\u2011',
                 ...format,
                 hyphen: { kind: optionalHyphen ? 'optional' : 'non-breaking' },
-                ...(state.href ? { href: state.href } : {}),
+                ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }
@@ -258,7 +259,7 @@ function parseRun(run, state, context) {
                     text: symbol.character,
                     ...format,
                     symbol,
-                    ...(state.href ? { href: state.href } : {}),
+                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -278,7 +279,7 @@ function parseRun(run, state, context) {
                         noteType: child.name.localName === 'footnoteReference' ? 'footnote' : 'endnote',
                         noteId, ...(customMark ? {customMark} : {}),
                     },
-                    ...(state.href ? { href: state.href } : {}),
+                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }
@@ -318,7 +319,7 @@ function parseRun(run, state, context) {
                     text: ruby.baseRuns.map(({ text }) => text).join(''),
                     ...format,
                     ruby,
-                    ...(state.href ? { href: state.href } : {}),
+                    ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                     ...(state.revision ? { revision: state.revision } : {}),
                 });
             }

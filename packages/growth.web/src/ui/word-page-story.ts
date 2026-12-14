@@ -78,7 +78,19 @@ export function wordStoryTab(tools:OfficeTools, target:WordPageStory, word:Field
   const link = (story:StoryKind, name:Caption)=>{
     const value = records(section[story === 'header'?'headers':'footers']).find(v=>v.type === target.type);
     const inherited = index > 0 && (!value || value.inherited === true);
-    const action = tools.command(name,inherited?'link':'unlink',index>0 ? command(inherited?'independent':'link',{story}) : undefined,{pressed:inherited});
+    const action = tools.action(name,inherited?'link':'unlink',anchor=>{
+      if (index <= 0) return;
+      if (inherited) {
+        tools.app.act(() => tools.dispatch(command('independent',{story})));
+        return;
+      }
+      const replace = story === 'header' ? tools.label(['用上一节替换本节页眉','Replace this header with the previous header'])
+        : tools.label(['用上一节替换本节页脚','Replace this footer with the previous footer']);
+      tools.app.popups.menu(anchor,[
+        {label: replace, run: () => tools.app.act(() => tools.dispatch(command('link',{story})))},
+        {label: tools.label(['取消','Cancel']),run:()=>{}},
+      ]);
+    },{disabled:index<=0 || !!word.trackChanges,pressed:inherited});
     const excerpt = records(value?.blocks).map(block=>String(block.text??'')).join(' ').trim().slice(0,80);
     action.title = tools.label(index<=0?['首节没有前一节','No previous section']:inherited
       ? ['取消链接并保留上一节内容的副本','Unlink and keep a copy of the previous section']

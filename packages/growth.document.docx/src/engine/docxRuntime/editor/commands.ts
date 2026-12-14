@@ -494,7 +494,10 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (type && !/^\p{L}$/u.test(type)) throw new Error('DOCX index type must be a letter');
     const instruction = marker ? nativeIndexEntryInstruction(command.entry, command.subentry, type, command.crossReference)
       : 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (command.runIn === true ? ' \\r' : '');
-    const result = marker ? '' : evaluateWordReferenceField(ast, instruction, command);
+    // An empty index is still an editable INDEX field. A later update can
+    // populate it after the first XE marker has been added.
+    const empty = !ast.word.fields.some(field => field.referenceEntry?.kind === 'index');
+    const result = marker || empty ? '' : evaluateWordReferenceField(ast, instruction, command);
     if (result === undefined) throw new Error('No available DOCX index entries for the current page layout');
     return Object.freeze({ ...reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert'),
       writeCommand: { kind: 'word.insertField', representation: 'complex', marker,
@@ -650,7 +653,8 @@ function editWordCaption(ast, command) {
         offset: command.offset, bookmark: bookmark?.name, result },
     });
   }
-  if (!['table', 'picture', 'chart', 'equation'].includes(command.objectKind)
+  if (!['table', 'picture', 'chart', 'equation', 'paragraph'].includes(command.objectKind)
+    || command.objectKind === 'paragraph' && command.objectId !== found.id
     || command.objectKind === 'equation' && (command.objectId !== found.id || !found.runs.some(run => run.math || run.equation))
     || typeof command.objectId !== 'string' || !command.objectId || command.objectId.length > 512) {
     throw new Error('Select a picture, chart or table before inserting a DOCX caption');

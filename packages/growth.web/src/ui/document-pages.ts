@@ -1,5 +1,6 @@
 import { button, element, input } from './dom.js';
 import type { Workbench } from './web.js';
+import { bindWordZoom } from './word-zoom.js';
 import { officeLabel } from './office-ribbon.js';
 
 export type PageMode = 'continuous' | 'single';
@@ -121,10 +122,10 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   dimensions: () => { width: number; height: number; gap?: number }, apply: (scale: number) => void,
   signal: AbortSignal, paperStack?: HTMLElement) {
   const paper = Boolean(paperStack);
-  type Zoom = 'width' | 'page' | 'natural' | number;
+  type Zoom = 'width' | 'page' | 'text' | 'natural' | number;
   const saved = localStorage.getItem(storage);
   const savedNumber = Number(saved);
-  let mode: Zoom = saved === 'page' || saved === 'width' ? saved
+  let mode: Zoom = saved === 'page' || saved === 'width' || (paper && saved === 'text') ? saved
     : savedNumber >= 10 && savedNumber <= 400 ? savedNumber : paper ? 'natural' : 'width';
   let scale = 1;
   let paperX = 0, paperY = 0;
@@ -154,9 +155,13 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
     const usable = (available: number, start: string, end: string) => Math.max(24, available - (parseFloat(start) || 0) - (parseFloat(end) || 0));
     const fitWidth = Math.max(24, usable(viewport.clientWidth, style.paddingLeft, style.paddingRight) - (size.gap ?? 0)) / size.width;
     const fitHeight = usable(viewport.clientHeight, style.paddingTop, style.paddingBottom) / size.height;
-    scale = mode === 'width' ? fitWidth : mode === 'page' ? Math.min(fitWidth, fitHeight)
+    const first = mode==='text' ? paperStack?.querySelector<HTMLElement>('.office-page') : null;
+    const padding = first && getComputedStyle(first);
+    const contentWidth = Math.max(1, size.width - (padding ? (parseFloat(padding.paddingLeft)||0)+(parseFloat(padding.paddingRight)||0) : 0));
+    scale = mode==='text' ? fitWidth*size.width/contentWidth : mode === 'width' ? fitWidth : mode === 'page' ? Math.min(fitWidth, fitHeight)
       : mode === 'natural' ? Math.min(1, fitWidth) : mode / 100;
     apply(scale);
+    if (mode==='text') viewport.scrollLeft=Math.max(0,(viewport.scrollWidth-viewport.clientWidth)/2);
     if (slider) {
       const percent = Math.round(scale * 100);
       slider.value = String(percent);
@@ -185,6 +190,10 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   field.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
   });
+  if (paperStack) bindWordZoom(toolbar, {
+    read:()=>({ mode, percent:Math.round(scale*100) }),
+    apply:next=>change(next),
+  },signal);
   function zoomAt(percent: number, point: { clientX: number; clientY: number }, target: EventTarget | null) {
     if (!paperStack) return;
     const page = (target instanceof Element ? target.closest<HTMLElement>('.office-page') : null)

@@ -10,7 +10,7 @@ import {
 
 export function writeWordCaption(context, command) {
     const reference = command.objectKind === 'table' ? requireTable(context, command.objectId)
-        : command.objectKind === 'equation' ? requireParagraph(context, command.objectId)
+        : ['equation', 'paragraph'].includes(command.objectKind) ? requireParagraph(context, command.objectId)
         : findAncestor(context.root, requireWordDrawing(context, command.objectId, command.objectKind === 'chart' ? 'chart' : 'pic'),
             node => isWord(node, 'p'));
     if (!reference) throw new Error('DOCX caption requires a native document object');

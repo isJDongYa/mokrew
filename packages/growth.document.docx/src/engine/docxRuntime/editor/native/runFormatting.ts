@@ -11,9 +11,9 @@ const underlineStyles = new Set(['none', 'single', 'words', 'double', 'thick', '
 const highlightNames = new Set(['none', 'black', 'blue', 'cyan', 'green', 'magenta', 'red', 'yellow', 'white', 'darkBlue',
     'darkCyan', 'darkGreen', 'darkMagenta', 'darkRed', 'darkYellow', 'darkGray', 'lightGray']);
 const verticalPositions = new Set(['baseline', 'superscript', 'subscript']);
-const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']], ['doubleStrike', ['dstrike']], ['hidden', ['vanish']]]);
-const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions]]);
-const pointRanges = new Map([['fontSize', [1, 400]], ['characterSpacing', [-1584, 1584]], ['position', [-1584, 1584]], ['scaling', [1,600]]]);
+const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']], ['doubleStrike', ['dstrike']], ['hidden', ['vanish']], ['complexBold',['bCs']], ['complexItalic',['iCs']], ['snapToGrid',['snapToGrid']]]);
+const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions], ['capitalization',new Set(['none','uppercase','small-caps'])]]);
+const pointRanges = new Map([['fontSize', [1, 400]], ['complexScriptFontSize',[1,400]], ['kerning',[0,400]], ['characterSpacing', [-1584, 1584]], ['position', [-1584, 1584]], ['scaling', [1,600]]]);
 const eastAsianBrackets = new Set(['none', 'round', 'square', 'angle', 'curly']);
 const eastAsianToggles = { combine: 'combine', vertical: 'vert', verticalCompress: 'vertCompress' };
 const themeColors = /^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u;
@@ -116,6 +116,11 @@ export function patchRunProperties(context, properties, format) {
             || ['rStyle', 'lang', 'rtl', 'cs', 'noProof', 'specVanish', 'oMath'].some(name => isWord(node, name)));
     }
     for (const [key, names] of toggles) for (const name of names) patchToggleChild(context, properties, name, format[key]);
+    if (format.capitalization !== undefined) {
+        patchToggleChild(context,properties,'caps',format.capitalization === 'uppercase');
+        patchToggleChild(context,properties,'smallCaps',format.capitalization === 'small-caps');
+    }
+    if (format.kerning !== undefined) patchValChild(context,properties,'kern',String(Math.round(format.kerning*2)));
     if (format.doubleStrike && directWordChild(properties,'strike')) patchToggleChild(context, properties, 'strike', false);
     if (format.strike !== undefined && !format.doubleStrike && directWordChild(properties, 'dstrike')) patchToggleChild(context, properties, 'dstrike', false);
     if (format.fontFamily !== undefined) {
@@ -141,6 +146,8 @@ export function patchRunProperties(context, properties, format) {
         const halfPoints = String(Math.round(format.fontSize * 2));
         for (const name of ['sz', 'szCs']) patchValChild(context, properties, name, halfPoints);
     }
+    if (format.complexScriptFontSize !== undefined)
+        patchValChild(context,properties,'szCs',String(Math.round(format.complexScriptFontSize*2)));
     patchValChild(context, properties, 'u', format.underlineStyle);
     if (format.underlineColor !== undefined) {
         const line = ensureWordChild(context, properties, 'u');

@@ -15,10 +15,10 @@ const standardColors = ['#000000', '#FFFFFF', '#C00000', '#FF0000', '#FFC000', '
 type Swatch = { color: string; label?: Caption; themeColor?: string };
 
 export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown,
-  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined) {
+  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false) {
   const storage = tools.app.storage(':word-font-color-history');
   const current = solidColor(value);
-  const trigger = tools.action(['字体颜色', 'Font color'], 'type', anchor => {
+  const trigger = tools.action(split?['字体颜色选项','Font color options']:['字体颜色', 'Font color'], split?'chevron-down':'type', anchor => {
     if (!change) return;
     const restore = holdTarget?.();
     const panel = element('div', 'menu word-font-palette');
@@ -96,7 +96,7 @@ export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown
     panel.append(actions);
     tools.app.popups.open(anchor.getBoundingClientRect(), panel, true, false, 'bottom', () => { preview?.(); restore?.() });
   }, { compact: true, disabled: !change });
-  trigger.classList.add('office-color', 'word-color-trigger');
+  if(!split)trigger.classList.add('office-color', 'word-color-trigger');
   trigger.style.setProperty('--office-swatch', current || 'var(--word-paper-ink)');
   trigger.setAttribute('aria-haspopup', 'dialog');
   return trigger;
