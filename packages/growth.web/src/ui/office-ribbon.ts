@@ -136,11 +136,17 @@ export class OfficeTools {
 type RibbonGroup = { frame: HTMLElement; slot: HTMLElement; trigger: HTMLButtonElement; inlineWidth: number };
 type GroupDisplay = 'inline' | 'compact' | 'hidden';
 
-function fitGroups(widths: { inline: number; compact: number }[], room: number): GroupDisplay[] {
+function fitGroups(widths: { inline: number; compact: number }[], room: number, sheet: boolean): GroupDisplay[] {
   let canExpand = true;
   let canFit = true;
-  return widths.map(width => {
-    if (canExpand && width.inline <= room) {
+  return widths.map((width,index) => {
+    const next = widths[index+1];
+    // Keep the next group reachable on narrow sheet ribbons. If the last
+    // inline group strands less than one trigger's width, collapse it only
+    // when doing so actually makes room for both triggers.
+    const share = sheet && next && width.inline + Math.min(next.inline,next.compact) > room
+      && width.compact + next.compact <= room;
+    if (canExpand && width.inline <= room && !share) {
       room -= width.inline;
       return 'inline';
     }
@@ -162,7 +168,7 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 }
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
-  pinFormat?: () => string | undefined, sheetQuick: HTMLButtonElement[] = []) {
+  pinFormat?: () => string | undefined, sheetQuick: HTMLButtonElement[] = [],focusSheet?:()=>void) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
   const pinnedActions = element('div', 'office-pinned-actions');
@@ -178,7 +184,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (!storage) return;
     try {
       const saved: unknown = JSON.parse(localStorage.getItem(storage) ?? '[]');
-      if (Array.isArray(saved)) pinned = saved.filter((value): value is string => typeof value === 'string').slice(0, 8);
+      if (Array.isArray(saved)) pinned = saved.filter((value): value is string => typeof value === 'string')
+        .map(value => format === 'sheet' && value === 'home / Paste values' ? 'home / Paste' : value).slice(0, 8);
     } catch { /* Retain the standard actions when customization cannot be read. */ }
   }
   const pinListeners = new WeakSet<HTMLElement>();
@@ -221,6 +228,16 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       ? ['从快捷工具栏移除', 'Remove from Quick Access Toolbar'] : ['固定到快捷工具栏', 'Pin to Quick Access Toolbar']),
       run: () => changePin(id) }]);
   }
+  const events=new AbortController();
+  const showQuickKey=app.storage(':sheet-ribbon-show-quick');
+  const alignKey=app.storage(':sheet-ribbon-align');
+  const syncOptions=()=>{
+    ribbon.toggleAttribute('data-quick-hidden',localStorage.getItem(showQuickKey)==='false');
+    ribbon.toggleAttribute('data-align-left',localStorage.getItem(alignKey)==='left');
+  };
+  syncOptions();
+  const captionKey = app.storage(':sheet-ribbon-group-names');
+  let showSheetCaptions = localStorage.getItem(captionKey) === 'true';
   const customize = button(officeLabel(app, ['自定义快速访问工具栏', 'Customize Quick Access Toolbar']), () => {
     const commands = available.filter(tab => !tab.contextual).flatMap(tab => tab.groups.flatMap(group =>
       groupCommands(group).flatMap(control => control instanceof HTMLButtonElement && control.dataset.officeCommandId
@@ -229,6 +246,18 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const menu = commands.filter(({id})=> !seen.has(id) && seen.add(id))
       .sort((a,b)=>Number(pinned.includes(b.id))-Number(pinned.includes(a.id)));
     app.popups.menu(customize, [
+      {label:officeLabel(app,['显示快速访问工具栏','Show Quick Access Toolbar']),checked:!ribbon.hasAttribute('data-quick-hidden'),run:()=>{
+        localStorage.setItem(showQuickKey,String(ribbon.hasAttribute('data-quick-hidden')));syncOptions();fit();
+      }},
+      {label:officeLabel(app,['功能区居中','Center ribbon commands']),checked:!ribbon.hasAttribute('data-align-left'),run:()=>{
+        localStorage.setItem(alignKey,ribbon.hasAttribute('data-align-left')?'center':'left');syncOptions();fit();
+      }},
+      {label:officeLabel(app,['自动折叠功能区','Auto-collapse ribbon']),checked:folded,run:()=>setFolded(!folded)},
+      {label:officeLabel(app,['显示功能区分组名','Show ribbon group names']),icon:showSheetCaptions?'check':undefined,run:()=>{
+        showSheetCaptions = !showSheetCaptions;
+        localStorage.setItem(captionKey,String(showSheetCaptions));
+        paint();
+      }},
       ...sheetQuick.filter(control=>!control.offsetWidth).map(control=>({
         label:control.getAttribute('aria-label')!,run:()=>control.click() })),
       ...menu.map(({id,label,group})=>({label:label+' · '+group,icon:pinned.includes(id)?'check':undefined,run:()=>changePin(id)})),
@@ -342,9 +371,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       results.querySelector<HTMLButtonElement>('button:not(:disabled)')?.click();
     });
     searchControls();
-    app.popups.open(event.currentTarget as HTMLElement, panel);
+    const restore=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.isComposing||pinFormat?.()!=='sheet'||!panel.contains(event.target as Node))return;
+      event.preventDefault();event.stopPropagation();app.popups.close();requestAnimationFrame(()=>focusSheet?.());
+    };
+    window.addEventListener('keydown',restore,{capture:true,signal:events.signal});
+    app.popups.open(event.currentTarget as HTMLElement,panel,true,false,'bottom',()=>window.removeEventListener('keydown',restore,true));
     query.focus();
   }, 'search');
+  search.classList.add('office-command-trigger');
   const collapse = button(officeLabel(app, ['折叠功能区', 'Collapse ribbon']), () => setFolded(!folded), 'chevron-up');
   head.append(file, tabs, allTabs, actions, search, collapse);
   ribbon.append(head, body);
@@ -366,14 +401,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     tabTrack.style.translate = '-' + start + 'px 0';
     tabs.scrollLeft = 0;
 
-    if (folded || !body.clientWidth) return;
+    if (body.hidden || !body.clientWidth) return;
     const widths = groupViews.map(view => {
       if (view.slot.contains(view.frame)) view.inlineWidth = Math.ceil(view.frame.getBoundingClientRect().width);
       return { inline: view.inlineWidth, compact: Math.ceil(view.trigger.getBoundingClientRect().width) };
     });
-    let layout = fitGroups(widths, groups.clientWidth + overflow.offsetWidth);
+    const sheet = pinFormat?.() === 'sheet';
+    let layout = fitGroups(widths, groups.clientWidth + overflow.offsetWidth,sheet);
     overflow.hidden = !layout.includes('hidden');
-    if (!overflow.hidden) layout = fitGroups(widths, groups.clientWidth);
+    if (!overflow.hidden) layout = fitGroups(widths, groups.clientWidth,sheet);
     groupTrack.toggleAttribute('data-fits',layout.every(mode=>mode==='inline'));
     groupViews.forEach(({ slot, frame, trigger }, index) => {
       const mode = layout[index]!;
@@ -405,7 +441,24 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     popup.querySelector<HTMLElement>(':is(button, select, input):not(:disabled)')?.focus({ preventScroll: true });
   }
 
+  function closeTemporary() {
+    if(folded&&!body.hidden){
+      body.hidden=true;
+      ribbon.removeAttribute('data-temporary');
+      collapse.setAttribute('aria-expanded','false');
+    }
+  }
+  document.addEventListener('pointerdown',event=>{
+    if(event.target instanceof Element&&!ribbon.contains(event.target)&&!event.target.closest('.menu,dialog'))closeTemporary();
+  },{capture:true,signal:events.signal});
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||!ribbon.hasAttribute('data-temporary')||
+      document.querySelector('dialog[open],.menu'))return;
+    event.preventDefault();event.stopPropagation();
+    closeTemporary();focusSheet?.();
+  },{capture:true,signal:events.signal});
   function setFolded(value: boolean): void {
+    ribbon.removeAttribute('data-temporary');
     folded = value;
     localStorage.setItem(storage + ':fold', String(folded));
     body.hidden = folded;
@@ -423,7 +476,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const selected = activeTab();
     if (!selected) return;
     localStorage.setItem(storage + ':tab', selected.contextual ? 'home' : current);
-    setFolded(false);
+    if(folded&&pinFormat?.()==='sheet'){
+      body.hidden=false;
+      ribbon.setAttribute('data-temporary','');
+      collapse.setAttribute('aria-expanded','true');
+      fit();
+    }else setFolded(false);
     if (changed) paint();
     if (focus) tabButtons.get(id)?.focus({ preventScroll: true });
   }
@@ -450,7 +508,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         label = button(tab.caption, () => activate(tab.id), undefined, 'document-ribbon-tab');
         label.dataset.officeTab = tab.id;
         label.setAttribute('role', 'tab');
-        label.addEventListener('dblclick', () => setFolded(true));
+        label.addEventListener('dblclick', () => setFolded(pinFormat?.()==='sheet'?!folded:true));
         tabButtons.set(tab.id, label);
       } else if (label.getAttribute('aria-label') !== tab.caption) {
         label.textContent = tab.caption;
@@ -474,12 +532,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       contents.append(...group.controls);
       frame.setAttribute('role', 'group');
       frame.setAttribute('aria-label', group.caption);
-      const caption = element('span', 'office-group-caption', group.caption);
+      const showCaption = pinFormat?.() !== 'sheet' || showSheetCaptions;
+      const caption = element('span', 'office-group-caption', showCaption ? group.caption : '');
+      frame.classList.toggle('sheet-group-no-caption', !showCaption);
       if (group.launcher) {
         group.launcher.classList.add('office-launcher');
         caption.append(group.launcher);
       }
-      frame.append(contents, caption);
+      frame.append(contents);
+      if (showCaption || group.launcher) frame.append(caption);
       const trigger = button(group.caption, () => openGroup(view, trigger), undefined, 'office-group-trigger');
       trigger.append(icon('chevron-down'));
       trigger.setAttribute('aria-haspopup', 'dialog');
@@ -501,8 +562,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       if (!next.some(tab => tab.id === current)) current = next[0]?.id ?? 'home';
       paint();
     },
-    activate,
+    activate,current:()=>current,
     dispose: () => {
+      events.abort();
       observer.disconnect();
       if (groupPopup?.panel.isConnected) app.popups.closeAll();
     },

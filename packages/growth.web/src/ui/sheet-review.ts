@@ -5,7 +5,7 @@ import type { Workbench } from './web.js';
 import type { Fields } from './office-ribbon.js';
 import { object, records, stringValue } from './office-ribbon.js';
 
-export type SheetReviewRequest = 'view' | 'newThread' | 'newNote' | 'previous' | 'next';
+export type SheetReviewRequest = 'view' | 'editThread' | 'newThread' | 'newNote' | 'previous' | 'next';
 type Target = { sheet: string; cell: string };
 type Author = { displayName: string; userId: string; providerId: string };
 type Note = { id?: string; text: string; author: string };
@@ -72,7 +72,8 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
   const body = element('div', 'sheet-review-body');
   panel.append(header, nav, body);
   let target = initial;
-  let form: 'newThread' | 'note' | 'reply' | undefined = requested === 'newNote' ? 'note' : requested === 'newThread' ? 'newThread' : undefined;
+  let editingId:string|undefined;
+  let form: 'editThread'|'newThread' | 'note' | 'reply' | undefined = requested==='editThread'?'editThread':requested === 'newNote' ? 'note' : requested === 'newThread' ? 'newThread' : undefined;
   let pending = false;
 
   const same = (position: Target) => position.sheet === target.sheet && position.cell === target.cell;
@@ -111,14 +112,15 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
   function editor(note: Note | undefined, thread: Thread | undefined) {
     const type = form;
     const title = type === 'note' ? note ? local('编辑备注', 'Edit note') : local('新建备注', 'New note')
-      : type === 'reply' ? local('回复批注', 'Reply to comment') : local('新建批注', 'New comment');
+      : type==='editThread'?local('编辑批注','Edit comment'):type === 'reply' ? local('回复批注', 'Reply to comment') : local('新建批注', 'New comment');
     const box = element('form', 'sheet-review-editor');
     const label = element('label', '', title);
     const input = element('textarea');
     input.maxLength = 32767;
     input.rows = 4;
     input.setAttribute('aria-label', title);
-    input.value = type === 'note' ? note?.text ?? '' : '';
+    const original=thread?.messages.find(m=>m.id===(editingId??thread.root));
+    input.value = type === 'note' ? note?.text ?? '' : type==='editThread'? original?.text??'':'';
     label.append(input);
     const actions = element('div', 'sheet-review-actions');
     const submit = element('button', 'primary-button', local('保存', 'Save'));
@@ -132,6 +134,10 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
       const value = input.value;
       if (!value.trim() || pending) return;
       const author = options.author();
+      if(type==='editThread'&&original){
+        app.act(()=>write({kind:'sheet.setThreadedCommentText',sheetId:target.sheet,commentId:original.id,text:value}));
+        return;
+      }
       app.act(() => type === 'note'
         ? write({ kind: 'sheet.setComment', sheetId: target.sheet, cell: target.cell, author: note?.author ?? author.displayName,
           ...(note?.id ? { noteId: note.id } : {}), text: { kind: 'plain', text: value } })
@@ -159,6 +165,7 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
     previous.disabled = next.disabled = !entries.length;
     body.replaceChildren();
     const { note, thread } = current ?? {};
+    if(form==='editThread'&&(!thread||thread.done))form=undefined;
     if (form === 'newThread' && (note || thread) || form === 'note' && thread && !note
       || form === 'reply' && (!thread || thread.done)) form = undefined;
     const actions = element('div', 'sheet-review-actions');
@@ -166,7 +173,8 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
       const card = element('article', 'sheet-review-note');
       card.append(element('strong', '', note.author), element('p', '', note.text));
       body.append(card);
-      if (canWrite && !form) actions.append(action(local('编辑备注', 'Edit note'), 'note'));
+      if (canWrite && !form) actions.append(action(local('编辑备注','Edit note'),'note'),
+        button(local('删除备注','Delete note'),()=>app.act(()=>write({kind:'sheet.deleteComment',sheetId:target.sheet,cell:target.cell,noteId:note.id}))));
     }
     if (thread) {
       const list = element('div', 'sheet-review-thread');
@@ -184,6 +192,13 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
         const who = element('div', 'sheet-review-message-head');
         who.append(element('strong', '', message.author), element('span', 'muted', message.time ?? ''));
         article.append(who, element('p', '', message.text));
+        if(canWrite&&!form&&!thread.done){
+          const change=button(local('编辑批注','Edit comment'),()=>{editingId=message.id;form='editThread';render()},'pencil','flat-button');
+          const remove=button(local('删除批注','Delete comment'),()=>app.act(()=>write({
+            kind:'sheet.deleteThreadedComment',sheetId:target.sheet,commentId:message.id,deleteReplies:true,
+          })),'trash-2','flat-button');
+          who.append(change,remove);
+        }
         list.append(article);
       }
       body.append(list);

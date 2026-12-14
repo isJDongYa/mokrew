@@ -241,6 +241,16 @@ test('F009 F010 F011 F017 — error cases, row visibility, ranking, matching and
   q.close();
 });
 
+test('a single-cell AutoSum draft may replace a value, but direct edits cannot overwrite it',()=>{
+  const book=open(file,bytes);
+  const range='C7';
+  const plan=book.readWorkbookView({view:'auto-sum-plan',sheet,range});
+  assert.deepEqual(plan.plan,[{cell:range,formula:'SUM(C4:C6)'}]);
+  assert.throws(()=>book.apply({kind:'sheet.autoSumSelection',sheetId:sheet,range}),/覆盖/u);
+  assert.equal(book.state().revision,0);
+  book.close();
+});
+
 test('F038 F039 F042 F043 F061 — read-only trials, clean formulas and capability inventory',()=>{
   let randomCalls=0;
   const q=open(file,withFormulas(bytes,samples),{random:()=>{randomCalls++;return 0.4}});
@@ -276,16 +286,17 @@ test('F038 F039 F042 F043 F061 — read-only trials, clean formulas and capabili
   for(const k of ['H5','H12','H13','H75']) assert.equal(entries(k)[0].functionSupport,'recalculate',k);
   assert.equal(entries('H32')[0].functionSupport,'recalculate');
   assert.equal(entries('H61')[0].functionSupport,'recalculate');
-  assert.equal(entries('H133')[0].functionSupport,'unknown');
-  assert.equal(entries('H139')[0].functionSupport,'unknown');
+  assert.equal(entries('H133')[0].functionSupport,'recalculate');
+  assert.equal(entries('H139')[0].functionSupport,'recalculate');
   assert.deepEqual(entries('H75').map(row=>row.title),['_xlfn.REDUCE','_xlfn.LAMBDA']);
   assert.equal(value(q,'H131'),'￥1,234.56');
-  assert.equal(cells.H139.calculationIssue.name,'GROUPBY');
+  assert.equal(cells.H139.calculationIssue,undefined);
+  assert.equal(value(q,'H139'),2);
   assert.equal(editableXlsxFormula('=_xlpm.Project+_xleta.Project'), '=_xlpm.Project+_xleta.Project');
   const errors=view(q.ast(),{view:'formulaAudit',sheet,cell:'H144',direction:'errors'}).targets.filter(t=>t.start==='H144');
   assert.equal(errors.length,1);
-  assert.equal(errors[0].calculationIssue.state,'cached');
-  assert.match(errors[0].error,/#VALUE!.*SHEETSNAME/u);
+  assert.equal(errors[0].calculationIssue,undefined);
+  assert.match(errors[0].error,/#VALUE!/u);
   q.close();
 });
 test('F048 F049 — header and zero, single, horizontal and multi-column sums',()=>{
@@ -310,4 +321,32 @@ test('F048 F049 — header and zero, single, horizontal and multi-column sums',(
   assert.equal(value(q,'B5',id),50);
   assert.equal(get(q,'B5',id).formula.text,'SUM(B2:B4)');
   q.close();
+});
+
+test('Local extensions recalculate as formula nodes on edit, save and reload',()=>{
+  const doc=open(file,bytes);
+  set(doc,'C5',20);
+  const suite=samples.filter(([ref])=>/^H1(3[2-9]|4[0-6])$/u.test(ref));
+  for(const [id,source] of suite) fx(doc,id,editableXlsxFormula('='+source).slice(1));
+  function verify(session) {
+    const cells=grid(session);
+    for (const [id,source,type,,expected] of suite) {
+      compare(value(session,id),type==='n'?+expected:expected,id);
+      assert.equal(cells[id].calculationIssue,undefined,id);
+      if (session!==doc && (source.includes('_wpsfn.')||source.includes('_xleta.'))) assert.equal(get(session,id).formula.text,source);
+    }
+  }
+  verify(doc);
+  fx(doc,'L5','GROUPBY(D4:D7,C4:C7,SUM,0,0)');
+  fx(doc,'P5','REPTARRAY(C4:C5,2,2)');
+  const verifySpill=q=>{
+    for (const [id,result] of Object.entries({L5:'Pending',M5:38.2,L6:'Reviewed',M6:35.8,P5:17,Q5:17,P6:20,Q6:20,P7:17,Q8:20})) compare(value(q,id),result,id);
+  };
+  verifySpill(doc);
+  const saved=open(file,doc.save());
+  verify(saved);verifySpill(saved);
+  fx(saved,'P5','REPTARRAY(C4:C5,1,1)');
+  assert.equal(value(saved,'P7'),undefined);
+  saved.undo();verifySpill(saved);
+  doc.close();saved.close();
 });

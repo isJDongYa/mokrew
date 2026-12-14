@@ -2,7 +2,7 @@ type Operands = ReadonlyArray<string | number | boolean | null | undefined>;
 type Result = { kind: 'text'; value: string } | { kind: 'number'; value: number } | { kind: 'error'; code: '#VALUE!' };
 type ByteCharacter = { character: string; offset: number; width: number };
 
-export const eastAsianTextFunctions = new Set(['ASC', 'JIS', 'DBCS', 'FINDB', 'SEARCHB', 'LENB', 'LEFTB', 'MIDB', 'RIGHTB', 'REPLACEB']);
+export const eastAsianTextFunctions = new Set(['ASC', 'WIDECHAR', 'JIS', 'DBCS', 'FINDB', 'SEARCHB', 'LENB', 'LEFTB', 'MIDB', 'RIGHTB', 'REPLACEB']);
 const halfKatakana = new Map<string, string>();
 for (let code = 0xff61; code <= 0xff9f; code++) {
   const half = String.fromCharCode(code);
@@ -89,7 +89,7 @@ function findByte(name: string, operands: Operands, searchPattern: (source: stri
 
 export function evaluateXlsxEastAsianText(name: string, operands: Operands, searchPattern: (source: string) => RegExp): Result {
   const source = stringValue(operands[0]);
-  if (name === 'ASC' || name === 'JIS' || name === 'DBCS' || name === 'LENB') {
+  if (name === 'ASC' || name === 'WIDECHAR' || name === 'JIS' || name === 'DBCS' || name === 'LENB') {
     if (operands.length !== 1) return invalid();
     if (name === 'LENB') return number(byteLength(source));
     return text(name === 'ASC' ? halfWidth(source) : fullWidth(source));

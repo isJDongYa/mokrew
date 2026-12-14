@@ -9,6 +9,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
   serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
+import { applyXlsxDefinedNameEdit } from './definedNameEditor.js';
 import { inspectXlsxPackage } from './package.js';
 import { addNativeSlicerDrawing } from './spreadsheetDrawingEditor.js';
 import { applyXlsxPivotTimeline } from './pivotTimelineEditor.js';
@@ -18,9 +19,11 @@ import { applyXlsxPivotRevisionParts } from './pivotDefinitionEditor.js';
 import { setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE as x14,XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE as x15 } from './worksheetExtension.js';
 
-const workbookExtension='{BBE1A952-AA13-448E-AADC-164F8A28A991}';
-const sheetExtension='{A8765BA9-456A-4DAB-B4F3-ACF838C121DE}';
-const cacheExtension='{725AE2AE-9491-48BE-B2B4-4EB974FC3084}';
+// WPS for Mac dispatches by the original URI spelling. Match case-insensitively on read.
+const workbookExtension='{BBE1A952-AA13-448e-AADC-164F8A28A991}';
+const tableWorkbookExtension='{46BE6895-7355-4a93-B00E-2C351335B9C9}';
+const sheetExtension='{A8765BA9-456A-4dab-B4F3-ACF838C121DE}';
+const cacheExtension='{725AE2AE-9491-48be-B2B4-4EB974FC3084}';
 const relationship='http://schemas.microsoft.com/office/2007/relationships/';
 const attr=(local,value)=>({name:ooxmlName('',local,''),value:String(value)});
 const namespace=(prefix,uri)=>({name:ooxmlName('xmlns',prefix,OOXML_NAMESPACE.xmlns),value:uri});
@@ -45,7 +48,8 @@ function pivotTarget(ast,request) {
   if(!cache||cache.source.kind!=='worksheet'||!cache.records||cache.timelineData) return;
   const existing=new Set((catalog.pivotLinks?.slicers??[]).filter(link=>link.extensionCacheId===cache.extensionCacheId)
     .map(item=>item.field.toLocaleLowerCase('und')));
-  const candidates=cache.fields.filter(field=>field.databaseField&&!field.group&&!field.formula&&field.sharedItems.length>0
+  const candidates=cache.fields.filter(field=>field.databaseField&&!field.group&&!field.formula
+    &&(field.sharedItems.length || (new Set(cache.records.rows.map(r=>r[field.index])).size<=1000))
     &&field.sharedItems.length<=1000&&!existing.has(field.name.toLocaleLowerCase('und')));
   return {sheet,pivot,cache,candidates};
 }
@@ -70,17 +74,29 @@ function extensions(root,uri) {
   const prefix=root.name.prefix;
   let list=firstOoxmlElement(root,ns,'extLst');
   if(!list) root.children.push(list=make(prefix,'extLst',ns));
-  let extension=childOoxmlElements(list,ns,'ext').find(item=>attrValue(item,'uri')?.toUpperCase()===uri);
-  if(!extension) list.children.push(extension=make(prefix,'ext',ns,[attr('uri',uri)]));
+  // In a slicerCacheDefinition the list is x14:extLst but its children
+  // have the main SpreadsheetML namespace. Also accept our older x14:ext.
+  const extNs=ns===x14?OOXML_NAMESPACE.spreadsheetml:ns;
+  let extension=childOoxmlElements(list).find(item=>item.name.localName==='ext'&&
+    [extNs,ns].includes(item.name.namespaceUri)&&attrValue(item,'uri')?.toUpperCase()===uri.toUpperCase());
+  if(!extension)list.children.push(extension=make(prefix,'ext',ns,[attr('uri',uri)]));
+  else setOoxmlAttribute(extension,ooxmlName('','uri',''),uri);
+  if(extension.name.namespaceUri!==extNs){
+    extension.name=ooxmlName('x','ext',extNs);
+    if(!extension.attributes.some(a=>a.name.namespaceUri===OOXML_NAMESPACE.xmlns&&a.name.localName==='x'))
+      extension.attributes.push(namespace('x',extNs));
+  }
   return extension;
 }
 
 function addReference(root,uri,listName,local,id,relationNamespace) {
   const ext=extensions(root,uri);
-  let container=firstOoxmlElement(ext,x14,listName);
-  if(!container) ext.children.push(container=xml14(listName,[namespace('x14',x14)]));
+  const isTableList=uri===tableWorkbookExtension;
+  let container=firstOoxmlElement(ext,isTableList?x15:x14,listName);
+  if(!container)ext.children.push(container=isTableList?
+    make('x15',listName,x15,[namespace('x15',x15),namespace('x14',x14)]):xml14(listName,[namespace('x14',x14)]));
   const link={name:ooxmlName('r', 'id',relationNamespace),value:id};
-  container.children.push(make(container.name.prefix,local,x14,[namespace('r',relationNamespace),link]));
+  container.children.push(make(isTableList?'x14':container.name.prefix,local,x14,[namespace('r',relationNamespace),link]));
 }
 
 export function insertXlsxPivotSlicer(entries,ast,command) {
@@ -91,6 +107,28 @@ export function insertXlsxPivotSlicer(entries,ast,command) {
   if(profile.spreadsheetml!==OOXML_NAMESPACE.spreadsheetml||!target||!field||!point)
     throw new Error('Choose an available categorical field and a valid slicer anchor');
   const {sheet,pivot,cache}=target;
+  if(!field.sharedItems.length){
+    // Only promote this field to shared values. Keep report definitions and other record columns byte-stable.
+    const sharedItems=[],ids=new Map(),ns=profile.spreadsheetml;
+    updatePart(entries,cache.records.partPath,root=>{
+      for(const row of childOoxmlElements(root,ns,'r')){
+        const value=childOoxmlElements(row,ns)[field.index];
+        if(!value||!['s','n','b','e','d','m'].includes(value.name.localName))throw new Error('无法读取透视缓存项目。');
+        const key=value.name.localName+':'+attrValue(value,'v');
+        if(!ids.has(key)){ids.set(key,sharedItems.length);sharedItems.push(value)}
+        row.children[row.children.indexOf(value)]=make(value.name.prefix,'x',ns,[attr('v',ids.get(key))]);
+      }
+    });
+    if(!sharedItems.length||sharedItems.length>1000)throw new Error('无法建立切片器项目。');
+    updatePart(entries,cache.partPath,root=>{
+      const node=childOoxmlElements(firstOoxmlElement(root,ns,'cacheFields'),ns,'cacheField')[field.index];
+      const items=firstOoxmlElement(node,ns,'sharedItems')??make(node.name.prefix,'sharedItems',ns);
+      if(!node.children.includes(items))node.children.unshift(items);
+      setOoxmlAttribute(items,ooxmlName('','count',''),String(sharedItems.length));
+      items.children=sharedItems;
+    });
+    return createSlicer(entries,ast,command,profile,sheet,{...field,sharedItems},point,pivot,cache);
+  }
   return createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache);
 }
 
@@ -137,12 +175,43 @@ export function editSheetSlicer(entries,ast,command) {
       ...(command.style&&/^SlicerStyle(?:Light|Dark)[1-9]$/u.test(command.style)?{style:command.style}:{}),caption:command.caption}))
       setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
   });
-  if (link.kind==='table'&&['none','showItemsWithDataAtTop','showItemsWithNoData'].includes(command.missingMode))
-    updatePart(entries,link.partPath,root=>{
-      const group=extensions(root,'{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}');
-      const node=firstOoxmlElement(group,x15,'tableSlicerCache');
-      if (node) setOoxmlAttribute(node,ooxmlName('','crossFilter',''),command.missingMode);
+  // WPS drops ignorable slicer attributes. Only use the hidden cache name
+  // we own, never replace a user comment or share a width across views.
+  if(command.buttonWidth!==undefined && link.views.length===1 && /^MokrewFilter[1-9]\d*$/u.test(link.name)
+    && view.name===link.name.replace('Filter','Slicer')){
+    updatePart(entries,ast.workbook.partPath,root=>{
+      const ns=root.name.namespaceUri;
+      const names=firstOoxmlElement(root,ns,'definedNames');
+      const owned=names&&childOoxmlElements(names,ns,'definedName').find(n=>attrValue(n,'name')===link.name
+        &&attrValue(n,'localSheetId')===undefined && ['1','true'].includes(attrValue(n,'hidden'))
+        &&n.children.length===1&&n.children[0].value==='#N/A');
+      const comment=owned&&attrValue(owned,'comment');
+      if(owned&&(!comment||/^MokrewSlicerWidth=\d{1,8}$/u.test(comment)))
+        setOoxmlAttribute(owned,ooxmlName('','comment',''),'MokrewSlicerWidth='+Math.round(command.buttonWidth*360000));
     });
+  }
+  if(link.kind==='table'||link.kind==='tabular')updatePart(entries,link.partPath,root=>{
+    const data=firstOoxmlElement(root,x14,'data');
+    const node=link.kind==='table'?
+      firstOoxmlElement(extensions(root,'{2F2917AC-EB37-4324-AD4E-5DD8C200BD13}'),x15,'tableSlicerCache'):
+      data&&firstOoxmlElement(data,x14,'tabular');
+    if(!node)throw new Error('未找到切片器源。');
+    if(command.descending!==undefined)setOoxmlAttribute(node,ooxmlName('','sortOrder',''),command.descending?'descending':'ascending');
+    if(command.missingMode===undefined)return;
+    if(!['hide','none','showItemsWithDataAtTop','showItemsWithNoData'].includes(command.missingMode))
+      throw new Error('无数据项显示方式无效。');
+    const group=extensions(root,'{470722E0-AACD-4C17-9CDC-17EF765DBC7E}');
+    const hide=firstOoxmlElement(group,x15,'slicerCacheHideItemsWithNoData');
+    if(command.missingMode==='hide'){
+      if(!hide)group.children.push(make('x15','slicerCacheHideItemsWithNoData',x15,[namespace('x15',x15)]));
+    }else{
+      if(hide)group.children.splice(group.children.indexOf(hide),1);
+      const list=firstOoxmlElement(root,x14,'extLst');
+      if(!childOoxmlElements(group).length)list.children.splice(list.children.indexOf(group),1);
+      if(!childOoxmlElements(list).length)root.children.splice(root.children.indexOf(list),1);
+      setOoxmlAttribute(node,ooxmlName('','crossFilter',''),command.missingMode);
+    }
+  });
 }
 
 function createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache,table) {
@@ -154,7 +223,9 @@ function createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache,
   do {
     filterPart=path.join(folder,'slicerCaches','mokrewFilter'+index+'.xml');
     viewPart=path.join(folder,'slicers','mokrewSlicer'+index+'.xml');
-    if(!entries.has(filterPart)&&!entries.has(viewPart)) break;
+    if(!entries.has(filterPart)&&!entries.has(viewPart)
+      &&!ast.workbook.definedNames?.some(n=>n.name.toLowerCase()==='mokrewfilter'+index)
+      &&!ast.workbook.advancedData?.pivotLinks?.slicers?.some(n=>n.name.toLowerCase()==='mokrewfilter'+index)) break;
     index++;
   }while(index<100_000);
   if(index>=100_000) throw new Error('Workbook slicer part limit exceeded');
@@ -171,6 +242,7 @@ function createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache,
     }]}, xlsxPartDrafts(entries));
     return id;
   };
+  applyXlsxDefinedNameEdit(entries,{name:filter,formula:'#N/A',hidden:true});
   const workbookId=attach(ast.workbook.partPath,filterPart,'slicerCache');
   const sheetId=attach(sheet.partPath,viewPart,'slicer');
   const internalId=table?0:cache.extensionCacheId??Math.max(0,...ast.workbook.advancedData.pivotCacheDefinitions.map(item=>item.extensionCacheId??0))+1;
@@ -178,7 +250,7 @@ function createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache,
   if(!table&&cache.extensionCacheId===undefined) updatePart(entries,cache.partPath,root=>{
     extensions(root,cacheExtension).children.push(xml14('pivotCacheDefinition',[namespace('x14',x14),attr('pivotCacheId',internalId)]));
   });
-  updatePart(entries,ast.workbook.partPath,root=>addReference(root,workbookExtension,'slicerCaches','slicerCache',
+  updatePart(entries,ast.workbook.partPath,root=>addReference(root,table?tableWorkbookExtension:workbookExtension,'slicerCaches','slicerCache',
     workbookId,profile.relationshipAttributes));
   updatePart(entries,sheet.partPath,root=>addReference(root,sheetExtension,'slicerList','slicer',sheetId,profile.relationshipAttributes));
 
@@ -205,7 +277,7 @@ function createSlicer(entries,ast,command,profile,sheet,field,point,pivot,cache,
   writeXlsxPartTree(entries, viewPart, doc(xml14('slicers',[namespace('x14',x14)],[view])));
   updateOoxmlContentTypes(entries,{overrides:{[filterPart]:'application/vnd.ms-excel.slicerCache+xml',
     [viewPart]:'application/vnd.ms-excel.slicer+xml'}}, xlsxPartDrafts(entries));
-  addNativeSlicerDrawing(entries,{sheetId:sheet.id,name,caption:title,anchor:{kind:'oneCell',from:point,
+  addNativeSlicerDrawing(entries,{sheetId:sheet.id,name,table:!!table,caption:title,anchor:{kind:'oneCell',from:point,
     width:table?5.07*96/2.54:204,height:table?6.22*96/2.54:Math.min(255,Math.max(120,(field.sharedItems.length+1)*25))}});
 }
 
@@ -281,5 +353,28 @@ export function applyXlsxPivotFieldFilter(entries,ast,command) {
   for(const control of controls){
     const field=fields.find(field=>field.name.toLowerCase()===control.field.toLowerCase());
     writeChoices(entries,control,scope.axisSelections.get(field.index));
+  }
+}
+
+export function connectXlsxPivotSlicers(entries,ast,edit){
+  const sheet=ast.worksheets.get(edit.sheetId),catalog=ast.workbook.advancedData;
+  const pivot=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
+  const cache=pivot&&catalog.pivotCacheDefinitions.find(c=>c.cacheId===pivot.cacheId);
+  const owner=ast.workbook.sheets.find(s=>s.id===edit.sheetId);
+  if(!owner||sheet?.protection?.sheet||!cache?.extensionCacheId||!Array.isArray(edit.connections))
+    throw new Error('无法更新报表连接。');
+  for(const requested of edit.connections){
+    const control=catalog.pivotLinks.slicers.find(link=>link.kind==='tabular'&&link.partPath===requested.cachePart&&link.extensionCacheId===cache.extensionCacheId);
+    if(!control||typeof requested.connected!=='boolean')throw new Error('切片器连接已变更，请重新选择。');
+    const match=ref=>ref.name===pivot.name&&ref.sheetId===owner.sheetId;
+    if(control.references.some(match)===requested.connected)continue;
+    if(control.items.some(i=>!i.selected))throw new Error('请先清除切片器筛选，再调整报表连接。');
+    updatePart(entries,control.partPath,root=>{
+      const node=firstOoxmlElement(root,x14,'pivotTables');
+      if(!node)throw new Error('缺少切片器报表连接。');
+      if(requested.connected)node.children.push(xml14('pivotTable',[attr('tabId',owner.sheetId),attr('name',pivot.name)]));
+      else node.children=node.children.filter(n=>n.kind!=='element'||n.name.localName!=='pivotTable'||
+        !match({name:attrValue(n,'name'),sheetId:Number(attrValue(n,'tabId'))}));
+    });
   }
 }

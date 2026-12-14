@@ -180,13 +180,16 @@ export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
     });
 }
 
+import {fixedWidthColumns} from '../ast/columnBreaks.js';
+
 export function applyXlsxTextToColumnsEdit(entries, edit) {
     const context = dataContext(entries, edit);
     if (context.range.start.column !== context.range.end.column)
         throw new Error('XLSX text-to-columns source must contain exactly one column');
-    if (typeof edit.delimiter !== 'string' || edit.delimiter.length !== 1)
+    const fixed=edit.breaks===undefined?undefined:fixedWidthColumns(edit.breaks);
+    if (!fixed && (typeof edit.delimiter !== 'string' || edit.delimiter.length !== 1))
         throw new TypeError('XLSX text-to-columns delimiter must be one character');
-    const rows = scalarMatrix(context).map(([value]) => String(value ?? '').split(edit.delimiter));
+    const rows = scalarMatrix(context).map(([value]) => fixed?fixed(String(value??'')):String(value ?? '').split(edit.delimiter));
     const maximum = Math.max(...rows.map((row) => row.length));
     if (context.range.start.column + maximum - 1 > 16_384)
         throw new RangeError('XLSX text-to-columns output exceeds the worksheet');
@@ -255,13 +258,15 @@ function inside(range, cell) {
     return cell.row >= range.start.row && cell.row <= range.end.row
         && cell.column >= range.start.column && cell.column <= range.end.column;
 }
+// Keep native sort commands independent of the desktop/agent process locale.
+const rowCollator = new Intl.Collator('zh-CN-u-co-pinyin', { numeric: true, sensitivity: 'base' });
 function compareValues(left, right) {
     if (left === right) return 0;
     if (left === null || left === undefined) return 1;
     if (right === null || right === undefined) return -1;
     if (typeof left === 'number' && typeof right === 'number') return left - right;
     if (typeof left === 'number' || typeof right === 'number') return typeof left === 'number' ? -1 : 1;
-    return String(left).localeCompare(String(right), 'und', { numeric: true, sensitivity: 'base' });
+    return rowCollator.compare(String(left), String(right));
 }
 function normalizedKey(value) {
     return typeof value === 'string' ? value.toLocaleLowerCase('und') : JSON.stringify(value);

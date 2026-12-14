@@ -370,7 +370,8 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   await evaluate('navigator.clipboard.writeText("VISIBLE-A\\nFILTERED-B\\nVISIBLE-C")');
   const prompt = '.sheet-paste-extent[aria-label="粘贴到 B7:B9"]';
   const initialPaste = async () => {
-    await hit('paste the three rows into the selected logical range',ribbon('粘贴值'));
+    await hit('open special paste',ribbon('选择性粘贴'));
+    await hit('paste the three rows into the selected logical range','[role=menuitem][aria-label="仅数值"]');
     await until(()=>evaluate(ui(prompt)+'?.textContent.includes("目标包含 1 个隐藏行")'),'paste discloses the filtered-out row');
   };
   await initialPaste();

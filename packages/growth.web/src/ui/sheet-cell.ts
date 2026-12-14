@@ -4,7 +4,7 @@ import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle }
 
 type CellStyle = SheetTextStyle & {
   backgroundColor?: string; background?: string; backgroundImage?: string; bold?: boolean; locked?: boolean;
-  horizontal?: string; wrapText?: boolean; borderTop?: string; borderRight?: string; borderBottom?: string; borderLeft?: string;
+  horizontalMode?:string; horizontal?: string; wrapText?: boolean; borderTop?: string; borderRight?: string; borderBottom?: string; borderLeft?: string;
   fontVerticalAlign?: string;
   numberFormat?: string;
   conditionalUnderline?: string; conditionalStrike?: boolean;
@@ -87,6 +87,7 @@ function font(node: HTMLElement, style: SheetTextStyle) {
 
 export function sheetCellAlignment(cell: Cell): 'left' | 'center' | 'right' {
   const style = textStyle(cell);
+  if(style.horizontalMode==='fill')return 'left';
   const horizontal = style.textAlign ?? style.horizontal;
   if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') return horizontal;
   if (cell.textKind === 'boolean' || cell.textKind === 'error') return 'center';
@@ -218,7 +219,12 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
     if (cell.textKind === 'error') td.dataset.cellDisplay = 'error';
     const isNumber = cell.textKind === 'number' || cell.textKind === 'date';
     const available = natural.width - 2 * sheetTextPadding.horizontal - layout.indent;
-    if (isNumber && layout.angle === 0 && style.whiteSpace !== 'pre-wrap' && layout.boxWidth > available + .25) {
+    if(style.horizontalMode==='fill'&&layout.boxWidth>0&&layout.angle===0&&layout.boxWidth*2<=available){
+      const repeats=Math.min(Math.floor(available/layout.boxWidth),Math.floor(32767/Math.max(1,String(cell.value).length)));
+      const filled={...cell,richText:undefined,value:String(cell.value).repeat(Math.max(1,repeats))};
+      paintSheetText(content,filled,natural,layoutSheetCell(td.ownerDocument,filled,natural.width),inset,pageScale);
+      td.dataset.cellDisplay='fill';
+    } else if (isNumber && layout.angle === 0 && style.whiteSpace !== 'pre-wrap' && layout.boxWidth > available + .25) {
       const measure = browserMeasure(td.ownerDocument);
       const source = Number(cell.rawValue);
       const compact = style.numberFormat?.toLocaleLowerCase('und') === 'general' && Number.isFinite(source)

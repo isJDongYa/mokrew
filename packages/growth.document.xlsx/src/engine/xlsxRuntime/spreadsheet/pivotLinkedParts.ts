@@ -67,7 +67,10 @@ function target(relations: References, part: string, id: string | undefined, kin
   return relations.get(part)?.find(item => item.id === id && item.type === kind && item.targetMode === 'Internal')?.resolvedTarget;
 }
 function extChildren(source: Element | undefined, spreadsheet: string, namespace: string, local: string): Element[] {
-  return children(child(source, spreadsheet, 'extLst'), spreadsheet, 'ext').flatMap(element => children(element, namespace, local));
+  const list=child(source,spreadsheet,'extLst');
+  const parts=children(list,spreadsheet,'ext');
+  if(spreadsheet===x14)parts.push(...children(list,OOXML_NAMESPACE.spreadsheetml,'ext'));
+  return parts.flatMap(element=>children(element,namespace,local));
 }
 function reports(root: Element, namespace: string): Reference[] {
   return children(child(root, namespace, 'pivotTables'), namespace, 'pivotTable').flatMap(item => {
@@ -137,6 +140,15 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     extChildren(element, spreadsheetml, namespace, parent).flatMap(group => children(group, namespace, name));
   const charts: XlsxPivotChartLink[] = [];
   const slicerViews: SlicerView[] = [];
+  const savedWidths=new Map<string,number>();
+  const names=child(workbook,spreadsheetml,'definedNames');
+  for(const entry of names?children(names,spreadsheetml,'definedName'):[]){
+    const key=attr(entry,'name');
+    const width=uint(/^MokrewSlicerWidth=(\d{1,8})$/u.exec(attr(entry,'comment')??'')?.[1]);
+    if(width&&width<=36000000&&key&&/^MokrewFilter[1-9]\d*$/u.test(key)&&bool(attr(entry,'hidden'),false)
+      &&attr(entry,'localSheetId')===undefined&&entry.children.length===1&&entry.children[0]?.value==='#N/A')
+      savedWidths.set(key,width);
+  }
   const timelineViews: TimelineView[] = [];
   const chartType = documentRelationships + '/chart';
   const drawingType = documentRelationships + '/drawing';
@@ -166,10 +178,12 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
         if (chart) charts.push(chart);
       }
     }
-    for (const item of declarations(sheet, x14, 'slicerList', 'slicer')) {
+    const tableViews=extChildren(sheet,spreadsheetml,x15,'slicerList').flatMap(el=>children(el,x14,'slicer'));
+    for (const item of [...declarations(sheet, x14, 'slicerList', 'slicer'),...tableViews]) {
       for (const { element, view } of views(sheetPart, item, x14, 'slicers', 'slicer', slicerRelation)) slicerViews.push({
         ...view, columnCount: Math.max(1, uint(attr(element, 'columnCount')) ?? 1), startItem: uint(attr(element, 'startItem')) ?? 0,
-        buttonWidth:uint(getOoxmlAttribute(element,slicerUi,'buttonWidth')),
+        buttonWidth:uint(getOoxmlAttribute(element,slicerUi,'buttonWidth'))??
+          (view.name===view.cache.replace('Filter','Slicer')?savedWidths.get(view.cache):undefined),
         hideEmpty:getOoxmlAttribute(element,slicerUi,'hideEmpty')==='1',
         descending:getOoxmlAttribute(element,slicerUi,'descending')==='1',
         rowHeight: uint(attr(element, 'rowHeight')), showCaption: bool(attr(element, 'showCaption'), true),
@@ -184,7 +198,8 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
       });
     }
   }
-  const slicers: XlsxSlicerLink[] = declarations(workbook, x14, 'slicerCaches', 'slicerCache').flatMap(item => {
+  const tableCaches=extChildren(workbook,spreadsheetml,x15,'slicerCaches').flatMap(el=>children(el,x14,'slicerCache'));
+  const slicers: XlsxSlicerLink[] = [...declarations(workbook, x14, 'slicerCaches', 'slicerCache'),...tableCaches].flatMap(item => {
     const partPath = target(relations, workbookPath, lookup(item), slicerCacheRelation);
     const part = partPath && root(entries, partPath);
     if (!part || part.name.namespaceUri !== x14 || part.name.localName !== 'slicerCacheDefinition') return [];
@@ -198,10 +213,13 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
       const index = uint(attr(entry, 'x'));
       return index === undefined ? [] : [{ index, selected: bool(attr(entry, 's')), noData: bool(attr(entry, 'nd')) }];
     });
-    return [{ partPath,name,field,...(table?{tableId:uint(attr(table,'tableId')),tableColumn:uint(attr(table,'column')),
-      missingMode:attr(table,'crossFilter')}:{}),extensionCacheId: uint(attr(tabular ?? olap, 'pivotCacheId')),
+    return [{ partPath,name,field,...(table?{tableId:uint(attr(table,'tableId')),tableColumn:uint(attr(table,'column'))}:{}),
+      missingMode:attr(table??tabular,'crossFilter'),extensionCacheId: uint(attr(tabular ?? olap, 'pivotCacheId')),
       references: reports(part, x14), kind: tabular ? 'tabular' : olap ? 'olap' : table ? 'table' : 'unknown', items,
-      views: slicerViews.filter(view => referenceKey(view.cache) === referenceKey(name)) }];
+      views: slicerViews.filter(view => referenceKey(view.cache) === referenceKey(name)).map(view=>({
+        ...view,descending:attr(table??tabular,'sortOrder')?attr(table??tabular,'sortOrder')==='descending':view.descending,
+        hideEmpty:!!extChildren(part,x14,x15,'slicerCacheHideItemsWithNoData').length||view.hideEmpty,
+      })) }];
   });
   const timelines: XlsxTimelineLink[] = declarations(workbook, x15, 'timelineCacheRefs', 'timelineCacheRef').flatMap(item => {
     const partPath = target(relations, workbookPath, lookup(item), timelineCacheRelation);

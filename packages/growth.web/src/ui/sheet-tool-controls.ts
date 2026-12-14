@@ -60,14 +60,34 @@ export function sheetSymbols(app:Workbench,anchor:HTMLElement,font:string,insert
     }));
   }
   group.onchange=typeface.oninput=paint;
-  panel.append(typeface,group,set);
+  const code=input(local('字符代码','Unicode code'),'');
+  code.placeholder='U+03A9';
+  const glyph=element('output');
+  const codeButton=button(local('插入字符','Insert character'),()=>{
+    if(glyph.textContent){app.popups.closeAll();insert(glyph.textContent)}
+  });
+  codeButton.disabled=true;
+  code.oninput=()=>{
+    const raw=code.value.trim().replace(/^(?:U\+|0x)/iu,'');
+    const point=/^[a-f0-9]{1,6}$/iu.test(raw)?Number.parseInt(raw,16):0;
+    const valid=point>=32&&point<=0x10ffff&&(point<0xd800||point>0xdfff)&&point!==0xfffe&&point!==0xffff;
+    glyph.textContent=valid?String.fromCodePoint(point):'';
+    codeButton.disabled=!valid;
+  };
+  code.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();codeButton.click()}};
+  const picker=element('div','sheet-symbol-code');
+  picker.append(code,glyph,codeButton);
+  const common=element('div','sheet-symbol-common');
+  common.setAttribute('aria-label',local('常用符号','Common symbols'));
+  for(const symbol of '✓×±÷℃©®→πΩ')common.append(button(symbol,()=>{app.popups.closeAll();insert(symbol)}));
+  panel.append(typeface,group,common,set,picker);
   paint();
   app.popups.open(anchor,panel);
 }
 
 type Allowed={name:unknown;ranges:unknown;verifier:unknown;securityDescriptors:unknown};
 export function editAllowedRanges(app:Workbench,anchor:HTMLElement,items:Allowed[],range:string,locked:boolean,
-    locate:(ref:string)=>void,save:(ranges:Fields[])=>Promise<void>) {
+    locate:(ref:string)=>void,save:(ranges:Fields[])=>Promise<void>,create=false) {
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const panel=element('div','menu form-popover sheet-allowed-ranges');
   const list=element('select');
@@ -107,6 +127,6 @@ export function editAllowedRanges(app:Workbench,anchor:HTMLElement,items:Allowed
   const actions=element('div','sheet-settings-actions');
   actions.append(add,change,remove,go,ok);
   panel.append(list,field(name.placeholder,name),field(refs.placeholder,refs),status,actions);
-  refresh(0);
+  refresh(create?-1:0);
   app.popups.open(anchor,panel);
 }

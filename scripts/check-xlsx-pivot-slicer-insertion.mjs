@@ -41,7 +41,7 @@ test('XLSX E215 inserts an actual linked PivotTable slicer and DrawingML fallbac
   const direct=createXlsxDocumentSession(workbook,original);
   try {
     const choices=direct.readWorkbookView(request);
-    assert.deepEqual(choices.fields,[{index:0,name:'Port'},{index:2,name:'Shift'}]);
+    assert.deepEqual(choices.fields,['Port','Zone','Shift','Amount','Inspected'].map((name,index)=>({index,name})));
     assert.equal(direct.readWorkbookView({...detail,view:'pivotDetails'}).slicers.length,0);
     const command=insertion(choices.pivotId);
     assert.throws(()=>direct.apply({...command,cell:'No anchor'}),/valid slicer anchor/u);
@@ -49,7 +49,7 @@ test('XLSX E215 inserts an actual linked PivotTable slicer and DrawingML fallbac
     assert.equal(direct.state().legacyFallbackCount,0);
     checkDrawing(direct.readWorkbookView({view:'workbench'}));
     checkLinked(direct.readWorkbookView(detail));
-    assert.deepEqual(direct.readWorkbookView(request).fields,[{index:2,name:'Shift'}]);
+    assert.deepEqual(direct.readWorkbookView(request).fields,choices.fields.slice(1));
     assert.throws(()=>direct.apply(command),/available categorical field/u);
     assert.ok(direct.undo());
     assert.equal(direct.readWorkbookView(detail).slicers.length,0);
@@ -81,7 +81,7 @@ test('XLSX E215 inserts an actual linked PivotTable slicer and DrawingML fallbac
     assert.match(xml(cache),/<x14:pivotTable tabId="2" name="PortTotals"\/>/u);
     assert.match(xml(cache),/<x14:tabular pivotCacheId="1"><x14:items count="2"><x14:i x="0" s="1"\/><x14:i x="1" s="1"\/>/u);
     assert.match(xml(control),/<x14:slicer name="MokrewSlicer1" cache="MokrewFilter1" caption="Harbor location"/u);
-    assert.match(xml(drawing),/<mc:Choice Requires="slc"><slc:slicer name="MokrewSlicer1"\/><\/mc:Choice><mc:Fallback>/u);
+    assert.match(xml(drawing),/<mc:Choice Requires="a14"><xdr:graphicFrame[^>]*>.*?<a:graphicData uri="http:\/\/schemas.microsoft.com\/office\/drawing\/2010\/slicer"><slc:slicer name="MokrewSlicer1"\/><\/a:graphicData><\/a:graphic><\/xdr:graphicFrame><\/mc:Choice><mc:Fallback>/u);
     await dispatch('document.discard',{id});
     const reopened=await open();
     checkDrawing(await preview(reopened,{view:'workbench'}));

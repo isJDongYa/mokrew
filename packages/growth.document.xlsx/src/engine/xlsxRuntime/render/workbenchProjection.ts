@@ -1,3 +1,5 @@
+import { resolveChartExclusions } from '../spreadsheet/chartFilter.js';
+import { cellAt } from '../ast/gridIndex.js';
 import { planWorksheetRecords } from '../ast/worksheetRecords.js';
 import { manualCalculationPending } from '../spreadsheet/formulaSnapshot.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -77,21 +79,22 @@ interface WorkbookAst {
   conditionalStyles: readonly unknown[];
   sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly unknown[] }[];
   textResources?: { styles: { namedStyles: { name: string; hidden: boolean }[] };
-    theme?: { colorSchemeName: string; colors: Record<string, { rgb: string }> } };
+    theme?: { fontSchemeName:string; formatScheme:{name:string}; fonts:{major:{latin:string};minor:{latin:string}}; colorSchemeName: string; colors: Record<string, { rgb: string }> } };
   workbook: {
     sheets: Sheet[];
     views?: { activeTab?: number }[];
     identity?: string;
     revisionHistory?: XlsxWorkbookRevisionHistory;
-    advancedData?: XlsxPivotMetadata;
+    advancedData?: XlsxPivotMetadata & {queryTables?:unknown[]};
+    externalReferences?:unknown[]; connections?:unknown[];
     security?: { protection: DocumentFields };
     documentProperties?: DocumentFields;
     customWorkbookViews?: DocumentFields[];
     properties: { dateSystem?: '1900' | '1904' };
     calculation?: { mode?: string; calculationCompleted?:boolean };
-    definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean }[];
+    definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean; comment?:string }[];
   };
-  worksheets: Map<string, { tables?:{id:string;numericId:number;columns:{id:number;name:string}[];
+  worksheets: Map<string, { drawings?:{id:string;name?:string;hidden?:boolean}[];tables?:{id:string;numericId:number;columns:{id:number;name:string}[];
     filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
@@ -179,6 +182,7 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], axes
       const source = addressRange(ast.workbook.sheets,sheet,drawing.control.linkedCell);
       const cell = source && ast.worksheets.get(source.fromSheet.id)?.cells
         .find(item=>item.row===source.start.row && item.column===source.start.column);
+      if(cell?.content?.kind==='number') return {...drawing,control:{...drawing.control,value:cell.content.value}};
       if(cell?.content?.kind==='boolean') return {...drawing,control:{...drawing.control,checked:cell.content.value===true,mixed:false}};
     }
     if (!drawing.chart) return drawing;
@@ -187,9 +191,16 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], axes
       ? cache : chartRange(ast, sheet, formula, true) ?? cache;
     const titleSource = chart.titleSource as DocumentFields | undefined;
     const title = chartRange(ast, sheet, titleSource?.formula)?.[0] ?? titleSource?.value ?? chart.title;
-    return { ...drawing, chart: { ...drawing.chart,
+    const {unionHint,...display}=chart;
+    const exclusions=Array.isArray(chart.hiddenCategories)?chart.hiddenCategories:[];
+    const selected=Array.isArray(unionHint)&&chart.plotVisibleOnly!==false?
+      resolveChartExclusions(exclusions,unionHint,(f:string)=>values(f,undefined),visibleIndices(unionHint[0]?.full)):exclusions;
+    return { ...drawing, chart: { ...display,...(unionHint?{hiddenCategories:selected}:{}),
       title: title == null ? undefined : String(title),
       seriesLegend: Boolean(chart.legend),
+      themeFont:ast.textResources?.theme?.fonts.major.latin, themeEffect:ast.textResources?.theme?.formatScheme.name,
+      themeColors: ast.textResources?.theme && Object.fromEntries(Object.entries(ast.textResources.theme.colors)
+        .map(([key,c])=>[key,'#'+c.rgb.slice(-6)])),
       workbookDateSystem: ast.workbook.properties.dateSystem,
       plots: chart.plots?.map(plot=>({...plot,series:plot.series?.map(series=>{
         const unmasked=chart.pivotSource||chart.plotVisibleOnly===false?undefined:visibleIndices(series.valueFormula??series.yFormula);
@@ -198,13 +209,15 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], axes
         const raw=!series.categoryFormula&&!series.xFormula&&(!Array.isArray(labels)||!labels.length)&&Array.isArray(rawValues)
           ? rawValues.map((_,i)=>i+1) : labels;
         const indices=unmasked??(Array.isArray(rawValues)?rawValues.map((_,i)=>i):[]);
-        const excluded=new Set(Array.isArray(chart.hiddenCategories)?chart.hiddenCategories:[]);
+        const excluded=new Set(selected);
         const mask=excluded.size?indices.filter(i=>!excluded.has(i)):unmasked;
         const seriesValues=(formula:unknown,cache:unknown)=>{
           const raw=values(formula,cache);
           return mask && Array.isArray(raw)?mask.map(i=>raw[i]??null):raw;
         };
-        return {...series,...(mask?{sourceIndices:mask}:{}),
+        const remap=chart.pointIndicesAreVisible&&mask&&series.pointColors?
+          Object.fromEntries(Object.entries(series.pointColors).map(([i,v])=>[mask[Number(i)]??i,v])):undefined;
+        return {...series,...(mask?{sourceIndices:mask}:{}),...(remap?{pointColors:remap}:{}),
           ...(Array.isArray(chart.hiddenSeries)&&chart.hiddenSeries.includes(series.index)?{hidden:true}:{}),
           availableIndices:indices,rawCategories:raw,rawValues,
           categories:seriesValues(series.categoryFormula,series.xFormula?series.categories:raw), values:seriesValues(series.valueFormula,series.values),
@@ -314,6 +327,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables,
     tabColor: preview?.tabColor, tabColorRgb: preview?.tabColorRgb, backgroundResourceId: preview?.backgroundResourceId,
     customProperties: model?.customProperties, customViews: model?.customViews,
+    hiddenDrawings:model?.drawings?.filter(d=>d.hidden).map(d=>({id:d.id,name:d.name,hidden:true}))??[],
     drawings: sheetDrawings(ast, sheet, preview?.drawings ?? [],axes), sparklines, review: preview?.review,
     spills: pages ? [] : model?.cells.flatMap(cell => {
       const formula = cell.formula as { kind: string; range?: { reference: string } } | undefined;
@@ -416,6 +430,16 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
     if (issue) issues.set(String(key),issue);
   }
   const diagnostics = result.diagnostics as readonly {kind:string;sheetId:string;cell:string}[];
+  for(const item of diagnostics){
+    if(!['iteration-limit','circular-reference'].includes(item.kind)||typeof item.cell!=='string')continue;
+    const split=item.cell.lastIndexOf('!');
+    const sheet=ast.worksheets.get(item.cell.slice(0,split));
+    if(!sheet)continue;
+    const limit=item.kind==='iteration-limit';
+    const count=(item as {iterations?:number}).iterations;
+    issues.set(item.cell,{state:'cached',code:limit?'ITERATION_LIMIT':'CIRCULAR',source:sheet.name+item.cell.slice(split),
+      name:limit?'迭代未收敛'+(count===undefined?'':' ('+count+')'):'循环引用'});
+  }
   const blocked = new Set(diagnostics.filter(item=>item.kind==='blocked').map(item=>item.sheetId+'!'+item.cell));
   for (const key of offline.keys()) if (!blocked.has(key)) offline.delete(key);
   const projection = {hyperlinks:result.hyperlinkTargets as Map<string,string>,shared,offline,issues};
@@ -429,7 +453,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const sheet=String(request.sheet);
     const model=ast.worksheets.get(sheet);
     if (!model || model.opaqueSource) throw new Error('找不到可编辑的工作表');
-    if (request.view==='auto-sum-plan') return {plan:planAutoSum(model,String(request.range))};
+    if (request.view==='auto-sum-plan') return {plan:planAutoSum(model,String(request.range),true)};
     const cell=String(request.cell);
     if (!sheetAddress(cell) || typeof request.formula!=='string' || request.formula.length>8193 ||
         !Array.isArray(request.args) || request.args.length>255 || request.args.some(arg=>typeof arg!=='string'||arg.length>8192)) {
@@ -488,7 +512,9 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const ref = sheetColumn(anchor.column) + anchor.row;
     const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
       { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
-    return { cells: result.spillBlockers.get(sheet + '!' + ref) ?? [] };
+    const key=sheet+'!'+ref;
+    const spill=result.spillSources.get(key);
+    return { cells:result.spillBlockers.get(key)??[],...(spill?.blocker?{blocker:spill.blocker}:{}) };
   }
   if (request.view === 'pivotDetails') return readXlsxPivotMetadata(ast.workbook.advancedData, ast.workbook.sheets, request, ast.preview.title);
   if (request.view === 'revisionHistory') {
@@ -514,19 +540,29 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       return { ...identity, sheet: range.fromSheet.id, start: ref(range.start), end: ref(range.last) };
       });
     const definedNameEntries = (ast.workbook.definedNames ?? []).filter(name=>name.type==='name' && !name.name.toLowerCase().startsWith('_xlnm.'))
-      .map(name=>({ name:name.name,formula:name.formula,scopeSheetId:name.scope.sheetId }));
+      .map(name=>{
+        const target=addressRange(sheets,sheets.find(sheet=>sheet.id===name.scope.sheetId),name.formula);
+        const model=target && ast.worksheets.get(target.fromSheet.id);
+        const cell=model && !model.opaqueSource && target && cellAt(model.cells,target.start);
+        const value=cell ? xlsxNumberFormatSource(cell,ast.sharedStrings??[]) : undefined;
+        const literal=/^[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|^"(?:[^"]|"")*"$/u.test(name.formula);
+        return {name:name.name,formula:name.formula,scopeSheetId:name.scope.sheetId,comment:name.comment,
+          value:value??(literal?name.formula:''),multiple:target && (target.start.row!==target.last.row||target.start.column!==target.last.column)};
+      });
     const theme = ast.textResources?.theme;
     const issues=workbookFormulaProjection(ast,formulaEnvironment)?.issues;
     const calculation = issues?.size ? { ...ast.workbook.calculation,
       storedCalculationCompleted:(ast.workbook.calculation as DocumentFields)?.calculationCompleted,
       calculationCompleted:false, unavailableCount:issues.size } : ast.workbook.calculation;
-    return { workbook: { sheets: [...views.values()].map(view => view.outline), definedNames, definedNameEntries, calculation,
+    return { workbook: { sheets: [...views.values()].map(view => view.outline),
+      sources:{links:ast.workbook.externalReferences?.length??0,connections:ast.workbook.connections?.length??0,
+        queries:ast.workbook.advancedData?.queryTables?.length??0}, definedNames, definedNameEntries, calculation,
       dateSystem: ast.workbook.properties.dateSystem,
       identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
       protection: ast.workbook.security?.protection,
       customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles,theme)
         .map(({preview,...style}: {preview:object;[key:string]:unknown})=>({...style,preview:previewCellStyle(preview,undefined)})),
-      theme: { name: theme?.colorSchemeName, colors: theme && Object.fromEntries(Object.entries(theme.colors)
+      theme: { name: theme?.colorSchemeName,fonts:theme?.fonts,fontScheme:theme?.fontSchemeName,effect:theme?.formatScheme.name, colors: theme && Object.fromEntries(Object.entries(theme.colors)
         .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme) } } };
   }
   if (request.view === 'camera') {
@@ -655,6 +691,39 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!model || model.opaqueSource) throw new Error('XLSX worksheet is unavailable');
     if (view.outline.protection?.sheet === true) throw new Error('工作表受保护，无法合并单元格。');
     const {range,destructive:covered}=describeXlsxMergeRange(model,request.range);
+    if(request.variant==='join'||request.variant==='equal'){
+      const vertical=range.start.row!==range.end.row;
+      const cells=model.cells.filter(cell=>cell.row>=range.start.row&&cell.row<=range.end.row&&
+        cell.column>=range.start.column&&cell.column<=range.end.column&&
+        (cell.content!==undefined||cell.formula!==undefined||('metadata' in cell&&!!(cell.metadata as DocumentFields|undefined)?.richValue)));
+      const source=cells.map(cell=>{
+        const preview=view.byIndex.get(cell.row)?.cells.find(c=>c.column===cell.column);
+        if(!preview)throw new Error('不能读取选区内的源单元格。');
+        const value=String(preview.value??'');
+        const key=JSON.stringify([typeof preview.rawValue,preview.rawValue??value,preview.formula??null]);
+        return {ref:cell.reference,row:cell.row,column:cell.column,key,value};
+      }).sort((a,b)=>a.row-b.row||a.column-b.column);
+      if(request.variant==='join'){
+        const joined=source.map(c=>c.value).filter(Boolean).join('');
+        if(joined.length>32767)throw new Error('合并后的文字超过单元格长度限制。');
+        return {range:range.reference,anchor:range.startCell,joined,count:source.length};
+      }
+      const spans:string[]=[];
+      if(vertical)source.sort((a,b)=>a.column-b.column||a.row-b.row);
+      for(let i=0;i<source.length;i++){
+        const first=source[i]!;
+        if(!first.value)continue;
+        let last=first;
+        while(i+1<source.length){
+          const next=source[i+1]!;
+          if(next.key!==first.key || (vertical?next.column!==last.column||next.row!==last.row+1:
+            next.row!==last.row||next.column!==last.column+1))break;
+          last=next;i++;
+        }
+        if(last!==first)spans.push(first.ref+':'+last.ref);
+      }
+      return {range:range.reference,spans};
+    }
     if(request.variant==='rows' && (range.end.row-range.start.row>=1000 || range.start.column===range.end.column))
       throw new Error('逐行合并请选择至少两列，一次最多 1000 行。');
     const destructive=request.variant==='rows'?covered.filter((cell:{column:number})=>cell.column!==range.start.column):covered;
@@ -673,7 +742,10 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if(request.view!=='selection-sort')return proposal;
     const area=sheetRange(proposal.expanded || proposal.range || '');
     const headers=area && view.byIndex.get(area.start.row);
-    return {...proposal,headerRange:proposal.expanded || proposal.range,headers:area && headers ?
+    const firstValues=area&&headers?headers.cells.filter(c=>c.column>=area.start.column&&c.column<=area.end.column&&c.occupied):[];
+    const hasHeader=authored.includes(proposal.expanded||proposal.range)||firstValues.length>0&&firstValues.every(c=>
+      !c.formula&&c.textKind!=='number'&&c.textKind!=='date'&&c.textKind!=='boolean');
+    return {...proposal,hasHeader,headerRange:proposal.expanded || proposal.range,headers:area && headers ?
       Array.from({length:area.end.column-area.start.column+1},(_,index)=>({
         value:String(headers.cells.find(cell=>cell.column===area.start.column+index)?.value??''),
       })):[]};

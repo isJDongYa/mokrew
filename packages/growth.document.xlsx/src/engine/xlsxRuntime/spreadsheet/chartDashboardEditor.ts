@@ -2,7 +2,7 @@ import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { applyXlsxWorksheetEdit } from './editor.js';
 import { applyXlsxSetHyperlinkEdit } from './hyperlinkEditor.js';
 import { applyXlsxMergeCellsEdit } from './mergedCellEditor.js';
-import { applyXlsxAddChartEdit, xlsxChartReferenceReader } from './spreadsheetDrawingEditor.js';
+import { applyXlsxAddImageEdit, applyXlsxAddChartEdit, xlsxChartReferenceReader } from './spreadsheetDrawingEditor.js';
 import { applyXlsxRangeStyleEdit } from './styleEditor.js';
 import { applyXlsxWorkbookStructureEdit } from './workbookEditor.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -61,5 +61,11 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
     const anchor = { kind: 'twoCell', from: { row, column, columnOffset: 6 }, to: { row: row + 12, column: column + 6 } };
     const { titleFormula, ...series } = metric;
     applyXlsxAddChartEdit(entries, { ...series, sheetId: destination.id, name: series.title, chartType, categoriesFormula, anchor }, titleFormula);
+  }
+  if(edit.snapshot!==undefined){
+    const row=6+13*Math.ceil(metrics.length/2);
+    applyXlsxAddImageEdit(entries,{sheetId:destination.id,name:title+' · PNG',alt:sourceDescription,
+      dataBase64:edit.snapshot,mimeType:'image/png',anchor:{kind:'oneCell',from:{row,column:2,rowOffset:0,columnOffset:0},
+        width:360*Math.min(2,metrics.length),height:202.5*Math.ceil(metrics.length/2)}});
   }
 }

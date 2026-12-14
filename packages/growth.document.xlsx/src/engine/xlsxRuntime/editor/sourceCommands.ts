@@ -8,13 +8,16 @@ import { convertXlsxConformance } from '../spreadsheet/conformanceEditor.js';
 import { applyXlsxDefinedNameEdit } from '../spreadsheet/definedNameEditor.js';
 import { editXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { editLinkedQueryRange, editLinkedWorkbook } from '../spreadsheet/linkedWorkbookEditor.js';
-import { applyXlsxPivotRevisionParts } from '../spreadsheet/pivotDefinitionEditor.js';
+import { connectXlsxPivotSlicers } from '../spreadsheet/pivotSlicerEditor.js';
+import { applyXlsxPivotCalculation,applyXlsxPivotOptions,applyXlsxPivotRevisionParts } from '../spreadsheet/pivotDefinitionEditor.js';
 import { applyXlsxPivotFieldFilter, applyXlsxPivotSlicerFilter, insertXlsxPivotSlicer, insertTableSlicer, editSheetSlicer } from '../spreadsheet/pivotSlicerEditor.js';
 import { applyXlsxPivotTimeline } from '../spreadsheet/pivotTimelineEditor.js';
 import { applyXlsxPivotGroup } from '../spreadsheet/pivotGroupEditor.js';
 import { nativeProtectionEdits } from '../spreadsheet/protection.js';
 import { applyXlsxStructuredTableCommand } from '../spreadsheet/structuredTableCommands.js';
 import { applyXlsxRangeStyleEdit } from '../spreadsheet/styleEditor.js';
+import {applyOoxmlCustomPropertyCommand} from '@mokrew/document/opc/ooxml/properties';
+import {xlsxPartDrafts} from '../opc/partTrees.js';
 import { applyXlsxThemeColors } from '../spreadsheet/theme.js';
 import { applyXlsxWorksheetPrintSettingsEdit } from '../spreadsheet/worksheetPrint.js';
 
@@ -22,6 +25,7 @@ const annotationEdits = new Map([
   ['sheet.setComment', 'note'], ['sheet.deleteComment', 'note'],
   ['sheet.setCommentLayout', 'noteLayout'],
   ['sheet.addThreadedComment', 'thread'], ['sheet.deleteThreadedComment', 'thread'],
+  ['sheet.setThreadedCommentText','threadText'],
   ['sheet.setThreadedCommentDone', 'threadStatus'],
 ]);
 
@@ -68,6 +72,12 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   };
   if(command.kind==='sheet.filterPivotTimeline') return {nodeId:String(command.cachePart),property:'timelineSelection',
     apply:entries=>applyXlsxPivotTimeline(entries,workbook,command)};
+  if(command.kind==='sheet.setPivotConnections')return {nodeId:String(command.pivotId),property:'pivotConnections',
+    apply:entries=>connectXlsxPivotSlicers(entries,workbook,command)};
+  if(command.kind==='sheet.setPivotCalculation')return {nodeId:String(command.pivotId),property:'pivotCalculation',
+    apply:entries=>applyXlsxPivotCalculation(entries,workbook,command)};
+  if(command.kind==='sheet.setPivotOptions')return {nodeId:String(command.pivotId),property:'pivotOptions',
+    apply:entries=>applyXlsxPivotOptions(entries,workbook,command)};
   if (command.kind==='sheet.setPivotGroupCollapsed') return {
     nodeId:String(command.pivotId),property:'detailVisibility',apply:entries=>applyXlsxPivotGroup(entries,workbook,command),
   };
@@ -153,6 +163,13 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:range-format:${command.sheetId}:${command.range}`,
     property: 'style', apply: entries => applyXlsxRangeStyleEdit(entries, command),
   };
+  if(command.kind==='workbook.setFinal')return {
+    nodeId:'xlsx:workbook:document-properties',property:'final',apply:entries=>{
+      if(typeof command.final!=='boolean')throw new TypeError('定稿状态无效');
+      return applyOoxmlCustomPropertyCommand(entries,{name:'_MarkAsFinal',valueType:'bool',value:true,remove:!command.final},
+        {xmlParts:xlsxPartDrafts(entries)});
+    },
+  };
   if (command.kind === 'workbook.setThemeColors') return {
     nodeId: 'xlsx:workbook:theme', property: 'themeColors', apply: entries => applyXlsxThemeColors(entries, command),
   };
@@ -164,14 +181,14 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:cell:${command.sheetId}:${command.cell}`, property: 'cellImage',
     apply: entries => applyXlsxCommand(entries, command),
   };
-  if (['sheet.setFormControlLink','sheet.setFormCheckboxState'].includes(command.kind)) return {
+  if (['sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:control:${command.controlId}`,
     property: command.kind === 'sheet.setFormControlLink' ? 'linkedCell' : 'checked', apply: entries => applyXlsxCommand(entries,command),
   };
   if (['sheet.setHyperlink','sheet.deleteHyperlink'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: entries=>applyXlsxCommand(entries,command),
   };
-  if (['sheet.addImage','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addCamera','sheet.addFileAttachment','sheet.copyChart'].includes(command.kind)) return {
+  if (['sheet.addImage','sheet.groupDrawings','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addFormControl','sheet.addCamera','sheet.addFileAttachment','sheet.copyChart'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'drawings',
     apply: entries => applyXlsxCommand(entries, command),
   };
@@ -181,6 +198,8 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     apply: entries => applyXlsxCommand(entries, command),
   };
   if (command.kind==='sheet.setShapeText') return {nodeId:`xlsx:${command.drawingId}`,property:'text',
+    apply:entries=>applyXlsxCommand(entries,command)};
+  if (command.kind==='sheet.setDrawingAppearance') return {nodeId:`xlsx:${command.drawingId}`,property:'appearance',
     apply:entries=>applyXlsxCommand(entries,command)};
   if (command.kind==='sheet.setDrawingRotation') return {nodeId:`xlsx:${command.drawingId}`,property:'rotation',
     apply:entries=>applyXlsxCommand(entries,command)};
@@ -196,7 +215,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'chartCaches', apply: entries => applyXlsxCommand(entries, command),
   };
   if (['sheet.addChart', 'sheet.moveChartToSheet', 'sheet.createPivotChart', 'sheet.updateChartSeries', 'sheet.setChartType', 'sheet.setChartCategoryAxis',
-    'sheet.setChartTrendline', 'sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartAppearance', 'sheet.setChartSelection',
+    'sheet.setChartTrendline', 'sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartElements','sheet.setChartAppearance', 'sheet.setChartSelection',
     'sheet.setChartDataLabels', 'sheet.setChartErrorBars'].includes(command.kind)) return {
     nodeId: command.drawingId ? `xlsx:${command.drawingId}` : `xlsx:worksheet:${command.sheetId}`,
     property: command.kind.startsWith('sheet.setChart') ? command.kind.slice('sheet.setChart'.length, 'sheet.setChart'.length + 1).toLowerCase()

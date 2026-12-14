@@ -1,6 +1,14 @@
 const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('mokrew', {
   connection: () => ipcRenderer.invoke('mokrew/connection'),
+  sheetWindow: (action, arg) => ipcRenderer.invoke('mokrew/sheet-window',action,arg),
+  sheetCapture: (hide,settings) => ipcRenderer.invoke('mokrew/sheet-capture',!!hide,!!settings),
+  onSheetScroll: (scroll,link) => {
+    const position=(_,value)=>scroll(value), state=(_,value)=>link(value);
+    ipcRenderer.on('mokrew/sheet-scroll',position);
+    ipcRenderer.on('mokrew/sheet-links',state);
+    return ()=>{ipcRenderer.removeListener('mokrew/sheet-scroll',position);ipcRenderer.removeListener('mokrew/sheet-links',state)};
+  },
   localFilePath: file => webUtils.getPathForFile(file),
   openLocalFiles: paths => ipcRenderer.invoke('mokrew/open-local-files', paths),
   prepareFileWindow: local => ipcRenderer.invoke('mokrew/file-window-prepare', local),
@@ -21,6 +29,7 @@ contextBridge.exposeInMainWorld('mokrew', {
       ? ipcRenderer.invoke('mokrew/check-spelling', words, language)
       : words.filter(word => webFrame.isWordMisspelled(word)).map(word => ({word,suggestions:webFrame.getWordSuggestions(word).slice(0,12)}));
   },
+  convertChinese: process.platform==='darwin' ? (values,traditional)=>ipcRenderer.invoke('mokrew/convert-chinese',values,traditional) : undefined,
   spellingLanguageOverride: process.platform === 'darwin',
   wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
   wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),

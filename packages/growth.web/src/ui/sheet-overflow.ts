@@ -23,8 +23,12 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
       top: fixedRows ? 0 : splitY, bottom: fixedRows ? splitY : axes.rows.total, fixedRows, fixedColumns,pieces:[] };
     panes.push(pane);
   }
+  const across=new Map<number,Set<number>>();
   const rows = new Map<number, Cell[]>();
   for (const cell of cells) {
+    if(!cell.occupied&&cell.style?.horizontalMode==='centerContinuous'){
+      const list=across.get(cell.row)??new Set<number>();list.add(cell.column);across.set(cell.row,list);
+    }
     if (!cell.occupied || !axes.columns.size(cell.column) || !axes.rows.size(cell.row)) continue;
     const row = rows.get(cell.row) ?? [];
     row.push(cell);
@@ -34,15 +38,19 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
     row.sort((left, right) => left.column - right.column);
     const inRow = merges.filter(merge => merge.startRow <= index && merge.endRow >= index);
     for (const [position, cell] of row.entries()) {
-      if (!sheetTextCanOverflow(cell) || inRow.some(merge => merge.startColumn <= cell.column && merge.endColumn >= cell.column)) continue;
+      const centered=cell.style?.horizontalMode==='centerContinuous';
+      if (cell.style?.horizontalMode==='fill'||(!centered&&!sheetTextCanOverflow(cell)) || inRow.some(merge => merge.startColumn <= cell.column && merge.endColumn >= cell.column)) continue;
       const x = axes.columns.offset(cell.column);
       const y = axes.rows.offset(index);
-      const width = axes.columns.size(cell.column);
+      const sourceWidth=axes.columns.size(cell.column);
+      let last=cell.column;
+      if(centered)while(across.get(index)?.has(last+1)&&!inRow.some(m=>m.startColumn===last+1))last++;
+      const width=axes.columns.offset(last+1)-x;
       const height = axes.rows.size(index);
       const layout = layoutSheetCell(document, cell, width);
       const leftInCell = sheetTextLeft(cell, layout, width);
       const pen = x + (rtl ? width - leftInCell - layout.boxWidth : leftInCell);
-      if (pen >= x && pen + layout.boxWidth <= x + width) continue;
+      if (pen >= x && pen + layout.boxWidth <= x + sourceWidth) continue;
       let leftLimit = axes.columns.offset((row[position - 1]?.column ?? 0) + 1);
       let rightLimit = row[position + 1] ? axes.columns.offset(row[position + 1]!.column) : axes.columns.total;
       for (const merge of inRow) {
@@ -54,7 +62,7 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
       for (const pane of panes) {
         if (y < pane.top || y >= pane.bottom) continue;
         add(Math.max(pane.left, start), Math.min(x, pane.right, end), pane);
-        add(Math.max(x + width, pane.left, start), Math.min(pane.right, end), pane);
+        add(Math.max(x + sourceWidth, pane.left, start), Math.min(pane.right, end), pane);
       }
       function add(left: number, right: number, pane: Pane) {
         if (right <= left) return;

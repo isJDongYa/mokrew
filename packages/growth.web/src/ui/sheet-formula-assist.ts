@@ -1,8 +1,8 @@
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { xlsxFormulaReferences } from '@mokrew/document/xlsx/formula-entry';
-import { XLSX_FORMULA_FUNCTION_CATALOG, tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { caretBounds } from './sheet-formula-completion.js';
-import { names } from './sheet-function-wizard.js';
+import { functionName, functions, parameterName } from './sheet-function-catalog.js';
 import { button, element } from './dom.js';
 import { readR1C1Formula, r1c1FormulaReferences } from './sheet-reference-notation.js';
 
@@ -39,9 +39,7 @@ const signatures: Record<string,Signature> = {
   TYPE:['value'], UPPER:['text'], VLOOKUP:['lookup_value','table_array','col_index_num','[range_lookup]'],
   XLOOKUP:['lookup_value','lookup_array','return_array','[if_not_found]','[match_mode]','[search_mode]'],
 };
-const fallback = new Map<string,{minimumArguments:number; maximumArguments:number;summary:string}>(XLSX_FORMULA_FUNCTION_CATALOG.map(item=>[
-  item.name,{summary:item.summary,minimumArguments:item.minimumArguments, maximumArguments:item.maximumArguments},
-]));
+const fallback = new Map(functions.map(item=>[item.name,item]));
 
 function currentFunction(value: string, caret: number) {
   if (!value.startsWith('=')) return;
@@ -56,7 +54,7 @@ function currentFunction(value: string, caret: number) {
   for (const token of tokens) {
     if (token.type === 'operator') {
       if (token.value === '(') stack.push(before?.type === 'identifier'
-        ? {name:before.value.replace(/^_xlfn\./iu,'').toUpperCase(),argument:0} : undefined);
+        ? {name:functionName(before.value),argument:0} : undefined);
       else if (token.value === '{') stack.push(undefined);
       else if (token.value === ')' || token.value === '}') stack.pop();
       else if (token.value === ',' && stack.at(-1)) stack.at(-1)!.argument++;
@@ -66,7 +64,13 @@ function currentFunction(value: string, caret: number) {
   return stack.findLast(frame=>Boolean(frame));
 }
 
-export function sheetFormulaAssist(formula: HTMLElement, input: HTMLTextAreaElement, signal: AbortSignal, useR1C1: boolean, zh:boolean) {
+const examples:Record<string,string>={
+  SUMIF:'按条件求和。条件区域与求和区域应等长。示例 =SUMIF(D4:D7,"Pending",C4:C7)',
+  INDEX:'按行列位置返回值。行和列从 1 开始。示例 =INDEX(C4:C7,MATCH("Pending",D4:D7,0))',
+  MATCH:'返回匹配项的相对位置。精确匹配请填 0。示例 =MATCH("Pending",D4:D7,0)',
+};
+
+export function sheetFormulaAssist(formula: HTMLElement, grid: HTMLElement, input: HTMLTextAreaElement, signal: AbortSignal, useR1C1: boolean, zh:boolean) {
   const mirror = element('div','worksheet-formula-reference-text');
   mirror.setAttribute('aria-hidden','true');
   const line = element('span');
@@ -95,24 +99,33 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLTextAreaElem
     const rect=caretBounds(editor,editor.selectionStart)??editor.getBoundingClientRect();
     const owner=formula.getBoundingClientRect();
     const x=Math.max(6,Math.min(rect.x,innerWidth-tip.offsetWidth-6));
-    const y=rect.bottom+tip.offsetHeight+16>innerHeight?rect.top-tip.offsetHeight-10:rect.bottom+10;
+    const height=tip.offsetHeight;
+    const below=rect.bottom+10, above=rect.top-height-10;
+    const bottom=editor===input?innerHeight:Math.min(innerHeight,grid.getBoundingClientRect().bottom);
+    const grips=grid.querySelectorAll('.worksheet-reference-grip');
+    const collides=(y:number)=>Array.from(grips).some(grip=>{
+      const b=grip.getBoundingClientRect();
+      return b.left<x+tip.offsetWidth && b.right>x && b.top<y+height && b.bottom>y;
+    });
+    const y=below+height>bottom-6 || (above>=6 && collides(below) && !collides(above)) ? above : below;
     tip.style.insetInlineStart=x-owner.left+'px';
-    tip.style.insetBlockStart=Math.max(0,y)-owner.top+'px';
+    tip.style.insetBlockStart=Math.max(6,Math.min(y,bottom-height-6))-owner.top+'px';
   }
   input.before(mirror,tip);
   formula.classList.add('worksheet-formula-assisted');
   const place = () => {
     const left = input.offsetLeft, width = input.clientWidth;
-    mirror.style.insetInlineStart = tip.style.insetInlineStart = left+'px';
+    mirror.style.insetInlineStart = left+'px';
     mirror.style.inlineSize = width+'px';
     mirror.style.insetBlockStart = input.offsetTop+'px';
     mirror.style.blockSize = input.clientHeight+'px';
     line.style.transform = 'translate('+(-input.scrollLeft)+'px, '+(-input.scrollTop)+'px)';
   };
-  const resize = new ResizeObserver(place);
+  const resize = new ResizeObserver(()=>{place();position()});
   resize.observe(input);
   signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
-  input.addEventListener('scroll',place);
+  input.addEventListener('scroll',()=>{ place(); position() },{signal});
+  window.addEventListener('resize',position,{signal});
   let previous = '';
   let currentTooltip = '';
   let marks: FormulaMark[] = [];
@@ -155,12 +168,13 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLTextAreaElem
       if (!marked) line.replaceChildren();
     }
     place();
-    const caret = input.selectionStart ?? value.length;
-    const prefix = useR1C1 ? readR1C1Formula(value.slice(0,caret),origin) : value.slice(0,caret);
     const activeEditor=document.activeElement;
+    const source=activeEditor instanceof HTMLTextAreaElement && activeEditor.classList.contains('worksheet-cell-input') ? activeEditor : input;
+    const caret = source.selectionStart ?? value.length;
+    const prefix = useR1C1 ? readR1C1Formula(value.slice(0,caret),origin) : value.slice(0,caret);
     const stack = markedFormula && (activeEditor===input||activeEditor?.classList.contains('worksheet-cell-input')) && currentFunction(prefix,prefix.length);
     const data = stack && fallback.get(stack.name);
-    const parameters = stack ? signatures[stack.name] ?? fallbackParameters(data || undefined) : undefined;
+    const parameters = stack ? signatures[stack.name] ?? (zh && data ? data.fields.map((f,i)=>i<data.minimumArguments?f:'['+f+']') : fallbackParameters(data || undefined)) : undefined;
     tip.hidden = !stack || !parameters;
     const active = stack && parameters ? Math.min(stack.argument,parameters.length-1) : -1;
     const nextTooltip = stack && parameters ? stack.name+'#'+active : '';
@@ -171,10 +185,11 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLTextAreaElem
         return index ? [document.createTextNode(', '),parameter] : [parameter];
       });
       tip.dataset.functionName=stack.name;
-      const localized=zh?names[stack.name]?.[active]:undefined;
-      const note=stack.name==='SUMIF'?(zh?'按条件求和。条件区域与求和区域应等长。示例 =SUMIF(D4:D7,"Pending",C4:C7)':
-        'Sum matching values. Use equal-sized ranges. Example =SUMIF(D4:D7,"Pending",C4:C7)'):data?data.summary:'';
-      more.textContent=(localized??parameters[active])+' · '+note;
+      const localized=zh?parameterName(stack.name,stack.argument):undefined;
+      const note=zh && examples[stack.name] || (stack.name==='SUMIF'
+        ? 'Sum matching values. Use equal-sized ranges. Example =SUMIF(D4:D7,"Pending",C4:C7)' : data?(zh?data.purpose??data.summary:data.summary):'');
+      const optional=parameters[active]?.startsWith('[');
+      more.textContent=(localized??parameters[active])+(optional?(zh?'（可选）':' (optional)'):'')+' · '+note;
       tip.replaceChildren(element('strong','',stack.name),document.createTextNode('('),...parts,document.createTextNode(')'),
         element('b','',localized?' · '+localized:''),toggle,more);
     }
@@ -183,7 +198,7 @@ export function sheetFormulaAssist(formula: HTMLElement, input: HTMLTextAreaElem
     currentTooltip = nextTooltip;
     return marks;
   }
-  return { update,dismiss };
+  return { update,dismiss,position };
 }
 
 function referenceKey(token: FormulaReference, sheet: string | undefined): string {

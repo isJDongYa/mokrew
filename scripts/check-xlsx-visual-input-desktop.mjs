@@ -567,7 +567,7 @@ export async function checkXlsxVisualInput(context) {
   await show(bar, 'value', '=' + formula);
   await keyed('Enter');
   await activeSheet('Dispatch');
-  await selected('D5');
+  await selected('D4');
   await display('D4', '73');
   const committed = await view('D4');
   assert.deepEqual([committed.formula, committed.textKind, Number(committed.rawValue), committed.style],
@@ -577,7 +577,7 @@ export async function checkXlsxVisualInput(context) {
   assert.equal((await view('D4')).formula, oldFormula.formula);
   await redo();
   await display('D4', '73');
-  await selected('D5');
+  await selected('D4');
   const formulaParts = await persist(formulas, 'xlsx-visual-cross-sheet-formula-reopened.xlsx');
   assert.ok(sheetXml(formulaParts, 1).includes('<f>' + formula + '</f><v>73</v>'), 'D4 stores the native formula and calculated cache');
   await display('D4', '73');
@@ -677,7 +677,10 @@ export async function checkXlsxVisualInput(context) {
   const nativeOriginal = await Promise.all(nativeReferences.map(ref => view(ref)));
   for (const [operation,paste] of [['复制选区','values'],['复制选区','all'],['剪切选区','all']]) {
     await nativeClipboard('C6:D6',operation);
-    if (paste === 'values') await hit('paste native worksheet values',ribbon('粘贴值'));
+    if (paste === 'values') {
+      await hit('open special paste',ribbon('选择性粘贴'));
+      await hit('paste native worksheet values','[role=menuitem][aria-label="仅数值"]');
+    }
     else await keyed('v',modifier);
     await wait(alert+'[data-severity="stop"]','D5 blocks a native clipboard write to C5:D5');
     assert.match(await evaluate(ui(alert)+'?.textContent'),/Pressure outside limits.*D5/su);
@@ -691,7 +694,8 @@ export async function checkXlsxVisualInput(context) {
     await until(()=>evaluate('!'+ui(clipboard)),'Escape clears the tracked source after a blocked paste');
   }
   await nativeClipboard('C7:D7','复制选区');
-  await hit('paste the accepted native values as one revision',ribbon('粘贴值'));
+  await hit('open special paste',ribbon('选择性粘贴'));
+  await hit('paste the accepted native values as one revision','[role=menuitem][aria-label="仅数值"]');
   await display('C5','液压');
   await display('D5','63');
   await show(nameBox,'value','C5:D5');

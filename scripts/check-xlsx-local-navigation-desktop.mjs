@@ -145,6 +145,7 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     passed('XLSX-L-152');
     await select('B4:B6');
     await hit('text to columns',tool('分列'));
+    for(const step of [2,3])await hit('split step '+step,panel+' button[aria-label="下一步"]');
     await wait(panel+' input[aria-label="目标首格"]');
     await hit('pick output on the grid',panel+' button[aria-label="从工作表选择"]');
     await wait('.sheet-setup-picker input');
@@ -858,6 +859,8 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
   await caret(expression.indexOf('D4')+1);
   const grip=cell('D7')+' .worksheet-reference-grip[data-vertical=end][data-horizontal=start]';
   const from=await until(()=>mousePoint(grip),'first SUMIF reference bottom left handle');
+  assert.equal(await evaluate("!!document.querySelector('.worksheet-function-candidates [role=option]')"),false,
+    'a caret inside D4 must not open D-function candidates over reference handles');
   const to=await mousePoint(cell('C10'));
   const send=(type,p,buttons)=>call('Input.dispatchMouseEvent',{type,...p,button:'left',buttons,clickCount:1});
   await send('mousePressed',from,1);
@@ -881,4 +884,16 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
   await value(bar,'');
   assert.equal((await status()).revision,prior);
   passed('XLSX-L-050');
+
+  // A wider font group used to consume the last 49 px trigger slot and
+  // send every following group into overflow on a narrow sheet.
+  await resize(620,785);
+  const compact='.office-ribbon-body [data-office-group=compact] .office-group-trigger';
+  await until(()=>mousePoint(compact),'narrow sheet exposes a compact ribbon group');
+  await mouseClick(compact);
+  await wait('.office-group-popup');
+  await key('Escape',27);
+  await until(()=>evaluate('!document.querySelector(".office-group-popup")'),'dismiss compact sheet group');
+  assert.equal((await status()).revision,prior);
+  passed('U-T13');
 }

@@ -27,7 +27,7 @@ const columnTypes: readonly (readonly [ColumnType, Caption])[] = [
   ['date',['日期（年/月/日）','Date (year/month/day)']],
 ];
 
-function readDelimited(source: string, delimiter: string, quote: string): string[][] {
+export function readDelimited(source: string, delimiter: string, quote: string): string[][] {
   if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(source)) throw new Error('Unsupported control character');
   const rows: string[][] = [];
   let row: string[] = [];

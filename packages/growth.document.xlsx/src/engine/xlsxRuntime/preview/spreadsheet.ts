@@ -365,7 +365,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.alt ? { alt: drawing.alt } : {}),
             ...(drawing.title ? { title: drawing.title } : {}),
             ...(drawing.tree ? { tree: drawing.tree } : {}),
-            ...(drawing.control ? { control:{...drawing.control,label:drawing.tree?.text || drawing.name} } : {}),
+            ...(drawing.control ? { control:{...drawing.control,label:drawing.control.name || drawing.tree?.text || drawing.name} } : {}),
             ...(drawing.crop ? { crop: drawing.crop } : {}),
             ...(drawing.attachmentPartPath ? { attachment: { name:drawing.name,kind:'embedded-package' } } : {}),
             ...(drawing.camera ? { camera:drawing.camera } : {}),

@@ -46,7 +46,7 @@ export function canRebuildPivotRows(table,cache) {
 
 export function canEditPivotGroup(table,cache,axis,slot,entryKind) {
     return axis==='row' && slot<table.rowAxis.fields.length-1 && canRebuildPivotRows(table,cache)
-        && (entryKind==='default' || entryKind==='data' && table.layout.mode==='tabular');
+        && (entryKind==='default' || entryKind==='data');
 }
 
 function cacheMember(cache,field,record) {
@@ -78,7 +78,7 @@ function reportRows(table,cache,selected,toggle) {
     const items=table.rowAxis.items;
     const collapsed=new Map();
     for (const [index,item] of items.entries()) {
-        if (item.kind!=='default') continue;
+        if (item.kind!=='default' || !table.fields[axes[item.repeat]]?.subtotalTop) continue;
         const level=item.repeat;
         const next=items[index+1];
         const key=axes[level]+':'+item.indexes[0];
@@ -115,7 +115,7 @@ function reportRows(table,cache,selected,toggle) {
     const totalsOf=rows=>table.dataFields.map((measure,i)=>aggregate(measure,rows.map(values[i])));
     const grand=totalsOf(root.rows);
     const output=[];
-    function emit(branch,path,kind,repeat) {
+    function emit(branch,path,kind,repeat,heading=false) {
         if (output.length>=10000) throw new Error('The expanded pivot report is too large.');
         const data=totalsOf(branch.rows).map((content,index)=>{
             if (table.dataFields[index].showDataAs!=='percentOfTotal') return content;
@@ -126,7 +126,7 @@ function reportRows(table,cache,selected,toggle) {
             const field=axes[slot],member=table.fields[field].items[item],source=cache.fields[field];
             return member.caption ?? (source.group?.items ?? source.sharedItems)[member.cacheIndex];
         });
-        output.push({kind,repeat,path,labels,data});
+        output.push({kind,repeat,path,labels,data:heading?data.map(()=>blank):data});
     }
     function walk(branch,path,repeat) {
         const level=path.length,field=axes[level];
@@ -137,10 +137,13 @@ function reportRows(table,cache,selected,toggle) {
                 : table.fields[field].items[id].detailsHidden ?? collapsed.get(key) ?? false;
             const shared=first ? repeat : level;
             if (level===axes.length-1) emit(child,next,'data',shared);
-            else if (tabular && !folded) walk(child,next,shared);
+            else if(folded)emit(child,next,'default',shared);
             else {
-                emit(child,next,'default',shared);
-                if (!folded) walk(child,next,level+1);
+                const mode=toggle?.summary??(table.fields[field].defaultSubtotal===false?'none':table.fields[field].subtotalTop===false?'bottom':'top');
+                const header=!tabular||mode==='top';
+                if(header)emit(child,next,mode==='top'?'default':'data',shared,mode!=='top');
+                walk(child,next,header?level+1:shared);
+                if(mode==='bottom')emit(child,next,'default',shared);
             }
             first=false;
         }
@@ -174,7 +177,12 @@ function writeHierarchy(entries,table,range,end,rows,selected,toggle) {
     const root=document.children.find(node=>node.kind==='element'),ns=root.name.namespaceUri;
     const fields=childOoxmlElements(firstOoxmlElement(root,ns,'pivotFields'),ns,'pivotField');
     const members=index=>childOoxmlElements(firstOoxmlElement(fields[index],ns,'items'),ns,'item');
-    if (toggle) setOoxmlAttribute(members(toggle.field)[toggle.item],attr('sd'),toggle.collapsed?'1':'0');
+    if(toggle?.summary){
+        for(const index of table.rowAxis.fields.slice(0,-1)){
+            setOoxmlAttribute(fields[index],attr('defaultSubtotal'),toggle.summary==='none'?'0':'1');
+            setOoxmlAttribute(fields[index],attr('subtotalTop'),toggle.summary==='top'?'1':'0');
+        }
+    }else if (toggle) setOoxmlAttribute(members(toggle.field)[toggle.item],attr('sd'),toggle.collapsed?'1':'0');
     for (const [field,visible] of selected??[]) {
         const nodes=members(field);
         for (const [i,item] of table.fields[field].items.entries()) {
@@ -281,6 +289,9 @@ export function applyXlsxPivotGroup(entries,ast,edit) {
     const catalog=ast.workbook.advancedData;
     const table=catalog?.pivotTables.find(item=>item.id===edit.pivotId && item.sourcePart===worksheet?.partPath);
     const row=table?.rowAxis?.items[edit.rowIndex],cache=table && pivotGroupCache(catalog,table);
+    if(table&&table.rowAxis.fields.length>1&&['none','top','bottom'].includes(edit.summary)){
+        writePivotRows(entries,ast,table,undefined,{summary:edit.summary});return;
+    }
     if (!row || !table.showDrill || typeof edit.collapsed!=='boolean'
         || !canEditPivotGroup(table,cache,'row',row.repeat,row.kind)) {
         throw new Error('This PivotTable layout cannot change the selected group.');

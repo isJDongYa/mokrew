@@ -45,7 +45,10 @@ import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
-    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string }>;
+    connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;sheetWindow?:{slot:number;tab:Tab} }>;
+    sheetWindow?(action:string,arg?:unknown):Promise<{id:number;title:string;bounds:DOMRect;focused:boolean;linked:boolean}[]>;
+    sheetCapture?(hide:boolean,settings:boolean):Promise<{status:string;image?:string}>;
+    onSheetScroll?(move:(p:{x:number;y:number})=>void,link:(state:boolean)=>void):()=>void;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
     prepareFileWindow?(local: boolean): Promise<void>;
@@ -60,6 +63,7 @@ declare global {
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string): Promise<void>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
+    convertChinese?(values:string[],traditional:boolean):Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
     spellingLanguageOverride?: boolean;
     presentBrowser(id: string, bounds?: { x: number; y: number; width: number; height: number }): Promise<void>;
@@ -150,6 +154,7 @@ export class Workbench {
   private clientScope?: string;
   private target?: RuntimeConnection['target'];
   private desktopLocal = false;
+  sheetWindow?:{slot:number;tab:Tab};
   private openingFiles = Promise.resolve();
   localRuntime = false;
   private browserHostToken?: string;
@@ -212,7 +217,7 @@ export class Workbench {
 
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
   get searchEngine() { return browserSearchEngine(obj(obj(this.state?.settings).runtime).browserSearchEngine) }
-  storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + suffix }
+  storage(suffix = ''): string { return 'mokrew:' + this.state?.tree + (this.sheetWindow?':sheet-view:'+this.sheetWindow.slot:'') + suffix }
   private saveLayout(layout = this.layout): void { localStorage.setItem(this.storage(':window-layout'), JSON.stringify(layout)) }
   defaultLayout(): WindowLayout { return graphicalLayout() }
   layoutPresets(): WindowLayoutPreset[] {
@@ -252,6 +257,7 @@ export class Workbench {
     return docks.length ? changeWindowLayout(layout, { type: 'hide', docks }) : layout;
   }
   private saveContent(): void {
+    if(this.sheetWindow)return;
     const { editors, ...window } = this.content;
     localStorage.setItem(this.storage(':window-content'), JSON.stringify(window));
     for (const [owner, editor] of Object.entries(editors)) {
@@ -581,6 +587,10 @@ export class Workbench {
     });
     this.act(async () => {
       const desktop = await window.mokrew?.connection().catch(() => undefined);
+      this.sheetWindow=desktop?.sheetWindow;
+      if(this.sheetWindow)window.close=()=>this.act(async()=>{
+        await this.flushWorkbench();await window.mokrew?.sheetWindow?.('close');
+      });
       this.desktopLocal = desktop?.local === true;
       this.clientScope = desktop?.scope;
       if (!window.mokrew) {
@@ -675,10 +685,15 @@ export class Workbench {
       this.writes.set(id, Promise.resolve(item));
       if (item.kind === 'composer') this.drafts.set(item.slot, { value: item.value as DraftInput });
       if (item.kind === 'editor') this.editors.set(item.slot, restoreEditorState(item.value));
-      if (item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
+      if (!this.sheetWindow && item.kind === 'editors') this.storedEditors[item.slot] = item.value as EditorTabs;
       if (item.kind === 'tools') this.locations.set(item.slot, item.value as { terminal?: string; browser?: string });
     }
     this.restoreWorkspace();
+    if(this.sheetWindow){
+      const tab=this.sheetWindow.tab;
+      this.content.session=tab.sessionId;
+      if(!tab.sessionId)this.content.home={workspace:tab.homeWorkspaceId??tab.workspaceId};
+    }
     this.terminalShow = Math.max(0, ...this.state.terminals.map(item => item.show ?? 0));
     this.folds = new Set(retained(this.storage(':folds'), []));
     this.updateMovedFiles();
@@ -686,7 +701,8 @@ export class Workbench {
     connection.replaceChildren();
     slab.hidden = false;
     this.render();
-    this.showExternalTerminalRequest();
+    if(this.sheetWindow)await this.openEditorTab(this.sheetWindow.tab);
+    else this.showExternalTerminalRequest();
     this.events();
     await window.mokrew?.fileWindowReady?.(this.localRuntime);
   }

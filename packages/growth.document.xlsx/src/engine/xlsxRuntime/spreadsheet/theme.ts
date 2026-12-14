@@ -82,7 +82,13 @@ export function resolveXlsxThemeColor(theme, index, tint = 0) {
 }
 
 export function xlsxThemePalette(theme) {
-    return THEME_INDEX_ROLES.map((role, index) => ({ role, index, color: '#' + resolveXlsxThemeColor(theme, index).rgb.slice(-6) }));
+    return THEME_INDEX_ROLES.map((role,index)=>{
+        const rgb=resolveXlsxThemeColor(theme,index).rgb;
+        const shades=index===0?[-.05,-.15,-.25,-.35,-.5]:index===1?[.5,.35,.25,.15,.05]:
+            index===2?[-.1,-.25,-.5,-.75,-.9]:[.8,.6,.4,-.25,-.5];
+        return {role,index,color:'#'+rgb.slice(-6),
+            variants:shades.map(tint=>({tint,color:'#'+applyTint(rgb,tint).slice(-6)}))};
+    });
 }
 
 export function applyXlsxThemeColors(entries, command) {
@@ -99,7 +105,7 @@ export function applyXlsxThemeColors(entries, command) {
         }
         return [role, color.slice(-6).toUpperCase()];
     });
-    if (!updates.length && command.name === undefined) return;
+    if (!updates.length && command.name === undefined && !command.fonts && !command.effect) return;
     const inspection = inspectXlsxPackage(entries);
     const ns = inspection.profile.drawingml;
     const partPath = inspection.parts.theme ?? createThemePart(entries, inspection);
@@ -123,6 +129,51 @@ export function applyXlsxThemeColors(entries, command) {
     if (command.name !== undefined && command.name.trim() !== current.colorSchemeName) {
         setOoxmlAttribute(scheme, ooxmlName('', 'name', ''), command.name.trim());
         changed = true;
+    }
+    const label = value => {
+        if (typeof value !== 'string' || !value.trim() || value.length > 64 || /[\x00-\x1f]/u.test(value)) throw new TypeError('Invalid theme typeface or name');
+        return value.trim();
+    };
+    const attr = (node, name, value) => {
+        if (getOoxmlAttribute(node, undefined, name) === value) return;
+        setOoxmlAttribute(node, ooxmlName('', name, ''), value);
+        changed = true;
+    };
+    if (command.themeName) attr(root, 'name', label(command.themeName));
+    if (command.fonts) {
+        const fonts = requiredSingleChild(elements, ns, 'fontScheme', 'themeElements');
+        attr(fonts, 'name', label(command.fonts.name));
+        for (const role of ['major', 'minor']) {
+            const font = requiredSingleChild(fonts, ns, role + 'Font', 'fontScheme');
+            attr(requiredSingleChild(font, ns, 'latin', role), 'typeface', label(command.fonts[role]));
+            const east = label(command.fonts.eastAsian);
+            attr(requiredSingleChild(font, ns, 'ea', role), 'typeface', east);
+            for (const script of childOoxmlElements(font, ns, 'font')) {
+                if (getOoxmlAttribute(script, undefined, 'script') === 'Hans') attr(script, 'typeface', east);
+            }
+        }
+    }
+    if (command.effect) {
+        const effect = command.effect;
+        if (!['Plain','Soft','Deep'].includes(effect)) throw new TypeError('Invalid theme effect');
+        const format = requiredSingleChild(elements, ns, 'fmtScheme', 'themeElements');
+        attr(format, 'name', effect);
+        const styles = requiredSingleChild(format, ns, 'effectStyleLst', 'fmtScheme');
+        for (const style of childOoxmlElements(styles, ns, 'effectStyle')) {
+            const list = optionalSingleChild(style, ns, 'effectLst', 'effectStyle');
+            if (!list) continue;
+            const node = (name, attrs, children = []) => ooxmlElement(ooxmlName(style.name.prefix, name, ns),
+                Object.entries(attrs).map(([k, value]) => ({ name: ooxmlName('', k, ''), value })), children);
+            const old = optionalSingleChild(list, ns, 'outerShdw', 'effectLst');
+            if (old) {list.children.splice(list.children.indexOf(old), 1); changed = true;}
+            if (effect === 'Plain') continue;
+            const deep = effect === 'Deep';
+            const next = list.children.find(n => n.kind === 'element' && ['prstShdw','reflection','softEdge'].includes(n.name.localName));
+            list.children.splice(next ? list.children.indexOf(next) : list.children.length, 0,
+                node('outerShdw', {blurRad:deep?'93000':'48000',dist:deep?'48000':'19050',dir:'5400000',rotWithShape:'0'},
+                    [node('srgbClr',{val:'000000'},[node('alpha',{val:deep?'40000':'18000'})])]));
+            changed = true;
+        }
     }
     if (changed) writeXlsxPartTree(entries, partPath, document);
 }

@@ -8,7 +8,7 @@ type Worksheet = {
   mergedRanges?: readonly { reference:string }[];
 };
 
-export function planAutoSum(sheet: Worksheet, address: string): { cell: string; formula: string }[] {
+export function planAutoSum(sheet: Worksheet, address: string, draft = false): { cell: string; formula: string }[] {
   const { start,end } = parseXlsxCellRangeReference(address);
   const byReference = new Map(sheet.cells.map(cell => [cell.reference,cell]));
   const filters = [sheet.autoFilter,...(sheet.tables ?? []).map(table=>table.filter)]
@@ -25,7 +25,9 @@ export function planAutoSum(sheet: Worksheet, address: string): { cell: string; 
   };
   const append = (row:number,column:number,first:string,last:string) => {
     const cell = reference(row,column);
-    if (occupied(row,column) || sheet.mergedRanges?.some(merge => {
+    const prior = byReference.get(cell);
+    const singleDraft = draft && !prior?.formulaMembership && !prior?.metadata && start.row===end.row && start.column===end.column;
+    if ((!singleDraft && occupied(row,column)) || sheet.mergedRanges?.some(merge => {
       const bounds = parseXlsxCellRangeReference(merge.reference);
       return bounds.start.row <= row && bounds.end.row >= row && bounds.start.column <= column && bounds.end.column >= column;
     })) throw new Error('自动求和会覆盖已有内容：'+cell);

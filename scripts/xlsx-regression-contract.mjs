@@ -6,6 +6,40 @@ import expressions from './xlsx-k2-expressions.json' with {type:'json'};
 export const legacyNames=Object.keys(expressions).sort();
 assert.equal(legacyNames.length,477);
 export const additions=new Map([
+  ['AMORDEGRC', {round:4,expression:'AMORDEGRC(2400,39679,39813,300,1,0.15,1)',value:776}],
+  ['AMORLINC', {round:4,expression:'AMORLINC(2400,39679,39813,300,1,0.15,1)',value:360}],
+  ['ARRAYTOTEXT', {round:4,expression:'ARRAYTOTEXT({1,2})',value:"1, 2"}],
+  ['VALUETOTEXT', {round:4,expression:'VALUETOTEXT(8)',value:"8"}],
+  ['ENCODEURL', {round:4,expression:'ENCODEURL("a b")',value:"a%20b"}],
+  ['FINDB', {round:4,expression:'FINDB("A","中A")',value:3}],
+  ['SEARCHB', {round:4,expression:'SEARCHB("a","中A")',value:3}],
+  ['REPLACEB', {round:4,expression:'REPLACEB("中A",1,2,"n")',value:"nA"}],
+  ['WIDECHAR', {round:4,expression:'WIDECHAR("A1")',value:"Ａ１"}],
+  ['REGEXP', {round:4,expression:'REGEXP("ab123","[0-9]+")',value:"123"}],
+  ['REPTARRAY', {round:4,expression:'REPTARRAY(42,1)',value:42}],
+  ['NUMBERSTRING', {round:4,expression:'NUMBERSTRING(1234,2)',value:"壹仟贰佰叁拾肆"}],
+  ['PERCENTOF', {round:4,expression:'PERCENTOF(2,4)',value:0.5}],
+  ['ROUNDBANK', {round:4,expression:'ROUNDBANK(2.5,0)',value:2}],
+  ['SUBSTITUTES', {round:4,expression:'SUBSTITUTES("a.b",".","-")',value:"a-b"}],
+  ['GROUPBY', {round:4,expression:'GROUPBY("A",5,SUM,0,0)',value:"A"}],
+  ['PIVOTBY', {round:4,expression:'INDEX(PIVOTBY("A","B",5,SUM,0,0,,0),2,2)',value:5}],
+  ['TRIMRANGE', {round:4,expression:'TRIMRANGE(B3:B3)',value:1}],
+  ['MDETERM', {round:4,expression:'MDETERM({2,1;1,1})',value:1}],
+  ['MINVERSE', {round:4,expression:'MINVERSE({2})',value:0.5}],
+  ['MMULT', {round:4,expression:'MMULT({2},{3})',value:6}],
+  ['FREQUENCY', {round:4,expression:'FREQUENCY({1,2,3},{2})',value:2}],
+  ['GROWTH', {round:4,expression:'GROWTH({2,4,8},{1,2,3},4)',value:16}],
+  ['LINEST', {round:4,expression:'LINEST({2,4,6},{1,2,3})',value:2}],
+  ['LOGEST', {round:4,expression:'LOGEST({2,4,8},{1,2,3})',value:2}],
+  ['PROB', {round:4,expression:'PROB({1,2},{0.5,0.5},1)',value:0.5}],
+  ['TREND', {round:4,expression:'TREND({2,4,6},{1,2,3},4)',value:8}],
+  ['BESSELI', {round:4,expression:'BESSELI(0,0)',value:1}],
+  ['BESSELJ', {round:4,expression:'BESSELJ(0,0)',value:1}],
+  ['BESSELK', {round:4,expression:'BESSELK(1,0)',value:0.42102443824}],
+  ['BESSELY', {round:4,expression:'BESSELY(1,0)',value:0.0882569642157}],
+  ['CONVERT', {round:4,expression:'CONVERT(1,"km","m")',value:1000}],
+  ['BOOKNAME', {round:4,expression:'BOOKNAME()',value:"check.xlsx"}],
+  ['SHEETSNAME', {round:4,expression:'SHEETSNAME(B3)',value:"Sheet1"}],
   ['MIDB',     {round:3,expression:'MIDB("A中B",2,2)',value:'中'}],
   ['PHONETIC', {round:3,expression:'PHONETIC(B3)',value:''}],
   ['RIGHTB',   {round:3,expression:'RIGHTB("A中B",3)',value:'中B'}],
@@ -35,7 +69,7 @@ export function checkMatrix(rows,local,{legacy=false}={}){
   const items=legacy?local.filter(x=>legacyNames.includes(x.name)):local;
   const expected=new Map(items.map((item,i)=>[item.name,{item,address:'P'+(10+i)}]));
   const remaining=new Set(items.flatMap(x=>modes.map(mode=>x.name+'/'+mode)));
-  const normalize=f=>f?.replace(/_xlfn\.|_xlws\./giu,'');
+  const normalize=f=>f?.replace(/_(?:xlfn|xlws|wpsfn|xleta)\./giu,'');
   for(const r of rows){
     const key=r.name+'/'+r.mode;
     assert.ok(remaining.delete(key),'unexpected or repeated call '+key);
@@ -49,7 +83,9 @@ export function checkMatrix(rows,local,{legacy=false}={}){
     assert.deepEqual(r.reopened,r.value,key+' saved result');
     if(r.mode==='原始'&&additions.has(r.name)){
       assert.notEqual(r.evaluation.type,'error',key);
-      assert.equal(r.value,additions.get(r.name).value,key+' reference');
+      const expected=additions.get(r.name).value;
+      if (typeof expected==='number') assert.ok(typeof r.value==='number' && Math.abs(r.value-expected)<1e-9,key+' '+r.value+' reference '+expected);
+      else assert.equal(r.value,expected,key+' reference');
     }
   }
   assert.equal(remaining.size,0,'missing calls '+[...remaining].slice(0,8).join(', '));

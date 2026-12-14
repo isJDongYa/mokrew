@@ -551,9 +551,9 @@ test('K078 K096 shared pivot cache detects source changes and blocks unsafe axis
 test('K061 K066 function signatures, localized numbers, Unicode and multiple literal delimiters',()=>{
   const s=blank('text.xlsx',{formulaEnvironment:{locale:'de-DE'}});
   const inventory=[];
-  for(let offset=0;offset<500;offset+=100)inventory.push(...query(s,{scope:'functions',limit:100,offset}).items);
-  assert.equal(inventory.length,497);
-  assert.equal(new Set(inventory.map(r=>r.name)).size,497);
+  for(let offset=0;offset<600;offset+=100)inventory.push(...query(s,{scope:'functions',limit:100,offset}).items);
+  assert.equal(inventory.length,531);
+  assert.equal(new Set(inventory.map(r=>r.name)).size,531);
   assert.equal(localFunctions(inventory).length,legacyNames.length+additions.size);
   for(const row of inventory){
     if(row.parameters==='opaque-provider') {

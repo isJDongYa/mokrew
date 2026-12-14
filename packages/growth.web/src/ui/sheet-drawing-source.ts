@@ -1,3 +1,4 @@
+import { shapePreview } from './sheet-shape-preview.js';
 import { element } from './dom.js';
 import { renderWordArt } from './word-art.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
@@ -5,6 +6,37 @@ import { numeric, object, records, stringValue } from './office-ribbon.js';
 type Fields = Record<string, unknown>;
 type GroupCanvas = { x: number; y: number; width: number; height: number };
 
+function applyEffects(node:HTMLElement,source:Fields) {
+  const filter=[];
+  for(const item of records(source.effects)){
+    const size=Math.max(0,Math.min(100,numeric(item.amount))),color=stringValue(item.color)||'#31465b';
+    if(item.kind==='outerShdw')filter.push('drop-shadow('+size+'px '+size+'px '+size+'px '+color+'80)');
+    if(item.kind==='glow')filter.push('drop-shadow(0 0 '+size+'px '+color+')');
+    if(item.kind==='softEdge')filter.push('blur('+Math.min(size/4,6)+'px)');
+    if(item.kind==='reflection')node.style.setProperty('-webkit-box-reflect','below '+size+'px linear-gradient(transparent 30%,#0007)');
+  }
+  if(filter.length)node.style.filter=filter.join(' ');
+  const preset=stringValue(source.rotation3d);
+  if(preset)node.style.transform+=' perspective(650px) '+(preset==='isometricTopUp'?'rotateX(36deg) rotateZ(-25deg)':
+    preset==='perspectiveLeft'?'rotateY(36deg)':preset==='perspectiveRight'?'rotateY(-36deg)':'rotateX(22deg) rotateY(-28deg)');
+}
+function applyTextPaint(node:HTMLElement,paint:Fields){
+  if(!paint.kind)return;
+  if(paint.kind==='none'){node.style.color='transparent';return}
+  const start=stringValue(paint.color)||'#18212c',end=stringValue(paint.end)||'#dddddd';
+  if(paint.kind==='image'&&stringValue(paint.src).startsWith('data:image/')){
+    node.style.backgroundImage='url("'+paint.src+'")';
+    node.style.backgroundSize=paint.tile?'32px 32px':'cover';
+  }else if(paint.kind==='gradient')node.style.backgroundImage='linear-gradient('+(numeric(paint.angle)+90)+'deg,'+start+','+end+')';
+  else if(paint.kind==='pattern'){
+    const hatch=(angle:number)=>'repeating-linear-gradient('+angle+'deg,'+start+' 0 1px,transparent 1px 5px)';
+    node.style.backgroundColor=end;
+    node.style.backgroundImage=paint.pattern==='smGrid'?hatch(0)+','+hatch(90):paint.pattern==='diagCross'?hatch(45)+','+hatch(135):
+      paint.pattern==='pct50'?'repeating-conic-gradient('+start+' 0 25%, '+end+' 25% 50%)':hatch(paint.pattern==='ltUpDiag'?45:135);
+    if(paint.pattern==='pct50')node.style.backgroundSize='6px 6px';
+  }else return;
+  node.style.backgroundClip='text';node.style.color='transparent';
+}
 export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?: Pick<GroupCanvas,'width'|'height'>): HTMLElement {
   const group = tree.storage === 'grpSp';
   const visual = element('div', group ? 'sheet-drawing-group' : 'sheet-drawing-shape');
@@ -16,6 +48,7 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
   const geometry = object(tree.transform);
   const rotate = numeric(geometry.rotation), scaleX = geometry.flipX === true ? -1 : 1, scaleY = geometry.flipY === true ? -1 : 1;
   if (rotate || scaleX !== 1 || scaleY !== 1) visual.style.transform = 'rotate(' + rotate + 'deg) scale(' + scaleX + ',' + scaleY + ')';
+  applyEffects(visual,tree);
   if (canvas) {
     visual.style.left = ((numeric(geometry.x) - canvas.x) / canvas.width * 100) + '%';
     visual.style.top = ((numeric(geometry.y) - canvas.y) / canvas.height * 100) + '%';
@@ -40,9 +73,15 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
       visual.dataset.wordArt = stringValue(tree.wordArtPreset);
       visual.append(decorative);
     } else if (tree.textBox === true) {
+      visual.style.display='flex';
+      visual.style.flexDirection='column';
+      visual.style.justifyContent=tree.valign==='ctr'?'center':tree.valign==='b'?'end':'start';
+      if (tree.vertical===true) visual.style.writingMode='vertical-rl';
       visual.classList.add('sheet-drawing-text-box');
       for (const paragraph of records(tree.paragraphs)) {
         const row = element('div','sheet-drawing-paragraph');
+        applyEffects(row,{rotation3d:tree.textRotation3d});
+        row.style.paddingInlineStart=numeric(paragraph.indent)+'px';
         row.style.textAlign = paragraph.alignment === 'ctr' ? 'center' : paragraph.alignment === 'r' ? 'right' : 'left';
         for (const run of records(paragraph.runs)) {
           const text = element('span','',stringValue(run.text));
@@ -51,12 +90,26 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
           if (stringValue(run.color)) text.style.color = stringValue(run.color);
           if (run.bold === true) text.style.fontWeight = '700';
           if (run.italic === true) text.style.fontStyle = 'italic';
+          text.style.textDecorationLine=[run.underline?'underline':'',run.strike?'line-through':''].filter(Boolean).join(' ');
+          if(run.outline) text.style.webkitTextStroke=numeric(run.outlineWidth)+'px '+stringValue(run.outline);
+          applyTextPaint(text,object(run.paint));applyEffects(text,run);
           row.append(text);
         }
         visual.append(row);
       }
       if (!visual.firstChild) visual.textContent = stringValue(tree.text);
-    } else visual.textContent = stringValue(tree.text);
+    } else {
+      const vector=shapePreview(visual.dataset.preset,width,height,{...tree,paths:object(tree.custom).paths,
+        fill:color||'none',stroke:line||'none'});
+      if (vector.querySelector('path')) {
+        visual.dataset.vector='true';
+        visual.style.background='transparent';
+        visual.style.border='none';
+        visual.style.clipPath='none';
+        visual.append(vector);
+      }
+      if (tree.text) visual.append(element('span','sheet-vector-text',stringValue(tree.text)));
+    }
   }
   return visual;
 }

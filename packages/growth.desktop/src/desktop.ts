@@ -1,3 +1,4 @@
+import {installSheetWindows} from './sheet-windows.js';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -11,11 +12,12 @@ import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import type { InteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { errorText } from '@mokrew/contracts/schema';
 import { DesktopBrowser } from './browser-host.js';
-import { macCheckSpelling, macWordSuggestions } from './word-spelling.js';
+import { macConvertChinese, macCheckSpelling, macWordSuggestions } from './word-spelling.js';
 
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
 let localFileWindow: BrowserWindow | undefined;
+let sheets:ReturnType<typeof installSheetWindows>|undefined;
 let closing = false;
 let finished = false;
 const browser = new DesktopBrowser();
@@ -80,7 +82,7 @@ async function launch(): Promise<void> {
   const trustedFrame = (event: IpcMainInvokeEvent) => event.senderFrame && !event.senderFrame.parent
     && new URL(event.senderFrame.url).origin === origin;
   const authorize = (event: IpcMainInvokeEvent): BrowserWindow => {
-    const owner = [window, localFileWindow].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
+    const owner = [window, localFileWindow,...(sheets?.children.keys()??[])].find(candidate => candidate && !candidate.isDestroyed() && candidate.webContents === event.sender);
     if (!owner || !trustedFrame(event)) {
       throw new Error('窗口身份无效');
     }
@@ -118,7 +120,7 @@ async function launch(): Promise<void> {
   ipcMain.handle('mokrew/connection', event => {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
-    return { token: connection.token, local: connection.local,
+    return { token: connection.token, local: connection.local,sheetWindow:sheets?.children.get(owner),
       browserHostToken: owner === primary ? connection.desktopHostToken : undefined,
       scope: owner === primary && connection.local ? scope : undefined };
   });
@@ -173,6 +175,10 @@ async function launch(): Promise<void> {
   ipcMain.handle('mokrew/word-spelling', (event, word: unknown, language: unknown) => {
     authorize(event);
     return macWordSuggestions(word, language);
+  });
+  ipcMain.handle('mokrew/convert-chinese',(event,values:unknown,traditional:unknown)=>{
+    authorize(event);
+    return macConvertChinese(values,traditional);
   });
   ipcMain.handle('mokrew/check-spelling', (event, words: unknown, language: unknown) => {
     authorize(event);
@@ -303,10 +309,14 @@ async function launch(): Promise<void> {
       recipient.webContents.send('mokrew/local-files-pending');
     }
   };
+  sheets=installSheetWindows(primary,authorize,createWorkbenchWindow,async child=>{
+    configureWorkbench(child);await child.loadURL(url);
+  },flushWindow,reveal,headless,()=>finished);
   configureWorkbench(primary);
   primary.on('close', event => {
     if (finished) return;
     event.preventDefault();
+    if(sheets?.children.size){void sheets.hidePrimary().catch(fileWindowError);return}
     void shutdown();
   });
   primary.on('session-end', () => { void shutdown(true) });
@@ -347,7 +357,7 @@ async function shutdown(system = false): Promise<void> {
     if (answer.response !== 1) { closing = false; return }
   }
   try {
-    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow)]);
+    const flush = Promise.allSettled([flushWindow(window), flushWindow(localFileWindow), ...[...(sheets?.children.keys()??[])].map(flushWindow)]);
     await Promise.race([flush, delay(1500)]);
     await runtime?.close();
   } catch (error) {

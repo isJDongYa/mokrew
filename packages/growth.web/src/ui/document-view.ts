@@ -1,3 +1,4 @@
+import {calculationDescription} from './sheet-function-catalog.js';
 import { connectSheetPresence } from './sheet-presence.js';
 import { openSheetFormulaSteps } from './sheet-formula-steps.js';
 import type { ConversationReference, OfficeAnchor } from '@mokrew/contracts/references';
@@ -407,6 +408,7 @@ function pdfSelectionCaption(selection: PdfSelection): Caption | undefined {
 
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const id = tab.resource!;
+  if(window.mokrew&&tab.name.toLowerCase().endsWith('.xlsx')) window.document.title=tab.name+' · '+(app.sheetWindow?.slot??1)+' — Mokrew';
   host.classList.add('document-pane');
   const bar = element('div', 'actions panel-toolbar editor-toolbar document-toolbar');
   const status = element('div', 'editor-status');
@@ -581,6 +583,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let sheetHistoryAnchor: { selection: SheetViewAnchor; navigation: number } | undefined;
   let groupedSheetIds: string[] = [];
   let sheetTraces: SheetTrace[] = [];
+  let sheetBeforeDrawing:string|undefined;
   let selectedDrawing: Fields | undefined;
   let shapeIds: string[] = [];
   const slideSelectionHistory = new Map<number, SlideSelectionChange>();
@@ -680,6 +683,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfExpandedThreads = new Set<string>();
   let pdfReviewAuthor = '';
   let pdfReader: ReturnType<typeof mountPdfReader>;
+  let toggleSheetFilter: (()=>void) | undefined;
   let sheetView: ReturnType<typeof mountSheetView> | undefined;
   let companion: ReturnType<typeof createSheetCompanion> | undefined;
   let sheetPainter: SheetFormatPainter | undefined;
@@ -733,6 +737,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     sheetName: sheetId => text(sheets().find(item=>item.id===sheetId)?.name) || undefined,
     signal: () => request?.signal,
     read: async (sheet,range,trimAxisExtent) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden:true,trimAxisExtent},request?.signal)).content.text),
+    picture:async(sheet,source)=>{
+      const signal=request?.signal??viewEvents.signal;
+      const page=(await get({view:'camera',sheet,source},signal)).content as unknown as SheetCameraPage;
+      return captureSheetCamera(page,pictureUrl,signal);
+    },
     exportSource: async (sheet,range) => (await get({view:'foreign-clipboard',sheet,range},request?.signal)).content.content,
     foreignPaste: async fields => list((await get({view:'foreign-paste',...fields},request?.signal)).content.commands),
     dispatch: (command,area) => applyCommand({command},undefined,undefined,{
@@ -888,7 +897,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const previous=list(sheets().find(item=>item.id===mutation.sheetId)?.drawings).map(item=>text(item.id));
         sheetDrawingRestore={sheet:text(mutation.sheetId),id:'',previous};
       }
-      if (movedSheetCursor && ['sheet.setDrawingAnchor','sheet.setDrawingCrop','sheet.updateChartSeries','sheet.setShapeText',
+      if (movedSheetCursor && ['sheet.setDrawingAnchor','sheet.setDrawingCrop','sheet.setDrawingAppearance','sheet.setDrawingRotation','sheet.updateChartSeries','sheet.setShapeText',
         'sheet.setChartSource','sheet.setChartAppearance','sheet.setChartTitle','sheet.setChartSelection'].includes(text(mutation.kind))) {
         sheetDrawingRestore = {sheet:text(mutation.sheetId),id:text(mutation.drawingId),
           ...(mutation.kind==='sheet.updateChartSeries' ? {seriesIndex:number(mutation.seriesIndex)} : {})};
@@ -940,7 +949,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         pdfSelectionHistory.set(update.cursor, { before:beforePdf, after:pdfHistoryAnchor() });
       }
       if (relocatedChart) {
-        const destination=sheets().find(item=>item.kind==='chartSheet' && item.name===mutation.name);
+        const destination=sheets().find(item=>mutation.targetSheetId?item.id===mutation.targetSheetId:item.kind==='chartSheet' && item.name===mutation.name);
         if (destination) sheetView?.activate(text(destination.id));
       }
       if (movedSheetCursor && ['workbook.createChartDashboard', 'workbook.addSheet','workbook.copySheet'].includes(text(mutation.kind))) {
@@ -1293,6 +1302,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (copied) await navigator.clipboard.writeText(copied);
   }), 'copy');
   const viewEvents = new AbortController();
+  // Renderer-initiated close can reach beforeunload without a native close event.
+  if(app.sheetWindow)window.addEventListener('beforeunload',event=>{
+    if(!sheetView?.hasDraft())return;
+    event.preventDefault();event.returnValue=false;
+    app.act(async()=>{
+      await commitInput(true);await pendingMutation;
+      if(!sheetView?.hasDraft())window.close();
+    });
+  },{signal:viewEvents.signal});
   let remoteRevision = -1;
   const sheetPresence = connectSheetPresence({
     signal: viewEvents.signal,
@@ -1488,8 +1506,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         label: local(['原始签名', 'Original signature']) + ' · ' + wordSeal.map(wordSignatureStatus).join(' · '),
         icon: 'shield-check', disabled: true, run: () => undefined,
       }] : []),
+      ...(item.format==='xlsx'?[{
+        label:local(['打开文件','Open file']),icon:'folder-open',run:()=>openPathPicker(app,{
+          kind:'file',title:local(['打开文件','Open file']),accept:local(['打开','Open']),workspace:scope.workspace,
+          confirm:async ([path])=>{if(path)await app.openPath(path,tab.workspaceId,undefined,tab)},
+        }),
+      },{label:app.tr('saveAs'),icon:'save-all',run:saveCurrentAs}]:[]),
       { label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
-      { label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
+      ...(item.format==='xlsx'?[]:[{ label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs }]),
       ...(item.format === 'docx' ? [{
         label: local(['保护 Word 副本', 'Protect a Word copy']), icon: 'lock', run: () => app.act(async () => {
           commitInput();
@@ -1632,14 +1656,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }, undefined, 'office-file-menu');
   fileMenu.append(icon('chevron-down'));
   fileMenu.setAttribute('aria-haspopup', 'menu');
-  const printSheet = button(local(['打印', 'Print']), () => app.act(printDocument), 'printer');
+  const printSheet = button(local(['打印', 'Print']), () => app.act(()=>outputSheet('print','sheet')), 'printer');
+  const quickPdf=button(local(['导出 PDF','Export PDF']),event=>{
+    app.form(event.currentTarget as HTMLElement,[
+      {id:'scope',value:'sheet',label:local(['导出范围','Export range']),options:[
+        {value:'sheet',label:local(['当前工作表','Active sheet'])},
+        {value:'workbook',label:local(['整个工作簿','Entire workbook'])},
+        ...(sheetTarget?[{value:'selection',label:local(['所选区域','Selection'])}]:[]),
+      ]},
+      {id:'pages',label:local(['页码（留空导出全部，例 1,3-5）','Pages (blank for all, e.g. 1,3-5)'])},
+    ],v=>outputSheet('pdf',v.scope??'sheet',v.pages),local(['导出','Export']));
+  },'file-down');
   const previewSheet = button(app.tr('printPreview'), () => {
     sheetView?.print();
     officeRibbon.activate('view');
   }, 'file-search');
   const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, undo, redo],
     () => document?.format === 'docx' ? 'word' : document?.format === 'xlsx' ? 'sheet' : document?.format === 'pptx' ? 'slide'
-      : document?.format === 'pdf' ? 'pdf' : undefined, [printSheet, previewSheet]);
+      : document?.format === 'pdf' ? 'pdf' : undefined, [printSheet, previewSheet,quickPdf],()=>sheetView?.focus());
   const tools = new OfficeTools(app, native => {
     if (document?.format === 'pdf') return applyCommand({ edit: native });
     if (native.kind === 'presentation.formatTextRange' || native.kind === 'presentation.clearTextFormatting') commitInput();
@@ -2075,12 +2109,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function chooseFile(caption: Caption, _anchor: HTMLElement, extensions: readonly string[], run: (data: OfficeFile) => Promise<void>): void {
-    openPathPicker(app,{ kind:'file',title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
+    openPathPicker(app,{ kind:'file',extensions,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
       confirm:async ([path]) => run(await readOfficeFile(path,extensions)),
     });
   }
   function chooseFiles(caption: Caption, extensions: readonly string[], run: (data: OfficeFile[]) => Promise<void>): void {
-    openPathPicker(app,{ kind:'file',multiple:true,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
+    openPathPicker(app,{ kind:'file',extensions,multiple:true,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
       confirm:async paths => {
         if (paths.length > 16) throw new Error(local(['每次最多导入 16 张图片','Import up to 16 pictures at a time']));
         const data: OfficeFile[] = [];
@@ -2318,6 +2352,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const view: OfficeView = { tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
     search: replace => searchForm(ribbon, replace),
     sheetRtd,
+    openSheetWindow:window.mokrew?.sheetWindow&&app.localRuntime?async()=>{
+      await commitInput(true);await pendingMutation;
+      await window.mokrew?.sheetWindow?.('open',tab);
+    }:undefined,
+    localData:{scope,counts:()=>obj(obj(snapshot.workbook).sources),file:readOfficeFile,current:()=>document,locate:(sheet,ref)=>sheetView?.locate(sheet,ref),authorized:new Map()},
     sheetAttachment:downloadSheetAttachment,
     sheetCamera:addSheetCamera,
     sheetMerge:openSheetMerge,
@@ -2705,7 +2744,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },
       }, { active: pictureCrop?.drawingId, start: startWordPictureCrop, apply: applyWordPictureCrop, cancel: () => closeWordPictureCrop() })
       : document.format === 'xlsx' ? sheetRibbon(view, sheets(), () => sheetTarget, selectedDrawing, obj(obj(snapshot.workbook).calculation),
-        list(obj(snapshot.workbook).namedStyles), obj(obj(snapshot.workbook).theme), obj(obj(snapshot.workbook).protection),
+        list(obj(snapshot.workbook).namedStyles), obj(obj(snapshot.workbook).theme), {...obj(obj(snapshot.workbook).protection),
+          final:list(obj(obj(snapshot.workbook).documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true)},
         () => list(obj(snapshot.workbook).definedNameEntries), () => obj(snapshot.workbook).dateSystem === '1904' ? '1904' : '1900',
         auditFormula, sheetTraces.length > 0, editSheetNumberFormat, editSheetCellFormat, (anchor, selection,quick) => {
           const sheet = sheets().find(entry => entry.id === selection.sheet);
@@ -2778,21 +2818,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             return document.revision!==plan.revision;
           });
           else if (tool === 'spelling') {
-            const ranges=selection.ranges ?? [selection.range];
+            const single=(!selection.ranges||selection.ranges.length<=1)&&[selection.cell,selection.cell+':'+selection.cell].includes(selection.range);
+            const ranges=single?['A1:XFD1048576']:selection.ranges ?? [selection.range];
             const stale=()=>new Error(local(['工作簿已更改，请重新检查选区。','The workbook changed. Check the selection again.']));
             openSheetSpelling(app,anchor,ranges,async (after,signal)=>{
               commitInput();
               await pendingMutation;
               signal.throwIfAborted();
               const current=document;
-              const projection=await get({view:'selection-spelling',sheet:selection.sheet,ranges,after},signal);
+              const projection=await get({view:'selection-spelling',sheet:selection.sheet,ranges,after,annotations:true},signal);
               if (!current || document?.id!==current.id || document.revision!==current.revision || projection.document.revision!==current.revision) throw stale();
               return {...projection.content,id:current.id,revision:current.revision} as SpellingPage;
             },async correction=>{
               commitInput();
               await pendingMutation;
               if (document?.id!==correction.id || document.revision!==correction.revision || document.mode!=='edit') throw stale();
-              await applyCommand({command:{kind:'sheet.setTypedCell',sheetId:selection.sheet,cell:correction.cell,
+              const base={sheetId:selection.sheet,cell:correction.cell};
+              await applyCommand({command:correction.commentId
+                ?{kind:'sheet.setThreadedCommentText',sheetId:selection.sheet,commentId:correction.commentId,text:correction.text}
+                :correction.noteId?{...base,kind:'sheet.setComment',noteId:correction.noteId,author:correction.author,text:{kind:'plain',text:correction.text}}
+                :{...base,kind:'sheet.setTypedCell',
                 content:{kind:'inlineString',value:{kind:'plain',text:correction.text}}}});
               return document.revision!==correction.revision;
             },locate);
@@ -2832,10 +2877,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           else if (tool === 'pivotDetails') openSheetPivotDetails(app, anchor, selection, read, (sheet, cell) => {
             sheetView?.locate(sheet, cell);
           });
-          else if (tool === 'pivot') {
+          else if (tool === 'pivot' || tool === 'pivotChart') {
             const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
             openSheetPivot(app, anchor, selection.sheet, selection.range, sources, read, apply,
-              (sheet,cell) => { sheetView?.locate(sheet,cell); });
+              (sheet,cell) => { sheetView?.locate(sheet,cell); },tool==='pivotChart');
           } else if (tool === 'subtotal' || tool === 'consolidate' || tool === 'cleanup') {
             const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
             openSheetAnalysisTool(app, anchor, tool, selection.sheet, selection.range, sources, read, apply, locate);
@@ -2845,8 +2890,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           { mode:sheetPainter ? sheetPainter.persistent ? 'persistent' : 'once' : undefined,
             toggle:(selection,persistent=false)=>setSheetPainter(sheetPainter?.persistent===persistent ? undefined
               : {sheetId:selection.sheet,cell:selection.cell,range:selection.range,persistent}) },
-          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget),{insert:()=>sheetView?.insertFunction(),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
-            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl})
+          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget),{insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
+            drawingGrid:()=>sheetView?.drawingGrid(),
+            special:mode=>sheetView?.selectCellsByCondition(mode),
+            reviewVisibility:toggle=>sheetView?.reviewVisibility(toggle)??false,
+            groupedSheets:()=>sheetView?.groupedSheets()??[],openSheetMenu:a=>sheetView?.openSheetMenu(a),
+            viewMode:mode=>sheetView?.viewMode(mode),showLines:()=>sheetView?.showLines()??false,
+            read:async fields=>(await get(fields,request?.signal)).content,
+            pageHeadings:async fields=>(await get({...fields,view:'print-band-preview'},request?.signal)).content,pictureUrl},toggle=>{toggleSheetFilter=toggle})
       : document.format === 'pptx' ? slideMasterSelection ? slideMasterRibbon(view, obj(snapshot.presentation),
         slideMasterSelection, switchSlideMaster)
         : slidesRibbon(view, obj(snapshot.presentation), { slide: current, shapes, shapeOrder: shapeIds, cellId: slideCell, sectionId: slideSection,
@@ -4630,6 +4681,53 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await applyCommand({command:{kind:'sheet.addCamera',sheetId:selection.sheet,name,source:page.source,
       dataBase64:btoa(binary),anchor:{kind:'oneCell',from:{row:selection.row,column:selection.column},
         width:page.width,height:page.height}}});
+  }
+
+  async function outputSheet(kind:'print'|'pdf',scope:string,range='') {
+    const signal=viewEvents.signal;
+    commitInput();
+    await pendingMutation;
+    if(disposed||document?.format!=='xlsx')return;
+    const {name,revision}=document;
+    const current=sheets()[sheet];
+    if(!current)return;
+    const selected=scope==='selection'&&sheetTarget&&sheetTarget.sheet===current.id?sheetTarget.range:undefined;
+    if(scope==='selection'&&!selected)throw new Error(local(['请先选择区域','Select a range first']));
+    const sources=scope==='workbook'?sheets().filter(s=>s.state!=='hidden'&&s.state!=='veryHidden'&&(!s.kind||s.kind==='worksheet')):[current];
+    const records=[];
+    let total=0;
+    for(const source of sources){
+      const read=async(page:number)=>(await get({view:'print',sheet:source.id,page,...(selected?{range:selected}:{})},signal)).content as unknown as Parameters<typeof renderSheetPaper>[0];
+      const first=await read(1);
+      records.push({read,first,start:total});
+      total+=first.count;
+    }
+    const numbers=range.trim()?pdfPageRange(range,total,total):Array.from({length:total},(_,i)=>i+1);
+    if(!numbers.length)throw new RangeError(local(['请选择有效的导出页码','Choose valid page numbers']));
+    const pages:PrintablePage[]=[];
+    for(const n of numbers){
+      const source=records.find(v=>n>v.start&&n<=v.start+v.first.count)!;
+      const page=n===source.start+1?source.first:await source.read(n-source.start);
+      const node=await resolveSheetPaper(page,pictureUrl);
+      signal.throwIfAborted();
+      pages.push({node,width:page.width,height:page.height});
+    }
+    if(disposed||document?.revision!==revision)throw new Error(local(['工作簿已更新，请重试','Workbook changed. Try again.']));
+    if(kind==='print')return printOfficePages(name,pages);
+    const progress=element('dialog','spreadsheet-print-preview sheet-export-progress');
+    const cancel=new AbortController();
+    const title=local(['正在导出 PDF','Exporting PDF']);
+    progress.setAttribute('aria-label',title);
+    progress.append(element('strong','',title+' · '+pages.length),button(app.tr('cancel'),()=>progress.close()));
+    progress.addEventListener('close',()=>cancel.abort(),{once:true});
+    window.document.body.append(progress);
+    progress.showModal();
+    try {
+      await exportSheetPrintPdf(name,pages,AbortSignal.any([signal,cancel.signal]));
+    } finally {
+      progress.close();progress.remove();
+      sheetView?.focus();
+    }
   }
 
   async function printSpreadsheet(): Promise<void> {
@@ -6644,7 +6742,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     sheetView?.trace(sheetTraces);
     scheduleRibbon();
   }
-  function auditFormula(direction: SheetAuditAction, anchor: HTMLElement): void {
+  function auditFormula(direction: SheetAuditAction, anchor: HTMLElement, showList=false): void {
+    if (direction==='clearPrecedents' || direction==='clearDependents') {
+      sheetTraces=sheetTraces.filter(t=>t.kind!==(direction==='clearPrecedents'?'precedents':'dependents'));
+      sheetView?.trace(sheetTraces);
+      scheduleRibbon();
+      return;
+    }
     if (direction === 'clear') {
       clearSheetTracing();
       return;
@@ -6677,8 +6781,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const end = text(target.end);
           const address = start === end ? start : start + ':' + end;
           const state = obj(target.calculationIssue).state;
-          const warning = state==='cached' ? local(['上次结果，未重算','Last result, not recalculated'])
-            : state ? local(['未计算，无缓存','Not calculated, no cache']) : '';
+          const warning=state?calculationDescription(obj(target.calculationIssue),app.language.startsWith('zh')):'';
           return { label: [text(target.name)+'!'+address, warning, text(target.error)].filter(Boolean).join(' · '),
             icon: target.sheetId === selected.sheet ? 'corner-down-right' : 'external-link', disabled: target.visible === false,
             run: follow(() => { sheetView?.locate(text(target.sheetId), start, end) }) };
@@ -6687,8 +6790,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (offset + pageSize < targets.length) items.push({ label: app.tr('nextPage'), icon: 'chevron-right', disabled: false, run: follow(() => openResults(offset + pageSize)) });
         const issue = obj(content.calculationIssue);
         if (issue.state) {
-          const explanation = issue.state==='cached' ? local(['上次结果，未重算','Last result, not recalculated'])
-            : local(['未计算，无缓存','Not calculated, no cache']);
+          const explanation=calculationDescription(issue,app.language.startsWith('zh'));
           const source = text(issue.source);
           const sheet = sheets().find(s=>s.name===source.slice(0,source.lastIndexOf('!')));
           items.unshift({label:[explanation,issue.name,source].join(' · '),icon:'circle-alert',disabled:!sheet,
@@ -6711,7 +6813,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           queueMicrotask(()=>{ if (!navigate && sheetTraces===visibleTrace) clearSheetTracing() });
         } });
       };
-      openResults();
+      const direct=!showList && anchor.closest('.document-ribbon') && direction!=='errors' && targets.length>0;
+      if (!direct) openResults();
+      else scheduleRibbon();
       if (direction !== 'errors') {
         const clear = ribbon.querySelector<HTMLButtonElement>('[data-office-command="' + CSS.escape(local(['清除公式追踪', 'Clear tracing'])) + '"]');
         if (clear) clear.disabled = sheetTraces.length === 0;
@@ -6759,7 +6863,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (source) sheetView?.focus();
     scheduleRibbon();
   }
-  async function openSheetMerge(anchor: HTMLElement, selection: SheetSelection,variant:'all'|'rows'|'center'='all'): Promise<void> {
+  async function openSheetMerge(anchor: HTMLElement, selection: SheetSelection,variant:'all'|'rows'|'center'|'join'|'equal'='center'): Promise<void> {
     const position = anchor.getBoundingClientRect();
     await pendingMutation;
     if (document?.format !== 'xlsx' || document.mode !== 'edit') return;
@@ -6771,6 +6875,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!current() || projected.revision !== revision) return;
     const range = text(content.range);
     const keep = text(content.anchor);
+    if(variant==='join'||variant==='equal'){
+      const spans=variant==='join'?[range]:Array.isArray(content.spans)?content.spans.filter((ref):ref is string=>typeof ref==='string'):[];
+      if(!spans.length)throw new Error(local(['没有相邻的相同值','No adjacent equal values']));
+      const commands:Fields[]=spans.map(reference=>({kind:'sheet.mergeCells',sheetId:selection.sheet,range:reference,discardCoveredContent:true}));
+      if(variant==='join'&&content.count)commands.push({kind:'sheet.setCell',sheet:selection.sheet,cell:keep,value:text(content.joined)});
+      return tools.dispatch({kind:'document.batch',commands});
+    }
     const count = number(content.count);
     const hiddenRows = number(content.hiddenRows);
     const hiddenColumns = number(content.hiddenColumns);
@@ -6787,13 +6898,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const command={kind:'sheet.mergeCells',sheetId:selection.sheet,range,discardCoveredContent};
       if(variant==='all')return tools.dispatch(command);
       const commands=variant==='center'?
-        [command,{kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,style:{alignment:{horizontal:'center'}}}]:
+        [command,{kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,style:{alignment:{horizontal:'center',vertical:'center'}}}]:
         Array.from({length:bounds.end.row-bounds.start.row+1},(_,index)=>{
           const row=bounds.start.row+index;
           return {...command,range:sheetColumn(bounds.start.column)+row+':'+sheetColumn(bounds.end.column)+row};
         });
       return tools.dispatch({kind:'document.batch',commands});
     };
+    if(!count)return merge(false);
     app.popups.menu(position,[
       { label:local(['其他单元格为空时合并','Merge only when other cells are empty']),icon:'merge',disabled:count>0,
         run:() => app.act(() => merge(false)) },
@@ -8207,7 +8319,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           },
         };
         const duplicateName = (name:string) => availableWorksheetName(name,new Set(sheets().map(item=>text(item.name).toLocaleLowerCase('und'))));
-        const tabCommands = editable && obj(obj(snapshot.workbook).protection).lockStructure !== true ? {
+        const finalized=list(obj(obj(snapshot.workbook).documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true);
+        const tabCommands = editable && !finalized && obj(obj(snapshot.workbook).protection).lockStructure !== true ? {
           move:(sheetId: string,position: number) => tools.dispatch({ kind:'workbook.moveSheet',sheetId,position }),
           rename:(sheetId: string,name: string) => tools.dispatch({ kind:'workbook.renameSheet',sheetId,name }),
           copy:(sheetId:string,position:number) => tools.dispatch({kind:'workbook.copySheet',sheetId,position,
@@ -8221,8 +8334,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           calculation: obj(obj(snapshot.workbook).calculation),
           auditFormula,
           initial: savedIndex === null ? number(list(obj(snapshot.workbook).views)[0]?.activeTab) || 0 : Number(savedIndex),
-          statusTools: sheetStatusTools, ...(editable ? { numberFormat: editSheetCellFormat } : {}),
-          editable: document.mode === 'edit', signal: controller.signal,
+          statusTools: sheetStatusTools, ...(editable && !finalized ? { numberFormat: editSheetCellFormat } : {}),
+          editable: editable && !finalized, signal: controller.signal,
           storage: savedSheet, select: index => {
             if (sheet !== index) sheetNavigationVersion++;
             sheet = index;
@@ -8236,19 +8349,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           clipboardSource: sheetClipboard.source,
           clearClipboardSource: sheetClipboard.clear,
           downloadAttachment: downloadSheetAttachment,
-          ...(editable ? {
+            cellMenu:(anchor,cell,selection) => {
+              const reference = documentReferenceAt(cell);
+              sheetCellMenu(tools,anchor,selection,{...sheetProtection(selection.sheet),readOnly:!editable||finalized},sheetClipboard,
+                () => editSheetCellFormat(cell,selection),sheetPalette(selection),reference ? {
+                  label:app.tr('addToConversation'),icon:'link',run:() => app.act(() => addDocumentReference(reference)),
+                } : undefined);
+            },
+
+          ...(editable && !finalized ? {
             copyNative:sheetClipboard.copy, cutNative:sheetClipboard.cut, pasteNative:() => sheetClipboard.paste('all'),
             copyChart:sheetClipboard.copyChart,
             editHyperlink:(anchor,sheetId,range,link)=>editSheetHyperlink(tools,anchor,sheetId,range,link),
             clearCells:selection => clearSheetSelection(tools,selection),
             quickFormat:selection => sheetQuickFormat(tools,selection,sheetProtection(selection.sheet),sheetPalette(selection)),
-            cellMenu:(anchor,cell,selection) => {
-              const reference = documentReferenceAt(cell);
-              sheetCellMenu(tools,anchor,selection,sheetProtection(selection.sheet),sheetClipboard,
-                () => editSheetCellFormat(cell,selection),sheetPalette(selection),reference ? {
-                  label:app.tr('addToConversation'),icon:'link',run:() => app.act(() => addDocumentReference(reference)),
-                } : undefined);
-            },
+            toggleFilter:()=>toggleSheetFilter?.(),
             painter:{ active:() => Boolean(sheetPainter), cancel:() => setSheetPainter(), apply:applySheetPainter },
             transfer:transferSheetRange,
             fill:gestureSheetFill,
@@ -8265,10 +8380,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           },
           drawing: value => {
             if (selectedDrawing === value) return;
+            const sameDrawing=selectedDrawing?.id===value?.id;
+            if(value&&!selectedDrawing)sheetBeforeDrawing=officeRibbon.current();
+            const panel=workspace.querySelector('.sheet-chart-format-panel');
+            panel?.remove();
             selectedDrawing = value;
             if (value) {
+              const last=officeRibbon.current();
               syncRibbon();
-              officeRibbon.activate(value.slicer?'slicer':'drawing');
+              officeRibbon.activate(value.slicer?'slicer':sameDrawing&&value.chart&&['chartDesign','drawing','chartText'].includes(last)?last:'drawing');
+              if(panel&&value.chart&&value.partKind!=='axis'){
+                officeRibbon.activate('drawing');
+                ribbon.querySelector<HTMLButtonElement>('[data-format-chart]')?.click();
+              }
+            } else if(sheetBeforeDrawing){
+              const restore=sheetBeforeDrawing;
+              sheetBeforeDrawing=undefined;
+              syncRibbon();
+              officeRibbon.activate(restore);
             } else scheduleRibbon();
           },
           ...(editable ? { axisCommand: command => tools.dispatch(command) } : {}),
@@ -8295,6 +8424,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const lastVisible = order.filter(entry=>entry.state !== 'hidden' && entry.state !== 'veryHidden').length <= 1;
             const move = (next: number) => app.act(() => tabCommands.move(item.id,next));
             app.popups.menu(anchor, [
+              { label:local(['新建工作表','New worksheet']),icon:'plus',run:()=>app.form(anchor,[
+                {id:'name',label:local(['工作表名','Sheet name']),value:duplicateName('Sheet'+(order.length+1)),selectText:true},
+              ],values=>tools.dispatch({kind:'workbook.addSheet',name:values.name})) },
               { label: local(['向左移动工作表','Move sheet left']), icon:'arrow-left', disabled:position<=0,
                 run:()=>move(position-1) },
               { label: local(['向右移动工作表','Move sheet right']), icon:'arrow-right', disabled:position<0 || position>=order.length-1,
@@ -8302,6 +8434,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               { label: local(['工作表标签颜色','Sheet tab color']), icon:'palette', run:()=>app.form(anchor,[
                 {id:'color',label:local(['标签颜色','Tab color']),type:'color',value:'#'+(item.tabColorRgb?.slice(2) ?? '53869f')},
               ],values => tools.dispatch({kind:'sheet.setTabColor',sheetId:item.id,rgb:'FF'+values.color?.slice(1)})) },
+              { label:local(['标签字号','Tab font size']),icon:'type',run:()=>{},
+                children:[10,11,12,14,16,18].map(size=>({label:String(size)+' px',checked:sheetView?.tabSize()===size,run:()=>sheetView?.setTabSize(size)})) },
+              { label:local(['取消隐藏','Unhide']),icon:'eye',disabled:!order.some(s=>s.state==='hidden'),run:()=>{},
+                children:order.filter(s=>s.state==='hidden').map(s=>({label:text(s.name),run:()=>command({command:{kind:'workbook.setSheetState',sheetId:s.id,state:'visible'}})})) },
               { label: local(['清除标签颜色','Clear tab color']), icon:'eraser', disabled:!item.tabColorRgb,
                 run:()=>command({command:{kind:'sheet.setTabColor',sheetId:item.id,rgb:null}}) },
               { label: app.tr('rename'), icon: 'pencil', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: item.name }],
@@ -8312,7 +8448,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               { label: local(['隐藏工作表', 'Hide sheet']), icon: 'eye-off',
                 disabled: lastVisible,
                 run: () => command({ command: { kind: 'workbook.setSheetState', sheetId: item.id, state: 'hidden' } }) },
-              { label: local(['删除工作表', 'Delete sheet']), icon: 'trash-2', danger: true, disabled: sheets().length <= 1, run: () => command({ command: { kind: 'workbook.deleteSheet', sheetId: item.id } }) },
+              { label: local(['删除工作表', 'Delete sheet']), icon: 'trash-2', danger: true, disabled: lastVisible, run: () => command({ command: { kind: 'workbook.deleteSheet', sheetId: item.id } }) },
             ], { caption:lastVisible ? local(['至少保留一张可见工作表','Keep at least one worksheet visible']) : undefined });
           } } : {}),
         });
@@ -8830,7 +8966,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       sourcePending = true;
       await watch();
     },
-    get flushEdits() { return document?.format === 'pdf' ? flushPdfEdits : undefined },
+    get flushEdits() { return document?.format === 'pdf' ? flushPdfEdits :
+      document?.format==='xlsx'?async()=>{
+        await commitInput(true);await pendingMutation;
+        if(sheetView?.hasDraft())throw new Error(local(['请先完成工作表输入。','Finish the current entry first.']));
+      }:undefined },
     dispose: () => {
       slideViewport?.remember();
       closeSlideViewOptions?.();

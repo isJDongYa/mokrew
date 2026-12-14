@@ -51,6 +51,10 @@
       "types": "./src/drawing/hierarchyDiagram.ts",
       "default": "./dist/drawing/hierarchyDiagram.js"
     },
+    "./drawing/worksheet-shapes": {
+      "types": "./src/drawing/worksheet-shapes.ts",
+      "default": "./dist/drawing/worksheet-shapes.js"
+    },
     "./drawing/shape-geometry-core": {
       "types": "./src/drawing/shape-geometry-core.ts",
       "default": "./dist/drawing/shape-geometry-core.js"

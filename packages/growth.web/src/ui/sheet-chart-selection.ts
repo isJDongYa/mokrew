@@ -54,6 +54,14 @@ export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList
     const name=regions.find(part=>part.kind==='legend' && part.seriesIndex===index)?.label;
     return {kind:'series',seriesIndex:index,box:[left,top,right-left,bottom-top],label:name} satisfies Part;
   }
+  node.addEventListener('worksheet-chart-target',event=>{
+    if(!active())return;
+    const [kind,source,point]=(event as CustomEvent<string>).detail.split(':');
+    if(kind==='chart'){show();return}
+    if(kind==='series'){show(series(Number(source)));return}
+    const region=regions.find(r=>r.kind===kind&&(kind!=='point'||r.seriesIndex===Number(source)&&r.pointIndex===Number(point)));
+    if(region)show(region);
+  },{signal});
   function hit(x:number,y:number): ChartHit | undefined {
     const {scale,left,top}=layout();
     if (!scale) return;

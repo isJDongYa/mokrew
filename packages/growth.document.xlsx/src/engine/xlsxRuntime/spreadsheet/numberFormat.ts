@@ -368,6 +368,9 @@ function formatDecimal(value, section) {
     const minimumDecimals = [...decimals].filter((character) => character === '0').length;
     const maximumDecimals = decimals.length;
     const integerPattern = decimalIndex < 0 ? pattern : pattern.slice(0, decimalIndex);
+    if(value===0 && !pattern.includes('0') && !pattern.includes('.')){
+        return literalText(section.slice(0,sourceStart))+pattern.replace(/[^?]/gu,'').replaceAll('?',' ')+literalText(section.slice(sourceEnd));
+    }
     const minimumIntegerDigits = Math.max(1, [...integerPattern].filter((character) => character === '0').length);
     const grouping = integerPattern.includes(',');
     let formatted = Math.abs(spreadsheetDisplayNumber(value)).toLocaleString('en-US', {

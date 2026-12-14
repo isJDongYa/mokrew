@@ -53,7 +53,7 @@ import { workbookPackageInspection } from './spreadsheet/packageInspection.js';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { extname } from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readXlsxValidationOptions } from './ast/validationView.js';
+import { readXlsxValidationOptions,selectionRemovalPlan } from './ast/validationView.js';
 import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
 
 const officeCryptography = { createCipheriv, createDecipheriv, createHash, createHmac, timingSafeEqual };
@@ -151,6 +151,17 @@ function openSession(filePath,originalBytes,options) {
     .update(String(validationGeneration)).update(':').update(validationFingerprint(command)).digest('base64url');
   let encryptedSource = options.encryptedSource === true;
   const sessionId = `xlsx:${nextDocumentGuid()}`;
+  // The renderer sends a salted first digest on a transient read. Neither it
+  // nor a password may be included in an edit, history or the XLSX package.
+  const protectionTicket=(sheetId,verifier)=>createHmac('sha256',approvalKey)
+    .update(JSON.stringify(['unlock-v1',sessionId,validationGeneration,sheetId,verifier])).digest('base64url');
+  const authorizeUnlock=(ast,input)=>{
+    if (!input.unlockTicket) return false;
+    const book=input.kind==='workbook.setSecurity';
+    if(!book && (input.kind!=='sheet.setProtection'||typeof input.sheetId!=='string')) return false;
+    const verifier=book ? ast.workbook.security.protection.workbookVerifier : ast.worksheets.get(input.sheetId)?.protection?.verifier;
+    return !!verifier && input.unlockTicket===protectionTicket(book?null:input.sheetId,verifier);
+  };
   const cellLocator=(sheetId,cell)=>createHmac('sha256',approvalKey)
     .update(JSON.stringify(['cell-v1',sessionId,validationGeneration,sheetId,cell])).digest('base64url');
   const sourceDigest = originalBytes && createHash('sha256').update(originalBytes).digest('hex');
@@ -285,7 +296,7 @@ function openSession(filePath,originalBytes,options) {
     const calculation=candidate?.calculation ?? createCalculationRecord();
     const transaction = candidate?.transaction ?? applyXlsxTransaction({
       ...before, ast: baseAst,
-    }, command, { filePath, options:{...options,cellLocator,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
+    }, command, { filePath, options:{...options,cellLocator,authorizeUnlock,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
       replaying, planValidation:planOnly });
     checkRevision({id:sessionId,generation});
     const { working, result: change, validationIssues } = transaction;
@@ -842,7 +853,7 @@ function openSession(filePath,originalBytes,options) {
       }
       if (request.view === 'sheet-copy-package') {
         if (encryptedSource) throw new Error('请先另存一份已解除加密的工作簿，再复制其中的工作表。');
-        return withSourceView(entries=>exportXlsxWorksheetCopy(entries,documentAst,request.sheet));
+        return withSourceView(entries=>exportXlsxWorksheetCopy(entries,documentAst,request.sheet,request.peers));
       }
       if (request.view === 'shareRange') return readXlsxRangeSharing(documentAst,request,createEmptyXlsxDocumentSession);
       if (request.view === 'surveyIntake') return withSourceView(entries=>readXlsxSurveyIntake(entries,documentAst,request));
@@ -856,7 +867,29 @@ function openSession(filePath,originalBytes,options) {
       if (request.view === 'pivotRevision') return readXlsxPivotRevision(documentAst,request);
       if (request.view === 'pivotFieldFilter') return readXlsxPivotFieldFilter(documentAst,request);
       if (request.view === 'pivotSlicerOptions') return readXlsxPivotSlicerOptions(documentAst,request);
+      if (request.view === 'protection-verifier') {
+        const {sheetId=null,unlock,salt,digest}=request;
+        if(typeof salt!=='string'||typeof digest!=='string'||Buffer.from(digest,'base64').length!==64
+          || Buffer.from(salt,'base64').length!==16) throw new Error('无效的保护参数');
+        const prior=sheetId===null ? documentAst.workbook.security.protection.workbookVerifier
+          : documentAst.worksheets.get(sheetId)?.protection?.verifier;
+        if(unlock && (prior?.algorithm!=='SHA-512'||prior.salt!==salt||prior.spinCount>1000000))
+          throw new Error('无法验证此保护方式');
+        const spinCount=unlock ? prior.spinCount : 100000;
+        const index=Buffer.alloc(4);
+        let hash=Buffer.from(digest,'base64');
+        for(let i=0;i<spinCount;i++) {
+          if(i%1024===0)request.signal?.throwIfAborted();
+          index.writeUInt32LE(i);
+          hash=createHash('sha512').update(hash).update(index).digest();
+        }
+        if(!unlock) return {verifier:{kind:'modern',algorithm:'SHA-512',salt,spinCount,hash:hash.toString('base64')}};
+        const expected=Buffer.from(prior.hash,'base64');
+        if(expected.length!==hash.length || !timingSafeEqual(expected,hash)) throw new Error('密码不正确');
+        return {unlockTicket:protectionTicket(sheetId,prior)};
+      }
       if (request.view === 'recordForm') return readXlsxRecordForm(documentAst,request);
+      if (request.view === 'selection-remove')return selectionRemovalPlan(documentAst,request);
       if (request.view === 'validationOptions') return readXlsxValidationOptions(documentAst, request, options);
       if (request.view === 'validateInput') {
         const command = request.command;
@@ -886,7 +919,7 @@ function openSession(filePath,originalBytes,options) {
             if(!source)return c;
             const manual=live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false;
             const issues=source.formula?.text && analyzeWpsFormula(source.formula.text).issues;
-            return {...c,...(manual&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
+            return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
               ...(issues?.length&&{compatibility:issues})};
           })}))};
         }

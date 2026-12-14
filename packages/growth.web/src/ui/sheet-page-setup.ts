@@ -5,11 +5,26 @@ import type { Fields } from './office-ribbon.js';
 import { printHeading, type PrintRuns } from './sheet-print-view.js';
 import type { Workbench } from './web.js';
 
+export const worksheetPaperSizes=[
+  [9,'A4',21,29.7],[8,'A3',29.7,42],[11,'A5',14.8,21],[13,'B5',18.2,25.7],
+  [1,'Letter',21.59,27.94],[5,'Legal',21.59,35.56],[3,'Tabloid',27.94,43.18],
+] as const;
+export const lastMarginsKey='mokrew:xlsx:last-margins';
+export function saveMargins(values:Fields) {
+  try {localStorage.setItem(lastMarginsKey,JSON.stringify(values))} catch { /* Optional preference */ }
+}
+export function previousMargins(): Fields|undefined {
+  try {
+    const stored=object(JSON.parse(localStorage.getItem(lastMarginsKey)??'null'));
+    const pairs=['left','right','top','bottom','header','footer'].map(key=>[key,stored[key]] as const);
+    if(pairs.every(([,value])=>typeof value==='number' && value>=0 && value<=40)) return Object.fromEntries(pairs);
+  } catch { /* A stale preference is not a document error. */ }
+}
 export type RangePicker = (change:(value:string)=>void)=>void|(()=>void);
 
 export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[], selection:string,
     pick:RangePicker, dispatch:(edit:Fields)=>Promise<void>,
-    previewTools:{pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}) {
+    previewTools:{pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>},initialPage=0) {
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const data=object(sheet.printSettings);
   const setup=object(data.pageSetup), margins=object(data.margins), opts=object(data.options), bands=object(data.headerFooter);
@@ -66,7 +81,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     parent.append(field(label,item));
     return item;
   }
-  const paper=choice(page,t('纸张大小','Paper size'),[['9','A4'],['8','A3'],['1','Letter'],['5','Legal']],setup.paperSize??9);
+  const paper=choice(page,t('纸张大小','Paper size'),worksheetPaperSizes.map(([id,name])=>[String(id),name]),setup.paperSize??9);
   const orientation=choice(page,t('方向','Orientation'),[['portrait',t('纵向','Portrait')],['landscape',t('横向','Landscape')]],setup.orientation);
   const fit=choice(page,t('缩放方式','Scaling'),[['scale',t('调整为','Scale to')],['fit',t('适应页数','Fit to')]],sheet.fitToPage?'fit':'scale');
   const scale=number(page,t('打印比例 (%)','Print scale (%)'),setup.scale??100,10,400);
@@ -170,6 +185,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
   const area=rangeField(t('打印区域','Print area'),'area',unqualify(sheet.printArea).join(','));
   const rows=rangeField(t('顶端标题行','Rows to repeat'),'rows',titles.find(v=>/^\$?\d/u.test(v)));
   const columns=rangeField(t('左端标题列','Columns to repeat'),'columns',titles.find(v=>/^\$?[a-z]/iu.test(v)));
+  output.append(element('small','',t('仅支持重复顶端行和左端列。无法设置底端标题行。','Only top rows and left columns can repeat. Bottom rows cannot be repeated.')));
   const lines=check(output,t('打印网格线','Gridlines'),opts.gridLines);
   const headings=check(output,t('打印行列标题','Headings'),opts.headings);
   const comments=choice(output,t('批注','Comments'),[['none',t('无','None')],['asDisplayed',t('如同显示','As displayed')],['atEnd',t('工作表末尾','End of sheet')]],setup.cellComments);
@@ -192,8 +208,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
   form.append(preview,sync,error,actions);
   function reflect(){
     const landscape=orientation.value==='landscape';
-    const w=paper.value==='8'?29.7:paper.value==='1'||paper.value==='5'?21.59:21;
-    const h=paper.value==='8'?42:paper.value==='1'?27.94:paper.value==='5'?35.56:29.7;
+    const [,,w,h]=worksheetPaperSizes.find(([id])=>id===Number(paper.value))??worksheetPaperSizes[0];
     scale.disabled=fit.value==='fit';
     width.disabled=height.disabled=!scale.disabled;
     const wide=landscape?h:w, tall=landscape?w:h;
@@ -240,12 +255,12 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     defined('Print_Area',areas,sheet.printArea);
     defined('Print_Titles',[row,col].filter(Boolean),sheet.printTitles);
     ok.disabled=true;
-    void dispatch({kind:'document.batch',commands}).then(cancel).catch(reason=>{
+    void dispatch({kind:'document.batch',commands}).then(()=>{saveMargins(pageMargins);cancel()}).catch(reason=>{
       error.textContent=String(reason);
       ok.disabled=false;
     });
   };
-  visit(page);
+  visit(pages[initialPage]?.pane??page);
   reflect();
   document.body.append(dialog);
   dialog.showModal();

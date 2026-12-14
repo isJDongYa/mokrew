@@ -50,6 +50,7 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
             documentRelationshipNamespace: inspection.profile.documentRelationships,
             extension: extensions.get(view.guid.toUpperCase()),
         }));
+        if(edit.append===true&&existing)container.children.unshift(...existing.children);
         parseXlsxCustomSheetViews(entries, container, {
             namespaceUri: inspection.profile.spreadsheetml,
             stableSheetId: edit.sheetId,

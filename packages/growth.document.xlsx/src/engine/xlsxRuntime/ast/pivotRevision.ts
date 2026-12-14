@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { planMemberGroup } from './pivotMemberGroups.js';
 import { canRebuildPivotRows } from '../spreadsheet/pivotGroupEditor.js';
 import { captureXlsxPivotSource, planNativeXlsxPivot } from './pivotTool.js';
 import { findPivotDateFields, planPivotDateGrouping, pivotDateUnits, pivotDateValue } from './pivotDates.js';
@@ -6,9 +7,10 @@ import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellRefe
 
 const displays=new Set(['normal','percentOfTotal','percentOfRow','percentOfCol','difference','percent','percentDiff','runTotal','index']);
 const totalOptions=['auto','none','sum','countA','avg','max','min','product','count','stdDev','stdDevP','var','varP'];
-function reportSettings(table) {
+export function reportSettings(table) {
   const row=table.fields[table.rowAxis.fields[0]],measure=table.dataFields[0],page=table.pageFields[0];
-  return {layout:table.layout?.mode??'tabular',style:table.style,caption:row.name??'',
+  return {rowGrandTotals:table.rowGrandTotals,columnGrandTotals:table.columnGrandTotals,
+    showDrill:table.showDrill,showHeaders:table.showHeaders,repeatLabels:row.repeatLabels,layout:table.layout?.mode??'tabular',style:table.style,caption:row.name??'',
     summary:row.defaultSubtotal?'auto':row.subtotals[0]??'none',summaryTop:row.subtotalTop,
     showAll:row.showAll,insertBlankRow:row.insertBlankRow,insertPageBreak:row.insertPageBreak,
     showDataAs:measure.showDataAs,baseField:measure.baseField,baseItem:measure.baseItem,numberFormatId:measure.numberFormatId??0,
@@ -64,9 +66,17 @@ function locate(ast,request,scope) {
   const grouped=cache.fields.filter(field=>field.group);
   const first=grouped[0];
   if(scope&&first||grouped.length>1||first&&(first.group.base!==first.index||first.group.parent!==undefined
-      ||!pivotDateUnits.has(first.group.range?.kind)||first.group.members.length))
+      ||!pivotDateUnits.has(first.group.range?.kind)&&first.group.range?.kind!=='range'&&!first.group.members.length))
     return {error:'This pivot cache uses an unsupported native grouping layout'};
-  const grouping=first?{field:first.index,unit:first.group.range.kind}:null;
+  let grouping=null;
+  if(first){
+    const g=first.group;
+    if(g.members.length){
+      const index=g.members.find(i=>g.members.indexOf(i)!==g.members.lastIndexOf(i));
+      if(index===undefined)return {error:'无法识别离散分组成员。'};
+      grouping={field:first.index,unit:'selection',name:g.items[index],members:first.sharedItems.filter((_,i)=>g.members[i]===index).map(String)};
+    }else grouping={field:first.index,unit:g.range.kind,...(g.range.kind==='range'?{start:g.range.start,end:g.range.end,interval:g.range.interval}:{})};
+  }
   const dateFields=findPivotDateFields(source,bounds(cache.source.reference),cache.fields);
   const related=catalog.pivotTables.filter(item=>item.cacheId===cache.cacheId&&(!item.cachePartPath||item.cachePartPath===cache.partPath)
     &&(!scope||scope.pivots.has(item.id)));
@@ -77,7 +87,7 @@ function locate(ast,request,scope) {
     const authorship=catalog?.pivotLinks;
     const chart=authorship?.charts.some(link=>link.worksheetPivot&&link.name?.toLowerCase()===view.name.toLowerCase());
     const interactive=[...(authorship?.slicers??[]),...(authorship?.timelines??[])]
-      .some(link=>link.partPath!==scope?.controlPart&&link.references.some(reference=>reference.name.toLowerCase()===view.name.toLowerCase()));
+      .some(link=>link.partPath!==scope?.controlPart&&!scope?.controls?.some(c=>c.partPath===link.partPath)&&link.references.some(reference=>reference.name.toLowerCase()===view.name.toLowerCase()));
     if(!destination||destination.protection?.sheet||!view.location||view.rowAxis.fields.length!==1||view.columnAxis.fields.length>1
         ||view.pageFields.length>1||view.dataFields.length!==1||!totals.has(measure?.subtotal)||!displays.has(measure.showDataAs)
         ||scope&&![...view.rowAxis.fields,...view.columnAxis.fields].includes(scope.field)
@@ -127,6 +137,14 @@ function fieldFilterContext(ast,request) {
   }));
   const controls=(report.catalog.pivotLinks?.slicers??[]).filter(link=>link.kind==='tabular'
     &&link.extensionCacheId===cache.extensionCacheId&&link.references.some(ref=>ref.name.toLowerCase()===table.name.toLowerCase()));
+  if(!hierarchy){
+    for(const control of controls){
+      const field=cache.fields.find(f=>f.name.toLowerCase()===control.field.toLowerCase());
+      if(!field||axisSelections.has(field.index))continue;
+      fields.push(field);
+      axisSelections.set(field.index,new Set(control.items.filter(i=>i.selected).map(i=>i.index)));
+    }
+  }
   const timeline=cache.timelineData && fields.length===1 && report.catalog.pivotLinks?.timelines.find(link=>
     link.singleRange && link.bounds && link.views.length && link.extensionCacheId===cache.extensionCacheId
       && link.field===fields[0].name && link.references.some(ref=>ref.name.toLowerCase()===table.name.toLowerCase()));
@@ -211,8 +229,8 @@ export function planXlsxPivotRevision(ast,command,scope) {
     if(!refresh||scope||typeof command.sourceRange!=='string'||cache.source.definedName)
       throw new Error('只能在工作表区域型缓存的完整刷新中调整源行数');
     const prior=bounds(reference),next=bounds(command.sourceRange);
-    if(!next||!prior||next.start.row!==prior.start.row||next.start.column!==prior.start.column||
-      next.end.column!==prior.end.column||next.end.row<=prior.start.row)
+    if(!next||!prior||next.end.column-next.start.column!==prior.end.column-prior.start.column||next.end.row<=next.start.row||
+      (!command.isolate&&(next.start.row!==prior.start.row||next.start.column!==prior.start.column)))
       throw new Error('调整透视源时请保留原表头、全部字段和至少一行数据');
     reference=next.reference;
   }
@@ -221,13 +239,15 @@ export function planXlsxPivotRevision(ast,command,scope) {
     throw new Error('The current source header row does not match this shared cache');
   if(data.records.some(record=>record.length!==data.headers.length)) throw new Error('The pivot cache records no longer match the source fields');
   const settings=refresh||command.grouping===undefined?currentGroup:command.grouping;
-  if(settings&&(!dateFields.includes(settings.field)||!pivotDateUnits.has(settings.unit)))
+  const custom=['selection','range'].includes(settings?.unit);
+  if(custom&&!table.rowAxis.fields.includes(settings.field))throw Error('请先选择行标签。');
+  if(settings&&!custom&&(!dateFields.includes(settings.field)||!pivotDateUnits.has(settings.unit)))
     throw new Error('Select a date field with valid calendar entries');
   const dated=new Set(cache.fields.flatMap(field=>field.sharedItemTypes?.includes('d')?[field.index]:[]));
-  if(settings)dated.add(settings.field);
+  if(settings&&!custom)dated.add(settings.field);
   const dateSystem=ast.workbook.properties.dateSystem??'1900';
   for(const row of data.records) for(const index of dated) row[index]=pivotDateValue(row[index],dateSystem);
-  const grouping=settings&&planPivotDateGrouping(settings.field,settings.unit,data.records);
+  const grouping=custom?planMemberGroup(settings,data.records):settings&&planPivotDateGrouping(settings.field,settings.unit,data.records);
   const cacheIndex=(field,value)=>{
     const raw=value.kind==='error'?value:value.kind==='blank'?null:value.value;
     const index=cache.fields[field].sharedItems.findIndex(item=>Object.is(item,raw)||
@@ -239,11 +259,13 @@ export function planXlsxPivotRevision(ast,command,scope) {
   const filters=axisSelections&&[...axisSelections].filter(([field,items])=>items.size!==cache.fields[field].sharedItems.length);
   const include=filters ? row=>filters.every(([field,items])=>items.has(cacheIndex(field,row[field]))) : scope?.includes;
   const narrowed=include ? {...data,records:data.records.filter(include)} : data;
-  const plans=reports.map(report=>{
+  const isolated=!!(refresh&&command.isolate&&command.sourceRange&&reference!==cache.source.reference&&reports.length>1);
+  const plans=reports.filter(report=>!isolated||report.table.id===table.id).map(report=>{
     const pivot=report.table;
     const changed=!scope&&!refresh&&pivot.id===table.id;
     const previous=bounds(pivot.location.reference);
-    const destination=formatXlsxCellReference(previous.start);
+    if(changed&&command.destination&&pivot.pageFields.length)throw new Error('移动前请先移除报表筛选字段。');
+    const destination=changed&&command.destination?formatXlsxCellReference(parseXlsxCellReference(command.destination)):formatXlsxCellReference(previous.start);
     const selectors={
       rowField:changed?command.rowField:pivot.rowAxis.fields[0],
       columnField:changed?command.columnField:pivot.columnAxis.fields[0]??null,
@@ -306,5 +328,6 @@ export function planXlsxPivotRevision(ast,command,scope) {
     if(plans.slice(0,index).some(other=>other.sheetId===plan.sheetId&&intersect(other.range,plan.range)))
       throw new Error('Updated PivotTables would overlap');
   }
-  return {cache,plans,preserveCache:Boolean(scope)};
+  const newCacheId=isolated?Math.max(0,...ast.workbook.advancedData.pivotCacheDefinitions.map(c=>c.cacheId??0))+1:undefined;
+  return {cache,plans,newCacheId,preserveCache:Boolean(scope)};
 }

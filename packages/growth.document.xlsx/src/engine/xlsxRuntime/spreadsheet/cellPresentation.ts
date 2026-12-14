@@ -278,6 +278,8 @@ export function previewCellStyle(style, numberFormatEvaluation) {
         locked: style.protection.locked !== false,
         formulaHidden: style.protection.hidden === true,
         fontVerticalAlign: style.font.verticalAlignment,
+        underlineStyle: style.font.underline,
+        horizontalMode: style.alignment.horizontal,
         ...(style.alignment.horizontal ? { textAlign: alignmentToCss(style.alignment.horizontal) } : {}),
         ...(style.alignment.vertical ? { verticalAlign: style.alignment.vertical === 'center' ? 'middle' : style.alignment.vertical } : {}),
         whiteSpace: style.alignment.wrapText ? 'pre-wrap' : 'nowrap',

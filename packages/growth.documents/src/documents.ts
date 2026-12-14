@@ -1063,9 +1063,17 @@ export class Documents {
     if (nested.some(item => item && typeof item === 'object' && item.kind === 'workbook.importWorksheet')) {
       throw new Error('请选择要跨文件复制的现有工作表。');
     }
-    const proposed = supplied.kind === 'word.mergeComparison'
+    let proposed = supplied.kind === 'word.mergeComparison'
       ? record((await this.compareDocx(entry, supplied, true)).content, 'DOCX 比对合并命令')
       : supplied.kind === 'workbook.copyWorksheetFrom' ? await this.copyWorkbookSheet(entry,supplied) : supplied;
+    if (entry.format==='xlsx' && supplied.kind==='document.batch' &&
+        nested.some(item=>item?.kind==='workbook.copyWorksheetFrom')) {
+      const commands:Fields[]=[];
+      for(const item of nested)commands.push(item?.kind==='workbook.copyWorksheetFrom'
+        ?await this.copyWorkbookSheet(entry,item,nested.filter(other=>
+          other?.kind==='workbook.copyWorksheetFrom'&&other.sourceId===item.sourceId&&other.sourceRevision===item.sourceRevision)):item);
+      proposed={...supplied,commands};
+    }
     if (entry.format === 'docx') return withWordCommandDates(proposed);
     if (entry.format === 'xlsx' && proposed.kind === 'document.batch') return { ...proposed, revisionIdentity: {
       guid: '{' + randomUUID().toUpperCase() + '}', dateTime: now(), author: 'mokrew',
@@ -1115,8 +1123,11 @@ export class Documents {
       }
       // The transfer may have awaited another provider. Verify both
       // endpoints again immediately before publishing the destination.
-      if (entry.format==='xlsx' && change.kind==='workbook.importWorksheet') {
-        const request=record(args.command,'复制工作表');
+      const suppliedEdit=entry.format==='xlsx'?record(args.command,'工作簿命令'):undefined;
+      const transfers:Fields[]=suppliedEdit?.kind==='document.batch'&&Array.isArray(suppliedEdit.commands)?
+        suppliedEdit.commands.filter(item=>item?.kind==='workbook.copyWorksheetFrom'):
+        suppliedEdit?.kind==='workbook.copyWorksheetFrom'?[suppliedEdit]:[];
+      for(const request of transfers){
         const from=this.get(string(request.sourceId,'来源工作簿 ID'));
         if (from.revision!==request.sourceRevision || from.sessionId!==entry.sessionId ||
             from.workspaceId!==entry.workspaceId || from.homeWorkspaceId!==entry.homeWorkspaceId ||
@@ -1181,7 +1192,7 @@ export class Documents {
     return xlsxChange ? {...updated,xlsxChange} : updated;
   }
 
-  private async copyWorkbookSheet(destination: DocumentEntry, command: Fields): Promise<Fields> {
+  private async copyWorkbookSheet(destination: DocumentEntry, command: Fields, group:Fields[]=[]): Promise<Fields> {
     const source = this.get(string(command.sourceId,'来源工作簿 ID'));
     const sheet = string(command.sheetId,'来源工作表 ID');
     if (source.id===destination.id || source.format!=='xlsx' || destination.format!=='xlsx' || source.workspaceId!==destination.workspaceId
@@ -1190,7 +1201,8 @@ export class Documents {
     }
     if (command.sourceRevision!==source.revision) throw new Error('来源工作簿已更改，请重新开始复制。');
     const provider = await this.engine(source);
-    const transfer = await provider.project(source.id,{ view:'sheet-copy-package',sheet });
+    const peers=group.filter(member=>member.sheetId!==sheet).map(member=>({sheet:member.sheetId,name:member.name}));
+    const transfer = await provider.project(source.id,{ view:'sheet-copy-package',sheet,peers });
     if (this.get(source.id).revision!==source.revision || this.get(destination.id).revision!==destination.revision) {
       throw new Error('工作簿在复制期间已更改，请重新开始复制。');
     }

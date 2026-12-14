@@ -4,7 +4,7 @@ import type { ChartHitList } from './office-chart-hit.js';
 
 type Fields = Record<string, unknown>;
 type Trendline = { type: string; displayEquation: boolean; equationLabel?: string; intercept?: number };
-export type ChartSeries = { fillColor?:string; pointColor?:(i:number)=>string; index: number; label: string; labels: string[]; values: number[]; coordinates: unknown[]; mode?: string;
+export type ChartSeries = { lineColor?:string;fillColor?:string; pointColor?:(i:number)=>string; index: number; label: string; labels: string[]; values: number[]; coordinates: unknown[]; mode?: string;
   trendlines: Trendline[]; axisIds: unknown[]; errors: Fields[]; dataLabels: Fields };
 
 export function readChartTrendlines(value: unknown): Trendline[] {

@@ -52,7 +52,7 @@ export async function checkXlsxSpelling({openOffice,reopenSavedOffice,saveDocume
   await wait(issue('teh'),'the real dictionary flags teh inside B4');
   await wait(suggestion('the'),'macOS suggests the for teh');
   assert.equal(await evaluate(`${ui(dialog+' header small')}.textContent.trim()`),'B4:B8');
-  assert.match(await evaluate(`${ui(dialog+' [data-spelling-status]')}.textContent`),/2 个纯文本单元格.*2 处/u);
+  assert.match(await evaluate(`${ui(dialog+' [data-spelling-status]')}.textContent`),/2 处文本.*2 处/u);
   await clickReady(button('下一处')+':not(:disabled)','move to the next spelling finding');
   await wait(issue('recieve'),'the real dictionary flags recieve in B5');
   await wait(suggestion('receive'),'macOS suggests receive');

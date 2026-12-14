@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/wordDrawing.mjs
+import { chart2012,importNativeChartFilter } from './chartFilter.js';
+import { textParagraphs } from './worksheetDrawingSource.js';
 import { getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 const CHART_PLOTS = new Map([
@@ -43,34 +45,52 @@ export function parseWordChartContent(pkg, partPath) {
         return parseChartExContent(root);
     }
     const chart = firstDescendant(root, 'chart') ?? root;
-    const plotArea = firstDescendant(chart, 'plotArea');
-    const plots = childElements(plotArea)
-        .filter((element) => CHART_PLOTS.has(element.name.localName))
-        .map(parseChartPlot);
+    let plotArea = firstDescendant(chart, 'plotArea');
+    const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
+    const hidden=firstChild(mask,'hidden');
+    let native;
+    if(!hidden&&plotArea&&(descendants(plotArea,'ser').some(n=>n.name.namespaceUri===chart2012)||
+        descendants(plotArea,'fullRef').some(n=>n.name.namespaceUri===chart2012))){
+        plotArea=structuredClone(plotArea);
+        native=importNativeChartFilter(plotArea);
+    }
+    const sources=childElements(hidden,'source');
+    const plots = childElements(plotArea).flatMap((element,index)=>{
+        if(!CHART_PLOTS.has(element.name.localName))return [];
+        const source=sources.find(s=>s.name.namespaceUri===hidden.name.namespaceUri&&Number(getOoxmlAttribute(s,'','plot'))===index
+            &&getOoxmlAttribute(s,'','kind')===element.name.localName);
+        const original=childElements(source,'ser');
+        return [parseChartPlot(original.length?{...element,children:[
+            ...element.children.filter(n=>n.name?.localName!=='ser'),...original,
+        ]}:element)];
+    });
     const axes = childElements(plotArea)
         .filter((element) => AXIS_TYPES.has(element.name.localName))
         .map(parseChartAxis);
     const title = drawingText(firstChild(chart, 'title'));
     const titleSource = chartTextSource(firstChild(chart, 'title'));
+    const titleRich=firstChild(firstChild(firstChild(chart,'title'),'tx'),'rich');
     const builtInStyle = integerValue(firstChild(root, 'style'));
     const legendElement = firstChild(chart, 'legend');
     const legendPosition = chartLegendPosition(valueOf(firstChild(legendElement, 'legendPos')));
     const legendOverlay = booleanValue(firstChild(legendElement, 'overlay'));
-    const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
-    const hidden=firstChild(mask,'hidden');
     const indices=key=>(getOoxmlAttribute(hidden,'',key)||'').split(' ').filter(v=>/^\d{1,5}$/u.test(v)).map(Number);
     const plotVisibleOnly = booleanValue(firstChild(chart, 'plotVisOnly'));
     const displayBlanksAs = valueOf(firstChild(chart, 'dispBlanksAs'));
     const pivotSource = textValue(firstChild(firstChild(root, 'pivotSource'), 'name'));
     return {
         format: 'classic',
-        ...(hidden?{hiddenCategories:indices('categories'),hiddenSeries:indices('series')}:{}),
+        ...(hidden?{hiddenCategories:indices('categories'),hiddenSeries:indices('series')}:native&&{...native,pointIndicesAreVisible:true}),
         ...(title ? { title } : {}),
+        ...(titleRich?{titleParagraphs:textParagraphs(titleRich)}:{}),
         ...(titleSource ? { titleSource } : {}),
+        ...(firstChild(plotArea,'dTable')?{dataTable:true}:{}),
+        elementAppearance:{chart:chartColors(root),plot:chartColors(plotArea),title:chartColors(firstChild(chart,'title')),legend:chartColors(legendElement)},
         ...(builtInStyle !== undefined ? { builtInStyle } : {}),
         plots,
         axes,
         ...(pivotSource ? { pivotSource } : {}),
+        ...(firstChild(legendElement,'legendEntry')?{explicitLegendEntries:true}:{}),
         ...(legendElement ? {
             legend: {
                 ...(legendPosition ? { position: legendPosition } : {}),
@@ -319,6 +339,10 @@ function parseChartPlot(element) {
             : {}),
         ...(grouping ? { grouping } : {}),
         ...(scatterStyle ? { scatterStyle } : {}),
+        ...(firstChild(element,'marker')?{markers:booleanValue(firstChild(element,'marker'))}:{}),
+        ...(firstChild(element,'ofPieType')?{pieVariant:valueOf(firstChild(element,'ofPieType'))}:{}),
+        ...(element.name.localName==='pie3DChart'?{pieVariant:'3d'}:{}),
+        ...Object.fromEntries(['dropLines','hiLowLines','upDownBars'].filter(key=>firstChild(element,key)).map(key=>[key,true])),
         ...(radarStyle ? { radarStyle } : {}),
         ...(holeSize === undefined ? {} : { holeSize }),
         ...(firstSliceAngle === undefined ? {} : { firstSliceAngle }),
@@ -423,6 +447,7 @@ function parseChartAxis(element) {
     return {
         id,
         ...(booleanValue(firstChild(element, 'delete')) === true ? { hidden: true } : {}),
+        majorGridlines:Boolean(firstChild(element,'majorGridlines')),
         type: AXIS_TYPES.get(element.name.localName) ?? 'value',
         ...(position ? { position } : {}),
         ...(title ? { title } : {}),

@@ -413,6 +413,8 @@ function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
             name,
             scope,
             formula: elementText(element),
+            ...(getOoxmlAttribute(element, undefined, 'comment')!==undefined &&
+                {comment:getOoxmlAttribute(element,undefined,'comment')}),
             hidden: parseBooleanAttribute(element, 'hidden', false),
             type: name === '_xlnm.Print_Area'
                 ? 'printArea'

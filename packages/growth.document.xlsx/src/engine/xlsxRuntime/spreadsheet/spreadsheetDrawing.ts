@@ -58,6 +58,15 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
     const identities = new Set();
     const identityNamespace = root.name.namespaceUri === OOXML_NAMESPACE.spreadsheetDrawing
         ? OOXML_NAMESPACE.drawingml : OOXML_NAMESPACE.strictDrawingml;
+    let thumbnailBytes=0;
+    const textImage=id=>{
+        const rel=drawingRelationships.find(item=>item.id===id&&item.targetMode==='Internal'&&item.type===context.documentRelationshipNamespace+'/image');
+        const bytes=rel&&entries.get(rel.resolvedTarget);
+        const mime=rel&&getMimeTypeByPartPath(rel.resolvedTarget);
+        if(!bytes||!['image/png','image/jpeg','image/gif','image/webp'].includes(mime)||thumbnailBytes+bytes.length>4_194_304)return;
+        thumbnailBytes+=bytes.length;
+        return 'data:'+mime+';base64,'+Buffer.from(bytes).toString('base64');
+    };
     const anchors = childOoxmlElements(root).map((anchor, index) => {
         if (!isSpreadsheetDrawing(anchor.name.namespaceUri)
             || !['twoCellAnchor', 'oneCellAnchor', 'absoluteAnchor'].includes(anchor.name.localName))
@@ -89,12 +98,12 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
             drawingPartPath: partPath,
         };
         if (top?.name.localName === 'grpSp')
-            return Object.freeze({ ...common, kind: 'group', tree: readWorksheetShapeTree(top) });
+            return Object.freeze({ ...common, kind: 'group', tree: readWorksheetShapeTree(top,textImage) });
         const control=controls.get(String(numericId));
-        if (control) return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top)} : {}) });
+        if (control) return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage)} : {}) });
         const blip = findOoxmlElements(anchor, drawingNamespace(anchor), 'blip')[0];
         const chart = findOoxmlElements(anchor, chartNamespace(anchor), 'chart')[0];
-        if (blip) {
+        if (blip&&top?.name.localName!=='sp') {
             const imageRelationshipId = getOoxmlAttribute(blip, context.relationshipAttributeNamespace, 'embed')
                 ?? getOoxmlAttribute(blip, context.relationshipAttributeNamespace, 'link');
             const imageRelationship = drawingRelationships.find(({ id }) => id === imageRelationshipId);
@@ -131,16 +140,35 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         }
         const slicer = findOoxmlElements(anchor, slicerDrawingNamespace, 'slicer')[0];
         const slicerName = getOoxmlAttribute(slicer, '', 'name');
-        if (slicerName)
+        if (slicerName) {
+            // WPS rewrites absolute slicers as editAs="absolute" with two
+            // markers. The fallback transform retains the physical size even
+            // if the grid's font metrics differ between applications.
+            if(common.anchor.kind==='twoCell'&&getOoxmlAttribute(anchor,'','editAs')==='absolute'){
+                const transform=findOoxmlElements(anchor,identityNamespace,'xfrm').find(n=>{
+                    const extent=firstOoxmlElement(n,identityNamespace,'ext');
+                    return Number(getOoxmlAttribute(extent,'','cx'))>0 && Number(getOoxmlAttribute(extent,'','cy'))>0;
+                });
+                if(transform){
+                    const pos=firstOoxmlElement(transform,identityNamespace,'off');
+                    const size=firstOoxmlElement(transform,identityNamespace,'ext');
+                    const [x,y,width,height]=[[pos,'x'],[pos,'y'],[size,'cx'],[size,'cy']]
+                        .map(([node,key])=>Number(getOoxmlAttribute(node,'',key)));
+                    if([x,y,width,height].every(v=>Number.isSafeInteger(v)&&v>=0))
+                        common.anchor=Object.freeze({kind:'absolute',x:emuPixels(x),y:emuPixels(y),
+                            width:emuPixels(width),height:emuPixels(height)});
+                }
+            }
             return Object.freeze({ ...common, kind: 'slicer', slicerName });
+        }
         const shape = top?.name.localName === 'sp' || top?.name.localName === 'cxnSp' ? top
             : findOoxmlElements(anchor, anchor.name.namespaceUri, 'sp')[0];
         const timeline = findOoxmlElements(anchor,timelineDrawingNamespace,'timeslicer')[0];
         const timelineName=getOoxmlAttribute(timeline,'','name');
         if(timelineName) return Object.freeze({...common,kind:'timeline',timelineName,
-            ...(shape?{tree:readWorksheetShapeTree(shape)}:{})});
+            ...(shape?{tree:readWorksheetShapeTree(shape,textImage)}:{})});
         if (shape)
-            return Object.freeze({ ...common, kind: 'shape', tree: readWorksheetShapeTree(shape) });
+            return Object.freeze({ ...common, kind: 'shape', tree: readWorksheetShapeTree(shape,textImage) });
         return Object.freeze({ ...common, kind: 'unknown' });
     });
     return Object.freeze(anchors);

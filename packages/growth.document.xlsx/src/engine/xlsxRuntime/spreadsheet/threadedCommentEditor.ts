@@ -104,6 +104,32 @@ export function applyXlsxCopyThreadEdit(entries, { source, sourceNote, destinati
     parseXlsxWorksheetModel(entries, destinationSheetId);
 }
 
+export function applyXlsxSetThreadedCommentTextEdit(entries,edit) {
+    const before=snapshotXlsxPartState(entries);
+    const context=reviewContext(entries,edit.sheetId);
+    const target=context.model.threadedComments.find(m=>m.id.toUpperCase()===String(edit.commentId).toUpperCase());
+    if(!target)throw new Error('The selected comment is no longer available');
+    if(typeof edit.text!=='string'||!edit.text.trim()||edit.text.length>32767||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(edit.text))
+        throw new TypeError('Invalid comment text');
+    if(target.text===edit.text)return Object.freeze([]);
+    const document=readXlsxPartTree(entries,target.partPath);
+    const root=document.children.find(node=>node.kind==='element');
+    const node=childOoxmlElements(root,XLSX_THREADED_COMMENTS_NAMESPACE,'threadedComment')
+        .find(el=>getOoxmlAttribute(el,undefined,'id')===target.id);
+    const original=childOoxmlElements(node,XLSX_THREADED_COMMENTS_NAMESPACE,'text')[0];
+    if(original)original.children=[{kind:'text',value:edit.text}];
+    else node.children.unshift(textElement(node.name.prefix,'text',edit.text));
+    // Offsets in an existing mention list refer to the old message.
+    node.children=node.children.filter(n=>n.kind!=='element'||n.name.namespaceUri!==XLSX_THREADED_COMMENTS_NAMESPACE||n.name.localName!=='mentions');
+    writeXlsxPartTree(entries,target.partPath,document);
+    if(!target.parentId){
+        const legacy=context.model.comments.find(c=>xlsxThreadPlaceholderId(c.author.name)===target.id.toUpperCase());
+        if(legacy)applyXlsxSetCommentEdit(entries,{sheetId:edit.sheetId,cell:legacy.reference,author:legacy.author.name,
+            text:{kind:'plain',text:(target.author.displayName+': '+edit.text).slice(0,32767)}},target.id.toUpperCase());
+    }
+    parseXlsxWorksheetModel(entries,edit.sheetId);
+    return Object.freeze(diffXlsxPartState(before,entries));
+}
 export function applyXlsxSetThreadedCommentDoneEdit(entries, edit) {
     if (typeof edit.done !== 'boolean') throw new TypeError('XLSX threaded comment status must be a boolean');
     const before = snapshotXlsxPartState(entries);

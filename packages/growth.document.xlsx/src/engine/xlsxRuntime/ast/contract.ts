@@ -8,8 +8,8 @@ const additions = [
   'sheet.editFormulaGroup','sheet.filterPivotField','sheet.filterPivotSlicer','sheet.filterPivotTimeline',
   'sheet.insertPivotSlicer','sheet.insertTableSlicer','sheet.editSlicer','sheet.manageStructuredTable','sheet.recalculate','sheet.refreshPivotCache',
   'sheet.revisePivotFields','sheet.saveWhatIfScenario','sheet.setAutoFilterColumn',
-  'sheet.setPivotGroupCollapsed','sheet.setQueryTableRange','workbook.captureRtd','workbook.moveDefinedNameScope',
-  'workbook.refreshLinkedWorkbook','workbook.replaceLinkedWorkbook','workbook.setThemeColors','workbook.copyWorksheetFrom',
+  'sheet.setPivotCalculation','sheet.setPivotConnections','sheet.setPivotOptions','sheet.setPivotGroupCollapsed','sheet.setQueryTableRange','workbook.captureRtd','workbook.moveDefinedNameScope',
+  'workbook.refreshLinkedWorkbook','workbook.replaceLinkedWorkbook','workbook.setThemeColors','workbook.setFinal','workbook.copyWorksheetFrom',
 ];
 
 // A source anchor is provenance, never a second mutable representation.
@@ -35,7 +35,7 @@ export function commandReadPolicy(kind:string) {
   if (['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(kind)) return 'replace' as const;
   if (['sheet.sortRange','sheet.filterRange','sheet.removeDuplicates','sheet.textToColumns',
     'sheet.setAutoFilterColumn','sheet.categorizedSubtotal','sheet.consolidateRanges','sheet.createPivotTable',
-    'sheet.refreshPivotCache','sheet.revisePivotFields','sheet.filterPivotField','sheet.filterPivotSlicer','sheet.filterPivotTimeline'].includes(kind)) return 'current' as const;
+    'sheet.refreshPivotCache','sheet.setPivotCalculation','sheet.revisePivotFields','sheet.filterPivotField','sheet.filterPivotSlicer','sheet.filterPivotTimeline'].includes(kind)) return 'current' as const;
   if (['sheet.copyCell','sheet.copyRange'].includes(kind)) return 'by-paste-mode' as const;
   if (['sheet.recalculate','workbook.recalculate','workbook.captureRtd'].includes(kind)) return 'recompute' as const;
   return 'checkpoint' as const;

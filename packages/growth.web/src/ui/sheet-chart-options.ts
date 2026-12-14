@@ -24,15 +24,16 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
   panel.setAttribute('aria-label',title);
   const controls=element('div','sheet-chart-fields');
   const sample=element('div','sheet-chart-sample');
+  const dismiss=()=>mode==='format'?panel.remove():app.popups.close();
   const ok=button(label('确定','OK'),()=>{
     if(ok.disabled)return;
     app.act(async()=>{
       ok.disabled=true;
-      try{if(changes.length)await send(changes);if(panel.isConnected)app.popups.close()}
+      try{if(changes.length)await send(changes);if(panel.isConnected)dismiss()}
       finally{ok.disabled=false}
     });
   },undefined,'primary-button');
-  const cancel=button(label('取消','Cancel'),()=>app.popups.close(),undefined,'flat-button');
+  const cancel=button(label('取消','Cancel'),dismiss,undefined,'flat-button');
   const footer=element('div','actions');
   footer.append(cancel,ok);
   panel.append(element('strong','',title),controls,sample,footer);
@@ -61,7 +62,53 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     y.append(element('legend','',label('分类轴标签','Categories')));
     lists.append(x,y);
     controls.append(lists);
-    const seriesFields=series.map((s,i)=>check(stringValue(s.name)||String(i+1),!s.hidden,x));
+    const order=series.map((_,i)=>i);
+    const group=plots.flatMap((p,i)=>records(p.series).map(()=>i));
+    const canSort=!chart.pivotSource&&!chart.explicitLegendEntries&&chart.format!=='extended';
+    const entries=series.map((s,i)=>{
+      const row=element('div','sheet-chart-series-choice');
+      const name=stringValue(s.name)||String(i+1);
+      const option=check(name,!s.hidden,row);
+      const move=(step:number)=>{
+        const from=order.indexOf(i),to=from+step;
+        if(!canSort||to<0||to>=order.length||group[from]!==group[to])return;
+        order.splice(from,1);
+        order.splice(to,0,i);
+        showOrder();
+        refresh();
+        row.scrollIntoView({block:'nearest'});
+      };
+      const up=button(label('上移系列 ','Move series up ')+name,()=>move(-1),'arrow-up');
+      const down=button(label('下移系列 ','Move series down ')+name,()=>move(1),'arrow-down');
+      if(canSort&&series.length>1)row.append(up,down);
+      return {row,option,up,down};
+    });
+    const showOrder=()=>order.forEach((source,i)=>{
+      const {row,up,down}=entries[source]!;
+      up.disabled=group[i]!==group[i-1];
+      down.disabled=group[i]!==group[i+1];
+      x.append(row);
+    });
+    showOrder();
+    const seriesFields=entries.map(entry=>entry.option);
+    const editBox=element('details','sheet-chart-series-editor');
+    editBox.append(element('summary','',label('逐系列编辑','Edit series')));
+    const inputs=series.map((s,i)=>{
+      const box=element('div','sheet-chart-series-fields');
+      const caption=label('系列 ','Series ')+(i+1);
+      const name=input(caption+label(' 名称',' name'),stringValue(s.name));
+      const x=input(caption+label(' 分类区域',' categories'),stringValue(s.categoryFormula??s.xFormula));
+      const y=input(caption+label(' 数值区域',' values'),stringValue(s.valueFormula??s.yFormula));
+      const hasRanges=Boolean(x.value&&y.value);
+      x.disabled=y.disabled=!hasRanges;
+      for(const c of [name,x,y]){
+        c.setAttribute('aria-label',c.placeholder);
+        box.append(field(c.placeholder,c));
+      }
+      editBox.append(box);
+      return {name,x,y,hasRanges};
+    });
+    controls.append(editBox);
     const hidden=Array.isArray(chart.hiddenCategories)?chart.hiddenCategories:[];
     const indices:number[]=Array.isArray(first.availableIndices)?first.availableIndices:[];
     const categories=Array.isArray(first.rawCategories)?first.rawCategories:[];
@@ -69,6 +116,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     const refresh=()=>{
       const replace=reference!==ref.value||byRow.checked!==rows||header.checked;
       x.disabled=y.disabled=replace;
+      editBox.hidden=replace;
       if(replace){
         const area=sheetRange(ref.value.trim().replace(/^=/u,''));
         ok.disabled=!area||area.start.column===area.end.column;
@@ -79,24 +127,54 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       const removed=series.filter((s,i)=>!seriesFields[i]?.checked).map(s=>s.index);
       const mask=[...hidden.filter(n=>!indices.includes(n)),...indices.filter((n,i)=>!categoryFields[i]?.checked)];
       ok.disabled=removed.length===series.length||indices.length>0&&indices.every(n=>mask.includes(n));
-      changes=[{kind:'setChartSelection',series:removed,categories:mask}];
-      render(mapSeries(item=>{
+      changes=[];
+      for(const [i,{name,x,y,hasRanges}] of inputs.entries()){
+        const original=series[i]!;
+        const delta:Fields={};
+        if(name.value!==stringValue(original.name))delta.seriesName=name.value;
+        if(hasRanges){
+          if(!x.value.trim()||!y.value.trim())ok.disabled=true;
+          if(x.value!==stringValue(original.categoryFormula??original.xFormula))delta.categoriesFormula=x.value.trim();
+          if(y.value!==stringValue(original.valueFormula??original.yFormula))delta.valuesFormula=y.value.trim();
+        }
+        if(Object.keys(delta).length)changes.push({kind:'updateChartSeries',seriesIndex:original.index,...delta});
+      }
+      const sorted=order.some((v,i)=>v!==i);
+      if(sorted||series.some((s,i)=>!!s.hidden===seriesFields[i]?.checked)||mask.length!==hidden.length||mask.some(i=>!hidden.includes(i)))
+        changes.push({kind:'setChartSelection',series:removed,categories:mask,
+          ...(sorted?{seriesOrder:order.map(i=>series[i]!.index)}:{})});
+      const preview=mapSeries(item=>{
         const at=indices.filter(i=>!mask.includes(i));
         const values=item.rawValues;
-        return {...item,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
+        return {...item,name:inputs[series.indexOf(item)]!.name.value,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
           values:Array.isArray(values)?at.map(i=>values[i]):item.values};
-      }));
+      });
+      const flat=preview.plots.flatMap(p=>p.series);
+      let at=0;
+      render({...preview,plots:preview.plots.map(p=>({...p,series:p.series.map(()=>flat[order[at++]!]!)}))});
     };
     controls.oninput=refresh;
     controls.onchange=refresh;
   }else if(mode==='styles'){
+    const gallery=element('div','sheet-chart-layouts');
+    controls.append(gallery);
+    for(let i=1;i<=12;i++){
+      const thumb=button(label('样式 ','Style ')+i,()=>{
+        changes=[{kind:'setChartElements',builtInStyle:i},...series.map(s=>({kind:'setChartAppearance',seriesIndex:s.index,reset:true}))];
+        render({...mapSeries(s=>({...s,fillColor:undefined,lineColor:undefined})),builtInStyle:i});
+        for(const other of gallery.children)other.setAttribute('aria-pressed',String(other===thumb));
+      },undefined,'flat-button');
+      thumb.dataset.chartStyle=String(i);
+      thumb.replaceChildren(renderOfficeChart({...mapSeries(s=>({...s,fillColor:undefined,lineColor:undefined})),builtInStyle:i}));
+      gallery.append(thumb);
+    }
     const sets=[['#4279b5','#d27645','#408370','#8a63a1'],['#166748','#4da474','#9ed5a0','#e2b64e'],
       ['#374d79','#739ad0','#eb8776','#f1c976'],['#583874','#ab7ab0','#eba970','#77b3a8']];
     sets.forEach((colors,i)=>{
       const swatch=button(i===0?label('重置系列颜色','Reset series colors'):label('配色 ','Palette ')+i,()=>{
         const color=(item:Fields)=>colors[series.indexOf(item)%colors.length]!;
-        changes=series.map(item=>({kind:'setChartAppearance',seriesIndex:item.index,color:color(item)}));
-        render(mapSeries(item=>({...item,fillColor:color(item)})));
+        changes=series.map(item=>({kind:'setChartAppearance',seriesIndex:item.index,...(i===0?{reset:true}:{color:color(item)})}));
+        render(mapSeries(item=>({...item,fillColor:i===0?undefined:color(item)})));
       },undefined,'sheet-chart-swatch');
       swatch.replaceChildren(...colors.map(color=>{const bar=element('i');bar.style.background=color;return bar}));
       controls.append(swatch);
@@ -108,60 +186,99 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       ['t',label('上方','Top')],['l',label('左侧','Left')]] as const)legend.add(new Option(name,v));
     const oldPosition=chart.legend?stringValue(object(chart.legend).position)[0]||'b':'none';
     legend.value=oldPosition;
-    const presets=element('div','actions');
+    const presets=element('div','sheet-chart-layouts');
+    let elementChanges:Fields|undefined;
     controls.append(presets,field(heading.placeholder,heading),field(label('图例位置','Legend position'),legend));
     const labels=check(label('显示数值标签','Show values'),object(first.dataLabels).showValue===true);
     labels.disabled=!plots.every(p=>['bar','line','area'].includes(stringValue(p.type))&&p.direction!=='bar');
     let changeLabels=false;
     const refresh=()=>{
       changes=[];
+      if(elementChanges)changes.push({kind:'setChartElements',...elementChanges});
       if(heading.value!==stringValue(chart.title))changes.push({kind:'setChartTitle',title:heading.value});
       if(legend.value!==oldPosition)changes.push({kind:'setChartLegend',position:legend.value});
       if(!labels.disabled&&changeLabels)changes.push(...series.map(s=>({kind:'setChartDataLabels',seriesIndex:s.index,position:'ctr',
         showValue:labels.checked,showCategory:object(s.dataLabels).showCategory===true})));
       const side=({b:'bottom',r:'right',t:'top',l:'left'} as Record<string,string>)[legend.value];
       render({...mapSeries(s=>!changeLabels?s:{...s,dataLabels:{...object(s.dataLabels),showValue:labels.checked,position:'ctr'}}),
-        title:heading.value,seriesLegend:!!side,legend:side?{position:side}:undefined});
+        ...previewLayout(elementChanges),title:heading.value,seriesLegend:!!side,legend:side?{position:side}:undefined});
     };
-    for(const [name,side,values] of [[label('标题与图例','Title and legend'),'b',false],
-      [label('右侧图例','Right legend'),'r',true],[label('仅标签','Labels only'),'none',true]] as const) {
+    function previewLayout(settings?:Fields){
+      if(!settings)return {};
+      return {dataTable:settings.dataTable,axes:records(chart.axes).map(a=>{
+        const k=a.position==='bottom'||a.position==='top'?'horizontal':'vertical';
+        return {...a,hidden:!settings[k],title:settings[k+'Title'],majorGridlines:settings[k+'Grid']};
+      })};
+    }
+    const graphName=stringValue(chart.title)||stringValue(drawing.name);
+    const layouts=[
+      ['r',true,false,true,true,0],['t',true,true,false,false,0],['b',true,false,true,true,0],
+      ['b',false,true,false,true,0],['none',true,false,true,true,2],['none',true,true,true,true,2],
+      ['r',false,false,true,true,3],['none',true,false,false,true,1],['r',true,false,true,true,3],
+      ['r',true,true,true,true,0],['r',false,false,true,true,0],
+    ] as const;
+    for(const [index,[side,showTitle,values,grid,visible,axes]] of layouts.entries()){
+      const settings=records(chart.axes).length?{horizontal:true,vertical:visible,verticalGrid:grid,horizontalGrid:false,
+        dataTable:index===4,horizontalTitle:axes%2?label('坐标轴标题','Axis title'):'',
+        verticalTitle:axes>1?label('坐标轴标题','Axis title'):''}:undefined;
+      const name=label('布局 ','Layout ')+(index+1);
       const preset=button(name,()=>{
-        heading.value=side==='none'?'':stringValue(chart.title)||stringValue(drawing.name);
+        heading.value=showTitle?graphName:'';
         legend.value=side;
         if(!labels.disabled){labels.checked=values;changeLabels=true}
+        elementChanges=settings;
+        for(const ctrl of presets.children)ctrl.setAttribute('aria-pressed',String(ctrl===preset));
         refresh();
-      });
-      preset.disabled=side==='none'&&labels.disabled;
+      },undefined,'flat-button');
+      const position=({b:'bottom',r:'right',t:'top',none:''} as const)[side];
+      preset.replaceChildren(renderOfficeChart({...mapSeries(s=>({...s,dataLabels:{...object(s.dataLabels),showValue:values}})),
+        ...previewLayout(settings),title:showTitle?graphName:'',legend:position?{position}:undefined,seriesLegend:!!position}));
+      preset.dataset.chartLayout=String(index+1);
       presets.append(preset);
     }
     labels.oninput=()=>{changeLabels=true};
     controls.oninput=refresh;
   }else{
     const point=typeof drawing.pointIndex==='number'?drawing.pointIndex:undefined;
-    const previous=point===undefined?scope:object(object(scope.pointColors)[String(point)]);
-    const fill=input(label('填充颜色','Fill color'),stringValue(previous.fillColor)||stringValue(scope.fillColor)||'#4279b5','color');
-    const line=input(label('线条颜色','Line color'),stringValue(previous.lineColor)||stringValue(scope.lineColor)||'#273443','color');
+    const elementKey=stringValue(drawing.partKind)||'chart';
+    const seriesMode=['series','point'].includes(elementKey);
+    const previous=!seriesMode?object(object(chart.elementAppearance)[elementKey]):point===undefined?scope:object(object(scope.pointColors)[String(point)]);
+    panel.classList.add('sheet-chart-format-panel');
+    panel.dataset.formatTarget=elementKey;
+    const fill=input(label('填充颜色','Fill color'),stringValue(previous.fillColor)||(seriesMode?stringValue(scope.fillColor):'')||'#4279b5','color');
+    const line=input(label('线条颜色','Line color'),stringValue(previous.lineColor)||(seriesMode?stringValue(scope.lineColor):'')||'#273443','color');
     const originalFill=fill.value,originalLine=line.value;
     controls.append(field(fill.placeholder,fill),field(line.placeholder,line));
     const shadow=check(label('效果 · 外部阴影','Effects · Outer shadow'),previous.shadow===true);
     const refresh=()=>{
       const style:Fields={};
-      const action={kind:'setChartAppearance',seriesIndex:numeric(scope.index),pointIndex:point};
+      const action={kind:'setChartAppearance',...(seriesMode?{seriesIndex:numeric(scope.index),pointIndex:point}:{element:elementKey})};
       changes=[];
       if(fill.value!==originalFill){style.fillColor=fill.value;changes.push({...action,color:fill.value})}
       if(line.value!==originalLine){style.lineColor=line.value;changes.push({...action,color:line.value,line:true})}
       if(shadow.checked!==(previous.shadow===true)){style.shadow=shadow.checked;changes.push({...action,shadow:shadow.checked})}
+      if(!seriesMode){
+        render({...chart,elementAppearance:{...object(chart.elementAppearance),[elementKey]:{...previous,...style}}});
+        return;
+      }
       render(mapSeries(s=>s.index!==scope.index?s:point===undefined?{...s,...style}:
         {...s,pointColors:{...object(s.pointColors),[point]:{...previous,...style}}}));
     };
     controls.oninput=refresh;
   }
-  app.popups.open(anchor,panel);
+  if(mode!=='format'){app.popups.open(anchor,panel);return}
+  const workspace=anchor.closest('.document-ribbon')?.parentElement?.querySelector('.office-workspace');
+  if(!workspace)return;
+  workspace.querySelector('.sheet-chart-format-panel')?.remove();
+  panel.setAttribute('role','complementary');
+  panel.onkeydown=event=>{if(event.key==='Escape'){event.stopPropagation();dismiss();anchor.focus()}};
+  workspace.append(panel);
+  cancel.focus({preventScroll:true});
 }
 
 
 export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet:string;range:string},sheetName:string,
-  initial:string,types:[string,string][],read:(query:Fields)=>Promise<Fields>,send:(settings:Fields)=>Promise<unknown>){
+  initial:string,types:[string,string][],read:(query:Fields)=>Promise<Fields>,send:(settings:Fields)=>Promise<unknown>,theme:Fields={}){
   const area=sheetRange(selection.range);
   if(!area)return;
   const {start,end}=area;
@@ -174,6 +291,24 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   types.forEach(([id,label])=>type.add(new Option(label,id)));
   type.value=initial;
   const header=input(text('首行是标题','First row is header'),'','checkbox');
+  const byRow=input(text('按行绘制系列','Series in rows'),'','checkbox');
+  const variant=element('select');
+  const subtypes:Record<string,[string,string,string][]>={
+    bar:[['clustered','簇状柱形图','Clustered'],['stacked','堆积柱形图','Stacked'],['percentStacked','百分比堆积柱形图','100% stacked']],
+    line:[['standard','折线图','Line'],['stacked','堆积折线图','Stacked'],['percentStacked','百分比堆积折线图','100% stacked'],
+      ['standardMarker','带数据标记的折线图','Line with markers'],['stackedMarker','带标记堆积折线图','Stacked with markers'],['percentStackedMarker','带标记百分比堆积折线图','100% stacked with markers']],
+    pie:[['standard','饼图','Pie'],['3d','三维饼图','3-D pie'],['pie','复合饼图','Pie of pie'],['bar','复合条饼图','Bar of pie'],['ring','圆环图','Doughnut']],
+    scatter:[['marker','仅带数据标记','Markers'],['smoothMarker','带平滑线和标记','Smooth lines and markers'],['smooth','带平滑线','Smooth lines'],
+      ['lineMarker','带直线和标记','Straight lines and markers'],['line','带直线','Straight lines']],
+  };
+  variant.setAttribute('aria-label',text('子类型','Subtype'));
+  const populate=()=>{
+    const list=subtypes[type.value]??[];
+    variant.replaceChildren(...list.map(([key,zh,en])=>new Option(text(zh,en),key)));
+    variant.disabled=!list.length;
+  };
+  type.addEventListener('input',populate);
+  populate();
   const labelColumn=input(text('首列为分类','First column contains categories'),'','checkbox');
   labelColumn.checked=start.column<end.column;
   labelColumn.disabled=start.column===end.column;
@@ -193,7 +328,8 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   },undefined,'primary-button');
   ok.disabled=true;
   const fields=element('div','sheet-chart-fields');
-  fields.append(field(type.getAttribute('aria-label')!,type),field(header.placeholder,header),field(labelColumn.placeholder,labelColumn),
+  fields.append(field(type.getAttribute('aria-label')!,type),field(variant.getAttribute('aria-label')!,variant),
+    field(byRow.placeholder,byRow),field(header.placeholder,header),field(labelColumn.placeholder,labelColumn),
     field(title.placeholder,title),field(target.placeholder,target),summary,sample,status);
   actions.append(button(text('取消','Cancel'),()=>app.popups.close()),ok);
   panel.append(fields,actions);
@@ -206,33 +342,50 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   function update(){
     const from=start.row+Number(header.checked);
     const col=start.column+Number(labelColumn.checked);
-    const range=(c:number)=>prefix+sheetColumn(c)+from+':'+sheetColumn(c)+end.row;
-    const stop=type.value==='pie'?col:end.column;
-    const categories=Array.from({length:lastRow-from+1},(_,i)=>labelColumn.checked?at(from+i,start.column)?.value:i+1);
-    const series=Array.from({length:stop-col+1},(_,i)=>{
-      const c=col+i;
-      const top=header.checked?String(at(start.row,c)?.value??'').trim():'';
-      return {name:top||sheetColumn(c),valuesFormula:range(c),categories,index:i,
-        values:categories.map((_,j)=>{const cell=at(j+from,c);return cell?.rawValue??cell?.value??null})};
+    const rows=byRow.checked;
+    const range=(i:number)=>prefix+(rows?sheetColumn(col)+i+':'+sheetColumn(end.column)+i:
+      sheetColumn(i)+from+':'+sheetColumn(i)+end.row);
+    const count=rows?end.row-from+1:end.column-col+1;
+    const pointCount=rows?end.column-col+1:end.row-from+1;
+    const plotted=type.value==='pie'?Math.min(1,count):Math.min(255,count);
+    const labels=rows?header.checked:labelColumn.checked;
+    const categoriesFormula=labels?range(rows?start.row:start.column):undefined;
+    const categories=Array.from({length:Math.min(32,pointCount)},(_,i)=>{
+      const cell=rows?at(start.row,col+i):at(from+i,start.column);
+      return labels?(cell?.rawValue??cell?.value):i+1;
+    });
+    const series=Array.from({length:Math.min(rows?lastRow-from+1:32,plotted)},(_,i)=>{
+      const pos=rows?from+i:col+i;
+      const name=rows?labelColumn.checked&&at(pos,start.column)?.value:header.checked&&at(start.row,pos)?.value;
+      const values=categories.map((_,j)=>{const cell=rows?at(pos,col+j):at(from+j,pos);return cell?.rawValue??cell?.value??null});
+      return {name:String(name||text('系列','Series')+(i+1)),valuesFormula:range(pos),categories,index:i,values,
+        ...(type.value==='scatter'?{xValues:categories,yValues:values}:{})};
     });
     const kind=type.value==='horizontalBar'?'bar':type.value;
-    const categoriesFormula=labelColumn.checked?range(start.column):undefined;
+    const sub=variant.value;
+    const settings:Fields=kind==='line'?{grouping:sub.replace('Marker',''),markers:sub.endsWith('Marker')}:
+      type.value==='bar'?{grouping:sub}:kind==='scatter'?{scatterStyle:sub}:kind==='pie'?{pieVariant:sub}:{};
     summary.textContent=text('分类 ','Categories ')+(categoriesFormula??text('自动编号','Automatic'))+'\n'+
       series.map(s=>s.name+'　'+s.valuesFormula).join('\n');
-    sample.replaceChildren(renderOfficeChart({title:title.value,legend:{position:'bottom'},seriesLegend:series.length>1,
-      plots:[{type:kind,direction:type.value==='horizontalBar'?'bar':'col',series}]}));
+    const plots=kind==='combo'?[{type:'bar',series:series.slice(0,1)},{type:'line',series:series.slice(1)}]:
+      [{type:kind,direction:type.value==='horizontalBar'?'bar':'col',series,...settings}];
+    sample.replaceChildren(renderOfficeChart({title:title.value,legend:{position:'bottom'},seriesLegend:series.length>1,plots},theme));
     const point=sheetAddress(target.value.trim().toUpperCase());
-    const invalid=!point;
-    status.textContent=invalid?text('请输入本表中的单元格地址。','Enter a cell on this sheet.'):
-      lastRow<end.row?text('预览显示前 32 行，插入时使用完整选区。','Preview shows 32 rows. Insert uses the whole selection.'):'';
-    ok.disabled=invalid;
+    const error=!point?text('请输入本表中的单元格地址。','Enter a cell on this sheet.'):
+      !series.length||!pointCount||plotted!==series.length?text('请选择 1 至 32 个系列。','Choose 1 to 32 series.'):
+      kind==='stock'&&count!==3?text('股价图需要最高价、最低价和收盘价三个系列。','Stock needs high, low and close.'):
+      kind==='combo'&&count!==2?text('组合图需要两个系列。','Combo needs two series.'):
+      kind==='scatter'&&(!labels||categories.some(v=>v==null||!Number.isFinite(Number(v))))?text('散点图需要数值型 X 轴。','Numeric X values required.'):'';
+    status.textContent=error||(kind==='pie'&&count>1?text('饼图仅绘制第一个系列。','Pie plots the first series.'):
+      pointCount>32?text('预览前 32 项，插入完整范围。','Previewing 32 items. Inserts the entire range.'):'');
+    ok.disabled=!!error;
     const specs=series.map(({name,valuesFormula})=>({name,valuesFormula}));
-    draft=!point?undefined:{name:title.value||type.selectedOptions[0]?.text,title:title.value,chartType:type.value,
+    draft=!point||error?undefined:{name:title.value||type.selectedOptions[0]?.text,title:title.value,chartType:type.value,...settings,
       categoriesFormula,valuesFormula:specs[0]!.valuesFormula,seriesName:specs[0]!.name,extraSeries:specs.slice(1),
       legend:specs.length>1,anchor:{kind:'oneCell',from:{row:point.row,column:point.column,rowOffset:0,columnOffset:0},width:360,height:220}};
   }
   void read({sheet:selection.sheet,rowStart:start.row,columnStart:start.column,rowCount:lastRow-start.row+1,
-    columnCount:end.column-start.column+1}).then(data=>{
+    columnCount:Math.min(255,end.column-start.column+1)}).then(data=>{
     if(!panel.isConnected)return;
     for(const row of records(data.rows))for(const cell of records(row.cells))cells.set(String(cell.ref),cell);
     const testColumn=start.column+Number(labelColumn.checked);
@@ -241,4 +394,38 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     fields.oninput=update;
     update();
   }).catch(error=>{status.textContent=String(error)});
+}
+
+/** Use the same series and cached values for both the preview and the portable PNG. */
+export async function dashboardSnapshot(sheet:string,range:string,type:string,read:(q:Fields)=>Promise<Fields>,theme:Fields){
+  const area=sheetRange(range);
+  if(!area||area.sheet)throw new Error('Invalid dashboard range');
+  const {start,end}=area,width=end.column-start.column+1,height=end.row-start.row+1;
+  if(width<2||height<2||width>33||width*height>10000)throw new Error('Select 2–33 columns with headers and up to 10,000 cells');
+  const cells=new Map<string,Fields>();
+  for(let offset=0;offset<height;offset+=200){
+    const data=await read({sheet,rowStart:start.row+offset,columnStart:start.column,rowCount:Math.min(200,height-offset),columnCount:width});
+    for(const row of records(data.rows))for(const c of records(row.cells))cells.set(String(c.ref),c);
+  }
+  const ref=(i:number,j:number)=>cells.get(sheetColumn(start.column+j)+(start.row+i));
+  const rows=Array.from({length:height-1},(_,i)=>i+1);
+  const categories=rows.map(r=>ref(r,0)?.value??'');
+  const images:HTMLCanvasElement[]=[];
+  for(let j=1;j<width;j++){
+    const values=rows.map(r=>{
+      const c=ref(r,j);
+      return c?.textKind==='number'||typeof c?.rawValue==='number'?Number(c.rawValue??c.value):null;
+    });
+    if(!values.some(v=>typeof v==='number'&&Number.isFinite(v)))continue;
+    const name=String(ref(0,j)?.value||sheetColumn(start.column+j));
+    const graph=renderOfficeChart({title:name,plots:[{type,direction:'col',series:[{name,index:0,values,categories}]}]},theme);
+    images.push(graph);
+  }
+  const canvas=element('canvas');
+  if(!images.length)throw new Error('No numeric columns');
+  canvas.width=480*Math.min(2,images.length);canvas.height=270*Math.ceil(images.length/2);
+  const ctx=canvas.getContext('2d')!;
+  ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
+  images.forEach((img,i)=>ctx.drawImage(img,(i%2)*480,Math.floor(i/2)*270,480,270));
+  return canvas;
 }

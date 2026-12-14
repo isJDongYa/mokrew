@@ -85,7 +85,8 @@ export function planNativeXlsxPivot(ast,command,editing) {
     const r=key(slot(rowField)), c=columnField===null ? '' : key(slot(columnField)), value=record[valueField];
     add(byRow,r,value);add(byColumn,c,value);add(byBoth,r+' '+c,value);
   }
-  const spacing=editing?.presentation?.insertBlankRow ? Math.max(0,rowValues.length-1) : 0;
+  // A leaf item has no child group to separate. Explicit per-item print breaks retain their spacer.
+  const spacing=editing?.presentation?.insertBlankRow && (editing.table.rowAxis.fields.length>1||editing.presentation.insertPageBreak) ? Math.max(0,rowValues.length-1) : 0;
   const rowCount=rowValues.length+spacing+2+Number(columnField!==null);
   const columnCount=colValues.length+2;
   if(at.row+rowCount-1>MAX_XLSX_ROW || at.column+columnCount-1>MAX_XLSX_COLUMN || rowCount*columnCount>50_000) {
@@ -111,6 +112,7 @@ export function planNativeXlsxPivot(ast,command,editing) {
     returned.unusedAxisMembers={};
     const filteredFields=filter.axisSelections ?? new Map([[filter.field,new Set(returned.axisCacheIndexes[filter.field])]]);
     for(const [field,selected] of filteredFields) {
+      if(!returned.axisCacheIndexes[field])continue;
       const drawn=new Set(returned.axisCacheIndexes[field]);
       returned.unusedAxisMembers[field]=[...selected].filter(index=>!drawn.has(index));
       returned.hiddenAxisMembers[field]=Array.from({length:filter.cacheSize(field)},(_,index)=>index)
@@ -164,7 +166,9 @@ export function planNativeXlsxPivot(ast,command,editing) {
     }
     report.push(total);
   }
-  const location=ref(at.row,at.column)+':'+ref(at.row+report.length-1,at.column+columnCount-1);
+  if(presentation?.columnGrandTotals===false)report.pop();
+  if(columnField!==null && presentation?.rowGrandTotals===false)for(const row of report)row.pop();
+  const location=ref(at.row,at.column)+':'+ref(at.row+report.length-1,at.column+report[0].length-1);
   const target=parseXlsxCellRangeReference(location);
   const blockers=[];
   if(source.id===sheet.id && overlap(range,target)) blockers.push('Pivot destination overlaps its source range');

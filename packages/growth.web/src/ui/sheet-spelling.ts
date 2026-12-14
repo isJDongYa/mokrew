@@ -3,10 +3,10 @@ import { officeLabel, type Caption } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 export type SpellingPage = { id:string; revision:number; cells:SpellingCell[]; next?:number };
-type SpellingCell = { cell:string; text:string; writable:boolean };
+type SpellingCell = { noteId?:string;author?:string;commentId?:string; cell:string; text:string; writable:boolean };
 type Word = { word:string; start:number };
 type Issue = SpellingCell & Word & { suggestions:string[] };
-type Correction = { id:string; revision:number; cell:string; text:string };
+type Correction = { noteId?:string;author?:string;commentId?:string; id:string; revision:number; cell:string; text:string };
 const validWord=/^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u;
 
 export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readonly string[],
@@ -36,7 +36,32 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
   const actions=element('footer','sheet-data-actions');
   const close=button(label(['关闭','Close']),()=>app.popups.close(true),undefined,'flat-button');
   const search=button(label(['检查选区','Check selection']),()=>app.act(scan),undefined,'primary-button');
+  const dictionaryKey='mokrew.sheet.localDictionary';
+  const words=new Set<string>();
+  try{
+    const stored:unknown=JSON.parse(localStorage.getItem(dictionaryKey)??'[]');
+    if(Array.isArray(stored))for(const value of stored)if(typeof value==='string'&&validWord.test(value))words.add(value);
+  }catch{ /* Use a session dictionary if persistence is unavailable. */ }
+  const manage=element('details','sheet-personal-dictionary');
+  const vocabulary=element('select');
+  vocabulary.setAttribute('aria-label',label(['本地词库','Local dictionary']));
+  vocabulary.size=4;
+  const custom=input(label(['新词','New word']));
+  custom.maxLength=128;
+  const refreshWords=()=>{
+    vocabulary.replaceChildren(...[...words].sort().map(w=>new Option(w,w)));
+    try{localStorage.setItem(dictionaryKey,JSON.stringify([...words]))}catch{}
+  };
+  function addWord(w:string){
+    if(!validWord.test(w)||w.length>128||writing)return;
+    words.add(w);custom.value='';refreshWords();app.act(scan);
+  }
+  refreshWords();
+  manage.append(element('summary','',label(['本地词库','Local dictionary'])),vocabulary,custom,
+    button(label(['添加新词','Add word']),()=>addWord(custom.value.trim())),
+    button(label(['删除选中词','Remove selected word']),()=>{if(words.delete(vocabulary.value)){refreshWords();app.act(scan)}}));
   actions.append(close,search);
+  form.append(manage);
   form.append(status,report,actions);
   panel.append(header,form);
   let pending:AbortController|undefined;
@@ -46,7 +71,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
   let scopedCells=0;
   let writing=false;
   const skipped=new Set<string>();
-  const issueKey=(item:Issue)=>JSON.stringify([item.cell,item.start,item.word]);
+  const issueKey=(item:Issue)=>JSON.stringify([item.cell,item.noteId,item.commentId,item.start,item.word]);
   const rect=anchor.getBoundingClientRect();
   app.popups.open(new DOMRect(Math.max(8,innerWidth-530),rect.bottom,0,0),panel,true,false,'bottom',()=>pending?.abort());
   locale.addEventListener('input',()=>{
@@ -83,7 +108,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
       const lang=locale.value.trim();
       const canonical=lang ? Intl.getCanonicalLocales(lang)[0] : undefined;
       const segmenter=new Intl.Segmenter(canonical,{granularity:'word'});
-      const dictionary=new Map<string,string[]|null>();
+      const dictionary=new Map<string,string[]|null>([...words].map(word=>[word,null]));
       let after=0;
       do {
         const page=await read(after,request.signal);
@@ -134,7 +159,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
   function show():void {
     report.replaceChildren();
     const item=issues[index];
-    const count=label([`${scopedCells} 个纯文本单元格`,`${scopedCells} plain-text cells`]);
+    const count=label([`${scopedCells} 处文本`,`${scopedCells} text entries`]);
     status.dataset.spellingStatus=item ? 'findings' : 'complete';
     status.textContent=item ? label([`${count} · ${issues.length} 处拼写提示`,`${count} · ${issues.length} spelling findings`])
       : label([`${count} · 检查完成`,`${count} · Checked`]);
@@ -143,7 +168,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
     const reference=button(item.cell,()=>locate(item.cell),undefined,'flat-button');
     const word=element('strong','',item.word);
     word.dataset.spellingWord=item.word;
-    location.append(reference,word,element('small','muted',`${index+1} / ${issues.length}`));
+    location.append(reference,item.commentId?label(['批注','Comment']):item.noteId?label(['备注','Note']):'',word,element('small','muted',`${index+1} / ${issues.length}`));
     const excerpt=element('p','sheet-spelling-excerpt');
     const snippetStart=Math.max(0,item.start-72);
     const fromEnd=item.start+item.word.length;
@@ -178,7 +203,8 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
     const eligibility=()=>{apply.disabled=!item.writable || !replacement.value.trim() || replacement.value===item.word};
     replacement.addEventListener('input',eligibility);
     eligibility();
-    controls.append(previous,next,ignore,apply);
+    controls.append(previous,next,ignore,
+      button(label(['加入词库','Add to dictionary']),()=>addWord(item.word),undefined,'flat-button'),apply);
     report.append(location,excerpt,choices,field(replacementLabel,replacement),controls);
   }
   async function correct(item:Issue,value:string):Promise<void> {
@@ -194,7 +220,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
     panel.setAttribute('aria-busy','true');
     let applied=false;
     try {
-      applied=await write({id:active.id,revision:active.revision,cell:item.cell,text:result});
+      applied=await write({id:active.id,revision:active.revision,cell:item.cell,text:result,noteId:item.noteId,author:item.author,commentId:item.commentId});
       if (!applied) status.textContent=label(['未写入单元格。','The cell was not changed.']);
     } catch(error) {
       active=undefined;

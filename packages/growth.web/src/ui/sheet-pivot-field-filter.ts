@@ -8,7 +8,7 @@ type PivotField = { index:number; name:string; items:Member[]; contiguousDates?:
 type FilterView = { id:string; name:string; fields:PivotField[]; error?:string };
 
 export function openSheetPivotFieldFilter(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
-  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>): void {
+  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,initial?:number): void {
   const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const title=local('透视字段筛选','Pivot field filter');
   const panel=element('div','menu form-popover sheet-pivot-field-filter');
@@ -53,6 +53,7 @@ export function openSheetPivotFieldFilter(app:Workbench,anchor:HTMLElement,selec
       selected.set(entry.index,new Set(entry.items.filter(item=>item.selected).map(item=>item.index)));
       dropdown.add(new Option(entry.name,String(entry.index)));
     }
+    if(initial!==undefined&&view.fields.some(f=>f.index===initial))dropdown.value=String(initial);
     picker.hidden=false;
     paintMembers();
   }).catch(report);

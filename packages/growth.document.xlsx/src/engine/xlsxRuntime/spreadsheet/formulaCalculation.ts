@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { localCall, localFunctions } from './formulaLocal.js';
 import { xlsxFunctionSignature } from './functionSignatures.js';
 import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
@@ -251,7 +252,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     if (!reuse) for (const [key, formula] of formulas) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
             formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
-            formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','MODE.MULT'].includes(formula.ast.name));
+            formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','MODE.MULT','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','SHEETSNAME'].includes(formula.ast.name));
         const legacy = formula.cell.formula.kind === 'array' && fixedMatrixExpression(formula.ast);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;
@@ -583,7 +584,9 @@ function stageDynamicSpill(anchor, formula, value, context) {
     const rows = value.kind === 'array' ? value.rows : [[value]];
     const end = { row: row + rows.length - 1, column: column + (rows[0]?.length ?? 0) - 1 };
     const next = new Map();
-    let blocker = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN ? { kind: 'worksheet-boundary' }
+    let blocker = end.row > MAX_XLSX_ROW || end.column > MAX_XLSX_COLUMN ? { kind: 'worksheet-boundary', cell:reference,
+        edge:formatXlsxCellReference({row:Math.min(end.row,MAX_XLSX_ROW),column:Math.min(end.column,MAX_XLSX_COLUMN)}),
+        overflowRows:Math.max(0,end.row-MAX_XLSX_ROW),overflowColumns:Math.max(0,end.column-MAX_XLSX_COLUMN) }
         : !rows[0]?.length ? { kind: 'empty-array' } : undefined;
     if (!blocker && (rows.length > 1 || rows[0].length > 1)) {
         const intersects = range => row <= range.end.row && end.row >= range.start.row
@@ -900,7 +903,34 @@ function calculateSeries(ast,current,context) {
     return typeof result==='number'?finiteNumber(result):error(result);
 }
 
+function localFormula(ast,current,context) {
+    const groupIndex=ast.name==='GROUPBY'?2:ast.name==='PIVOTBY'?3:-1;
+    const args=ast.arguments.map((node,i)=>node.kind==='missing' || i===groupIndex ||
+        ast.name==='SHEETSNAME' && !i ? undefined : evaluateAst(node,current,{...context,arrayMode:true}));
+    let sheetNames,aggregate;
+    if (ast.name==='SHEETSNAME') {
+        const reference=ast.arguments[0];
+        const ids=!reference || reference.kind==='missing' ? undefined : calculationReference(reference,current,context);
+        if (ids!==undefined && !Array.isArray(ids) || reference && reference.kind!=='missing' && !ids) return error('#VALUE!');
+        sheetNames=context.workbook.sheets.filter(sheet=>!ids || ids.some(area=>area.sheetId===sheet.id)).map(sheet=>sheet.name);
+    }
+    const operand=ast.arguments[groupIndex];
+    if (operand) {
+        const id=operand.kind==='name'?operand.name.toUpperCase().replace(/^_XLETA\./u,''):'';
+        if (aggregateFunctions.has(id)) aggregate=rows=>evaluateAggregate(id,[operand],[array(rows)]);
+        else if (id==='COUNTA') aggregate=rows=>number(rows.filter(([v])=>v.kind!=='blank').length);
+        else {
+            const closure=evaluateAst(operand,current,context);
+            if (closure.kind!=='lambda') return error('#VALUE!');
+            aggregate=rows=>scalar(invokeLambda(closure,[array(rows)],context));
+        }
+    }
+    return localCall(ast.name,args,{scalar,toNumber,toText,toBoolean,number,text,boolean,array,error:evaluatedError,
+        maximumCells:MAX_DENSE_CELLS,compare:compareValues,sheetNames,aggregate,documentPath:context.formulaEnvironment?.documentPath});
+}
+
 function evaluateCall(ast, current, context) {
+    if (localFunctions.has(ast.name)) return localFormula(ast,current,context);
     if (seriesNames.has(ast.name))return calculateSeries(ast,current,context);
     if (ast.name==='FIELDVALUE'){
         const fieldResult=(result,reason)=>{

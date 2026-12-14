@@ -21,7 +21,7 @@ import { planWorkbookParts } from './partPlan.js';
 import { diffXlsxPartState, snapshotXlsxPartState, xlsxPartDrafts } from '../opc/partTrees.js';
 import { bindXlsxDomainEdits } from '../opc/workbookPartEdits.js';
 import { bindXlsxSourceChanges } from '../parser/workbook.js';
-import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
 import { appendXlsxCompoundRevision } from '../spreadsheet/compoundRevision.js';
 import { prepareXlsxSpillCommand } from '../spreadsheet/dynamicSpillCommands.js';
@@ -131,10 +131,33 @@ function prepareGrid(working, command, filePath, options) {
   return {...working,ast:next,sourceEntries:draft.entries};
 }
 
+// A PivotTable owns its result range. A worksheet AutoFilter would hide
+// rows independently of the report, including after a pivot refresh.
+function checkFilterDestination(ast, input) {
+  if (!['sheet.setAutoFilter','sheet.setAutoFilterColumn','sheet.filterRange'].includes(input.kind)) return;
+  const id = input.sheetId ?? input.sheet;
+  const sheet = ast.worksheets.get(id) ?? [...ast.worksheets.values()].find(item => item.name === id);
+  if (!sheet) return;
+  const reference = input.kind === 'sheet.setAutoFilter' ? input.filter?.reference
+    : input.kind === 'sheet.filterRange' ? input.range : input.reference ?? sheet.autoFilter?.reference;
+  if (!reference) return;
+  const area = parseXlsxCellRangeReference(reference);
+  for (const report of ast.workbook.advancedData?.pivotTables ?? []) {
+    if (report.sourcePart !== sheet.partPath || !report.location?.reference) continue;
+    const pivot = parseXlsxCellRangeReference(report.location.reference);
+    if (area.start.row <= pivot.end.row && area.end.row >= pivot.start.row
+      && area.start.column <= pivot.end.column && area.end.column >= pivot.start.column) {
+      throw Object.assign(new Error('数据透视表区域不能使用普通筛选，请使用透视字段筛选。'), {code:'XLSX_PIVOT_FILTER'});
+    }
+  }
+}
+
 function applyOne(working, input, { filePath, options, calculateFeed, allocateObjectIdentity }) {
   assertXlsxOwnership(working.ast,input);
+  checkFilterDestination(working.ast,input);
   try {
-    assertWorkbookProtection(working.ast, xlsxArchiveView(working.sourceEntries, working.ast.source.xmlParts), input);
+    assertWorkbookProtection(working.ast, xlsxArchiveView(working.sourceEntries, working.ast.source.xmlParts), input,
+      options.authorizeUnlock?.(working.ast,input) === true);
   } catch (error) {
     if (error instanceof Error && Object.isExtensible(error)) error.code ??= 'XLSX_PROTECTED';
     throw error;
@@ -239,6 +262,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     const model = working.ast.worksheets.get(item.sheet) ?? [...working.ast.worksheets.values()].find(sheet => sheet.name === item.sheet);
     if (!model) return;
     const key = model.id + '!' + item.cell;
+    if (item.clear) { validationTargets.delete(key); return; }
     if (initialRules || !validationTargets.has(key)) validationTargets.set(key,{...item,sheet:model.id});
   };
   let recalculateWorkbook = false;
@@ -289,6 +313,8 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     try {
       options.signal?.throwIfAborted();
       checkXlsxProtocol(nested,command.commandVersion);
+      if(nested.kind!=='workbook.setFinal'&&working.ast.workbook.documentProperties?.custom?.some(
+        p=>p.name==='_MarkAsFinal'&&p.value===true))throw new Error('此工作簿已定稿。请先在审阅页选择“仍然编辑”。');
       const readPolicy=commandReadPolicy(nested.kind);
 
       if (options.authorize && !options.authorize(nested.kind)) throw Object.assign(new Error('XLSX action is not authorized'),{code:'XLSX_FORBIDDEN'});
@@ -353,7 +379,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       working.recentCell = [nested.sheetId,nested.cell];
       references.push(working.recentCell);
     }
-    if (working.result.changed && ['sheet.setFormControlLink','sheet.setFormCheckboxState'].includes(nested.kind)) {
+    if (working.result.changed && ['sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(nested.kind)) {
       const drawings = working.ast.preview.workbook.sheets.find(sheet => sheet.id === nested.sheetId)?.drawings;
       const control = drawings?.find(item => item.control?.id === String(nested.controlId))?.control;
       const area = control?.linkedCell && sheetRange(control.linkedCell);
@@ -369,7 +395,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     if (working.result.changed && ['workbook.moveDefinedNameScope','workbook.deleteDefinedName'].includes(nested.kind))
       retiredDefinedNames.add(nested.name.toLocaleLowerCase('und'));
     if (working.result.changed && ['sheet.manageStructuredTable','sheet.sortRange','sheet.setPivotGroupCollapsed','sheet.filterPivotField',
-      'sheet.refreshPivotCache','sheet.revisePivotFields','sheet.filterPivotSlicer','sheet.filterPivotTimeline',
+      'sheet.setPivotCalculation','sheet.setPivotOptions','sheet.refreshPivotCache','sheet.revisePivotFields','sheet.filterPivotSlicer','sheet.filterPivotTimeline',
       'sheet.createPivotTable','sheet.applyWhatIfScenario','sheet.applyGoalSeek','sheet.editFormulaGroup','workbook.upsertDefinedName',
       'workbook.moveDefinedNameScope','workbook.deleteDefinedName'].includes(nested.kind)
       && !String(nested.name ?? '').toLowerCase().startsWith('_xlnm.')) recalculateAll = true;
@@ -381,11 +407,11 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       for(const sheet of working.ast.worksheets.values()) {
         if (sheet.pages) continue;
         for (const cell of sheet.cells) {
-          if (/\b(?:SHEETS?|FORMULATEXT)\s*\(/iu.test(cell.formula?.text ?? '')) references.push([sheet.id,cell.reference]);
+          if (/\b(?:SHEETS?|SHEETSNAME|FORMULATEXT)\s*\(/iu.test(cell.formula?.text ?? '')) references.push([sheet.id,cell.reference]);
         }
       }
     }
-    if (working.result.changed && ['workbook.deleteSheet', 'sheet.insertRows', 'sheet.deleteRows',
+    if (working.result.changed && ['workbook.deleteSheet', 'sheet.mergeCells','sheet.unmergeCells','sheet.insertRows', 'sheet.deleteRows',
       'sheet.insertColumns', 'sheet.deleteColumns', 'sheet.moveRows', 'sheet.moveColumns', 'sheet.setOutline'].includes(nested.kind)) {
       recalculateAll = true;
     }

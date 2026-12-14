@@ -131,6 +131,7 @@ export async function checkXlsxVisualGroup({ activeDocument, call, evaluate, gri
   await choose('D5');
   await hit('show the worksheet review tools','[role=tab][aria-label="审阅"]');
   await hit('protect the third worksheet','button[aria-label="保护工作表"]:not(:disabled)');
+  await hit('confirm worksheet protection with default permissions','.sheet-protection button[type=submit]');
   const protectedNow = async () => (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'}))
     .content.workbook.sheets[2].protection?.sheet===true;
   try { await until(protectedNow,'protection is authored in the current document') }

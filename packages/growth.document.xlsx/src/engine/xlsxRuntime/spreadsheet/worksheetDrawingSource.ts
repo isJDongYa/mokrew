@@ -1,3 +1,4 @@
+import { readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Element = { kind: 'element'; name: { namespaceUri: string; localName: string }; children: { kind: string; value?: string }[] };
@@ -86,7 +87,35 @@ export function readWorksheetDrawingRotation(object:Element|undefined): number|u
   return units===undefined ? undefined : units/60000;
 }
 
-function textParagraphs(contents: Element) {
+function effects(node?:Element){
+  const list=art(node,'effectLst');
+  const rotation=attr(art(art(node,'scene3d'),'camera'),'prst');
+  const values=children(list).flatMap(n=>{
+    const kind=n.name.localName;
+    if(!['outerShdw','glow','reflection','softEdge'].includes(kind))return [];
+    const amount=emu(integer(attr(n,kind==='reflection'||kind==='outerShdw'?'dist':'rad')))??4;
+    const rgb=attr(art(n,'srgbClr'),'val');
+    return [{kind,amount,...(rgb&&/^[a-f0-9]{6}$/iu.test(rgb)?{color:'#'+rgb}:{})}];
+  });
+  return {...(values.length?{effects:values}:{}),...(rotation?{rotation3d:rotation}:{})};
+}
+type Lookup=(id:string)=>string|undefined;
+function paintSource(node:Element|undefined,lookup?:Lookup) {
+  const gradient=art(node,'gradFill'),pattern=art(node,'pattFill'),image=art(node,'blipFill');
+  const rgb=(n:Element|undefined)=>{const val=attr(art(n,'srgbClr'),'val');return val&&/^[a-f0-9]{6}$/iu.test(val)?'#'+val:undefined};
+  if(gradient){
+    const stops=children(art(gradient,'gsLst')).filter(n=>n.name.localName==='gs');
+    return {kind:'gradient',color:rgb(stops[0]),end:rgb(stops.at(-1)),angle:(integer(attr(art(gradient,'lin'),'ang'))??0)/60000};
+  }
+  if(pattern)return {kind:'pattern',pattern:attr(pattern,'prst'),color:rgb(art(pattern,'fgClr')),end:rgb(art(pattern,'bgClr'))};
+  if(image){
+    const blip=art(image,'blip');
+    const id=blip&&['http://schemas.openxmlformats.org/officeDocument/2006/relationships','http://purl.oclc.org/ooxml/officeDocument/relationships'].map(ns=>getOoxmlAttribute(blip,ns,'embed')).find(Boolean);
+    return {kind:'image',tile:!!art(image,'tile'),embed:id,src:id?lookup?.(id):undefined};
+  }
+  if(art(node,'noFill'))return {kind:'none'};
+}
+export function textParagraphs(contents: Element,lookup?:Lookup) {
   return children(contents).filter(item => item.name.localName === 'p' && drawingml.has(item.name.namespaceUri)).map(part => {
     const runs = children(part,part.name.namespaceUri).flatMap(item => {
       if (item.name.localName === 'br') return [{ text:'\n' }];
@@ -94,20 +123,27 @@ function textParagraphs(contents: Element) {
       const value = text(art(item,'t'));
       const properties = art(item,'rPr');
       const size = integer(attr(properties,'sz'));
-      return [{ text:value ?? '', fontFamily:attr(art(properties,'latin'),'typeface'),
+      const paint=paintSource(properties,lookup);
+      return [{...effects(properties),...(paint?{paint}:{}),text:value ?? '', fontFamily:attr(art(properties,'latin'),'typeface'),
         fontSize:size === undefined ? undefined : size / 100, color:fill(properties),
-        bold:on(attr(properties,'b')), italic:on(attr(properties,'i')) }];
+        bold:on(attr(properties,'b')), italic:on(attr(properties,'i')),
+        underline:['sng','dbl'].includes(attr(properties,'u')??''),strike:['sngStrike','dblStrike'].includes(attr(properties,'strike')??''),
+        outline:fill(art(properties,'ln')),outlineWidth:emu(integer(attr(art(properties,'ln'),'w'))),
+        outlineDash:attr(art(art(properties,'ln'),'prstDash'),'val') }];
     });
-    return { text:runs.map(run=>run.text).join(''), alignment:attr(art(part,'pPr'),'algn'), runs };
+    return { text:runs.map(run=>run.text).join(''), alignment:attr(art(part,'pPr'),'algn'),indent:emu(integer(attr(art(part,'pPr'),'marL'))), runs };
   });
 }
 
 export type DrawingSourceTree = { id?: string; name?: string; alt?: string; title?: string; storage: string;
   transform?: ReturnType<typeof transform>; shape?: string; fill?: string; stroke?: string; text?: string;
+  custom?:ReturnType<typeof readDrawingShapeGeometry>;marker?:string;vertical?:boolean; hidden?:boolean;
+  effects?:ReturnType<typeof effects>['effects'];rotation3d?:string;textRotation3d?:string;
+  lineWidth?:number; opacity?:number; dash?:string; valign?:string;
   textBox?: boolean; wordArtPreset?: string; paragraphs?: ReturnType<typeof textParagraphs>;
   children?: DrawingSourceTree[] };
 
-export function readWorksheetShapeTree(object: Element): DrawingSourceTree {
+export function readWorksheetShapeTree(object: Element,lookup?:Lookup): DrawingSourceTree {
   const properties = drawingObjectProperties(object);
   const style = child(object, 'grpSpPr') ?? child(object, 'spPr');
   const contents = child(object, 'txBody');
@@ -115,12 +151,21 @@ export function readWorksheetShapeTree(object: Element): DrawingSourceTree {
   const textBox = on(attr(child(child(object,'nvSpPr'),'cNvSpPr'),'txBox'));
 
   return { id: attr(properties, 'id'), name: attr(properties, 'name'), alt: attr(properties, 'descr'), title: attr(properties, 'title'),
+    ...effects(style),textRotation3d:effects(art(contents,'bodyPr')).rotation3d,
     storage: object.name.localName, transform: transform(style), shape: attr(art(style, 'prstGeom'), 'prst'),
+    ...(art(style,'custGeom') && {custom:readDrawingShapeGeometry(style,100,100)}),
+    ...(on(attr(properties,'hidden')) && {hidden:true}),
+    ...(attr(art(contents,'bodyPr'),'vert')==='eaVert' && {vertical:true}),
+    valign:attr(art(contents,'bodyPr'),'anchor'),
+    lineWidth:emu(integer(attr(art(style,'ln'),'w'))),
+    opacity:integer(attr(art(art(art(style,'solidFill'),'srgbClr'),'alpha'),'val')),
+    dash:attr(art(art(style,'ln'),'prstDash'),'val'),
+    ...(art(art(style,'ln'),'tailEnd') && {marker:art(art(style,'ln'),'headEnd')?'double':'arrow'}),
     fill: fill(style), stroke: fill(art(style, 'ln')),
     text: contents && [...drawingml].flatMap(namespace => findOoxmlElements(contents, namespace, 't') as Element[]).map(text).join(''),
     ...(textBox ? {textBox:true} : {}), ...(preset ? {wordArtPreset:preset} : {}),
-    ...(contents ? {paragraphs:textParagraphs(contents)} : {}),
+    ...(contents ? {paragraphs:textParagraphs(contents,lookup)} : {}),
     ...(object.name.localName === 'grpSp' ? {
-      children: children(object, object.name.namespaceUri).filter(item => supported.has(item.name.localName)).map(readWorksheetShapeTree),
+      children: children(object, object.name.namespaceUri).filter(item => supported.has(item.name.localName)).map(n=>readWorksheetShapeTree(n,lookup)),
     } : {}) };
 }

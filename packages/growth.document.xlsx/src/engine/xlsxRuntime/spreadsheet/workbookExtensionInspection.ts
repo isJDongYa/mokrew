@@ -1,3 +1,4 @@
+import { localFunctions } from './formulaLocal.js';
 import { formulaSnapshot, formulaIssue } from './formulaSnapshot.js';
 import { xlsxFutureFunctionCatalog } from './futureFunctionCatalog.js';
 import type { WorkbookAuthoredExtension, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
@@ -42,7 +43,8 @@ function text(node: XmlElement): string {
 
 const capabilities = new Map([...xlsxFutureFunctionCatalog].map(([name,info])=>[name.replace(/^_XLFN\.(?:_XLWS\.)?/u,''),info]));
 function capability(token:string) {
-  const name=token.toUpperCase().replace(/^_XLFN\.(?:_XLWS\.)?/u,'');
+  const name=token.toUpperCase().replace(/^_(?:XLFN\.(?:_XLWS\.)?|WPSFN\.)/u,'');
+  if (localFunctions.has(name) || name==='WIDECHAR') return {support:'recalculate' as const,version:'Local'};
   if (['XMATCH','ANCHORARRAY','SINGLE'].includes(name)) return {support:'recalculate' as const,version:'2021'};
   return capabilities.get(name);
 }

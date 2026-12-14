@@ -24,13 +24,16 @@ export function dataToolContext(ast, edit) {
   return { sheet, range, cells, width, height, value };
 }
 
+import {fixedWidthColumns} from './columnBreaks.js';
+
 export function planTextToColumns(ast, edit) {
   const { sheet, range, cells, value, width } = dataToolContext(ast, edit);
   if (width !== 1) throw new Error('XLSX text-to-columns source must contain exactly one column');
+  const fixed = edit.breaks===undefined?undefined:fixedWidthColumns(edit.breaks);
   const delimiter = edit.delimiter;
   const qualifier = edit.qualifier === 'none' ? undefined : (edit.qualifier ?? '"');
-  if (typeof delimiter !== 'string' || Array.from(delimiter).length !== 1 || /[\r\n]/u.test(delimiter)
-    || qualifier === delimiter || qualifier !== undefined && !['"', "'"].includes(qualifier)) {
+  if (!fixed && (typeof delimiter !== 'string' || Array.from(delimiter).length !== 1 || /[\r\n]/u.test(delimiter)
+    || qualifier === delimiter || qualifier !== undefined && !['"', "'"].includes(qualifier))) {
     throw new TypeError('Invalid XLSX field delimiter or qualifier');
   }
   const target = parseXlsxCellReference(edit.destination || range.startCell);
@@ -39,8 +42,10 @@ export function planTextToColumns(ast, edit) {
   for (let row = range.start.row; row <= range.end.row; row += 1) {
     const ref = address(row, range.start.column);
     let tokens;
-    try { tokens = tokenize(String(cellValue(value(ref)) ?? ''), delimiter, qualifier, edit.collapse === true) }
+    const text=String(cellValue(value(ref))??'');
+    try { tokens = fixed?fixed(text):tokenize(text, delimiter, qualifier, edit.collapse === true) }
     catch (error) { throw new Error(ref + ' · ' + error.message) }
+    if(tokens.length*(range.end.row-range.start.row+1)>limit)throw new RangeError('Too many split fields');
     raw.push({ ref, tokens });
     fieldCount = Math.max(fieldCount, tokens.length);
   }

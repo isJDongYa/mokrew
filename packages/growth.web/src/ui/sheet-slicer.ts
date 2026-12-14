@@ -8,7 +8,8 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
   apply?:(items:number[])=>void,mode?:SelectionMode):HTMLElement {
   const figure = element('div', 'worksheet-slicer');
   const title = stringValue(source.caption) || stringValue(source.field) || stringValue(source.name);
-  const options = records(source.items).filter(item=>!source.hideEmpty||!item.noData);
+  const items=records(source.items);
+  const options = items.filter(item=>!source.hideEmpty||!item.noData);
   figure.dataset.slicerStyle=stringValue(source.style);
   const heading=element('div','worksheet-slicer-header');
   if(source.showCaption!==false) heading.append(element('strong','worksheet-slicer-caption',title));
@@ -23,9 +24,9 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       multi.setAttribute('aria-pressed',String(mode.multiple));
       heading.append(multi);
     }
-    const clear=button(local('清除切片筛选','Clear slicer filter'),()=>apply(records(source.items).map(item=>numeric(item.index))),
+    const clear=button(local('清除切片筛选','Clear slicer filter'),()=>apply(items.map(item=>numeric(item.index))),
       'filter-x','worksheet-slicer-clear');
-    clear.disabled=options.every(item=>item.selected===true);
+    clear.disabled=items.every(item=>item.selected===true);
     heading.append(clear);
   }
   if(heading.childElementCount) figure.append(heading);
@@ -53,7 +54,7 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       choice.setAttribute('type','button');
       choice.addEventListener('click',event=>{
         if(!(event instanceof MouseEvent))return;
-        const chosen=new Set(options.filter(entry=>entry.selected===true).map(entry=>numeric(entry.index)));
+        const chosen=new Set(items.filter(entry=>entry.selected===true).map(entry=>numeric(entry.index)));
         if(mode?.multiple || event.ctrlKey || event.metaKey){
           if(chosen.has(index))chosen.delete(index);else chosen.add(index);
           if(!chosen.size)return;
@@ -62,7 +63,7 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       });
     }
     choice.setAttribute('aria-selected', String(item.selected === true));
-    choice.dataset.noData = String(item.noData === true);
+    choice.dataset.noData = String(item.noData === true&&source.missingMode!=='none');
     choice.title = label;
     list.append(choice);
   }

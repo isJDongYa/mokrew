@@ -1,3 +1,4 @@
+import { reportSettings } from './pivotRevision.js';
 import { canRebuildPivotRows } from '../spreadsheet/pivotGroupEditor.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
@@ -12,8 +13,8 @@ export type Pivot = { id: string; name: string; cacheId: number; sourcePart: str
   layout?: DocumentFields;
   rowAxis?: Axis;
   columnAxis?: Axis;
-  fields?: { insertPageBreak?:boolean; items?: { hidden?: boolean; detailsHidden?: boolean }[] }[];
-  showDrill?: boolean;
+  fields?: { insertPageBreak?:boolean; items?: { cacheIndex?:number;hidden?: boolean; detailsHidden?: boolean }[] }[];
+  showDrill?: boolean; showHeaders?:boolean;
   dataFields: (DocumentFields & { field: number; name: string })[];
   pageFields?: (DocumentFields & { field?: number })[];
   chartFormats?: { chart?: number; format?: number; series: boolean }[];
@@ -48,9 +49,13 @@ export function readXlsxSlicerDrawing(catalog: XlsxPivotMetadata | undefined, sh
   const references=(catalog?.pivotTables??[]).filter(table=>usesCache(table,cache)
     &&link.references.some(reference=>sameName(table.name,reference.name)));
   const selectable=field!==undefined&&references.length===link.references.length&&references.length>0
-    &&references.every(table=>table.rowAxis?.fields.includes(field.index)||table.columnAxis?.fields.includes(field.index))
+    &&references.every(table=>table.rowAxis?.fields.includes(field.index)||table.columnAxis?.fields.includes(field.index)
+      ||table.rowAxis?.fields.length===1&&table.columnAxis&&table.columnAxis.fields.length<=1&&!!cache.records)
     &&(!cache.fields.some(item=>item.group||item.formula) || references.every(table=>canRebuildPivotRows(table,cache)));
-  return { ...view, cachePart:link.partPath, field: link.field, items: slicerItems(link, cache),selectable };
+  const items=slicerItems(link,cache);
+  if(view.descending)items.sort((a,b)=>String(b.value).localeCompare(String(a.value),undefined,{numeric:true}));
+  if(link.missingMode==='showItemsWithDataAtTop')items.sort((a,b)=>Number(a.noData)-Number(b.noData));
+  return { ...view, cachePart:link.partPath, field: link.field, items,missingMode:link.missingMode,selectable };
 }
 
 export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,sheetPart:string|undefined,name:unknown) {
@@ -104,10 +109,56 @@ function startOf(reference: string | undefined) {
 function usesCache(table: Pivot, cache: Cache): boolean {
   return table.cacheId === cache.cacheId && (!table.cachePartPath || table.cachePartPath === cache.partPath);
 }
+export function pivotCalculations(catalog:XlsxPivotMetadata|undefined,table:Pivot,cache:Cache|undefined){
+  const fields=cache?.fields.filter(f=>!!f.formula).map(f=>({name:f.name,formula:f.formula,index:f.index}))??[];
+  const items=(cache?.calculatedItems??[]).map((item,index)=>{
+    const area=item.area as {references?:{field?:number;members?:number[]}[]}|undefined;
+    const ref=area?.references?.[0],member=ref?.members?.[0],field=Number(item.field??ref?.field);
+    return {index,name:member===undefined?undefined:cache?.fields[field]?.sharedItems?.[member],
+      member,field,formula:item.formula};
+  });
+  const axis=table.rowAxis?.fields[0],measure=table.dataFields[0];
+  const reason=!cache?.records?.rows?.length||cache.source.kind!=='worksheet'?'需要本地工作表和完整的缓存记录。':
+    catalog?.pivotTables?.filter(t=>usesCache(t,cache)).length!==1||cache.extensionCacheId!==undefined?
+      '请先分离共享缓存和切片器。':
+    !table.location||!table.rowAxis?.items?.length||table.rowAxis.fields.length!==1||
+      !table.columnAxis||table.columnAxis.fields.length>1||table.dataFields.length!==1||measure?.subtotal!=='sum'||
+      measure.showDataAs!=='normal'||table.pageFields?.length||cache.fields.some(f=>f.group)||
+      table.fields?.some(f=>f.items?.some(i=>i.hidden))?'需要单行字段、至多一个列字段、未筛选的求和透视表。':
+    items.some(i=>i.field!==axis||!i.name||!i.formula)?'当前计算项的轴或作用区域不支持修改。':'';
+  return {fields,items,reason,available:!reason};
+}
+
 export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPath: string | undefined) {
   if (!partPath) return [];
   return (catalog?.pivotTables ?? []).filter(table => table.sourcePart === partPath)
-    .map(table => ({ id: table.id, name: table.name, reference: table.location?.reference }));
+    .map(table=>{
+      const cache=catalog?.pivotCacheDefinitions?.find(c=>usesCache(table,c));
+      const row=table.rowAxis?.fields[0],column=table.columnAxis?.fields[0],measure=table.dataFields[0];
+      const linked=catalog?.pivotLinks?.slicers.filter(link=>link.kind==='tabular'&&cache?.extensionCacheId!==undefined&&link.extensionCacheId===cache.extensionCacheId);
+      return {id:table.id,name:table.name,reference:table.location?.reference,location:table.location,
+        calculations:pivotCalculations(catalog,table,cache),
+        grouped:cache?.fields.some(f=>!!f.group),
+        rowLabels:row===undefined?undefined:table.rowAxis?.items?.map(item=>{
+          const cacheIndex=table.fields?.[row]?.items?.[item.indexes[0]!]?.cacheIndex;
+          return item.kind==='grand'||cacheIndex===undefined?null:cache?.fields[row]?.sharedItems?.[cacheIndex];
+        }),
+        names:cache?.fields.map(f=>f.name),source:cache?.source,cacheId:cache?.cacheId,
+        hierarchy:table.rowAxis&&table.rowAxis.fields.length>1&&canRebuildPivotRows(table,cache)?
+          table.rowAxis.items?.map((item,index,rows)=>{
+            const field=table.rowAxis!.fields[item.repeat],next=rows[index+1];
+            if(field===undefined||item.repeat>=table.rowAxis!.fields.length-1||item.kind==='grand'||item.kind==='blank')return null;
+            const member=table.fields?.[field]?.items?.[item.indexes[0]!];
+            if(!member||member.hidden)return null;
+            return {index,level:item.repeat,field,child:table.rowAxis!.fields[item.repeat+1],
+              collapsed:member.detailsHidden??(item.kind==='default'&&(!next||next.repeat<=item.repeat||next.kind==='grand'))};
+          }):undefined,
+        rowIndexes:table.rowAxis?.fields,columnIndexes:table.columnAxis?.fields,rowField:row,columnField:column??null,
+        valueField:measure?.field,subtotal:measure?.subtotal,showHeaders:table.showHeaders,showDrill:table.showDrill,
+        filtered:table.fields?.some(f=>f.items?.some(i=>i.hidden)),
+        connections:linked?.map(link=>({name:link.field,cachePart:link.partPath,refs:link.references.map(r=>r.name)})),
+        presentation:row!==undefined&&table.fields?.[row]&&measure?reportSettings(table):undefined};
+    });
 }
 
 export function readXlsxPivotMetadata(catalog: XlsxPivotMetadata | undefined, sheets: readonly Sheet[], request: DocumentFields,

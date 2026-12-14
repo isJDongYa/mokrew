@@ -61,7 +61,7 @@ function checkFormula(formula:string, siblings:string[]):void {
 }
 
 /** Only the selected sheet, its owned related parts and the resources it actually uses cross the workbook boundary. */
-export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:SourceWorkbook,sheetId:unknown):WorksheetTransfer {
+export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:SourceWorkbook,sheetId:unknown,peers?:unknown):WorksheetTransfer {
   const selected=ast.workbook.sheets.find(item=>item.id===sheetId);
   if (!selected || selected.kind!=='worksheet' || ast.worksheets.get(selected.id)?.opaqueSource) throw new Error('请选择可解析的普通工作表。');
   if (ast.workbook.security?.protection?.lockStructure) throw new Error('当前来源工作簿的结构受保护。');
@@ -70,7 +70,25 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const inspection=inspectXlsxPackage(entries,pack);
   const ns=inspection.profile.spreadsheetml;
   const sourceDateSystem=ast.workbook.properties.dateSystem;
-  const siblings=ast.workbook.sheets.filter(item=>item!==sheet).map(item=>item.name);
+  const renames=new Map<string,string>();
+  if(Array.isArray(peers))for(const peer of peers){
+    const sibling=ast.workbook.sheets.find(item=>item.id===peer?.sheet&&item.id!==sheet.id&&item.kind==='worksheet');
+    if(sibling&&typeof peer.name==='string'&&peer.name)renames.set(sibling.name,peer.name);
+  }
+  const siblings=ast.workbook.sheets.filter(item=>item.id!==sheet.id&&!renames.has(item.name)).map(item=>item.name);
+  function remap(source:string){
+    const swaps=new Map<string,string>();
+    let out=source;
+    for(const [key,value] of renames){
+      if(key===value)continue;
+      let alias='_copy_'+swaps.size;
+      while(out.includes(alias)||[...renames.values()].includes(alias))alias+='_';
+      const next=rewriteXlsxFormulaSheetReference(out,key,alias);
+      if(next!==out){swaps.set(alias,value);out=next}
+    }
+    for(const [alias,value] of swaps)out=rewriteXlsxFormulaSheetReference(out,alias,value);
+    return out;
+  }
   const sourceStyle=ast.textResources?.styles;
   const theme=ast.textResources?.theme;
   const worksheet= parseXlsxWorksheetModel(entries,sheet.id,undefined);
@@ -116,9 +134,16 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
     if (name.endsWith('.xml')) {
       const document=readXlsxPartTree(entries, name);
       visitOoxmlElements(document,(element:Tree)=>{
-        if (formulaNodes.has(element.name.localName)) inspectFormula(text(element));
+        if(formulaNodes.has(element.name.localName)){
+          const original=text(element);
+          inspectFormula(original);
+          const rewritten=remap(original);
+          if(original!==rewritten)element.children=[{kind:'text',value:rewritten}];
+        }
         const location=getOoxmlAttribute(element,undefined,'location');
-        if (element.name.localName==='hyperlink' && location) checkFormula(location,siblings);
+        if (element.name.localName==='hyperlink' && location){
+          checkFormula(location,siblings);setOoxmlAttribute(element,rawAttr('location'),remap(location));
+        }
         if (element.name.namespaceUri===ns && name===sheet.partPath) {
           if (element.name.localName==='c') {
             if (getOoxmlAttribute(element,undefined,'cm')!==undefined || getOoxmlAttribute(element,undefined,'vm')!==undefined) {
@@ -190,7 +215,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   visit(sheet.partPath);
   for (const item of localNames.values()) inspectFormula(item.formula);
   return {name:sheet.name,namespace:ns,root:sheet.partPath,parts:[...parts.values()],styles,differentials,calendar,sourceDateSystem,
-    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula,hidden}))};
+    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),hidden}))};
 }
 
 export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:DocumentFields):readonly string[] {

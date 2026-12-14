@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { join,resolve } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync,strFromU8 } from 'fflate';
+import { unzipSync,strFromU8,strToU8,zipSync } from 'fflate';
 import { pathToFileURL } from 'node:url';
 
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
@@ -170,6 +170,45 @@ test('XLSX-L-149 shape text is separate from cell contents and retains paragraph
   }finally{doc.close()}
 });
 
+test('XLSX-U-A19 calculated members preserve solve order and reject invalid writes atomically',async()=>{
+  const doc=fixtureDoc('04');
+  try{
+    const sheetId=view(doc).id;
+    doc.apply({kind:'sheet.setRange',sheet:sheetId,startCell:'H21',values:[['Port','Count'],['East',5],['West',9]]});
+    doc.apply({kind:'sheet.createPivotTable',sheetId,sourceSheetId:sheetId,range:'H21:I23',destination:'K21',
+      rowField:0,columnField:null,valueField:1,subtotal:'sum',name:'Ports'});
+    const pivot=()=>view(doc).pivotReports.find(p=>p.name==='Ports');
+    const run=change=>doc.apply({kind:'sheet.setPivotCalculation',sheetId,pivotId:pivot().id,...change});
+    const reject=(edit,pattern)=>{
+      const before=doc.ast();assert.throws(()=>run(edit),pattern);assert.equal(doc.ast(),before);
+    };
+    const field={mode:'field',name:'Twice',formula:'=Count*2'};
+    reject({...field,formula:'=Count/0'},/除数/u);
+    reject({...field,formula:'=Unknown+1'},/未知/u);
+    run(field);
+    const plus={mode:'item',name:'Together',formula:'East+West'};
+    doc.apply({kind:'sheet.setRange',sheet:sheetId,startCell:'K25',values:[['Taken']]});
+    reject(plus,/覆盖/u);
+    assert(doc.undo());
+    run(plus);
+    run({mode:'item',name:'Share',formula:"ROUND('Together'/2,2)"});
+    reject({mode:'order',order:[0,0]},/次序/u);
+    reject({mode:'order',order:[1,0]},/前向引用/u);
+    assert.equal(pivot().reference,'K21:L26');
+    const get=d=>d.readWorkbookView({view:'grid',sheet:sheetId,rowStart:21,rowCount:6,columnStart:11,columnCount:2})
+      .rows.map(r=>r.cells.at(-1).value);
+    assert.deepEqual(get(doc).slice(1),['10','18','28','14','70']);
+    run({...field,formula:'Count*3'});
+    assert.deepEqual(get(doc).slice(1),['15','27','42','21','105']);
+    const reopened=createXlsxDocumentSession('Members.xlsx',doc.serialize());
+    try{
+      assert.deepEqual(get(reopened),get(doc));
+      assert.deepEqual(view(reopened).pivotReports[0].calculations.items.map(i=>i.name),['Together','Share']);
+      assert.equal((await reopened.validateSchema({})).invalidParts,0);
+    }finally{reopened.close()}
+  }finally{doc.close()}
+});
+
 test('XLSX-L-073–078 filters project direct colors, column types and cross-filter counts',()=>{
   const doc=fixtureDoc('04');
   const sheetId=view(doc).id,table=view(doc).tables[0],tableId=table.id;
@@ -233,6 +272,18 @@ test('XLSX-L-108/109/147 quick chart keeps multiple series, title, point outline
   } finally{doc.close()}
 });
 test('XLSX-L-101–110 chart visibility, source row, point style, orientation and save',async()=>{
+  // WPS can replace the category range with a union of visible worksheet
+  // cells. Never override intentional disjoint selections or stale caches.
+  const {resolveChartExclusions}=await import(pathToFileURL(join(tree,
+    'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/chartFilter.js')).href);
+  const sample={A:['Morning','Correction','Evening'],B:[10,40,30]};
+  const hints=[{full:'A',excluded:[1],points:['Morning']},{full:'B',excluded:[1],points:['10']}];
+  const recover=(source=sample,indices=[0,2])=>resolveChartExclusions([1],hints,key=>source[key],indices);
+  assert.deepEqual(recover(),[2]);
+  assert.deepEqual(recover({...sample,B:[11,40,30]}),[1]);
+  assert.deepEqual(recover({A:['Morning','Correction','Morning'],B:[10,40,10]}),[1]);
+  assert.deepEqual(recover(sample,[0,1,2]),[1]);
+  assert.deepEqual(recover(sample,[0,1]),[1]);
   const doc=fixtureDoc('46');
   try{
     const drawing=d=>view(d).drawings.find(item=>item.chart);
@@ -256,6 +307,21 @@ test('XLSX-L-101–110 chart visibility, source row, point style, orientation an
     assert.match(chartXml(),/<c:dPt><c:idx val="2"/u);
     assert.ok(doc.undo());
     assert.match(chartXml(),/<c:dPt><c:idx val="1"/u);
+    for(const seriesOrder of [[0],[0,0],[1,2],[0,1,2],null]){
+      assert.throws(()=>act('setChartSelection',{series:[],categories:[],seriesOrder}),/系列/u);
+      assert.deepEqual(series(doc).map(v=>v.index),[0,1]);
+    }
+    act('setChartSelection',{series:[0],categories:[0],seriesOrder:[1,0]});
+    const sorted=series(doc);
+    assert.deepEqual(sorted.map(s=>s.index),[1,0]);
+    assert.deepEqual(sorted[0].values,[50]);
+    assert.equal(sorted[0].pointColors[2].fillColor,'#AA1213');
+    assert.equal(sorted[1].hidden,true);
+    const afterSort=createXlsxDocumentSession('Sorted.xlsx',doc.serialize());
+    try{assert.deepEqual(series(afterSort),sorted);assert.equal((await afterSort.validateSchema({})).invalidParts,0)}
+    finally{afterSort.close()}
+    assert(doc.undo());
+    assert.deepEqual(series(doc).map(s=>s.index),[0,1]);
     act('setChartSelection',{series:[original[0].index],categories:[0]});
     const verify=d=>{
       assert.equal(series(d)[0].hidden,true);
@@ -266,10 +332,38 @@ test('XLSX-L-101–110 chart visibility, source row, point style, orientation an
       assert.deepEqual(series(d)[1].rawValues,[20,80,50]);
     };
     verify(doc);
+    const plotted=chartXml().split('</c:barChart>')[0];
+    assert.match(plotted,/<c15:filteredBarSeries><c15:ser><c:idx val="0"/u);
+    assert.match(plotted,/<c15:fullRef><c15:sqref>'Dispatch shifts'!\$C\$2:\$C\$4/u);
+    assert.equal((plotted.match(/<c:ser>/gu)??[]).length,1);
+    artifact('L104-Selection.xlsx',doc);
+    // Simulate the loss of application-specific chart metadata after a native save.
+    const parts=unzipSync(doc.serialize());
+    const chartPart='xl/drawings/charts/chart1.xml';
+    parts[chartPart]=strToU8(chartXml().replace(/<c:ext uri="urn:mokrew:xlsx:chart-selection:1">.*?<\/\w+:hidden><\/c:ext>/su,''));
+    assert.doesNotMatch(strFromU8(parts[chartPart]),/<\w+:hidden /u);
+    const native=createXlsxDocumentSession('foreign.xlsx',zipSync(parts));
+    try{
+      assert.deepEqual(series(native)[1].sourceIndices,[2]);
+      assert.deepEqual(series(native)[1].values,[50]);
+      assert.equal(series(native)[0].hidden,true);
+      native.apply({kind:'sheet.setChartTitle',sheetId,drawingId:drawing(native).id,title:'Dispatch'});
+      const afterTitle=strFromU8(unzipSync(native.serialize())[chartPart]).split('</c:barChart>')[0];
+      assert.match(afterTitle,/<c:v>Evening<\/c:v>/u);
+      assert.match(afterTitle,/<c:v>50<\/c:v>/u);
+      assert.ok(native.undo());
+      native.apply({kind:'sheet.setChartSelection',sheetId,drawingId:drawing(native).id,series:[1],categories:[2]});
+      assert.deepEqual(series(native)[0].values,[10]);
+      assert.equal(series(native)[1].hidden,true);
+      assert.ok(native.undo());
+    }finally{native.close()}
     const saved=createXlsxDocumentSession('chart.xlsx',doc.serialize());
     try{
       verify(saved);
       assert.equal((await saved.validateSchema({})).invalidParts,0);
+      saved.apply({kind:'sheet.setChartSelection',sheetId,drawingId:drawing(saved).id,series:[],categories:[]});
+      assert.deepEqual(series(saved).map(s=>s.values),[[10,30],[20,50]]);
+      assert.ok(saved.undo());verify(saved);
     }finally{saved.close()}
     assert.ok(doc.undo());
     assert.ok(doc.undo());
@@ -329,7 +423,27 @@ test('XLSX-L-082/087/089–092 color sort, visible totals, slicer dimensions, re
       assert.equal(totals(d).at(-1),'6');
     };
     check(doc);
+    const parts=unzipSync(doc.serialize());
+    assert.match(strFromU8(parts['xl/workbook.xml']),/<x15:slicerCaches[^>]*><x14:slicerCache /u);
+    assert.match(strFromU8(parts['xl/worksheets/sheet1.xml']),/A8765BA9-456A-4dab-/u);
+    const cacheXML=strFromU8(parts[source.cachePart]);
+    assert.match(cacheXML,/<x:ext [^>]*><x15:tableSlicerCache /u);
+    assert.match(cacheXML,/<x15:slicerCacheHideItemsWithNoData /u);
     artifact('L091-Review.xlsx',doc);
+    assert.match(strFromU8(parts['xl/workbook.xml']),/comment="MokrewSlicerWidth=756000"/u);
+    const viewName=Object.keys(parts).find(n=>/^xl\/slicers\/.+\.xml$/u.test(n));
+    parts[viewName]=strToU8(strFromU8(parts[viewName]).replace(/ \w+:buttonWidth="756000"/u,''));
+    assert.doesNotMatch(strFromU8(parts[viewName]),/buttonWidth/u);
+    const foreign=createXlsxDocumentSession('Returned.xlsx',zipSync(parts));
+    try{check(foreign)}finally{foreign.close()}
+    parts['xl/workbook.xml']=strToU8(strFromU8(parts['xl/workbook.xml']).replace('MokrewSlicerWidth=756000','Local note'));
+    const annotated=createXlsxDocumentSession('Note.xlsx',zipSync(parts));
+    try{
+      assert.equal(slicer(annotated).slicer.buttonWidth,undefined);
+      annotated.apply({kind:'sheet.editSlicer',sheetId,name:source.name,cachePart:source.cachePart,caption:'Label',
+        missingMode:'hide',columns:2,height:0.7,buttonWidth:2.9});
+      assert.match(strFromU8(unzipSync(annotated.serialize())['xl/workbook.xml']),/comment="Local note"/u);
+    }finally{annotated.close()}
     const saved=createXlsxDocumentSession('slicer.xlsx',doc.serialize());
     try{
       check(saved);
@@ -434,6 +548,31 @@ test('XLSX-L-071 a list with notifications off accepts an out-of-list entry, Sto
     assert.ok(doc.undo());
     assert.deepEqual(check(),[]);
   } finally {doc.close()}
+});
+
+test('U-H23 explicit deletion preserves validation and never suppresses a subsequent invalid entry',()=>{
+  const doc=fixtureDoc('04');
+  try {
+    const rule=view(doc).dataValidations[0];
+    doc.apply({kind:'sheet.setDataValidation',sheetId,source:'base',type:'list',validationId:rule.id,
+      ranges:rule.ranges,formula1:rule.formula1,allowBlank:false,showDropDown:false,showErrorMessage:true,errorStyle:'stop'});
+    const clear={kind:'sheet.setRange',sheet,startCell:'D4',values:[[null]]};
+    const invalid={...clear,values:[['Rejected']]};
+    const before=view(doc).dataValidations;
+    const read=d=>d.ast().worksheets.get(sheet).cells.find(c=>c.reference==='D4');
+    const original=read(doc);
+    doc.apply(clear);
+    const saved=createXlsxDocumentSession('cleared.xlsx',doc.serialize());
+    try {
+      assert.deepEqual(view(saved).dataValidations,before);
+      assert.equal(read(saved)?.styleIndex,original.styleIndex);
+      assert(!cells(saved).D4);
+      assert.throws(()=>saved.apply(invalid));
+    } finally { saved.close() }
+    doc.undo();
+    assert.throws(()=>doc.apply({kind:'document.batch',commands:[clear,invalid]}));
+    assert.deepEqual(read(doc),original);
+  } finally { doc.close() }
 });
 
 test('XLSX-L-042/084/085/140 conditional visuals reopen without replacing values, manual fills or authored rules',async()=>{

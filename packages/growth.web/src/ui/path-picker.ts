@@ -13,7 +13,7 @@ interface PickerOptions {
 }
 export type PathPickerOptions = PickerOptions & (
   { kind: 'directory' }
-  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement }
+  | { kind: 'file'; extensions?:readonly string[]; multiple?: boolean; extra?: HTMLElement }
   | { kind: 'save'; name: string; path?: string }
 );
 
@@ -271,6 +271,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     const fragment = document.createDocumentFragment();
     for (const [index, entry] of next.entries.entries()) {
       const directory = entry.kind === 'directory';
+      if(!directory&&options.kind==='file'&&options.extensions?.length&&!options.extensions.includes(entry.name.split('.').pop()?.toLowerCase()??''))continue;
       const row = element('div', 'path-picker-row');
       row.id = 'path-picker-entry-' + index;
       row.dataset.path = row.title = entry.path;

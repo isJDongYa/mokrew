@@ -40,8 +40,8 @@ import { applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEd
 import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCopyChartEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
     applyXlsxSetChartCategoryAxisEdit, applyXlsxSetChartTrendlineEdit, applyXlsxSetChartTypeEdit, applyXlsxSetDrawingAnchorEdit,
     applyXlsxUpdateChartSeriesEdit, applyXlsxInsertDrawingShapeEdit, applyXlsxRefreshChartCachesEdit, applyXlsxRefreshWorksheetChartsEdit,
-    applyXlsxReplaceDrawingImageEdit, applyXlsxSetShapeTextEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit, applyXlsxSetDrawingRotationEdit } from './spreadsheetDrawingEditor.js';
-import { applyXlsxAddThreadedCommentEdit, applyXlsxDeleteThreadedCommentEdit, applyXlsxSetThreadedCommentDoneEdit } from './threadedCommentEditor.js';
+    applyXlsxReplaceDrawingImageEdit, applyXlsxSetShapeTextEdit, applyXlsxSetDrawingAlternativeTextEdit, applyXlsxSetDrawingCropEdit, applyXlsxSetDrawingRotationEdit, applyXlsxDrawingAppearance, applyXlsxGroupDrawings } from './spreadsheetDrawingEditor.js';
+import { applyXlsxAddThreadedCommentEdit, applyXlsxDeleteThreadedCommentEdit, applyXlsxSetThreadedCommentTextEdit, applyXlsxSetThreadedCommentDoneEdit } from './threadedCommentEditor.js';
 import { disableXlsxExternalRefresh } from './advancedDataEditor.js';
 import { applyXlsxAutoFitColumnsEdit, applyXlsxAutoFitRowsEdit } from './layoutMetrics.js';
 import { applyXlsxWorksheetOutline } from './worksheetOutline.js';
@@ -94,7 +94,7 @@ register('sheet.autoFitColumns', (entries, command, options) => applyXlsxAutoFit
 register('sheet.autoFitRows', (entries, command, options) => applyXlsxAutoFitRowsEdit(entries, command, options));
 register('workbook.setCalculation', direct(applyXlsxCalculationPropertiesEdit));
 register('workbook.upsertDefinedName', (entries, command) => applyXlsxDefinedNameEdit(entries, {
-    kind: 'upsertDefinedName', name: command.name, formula: command.formula,
+    kind: 'upsertDefinedName', name: command.name, formula: command.formula, comment: command.comment,
     ...(command.scopeSheetId !== undefined ? { scopeSheetId: command.scopeSheetId } : {}),
     ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
 }), { invalidatesCalculation: true });
@@ -231,6 +231,9 @@ register('sheet.insertCellImage', direct(applyXlsxInsertCellImageEdit), { invali
 register('sheet.addImage', direct(applyXlsxAddImageEdit));
 register('sheet.addFileAttachment', direct(applyXlsxAddAttachmentEdit));
 register('sheet.addCamera', direct(applyXlsxAddCameraEdit));
+register('sheet.addFormControl',direct(applyXlsxAddCheckboxEdit));
+register('sheet.setFormControlProperties',direct(editXlsxCheckbox),{invalidatesCalculation:true});
+register('sheet.setFormControlValue',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.addFormCheckbox',direct(applyXlsxAddCheckboxEdit));
 register('sheet.setFormControlLink',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.setFormCheckboxState',direct(editXlsxCheckbox),{invalidatesCalculation:true});
@@ -248,14 +251,17 @@ register('sheet.refreshWorksheetCharts', direct(applyXlsxRefreshWorksheetChartsE
 register('sheet.setChartType', direct(applyXlsxSetChartTypeEdit));
 register('sheet.setChartCategoryAxis', direct(applyXlsxSetChartCategoryAxisEdit));
 register('sheet.setChartTrendline', direct(applyXlsxSetChartTrendlineEdit));
-for (const kind of ['sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartAppearance', 'sheet.setChartSelection',
+for (const kind of ['sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartElements','sheet.setChartAppearance', 'sheet.setChartSelection',
     'sheet.setChartDataLabels', 'sheet.setChartErrorBars']) register(kind, direct(applyXlsxChartPresentationEdit));
 register('sheet.setDrawingAnchor', direct(applyXlsxSetDrawingAnchorEdit));
+register('sheet.groupDrawings', direct(applyXlsxGroupDrawings));
+register('sheet.setDrawingAppearance', direct(applyXlsxDrawingAppearance));
 register('sheet.setDrawingRotation', direct(applyXlsxSetDrawingRotationEdit));
 register('sheet.setDrawingCrop', direct(applyXlsxSetDrawingCropEdit));
 register('sheet.deleteDrawing', direct(applyXlsxDeleteDrawingEdit));
 register('sheet.addThreadedComment', direct(applyXlsxAddThreadedCommentEdit));
 register('sheet.deleteThreadedComment', direct(applyXlsxDeleteThreadedCommentEdit));
+register('sheet.setThreadedCommentText', direct(applyXlsxSetThreadedCommentTextEdit));
 register('sheet.setThreadedCommentDone', direct(applyXlsxSetThreadedCommentDoneEdit));
 
 export const XLSX_COMMAND_CATALOG = Object.freeze(descriptors);

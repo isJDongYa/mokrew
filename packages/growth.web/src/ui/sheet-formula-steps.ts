@@ -24,7 +24,26 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
   const previous=button(local('上一步','Previous step'),()=>{position=Math.max(0,position-1);paint()},undefined,'flat-button');
   const next=button(local('下一步','Next step'),()=>{position=Math.min(steps.length-1,position+1);paint()},undefined,'primary-button');
   const close=button(local('关闭','Close'),()=>app.popups.close(true),undefined,'flat-button');
-  actions.append(previous,next,close);
+  const stack:number[]=[];
+  const enter=button(local('步入','Step in'),()=>{
+    const step=steps[position];
+    if (!step) return;
+    // The evaluator records the actual branch in postorder. Its subtree ends immediately before the parent.
+    let first=position;
+    while (first>0 && steps[first-1]!.depth>step.depth) first--;
+    if (first===position) return;
+    stack.push(position);
+    position=first;
+    paint();
+  },'corner-down-right','flat-button');
+  const leave=button(local('步出','Step out'),()=>{
+    const depth=steps[position]?.depth??0;
+    const target=stack.pop() ?? steps.findIndex((step,i)=>i>position && step.depth<depth);
+    if (target>=0) position=target;
+    paint();
+  },'corner-up-left','flat-button');
+  enter.disabled=leave.disabled=true;
+  actions.append(previous,next,enter,leave,close);
   const inner=element('div','sheet-formula-step-content');
   inner.append(heading,original,content,actions);
   panel.append(inner);
@@ -54,6 +73,9 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
     operand.textContent=step.expression;
     result.textContent=step.result;
     content.dataset.depth=String(step.depth);
+    while (stack.length && stack.at(-1)!<=position) stack.pop();
+    enter.disabled=!position || steps[position-1]!.depth<=step.depth;
+    leave.disabled=!stack.length && !steps.some((item,index)=>index>position && item.depth<step.depth);
     previous.disabled=position===0;
     next.disabled=position+1>=steps.length;
   }

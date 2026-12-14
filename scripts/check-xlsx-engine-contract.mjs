@@ -82,7 +82,12 @@ test('K010 K012 K020 unversioned replay, required feature rejection and paginate
   } while(offset!==undefined);
   assert.deepEqual(commands,s.capabilities().commands);
   assert.equal(commands.length,new Set(commands.map(x=>x.kind)).size);
-  assert.equal(commands.filter(x=>x.agent).length,156);
+  assert.equal(commands.filter(x=>x.agent).length,175);
+  assert.deepEqual(commands.filter(x=>!x.agent).map(x=>x.kind),['workbook.importWorksheet']);
+  for(const kind of ['sheet.setPivotCalculation','sheet.setPivotConnections','sheet.setPivotOptions']){
+    const command=commands.find(x=>x.kind===kind);
+    assert.ok(command?.agent&&command.human&&command.headless,kind);
+  }
   assert.ok(!commands.some(x=>x.kind==='sheet.setChart'));
 });
 
@@ -191,7 +196,8 @@ test('K014 K020 K142 every engine entry is denied before work with missing capab
     assert.throws(()=>locked.apply(input),{code:'XLSX_FORBIDDEN'});
     assert.throws(()=>before.apply({...input,requires:['unknown-capability']}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
   }
-  assert.equal(used.length,156);
+  assert.equal(used.length,175);
+  assert.deepEqual(before.capabilities().commands.filter(c=>!c.headless).map(c=>c.kind),['workbook.copyWorksheetFrom']);
   assert.deepEqual(locked.state(),base);
   assert.equal(locked.ast(),snapshot);
   assert.deepEqual(locked.serialize(),original);

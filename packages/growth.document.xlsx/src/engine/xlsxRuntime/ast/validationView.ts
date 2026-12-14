@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
@@ -150,4 +151,76 @@ export function readXlsxValidationOptions(ast, request, options) {
   const values = calculation(ast, options);
   const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell)) ?? [];
   return { options: choices.slice(offset, offset + count), total: choices.length };
+}
+
+/** Plan only. The caller submits the returned native edits in a single undo unit. */
+export function selectionRemovalPlan(ast,request) {
+  const sheetId=request.sheet,sheet=ast.worksheets.get(sheetId);
+  if(!sheet||sheet.opaqueSource) throw new Error('Worksheet unavailable');
+  const cuts=request.ranges.map(parseXlsxCellRangeReference);
+  const ref=point=>formatXlsxCellReference(point);
+  const format=({start,end})=>ref(start)===ref(end)?ref(start):ref(start)+':'+ref(end);
+  const contains=cell=>cuts.some(area=>rangeContains(format(area),parseXlsxCellReference(cell)));
+  const scope=request.scope,all=scope==='all';
+  const commands=[];
+  const edit=(kind,fields)=>commands.push({kind:'sheet.'+kind,sheetId,...fields});
+  if(all||scope==='contents'||scope==='styles'){
+    let count=0;
+    for(const area of cuts){
+      const rows=area.end.row-area.start.row+1,width=area.end.column-area.start.column+1;
+      if(all||scope==='contents'){
+        count+=rows*width;
+        if(count>20000)throw new RangeError('请缩小清除范围');
+        commands.push({kind:'sheet.setRange',sheet:sheetId,startCell:ref(area.start),
+          values:Array.from({length:rows},()=>Array(width).fill(null))});
+      }
+      if(all||scope==='styles')edit('setRangeStyle',{range:format(area),style:null});
+    }
+  }
+  if(all||scope==='notes'){
+    for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name)&&contains(note.reference??note.ref))edit('deleteComment',{cell:note.reference??note.ref});
+    for(const thread of sheet.reviewConversations??[])if(contains(thread.reference))edit('deleteThreadedComment',{commentId:thread.messages[0].id,deleteReplies:true});
+  }
+  const outside=areas=>cuts.reduce((next,cut)=>next.flatMap(area=>subtractXlsxRectangle(area,cut)),areas);
+  const same=(before,after)=>before.length===after.length&&before.every((v,i)=>format(v)===format(after[i]));
+  if(all||scope==='validation'||scope==='duplicatesAllowed'){
+    for(const rule of sheet.dataValidations??[]){
+      if(scope==='duplicatesAllowed'&&(rule.type!=='custom'||!/^=?COUNTIF\(/iu.test(rule.formula1??'')||rule.errorTitle!=='重复录入'))continue;
+      const areas=rule.ranges.map(parseXlsxCellRangeReference);
+      const keep=outside(areas);
+      if(same(areas,keep))continue;
+      if(!keep.length){edit('deleteDataValidation',{validationId:rule.id});continue}
+      const shift=formula=>formula===undefined?undefined:translateXlsxFormulaA1References(formula,
+        keep[0].start.row-areas[0].start.row,keep[0].start.column-areas[0].start.column);
+      const {source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
+        promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText}=rule;
+      edit('setDataValidation',{validationId:rule.id,ranges:keep.map(format),source,type,allowBlank,showDropDown,
+        showInputMessage,showErrorMessage,errorStyle,operator,promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText,
+        formula1:shift(rule.formula1),formula2:shift(rule.formula2)});
+    }
+  }
+  if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){
+    for(const rule of sheet.conditionalFormattingRules??[]){
+      if(scope==='duplicates'&&rule.type!=='duplicateValues')continue;
+      const areas=rule.ranges.map(parseXlsxCellRangeReference);
+      const keep=scope==='sheetConditions'?[]:outside(areas);
+      if(same(areas,keep))continue;
+      if(!keep.length)edit('deleteConditionalFormattingRule',{ruleId:rule.id});
+      else{
+        const formulas=(rule.formulas??[]).map(formula=>translateXlsxFormulaA1References(formula,
+          keep[0].start.row-areas[0].start.row,keep[0].start.column-areas[0].start.column));
+        edit('setConditionalFormattingRule',{...rule,ruleId:rule.id,ranges:keep.map(format),formulas});
+      }
+    }
+  }
+  if(all||scope==='hyperlinks'){
+    for(const link of sheet.hyperlinks??[]){
+      const original=parseXlsxCellRangeReference(link.reference);
+      const keep=outside([original]);
+      if(same([original],keep))continue;
+      edit('deleteHyperlink',{range:link.reference});
+      for(const area of keep)edit('setHyperlink',{range:format(area),target:link.target,location:link.location,display:link.display,tooltip:link.tooltip});
+    }
+  }
+  return {commands};
 }

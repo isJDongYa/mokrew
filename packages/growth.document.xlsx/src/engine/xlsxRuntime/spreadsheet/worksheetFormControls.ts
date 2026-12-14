@@ -30,6 +30,16 @@ const rootOf = document => document.children.find(node=>node.kind==='element');
 const read = (entries,path) => readXlsxPartTree(entries, path);
 const outgoing = (model,part) => model.relationshipSets.find(set=>set.sourcePart===part)?.relationships ?? [];
 
+// Form controls are passive local controls. Never resolve a macro callback.
+const formTypes={checkbox:'CheckBox',label:'Label',group:'GBox',button:'Button',radio:'Radio',list:'List',combo:'Drop',scroll:'Scroll',spin:'Spin'};
+const kindFor=props=>Object.keys(formTypes).find(key=>formTypes[key]===attr(props,'objectType'));
+const choices=type=>type==='list'||type==='combo';
+const numericControl=type=>type==='scroll'||type==='spin';
+const bounded=(value,low,high)=>{
+    const n=Number(value);
+    if(!Number.isInteger(n)||n<low||n>high)throw Error('控件的数值或范围无效。');
+    return n;
+};
 export function readXlsxWorksheetControls(entries, root, context, model) {
     const { spreadsheetNamespace: ns, worksheetPart: part, relationshipAttributeNamespace: r, documentRelationshipNamespace: owner } = context;
     const records = firstOoxmlElement(root,ns,'controls');
@@ -39,10 +49,14 @@ export function readXlsxWorksheetControls(entries, root, context, model) {
         const id = attr(record,'shapeId'), rel = rels.find(candidate=>candidate.id===attr(record,'id',r));
         if (!id || !byLink(rel,'ctrlProp',owner) || !entries.has(rel.resolvedTarget)) return [];
         const props = rootOf(read(entries,rel.resolvedTarget));
-        if (props?.name.namespaceUri!==controlsNamespace || props.name.localName!=='formControlPr' || attr(props,'objectType')!=='CheckBox') return [];
+        if (props?.name.namespaceUri!==controlsNamespace || props.name.localName!=='formControlPr' || !kindFor(props)) return [];
         const control = firstOoxmlElement(record,ns,'controlPr');
-        const state = attr(props,'checked');
-        return [[id,{ id,name:attr(record,'name') ?? '',kind:'checkbox',checked:state==='Checked',mixed:state==='Mixed',
+        const state = attr(props,'checked'),kind=kindFor(props);
+        const items=findOoxmlElements(props,controlsNamespace,'item').map(it=>attr(it,'val')??'');
+        const settings=choices(kind)?{items,value:Number(attr(props,'sel')??1)}:
+            numericControl(kind)?{min:Number(attr(props,'min')??0),max:Number(attr(props,'max')??100),
+                step:Number(attr(props,'inc')??1),value:Number(attr(props,'val')??0)}:{};
+        return [[id,{ id,name:attr(record,'name') ?? '',kind,...settings,checked:state==='Checked',mixed:state==='Mixed',
             linkedCell:attr(props,'fmlaLink') ?? attr(control,'linkedCell'), disabled:['1','true'].includes(attr(control,'disabled')) }]];
     }));
 }
@@ -101,6 +115,8 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     if (ctx.ns!==OOXML_NAMESPACE.spreadsheetml) throw Error('Native legacy form controls require Transitional OOXML');
     const start=typeof edit.cell==='string' && sheetAddress(edit.cell);
     const name=edit.name;
+    const type=edit.kind==='sheet.addFormControl'?edit.controlType:'checkbox';
+    if(!Object.hasOwn(formTypes,type))throw Error('请选择控件类型。');
     if (!start || start.row>=1_048_576 || start.column>16_382) throw Error('Choose a cell with room for the checkbox');
     if(typeof name!=='string' || !name.trim() || name.length>80 || /[\x00-\x1F]/u.test(name)) throw Error('Enter a valid checkbox caption');
 
@@ -109,7 +125,9 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const existing=childOoxmlElements(controls,ctx.ns,'control').map(record=>Number(attr(record,'shapeId')));
     const shapes=findOoxmlElements(legacy.root,vml,'shape').map(item=>Number(getXlsxVmlShapeId(item)?.replace(/^_x0000_s/u,'')));
     const ids=[...existing,...shapes].filter(Number.isSafeInteger);
-    const origin={row:start.row,column:start.column}, end={row:start.row+1,column:start.column+2};
+    const rows=type==='list'||type==='group'?4:type==='button'?2:1;
+    const origin={row:start.row,column:start.column}, end={row:start.row+rows,column:start.column+2};
+    if(end.row>1048576)throw Error('控件超出工作表。');
     const anchor={kind:'twoCell',from:origin,to:end};
     const shapeId=addDrawing(entries,ctx,edit,anchor,Math.max(1025,...ids.map(id=>id+1)));
     const legacyId='_x0000_s'+shapeId;
@@ -117,17 +135,22 @@ export function insertXlsxCheckbox(entries,edit, addDrawing) {
     const style='position:absolute;width:100pt;height:15pt';
     const checkbox=element(vp,vml,'shape',{id:legacyId,style,filled:'f',stroked:'f'},[
         element(vp,vml,'textbox',{},[element('','','div',{},text(name))]),
-        element(xp,excel,'ClientData',{ObjectType:'Checkbox'},[
+        element(xp,excel,'ClientData',{ObjectType:type==='checkbox'?'Checkbox':formTypes[type]},[
             element(xp,excel,'MoveWithCells'),element(xp,excel,'Anchor',{},text([origin.column-1,0,origin.row-1,0,end.column-1,0,end.row-1,0].join(', '))),
             element(xp,excel,'TextHAlign',{},text('Left')),element(xp,excel,'TextVAlign',{},text('Center')),
-            element(xp,excel,'Checked',{},text(0)),element(xp,excel,'NoThreeD'),
+            ...(['checkbox','radio'].includes(type)?[element(xp,excel,'Checked',{},text(0))]:[]),
+            ...(numericControl(type)?['Val','Min','Max','Inc'].map((n,i)=>element(xp,excel,n,{},text([0,0,100,1][i]))):[]),
+            ...(choices(type)?[element(xp,excel,'Sel',{},text(1))]:[]),element(xp,excel,'NoThreeD'),
         ]),
     ]);
     legacy.root.children.push(checkbox);
     writeXlsxPartTree(entries, legacy.part, legacy.doc);
 
     const ctrlPart=allocateXlsxPartPath(entries,posix.join(posix.dirname(ctx.pack.parts.workbook),'ctrlProps'),'ctrlProp');
-    writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="CheckBox" checked="Unchecked" noThreeD="1"/>`);
+    const config=numericControl(type)?'min="0" max="100" inc="1" val="0"':choices(type)?'sel="1"':
+        ['checkbox','radio'].includes(type)?'checked="Unchecked"':'';
+    const list=choices(type)?'<itemLst><item val="1"/><item val="2"/></itemLst>':'';
+    writeXlsxTemplatePart(entries,ctrlPart,`<formControlPr xmlns="${controlsNamespace}" objectType="${formTypes[type]}" ${config} noThreeD="1">${list}</formControlPr>`);
     updateOoxmlContentTypes(entries,{overrides:{[ctrlPart]:controlsContentType}}, xlsxPartDrafts(entries));
     const rel=allocateXlsxRelationshipId(outgoing(readXlsxPackageGraph(entries),ctx.sheetPart).map(item=>item.id),'rIdFormControl');
     updateOoxmlRelationships(entries,ctx.sheetPart,{upsert:[{id:rel,type:ctx.owner+'/ctrlProp',target:posix.relative(posix.dirname(ctx.sheetPart),ctrlPart),targetMode:'Internal'}]}, xlsxPartDrafts(entries));
@@ -177,16 +200,46 @@ export function editXlsxCheckbox(entries,edit) {
     const rel=record && ctx.rels.find(item=>item.id===attr(record,'id',ctx.r));
     if(!byLink(rel,'ctrlProp',ctx.owner) || !entries.has(rel.resolvedTarget)) throw Error('Select an existing worksheet form checkbox');
     const part=rel.resolvedTarget, document=read(entries,part), props=rootOf(document);
-    if(props?.name.namespaceUri!==controlsNamespace || props.name.localName!=='formControlPr' || attr(props,'objectType')!=='CheckBox')
+    if(props?.name.namespaceUri!==controlsNamespace || props.name.localName!=='formControlPr' || !kindFor(props))
         throw Error('This form control is not a worksheet checkbox');
     const presentation=firstOoxmlElement(record,ctx.ns,'controlPr');
+    const type=kindFor(props),configure=edit.kind==='sheet.setFormControlProperties';
+    if(edit.kind==='sheet.setFormCheckboxState'&&type!=='checkbox')throw Error('请选择复选框。');
     const bind=edit.kind==='sheet.setFormControlLink';
+    const updates={};
+    const set=(field,value)=>{setOoxmlAttribute(props,ooxmlName('',field,''),String(value));updates[field]=value};
+    if(configure){
+        if(typeof edit.name!=='string'||!edit.name.trim()||edit.name.length>80||/[\x00-\x1F]/u.test(edit.name))throw Error('请填写有效控件名称。');
+        setOoxmlAttribute(record,ooxmlName('','name',''),edit.name);
+        if(presentation)setOoxmlAttribute(presentation,ooxmlName('','disabled',''),edit.disabled===true?'1':'0');
+        if(numericControl(type)){
+            const min=bounded(edit.min,0,30000),max=bounded(edit.max,min+1,30000);
+            set('min',min);set('max',max);set('inc',bounded(edit.step,1,max-min));
+        }
+        if(choices(type)){
+            if(!Array.isArray(edit.items)||!edit.items.length||edit.items.length>256||edit.items.some(s=>typeof s!=='string'||s.length>128||/[\x00-\x1F]/u.test(s)))throw Error('请填写有效列表项。');
+            const old=firstOoxmlElement(props,controlsNamespace,'itemLst');
+            const next=element(props.name.prefix,controlsNamespace,'itemLst',{},edit.items.map(val=>element(props.name.prefix,controlsNamespace,'item',{val})));
+            if(old)props.children.splice(props.children.indexOf(old),1,next);else props.children.unshift(next);
+        }
+        writeXlsxPartTree(entries,ctx.sheetPart,ctx.document);
+    }
+    if(!configure&&!bind&&!['checkbox','radio','list','combo','scroll','spin'].includes(type))throw Error('此控件没有返回值。');
+    const flag=type==='checkbox'||type==='radio';
+    let value;
+    if(numericControl(type)){
+        value=bounded(bind?attr(props,'val')??0:edit.value,Number(attr(props,'min')??0),Number(attr(props,'max')??100));
+        set('val',value);
+    }else if(choices(type)){
+        value=bounded(bind?attr(props,'sel')??1:edit.value,1,findOoxmlElements(props,controlsNamespace,'item').length);
+        set('sel',value);
+    }
     if(bind && (typeof edit.linkedCell!=='string' || !edit.linkedCell.trim())) throw Error('Select one local return-value cell');
-    if(!bind && (typeof edit.checked!=='boolean' || ['1','true'].includes(attr(presentation,'disabled')))) throw Error('This checkbox cannot change its state');
+    if(!configure&&!bind && (flag&&typeof edit.checked!=='boolean' || ['1','true'].includes(attr(presentation,'disabled')))) throw Error('This checkbox cannot change its state');
     const raw=bind ? edit.linkedCell : attr(props,'fmlaLink') ?? attr(presentation,'linkedCell');
     const target=raw && linkedTarget(ctx,raw);
     if(raw && !target) throw Error('The form control return value requires one cell of this workbook');
-    let checked=bind ? attr(props,'checked')==='Checked' : edit.checked;
+    let checked=bind||configure ? attr(props,'checked')==='Checked' : edit.checked;
     if(target) {
         const model=parseXlsxWorksheetModel(entries,target.sheet.id);
         const stored=model.cells.find(item=>item.reference===target.cell);
@@ -202,7 +255,7 @@ export function editXlsxCheckbox(entries,edit) {
         }
         if(bind && stored?.content?.kind==='boolean') checked=stored.content.value;
     }
-    setOoxmlAttribute(props,ooxmlName('','checked',''),checked ? 'Checked' : 'Unchecked');
+    if(flag)setOoxmlAttribute(props,ooxmlName('','checked',''),checked ? 'Checked' : 'Unchecked');
     if(bind) {
         setOoxmlAttribute(props,ooxmlName('','fmlaLink',''),target.absolute);
         if(presentation) setOoxmlAttribute(presentation,ooxmlName('','linkedCell',''),target.absolute);
@@ -221,12 +274,17 @@ export function editXlsxCheckbox(entries,edit) {
             }
             if(valueOf(node)!==String(value)) node.children=text(value);
         };
-        assign('Checked',checked ? 1 : 0);
+        if(flag)assign('Checked',checked ? 1 : 0);
+        for(const [k,v] of Object.entries(updates))assign(k[0].toUpperCase()+k.slice(1),v);
+        if(configure){
+            const label=firstOoxmlElement(shape,vml,'textbox');
+            if(label)label.children=[element('','','div',{},text(edit.name))];
+        }
         if(bind) assign('FmlaLink',target.absolute);
         writeXlsxPartTree(entries, legacy.part, legacy.doc);
     }
     if(target) {
-        applyXlsxWorksheetTypedCellEdit(entries,{sheetId:target.sheet.id,cell:target.cell, content:{kind:'boolean',value:checked}});
+        applyXlsxWorksheetTypedCellEdit(entries,{sheetId:target.sheet.id,cell:target.cell, content:flag?{kind:'boolean',value:checked}:{kind:'number',value}});
         invalidateXlsxCalculationChain(entries);
     }
 }

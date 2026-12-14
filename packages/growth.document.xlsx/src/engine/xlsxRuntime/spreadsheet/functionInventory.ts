@@ -7,6 +7,9 @@ import { offlineProviderFunctions } from './offlineFormulaSources.js';
 // Names with an observed non-error evaluation. The test trace records the
 // implementing fixture and the returned type. Do not infer support from
 // the autocomplete list, a stored value, or a recognized function prefix.
+const localExtensions = new Set(`
+AMORDEGRC AMORLINC ARRAYTOTEXT VALUETOTEXT ENCODEURL FINDB SEARCHB REPLACEB WIDECHAR REGEXP REPTARRAY NUMBERSTRING PERCENTOF ROUNDBANK SUBSTITUTES GROUPBY PIVOTBY TRIMRANGE MDETERM MINVERSE MMULT FREQUENCY GROWTH LINEST LOGEST PROB TREND BESSELI BESSELJ BESSELK BESSELY CONVERT BOOKNAME SHEETSNAME
+`.trim().split(/\s+/u));
 const evaluated = new Set(`
 ACOT ACOTH ARABIC BASE BINOM.DIST.RANGE BITAND BITLSHIFT BITOR BITRSHIFT BITXOR CEILING.MATH CEILING.PRECISE CHOOSEROWS COMBINA CONFIDENCE.T COT COTH CSC CSCH DECIMAL DROP FILTERXML FLOOR.MATH FLOOR.PRECISE FORECAST.ETS FORECAST.ETS.CONFINT FORECAST.ETS.SEASONALITY FORECAST.ETS.STAT FORMULATEXT GAMMA GAUSS IMCOSH IMCOT IMCSC IMCSCH IMSEC IMSECH IMSINH IMTAN ISFORMULA ISOMITTED MAKEARRAY MODE.MULT MUNIT PERMUTATIONA PHI RANDARRAY SEC SECH SHEET SHEETS XOR
 MIDB RIGHTB PHONETIC ABS ACCRINT ACCRINTM ACOS ACOSH ADDRESS AGGREGATE ANCHORARRAY AND AREAS ASC ASIN ASINH ATAN ATAN2
@@ -50,16 +53,17 @@ const hints = new Map<string,Hint>(XLSX_FORMULA_FUNCTION_CATALOG.map((item:Hint)
 const retainedProviders = new Set(['PQSOURCE','QUERYSTRING','PY','PYTHON_STR','PYTHON_TYPE','PYTHON_TYPENAME']);
 const volatile = new Set(['RAND','RANDBETWEEN','RANDARRAY','TODAY','NOW','OFFSET','INDIRECT','CELL','INFO','RTD']);
 export const xlsxFunctionInventory = Object.freeze([...new Set([
-  ...evaluated,...hints.keys(),...future.keys(),...offlineProviderFunctions,
+  ...evaluated,...localExtensions,...hints.keys(),...future.keys(),...offlineProviderFunctions,
 ])].sort().map(name => {
   const entry = future.get(name);
-  const tested = evaluated.has(name);
+  const tested = evaluated.has(name)||localExtensions.has(name);
   const source = localCubeFunctions.has(name) ? 'local-cube' : name === 'RTD' ? 'local-feed'
     : offlineProviderFunctions.has(name) || retainedProviders.has(name) ? 'blocked' : 'local';
   const support = source === 'blocked' ? 'preserve-only' : source !== 'local' ? 'conditional'
     : tested || name === 'NA' ? 'recalculate' : entry?.support ?? 'unverified';
   return Object.freeze({...entry,...hints.get(name),...xlsxFunctionSignature(name,hints.get(name)),name,support,source,volatile:volatile.has(name),
     observedResult:tested,network:false,
+    ...(localExtensions.has(name) && {introduced:4}),
     ...(tested && ['MIDB','RIGHTB','PHONETIC'].includes(name) && {coverage:'local-text',introduced:3}),
     ...(source!=='local' && {capture:source==='local-feed'?'explicit':'never'})});
 }));

@@ -44,3 +44,26 @@ export async function macWordSuggestions(word: unknown, language: unknown): Prom
   try { return (await macCheckSpelling([word],language))[0]?.suggestions ?? [] }
   catch { return [] }
 }
+
+const macHanTransform = [
+  'ObjC.import("Foundation");',
+  'function run(args) {',
+  '  const text = ObjC.unwrap($.NSString.alloc.initWithDataEncoding($.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile, $.NSUTF8StringEncoding));',
+  '  return JSON.stringify(JSON.parse(text).map(function(value){',
+  '    return ObjC.unwrap($(value).stringByApplyingTransformReverse("Simplified-Traditional", args[0]==="reverse"));',
+  '  }));',
+  '}',
+].join('\n');
+
+export async function macConvertChinese(values: unknown,traditional:unknown):Promise<string[]> {
+  if(process.platform!=='darwin'||typeof traditional!=='boolean'||!Array.isArray(values)||values.length>180
+    ||!values.every(v=>typeof v==='string'&&v.length<=32767)||values.join('').length>120000)
+    throw new Error('Invalid Chinese text conversion request');
+  const child=runFile('/usr/bin/osascript',['-l','JavaScript','-e',macHanTransform,traditional?'forward':'reverse'],
+    {timeout:10000,maxBuffer:1024*1024});
+  child.child.stdin?.end(JSON.stringify(values));
+  const result:unknown=JSON.parse((await child).stdout);
+  if(!Array.isArray(result)||result.length!==values.length||!result.every(v=>typeof v==='string'))
+    throw new Error('The system text converter is unavailable');
+  return result;
+}

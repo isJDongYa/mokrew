@@ -97,9 +97,34 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
   const errorTitle = textField(localized('警告标题', 'Error alert title'), rule?.errorTitle ?? '', 32);
   const error = textField(localized('警告内容', 'Error alert message'), rule?.error ?? '', 225, true);
   const settings = element('div', 'sheet-validation-tab');
+  const items=element('div','sheet-validation-items');
+  const redraw=()=>{
+    const choices=listSource.node.value?listSource.node.value.split(','):[];
+    const commit=()=>{listSource.node.value=choices.join(',');redraw()};
+    const rows=choices.map((v,i)=>{
+      const entry=element('div','sheet-validation-item');
+      const node=input(localized('候选项 ','Choice ')+(i+1),v);
+      node.oninput=()=>{choices[i]=node.value;listSource.node.value=choices.join(',')};
+      const move=(to:number)=>{choices.splice(i,1);choices.splice(to,0,node.value);commit()};
+      const up=button(localized('上移 ','Up ')+(i+1),()=>move(i-1),'arrow-up');
+      const down=button(localized('下移 ','Down ')+(i+1),()=>move(i+1),'arrow-down');
+      up.disabled=i===0;down.disabled=i===choices.length-1;
+      entry.append(node,up,down,button(localized('删除 ','Remove ')+(i+1),()=>{choices.splice(i,1);commit()},'trash-2'));
+      return entry;
+    });
+    const add=button(localized('添加候选项','Add choice'),()=>{
+      choices.push('');
+      if(choices.length===1)choices[0]=' ';
+      commit();
+      items.querySelectorAll('input')[choices.length-1]?.focus();
+    });
+    items.replaceChildren(...rows,add);
+  };
+  listSource.node.addEventListener('input',redraw);
+  redraw();
   const prompts = element('div', 'sheet-validation-tab');
   const errors = element('div', 'sheet-validation-tab');
-  settings.append(target.field, field(typeLabel, type), listModeField, listSource.field, listHelp, dropdown.field,
+  settings.append(target.field, field(typeLabel, type), listModeField, listSource.field, listHelp, items, dropdown.field,
     operatorField, first.field, second.field, formula.field, blank.field);
   prompts.append(showPrompt.field, promptTitle.field, prompt.field);
   errors.append(showError.field, field(errorStyleLabel, errorStyle), errorTitle.field, error.field);
@@ -127,6 +152,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     formula.field.hidden = !custom;
     operatorField.hidden = first.field.hidden = !measure;
     second.field.hidden = !measure || !['between', 'notBetween'].includes(operator.value);
+    items.hidden=!list||listMode.value!=='items';
     listHelp.textContent = listMode.value === 'items'
       ? localized('用逗号分隔候选项。', 'Separate choices with commas.')
       : localized('例如 $K$5:$K$7 或 InspectionMethods。', 'For example, $K$5:$K$7 or InspectionMethods.');
@@ -204,7 +230,8 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     const content = (node: HTMLInputElement | HTMLTextAreaElement) => node.value.trim().replace(/^=/u, '');
     const isList = category === 'list';
     const source = content(listSource.node);
-    const unchangedListExtension = Boolean(rule?.listText && isList && source === currentFormula);
+    const unchangedListExtension = Boolean(rule?.listText && isList && (source === currentFormula||
+      inline&&source===currentFormula.slice(1,-1).replaceAll('""','"')));
     const formula1 = isList ? listMode.value === 'items'
       ? '"' + source.split(',').map(item => item.trim().replaceAll('"', '""')).join(',') + '"'
       : source : category === 'custom' ? content(formula.node) : category === 'none' ? undefined : content(first.node);

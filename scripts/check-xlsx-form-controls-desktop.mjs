@@ -97,6 +97,7 @@ export async function checkXlsxFormControls({openOffice,reopenSavedOffice,saveDo
   await state(true);
   await hit('open worksheet protection',tab('审阅'));
   await hit('protect the worksheet hosting the checkbox',button('保护工作表'));
+  await hit('confirm worksheet protection with default permissions','.sheet-protection button[type=submit]');
   await state(true,true);
   const blocked = async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const guarded = await blocked();

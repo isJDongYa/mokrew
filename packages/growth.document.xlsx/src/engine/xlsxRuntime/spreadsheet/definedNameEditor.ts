@@ -61,6 +61,10 @@ export function applyXlsxDefinedNameEdit(entries, edit) {
         if (edit.hidden !== undefined) {
             setOoxmlAttribute(element, ooxmlName('', 'hidden', ''), edit.hidden ? '1' : undefined);
         }
+        if (edit.comment!==undefined) {
+            if (typeof edit.comment!=='string' || edit.comment.length>255) throw new TypeError('Invalid defined name comment');
+            setOoxmlAttribute(element,ooxmlName('', 'comment', ''),edit.comment||undefined);
+        }
         replaceElementText(element, edit.formula);
     }
     if (!writeXlsxPartTree(entries, partPath, document))

@@ -142,7 +142,8 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
       await until(()=>evaluate('Boolean('+ui('.worksheet-copy-outline')+')'),'copy the cells adjacent to the merged target');
       await go('D7','B5','B5');
       const before = await status();
-      await hit('paste two native values into the merged destination',ribbon('粘贴值'));
+      await hit('open special paste',ribbon('选择性粘贴'));
+      await hit('paste two native values into the merged destination','[role=menuitem][aria-label="仅数值"]');
       await until(()=>evaluate(ui('#notice')+'?.textContent.includes("属于合并区域 B5:D7")'),
         'a partial paste explains the merged range and how to retry');
       assert.equal((await status()).revision,before.revision);

@@ -185,7 +185,11 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   return Object.freeze({
     ast: next,
     changed: true,
-    validationTargets: mutations.map(({sheet,cell}) => ({sheet,cell})),
+    // Deleting cell contents leaves the validation rule in place. Empty
+    // strings and formulas are still inputs, even when their result is blank.
+    validationTargets: mutations.map(({sheet,cell,materializeKind,value,formula}) => ({
+      sheet,cell,clear:materializeKind==='sheet.setCell' && value===null && formula===undefined,
+    })),
     validateMaterialization: true,
     changedNodeIds: Object.freeze([...new Set([...(append?.changedNodeIds ?? []), ...(visibility?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
     structuralChanges: Object.freeze([...(append?.changes ?? []), ...(visibility?.structuralChanges ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),

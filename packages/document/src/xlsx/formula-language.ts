@@ -289,8 +289,12 @@ export function inspectXlsxFormula(source) {
     return Object.freeze({ source, tokens, expression: ast });
 }
 
+const storedNamespaces=new Map([
+    ...'ROUNDBANK REGEXP SUBSTITUTES SHEETSNAME REPTARRAY BOOKNAME'.split(' ').map(name=>[name,'_wpsfn.']),
+    ...'PERCENTOF GROUPBY PIVOTBY TRIMRANGE ARRAYTOTEXT VALUETOTEXT'.split(' ').map(name=>[name,'_xlfn.']),
+]);
 export function xlsxStoredFormulaText(source) {
-    if (!/[#@]/u.test(source)) return source;
+    if (!/[#@(]/u.test(source)) return source;
     const edits = [];
     try {
         const parser = new FormulaParser(source, tokenizeXlsxFormula(source), edits);
@@ -353,7 +357,15 @@ class FormulaParser {
             while (true) {
                 const token = this.current();
                 if (token.type === 'operator' && [',', ')'].includes(token.value)) args.push(node('missing', {}));
-                else args.push(this.expression(0, false, functionName === 'CUBEMEMBER' && args.length === 1));
+                else {
+                    const value=this.expression(0, false, functionName === 'CUBEMEMBER' && args.length === 1);
+                    if (this.storageEdits && value.kind==='name' && !value.sheet &&
+                        (functionName==='GROUPBY' && args.length===2 || functionName==='PIVOTBY' && args.length===3) &&
+                        /^(?:SUM|COUNT|COUNTA|AVERAGE|MAX|MIN|MEDIAN|PRODUCT|STDEV|VAR)$/iu.test(value.name)) {
+                        this.storageEdits.push([token.start,token.start,'_xleta.']);
+                    }
+                    args.push(value);
+                }
                 if (this.match(')')) break;
                 this.expect('operator', ',');
             }
@@ -437,6 +449,8 @@ class FormulaParser {
             }
             if (!Object.keys(scope).length && this.match('(')) {
                 const functionName = parseFunctionName(current.value);
+                const prefix=storedNamespaces.get(functionName.name);
+                if (prefix && !functionName.namespace) this.storageEdits?.push([current.start,current.start,prefix]);
                 return node('call', { ...functionName, arguments: this.arguments(functionName.name) });
             }
             if (!Object.keys(scope).length && (upper === 'TRUE' || upper === 'FALSE'))
@@ -560,7 +574,7 @@ function scopePrefix({ sheet, sheetEnd, workbook, workbookPath }) {
     return (/^(?:\[\d+\])?(?:[\p{L}\p{N}_.]+(?::[\p{L}\p{N}_.]+)?)?$/u.test(value) ? value : "'" + value.replaceAll("'", "''") + "'") + '!';
 }
 function parseFunctionName(value) {
-    const futureNamespace = /^_xlfn\.(?:_xlws\.)?/iu.exec(value)?.[0];
+    const futureNamespace = /^_(?:xlfn\.(?:_xlws\.)?|wpsfn\.)/iu.exec(value)?.[0];
     if (futureNamespace && futureNamespace.length < value.length) {
         return Object.freeze({
             name: value.slice(futureNamespace.length).toUpperCase(),

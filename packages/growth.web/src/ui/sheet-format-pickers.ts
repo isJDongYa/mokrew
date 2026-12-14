@@ -193,7 +193,7 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   const label = tools.label(fill ? ['填充颜色','Fill color'] : ['字体颜色','Font color']);
   const source = object(style[fill ? 'fillColorSource' : 'fontColorSource']);
   const visible = solidColor(style[fill ? 'backgroundColor' : 'color']);
-  const current = source.kind==='theme' && !source.tint ? 'theme:'+source.index : source.kind==='rgb' && !source.tint ? 'rgb:'+source.rgb
+  const current = source.kind==='theme' ? 'theme:'+source.index+(source.tint?':'+source.tint:'') : source.kind==='rgb' && !source.tint ? 'rgb:'+source.rgb
     : source.kind==='auto' ? 'auto' : !visible && !style.backgroundImage && fill ? 'none' : '';
   const control = button(label,open,fill?'paint-bucket':'type','office-color sheet-color-picker');
   control.disabled = !apply;
@@ -271,6 +271,18 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
       return color && typeof item.index==='number' ? [{key:'theme:'+item.index,
         label:tools.label(themeLabels[role] ?? [role,role])+' · '+color,swatch:color,source:{kind:'theme',index:item.index}}] : [];
     }));
+    const theme=records(palette.theme.palette);
+    const variants=Array.from({length:5},(_,i)=>theme.flatMap(item=>{
+      const shade=records(item.variants)[i],role=stringValue(item.role);
+      if(!shade||typeof shade.tint!=='number'||typeof item.index!=='number')return [];
+      const color=solidColor(shade.color);
+      const percent=Math.round(Math.abs(shade.tint)*100);
+      const name=tools.label(themeLabels[role]??[role,role])+' · '+
+        tools.label(shade.tint>0?['浅色','Lighter']:['深色','Darker'])+' '+percent+'%';
+      return [{key:'theme:'+item.index+':'+shade.tint,label:name,swatch:color,
+        source:{kind:'theme',index:item.index,tint:shade.tint}}];
+    })).flat();
+    colorGroup(['主题变体','Theme variants'],variants);
     colorGroup(['标准色','Standard colors'],standardColors.flatMap(hex=>explicitColor(hex) ?? []));
     colorGroup(['最近使用的颜色','Recent colors'],recent());
     const custom = element('form','sheet-color-custom');

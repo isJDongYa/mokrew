@@ -42,6 +42,7 @@ function readAxis(table: Pivot, orientation: 'row' | 'column', region: NonNullab
       const group = rowAxis ? { row: coordinate, column: region.start.column + (compact ? 0 : level), collapsed }
         : { row: region.start.row + headRows + level, column: coordinate, collapsed };
       if (group.row <= region.end.row && group.column <= region.end.column) {
+        if(!table.showDrill)continue;
         groups.push(group);
         if (canEditPivotGroup(table,pivotGroupCache(catalog,table),orientation,slot,entry.kind)) {
           toggles.push({row:group.row,column:group.column,pivotId:table.id,rowIndex:index});

@@ -1,3 +1,4 @@
+import type { MenuAction } from './dom.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element } from './dom.js';
 import { numeric, stringValue } from './office-ribbon.js';
@@ -42,8 +43,20 @@ export function numberActions(tools:OfficeTools,selection:SheetSelection|undefin
     action.replaceChildren(element('b','sheet-number-symbol',text));
     return action;
   };
-  return [shortcut(['货币','Currency'],'¥','"¥"#,##0.00'),shortcut(['百分比','Percent style'],'%','0%'),
-    shortcut(['千分位','Comma style'],',','#,##0.00'),
+  const currency=(sign:string,accounting=false)=>{
+    const money=sign?'"'+sign+'"':'';
+    return accounting?'_('+money+'* #,##0.00_);_('+money+'* (#,##0.00);_('+money+'* "-"??_);_(@_)':
+      money+'#,##0.00;[Red]-'+money+'#,##0.00';
+  };
+  const money=splitTool(shortcut(['货币','Currency'],'¥',currency('¥')),tools.menu(['货币和会计格式','Currency and accounting'],'chevron-down',[
+    ...(['¥','$','€','£','HK$'] as const).flatMap(sign=>[false,true].map(accounting=>{
+      const format=currency(sign,accounting);
+      return {...tools.item(accounting?[sign+' 会计专用',sign+' Accounting']:[sign+' 货币',sign+' Currency'],command({numberFormat:format})),checked:code===format};
+    })),
+    tools.item(['无符号会计格式','Accounting without symbol'],command({numberFormat:currency('',true)})),
+  ],true,'position'));
+  return [money,shortcut(['百分比','Percent style'],'%','0%'),
+    shortcut(['千分位','Comma style'],',',currency('',true)),
     shortcut(['增加小数位','Increase decimal'],'.0→',changePrecision(code,1,selection?.value??'')),
     shortcut(['减少小数位','Decrease decimal'],'←.0',changePrecision(code,-1,selection?.value??''))];
 }
@@ -58,6 +71,8 @@ export function splitTool(main:HTMLElement, arrow:HTMLElement) {
 export const outerEdges=['top','bottom','left','right'];
 export const innerEdges=['horizontal','vertical'];
 export function borderPreset(preset:string,pen:Fields={style:'thin'}):Fields {
+  if(preset==='thickOutside')return borderPreset('outside',{...pen,style:'thick'});
+  if(preset==='table')return {...borderPreset('inside',pen),...borderPreset('thickOutside',pen)};
   const sides=preset==='outside'?outerEdges:preset==='inside'?innerEdges:
     preset==='all'||preset==='none'?[...outerEdges,...innerEdges]:[preset];
   return Object.fromEntries(sides.map(side=>[side,preset==='none'?{style:'none'}:pen]));
@@ -65,7 +80,7 @@ export function borderPreset(preset:string,pen:Fields={style:'thin'}):Fields {
 
 // A range border is represented by perimeter strips and shared interior edges.
 // Never extend the edit into an adjacent cell outside the requested selection.
-export function styleRanges(selection:SheetSelection, style:Fields|null):Fields|undefined {
+export function styleRanges(selection:Pick<SheetSelection,'sheet'|'range'|'ranges'>, style:Fields|null):Fields|undefined {
   const commands:Fields[]=[];
   const {rangeBorder,...rest}=style??{};
   for (const range of selection.ranges??[selection.range]) {
@@ -93,10 +108,11 @@ export function styleRanges(selection:SheetSelection, style:Fields|null):Fields|
   return commands.length>1 ? {kind:'document.batch',commands} : commands[0];
 }
 
-export function borderControl(tools:OfficeTools,command:StyleCommand,storage:string,mixed:boolean) {
+export function borderControl(tools:OfficeTools,command:StyleCommand,storage:string,mixed:boolean,extra:MenuAction[]=[]) {
   const key=storage+':range-border';
   const choices:[string, Caption][]=[
     ['all',['▦ 所有框线','▦ All borders']],['outside',['□ 外侧框线','□ Outside borders']],
+    ['thickOutside',['粗匣框线','Thick box border']],['table',['全表框线','Table borders']],
     ['inside',['┼ 内部框线','┼ Inside borders']],['bottom',['⊔ 下框线','Bottom border']],
     ['top',['上框线','Top border']],['left',['左框线','Left border']],['right',['右框线','Right border']],
     ['none',['无框线','No borders']],
@@ -111,9 +127,9 @@ export function borderControl(tools:OfficeTools,command:StyleCommand,storage:str
   const main=tools.action(['边框','Borders'],'grid-2x2',()=>apply(selected[0]),{disabled:!command({}),compact:true});
   main.dataset.hint=tools.label(selected[1]);
   if (mixed) main.setAttribute('aria-pressed','mixed');
-  const arrow=tools.menu(['边框预设','Border presets'],'chevron-down',choices.map(([id,label])=>({
+  const arrow=tools.menu(['边框预设','Border presets'],'chevron-down',[...choices.map(([id,label])=>({
     label:tools.label(label),icon:selected[0]===id?'check':undefined,run:()=>apply(id),
-  })),true,'position');
+  })),...extra],true,'position');
   arrow.disabled=main.disabled;
   return splitTool(main,arrow);
 }

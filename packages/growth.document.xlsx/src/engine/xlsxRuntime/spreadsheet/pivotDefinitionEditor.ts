@@ -5,8 +5,11 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference,parseXlsxCellRangeReference } from './cellReference.js';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
+import { compilePivotExpression } from '../ast/pivotExpression.js';
+import { pivotCalculations } from '../ast/pivotMetadataView.js';
 import { inspectXlsxPackage } from './package.js';
 
 const content='application/vnd.openxmlformats-officedocument.spreadsheetml.';
@@ -26,7 +29,7 @@ export function xlsxPivotPartPaths(workbookPart,cacheId) {
   };
 }
 
-export function applyXlsxPivotDefinition(entries,edit) {
+export function applyXlsxPivotDefinition(entries,edit,existingTable) {
   const {profile,parts}=inspectXlsxPackage(entries);
   const workbookPart=parts.workbook;
   const {tablePart,cachePart,recordsPart}=xlsxPivotPartPaths(workbookPart,edit.cacheId);
@@ -45,13 +48,18 @@ export function applyXlsxPivotDefinition(entries,edit) {
   const workbookLink=idFor(workbookPart);
   writeXlsxTemplatePart(entries,cachePart,cacheDefinition(edit,ns,relations));
   writeXlsxTemplatePart(entries,recordsPart,cacheRecords(edit,ns));
-  writeXlsxTemplatePart(entries,tablePart,pivotDefinition(edit,ns));
+  if(!existingTable)writeXlsxTemplatePart(entries,tablePart,pivotDefinition(edit,ns));
   addRelation(workbookPart,cachePart,'pivotCacheDefinition',workbookLink);
-  addRelation(edit.destinationPart,tablePart,'pivotTable',idFor(edit.destinationPart));
+  if(!existingTable)addRelation(edit.destinationPart,tablePart,'pivotTable',idFor(edit.destinationPart));
   addRelation(cachePart,recordsPart,'pivotCacheRecords','rId1');
-  addRelation(tablePart,cachePart,'pivotCacheDefinition','rId1');
+  if(existingTable){
+    const link=model.relationshipSets.find(set=>set.sourcePart===existingTable)?.relationships
+      .find(rel=>rel.type.endsWith('/pivotCacheDefinition'));
+    if(!link)throw new Error('无法定位原透视缓存连接。');
+    addRelation(existingTable,cachePart,'pivotCacheDefinition',link.id);
+  }else addRelation(tablePart,cachePart,'pivotCacheDefinition','rId1');
   updateOoxmlContentTypes(entries,{overrides:{
-    [cachePart]:content+'pivotCacheDefinition+xml',[recordsPart]:content+'pivotCacheRecords+xml',[tablePart]:content+'pivotTable+xml',
+    [cachePart]:content+'pivotCacheDefinition+xml',[recordsPart]:content+'pivotCacheRecords+xml',...(!existingTable?{[tablePart]:content+'pivotTable+xml'}:{}),
   }}, xlsxPartDrafts(entries));
   const document=readXlsxPartTree(entries, workbookPart);
   const root=document.children.find(node=>node.kind==='element');
@@ -95,10 +103,15 @@ function cacheDefinition(edit,ns,relations) {
     '" createdVersion="3" refreshedVersion="3" minRefreshableVersion="3" saveData="1">'+
     '<cacheSource type="worksheet"><worksheetSource sheet="'+xml(edit.sourceSheet)+'" ref="'+xml(edit.sourceRange)+'"/></cacheSource>'+
     '<cacheFields count="'+edit.headers.length+'">'+edit.headers.map((name,index)=>'<cacheField name="'+xml(name)+'" numFmtId="0">'+
-      sharedItems(edit.shared[index])+dateGroup(edit.grouping,index)+'</cacheField>').join('')+'</cacheFields></pivotCacheDefinition>';
+      sharedItems(edit.shared[index])+dateGroup(edit.grouping,index,edit.shared[index])+'</cacheField>').join('')+'</cacheFields></pivotCacheDefinition>';
 }
-function dateGroup(group,index) {
+function dateGroup(group,index,shared) {
   if(group?.field!==index) return '';
+  if(group.unit==='selection'||group.unit==='range'){
+    const spec=group.unit==='selection'?'<discretePr count="'+shared.length+'">'+shared.map(v=>'<x v="'+group.position(group.label(v))+'"/>').join('')+'</discretePr>':
+      '<rangePr groupBy="range" autoStart="0" autoEnd="0" startNum="'+group.start+'" endNum="'+group.end+'" groupInterval="'+group.interval+'"/>';
+    return '<fieldGroup base="'+index+'">'+spec+'<groupItems count="'+group.labels.length+'">'+group.labels.map(value=>pivotValue({kind:'text',value})).join('')+'</groupItems></fieldGroup>';
+  }
   return '<fieldGroup base="'+index+'"><rangePr groupBy="'+group.unit+'" startDate="'+xml(group.start)+'" endDate="'+xml(group.end)+'"/>'+
     '<groupItems count="'+group.labels.length+'">'+group.labels.map(value=>pivotValue({kind:'text',value})).join('')+'</groupItems></fieldGroup>';
 }
@@ -113,13 +126,14 @@ function axisCacheIndexes(edit,index) {
 function axisItems(edit,index,prefix) {
   if(index===null) return '';
   const items=axisCacheIndexes(edit,index);
-  const space=prefix==='row' && edit.presentation?.insertBlankRow;
+  const space=prefix==='row'&&edit.presentation?.insertBlankRow&&(edit.presentation?.insertPageBreak||edit.table?.rowAxis.fields.length>1);
   const lines=items.flatMap((_,item)=>[
     ...(space && item ? ['<i t="blank"><x/></i>'] : []),
     '<i><x'+(item ? ' v="'+item+'"' : '')+'/></i>',
   ]);
-  return '<'+prefix+'Fields count="1"><field x="'+index+'"/></'+prefix+'Fields><'+prefix+'Items count="'+(lines.length+1)+'">'+
-    lines.join('')+'<i t="grand"><x/></i></'+prefix+'Items>';
+  if ((prefix==='row'?edit.presentation?.columnGrandTotals:edit.presentation?.rowGrandTotals)!==false)lines.push('<i t="grand"><x/></i>');
+  return '<'+prefix+'Fields count="1"><field x="'+index+'"/></'+prefix+'Fields><'+prefix+'Items count="'+lines.length+'">'+
+    lines.join('')+'</'+prefix+'Items>';
 }
 function pivotDefinition(edit,ns) {
   const fields=edit.headers.map((_,index)=>{
@@ -166,7 +180,10 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
   const {spreadsheetml:ns,relationshipAttributes:relations}=profile;
   const {cache,plans}=revision;
   const attr=local=>ooxmlName('',local,'');
-  if(!revision.preserveCache) {
+  if(revision.newCacheId){
+    const plan=plans[0];
+    applyXlsxPivotDefinition(entries,{...plan,cacheId:revision.newCacheId},plan.table.partPath);
+  }else if(!revision.preserveCache) {
     const first=plans[0];
     const {document:cacheFile,root:cacheRoot}=sourceTree(entries,cache.partPath);
     if(first.sourceRange!==cache.source.reference){
@@ -195,6 +212,7 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
   const editableSections=new Set(['location','pivotFields','rowFields','rowItems','colFields','colItems','pageFields','dataFields']);
   for(const plan of plans){
     const {document,root}=sourceTree(entries,plan.table.partPath);
+    if(revision.newCacheId)setOoxmlAttribute(root,attr('cacheId'),String(revision.newCacheId));
     const replacement=parseOoxmlXml(pivotDefinition(plan,ns),plan.table.partPath).children.find(node=>node.kind==='element');
     const newChildren=childOoxmlElements(replacement,ns).filter(node=>editableSections.has(node.name.localName));
     const originalFields=childOoxmlElements(firstOoxmlElement(root,ns,'pivotFields'),ns,'pivotField');
@@ -221,6 +239,10 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     if(settings) {
       const set=(node,key,value)=>setOoxmlAttribute(node,attr(key),value==null?undefined:typeof value==='boolean'?String(Number(value)):String(value));
       const row=plannedFields[plan.rowField];
+      for(const [key,attrName] of [['rowGrandTotals','rowGrandTotals'],['columnGrandTotals','colGrandTotals'],['showHeaders','showHeaders'],['showDrill','showDrill']]){
+        if(typeof settings[key]==='boolean')set(root,attrName,settings[key]);
+      }
+      if(settings.repeatLabels!==undefined)updatePivotLabels(row,ns,settings.repeatLabels);
       const compact=settings.layout==='compact', outline=settings.layout!=='tabular';
       for (const node of [root,row]) {set(node,'compact',compact);set(node,'outline',outline)}
       set(root,'compactData',compact);
@@ -259,4 +281,249 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     applyXlsxNativeReportCellWrites(entries,{sheetId:plan.sheetId,writes:plan.writes});
   }
   invalidateXlsxCalculationChain(entries);
+}
+
+export function updatePivotLabels(row,ns,enabled){
+  const x14='http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+  let list=firstOoxmlElement(row,ns,'extLst');
+  const found=list&&childOoxmlElements(list,ns,'ext').map(node=>firstOoxmlElement(node,x14,'pivotField')).find(Boolean);
+  if(found)setOoxmlAttribute(found,ooxmlName('','fillDownLabels',''),enabled?'1':'0');
+  else if(enabled){
+    if(!list){list=ooxmlElement(ooxmlName(row.name.prefix,'extLst',ns));row.children.push(list)}
+    const ext=parseOoxmlXml('<ext xmlns="'+ns+'" xmlns:x14="'+x14+'" uri="{2946ED86-A175-432a-8AC1-64E0C546D7DE}"><x14:pivotField fillDownLabels="1"/></ext>','pivot-field.xml');
+    list.children.push(ext.children.find(n=>n.kind==='element'));
+  }
+}
+
+export function applyXlsxPivotOptions(entries,ast,edit){
+  const sheet=ast.worksheets.get(edit.sheetId);
+  const catalog=ast.workbook.advancedData;
+  const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
+  if(!table||sheet.protection?.sheet)throw new Error('无法编辑当前透视表');
+  const {document,root}=sourceTree(entries,table.partPath);
+  const ns=root.name.namespaceUri;
+  const set=(node,k,v)=>setOoxmlAttribute(node,ooxmlName('',k,''),typeof v==='boolean'?String(Number(v)):v);
+  const links=catalog.pivotLinks;
+  const equal=name=>name?.toLowerCase()===table.name.toLowerCase();
+  const linked=[...links?.slicers??[],...links?.timelines??[]].some(link=>link.references.some(r=>equal(r.name)))||
+    links?.charts?.some(c=>equal(c.name));
+  if(edit.remove||edit.clear){
+    if(linked)throw new Error('请先取消与此报表连接的图表、切片器或时间线。');
+    const {start,end}=parseXlsxCellRangeReference(table.location.reference);
+    if((end.row-start.row+1)*(end.column-start.column+1)>100000)throw new RangeError('报表过大');
+    const writes=[];
+    for(let row=start.row;row<=end.row;row++)for(let column=start.column;column<=end.column;column++)
+      writes.push({cell:formatXlsxCellReference({row,column}),content:{kind:'blank'}});
+    if(table.pageFields.length&&start.row>1)for(const column of [start.column,start.column+1])
+      writes.push({cell:formatXlsxCellReference({row:start.row-1,column}),content:{kind:'blank'}});
+    applyXlsxNativeReportCellWrites(entries,{sheetId:edit.sheetId,writes});
+    invalidateXlsxCalculationChain(entries);
+    if(edit.remove){
+      updateOoxmlRelationships(entries,sheet.partPath,{removeIds:[table.relationshipId]},xlsxPartDrafts(entries));
+      entries.delete(table.partPath);
+      entries.delete(path.join(path.dirname(table.partPath),'_rels',path.basename(table.partPath)+'.rels'));
+      updateOoxmlContentTypes(entries,{overrides:{[table.partPath]:null}},xlsxPartDrafts(entries));
+      return;
+    }
+    const drop=new Set(['rowFields','rowItems','colFields','colItems','pageFields','dataFields','filters','formats','conditionalFormats']);
+    root.children=root.children.filter(c=>c.kind!=='element'||!drop.has(c.name.localName));
+    const fields=firstOoxmlElement(root,ns,'pivotFields');
+    for(const field of childOoxmlElements(fields,ns,'pivotField')){
+      field.attributes=[];field.children=[];
+    }
+    const location=firstOoxmlElement(root,ns,'location');
+    for(const k of ['firstHeaderRow','firstDataRow','firstDataCol'])set(location,k,'0');
+    for(const k of ['rowPageCount','colPageCount'])set(location,k,undefined);
+  }
+  if(edit.name!==undefined){
+    const name=String(edit.name).trim();
+    if(!name||name.length>255||/[\x00-\x1f]/u.test(name)||catalog.pivotTables.some(t=>t.id!==table.id&&t.name.toLowerCase()===name.toLowerCase()))
+      throw new Error('透视表名称不可为空或重复。');
+    if(linked&&name!==table.name)throw new Error('请先解除图表和控件的报表连接。');
+    set(root,'name',name);
+  }
+  for(const k of ['showDrill','showHeaders','showDataTips','preserveFormatting','enableDrill'])
+    if(typeof edit[k]==='boolean')set(root,k,edit[k]);
+  writeXlsxPartTree(entries,table.partPath,document);
+}
+
+// Work on the two native part trees inside one source transaction. The caller
+// publishes the new workbook only after the cell writes and both trees validate.
+export function applyXlsxPivotCalculation(entries,ast,edit){
+  const sheet=ast.worksheets.get(edit.sheetId);
+  const catalog=ast.workbook.advancedData;
+  const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
+  if(!table||sheet.protection?.sheet||sheet.opaqueSource)throw new Error('无法编辑当前透视表。');
+  const cache=catalog.pivotCacheDefinitions.find(c=>c.cacheId===table.cacheId&&(!table.cachePartPath||table.cachePartPath===c.partPath));
+  const state=pivotCalculations(catalog,table,cache);
+  if(!state.available)throw new Error(state.reason);
+  const {mode,order}=edit;
+  const name=typeof edit.name==='string'?edit.name.trim():'';
+  const formula=typeof edit.formula==='string'?edit.formula.trim().replace(/^=/u,'').trim():'';
+  if(mode!=='order'&&(!['field','item'].includes(mode)||!name||name.length>255||!formula||/[\u0000-\u001f]/u.test(name+formula)))
+    throw new Error('请填写有效的计算名称和公式。');
+  const row=table.rowAxis.fields[0],column=table.columnAxis.fields[0],measure=table.dataFields[0];
+  const {start,end}=parseXlsxCellRangeReference(table.location.reference);
+  const top=start.row+table.location.firstDataRow,left=start.column+table.location.firstDataColumn;
+  const members=(axis,field)=>axis.items.map(entry=>{
+    if(entry.kind==='grand')return null;
+    const idx=table.fields[field].items[entry.indexes[0]].cacheIndex;
+    const value=cache.fields[field].sharedItems[idx];
+    if(entry.kind!=='data'||value==null||typeof value==='object')throw new Error('不能覆盖包含小计、空项或错误的报表。');
+    return String(value);
+  });
+  const rows=members(table.rowAxis,row),cols=column===undefined?[null]:members(table.columnAxis,column);
+  if(left!==start.column+1||rows.length!==end.row-top+1||cols.length!==end.column-left+1||
+     rows.length*cols.length>100000||new Set(rows).size!==rows.length||new Set(cols).size!==cols.length||
+     (rows.includes(null)&&rows.at(-1)!==null))throw new Error('当前透视表的行列布局不适用。');
+  const fields=state.fields.slice(),items=state.items.slice();
+  const names=cache.fields.map(f=>f.name);
+  const fieldNames=cache.fields.filter(f=>f.databaseField&&!f.formula).map(f=>f.name);
+  const itemNames=rows.filter(n=>n!==null&&!items.some(i=>i.name===n));
+  const definitions=mode==='field'?fields:items;
+  const old=definitions.find(f=>f.name===name);
+  const added=mode!=='order'&&!old;
+  if(mode==='order'){
+    if(!Array.isArray(order)||!order.length||order.length!==items.length||new Set(order).size!==items.length||
+      !order.every(i=>Number.isInteger(i)&&i>=0&&i<items.length))throw new Error('求解次序不完整。');
+    items.splice(0,items.length,...order.map(i=>state.items[i]));
+  }else if(old){
+    old.formula=formula;
+  }else{
+    const taken=mode==='field'?names:cache.fields[row].sharedItems;
+    if(taken.some(n=>String(n).toLowerCase()===name.toLowerCase()))throw new Error('该名称已被使用。');
+    definitions.push({name,formula,index:mode==='field'?names.length:items.length});
+    if(mode==='item')rows.splice(rows.at(-1)===null?rows.length-1:rows.length,0,name);
+  }
+  if(fields.length+items.length>128)throw new Error('计算字段和计算项过多。');
+  const compile=(list,available,axis=undefined)=>list.map(entry=>{
+    const program=compilePivotExpression(entry.formula,available,axis);
+    available.push(entry.name);
+    return {...entry,program};
+  });
+  const measures=compile(fields,fieldNames),calculated=compile(items,itemNames.slice(),names[row]);
+  const measureName=mode==='field'?name:names[measure.field];
+  const operands=new Set([measureName,...measures.flatMap(m=>[...m.program.refs])]);
+  const indexes=cache.fields.filter(f=>f.databaseField&&operands.has(f.name));
+  const buckets=new Map(),key=(r,c)=>JSON.stringify([r,c]);
+  const rowSet=new Set(itemNames),colSet=new Set(cols);
+  if(cache.records.rows.length*Math.max(1,indexes.length)>3000000||
+     rows.length*cols.length*(fields.length+items.length)>1000000)throw new Error('透视公式计算规模过大。');
+  for(const record of cache.records.rows){
+    const r=String(record[row]),c=column===undefined?null:String(record[column]);
+    if(!rowSet.has(r)||!colSet.has(c))throw new Error('报表与缓存成员不一致，请先刷新。');
+    for(const x of c!==null&&colSet.has(null)?[c,null]:[c]){
+      const id=key(r,x),values=buckets.get(id)??new Map();
+      for(const f of indexes){
+        const v=record[f.index];
+        if(typeof v==='number')values.set(f.name,(values.get(f.name)??0)+v);
+        else if(v&&typeof v==='object')throw new Error('源字段有错误值。');
+      }
+      buckets.set(id,values);
+    }
+  }
+  const writes=[],ref=(row,column)=>formatXlsxCellReference({row,column});
+  const label=(r,c,text)=>writes.push({cell:ref(r,c),content:{kind:'inlineString',value:{kind:'plain',text}}});
+  if(mode==='field')label(start.row,column===undefined?left:start.column,name);
+  if(mode==='item'&&added){
+    if(end.row>=1048576)throw new Error('工作表没有足够的行。');
+    const structures=[...sheet.mergedRanges??[],...sheet.tables??[],...catalog.pivotTables.filter(t=>t.sourcePart===sheet.partPath&&t.id!==table.id)];
+    if(cache.source.sheetName===sheet.name)structures.push(cache.source);
+    if(sheet.cells.some(c=>c.row===end.row+1&&c.column>=start.column&&c.column<=end.column&&(c.content||c.formula||c.formulaMembership||c.metadata))||
+       structures.some(t=>{
+         const address=t.reference??t.range??t.location?.reference;
+         if(!address)return false;
+         const b=parseXlsxCellRangeReference(address);
+         return b.start.row<=end.row+1&&b.end.row>end.row&&b.end.column>=start.column&&b.start.column<=end.column;
+       }))throw new Error('新增计算项将覆盖已有内容或工作表结构。');
+    label(top+rows.indexOf(name),start.column,name);
+    if(rows.at(-1)===null)label(end.row+1,start.column,table.grandTotalCaption??'Grand Total');
+  }
+  cols.forEach((c,j)=>{
+    const results=new Map(),all=new Map();
+    const evaluate=values=>{
+      for(const field of measures)values.set(field.name,field.program.evaluate(values));
+      return values.get(measureName)??0;
+    };
+    for(const r of itemNames){
+      const values=buckets.get(key(r,c));
+      if(!values)continue;
+      for(const [k,v] of values)all.set(k,(all.get(k)??0)+v);
+      results.set(r,evaluate(values));
+    }
+    let total=evaluate(all);
+    for(const item of calculated){
+      const value=item.program.evaluate(results);
+      results.set(item.name,value);
+      total+=value;
+    }
+    rows.forEach((r,i)=>{
+      const value=r===null?total:results.get(r);
+      writes.push({cell:ref(top+i,left+j),content:value===undefined?{kind:'blank'}:{kind:'number',value}});
+    });
+  });
+  writeCalculations(entries,table,cache,{mode,added,order,name,
+    formula:mode==='item'?calculated.find(f=>f.name===name).program.formula:formula,old,row,reference:ref(start.row,start.column)+':'+ref(end.row+1,end.column)});
+  applyXlsxNativeReportCellWrites(entries,{sheetId:edit.sheetId,writes});
+  invalidateXlsxCalculationChain(entries);
+}
+
+function writeCalculations(entries,table,cache,{mode,added,order,name,formula,old,row,reference}){
+  const t=sourceTree(entries,table.partPath),c=sourceTree(entries,cache.partPath);
+  const ns=t.root.name.namespaceUri;
+  const child=(node,key)=>firstOoxmlElement(node,ns,key);
+  const list=(node,key)=>childOoxmlElements(node,ns,key);
+  const set=(node,key,value)=>setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
+  const make=(parent,key,attrs={},children=[])=>ooxmlElement(ooxmlName(parent.name.prefix,key,ns),
+    Object.entries(attrs).map(([name,v])=>({name:ooxmlName('',name,''),value:String(v)})),children);
+  const add=(parent,node,before)=>{
+    parent.children.splice(before?parent.children.indexOf(before):parent.children.length,0,node);
+    set(parent,'count',childOoxmlElements(parent).length);
+  };
+  const cacheFields=child(c.root,'cacheFields'),pivotFields=child(t.root,'pivotFields');
+  const calculated=child(c.root,'calculatedItems');
+  if(mode==='order'){
+    const nodes=list(calculated,'calculatedItem');
+    let position=0;
+    calculated.children=calculated.children.map(n=>nodes.includes(n)?nodes[order[position++]]:n);
+  }else if(mode==='field'){
+    const index=old?.index??cache.fields.length;
+    if(added){
+      add(cacheFields,make(c.root,'cacheField',{name,databaseField:0,formula}));
+      add(pivotFields,make(t.root,'pivotField',{showAll:0,dataField:1}));
+    }else set(list(cacheFields,'cacheField')[index],'formula',formula);
+    const p=list(pivotFields,'pivotField');
+    set(p[table.dataFields[0].field],'dataField',0);
+    set(p[index],'dataField',1);
+    const data=child(child(t.root,'dataFields'),'dataField');
+    set(data,'fld',index);
+    set(data,'name',name);
+  }else if(!added){
+    set(list(calculated,'calculatedItem')[old.index],'formula',formula);
+  }else{
+    const shared=child(list(cacheFields,'cacheField')[row],'sharedItems');
+    const index=cache.fields[row].sharedItems.length;
+    add(shared,make(c.root,'s',{v:name,f:1}));
+    set(shared,'containsString',1);
+    set(shared,'containsSemiMixedTypes',1);
+    const items=child(list(pivotFields,'pivotField')[row],'items');
+    const tail=list(items,'item').find(node=>getOoxmlAttribute(node,'','t')==='default');
+    const position=tail?list(items,'item').indexOf(tail):list(items,'item').length;
+    add(items,make(t.root,'item',{x:index,f:1}),tail);
+    const axis=child(t.root,'rowItems');
+    add(axis,make(t.root,'i',{},[make(t.root,'x',{v:position})]),
+      list(axis,'i').find(i=>getOoxmlAttribute(i,'','t')==='grand'));
+    set(child(t.root,'location'),'ref',reference);
+    const container=calculated??make(c.root,'calculatedItems');
+    if(!calculated){
+      const next=childOoxmlElements(c.root).find(n=>['calculatedMembers','dimensions','measureGroups','maps','extLst'].includes(n.name.localName));
+      c.root.children.splice(next?c.root.children.indexOf(next):c.root.children.length,0,container);
+    }
+    const item=make(c.root,'reference',{field:row,count:1},[make(c.root,'x',{v:index})]);
+    const refs=make(c.root,'references',{count:1},[item]);
+    const area=make(c.root,'pivotArea',{axis:'axisRow',field:row},[refs]);
+    add(container,make(c.root,'calculatedItem',{field:row,formula},[area]));
+  }
+  writeXlsxPartTree(entries,cache.partPath,c.document);
+  writeXlsxPartTree(entries,table.partPath,t.document);
 }

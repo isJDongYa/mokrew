@@ -48,13 +48,18 @@ export async function checkXlsxFormulaTracing({activeDocument,call,evaluate,grid
   await select('C7');
   const original=await revision(),values=await read();
   await open('追踪引用单元格');
+  await wait(arrow('precedents'),'direct command keeps arrows visible');
+  assert.equal(await evaluate('Boolean('+ui(result('Calculations!C4'))+')'),false);
+  await open('清除公式追踪');
+  await until(()=>evaluate('!'+ui(arrow('precedents'))),'remove the direct trace');
+  await open('引用位置列表');
   await wait(result('Calculations!C4'),'the same-sheet precedent has its actual address');
   await wait(arrow('precedents')+':not([data-other-sheet])','the same-sheet connection is drawn as a solid arrow');
   assert.ok(await evaluate(`parseFloat(${ui(arrow('precedents'))}?.style.width)>10`));
   await key('Escape',27);
   await until(()=>evaluate('!'+ui(arrow('precedents'))+' && !'+ui(trace)),'closing the result menu removes the same-sheet marks');
   await select('C4');
-  await open('追踪引用单元格');
+  await open('引用位置列表');
   const other='Inputs!B4:B6';
   await wait(result(other),'the cross-sheet precedent identifies both sheet and range');
   await wait(arrow('precedents')+'[data-other-sheet]','cross-sheet reference uses a separate dashed direction mark');
@@ -71,7 +76,7 @@ export async function checkXlsxFormulaTracing({activeDocument,call,evaluate,grid
   await until(()=>evaluate('!'+ui(trace)+' && !'+ui(arrow('precedents'))),'clearing the trace removes its navigation and arrows');
   await gridValue('Inputs','B4','12');
   await select('B4');
-  await open('追踪从属单元格');
+  await open('从属公式列表');
   await wait(result('Calculations!C4'),'a dependent can be followed back to its formula');
   await mouseClick(result('Calculations!C4'));
   await wait(cell('C4')+'[data-formula-trace~="dependents"]','the actual dependent is marked in the destination');
@@ -81,7 +86,7 @@ export async function checkXlsxFormulaTracing({activeDocument,call,evaluate,grid
   await toggleMax(false);
   await openOffice(calculationFixture,grid);
   await select('C4');
-  await open('追踪引用单元格');
+  await open('引用位置列表');
   await hit('follow the actual dependency again',result(other));
   await mouseClick(back);
   await pressEnter(input,'=SUM(Inputs!B4:B6)+1');

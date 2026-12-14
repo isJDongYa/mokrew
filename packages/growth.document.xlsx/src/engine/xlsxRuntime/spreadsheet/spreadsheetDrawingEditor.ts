@@ -7,17 +7,19 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { appendFilteredSeries,chart2012,clearNativeSeriesFilter,importNativeChartFilter,resolveChartExclusions,setFullReference } from './chartFilter.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { appendXlsxStandaloneChartSheet, cloneXlsxPartGraph } from './workbookEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
-import { sheetAddress, sheetAxes, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetDrawingBox, sheetAddress, sheetAxes, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { editChartPresentation } from './chartPresentationEditor.js';
 import { drawingObjectProperties, worksheetDrawingObject } from './worksheetDrawingSource.js';
 import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.js';
-import { createWorksheetShape } from './worksheetShapeEditor.js';
+import { worksheetWordArt } from '@mokrew/document/drawing/worksheet-shapes';
+import { createWorksheetShape, createShapeGeometry } from './worksheetShapeEditor.js';
 import { insertXlsxCheckbox } from './worksheetFormControls.js';
 import { slicerDrawingNamespace } from './pivotLinkedParts.js';
 import { createOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
@@ -154,7 +156,25 @@ export function addNativeSlicerDrawing(entries,edit) {
     const fallback=createWorksheetShape({kind:'sheet.addShape',name:edit.name,text:edit.caption,fill:'DCEBF0',stroke:'3F697C'},
         nextDrawingId(drawing.root),{prefix:drawing.root.name.prefix,namespace:xdr},{prefix:ap,namespace:a});
     const element=ooxmlElement(ooxmlName(control,'slicer',slicerDrawingNamespace),[unqualified('name',edit.name)]);
-    const choice=ooxmlElement(ooxmlName(compatibility,'Choice',mc),[unqualified('Requires',control)],[element]);
+    // A slicer is an XDR graphic frame. A bare slc:slicer in mc:Choice is skipped by native readers.
+    const frameNode=local=>ooxmlName(drawing.root.name.prefix,local,xdr);
+    const graphic=ooxmlElement(ooxmlName(ap,'graphic',a),[],[
+        ooxmlElement(ooxmlName(ap,'graphicData',a),[unqualified('uri',slicerDrawingNamespace)],[element]),
+    ]);
+    const frame=ooxmlElement(frameNode('graphicFrame'),[unqualified('macro','')],[
+        ooxmlElement(frameNode('nvGraphicFramePr'),[],[
+            ooxmlElement(frameNode('cNvPr'),[unqualified('id',nextDrawingId(drawing.root)),unqualified('name',edit.name)]),
+            ooxmlElement(frameNode('cNvGraphicFramePr')),
+        ]),
+        ooxmlElement(frameNode('xfrm'),[],[
+            ooxmlElement(ooxmlName(ap,'off',a),[unqualified('x',0),unqualified('y',0)]),
+            ooxmlElement(ooxmlName(ap,'ext',a),[unqualified('cx',0),unqualified('cy',0)]),
+        ]),
+        graphic,
+    ]);
+    const required=edit.table?ensureNamespace(drawing.root,'sle15','http://schemas.microsoft.com/office/drawing/2012/slicer'):
+        ensureNamespace(drawing.root,'a14','http://schemas.microsoft.com/office/drawing/2010/main');
+    const choice=ooxmlElement(ooxmlName(compatibility,'Choice',mc),[unqualified('Requires',required)],[frame]);
     const alternate=ooxmlElement(ooxmlName(compatibility,'AlternateContent',mc),[],[choice,
         ooxmlElement(ooxmlName(compatibility,'Fallback',mc),[],[fallback])]);
     appendDrawing(entries,drawing,edit.anchor,alternate);
@@ -449,14 +469,49 @@ function chartEditingContext(entries, edit, context = drawingContext(entries, ed
         throw new Error('XLSX chart series editing requires a classic DrawingML chart');
     const area = findOoxmlElements(root, ns, 'plotArea')[0];
     if (!area) throw new Error('XLSX chart plot area is missing');
+    if(chartMask(root,ns))restoreChartSources(root,area,ns);
+    else if(findOoxmlElements(area,chart2012,'ser').length||findOoxmlElements(area,chart2012,'fullRef').length){
+        const {hiddenSeries,hiddenCategories:excluded,unionHint}=importNativeChartFilter(area);
+        let hiddenCategories=excluded;
+        const flag=firstOoxmlElement(firstOoxmlElement(root,ns,'chart'),ns,'plotVisOnly');
+        if(unionHint&&!['0','false'].includes(getOoxmlAttribute(flag,'','val'))){
+            const {visible}=chartSourcePositions(entries,context,unionHint[0].full,true,new Map())??{};
+            hiddenCategories=resolveChartExclusions(excluded,unionHint,chartReferenceReader(entries,context),visible);
+        }
+        if(hiddenSeries.length||hiddenCategories.length){
+            const descriptor={root,area,ns,prefix:root.name.prefix,context};
+            // Some WPS versions emit grouping="none" for unstacked columns.
+            // Normalize this non-schema token only when editing that plot.
+            for(const plot of childOoxmlElements(area,ns)){
+                if(!['barChart','bar3DChart'].includes(plot.name.localName))continue;
+                const grouping=firstOoxmlElement(plot,ns,'grouping');
+                if(grouping&&getOoxmlAttribute(grouping,'','val')==='none')
+                    setOoxmlAttribute(grouping,ooxmlName('','val',''),'clustered');
+            }
+            // Native chart caches are compacted to displayed points. Refill
+            // the draft from local cells before another edit (even a title
+            // change) projects the same exclusions a second time.
+            if(!firstOoxmlElement(root,ns,'pivotSource'))
+                populateChartCaches(descriptor,chartReferenceReader(entries,context));
+            projectChartPointIndices(entries,descriptor,undefined,new Set(hiddenCategories));
+            editChartSelection(descriptor,{series:hiddenSeries,categories:hiddenCategories});
+        }
+    }
     return { context, part, document, root, ns, area, prefix: ensureNamespace(root, 'c', ns) };
 }
 
 export function applyXlsxChartPresentationEdit(entries, edit) {
     const chart = chartEditingContext(entries, edit);
-    if(edit.kind==='sheet.setChartTitle')editChartTitle(chart,edit.title);
+    if(edit.kind==='sheet.setChartElements')editChartElements(chart,edit);
+    else if(edit.kind==='sheet.setChartTitle')editChartTitle(chart,edit.title);
     else if(edit.kind==='sheet.setChartSource')editChartSource(entries,chart,edit);
-    else if(edit.kind==='sheet.setChartSelection')editChartSelection(chart,edit);
+    else if(edit.kind==='sheet.setChartSelection'){
+        editChartSelection(chart,edit);
+        // A foreign chart may cache just the previously visible points. Expand
+        // the cache from AST sheet values before applying the new selection.
+        if(!firstOoxmlElement(chart.root,chart.ns,'pivotSource')&&
+            refreshChartCaches(entries,chart,chartReferenceReader(entries,chart.context)))return;
+    }
     else if(edit.kind==='sheet.setChartAppearance'){
         editChartAppearance(chart,edit);
         if(edit.pointIndex!==undefined&&!firstOoxmlElement(chart.root,chart.ns,'pivotSource')){
@@ -467,7 +522,7 @@ export function applyXlsxChartPresentationEdit(entries, edit) {
     }
     else editChartPresentation(chart, edit);
     if(edit.kind==='sheet.setChartDisplay')projectChartPointIndices(entries,chart);
-    writeXlsxPartTree(entries, chart.part, chart.document);
+    writeChartPart(entries, chart.part, chart.document);
 }
 
 export function applyXlsxRefreshChartCachesEdit(entries, edit) {
@@ -492,17 +547,24 @@ export function applyXlsxRefreshWorksheetChartsEdit(entries, edit) {
     if (!refreshed) throw new Error('No local worksheet chart sources can be refreshed');
 }
 
-export function refreshChartCaches(entries, { part, document, root, ns, prefix }, valuesOf,missingOnly=false) {
+export function refreshChartCaches(entries, chart, valuesOf,missingOnly=false) {
+    const refreshed=populateChartCaches(chart,valuesOf,missingOnly);
+    if(refreshed)writeChartPart(entries,chart.part,chart.document);
+    return refreshed;
+}
+
+function populateChartCaches({root,ns,prefix},valuesOf,missingOnly=false){
     const referenceType = new Map([['numRef','numCache'],['strRef','strCache']]);
     let refreshed = 0;
     for (const [type, cacheType] of referenceType) {
         for (const reference of findOoxmlElements(root, ns, type)) {
             const source = firstOoxmlElement(reference, ns, 'f');
             const formula = source?.children.filter(node => node.kind === 'text' || node.kind === 'cdata').map(node => node.value).join('');
-            if(missingOnly&&childOoxmlElements(firstOoxmlElement(reference,ns,cacheType),ns,'pt').length)continue;
+            const existing=firstOoxmlElement(reference,ns,cacheType);
+            if(missingOnly&&existing&&childOoxmlElements(existing,ns,'pt').length)continue;
             const values = formula && valuesOf(formula, true);
             if (!values) continue;
-            let cache = firstOoxmlElement(reference, ns, cacheType);
+            let cache = existing;
             if (!cache) {
                 cache = ooxmlElement(ooxmlName(prefix, cacheType, ns));
                 reference.children.splice(reference.children.indexOf(source) + 1, 0, cache);
@@ -527,9 +589,6 @@ export function refreshChartCaches(entries, { part, document, root, ns, prefix }
             cache.children = [...(format ? [format] : []),node('ptCount',[unqualified('val',values.length)]),...points,...remainder];
             refreshed++;
         }
-    }
-    if (refreshed) {
-        writeXlsxPartTree(entries, part, document);
     }
     return refreshed;
 }
@@ -572,7 +631,7 @@ export function applyXlsxUpdateChartSeriesEdit(entries, edit) {
         all.filter(node => node !== series).sort((a, b) => order(a) - order(b)).forEach((item, index) => {
             setOoxmlAttribute(firstOoxmlElement(item, ns, 'order'), ooxmlName('', 'val', ''), String(index));
         });
-        writeXlsxPartTree(entries, part, document);
+        writeChartPart(entries, part, document);
         return;
     }
     const categoryKey = firstOoxmlElement(series, ns, 'xVal') ? 'xVal' : 'cat';
@@ -612,7 +671,7 @@ export function applyXlsxUpdateChartSeriesEdit(entries, edit) {
             series.children.splice(series.children.indexOf(order) + 1, 0, name);
         }
     }
-    writeXlsxPartTree(entries, part, document);
+    writeChartPart(entries, part, document);
 }
 
 const convertiblePlots = new Set(['barChart', 'lineChart', 'areaChart', 'pieChart', 'radarChart']);
@@ -622,6 +681,41 @@ export function applyXlsxSetChartTypeEdit(entries, edit) {
     const { part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     const plots = childOoxmlElements(area, ns).filter(element => element.name.localName.endsWith('Chart'));
     const next = CHART_TYPES.get(edit.chartType);
+    if(edit.chartType==='scatter'||edit.chartType==='combo'||plots.some(p=>p.name.localName==='scatterChart')||plots.length===2){
+        const allowed=new Set([...convertiblePlots,'scatterChart']);
+        const source=plots.flatMap(p=>childOoxmlElements(p,ns,'ser'));
+        if(!allowed.has(next)||plots.length>2||!source.length||plots.some(p=>!allowed.has(p.name.localName))||
+          edit.chartType==='combo'&&source.length!==2||next==='pieChart'&&source.length!==1)
+            throw new Error('所选图表类型与系列数量不匹配。');
+        const context=drawingContext(entries,edit.sheetId);
+        const read=chartReferenceReader(entries,context);
+        const scatter=next==='scatterChart';
+        const updated=source.map(item=>{
+            const clone=cloneOoxmlNode(item);
+            const category=firstOoxmlElement(item,ns,'cat')??firstOoxmlElement(item,ns,'xVal');
+            const value=firstOoxmlElement(item,ns,'val')??firstOoxmlElement(item,ns,'yVal');
+            const formula=node=>node&&findOoxmlElements(node,ns,'f')[0]?.children.filter(n=>n.kind==='text'||n.kind==='cdata').map(n=>n.value).join('');
+            const x=formula(category),y=formula(value);
+            if(!y||scatter&&!x)throw new Error('需要引用工作表中已有的数值区域。');
+            const labels=x&&read(x,true);
+            if(scatter&&(!labels?.length||!labels.some(v=>typeof v==='number')||labels.some(v=>v!=null&&typeof v!=='number')))
+                throw new Error('散点图的 X 轴需要数值区域。');
+            clone.children=clone.children.filter(n=>n.kind==='element'&&['idx','order','tx','spPr','dPt','dLbls'].includes(n.name.localName));
+            if(x)clone.children.push(referenceElement(ns,scatter?'xVal':'cat',scatter?'numRef':'strRef',x,labels,prefix));
+            clone.children.push(referenceElement(ns,scatter?'yVal':'val','numRef',y,read(y,true),prefix));
+            return clone;
+        });
+        const added=edit.chartType==='combo'?[chartPlot(ns,prefix,'bar',updated.slice(0,1)),chartPlot(ns,prefix,'line',updated.slice(1))]:
+            [chartPlot(ns,prefix,edit.chartType,updated)];
+        const horizontal=edit.chartType==='horizontalBar';
+        if(next!=='pieChart')added.push(axis(ns,scatter?'valAx':'catAx','100001','100002',horizontal?'l':'b',prefix),
+          axis(ns,'valAx','100002','100001',horizontal?'b':'l',prefix));
+        const start=area.children.indexOf(plots[0]);
+        area.children=area.children.filter(n=>!plots.includes(n)&&!(n.kind==='element'&&['valAx','catAx','dateAx','serAx'].includes(n.name.localName)));
+        area.children.splice(start,0,...added);
+        writeChartPart(entries,part,document);
+        return;
+    }
     if (plots.length !== 1 || !convertiblePlots.has(plots[0].name.localName) || !convertiblePlots.has(next) || edit.chartType === 'combo')
         throw new Error('XLSX chart type conversion needs a single compatible category chart');
     const [source] = plots;
@@ -653,7 +747,7 @@ export function applyXlsxSetChartTypeEdit(entries, edit) {
         const position = firstOoxmlElement(item, ns, 'axPos');
         if (position) setOoxmlAttribute(position, ooxmlName('', 'val', ''), (item.name.localName === 'valAx') === horizontal ? 'b' : 'l');
     }
-    writeXlsxPartTree(entries, part, document);
+    writeChartPart(entries, part, document);
 }
 
 export function applyXlsxSetChartCategoryAxisEdit(entries, edit) {
@@ -675,7 +769,7 @@ export function applyXlsxSetChartCategoryAxisEdit(entries, edit) {
         category.children = referenceElement(ns, 'cat', useDate ? 'numRef' : 'strRef', formula, numeric, prefix).children;
     }
     configureChartCategoryAxis(axis, ns, prefix, useDate);
-    writeXlsxPartTree(entries, part, document);
+    writeChartPart(entries, part, document);
 }
 
 export function applyXlsxSetChartTrendlineEdit(entries, edit) {
@@ -704,7 +798,7 @@ export function applyXlsxSetChartTrendlineEdit(entries, edit) {
             line.children.splice(index < 0 ? line.children.length : index, 0, equation);
         }
     }
-    writeXlsxPartTree(entries, part, document);
+    writeChartPart(entries, part, document);
 }
 
 function configureChartCategoryAxis(axis, ns, prefix, useDate) {
@@ -768,6 +862,294 @@ export function applyXlsxSetDrawingAnchorEdit(entries, edit) {
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
+}
+
+export function applyXlsxGroupDrawings(entries, edit) {
+    const before=snapshotXlsxPartState(entries);
+    const model=parseXlsxWorksheetModel(entries,edit.sheetId);
+    const ids=edit.drawingIds;
+    if (!Array.isArray(ids) || !ids.length || new Set(ids).size!==ids.length) throw new TypeError('请选择不同的绘图对象');
+    const items=model.drawings.filter(o=>ids.includes(o.id));
+    if (items.length!==ids.length || new Set(items.map(o=>o.drawingPartPath)).size!==1)
+        throw new Error('请选择同一工作表的绘图对象');
+    const drawing=openDrawing(entries,drawingContext(entries,edit.sheetId),items[0].drawingPartPath);
+    const ns=drawing.root.name.namespaceUri;
+    const art=ns===strictSpreadsheetDrawing?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
+    const prefix=ensureNamespace(drawing.root,'a',art);
+    const a=(name,attrs=[],children=[])=>ooxmlElement(ooxmlName(prefix,name,art),attrs,children);
+    const xdr=(name,attrs=[],children=[])=>ooxmlElement(ooxmlName(drawing.root.name.prefix,name,ns),attrs,children);
+    const axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
+    const makeAnchor=({x,y,width,height},node)=>{
+        const row=axes.rows.at(y),column=axes.columns.at(x);
+        return createAnchor(drawing,{kind:'oneCell',from:{row,column,rowOffset:y-axes.rows.offset(row),columnOffset:x-axes.columns.offset(column)},width,height},node);
+    };
+    const extent=(name,w,h)=>a(name,[unqualified('cx',pixelsEmu(w)),unqualified('cy',pixelsEmu(h))]);
+    const offset=(name,x,y)=>a(name,[unqualified('x',pixelsEmu(x)),unqualified('y',pixelsEmu(y))]);
+    function box(item) {
+        const {start,width,height}=sheetDrawingBox(axes,item.anchor);
+        return {...start,width,height};
+    }
+    const anchors=items.map(item=>drawingAnchorById(drawing.root,item.numericId));
+    const root=drawing.root.children;
+    const pos=root.indexOf(anchors[0]);
+    if (ids.length===1 && items[0].kind==='group') {
+        const info=items[0].tree.transform;
+        const parent=box(items[0]);
+        const original=worksheetDrawingObject(anchors[0]);
+        if (!info?.childWidth || !info.childHeight || info.rotation || info.flipX || info.flipY) throw new Error('请先还原组合的旋转和翻转');
+        const sx=parent.width/info.childWidth,sy=parent.height/info.childHeight;
+        const children=childOoxmlElements(original,ns).filter(node=>!['nvGrpSpPr','grpSpPr'].includes(node.name.localName));
+        if (!children.length||children.some(node=>!['sp','cxnSp'].includes(node.name.localName))) throw new Error('该组合包含不支持拆分的对象');
+        const result=children.map((node,i)=>{
+            const t=items[0].tree.children[i].transform;
+            if (!t || !(t.width>0&&t.height>0)) throw new Error('组合子项缺少有效的位置尺寸');
+            return makeAnchor({x:parent.x+(t.x-info.childX)*sx,y:parent.y+(t.y-info.childY)*sy,
+                width:t.width*sx,height:t.height*sy},node);
+        });
+        root.splice(pos,1,...result);
+    } else {
+        if (items.length<2 || items.some(item=>item.kind!=='shape')) throw new Error('请选择至少两个形状或文本框');
+        const boxes=items.map(box);
+        const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));
+        const width=Math.max(...boxes.map(b=>b.x+b.width))-x,height=Math.max(...boxes.map(b=>b.y+b.height))-y;
+        const nodes=anchors.map((anchor,i)=>{
+            const obj=worksheetDrawingObject(anchor);
+            const style=firstOoxmlElement(obj,ns,'spPr');
+            if (!style) throw new Error('组合子项缺少形状属性');
+            const old=firstOoxmlElement(style,art,'xfrm');
+            if (old) style.children.splice(style.children.indexOf(old),1);
+            const b=boxes[i];
+            style.children.unshift(a('xfrm',old?.attributes??[],[offset('off',b.x-x,b.y-y),extent('ext',b.width,b.height)]));
+            return obj;
+        });
+        const id=nextDrawingId(drawing.root);
+        const group=xdr('grpSp',[],[
+            xdr('nvGrpSpPr',[],[xdr('cNvPr',[unqualified('id',id),unqualified('name','组合 '+id)]),xdr('cNvGrpSpPr')]),
+            xdr('grpSpPr',[],[a('xfrm',[],[offset('off',0,0),extent('ext',width,height),offset('chOff',0,0),extent('chExt',width,height)])]),
+            ...nodes
+        ]);
+        for(const anchor of anchors) root.splice(root.indexOf(anchor),1);
+        root.splice(pos,0,makeAnchor({x,y,width,height},group));
+    }
+    writeXlsxPartTree(entries,drawing.partPath,drawing.document);
+    parseXlsxWorksheetModel(entries,edit.sheetId);
+    return Object.freeze(diffXlsxPartState(before,entries));
+}
+
+function drawingStyleOperations(art,prefix){
+    const make=(key,attrs={},children=[])=>ooxmlElement(ooxmlName(prefix,key,art),
+        Object.entries(attrs).map(([k,v])=>unqualified(k,String(v))),children);
+    const set=(node,k,v)=>setOoxmlAttribute(node,ooxmlName('',k,''),v==null?undefined:String(v));
+    const child=(node,k)=>firstOoxmlElement(node,art,k);
+    const validate=(value,options)=>{
+        if (!options.includes(value)) throw new RangeError('无效的绘图格式值');
+        return value;
+    };
+    const bounded=(n,low,high)=>{
+        if (!Number.isFinite(n)||n<low||n>high) throw new RangeError('绘图参数超出范围');
+        return n;
+    };
+    const rgb=(color,opacity)=>{
+        if (typeof color!=='string'||!/^#?[a-f\d]{6}$/iu.test(color)) throw new TypeError('请输入六位颜色值');
+        return make('srgbClr',{val:color.replace('#','').toUpperCase()},opacity==null?[]:[make('alpha',{val:Math.round(bounded(opacity,0,1)*100000)})]);
+    };
+    const put=(owner,replaced,node,following=[])=>{
+        const items=owner.children;
+        const is=(n,keys)=>n.kind==='element' && n.name.namespaceUri===art && keys.includes(n.name.localName);
+        if (replaced.some(k=>child(owner,k))) owner.children=items.filter(n=>!is(n,replaced));
+        if (!node) return;
+        const index=owner.children.findIndex(n=>is(n,following));
+        owner.children.splice(index<0?owner.children.length:index,0,node);
+    };
+    const fills=['solidFill','noFill','gradFill','blipFill','pattFill','grpFill'];
+    const effectOrder=['effectLst','effectDag','scene3d','sp3d','extLst'];
+    const fill=(owner,color,opacity,following)=>{
+        const update=color==='none'?make('noFill'):make('solidFill',{},[rgb(color,opacity)]);
+        put(owner,fills,update,following);
+    };
+    const ensure=(owner,key,after)=>{
+        const old=child(owner,key);
+        if (old) return old;
+        const node=make(key);
+        put(owner,[],node,after);
+        return node;
+    };
+    function rotate(node,value){
+        if(value==='none'){put(node,['scene3d'],undefined);return}
+        const prst=validate(value,['isometricTopUp','perspectiveRight','perspectiveLeft','obliqueTopLeft','perspectiveFront']);
+        put(node,['scene3d'],make('scene3d',{},[
+            make('camera',{prst}),make('lightRig',{rig:'threePt',dir:'t'})]),['sp3d','flatTx','extLst']);
+    }
+    function effect(owner,config){
+        const {kind,color='#405060',amount=6}=config;
+        const radius=Math.round(bounded(amount,0,100)*9525);
+        const order=['blur','fillOverlay','glow','innerShdw','outerShdw','prstShdw','reflection','softEdge'];
+        const after=['scene3d','sp3d','extLst','highlight','uLnTx','uLn','uFillTx','uFill','latin','ea','cs','sym','hlinkClick','hlinkMouseOver','rtl'];
+        if(kind==='clear'){put(owner,['effectLst','effectDag'],undefined);return}
+        if(child(owner,'effectDag'))throw new Error('请先清除现有高级效果');
+        const list=ensure(owner,'effectLst',after);
+        const name=validate(kind,['outerShdw','reflection','glow','softEdge']);
+        const node=kind==='outerShdw'?make(name,{dist:radius,blurRad:radius,dir:2700000,rotWithShape:0},[rgb(color,.55)]):
+            kind==='reflection'?make(name,{dist:radius,blurRad:12700,dir:5400000,algn:'bl',sy:-100000,stA:54000,endA:0,endPos:65000,rotWithShape:0}):
+            kind==='glow'?make(name,{rad:radius},[rgb(color,.75)]):make(name,{rad:radius});
+        put(list,[name],node,order.slice(order.indexOf(name)+1));
+    }
+    function paint(owner,v,media,after){
+        let node;
+        if(v.kind==='gradient'){
+            const stop=(pos,c)=>make('gs',{pos},[rgb(c)]);
+            node=make('gradFill',{},[make('gsLst',{},[stop(0,v.color),stop(100000,v.end)]),
+                make('lin',{ang:Math.round(bounded(v.angle??90,0,359)*60000),scaled:1})]);
+        }else if(v.kind==='pattern'){
+            node=make('pattFill',{prst:validate(v.pattern,['ltDnDiag','ltUpDiag','diagCross','smGrid','pct50','wave'])},[
+                make('fgClr',{},[rgb(v.color)]),make('bgClr',{},[rgb(v.end)])]);
+        }else if(v.kind==='image'&&media){
+            const blip=make('blip');
+            const link=media(v);
+            setOoxmlAttribute(blip,link.key,link.id);
+            node=make('blipFill',{},[blip,v.tile?make('tile'):make('stretch',{},[make('fillRect')])]);
+        }else throw new Error('不支持的文字填充');
+        put(owner,fills,node,after);
+    }
+    function text(body,t,media){
+        if (!body) throw new Error('请选择含文字的形状');
+
+        const bp=child(body,'bodyPr');
+        if (t.valign) set(bp,'anchor',validate(t.valign,['ctr','t','b']));
+        if (t.preset!==undefined) {
+            const warp=t.preset?make('prstTxWarp',{prst:validate(t.preset,worksheetWordArt)},[make('avLst')]):undefined;
+            put(bp,['prstTxWarp'],warp,['noAutofit','normAutofit','spAutoFit','scene3d','sp3d','flatTx','extLst']);
+            set(bp,'fromWordArt',warp?'1':undefined);
+        }
+        if(t.rotation3d!==undefined)rotate(bp,t.rotation3d);
+        let cursor=0;
+        if(t.range){
+            bounded(t.range.start,0,65535);bounded(t.range.end,t.range.start+1,65535);
+            if(!Number.isInteger(t.range.start)||!Number.isInteger(t.range.end))throw new Error('请选择有效字符范围');
+        }
+        let touched=false;
+        for (const p of childOoxmlElements(body,art,'p')) {
+            if (t.align || t.indent!==undefined) {
+                let pp=child(p,'pPr');
+                if (!pp) p.children.unshift(pp=make('pPr'));
+                if (t.align) set(pp,'algn',validate(t.align,['l','ctr','r','just','dist']));
+                if (t.indent!==undefined) set(pp,'marL',Math.round(bounded(t.indent,0,200)*9525));
+            }
+            for (let r of childOoxmlElements(p,art)) {
+                const key=r.name.localName;
+                if(key==='br'){cursor++;continue}
+                if(!['r','fld'].includes(key))continue;
+                const literal=child(r,'t')?.children.map(n=>n.kind==='text'?n.value:'').join('')??'';
+                const offset=cursor;cursor+=literal.length;
+                if(key==='fld')continue;
+                if(t.range){
+                    const start=Math.max(0,t.range.start-offset),end=Math.min(literal.length,t.range.end-offset);
+                    if(end<=start)continue;
+                    if(start>0||end<literal.length){
+                        const part=value=>{
+                            if(!value.isWellFormed())throw new Error('不能在字符中间断开');
+                            const next=cloneOoxmlNode(r);
+                            child(next,'t').children=[{kind:'text',value}];
+                            return next;
+                        };
+                        const middle=part(literal.slice(start,end));
+                        p.children.splice(p.children.indexOf(r),1,...(start?[part(literal.slice(0,start))]:[]),
+                            middle,...(end<literal.length?[part(literal.slice(end))]:[]));
+                        r=middle;
+                    }
+                }
+                touched=true;
+                let rp=child(r,'rPr');
+                if (!rp) r.children.unshift(rp=make('rPr'));
+                const fonts=['latin','ea','cs','sym','hlinkClick','hlinkMouseOver','rtl','extLst'];
+                if (t.clear) {
+                    for (const k of ['b','i','u','strike','sz']) set(rp,k,undefined);
+                    put(rp,[...fills,'ln','latin','ea','cs','effectLst'],undefined);
+                }
+                if (t.size!==undefined) set(rp,'sz',Math.round(bounded(t.size,1,4000)*100));
+                if (t.font!==undefined) {
+                    if (!t.font?.trim()||t.font.length>128) throw new Error('请填写字体');
+                    for(const k of ['latin','ea']) set(ensure(rp,k,fonts.slice(fonts.indexOf(k)+1)),'typeface',t.font);
+                }
+                for(const [k,attr,yes,no] of [['bold','b','1','0'],['italic','i','1','0'],['underline','u','sng','none'],['strike','strike','sngStrike','noStrike']]) {
+                    if (t[k]!==undefined) set(rp,attr,validate(t[k],[true,false])?yes:no);
+                }
+                if (t.color) fill(rp,t.color,undefined,[...effectOrder,'highlight','uLnTx','uLn','uFillTx','uFill',...fonts]);
+                if(t.paint)paint(rp,t.paint,media,['effectLst','effectDag','highlight',...fonts]);
+                if(t.effect)effect(rp,t.effect);
+                if(t.outline===null)put(rp,['ln'],undefined);
+                if (t.outline) {
+                    const ln=ensure(rp,'ln',[...fills,...effectOrder,...fonts]);
+                    set(ln,'w',Math.round(bounded(t.outline.width??1,.1,50)*9525));
+                    fill(ln,t.outline.color,undefined,['prstDash','custDash']);
+                    put(ln,['prstDash','custDash'],make('prstDash',{val:validate(t.outline.dash??'solid',['solid','dash','dot','dashDot','lgDash'])}));
+                }
+            }
+            cursor++;
+        }
+        if(!touched&&t.range)throw new Error('文字选区已变化');
+    }
+    return {make,set,child,validate,bounded,put,fills,effectOrder,fill,ensure,rotate,effect,text};
+}
+
+export function applyXlsxDrawingAppearance(entries,edit) {
+    const before=snapshotXlsxPartState(entries);
+    const {drawing,object,target}=objectEditingContext(entries,edit);
+    const patch=edit.appearance;
+    const xdr=drawing.root.name.namespaceUri;
+    const art=xdr===strictSpreadsheetDrawing?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
+    const prefix=ensureNamespace(drawing.root,'a',art);
+    const properties=drawingObjectProperties(object);
+    const shape=firstOoxmlElement(object,xdr,target.kind==='group'?'grpSpPr':'spPr');
+    if (!patch || typeof patch!=='object' || !properties) throw new TypeError('缺少绘图对象参数');
+    const {make,set,child,validate,bounded,put,fills,effectOrder,fill,ensure,rotate,effect,text}=drawingStyleOperations(art,prefix);
+    if (patch.hidden!==undefined) set(properties,'hidden',validate(patch.hidden,[true,false])?'1':undefined);
+    if (patch.order) {
+        const anchor=drawingAnchorById(drawing.root,target.numericId);
+        const all=drawing.root.children;
+        const slots=all.flatMap((n,i)=>n.kind==='element'&&['absoluteAnchor','oneCellAnchor','twoCellAnchor'].includes(n.name.localName)?[i]:[]);
+        const layers=slots.map(i=>all[i]);
+        const pos=layers.indexOf(anchor);
+        const order=validate(patch.order,['up','down','top','bottom']);
+        const next=order==='top'?layers.length-1:order==='bottom'?0:Math.max(0,Math.min(layers.length-1,pos+(order==='up'?1:-1)));
+        layers.splice(pos,1);
+        layers.splice(next,0,anchor);
+        slots.forEach((slot,index)=>{all[slot]=layers[index]});
+    }
+    if (!shape && Object.keys(patch).some(k=>!['hidden','order'].includes(k))) throw new TypeError('此对象不支持该格式');
+    for (const key of ['flipH','flipV']) if (patch[key]!==undefined) {
+        let xfrm=child(shape,'xfrm');
+        if (!xfrm) shape.children.unshift(xfrm=make('xfrm'));
+        set(xfrm,key,validate(patch[key],[true,false])?'1':undefined);
+    }
+    if (patch.geometry) {
+        if (target.kind!=='shape'||object.name.localName!=='sp'||['textBox','verticalTextBox'].includes(patch.geometry)) throw new TypeError('请选择可编辑形状');
+        put(shape,['prstGeom','custGeom'],createShapeGeometry(prefix,art,patch.geometry,patch.points),[...fills,'ln',...effectOrder]);
+    }
+    if (patch.fill!==undefined) fill(shape,patch.fill,patch.opacity,['ln',...effectOrder]);
+    if (patch.stroke || patch.lineWidth!==undefined || patch.dash) {
+        const ln=ensure(shape,'ln',effectOrder);
+        if (patch.lineWidth!==undefined) set(ln,'w',Math.round(bounded(patch.lineWidth,.1,1584)*9525));
+        if (patch.stroke) fill(ln,patch.stroke,patch.lineOpacity,['prstDash','custDash','round','bevel','miter','headEnd','tailEnd','extLst']);
+        if (patch.dash) put(ln,['prstDash','custDash'],make('prstDash',{val:validate(patch.dash,['solid','dash','dot','dashDot','lgDash'])}),
+            ['round','bevel','miter','headEnd','tailEnd','extLst']);
+    }
+    if(patch.rotation3d!==undefined)rotate(shape,patch.rotation3d);
+    if(patch.effect)effect(shape,patch.effect);
+    if(patch.text){
+        let link;
+        text(firstOoxmlElement(object,xdr,'txBody'),patch.text,v=>{
+            if(link)return link;
+            const pkg=inspectXlsxPackage(entries);
+            const path=storeWorksheetImage(entries,pkg.parts.workbook,v);
+            const id=linkWorksheetImage(entries,drawing.partPath,path,pkg.profile);
+            const ns=pkg.profile.relationshipAttributes;
+            return link={key:ooxmlName(ensureNamespace(drawing.root,'r',ns),'embed',ns),id};
+        });
+    }
+    writeXlsxPartTree(entries,drawing.partPath,drawing.document);
+    parseXlsxWorksheetModel(entries,edit.sheetId);
+    return Object.freeze(diffXlsxPartState(before,entries));
 }
 
 export function applyXlsxSetDrawingRotationEdit(entries, edit) {
@@ -836,6 +1218,16 @@ export function applyXlsxMoveChartToSheetEdit(entries,edit) {
     const context=drawingContext(entries,edit.sheetId);
     const target=parseXlsxWorksheetModel(entries,edit.sheetId).drawings.find(item=>item.id===edit.drawingId);
     if (!target?.chartPartPath) throw new Error('请选择工作表里的图表。');
+    if(edit.targetSheetId){
+        const destination=parseXlsxWorksheetModel(entries,edit.targetSheetId);
+        if(destination.protection?.sheet||edit.targetSheetId===edit.sheetId)throw new Error('请选择其他未受保护的工作表。');
+        const start=edit.anchor?.from;
+        if(!start||destination.drawings.some(d=>d.anchor?.from?.row===start.row&&d.anchor.from.column===start.column))
+            throw new Error('目标位置已有对象，请选择其他位置。');
+        applyXlsxCopyChartEdit(entries,{sourceSheetId:edit.sheetId,sheetId:edit.targetSheetId,drawingId:edit.drawingId,anchor:edit.anchor});
+        applyXlsxDeleteDrawingEdit(entries,edit);
+        return Object.freeze(diffXlsxPartState(before,entries));
+    }
     const profile=context.inspection.profile;
     const source=openDrawing(entries,context,target.drawingPartPath);
     const owningSheets=readXlsxPackageGraph(entries).relationshipSets.filter(set=>set.relationships.some(rel=>
@@ -1038,7 +1430,7 @@ function chartDocument(context, edit, data, pivot, linkedTitle) {
     const dates = edit.chartType === 'stock' || edit.categoryAxis === 'date';
     const series = data.map(spec => chartSeries(c, spec, edit.categoriesFormula, scatter, dates));
     if (edit.chartType === 'combo') plotArea.children.push(chartPlot(c, 'c', 'bar', series.slice(0, 1)), chartPlot(c, 'c', 'line', series.slice(1)));
-    else plotArea.children.push(chartPlot(c, 'c', edit.chartType, series));
+    else plotArea.children.push(chartPlot(c, 'c', edit.chartType, series,undefined,edit));
     if (edit.chartType !== 'pie') plotArea.children.push(axis(c, scatter ? 'valAx' : dates ? 'dateAx' : 'catAx', '100001', '100002', horizontal ? 'l' : 'b'),
         axis(c, 'valAx', '100002', '100001', horizontal ? 'b' : 'l'));
     chart.children.push(plotArea);
@@ -1058,17 +1450,35 @@ function chartSeries(c, spec, categoryFormula, scatter, dates) {
     return series;
 }
 
-function chartPlot(c, prefix, type, series, axisIds = ['100001', '100002']) {
-    const tag = CHART_TYPES.get(type);
+function chartPlot(c, prefix, type, series, axisIds = ['100001', '100002'], options={}) {
+    const variant=type==='pie'?options.pieVariant:undefined;
+    const tag=variant==='3d'?'pie3DChart':variant==='ring'?'doughnutChart':
+        ['pie','bar'].includes(variant)?'ofPieChart':CHART_TYPES.get(type);
+    const grouping=['stacked','percentStacked'].includes(options.grouping)?options.grouping:undefined;
     const node = (local, val) => ooxmlElement(ooxmlName(prefix, local, c), val === undefined ? [] : [unqualified('val', val)]);
     const plot = node(tag);
-    if (tag === 'barChart') plot.children.push(node('barDir', type === 'horizontalBar' ? 'bar' : 'col'), node('grouping', 'clustered'));
-    if (tag === 'lineChart' || tag === 'areaChart') plot.children.push(node('grouping', 'standard'));
-    if (tag === 'scatterChart') plot.children.push(node('scatterStyle', 'marker'));
+    if (tag === 'barChart') plot.children.push(node('barDir', type === 'horizontalBar' ? 'bar' : 'col'), node('grouping', grouping??'clustered'));
+    if (tag === 'lineChart' || tag === 'areaChart') plot.children.push(node('grouping', grouping??'standard'));
+    if(tag==='ofPieChart')plot.children.push(node('ofPieType',variant));
+    if(type==='pie')plot.children.push(node('varyColors','1'));
+    if(tag==='scatterChart')plot.children.push(node('scatterStyle',
+      ['line','lineMarker','smooth','smoothMarker','marker'].includes(options.scatterStyle)?options.scatterStyle:'marker'));
+    if(tag==='lineChart'&&typeof options.markers==='boolean'){
+      for(const entry of series){
+        const marker=node('marker');
+        marker.children.push(node('symbol',options.markers?'circle':'none'));
+        const cat=firstOoxmlElement(entry,c,'cat')??firstOoxmlElement(entry,c,'val');
+        entry.children.splice(entry.children.indexOf(cat),0,marker);
+      }
+    }
     if (tag === 'radarChart') plot.children.push(node('radarStyle', 'marker'));
     plot.children.push(...series);
     if (tag === 'stockChart') plot.children.push(node('hiLowLines'));
-    if (tag !== 'pieChart') plot.children.push(...axisIds.map(id => node('axId', id)));
+    if(tag==='barChart'&&grouping)plot.children.push(node('overlap','100'));
+    if(tag==='lineChart'&&typeof options.markers==='boolean')plot.children.push(node('marker',options.markers?'1':'0'));
+    if(tag==='doughnutChart')plot.children.push(node('holeSize','52'));
+    if(tag==='ofPieChart')plot.children.push(node('splitType','pos'),node('splitPos','2'),node('secondPieSize','65'));
+    if (type!=='pie') plot.children.push(...axisIds.map(id => node('axId', id)));
     return plot;
 }
 function chartTitle(c, a, value, cp='c', ap='a') {
@@ -1193,9 +1603,127 @@ function textElement(prefix, name, ns, value) { return ooxmlElement(ooxmlName(pr
 function valueElement(c, name, value) { return ooxmlElement(ooxmlName('c', name, c), [unqualified('val', value)]); }
 
 
-// Keep the full series and references intact while a chart is filtered. A private
-// extension lets other consumers ignore the selection without losing source data.
+// The chart part always contains the selected series and points in ordinary
+// DrawingML. Readers without our selection extension see the same chart.
+// The extension carries the original series so individual exclusions can be
+// reversed without rewriting cells or filtering the entire worksheet.
 const chartMaskUri='urn:mokrew:xlsx:chart-selection:1';
+function chartMask(root,ns) {
+    const chart=firstOoxmlElement(root,ns,'chart');
+    const list=chart&&firstOoxmlElement(chart,ns,'extLst');
+    if(!list)return;
+    const ext=childOoxmlElements(list,ns,'ext')
+        .find(n=>getOoxmlAttribute(n,'','uri')===chartMaskUri);
+    return ext&&firstOoxmlElement(ext,chartMaskUri,'hidden');
+}
+
+function restoreChartSources(root,area,ns) {
+    const mask=chartMask(root,ns);
+    if(!mask)return;
+    for(const source of childOoxmlElements(mask,chartMaskUri,'source')){
+        const plot=childOoxmlElements(area,ns)[Number(getOoxmlAttribute(source,'','plot'))];
+        if(!plot||plot.name.localName!==getOoxmlAttribute(source,'','kind'))continue;
+        clearNativeSeriesFilter(plot);
+        const original=childOoxmlElements(source,ns,'ser');
+        if(!original.length||original.length>10000)continue;
+        const visible=childOoxmlElements(plot,ns,'ser');
+        const at=visible.length?plot.children.indexOf(visible[0]):Number(getOoxmlAttribute(source,'','position'));
+        if(!Number.isInteger(at)||at<0||at>plot.children.length)continue;
+        const keep=new Set(visible);
+        plot.children=plot.children.filter(n=>!keep.has(n));
+        plot.children.splice(at,0,...original);
+    }
+    mask.children=mask.children.filter(n=>n.kind!=='element'||n.name.namespaceUri!==chartMaskUri||n.name.localName!=='source');
+}
+
+function projectSelectedPoints(series,ns,excluded,c15){
+    const value=firstOoxmlElement(series,ns,'val')??firstOoxmlElement(series,ns,'yVal');
+    const getRange=element=>{
+        const f=element&&findOoxmlElements(element,ns,'f')[0];
+        const text=f?.children.filter(n=>n.kind==='text'||n.kind==='cdata').map(n=>n.value).join('');
+        const range=text&&sheetRange(text.trim().replace(/^=/u,''));
+        if(!range)return;
+        const {start,end}=range;
+        if(start.row!==end.row&&start.column!==end.column)return;
+        const count=end.row-start.row+end.column-start.column+1;
+        if(count<1||count>10000)return;
+        const cell=i=>'$'+sheetColumn(start.column+(start.row===end.row?i:0))+'$'+(start.row===end.row?start.row:start.row+i);
+        return {f,text,count,cell,qualifier:text.slice(0,text.lastIndexOf('!')+1)};
+    };
+    const data=getRange(value);
+    if(!data)return;
+    const remaining=Array.from({length:data.count},(_,i)=>i).filter(i=>!excluded.has(i));
+    if(remaining.length===data.count)return;
+    if(!remaining.length)throw new Error('请保留至少一个图表类别。');
+    const positions=new Map(remaining.map((i,k)=>[i,k]));
+    const runs=[];
+    for(const i of remaining){
+        if(runs.length&&runs.at(-1).end===i-1)runs.at(-1).end=i;
+        else runs.push({start:i,end:i});
+    }
+    for(const key of ['cat','val','xVal','yVal','bubbleSize']){
+        const owner=firstOoxmlElement(series,ns,key);
+        if(!owner)continue;
+        const source=getRange(owner);
+        if(!source||source.count!==data.count)continue;
+        const ranges=runs.map(({start,end})=>source.qualifier+source.cell(start)+(start===end?'':':'+source.cell(end)));
+        const formula=ranges.length===1?ranges[0]:'('+ranges.join(',')+')';
+        if(formula.length>8192)throw new Error('选择的图表类别过于分散，请减少不连续区段。');
+        const reference=childOoxmlElements(owner,ns).find(node=>node.children.includes(source.f));
+        setFullReference(reference,source.text,c15);
+        source.f.children=[{kind:'text',value:formula}];
+        for(const kind of ['strCache','numCache'])for(const cache of findOoxmlElements(owner,ns,kind)){
+            const count=firstOoxmlElement(cache,ns,'ptCount');
+            if(count)setOoxmlAttribute(count,ooxmlName('','val',''),String(remaining.length));
+            for(const pt of childOoxmlElements(cache,ns,'pt')){
+                const index=positions.get(Number(getOoxmlAttribute(pt,'','idx')));
+                if(index===undefined)cache.children.splice(cache.children.indexOf(pt),1);
+                else setOoxmlAttribute(pt,ooxmlName('','idx',''),String(index));
+            }
+        }
+    }
+    for(const point of childOoxmlElements(series,ns,'dPt')){
+        const source=sourcePointIndex(point,ns);
+        if(!positions.has(source)){series.children.splice(series.children.indexOf(point),1);continue}
+        const idx=firstOoxmlElement(point,ns,'idx');
+        if(idx){
+            const ordinal=Number(getOoxmlAttribute(idx,'','val'));
+            const shift=[...excluded].filter(v=>v<Math.min(ordinal,source)).length;
+            setOoxmlAttribute(idx,ooxmlName('','val',''),String(Math.max(0,ordinal-shift)));
+        }
+    }
+}
+
+function writeChartPart(entries,part,document){
+    const root=document.children.find(n=>n.kind==='element');
+    const ns=root.name.namespaceUri;
+    const mask=chartMask(root,ns);
+    if(!mask)return writeXlsxPartTree(entries,part,document);
+    const indices=k=>new Set((getOoxmlAttribute(mask,'',k)||'').split(' ').filter(v=>/^\d{1,5}$/u.test(v)).map(Number));
+    const hidden=indices('series'),excluded=indices('categories');
+    const area=firstOoxmlElement(firstOoxmlElement(root,ns,'chart'),ns,'plotArea');
+    const c15=ensureNamespace(root,'c15',chart2012);
+    childOoxmlElements(area,ns).forEach((plot,index)=>{
+        const originals=childOoxmlElements(plot,ns,'ser');
+        if(!originals.length)return;
+        const position=plot.children.indexOf(originals[0]);
+        const source=ooxmlElement(ooxmlName(mask.name.prefix,'source',chartMaskUri),
+            [unqualified('plot',index),unqualified('kind',plot.name.localName),unqualified('position',position)],originals);
+        mask.children.push(source);
+        const filtered=[];
+        const replaced=new Set(originals);
+        plot.children=plot.children.flatMap(n=>{
+            if(!replaced.has(n))return [n];
+            const id=Number(getOoxmlAttribute(firstOoxmlElement(n,ns,'idx'),'','val'));
+            const series=structuredClone(n);
+            if(excluded.size)projectSelectedPoints(series,ns,excluded,c15);
+            if(hidden.has(id)){filtered.push(series);return []}
+            return [series];
+        });
+        for(const item of filtered)appendFilteredSeries(plot,item,c15);
+    });
+    return writeXlsxPartTree(entries,part,document);
+}
 function editChartSelection({root,area,ns,prefix},edit) {
     const series=findOoxmlElements(area,ns,'ser');
     const ids=series.map(s=>Number(getOoxmlAttribute(firstOoxmlElement(s,ns,'idx'),'','val')));
@@ -1203,6 +1731,35 @@ function editChartSelection({root,area,ns,prefix},edit) {
         edit.series.some(id=>!ids.includes(id))||ids.every(id=>edit.series.includes(id))||
         edit.categories.length>10000||edit.categories.some(i=>!Number.isInteger(i)||i<0||i>=10000))
         throw new Error('请选择有效的系列和类别，并保留至少一个系列。');
+    if(edit.seriesOrder!==undefined){
+        const order=edit.seriesOrder;
+        if(!Array.isArray(order)||order.length!==ids.length||new Set(order).size!==ids.length||
+            new Set(ids).size!==ids.length||order.some(id=>!Number.isInteger(id)||!ids.includes(id)))
+            throw new Error('请按显示顺序指定全部系列，不能遗漏或重复。');
+        if(firstOoxmlElement(root,ns,'pivotSource')||findOoxmlElements(root,ns,'legendEntry').length)
+            throw new Error('包含透视源或独立图例编号的图表不支持系列换序。');
+        // Keep c:idx and the series subtree together. In a combination chart,
+        // moving across plots would also change the series type and axes.
+        const byId=new Map(ids.map((id,i)=>[id,series[i]]));
+        let cursor=0;
+        const plan=[];
+        for(const plot of childOoxmlElements(area,ns)){
+            const group=childOoxmlElements(plot,ns,'ser');
+            if(!group.length)continue;
+            const sorted=order.slice(cursor,cursor+group.length).map(id=>byId.get(id));
+            if(sorted.some(n=>!group.includes(n))||group.some(n=>!firstOoxmlElement(n,ns,'order')))
+                throw new Error('只能在同一组图表中调整系列顺序。');
+            const slots=group.map(n=>plot.children.indexOf(n));
+            plan.push({plot,slots,sorted});
+            cursor+=group.length;
+        }
+        if(cursor!==order.length)throw new Error('无法识别该图表的系列顺序。');
+        let ordinal=0;
+        for(const {plot,slots,sorted} of plan)sorted.forEach((node,i)=>{
+            plot.children[slots[i]]=node;
+            setOoxmlAttribute(firstOoxmlElement(node,ns,'order'),ooxmlName('','val',''),String(ordinal++));
+        });
+    }
     const chart=firstOoxmlElement(root,ns,'chart');
     let list=firstOoxmlElement(chart,ns,'extLst');
     if(list)list.children=list.children.filter(node=>node.kind!=='element'||getOoxmlAttribute(node,'','uri')!==chartMaskUri);
@@ -1294,7 +1851,29 @@ function sourcePointIndex(point,ns) {
     const source=findOoxmlElements(point,sourcePointUri,'sourcePoint')[0];
     return Number(getOoxmlAttribute(source??firstOoxmlElement(point,ns,'idx'),'','val'));
 }
-function projectChartPointIndices(entries,{context,root,area,ns,prefix},seriesIndex) {
+function chartSourcePositions(entries,context,formula,visibleOnly,layouts) {
+    const range=formula&&sheetRange(formula.trim().replace(/^=/u,''));
+    if(!range)return;
+    const {start,end}=range;
+    if((end.row-start.row+1)*(end.column-start.column+1)>10000)return;
+    const sheet=range.sheet?context.workbook.sheets.find(s=>s.name.toLowerCase()===range.sheet.toLowerCase()):context.sheet;
+    if(sheet?.kind!=='worksheet')return;
+    let axes=layouts.get(sheet.id);
+    if(!axes){
+        const model=parseXlsxWorksheetModel(entries,sheet.id);
+        axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
+        layouts.set(sheet.id,axes);
+    }
+    const visible=[],hidden=[];
+    let index=0;
+    for(let r=start.row;r<=end.row;r++)for(let c=start.column;c<=end.column;c++){
+        const plotted=!visibleOnly||axes.rows.size(r)>0&&axes.columns.size(c)>0;
+        (plotted?visible:hidden).push(index++);
+    }
+    return {visible,hidden};
+}
+
+function projectChartPointIndices(entries,{context,root,area,ns,prefix},seriesIndex,importExclusions) {
     if(firstOoxmlElement(root,ns,'pivotSource'))return;
     const flag=firstOoxmlElement(firstOoxmlElement(root,ns,'chart'),ns,'plotVisOnly');
     const visibleOnly=!flag||!['0','false'].includes(getOoxmlAttribute(flag,'','val'));
@@ -1305,30 +1884,19 @@ function projectChartPointIndices(entries,{context,root,area,ns,prefix},seriesIn
         if(!points.length)continue;
         const values=firstOoxmlElement(series,ns,'val')??firstOoxmlElement(series,ns,'yVal');
         const formula=values&&findOoxmlElements(values,ns,'f')[0]?.children.filter(n=>n.kind==='text'||n.kind==='cdata').map(n=>n.value).join('');
-        const range=formula&&sheetRange(formula.trim().replace(/^=/u,''));
-        if(!range)continue;
-        const {start,end}=range;
-        if((end.row-start.row+1)*(end.column-start.column+1)>10000)continue;
-        const sheet=range.sheet?context.workbook.sheets.find(s=>s.name.toLowerCase()===range.sheet.toLowerCase()):context.sheet;
-        if(sheet?.kind!=='worksheet')continue;
-        let axes=layouts.get(sheet.id);
-        if(!axes){
-            const model=parseXlsxWorksheetModel(entries,sheet.id);
-            axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
-            layouts.set(sheet.id,axes);
-        }
-        const visible=[],hidden=[];
-        let index=0;
-        for(let r=start.row;r<=end.row;r++)for(let c=start.column;c<=end.column;c++){
-            const plotted=!visibleOnly||axes.rows.size(r)>0&&axes.columns.size(c)>0;
-            (plotted?visible:hidden).push(index++);
-        }
+        const mapping=chartSourcePositions(entries,context,formula,visibleOnly,layouts);
+        if(!mapping)continue;
+        const {visible,hidden}=mapping;
         const ordinals=new Map([...visible,...hidden].map((n,i)=>[n,i]));
+        const rendered=importExclusions&&visible.filter(i=>!importExclusions.has(i));
         for(const point of points){
-            const source=sourcePointIndex(point,ns),ordinal=ordinals.get(source);
-            if(ordinal===undefined)continue;
             const idx=firstOoxmlElement(point,ns,'idx');
-            if(!idx||ordinal===Number(getOoxmlAttribute(idx,'','val')))continue;
+            if(!idx)continue;
+            const old=Number(getOoxmlAttribute(idx,'','val'));
+            const source=rendered&&!findOoxmlElements(point,sourcePointUri,'sourcePoint').length?
+                rendered[old]??old:sourcePointIndex(point,ns);
+            const ordinal=ordinals.get(source);
+            if(ordinal===undefined||ordinal===old&&!(rendered&&ordinal!==source))continue;
             setOoxmlAttribute(idx,ooxmlName('','val',''),String(ordinal));
             let list=firstOoxmlElement(point,ns,'extLst');
             if(list)list.children=list.children.filter(n=>n.kind!=='element'||getOoxmlAttribute(n,'','uri')!==sourcePointUri);
@@ -1347,8 +1915,17 @@ function editChartAppearance({root,area,ns,prefix},edit) {
     const a=ensureNamespace(root,'a',dml);
     const index=n=>Number(getOoxmlAttribute(firstOoxmlElement(n,ns,'idx'),'','val'));
     const match=findOoxmlElements(area,ns,'ser').filter(n=>index(n)===edit.seriesIndex);
-    if(match.length!==1||!(edit.color===undefined&&typeof edit.shadow==='boolean')&&!/^#[\da-f]{6}$/iu.test(edit.color))throw new Error('请选择有效的系列和颜色。');
-    let parent=match[0];
+    const graph=firstOoxmlElement(root,ns,'chart');
+    const entire=edit.element==='chart'?root:edit.element==='plot'?area:
+        ['title','legend'].includes(edit.element)?firstOoxmlElement(graph,ns,edit.element):undefined;
+    if(edit.element==='title'&&edit.text){
+        const rich=entire&&firstOoxmlElement(firstOoxmlElement(entire,ns,'tx'),ns,'rich');
+        if(!rich)throw new Error('请选择可编辑的图表标题');
+        drawingStyleOperations(dml,a).text(rich,edit.text);
+        return;
+    }
+    if((edit.element&&!entire)||(!entire&&match.length!==1)||(!edit.reset&&!(edit.color===undefined&&typeof edit.shadow==='boolean')&&!/^#[\da-f]{6}$/iu.test(edit.color)))throw new Error('请选择有效的系列和颜色。');
+    let parent=entire??match[0];
     const insert=(target,node,keys)=>{
         const pos=target.children.findIndex(n=>n.kind==='element'&&!keys.includes(n.name.localName));
         target.children.splice(pos<0?target.children.length:pos,0,node);
@@ -1361,8 +1938,14 @@ function editChartAppearance({root,area,ns,prefix},edit) {
                 ooxmlElement(ooxmlName(prefix,'idx',ns),[unqualified('val',edit.pointIndex)])]),
             ['idx','order','tx','spPr','marker','invertIfNegative','pictureOptions','explosion','dPt']);
     }
-    const shape=firstOoxmlElement(parent,ns,'spPr')??insert(parent,ooxmlElement(ooxmlName(prefix,'spPr',ns)),
-        ['idx','order','tx','invertIfNegative','marker','bubble3D','explosion']);
+    if(edit.reset===true){
+        const old=firstOoxmlElement(parent,ns,'spPr');
+        if(old)parent.children.splice(parent.children.indexOf(old),1);
+        return;
+    }
+    const before=entire?childOoxmlElements(entire,ns).filter(n=>!['spPr','txPr','extLst','externalData','printSettings','userShapes'].includes(n.name.localName))
+      .map(n=>n.name.localName):['idx','order','tx','invertIfNegative','marker','bubble3D','explosion'];
+    const shape=firstOoxmlElement(parent,ns,'spPr')??insert(parent,ooxmlElement(ooxmlName(prefix,'spPr',ns)),before);
     if(typeof edit.shadow==='boolean'){
         let effects=firstOoxmlElement(shape,dml,'effectLst');
         if(!effects && edit.shadow) {
@@ -1387,4 +1970,53 @@ function editChartAppearance({root,area,ns,prefix},edit) {
     insert(target,ooxmlElement(ooxmlName(a,'solidFill',dml),[],[
         ooxmlElement(ooxmlName(a,'srgbClr',dml),[unqualified('val',edit.color.slice(1).toUpperCase())])]),
         ['xfrm','prstGeom','custGeom']);
+}
+
+function editChartElements({root,area,ns,prefix,context},edit){
+    const make=(key,value)=>ooxmlElement(ooxmlName(prefix,key,ns),value===undefined?[]:[unqualified('val',String(value))]);
+    function put(parent,key,node,following){
+        const old=firstOoxmlElement(parent,ns,key);
+        if(old)parent.children.splice(parent.children.indexOf(old),1);
+        if(!node)return;
+        const at=parent.children.findIndex(c=>c.kind==='element'&&following.includes(c.name.localName));
+        parent.children.splice(at<0?parent.children.length:at,0,node);
+    }
+    const plots=childOoxmlElements(area,ns).filter(n=>n.name.localName.endsWith('Chart'));
+    if(['trendline','errBars'].includes(edit.remove)){
+        const series=findOoxmlElements(area,ns,'ser').find(s=>Number(getOoxmlAttribute(firstOoxmlElement(s,ns,'idx'),'','val'))===edit.seriesIndex);
+        if(!series)throw new Error('所选系列不存在。');
+        series.children=series.children.filter(n=>n.kind!=='element'||n.name.namespaceUri!==ns||n.name.localName!==edit.remove);
+    }
+    const line=plots.find(n=>n.name.localName==='lineChart');
+    const axes=childOoxmlElements(area,ns).filter(n=>['valAx','catAx','dateAx'].includes(n.name.localName));
+    const tail=['numFmt','majorTickMark','minorTickMark','tickLblPos','spPr','txPr','crossAx','crosses','crossesAt','extLst'];
+    for(const axis of axes){
+        const horizontal=['b','t'].includes(getOoxmlAttribute(firstOoxmlElement(axis,ns,'axPos'),'','val'));
+        const target=horizontal?'horizontal':'vertical';
+        if(typeof edit[target]==='boolean')put(axis,'delete',make('delete',edit[target]?0:1),['axPos','majorGridlines','title',...tail]);
+        if(typeof edit[target+'Grid']==='boolean')put(axis,'majorGridlines',edit[target+'Grid']?make('majorGridlines'):null,['minorGridlines','title',...tail]);
+        const caption=edit[target+'Title'];
+        if(typeof caption==='string'){
+            validateText(caption,'axis title');
+            const dml=context.inspection.profile.drawingml;
+            put(axis,'title',caption?chartTitle(ns,dml,caption,prefix,ensureNamespace(root,'a',dml)):null,tail);
+        }
+    }
+    if(typeof edit.dataTable==='boolean'){
+        const table=make('dTable');
+        table.children=['showHorzBorder','showVertBorder','showOutline','showKeys'].map(key=>make(key,1));
+        put(area,'dTable',edit.dataTable?table:null,['spPr','extLst']);
+    }
+    for(const [index,key] of ['dropLines','hiLowLines','upDownBars'].entries()){
+        if(typeof edit[key]!=='boolean')continue;
+        if(!line||edit[key]&&index>0&&childOoxmlElements(line,ns,'ser').length<2)throw new Error('请先选择符合系列数量要求的折线图。');
+        const node=make(key);
+        if(key==='upDownBars')node.children=[make('gapWidth',150),make('upBars'),make('downBars')];
+        put(line,key,edit[key]?node:null,[...['dropLines','hiLowLines','upDownBars'].slice(index+1),'marker','smooth','axId','extLst']);
+    }
+    if(edit.builtInStyle!==undefined){
+        const value=edit.builtInStyle;
+        if(!Number.isInteger(value)||value<1||value>48)throw new Error('图表样式编号无效。');
+        put(root,'style',make('style',value),['clrMapOvr','pivotSource','protection','chart','spPr','txPr','extLst']);
+    }
 }

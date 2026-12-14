@@ -119,7 +119,8 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
   const horizontal = controls(['水平对齐','Horizontal alignment'],[
     ['general',['常规','General']], ['left',['靠左','Left']], ['center',['居中','Center']],
     ['right',['靠右','Right']], ['justify',['两端对齐','Justify']], ['distributed',['分散对齐','Distributed']],
-  ], stringValue(style.textAlign) || 'general');
+    ['centerContinuous',['跨列居中','Center across selection']],['fill',['填充','Fill']],
+  ], stringValue(style.horizontalMode??style.textAlign) || 'general');
   const vertical = controls(['垂直对齐','Vertical alignment'],[
     ['bottom',['靠下','Bottom']], ['center',['居中','Center']], ['top',['靠上','Top']],
     ['justify',['两端对齐','Justify']], ['distributed',['分散对齐','Distributed']],

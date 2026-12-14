@@ -1,34 +1,19 @@
-import { XLSX_FORMULA_FUNCTION_CATALOG, tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { categories, functions, functionHint, functionName, parameterName, recentFunctions, rememberFunction, signatures } from './sheet-function-catalog.js';
 import { button, element, textButton } from './dom.js';
 
 type Preview = {value?:string; error?:string; invalid?:boolean; pending?:string; volatile?:boolean};
 type Options = {
   formula:string;
   category?:string;
+  initialName?:string;
+  range?:string;
   signal:AbortSignal;
   label:(zh:string,en:string)=>string;
   preview:(formula:string,args:string[],signal:AbortSignal)=>Promise<{args?:Preview[];result?:Preview}>;
   pick:(receive?: (range:string)=>void)=>void;
   done:(formula?:string)=>void;
 };
-const functions = [...XLSX_FORMULA_FUNCTION_CATALOG,
-  {name:'TEXT',category:'text',minimumArguments:2,maximumArguments:2,summary:'Format a value as text'}];
-export const names:Record<string,string[]> = {
-  MAXIFS:['最大所在区域'], MINIFS:['最小所在区域'], SUMIFS:['求和区域'], AVERAGEIFS:['平均区域'],
-  SUMIF:['区域','条件','求和区域'],COUNTIF:['区域','条件'],AVERAGEIF:['区域','条件','平均区域'],
-  AGGREGATE:['函数编号','选项','引用或数组','引用或 k'], TAKE:['数组','行数','列数'],
-  IF:['逻辑表达式','为真时的值','为假时的值'],IFERROR:['值','出错时的值'],RMB:['金额','小数位数'],
-  TEXT:['数值','格式代码'],ROUND:['数值','小数位数'],VLOOKUP:['查找值','数据表','列序号','匹配方式'],
-  XLOOKUP:['查找值','查找数组','返回数组','未找到时','匹配模式','搜索模式'],
-};
-const descriptions:Record<string,string> = {
-  MAXIFS:'返回满足所有条件的最大值',MINIFS:'返回满足所有条件的最小值',SUMIF:'根据一个条件求和',
-  SUMIFS:'根据多个条件求和',AVERAGEIFS:'计算满足所有条件的平均值',COUNTIFS:'统计满足所有条件的单元格数',
-  SUM:'求和',AVERAGE:'平均值',COUNT:'统计数字个数',IF:'根据条件返回不同的值',IFERROR:'在公式出错时返回指定值',
-  AGGREGATE:'按选项忽略错误、隐藏行或小计并汇总',TAKE:'取数组开头或末尾的行列',VSTACK:'纵向合并数组',
-  RMB:'将金额转为人民币文本',TEXT:'按格式将数值转为文本',
-};
-
 // Only expand a single outer call. Keep nested calls, structured references and literals intact.
 function outerCall(source:string) {
   if (!source.startsWith('=')) return;
@@ -109,10 +94,9 @@ export function openSheetFunctionWizard(options:Options) {
     const category=element('select','sheet-function-category');
     category.setAttribute('aria-label',label('函数类别','Category'));
     category.add(new Option(label('全部函数','All functions'),''));
-    for (const id of new Set(functions.map(fn=>fn.category))) {
-      const labels:Record<string,string>={math:'数学',statistical:'统计',statistics:'统计',logical:'逻辑',date:'日期与时间',text:'文本',lookup:'查找与引用',financial:'财务',engineering:'工程',information:'信息',database:'数据库',compatibility:'兼容性'};
-      category.add(new Option(label(labels[id]??id,id),id));
-    }
+    const recent=recentFunctions();
+    category.add(new Option(label('最近使用','Recently used'),'recent'));
+    for (const [id,title] of Object.entries(categories)) category.add(new Option(label(title,id),id));
     category.value=options.category??'';
     const matches=element('select','sheet-function-matches');
     matches.size=9;
@@ -121,25 +105,33 @@ export function openSheetFunctionWizard(options:Options) {
     function describe() {
       const fn=functions.find(f=>f.name===matches.value);
       ok.disabled=!fn;
-      const parameters=fn?names[fn.name]??Array.from({length:Math.min(4,fn.maximumArguments)},(_,i)=>label('参数','Argument ')+(i+1)):[];
+      const parameters=fn?.fields??[];
       hint.textContent=fn?fn.name+'('+parameters.map((value,i)=>i<fn.minimumArguments?value:'['+value+']').join(', ')+
-        (fn.maximumArguments>parameters.length?', …':'')+') · '+label(descriptions[fn.name] ?? fn.summary,fn.summary):label('未找到匹配的函数','No matches');
+        (fn.maximumArguments>parameters.length?', …':'')+') · '+functionHint(fn,label)+(signatures[fn.name]?' · '+signatures[fn.name]:''):label('未找到匹配的函数','No matches');
     }
     function filter() {
-      const term=query.value.trim().toUpperCase();
+      const term=functionName(query.value.trim());
       matches.replaceChildren();
-      for (const fn of functions) {
-        if (category.value && category.value!==fn.category) continue;
-        const purpose=descriptions[fn.name] ?? '';
-        if (![fn.name,fn.summary.toUpperCase(),purpose].some(s=>s.includes(term))) continue;
-        matches.append(new Option([fn.name,label(purpose,fn.summary)].filter(Boolean).join('   ·   '),fn.name));
-      }
-      matches.value=[...matches.options].find(o=>o.value===(term || 'SUM'))?.value ?? matches.options[0]?.value ?? '';
+      const score=(name:string)=>name===term?0:name.startsWith(term)?1:name.includes(term)?2:3;
+      const choices=functions.filter(fn=>{
+        if (category.value==='recent' ? !recent.includes(fn.name) : category.value && category.value!==fn.category) return false;
+        return [fn.name,fn.summary,fn.purpose,categories[fn.category],fn.category].some(s=>s?.toUpperCase().includes(term));
+      });
+      choices.sort((a,b)=>score(a.name)-score(b.name) || (category.value==='recent'?recent.indexOf(a.name)-recent.indexOf(b.name):0));
+      for (const fn of choices) matches.append(new Option(fn.name+'   ·   '+functionHint(fn,label),fn.name));
+      matches.value=[...matches.options].find(o=>o.value===(term || (!category.value?'SUM':'')))?.value ?? matches.options[0]?.value ?? '';
       describe();
     }
     matches.onchange=describe;
     matches.ondblclick=()=>{if (!ok.disabled) accept?.()};
     query.oninput=filter;
+    query.onkeydown=event=>{
+      if (event.isComposing || !matches.length || !['ArrowUp','ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      matches.focus();
+      matches.selectedIndex=Math.max(0,Math.min(matches.length-1,matches.selectedIndex+(event.key==='ArrowDown'?1:-1)));
+      describe();
+    };
     category.onchange=filter;
     body.replaceChildren(category,query,matches,hint);
     accept=()=>edit(matches.value,[]);
@@ -147,11 +139,14 @@ export function openSheetFunctionWizard(options:Options) {
     query.focus();
   }
   function edit(name:string,initial:string[]) {
-    const id=name.toUpperCase(), spec=functions.find(f=>f.name===id);
+    const id=functionName(name), spec=functions.find(f=>f.name===id);
     const paired=['MAXIFS','MINIFS','SUMIFS','AVERAGEIFS','COUNTIFS'].includes(id);
+    const existingFormula=options.formula;
     const required=spec?.minimumArguments ?? initial.length;
     const limit=spec?.maximumArguments ?? Math.max(1,initial.length);
-    heading(label('函数参数','Function arguments')+'  ·  '+name);
+    const preset=dialog.querySelector<HTMLSelectElement>('.sheet-template-choices');
+    heading((preset?.getAttribute('aria-label')??label('函数参数','Function arguments'))+'  ·  '+name);
+    if (preset) preset.value=id;
     const list=element('div','sheet-function-list'),help=element('p','sheet-function-help');
     const expression=element('code','sheet-function-expression');
     const inputs:HTMLInputElement[]=[], outputs:HTMLOutputElement[]=[];
@@ -159,13 +154,16 @@ export function openSheetFunctionWizard(options:Options) {
     function trial() {
       stopPreview();
       ok.disabled=true;
-      const args=inputs.map(input=>{
+      const args=inputs.map((input,i)=>{
         const raw=input.value.trim();
+        if (existingFormula && raw===initial[i]) return raw;
         if (input.dataset.criterion && /^[\p{L}][\p{L} _-]*$/u.test(raw) && !/^(true|false)$/iu.test(raw)) return '"'+raw+'"';
         return raw;
       });
-      while (args.length>required && !args.at(-1)) args.pop();
-      const formula='='+name+'('+args.join(',')+')';
+      const preserve=existingFormula ? initial.length : required;
+      while (args.length>preserve && !args.at(-1)) args.pop();
+      const unchanged=!!existingFormula && initial.length===args.length && args.every((v,i)=>v===initial[i]);
+      const formula=unchanged ? existingFormula : '='+name+'('+args.join(',')+')';
       expression.textContent=formula;
       result.textContent=label('正在试算…','Calculating…');
       result.dataset.state='busy';
@@ -179,7 +177,8 @@ export function openSheetFunctionWizard(options:Options) {
           let bad=false;
           inputs.forEach((input,i)=>{
             const item=data.args?.[i];
-            const missing=(!args[i] && (i<required || paired && i<args.length+(args.length-required)%2));
+            const omitted=id==='IF' && i===1 && args.length===3 || ['REDUCE','SCAN'].includes(id) && i===0;
+            const missing=(!omitted && !args[i] && (i<required || paired && i<args.length+(args.length-required)%2));
             const invalid=missing || item?.invalid;
             const warning=missing ? label('请填写参数','Required') : item?.invalid ? label('表达式不完整或有误','Invalid expression')
               : item?.pending ? item.volatile ? label('确认时计算','On commit') : label('未计算 · ','Unavailable · ')+item.pending : '';
@@ -194,7 +193,11 @@ export function openSheetFunctionWizard(options:Options) {
             : value.pending ? value.volatile ? label('易变函数将在确认时计算','Volatile function evaluated on commit')
               : label('本机暂时无法计算 · ','Unavailable locally · ')+value.pending
             : label('公式结果  =  ','Result  =  ')+value.value;
-          accept=()=>{if (!ok.disabled) close(formula)};
+          accept=()=>{
+            if (ok.disabled) return;
+            rememberFunction(id);
+            close(unchanged?undefined:formula);
+          };
         } catch {
           if (!current.signal.aborted) {
             result.dataset.state='warning';
@@ -210,12 +213,12 @@ export function openSheetFunctionWizard(options:Options) {
       const isCondition=criteria && offset%2===1 || ['SUMIF','AVERAGEIF','COUNTIF'].includes(id) && index===1;
       const number=Math.floor(offset/2)+1;
       const caption=criteria ? (isCondition?label('条件','Criteria '):label('区域','Range '))+number :
-        label(names[id]?.[index] ?? '参数'+(index+1),'Argument '+(index+1));
+        label(parameterName(id,index) ?? '参数'+(index+1),'Argument '+(index+1));
       const field=element('input');
       field.value=initial[index] ?? '';
       field.setAttribute('aria-label',caption);
       if (isCondition) field.dataset.criterion='true';
-      field.required=index<required;
+      field.required=index<required && !(index===0 && ['REDUCE','SCAN'].includes(id));
       field.spellcheck=false;
       field.autocomplete='off';
       field.oninput=trial;
@@ -223,7 +226,7 @@ export function openSheetFunctionWizard(options:Options) {
         row.scrollIntoView({block:'nearest'});
         help.textContent=caption+' · '+(isCondition ? label('输入数字、单元格或带引号的条件，例如 "<19"。','Enter a number, cell or quoted condition such as "<19".')
           : criteria ? label('按对应条件筛选此区域，行列数应与计算区域相同。','Test this range against the paired criterion. Match the source dimensions.')
-          : label(descriptions[id] ?? spec?.summary ?? '输入值或引用',spec?.summary ?? 'Enter a value or reference'));
+          : spec ? functionHint(spec,label) : label('输入值或引用','Enter a value or reference'));
       };
       field.onkeydown=event=>{
         if (event.key!=='Tab' || event.shiftKey || index!==inputs.length-1 || inputs.length>=limit || !field.value.trim()) return;
@@ -258,19 +261,40 @@ export function openSheetFunctionWizard(options:Options) {
           trial();
         };
       },'locate','sheet-function-pick');
-      const labelNode=element('label','',caption+(index<required?' *':label('（选填）',' (optional)')));
+      const labelNode=element('label','',caption+(field.required?' *':label('（选填）',' (optional)')));
       labelNode.append(field);
       inputs.push(field);
       outputs.push(out);
       row.append(labelNode,chooser,out);
       list.append(row);
     }
-    const count=Math.max(initial.length,paired?required:Math.min(limit,limit<=6 ? limit : Math.max(required,2)));
+    const count=Math.max(initial.length,spec?.fields.length??Math.min(limit,2));
     while (inputs.length<count) append();
     inputs[0]?.focus();
     trial();
   }
+  if (options.category==='conditional' || options.category==='templates') {
+    const stats=options.category==='conditional';
+    dialog.classList.add('sheet-template-pane');
+    const choices=element('select','sheet-template-choices');
+    const caption=label(stats?'条件统计':'便捷公式',stats?'Conditional summary':'Formula templates');
+    choices.setAttribute('aria-label',caption);
+    const templates=stats?['COUNTIF','SUMIF','AVERAGEIF','COUNTIFS','SUMIFS','AVERAGEIFS','MAXIFS','MINIFS']:
+      ['SUMIF','COUNTIF','AVERAGEIF','IF','VLOOKUP','XLOOKUP','RANK.EQ','TEXT','ROUND','LARGE','FILTER','UNIQUE','SORT','TEXTJOIN','COUNTBLANK'];
+    for (const id of templates) {
+      const spec=functions.find(fn=>fn.name===id)!;
+      choices.add(new Option(id+' · '+functionHint(spec,label),id));
+    }
+    choices.onchange=()=>{
+      const previous=listValues();
+      const id=choices.value;
+      edit(id,stats ? previous.slice(0,2) : []);
+    };
+    function listValues() { return Array.from(body.querySelectorAll('input'),i=>i.value) }
+    header.after(choices);
+  }
   const existing=outerCall(options.formula);
-  if (existing) edit(existing.name,existing.args);
+  if (options.initialName) edit(options.initialName,options.range?[options.range]:[]);
+  else if (existing) edit(existing.name,existing.args);
   else search();
 }

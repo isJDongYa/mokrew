@@ -23,12 +23,15 @@ type Worksheet = { name: string; protection?: Record<string, unknown>; protected
 type ProtectionAst = { workbook: { security: { protection: { lockStructure: boolean; lockWindows: boolean;
   lockRevision: boolean; workbookVerifier?: unknown; revisionsVerifier?: unknown } } }; worksheets: ReadonlyMap<string, Worksheet> };
 
-export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMap<string, Uint8Array>, command: Record<string, unknown>): void {
+export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMap<string, Uint8Array>, command: Record<string, unknown>, unlock = false): void {
   const kind = command.kind;
   if (typeof kind !== 'string') return;
   const workbook = ast.workbook.security.protection;
   if (workbook.lockStructure && structureCommands.has(kind)) throw new Error('工作簿结构受保护，无法更改工作表。');
   if (kind === 'workbook.setSecurity') {
+    if (unlock && command.lockStructure === false && command.lockWindows === undefined
+      && command.lockRevision === undefined && command.revisionsVerifier === undefined
+      && (workbook.lockWindows ? command.workbookVerifier === undefined : command.workbookVerifier === null)) return;
     if ((workbook.lockStructure || workbook.lockWindows) && workbook.workbookVerifier
       && (command.lockStructure === false || command.lockWindows === false || command.workbookVerifier !== undefined)) {
       throw new Error('工作簿结构由密码验证保护，无法用此命令解除。');
@@ -76,7 +79,7 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
   if (!sheet || !protection?.sheet) return;
   if (protectedViewCommands.has(kind)) return;
   if (kind === 'sheet.setProtection') {
-    if (!protection.verifier && command.protection === null) return;
+    if ((!protection.verifier || unlock) && command.protection === null) return;
     throw new Error('请先解除现有工作表保护，再改变保护设置。');
   }
   if (kind === 'sheet.setCell' || kind === 'sheet.setTypedCell' || kind === 'sheet.setRange') {

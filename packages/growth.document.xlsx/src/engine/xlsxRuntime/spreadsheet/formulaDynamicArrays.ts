@@ -1,6 +1,6 @@
-type Scalar = { kind: 'blank' } | { kind:'error'; code:string } | { kind:'number'; value:number }
+export type Scalar = { kind: 'blank' } | { kind:'error'; code:string } | { kind:'number'; value:number }
   | { kind:'boolean'; value:boolean } | { kind:'text'; value:string };
-type Value = Scalar | { kind:'array'; rows:Scalar[][] };
+export type Value = Scalar | { kind:'array'; rows:Scalar[][] };
 type Values = {
   number: (value:number) => Scalar;
   error: (code:string) => Scalar;

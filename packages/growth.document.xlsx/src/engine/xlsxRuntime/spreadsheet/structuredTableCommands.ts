@@ -40,8 +40,8 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
         const header = edit.header !== false;
         const names = tableNames(model,range,header,edit.columns);
         applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range:range.reference,name:edit.name,columns:names,
-            headerRowCount:header ? 1 : 0,autoFilter:header,
-            style:{ name:'TableStyleMedium2',showRowStripes:true }});
+            headerRowCount:header ? 1 : 0,autoFilter:header&&edit.filter!==false,
+            style:{ name:edit.styleName??'TableStyleMedium2',showRowStripes:true }});
         if (header) writeHeaders(range,names);
     } else {
         if (!table) throw new Error('找不到选区中的表格');
@@ -67,11 +67,17 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             const shown = table.headerRowCount !== 0;
             if (shown === edit.show) return;
             const row = original.start.row + (shown ? table.headerRowCount : -1);
-            if (!shown) assertFreeRow(byCell,row,original.start.column,original.end.column);
+            // Hiding the header leaves the original cells above the table. Reuse only
+            // matching labels. An edited row or a formula still blocks expansion.
+            const reuse=!shown&&row>0&&table.columns.every((column,index)=>{
+                const ref=address(row,original.start.column+index);
+                return !byCell.get(ref)?.formula&&model.cellPresentations.get(ref)?.displayValue===column.name;
+            });
+            if (!shown&&!reuse) assertFreeRow(byCell,row,original.start.column,original.end.column);
             const range = rangeAt(row,original.start.column,original.end.row,original.end.column);
             validateGeometry(range);
             update({range:range.reference,headerRowCount:shown ? 0 : 1,autoFilter:!shown});
-            if (!shown) writeHeaders(range,table.columns.map(column => column.name));
+            if (!shown&&!reuse) writeHeaders(range,table.columns.map(column => column.name));
         } else if (edit.action === 'totals') {
             if (table.totalsRowShown === edit.show) return;
             const row = original.end.row + (edit.show ? 1 : -table.totalsRowCount);

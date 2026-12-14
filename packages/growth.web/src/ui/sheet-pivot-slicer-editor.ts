@@ -40,8 +40,8 @@ export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,select
     pivot=result as unknown as Available;
     if(pivot.error){status.textContent=pivot.error;return}
     status.textContent=pivot.fields.length?pivot.name:label(['缓存中没有可用的切片器字段','The cache has no available slicer fields']);
-    menu.append(...pivot.fields.map(item=>new Option(item.name,String(item.index))));
-    insert.disabled=pivot.fields.length===0;
+    menu.append(new Option(label(['请选择字段','Choose a field']),''),...pivot.fields.map(item=>new Option(item.name,String(item.index))));
+    menu.addEventListener('change',()=>{insert.disabled=!menu.value||pending});
   }).catch(error=>{
     if(!controller.signal.aborted)status.textContent=error instanceof Error?error.message:String(error);
   });

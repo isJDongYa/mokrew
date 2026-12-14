@@ -5,7 +5,7 @@ import type { XlsxPackageSource } from '../ast/packageSource.js';
 
 import { xlsxOwnership } from '../ast/contract.js';
 
-type Command = {kind:string;sheetId?:string;beforeRow?:number;beforeColumn?:number;startRow?:number;startColumn?:number};
+type Command = {kind:string;range?:string;direction?:string;sheetId?:string;beforeRow?:number;beforeColumn?:number;startRow?:number;startColumn?:number};
 type PivotSource = {id:string;partPath:string;source?:{sheetName?:string;reference?:string;definedName?:string}};
 type Pivot = {id:string;partPath:string;sourcePart?:string;location?:{reference?:string}};
 type Model = {workbook?:{advancedData?:{pivotCacheDefinitions?:readonly PivotSource[];pivotTables?:readonly Pivot[]}};source:XlsxPackageSource;worksheets:ReadonlyMap<string,{partPath:string;name?:string;opaqueSource?:boolean;tables?:readonly {name?:string;range?:string}[]}>};
@@ -56,9 +56,20 @@ export function assertXlsxOwnership(ast:Model,command:Command) {
   if(model.opaqueSource) throw Object.assign(new Error('Cannot modify unreadable XLSX grid'),{code:'XLSX_OPAQUE_SHEET',partPath:model.partPath});
   const startRow=command.beforeRow ?? command.startRow ?? 1;
   const startColumn=command.beforeColumn ?? command.startColumn ?? 1;
+  const shifted=command.range&&/^sheet\.(?:insert|delete)Cells$/u.test(command.kind)?sheetRange(command.range):undefined;
+  const independent=(area:NonNullable<ReturnType<typeof sheetRange>>)=>{
+    if(command.kind.startsWith('sheet.move'))return false;
+    if(shifted){
+      if(command.direction==='right'||command.direction==='left')return area.end.column<shifted.start.column||
+        area.end.row<shifted.start.row||area.start.row>shifted.end.row;
+      if(command.direction==='up'||command.direction==='down')return area.end.row<shifted.start.row||
+        area.end.column<shifted.start.column||area.start.column>shifted.end.column;
+    }
+    return area.end.row<startRow||area.end.column<startColumn;
+  };
   const guard = (object:{id:string;partPath:string},binding?:string) => {
     const area=binding && sheetRange(binding.replaceAll('$',''));
-    if (area && !command.kind.startsWith('sheet.move') && (area.end.row<startRow || area.end.column<startColumn)) return;
+    if (area && independent(area)) return;
     throw Object.assign(new Error('无法安全移动数据透视表绑定 · '+object.id),{code:'XLSX_BOUND_OBJECT',
       objectId:object.id,partPath:object.partPath,range:binding});
   };
@@ -74,9 +85,7 @@ export function assertXlsxOwnership(ast:Model,command:Command) {
   if(!part) return;
   for(const binding of foreignBindings(part.tree)) {
     const area=sheetRange(binding.range.replaceAll('$',''));
-    if(area && !command.kind.startsWith('sheet.move') &&
-       (area.end.row < (command.beforeRow ?? command.startRow ?? 1) ||
-        area.end.column < (command.beforeColumn ?? command.startColumn ?? 1))) continue;
+    if(area && independent(area))continue;
     throw Object.assign(new Error('Cannot relocate an unknown XLSX reference · '+binding.host+' · '+binding.range),
       {code:'XLSX_OPAQUE_REFERENCE',partPath:model.partPath,binding:{...binding}});
   }

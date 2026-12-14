@@ -1,5 +1,6 @@
-import { XLSX_FORMULA_FUNCTION_CATALOG, tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
-import { sheetRange } from '@mokrew/document/sheet-layout';
+import { functions, functionHint, functionName } from './sheet-function-catalog.js';
+import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import { element, icon } from './dom.js';
 import type { Workbench } from './web.js';
 
@@ -33,8 +34,12 @@ function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
     const words: readonly FormulaToken[] = tokenizeXlsxFormula(value.slice(0,caret));
     const token = words.at(-2);
     const before = words.at(-3);
-    if (token?.type !== 'identifier' || token.end !== caret || before && !['operator','sheet'].includes(before.type)
+    if (!token || token.type !== 'identifier' && !(token.type==='reference' && /^LOG10$/iu.test(token.value)) || token.end !== caret || before && !['operator','sheet'].includes(before.type)
       || before?.scope?.workbook || before?.scope?.sheetEnd) return;
+    // Moving the caret into D|4 or AB|$12 must keep the reference grips
+    // usable. The part to the left alone looks like a function prefix.
+    const address=/^[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{M}\p{N}_.\\?])/iu.exec(value.slice(token.start))?.[0];
+    if (address && token.start+address.length>caret && !/^LOG10$/iu.test(address) && sheetAddress(address)) return;
     const suffix = /^[\p{L}\p{M}\p{N}_.\\?]*/u.exec(value.slice(caret))?.[0] ?? '';
     return {name:fold(token.value),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
   } catch { return }
@@ -115,8 +120,9 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
       if (fold(table.displayName).startsWith(word.name)) resolved.push({name:table.displayName,summary:sheet.name+'!'+table.range,
         kind:'table',icon:'table-2',insertion:table.displayName+'['});
     }
-    for (const candidate of XLSX_FORMULA_FUNCTION_CATALOG) {
-      if (fold(candidate.name).startsWith(word.name)) resolved.push({name:candidate.name,summary:candidate.summary,
+    const search=fold(functionName(word.name));
+    for (const candidate of functions) {
+      if (fold(candidate.name).startsWith(search)) resolved.push({name:candidate.name,summary:functionHint(candidate,local),
         kind:'function',icon:'function-square',insertion:candidate.name});
     }
     return resolved;
