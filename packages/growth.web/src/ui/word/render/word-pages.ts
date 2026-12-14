@@ -46,6 +46,13 @@ export function applyWordContextSpacing(blocks: Fields[], nodes: HTMLElement[], 
         (cell && i===0 && style.spaceBeforeAuto===true)) node.style.marginTop='0px';
     if ((style.contextualSpacing===true && sibling(blocks[i+1])) ||
         (cell && i===blocks.length-1 && style.spaceAfterAuto===true)) node.style.marginBottom='0px';
+    const previous=nodes[i-1];
+    if (previous && node.dataset.wordBorders && node.dataset.wordBorders===previous.dataset.wordBorders) {
+      // Keep the collapsed paragraph gap inside the shared border and shading.
+      const after=previous.style.marginBottom||'0px',before=node.style.marginTop||'0px';
+      previous.style.paddingBottom='calc('+(previous.style.paddingBottom||'0px')+' + max('+after+', '+before+'))';
+      previous.style.marginBottom=node.style.marginTop='0px';
+    }
   }
 }
 
@@ -119,7 +126,11 @@ function blockSize(node: HTMLElement) {
   const rect=node.getBoundingClientRect();
   const available=rect.width-(parseFloat(style.textIndent)||0);
   const required=parseFloat(style.fontSize)||1;
+  const equationWidth=node.hasAttribute('data-word-contains-math')?
+    Array.from(node.querySelectorAll('math')).reduce((max,m)=>Math.max(max,m.scrollWidth,m.getBoundingClientRect().width,
+      m.firstElementChild?.getBoundingClientRect().width??0),0):0;
   return { before, after, height: rect.height + before + after,
+    ...(equationWidth>available+.5?{equationOverflow:{available,required:equationWidth}}:{}),
     ...(available<required && node.tagName==='P' ? {narrow:{available,required}} : {}) };
 }
 
@@ -634,6 +645,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       for (;;) {
         if (!split) restoreWordTabs(node, measure(index).tabs);
         const measuredSize = split ? measureParagraph(node) : measure(index);
+        if (measuredSize.equationOverflow) {
+          const {available,required}=measuredSize.equationOverflow;
+          recordWordBreak(page.node,'equation-overflow',node.dataset.paragraph??'',column,required,available);
+          node.dataset.wordEquationOverflow='';
+          node.title='公式超出可用行宽 / Equation exceeds the available width';
+        }
         if (measuredSize.narrow) {
           invalidate();
           recordWordBreak(page.node,'insufficient-line-width',node.dataset.paragraph??'',column,

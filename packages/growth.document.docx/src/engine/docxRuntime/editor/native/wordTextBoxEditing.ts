@@ -7,6 +7,7 @@ import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { wordArtPreset, wordArtPresets, wordArtTextNode } from '../../parser/wordTextBox.js';
 import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { escapeXml, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
+import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
 
@@ -35,8 +36,36 @@ export function writeWordTextBoxCommand(context, command) {
         if (!Number.isSafeInteger(command.paragraphIndex) || !paragraph || wordArtPreset(box)) {
             throw new Error('Select a paragraph in a native Word text box story');
         }
-        if (command.format) formatWordRunRange(context, paragraph, command, false);
-        else writeWordTextSelectionEdit(context, { ...command, kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection' }, paragraph);
+        if (command.endParagraphIndex !== undefined && command.endParagraphIndex!==command.paragraphIndex) {
+            // Linked boxes share one logical story. Keep the suffix's original
+            // runs and properties, even when it paints in another frame.
+            const end=command.endParagraphIndex;
+            const paragraphs=childOoxmlElements(story,context.wordNamespace,'p');
+            if (!Number.isSafeInteger(end)||end<=command.paragraphIndex||!paragraphs[end]||command.format)
+              throw new RangeError('Invalid text box selection');
+            const range=paragraphs.slice(command.paragraphIndex,end+1);
+            if (childOoxmlElements(story).length!==paragraphs.length||range.some(p=>childOoxmlElements(p).some(r=>
+                r.name.namespaceUri!==context.wordNamespace||r.name.localName!=='pPr'&&
+                (r.name.localName!=='r'||childOoxmlElements(r).some(c=>c.name.namespaceUri!==context.wordNamespace||
+                  !['rPr','t','tab','br','cr'].includes(c.name.localName))))))
+              throw new Error('所选文本框范围内有暂不支持合并的对象');
+            const suffix=paragraphs[end];
+            const length=wordVisibleTextLength(paragraph);
+            if(command.endOffset!==0)writeWordTextSelectionEdit(context,{kind:'word.editTextSelection',
+              startOffset:0,endOffset:command.endOffset,text:''},suffix);
+            const excluded=new Set(range.slice(1));
+            story.children=story.children.filter(node=>!excluded.has(node));
+            paragraph.children.push(...childOoxmlElements(suffix,context.wordNamespace,'r'));
+            if(command.startOffset!==length||command.text||command.runs||command.split)
+              writeWordTextSelectionEdit(context,{...command,kind:command.split?'word.splitAtSelection':'word.editTextSelection',
+                endOffset:length},paragraph);
+            return;
+        }
+        if(command.guide!==undefined)writeWordTextSelectionEdit(context,{...command,kind:'word.setPhoneticGuide'},paragraph);
+        else if (command.format) formatWordRunRange(context, paragraph, command, false);
+        else writeWordTextSelectionEdit(context, { ...command,
+            expectedLength:command.expectedLength??wordVisibleTextLength(paragraph),
+            kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection' }, paragraph);
         return;
     }
     if (command.kind === 'word.setTextBoxText') {
@@ -67,8 +96,9 @@ export function writeWordTextBoxCommand(context, command) {
         throw new Error('The destination text box already starts a linked story');
     }
     const id = attribute(source, 'id') ?? nextNumericId(known, 1);
-    const sequence = Math.max(0, ...continuations.filter(node => attribute(node, 'id') === id)
-        .map(node => Number(attribute(node, 'seq')))) + 1;
+    const order=continuations.filter(node=>attribute(node,'id')===id).map(node=>Number(attribute(node,'seq'))).sort((a,b)=>a-b);
+    if(order.some((number,i)=>number!==i+1))throw new Error('文本框链的顺序重复或中断，未修改原始内容');
+    const sequence=order.length+1;
     if (!/^\d{1,5}$/u.test(id) || Number(id) > 65_535 || !Number.isSafeInteger(sequence) || sequence > 65_535) {
         throw new RangeError('This linked text story cannot take another text box');
     }

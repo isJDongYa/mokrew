@@ -49,7 +49,7 @@ function textOf(element: XmlElement | undefined): string | undefined {
   return element?.children.map(node => (node.kind === 'text' || node.kind === 'cdata') && 'value' in node ? node.value : '').join('').trim() || undefined;
 }
 
-function projectSource(element: XmlElement, partPath: string): BibliographySource | undefined {
+export function projectSource(element: XmlElement, partPath: string): BibliographySource | undefined {
   const namespace = element.name.namespaceUri;
   const values = Object.fromEntries((childOoxmlElements(element, namespace, undefined) as XmlElement[]).flatMap(node => {
     const value = textOf(node);

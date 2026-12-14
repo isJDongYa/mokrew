@@ -63,18 +63,19 @@ async function probe(bytes,preview,save){
   } finally {await task.destroy()}
   return results;
 }
-export async function checkSearchablePdf(context){
-  const {evaluate,openOffice,mouseClick,until,resize,passed,savedChecklistSamples:out}=context;
+export async function exportPdfCases(context,fixtures,prefix,beforeExport){
+  const {evaluate,openOffice,mouseClick,until,resize,savedChecklistSamples:out}=context;
   const preview='dialog.word-print-preview[open]',button=preview+' [data-word-print-export-pdf]:enabled';
   const action='.document-ribbon:not([hidden]) button[aria-label="导出 PDF"]';
   const visible=selector=>evaluate('Boolean(document.querySelector('+JSON.stringify(selector)+')?.getClientRects().length)');
   await resize(1620,980);
   const reports=[];
-  for(const file of pdfFixtures){
-    const tag=file.slice(5,7),save=(name,data)=>{if(out)writeFileSync(join(out,'k227-'+tag+'-'+name),data)};
+  for(const file of fixtures){
+    const tag=file.slice(5,7),save=(name,data)=>{if(out)writeFileSync(join(out,prefix+tag+'-'+name),data)};
     await openOffice(file,'.office-page');
     const edit='button.document-mode[aria-label="编辑"]';
     if(await visible(edit))await mouseClick(edit);
+    await beforeExport?.(file,save);
     await until(()=>visible(action),'PDF export button for '+file);
     await evaluate('('+collectDownloads.toString()+')()');
     try{
@@ -94,6 +95,10 @@ export async function checkSearchablePdf(context){
     }finally{await evaluate('window.docxFinishTheme()')}
     await context.toggleMax(false);
   }
+  return reports;
+}
+export async function checkSearchablePdf(context){
+  const reports=await exportPdfCases(context,pdfFixtures,'k227-');
   for(const {file,tag,paper,pages} of reports){
     for(const page of pages)assert.ok(page.matched>=1,file+' text');
     if(tag==='04')assert.match(clean(pages[0].text),/普通文字Normal/u);
@@ -108,5 +113,5 @@ export async function checkSearchablePdf(context){
       assert.ok(objects.length>=(tag==='33'?7:5)&&objects.every(n=>n>0),file+' '+objects);
     }
   }
-  passed('DOCX-K-227');
+  context.passed('DOCX-K-227');
 }

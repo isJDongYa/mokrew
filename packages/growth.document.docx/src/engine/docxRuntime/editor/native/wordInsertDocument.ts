@@ -1,11 +1,12 @@
 // @ts-nocheck
+import { checkWordReferenceCycle } from '../wordLinkedEdits.js';
 import { newWordPart } from './wordNodes.js';
 import {posix} from 'node:path';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import {readOoxmlArchive} from '@mokrew/document/opc/opc/package';
 import {resolveOoxmlInternalRelationshipTarget} from '@mokrew/document/opc/ooxml/packageModel';
-import {childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
+import {OOXML_NAMESPACE, ooxmlName, childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
 import {docxStage} from '../../diagnostics.js';
 import {parseDocxDocumentAst} from '../../parser/document.js';
 import {findRelatedWordPart} from './wordDocumentEditor.part03.js';
@@ -51,6 +52,7 @@ function clone(node,owner) {
 export function insertWordDocument(entries,dest,context,command) {
   if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
   const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache);
+  checkWordReferenceCycle(ast,command.destination,command.sourceName);
   const styleKey=key.slice(0,20);
   const stagedStyles=[];
   const pkg=ast.container;
@@ -169,6 +171,8 @@ export function insertWordDocument(entries,dest,context,command) {
     relationIds.set(key,id);
     return id;
   }
+  const paragraphIds=new Set(descendantElementsByLocalName(context.root,'p')
+    .map(p=>getOoxmlAttribute(p,OOXML_NAMESPACE.word2010,'paraId')));
   function walk(node,owner,target) {
     const kind=node.name.localName;
     if (node.name.namespaceUri===ns) {
@@ -206,6 +210,14 @@ export function insertWordDocument(entries,dest,context,command) {
         attr.value=nextNumericId(drawingIds,1);drawingIds.add(attr.value);
       }
       if (['paraId','textId','anchorId','editId'].includes(attr.name.localName)) attr.value=randomWordId();
+    }
+    // A paragraph without a native ID used to reuse its ordinal in the source
+    // and collide with a stabilized destination paragraph after insertion.
+    if (owner===src && isWord(node,'p')) {
+      let id=randomWordId();
+      while (paragraphIds.has(id)) id=randomWordId();
+      paragraphIds.add(id);
+      setOoxmlAttribute(node,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),id);
     }
     for (const child of childOoxmlElements(node)) walk(child,owner,target);
   }

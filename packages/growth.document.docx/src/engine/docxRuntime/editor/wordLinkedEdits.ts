@@ -80,13 +80,44 @@ function importedRunFormat(run) {
   return { bold, italic, underline, strike, doubleStrike, color, fontSize, fontFamily, highlight, verticalAlign };
 }
 
-export function readWordReferencedDocument(ast, command) {
+function subDocuments(ast) {
+  const main = ast.container.relationshipSets.find(set => set.sourcePart === ast.container.documentPart);
+  return (main?.relationships ?? []).filter(rel => rel.targetMode === 'External' && rel.type.endsWith('/subDocument'))
+    .map(rel => {
+      let target;
+      try { target = decodeURIComponent(rel.target) } catch { return }
+      if (/["\x00-\x1f]/u.test(target)) return;
+      const field = readWordLinkedField('RD "' + target.replaceAll('\\', '/') + '"');
+      return field && { ...field, relationshipId: rel.id };
+    }).filter(Boolean);
+}
+
+// Only inspect the supplied AST. Never follow a link or resolve a path on disk.
+export function checkWordReferenceCycle(source, destination, donor) {
+  const name = path => String(path ?? '').split(/[\\/]/u).at(-1).normalize('NFC');
+  const parent = name(destination), child = name(donor);
+  const refs = [...subDocuments(source), ...source.word.fields.map(f => readWordLinkedField(f.instruction))
+    .filter(field => field && field.mode !== 'picture')];
+  const match = refs.find(field => [parent.toLowerCase(),child.toLowerCase()].includes(field.name.toLowerCase()));
+  if (match) throw new Error('DOCX 循环引用 ' + [parent, child || '导入的文档', match.name].join(' → '));
+}
+
+export function readWordReferencedDocument(ast, command, filePath) {
+  if (command.relationshipId) {
+    const ref = subDocuments(ast).find(item => item.relationshipId === command.relationshipId);
+    if (!ref) throw new Error('Select a local DOCX subdocument relationship');
+    const source = linkedDocument(readWordLinkedSource(ref, command.sourceName, command.base64), ref.name);
+    checkWordReferenceCycle(source, filePath, ref.name);
+    return source;
+  }
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
   const parsed = readWordLinkedField(field.instruction);
   if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
   const source = readWordLinkedSource(parsed, command.sourceName, command.base64);
-  return linkedDocument(source, parsed.name);
+  const doc = linkedDocument(source, parsed.name);
+  checkWordReferenceCycle(doc, filePath, parsed.name);
+  return doc;
 }
 
 import { wordContentsLevel } from '../wordContentsGroups.js';

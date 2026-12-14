@@ -1,6 +1,6 @@
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from './dom.js';
-import { officeLabel, stringValue } from './office-ribbon.js';
+import { officeLabel, stringValue, records as items, object } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { exportWordPrintImages, exportWordPrintPdf, printOfficePages, printableClone, printWordPagesWithSettings } from './office-print.js';
 import type { PrintedWordImage, WordPrintSettings } from './office-print.js';
@@ -11,7 +11,52 @@ import { wordCommentAnchor, wordCommentThreads } from './word-comments.js';
 import { copyWordShapeGeometry, projectWordDrawingConnections } from './word-shape-connections.js';
 import type { Workbench } from './web.js';
 
-type Scope = 'all' | 'current' | 'range';
+type Scope = 'all' | 'current' | 'range' | 'odd' | 'even' | 'section' | 'selection';
+type Projection = {includeHidden:boolean; updateFields:boolean; selection:boolean};
+type Endpoint = {paragraphId:string;offset:number};
+
+// A selection is a new output story. Never leave excluded text, notes, comment
+// anchors or drawings behind a clipping mask in a PDF.
+export function wordPrintSelection(word:Fields,range?:{start:Endpoint;end:Endpoint;collected?:unknown[]}) {
+  if(!range||range.collected?.length||items(word.revisions).length)return;
+  const {start,end}=range,body=items(word.blocks);
+  const from=body.findIndex(b=>b.id===start.paragraphId),to=body.findIndex(b=>b.id===end.paragraphId);
+  if(from<0||to<from||to===from&&end.offset<=start.offset)return;
+  const blocks:Fields[]=[];
+  for(let i=from;i<=to;i++){
+    const p=body[i]!;
+    if(p.type!=='paragraph'||p.parentContentControlId)return;
+    const left=i===from?start.offset:0,right=i===to?end.offset:stringValue(p.text).length;
+    const runs:Fields[]=[];
+    let cursor=0;
+    for(const run of items(p.runs)){
+      if(run.image||run.math||run.fieldId||run.noteReference||run.revision||run.drawing||run.dynamicBlock)return;
+      const text=stringValue(run.text);
+      const piece=text.slice(Math.max(0,left-cursor),Math.max(0,right-cursor));
+      if(piece)runs.push({...run,text:piece});
+      cursor+=text.length;
+    }
+    if(right>cursor)return;
+    blocks.push({...p,paragraphFormat:{...object(p.paragraphFormat),pageBreakBefore:i!==from&&object(p.paragraphFormat).pageBreakBefore},
+      runs,text:runs.map(r=>r.text).join(''),images:[],reviewMarkers:[]});
+  }
+  const section=items(word.sections).find(s=>Number(s.startBlockIndex)<=from&&Number(s.endBlockIndex)>from);
+  return {...word,blocks,sections:[],pageLayout:section?.pageLayout??word.pageLayout,comments:[],bookmarks:[],fields:[],footnotes:[],endnotes:[]};
+}
+
+function sectionRange(input:string,pages:readonly HTMLElement[],sectionIds:readonly string[]){
+  const selected=new Set<number>();
+  for(const segment of input.split(/[,，]/u)){
+    const m=/^\s*(\d+)\s*[:：]\s*([^\s,，]+)\s*$/u.exec(segment);
+    if(!m)return;
+    const sid=sectionIds[Number(m[1])-1];
+    if(sid===undefined)return;
+    const matches=pages.flatMap((p,i)=>p.dataset.wordSection===sid && p.dataset.pageLabel===m[2]?[i+1]:[]);
+    if(matches.length!==1)return;
+    selected.add(matches[0]!);
+  }
+  return [...selected].sort((a,b)=>a-b);
+}
 type WordPrintSource = {
   pages: readonly HTMLElement[];
   comments: readonly Fields[];
@@ -29,7 +74,10 @@ type PrintOptions = {
   binding: WordPrintBinding;
   pagesPerBooklet: number;
   fonts: readonly FontFace[];
-  read: (markup: boolean, signal: AbortSignal) => Promise<WordPrintSource>;
+  selectionAvailable?:boolean;
+  fieldsAvailable?:boolean;
+  sectionIds?:string[];
+  read: (markup: boolean, signal: AbortSignal, projection:Projection) => Promise<WordPrintSource>;
   finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>;
   images: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>;
 };
@@ -195,7 +243,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   const status = element('output', 'word-print-status');
   status.setAttribute('aria-live', 'polite');
   const controller = new AbortController();
-  const source = new Map<boolean, Promise<WordPrintSource>>();
+  const source = new Map<string, Promise<WordPrintSource>>();
   let papers: WordPrintSide[] = [];
   let active = 0;
   let generation = 0;
@@ -204,7 +252,10 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   rangeMode.dataset.wordPrintScope = '';
   for (const [value, label] of [
     ['all', title('全部页', 'All pages')], ['current', title('当前页', 'Current page')], ['range', title('自定义范围', 'Custom range')],
+    ['odd',title('奇数页','Odd pages')],['even',title('偶数页','Even pages')],
   ]) rangeMode.add(new Option(label, value));
+  if(options.sectionIds?.length)rangeMode.add(new Option(title('节号与页码','Section and page label'),'section'));
+  if(options.selectionAvailable)rangeMode.add(new Option(title('选中文字','Selected text'),'selection'));
   const range = input(title('页范围，例如 2,4-6', 'Page range, e.g. 2,4-6'));
   range.dataset.wordPrintRange = '';
   range.hidden = true;
@@ -247,6 +298,8 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   const revisions = toggle('revisions', title('包含修订', 'Include revisions'), options.markup && options.hasRevisions, !options.hasRevisions);
   const notes = toggle('comments', title('包含批注', 'Include comments'), false, !options.hasComments);
   const background = toggle('background', title('打印背景', 'Print background'), false);
+  const hiddenText = toggle('hidden',title('包含隐藏文字','Include hidden text'),false);
+  const updateFields = toggle('fields',title('仅在输出时更新域','Update fields for output only'),false,!options.fieldsAvailable);
   const layout = element('select');
   layout.dataset.wordPrintLayout = '';
   for (const [value, label] of [
@@ -404,29 +457,37 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     const ticket = ++generation;
     const scope = rangeMode.value as Scope;
     const markup = revisions.checked;
-    range.hidden = scope !== 'range';
+    range.hidden = scope !== 'range' && scope !== 'section';
+    range.placeholder=scope==='section'?title('节号:页码，如 1:iv,2:31','Section:page, e.g. 1:iv,2:31'):'2,4-6';
+    updateFields.disabled=!options.fieldsAvailable||scope==='selection';
     const paperLayout = layout.value as WordPrintLayout;
     bindingField.hidden = paperLayout !== 'booklet';
     print.disabled = true;
     if (exportPdf) exportPdf.disabled = true;
     if (exportImages) exportImages.disabled = true;
     status.textContent = title('正在生成页面…', 'Rendering pages…');
-    let pending = source.get(markup);
+    const projection={includeHidden:hiddenText.checked,updateFields:updateFields.checked&&!updateFields.disabled,selection:scope==='selection'};
+    const key=JSON.stringify([markup,projection]);
+    let pending = source.get(key);
     if (!pending) {
-      pending = options.read(markup, controller.signal);
-      source.set(markup, pending);
+      pending = options.read(markup, controller.signal,projection);
+      if(source.size>=3)source.delete(source.keys().next().value!);
+      source.set(key, pending);
     }
     void pending.then(async content => {
       if (controller.signal.aborted || ticket !== generation) return;
       const count = content.pages.length;
       const selected = scope === 'range' ? wordPrintRange(range.value, count)
-        : scope === 'current' ? [Math.min(count, options.current)] : content.pages.map((_, index) => index + 1);
+        : scope === 'section' ? sectionRange(range.value,content.pages,options.sectionIds??[])
+        : scope === 'current' ? [Math.min(count, options.current)] : content.pages.map((_, index) => index + 1)
+          .filter(index=>scope==='odd'?index%2===1:scope==='even'?index%2===0:true);
       if (!selected?.length || !count) {
         if (!selected) range.setAttribute('aria-invalid', 'true');
         papers = [];
         sheets.replaceChildren();
         thumbnails.mount([], paperCaption);
-        status.textContent = scope === 'range' && count ? title('请输入 1 至 ' + count + ' 之间的有效页范围', 'Enter a valid range from 1 to ' + count)
+        status.textContent = scope==='section'?title('请输入节号与原稿页码，例如 1:iv,2:31','Enter a section and page label, e.g. 1:iv,2:31'):
+          scope === 'range' && count ? title('请输入 1 至 ' + count + ' 之间的有效页范围', 'Enter a valid range from 1 to ' + count)
           : title('没有可打印的页面', 'No printable pages');
         return;
       }
@@ -466,7 +527,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
       if (exportPdf) exportPdf.disabled = busy;
       if (exportImages) exportImages.disabled = busy;
     }).catch(error => {
-      if (source.get(markup) === pending) source.delete(markup);
+      if (source.get(key) === pending) source.delete(key);
       if (controller.signal.aborted || ticket !== generation) return;
       papers = [];
       sheets.replaceChildren();

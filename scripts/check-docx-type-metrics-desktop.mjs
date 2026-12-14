@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { strFromU8, strToU8 } from 'fflate';
 import { probe } from './check-docx-page-geometry-desktop.mjs';
 
-export const typeFixtures=['docx-04-multilingual-formatting.docx'];
+export const typeFixtures=['docx-04-multilingual-formatting.docx','docx-15-paragraph-pagination.docx'];
 export const spacingFixtures=['docx-15-paragraph-pagination.docx'];
 export const bidiFixtures=['docx-66-cedar-well-trilingual-wrapping.docx'];
 const page='.document-body .office-page[data-document-page]';
@@ -199,6 +199,27 @@ export async function checkTypeMetrics(context) {
   const installed=await setFont(true);
   const affected=installed.flatMap((row,i)=>JSON.stringify(row)===JSON.stringify(before[i])?[]:[row.id]);
   assert.ok(affected.includes(before[1].id) && !affected.includes(before[0].id));
+  if(process.platform==='darwin'){
+    // Load two local font files as distinct faces under one family without
+    // installing either one in the OS. Only send sizes and hashes to the report.
+    const compare=async filename=>{
+      const bytes=readFileSync(join('/System/Library/Fonts/Supplemental',filename));
+      const sha=createHash('sha256').update(bytes).digest('hex');
+      const response=await evaluate('(async()=>{const data=Uint8Array.from(atob('+JSON.stringify(bytes.toString('base64'))+'),s=>s.charCodeAt(0));'+
+        'const face=await new FontFace("MokrewMetricProbe",data).load();document.fonts.delete(window.metricFace);'+
+        'document.fonts.add(face);window.metricFace=face;window.dispatchEvent(new Event("focus"));'+
+        'await document.fonts.ready;return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))})()');
+      assert.ok(response);
+      const rendered=await measure(context);
+      assert.deepEqual(rendered[0],before[0]);
+      assert.deepEqual(await test.read({scope:'paragraph',id}),ast);
+      return {sha,row:rendered[1]};
+    };
+    const a=await compare('Courier New.ttf'),b=await compare('Verdana.ttf'),again=await compare('Courier New.ttf');
+    test.report('same-name-font-files',{a,b,again});
+    assert.notEqual(a.sha,b.sha);assert.notEqual(a.row.glyphs[0].w,b.row.glyphs[0].w);
+    assert.deepEqual(a,again);
+  }
   const restored=await setFont(false);
   assert.deepEqual(restored,before);
   await context.reopenSavedOffice(typeFixtures[0],page);
@@ -207,6 +228,21 @@ export async function checkTypeMetrics(context) {
   test.report('font-cold',{cold,fonts,affected});
   assert.deepEqual(cold,before);
   assert.deepEqual(fonts,initial);
+  await context.mouseClick('button.document-mode[aria-label="编辑"]');
+  const isEquivalent=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const changedLocale={kind:'word.setRunFormat',paragraphId:id,startOffset:0,endOffset:1,format:{language:'de-DE',bold:true}};
+  await test.edit(changedLocale);
+  const hot=await until(async()=>{
+    const rows=await measure(context),g=rows[0]?.glyphs[0];
+    if(g?.language==='de-DE' && Number(g.weight)>=600)return rows;
+  },'new run language and weight');
+  await test.history('撤销');
+  await until(async()=>isEquivalent(await measure(context),before),'restored language and weight');
+  await test.history('重做');
+  await until(async()=>isEquivalent(await measure(context),hot),'redo language and weight');
+  await test.reopen();
+  assert.deepEqual(await measure(context),hot);
+  test.report('warm-and-cold-locale',hot);
   await context.mouseClick('button.document-mode[aria-label="编辑"]');
   const widths=(rows,role)=>rows[0].glyphs.filter(g=>g.role===role).map(g=>g.w);
   const western=async changed=>{
@@ -230,6 +266,36 @@ export async function checkTypeMetrics(context) {
   await shot('docx-k109-western');
   passed('DOCX-K-084','DOCX-K-109');
   if(Object.keys(files).length)passed('DOCX-K-108','DOCX-K-110');
+
+  // Load a new face under the affected document's family while the other
+  // document is mounted. Rebuilding an identical paper still fails this check.
+  await context.toggleMax(false);
+  const other=probe(context,typeFixtures[1]);
+  await other.open();
+  const control=await evaluate('('+async function unrelated(){
+    const tick=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    await document.fonts.ready;
+    await tick();
+    const selector='.document-body .office-page[data-document-page]';
+    const sheets=[...document.querySelectorAll(selector)];
+    const lines=sheets.map(sheet=>sheet.querySelector('p[data-paragraph]'));
+    const boxes=()=>lines.map(p=>p?[p.offsetWidth,p.offsetHeight,p.offsetTop]:null);
+    const original=boxes();
+    const face=await new FontFace('MokrewMetricProbe','local("Courier New")').load();
+    try {
+      document.fonts.add(face);
+      window.dispatchEvent(new Event('focus'));
+      await document.fonts.ready;
+      await tick();
+      const after=[...document.querySelectorAll(selector)];
+      return {pages:sheets.length,samePaper:after.length===sheets.length&&after.every((sheet,i)=>sheet===sheets[i]),
+        sameParagraphs:lines.every(p=>!p||p.isConnected),original,after:boxes()};
+    }finally{document.fonts.delete(face)}
+  }.toString()+')()');
+  other.report('unrelated-document',control);
+  assert.ok(control.pages>0 && control.samePaper && control.sameParagraphs);
+  assert.deepEqual(control.after,control.original);
+  passed('DOCX-K-117');
 }
 
 export async function checkSpacing(context) {

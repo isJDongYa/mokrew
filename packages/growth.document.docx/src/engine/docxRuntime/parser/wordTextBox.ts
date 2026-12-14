@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseEastAsianLayout } from './word.part04.js';
 import { parseParagraphProperties } from './word.part03.js';
 import { paint } from './wordDiagramDrawing.js';
 
@@ -16,7 +17,7 @@ const point = (value, fallback) => Number.isFinite(Number(value)) && value !== u
 const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <= 65_535 ? Number(value) : undefined;
 const text = node => node?.children?.filter(child => child.kind === 'text').map(child => child.value).join('') ?? '';
 
-function wordStoryParagraph(paragraph) {
+function wordStoryParagraph(paragraph,insideRuby=false) {
     const nativeId = getOoxmlAttribute(paragraph, OOXML_NAMESPACE.word2010, 'paraId');
     const style = pick(paragraph, word, 'pPr');
     const alignment = prop(pick(style, word, 'jc'), 'val');
@@ -29,14 +30,24 @@ function wordStoryParagraph(paragraph) {
             const flag = pick(properties, word, kind);
             return flag ? !['false', '0', 'off'].includes(prop(flag, 'val')) : undefined;
         };
+        const layout=parseEastAsianLayout(pick(properties,word,'eastAsianLayout'));
+        const phonetic=!insideRuby&&pick(run,word,'ruby');
+        const annotation=phonetic&&pick(phonetic,word,'rt'),base=phonetic&&pick(phonetic,word,'rubyBase');
+        const settings=phonetic&&pick(phonetic,word,'rubyPr');
+        const ruby=annotation&&base&&settings?{
+            annotationRuns:wordStoryParagraph(annotation,true).runs, baseRuns:wordStoryParagraph(base,true).runs,
+            language:prop(pick(settings,word,'lid'),'val'),fontSize:Number(prop(pick(settings,word,'hps'),'val'))/2||6,
+            baseFontSize:Number(prop(pick(settings,word,'hpsBaseText'),'val'))/2||11,
+            alignment:prop(pick(settings,word,'rubyAlign'),'val')}:undefined;
         const contents = childOoxmlElements(run).map(child => {
             if (!namespace(child, word)) return '';
             if (child.name.localName === 't') return text(child);
+            if (child===phonetic && ruby)return ruby.baseRuns.map(r=>r.text).join('');
             if (child.name.localName === 'tab') return '\t';
             if (['br', 'cr'].includes(child.name.localName)) return '\n';
             return '';
         }).join('');
-        return { text: contents, ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
+        return { text: contents, ...(ruby?{ruby}:{}), ...(layout?{eastAsianLayout:layout}:{}), ...(font && Number(font) > 0 ? { fontSize: Number(font) / 2 } : {}),
             ...(fontFamily ? { fontFamily } : {}),
             ...(/^[0-9a-f]{6}$/iu.test(color ?? '') ? { color: '#' + color } : {}),
             bold: explicit('b'), italic: explicit('i') };
@@ -90,7 +101,7 @@ export function readWordTextBox(drawingElement, theme) {
         && childOoxmlElements(contents).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(item => namespace(item, word)
             && (item.name.localName === 'pPr' || item.name.localName === 'r' && childOoxmlElements(item).every(child =>
-                namespace(child, word) && ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen'].includes(child.name.localName)))));
+                namespace(child, word) && ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen','ruby'].includes(child.name.localName)))));
     const simple = Boolean(initial && contents)
         && childOoxmlElements(contents).every(item => paragraphs.includes(item))
         && paragraphs.every(paragraph => childOoxmlElements(paragraph).every(run => namespace(run, word)

@@ -1826,6 +1826,12 @@ function isWordPasteEdit(command: Fields): boolean {
   let next = insertion.startOffset === 0 ? 0 : 1;
   for (; n<actions.length;n++) {
     const list=actions[n];
+    // A structured paste may only attach its objects and marks to paragraphs
+    // created by this insertion, or the insertion's own starting paragraph.
+    if (list?.kind==='word.pasteTable' && paragraphs.includes(list.afterParagraphId)) continue;
+    if (list?.kind==='word.insertImage' && paragraphs.includes(list.paragraphId)) continue;
+    if (list?.kind==='word.insertBookmark' && paragraphs.includes(list.startParagraphId)
+      && paragraphs.includes(list.endParagraphId)) continue;
     if (list?.kind!=='word.editList' || list.action!=='set' || list.scope!=='selected'
       || !Array.isArray(list.levels) || !Array.isArray(list.paragraphLevels)) return false;
     const first=paragraphs.indexOf(list.startParagraphId,next);

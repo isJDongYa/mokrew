@@ -87,6 +87,14 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
     };
     table(['保存在文件中的批注', 'Comments in the source'], comments, 'comment');
     table(['保存在文件中的修订', 'Tracked changes in the source'], revisions, 'revision');
+    if(apply && (comments.length || revisions.length || records(object(report.people).reviewers).length)) {
+      body.append(element('p','muted',local(['替换批注和修订作者，清除姓名缩写和人员在线标识。保留正文、日期、文件属性和其他扩展。可撤销。',
+        'Replace review authors and remove initials and presence IDs. Keep document text, dates, properties and other extensions. You can undo this.'])),
+        button(local(['匿名化审阅者','Anonymize reviewers']),()=>app.act(async()=>{
+          await apply({kind:'word.anonymizeReviewers',confirm:true});
+          dialog.close();
+        }),undefined,'text-button'));
+    }
     const printFields = records(report.printFields);
     if (printFields.length) {
       const group = element('section', 'word-inspection-section');

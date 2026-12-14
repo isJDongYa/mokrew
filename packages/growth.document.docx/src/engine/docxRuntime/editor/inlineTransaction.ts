@@ -64,6 +64,8 @@ export function inlineParagraphProjection(before: any, after: any, id: string) {
 
 // Only inline text may take this path. Range markers, fields, revision markup,
 // drawing/numbering changes and alternative content need their dependent indexes.
+// Successful checks are valid for the lifetime of this immutable native paragraph.
+const checkedParagraphs = new WeakSet<object>();
 const textParts = new Set(['rPr', 't', 'br', 'cr', 'tab', 'noBreakHyphen', 'softHyphen']);
 function local(node: any, ns: string, parent = ''): boolean {
   if (node.kind !== 'element') return true;
@@ -102,7 +104,7 @@ function textLeaf(source: any, previous: any, command: any) {
     || /[\x00-\x1f\u00ad\u2011\ufffe\uffff]/u.test(text)
     || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
     || end > previous.text.length || (command.expectedLength !== undefined && command.expectedLength !== previous.text.length)) return;
-  let offset = 0, hit;
+  let offset = 0, runIndex = 0, aligned = true, hit;
   for (const [i, run] of source.children.entries()) {
     if (run.kind !== 'element' || run.name.localName === 'pPr') continue;
     if (run.name.localName !== 'r') return;
@@ -114,6 +116,7 @@ function textLeaf(source: any, previous: any, command: any) {
     const marker = controlText[t.name?.localName];
     if (marker) {
       if (t.children?.length || previous.text[offset] !== marker) return;
+      if (previous.runs[runIndex++]?.text !== marker) aligned = false;
       offset += marker.length;
       continue;
     }
@@ -121,15 +124,19 @@ function textLeaf(source: any, previous: any, command: any) {
     const value: string = node.value;
     const limit = offset + value.length;
     if (!value || !previous.text.startsWith(value, offset)) return;
+    if (previous.runs[runIndex]?.text !== value) aligned = false;
     if (start >= offset && end <= limit) {
       if ((start === offset && offset !== 0) || (end === limit && limit !== previous.text.length)) return;
       const result = value.slice(0,start-offset) + text + value.slice(end-offset);
-      if (!result || /^\s|\s$/u.test(result)) return;
-      hit = { path: [i,j,0], result, unchanged: result === value };
+      if (!result || /^\s|\s$/u.test(result) && !t.attributes.some((attribute: any) =>
+        attribute.name.qualifiedName === 'xml:space' && attribute.value === 'preserve')) return;
+      hit = { path: [i,j,0], result, unchanged: result === value, runIndex, offset, limit };
     }
+    runIndex++;
     offset = limit;
   }
-  if (offset === previous.text.length) return hit;
+  if (offset !== previous.text.length || !hit) return;
+  return aligned && runIndex === previous.runs.length ? hit : { ...hit, runIndex: -1 };
 }
 
 const localProperties = new Set(['alignment','leftIndent','rightIndent','firstLineIndent','hangingIndent',
@@ -154,7 +161,7 @@ export function editInlineParagraph(ast: any, command: any) {
   if (previous.parentContentControlId || previous.outlineLevel !== undefined) return;
   const source = target.xml.reduce<any>((node, key) => node.children[key], mainPart.tree);
   const input = inlineParagraphInput(source, previous);
-  if (!input || input.id !== previous.id || !local(source, source.name.namespaceUri)) return;
+  if (!input || input.id !== previous.id || (!checkedParagraphs.has(source) && !local(source, source.name.namespaceUri))) return;
   const root = mainPart.tree.children[target.xml[0]!];
   const context = { wordNamespace: root.name.namespaceUri, wordPrefix: root.name.prefix || 'w', partPath: mainPart.path };
   let updated: any;
@@ -176,10 +183,8 @@ export function editInlineParagraph(ast: any, command: any) {
     if (isDeepStrictEqual(source, updated)) return ast;
     if (!local(updated, source.name.namespaceUri)) return;
   }
-  const run = previous.runs.length === 1 && previous.runs[0];
-  const literal = leaf && run && run.text === previous.text &&
-    source.children[leaf.path[0]].children[leaf.path[1]].children[0].value === previous.text
-    ? { path:leaf.path, run } : undefined;
+  checkedParagraphs.add(updated);
+  const literal = leaf && leaf.runIndex >= 0 ? { ...leaf, previous } : undefined;
   const projected = projectEditedInlineParagraph(updated, input, !!properties, literal);
   const replacement = freezeDocxTree({ ...previous, ...projected });
   let schemaFamilies = word.schemaFamilies;

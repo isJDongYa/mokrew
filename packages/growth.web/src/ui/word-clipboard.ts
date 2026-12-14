@@ -425,8 +425,81 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
   return { open, clear, summary, restore, backward:(range:Range)=>backwards.has(range), active:(range:Range)=>range===activeRange };
 }
 
+// Keep one in-process clipboard entry. The system clipboard carries only
+// ordinary HTML, plain text and a random lookup key, never encoded DOCX data.
+type Fragment = {
+  paragraphs:(Fields & {runs:ClipboardRun[]})[];
+  tables:{after:number;rows:string[][]}[];
+  images:{index:number;offset:number;mimeType:string;base64:string;width:number;height:number;alt?:string}[];
+  marks:{begin:number;finish:number;start:number;end:number;name:string}[];
+};
+let transfer:{key:string;data:Promise<Fragment|undefined>}|undefined;
+export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):string {
+  transfer=undefined;
+  if(!read||!html)return html;
+  const key=crypto.randomUUID();
+  transfer={key,data:read().then(data=>data as Fragment|undefined).catch(()=>undefined)};
+  // Preserve the top-level selection marker for HTML-only transfers, including
+  // numbered paragraphs pasted after the source document has closed.
+  const marker = '<div data-mokrew-clip="'+key+'"';
+  return html.startsWith('<div data-echo-word-selection>')
+    ? marker + html.slice(4) : marker + '>' + html + '</div>';
+}
+
+async function fragmentCommands(html:string|undefined,mode:WordPasteMode,selection:SelectedWordRange,
+  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[]){
+  const item=transfer;
+  if(mode==='plain'||!item||!html?.includes('data-mokrew-clip="'+item.key+'"'))return;
+  const fragment=await item.data;
+  if(!fragment||item!==transfer)return;
+  const {paragraphs,tables,images,marks}=fragment;
+  const commands:Fields[]=[],items:ClipboardRun[]=[],ids=[selection.paragraphId];
+  const used=new Set(bookmarkNames.map(name=>name.toLowerCase()));
+  const names=new Map<string,string>();
+  for(const {name} of marks){
+    let next=name,counter=1;
+    while(used.has(next.toLowerCase()))next=name.slice(0,30)+'_'+counter++;
+    used.add(next.toLowerCase());
+    names.set(name.toLowerCase(),next);
+  }
+  const splits:Fields[]=[];
+  for(const [i,block] of paragraphs.entries()){
+    let length=i?0:selection.startOffset;
+    for(const run of block.runs){
+      let href=clipboardHref(run.href??null);
+      if(href?.startsWith('#'))href='#'+(names.get(href.slice(1).toLowerCase())??href.slice(1));
+      items.push({text:run.text,href,...mode==='source'?{format:allowedFormat(run.format??{}),named:run.named?.name?{name:run.named.name,format:allowedFormat(run.named.format??{})}:undefined}:{}});
+      length+=run.text.length;
+    }
+    if(i<paragraphs.length-1){
+      items.push({text:'\n'});
+      const next='word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
+      splits.push({kind:'word.splitAtSelection',paragraphId:ids[i],startOffset:length,endOffset:length+1,newParagraphId:next});
+      ids.push(next);
+    }
+  }
+  const runs=importedRuns(items,styles,commands);
+  commands.push({kind:'word.editTextSelection',...selection,styleMode:mode,runs},...splits);
+  pasteLists(commands,ids,paragraphs.map(p=>clipboardList(serializeList(p)??null)),selection.startOffset>0,hasSuffix);
+  for(const {after,rows} of tables)commands.push({kind:'word.pasteTable',afterParagraphId:ids[after],
+    text:rows.map(row=>row.join('\t')).join('\n')});
+  for(const [i,{index,offset,...picture}] of images.entries()){
+    const ext=picture.mimeType==='image/jpeg'?'jpg':picture.mimeType.slice(6);
+    commands.push({kind:'word.insertImage',paragraphId:ids[index],offset:offset+(index===0?selection.startOffset:0),
+      fileName:'Clipboard image '+(i+1)+'.'+ext,...picture});
+  }
+  for(const mark of marks)commands.push({kind:'word.insertBookmark',name:names.get(mark.name.toLowerCase()),
+    startParagraphId:ids[mark.begin],endParagraphId:ids[mark.finish],
+    startOffset:mark.start+(mark.begin===0?selection.startOffset:0),endOffset:mark.end+(mark.finish===0?selection.startOffset:0)});
+  return commands;
+}
+
 export async function wordPasteCommands(clipboard: WordClipboardData, mode: WordPasteMode, selection: SelectedWordRange,
-  styles: WordClipboardStyle[], hasSuffix=false): Promise<Fields[]> {
+  styles: WordClipboardStyle[], hasSuffix=false, bookmarkNames?:string[]): Promise<Fields[]> {
+  if(bookmarkNames){
+    const batch=await fragmentCommands(clipboard.html,mode,selection,styles,hasSuffix,bookmarkNames);
+    if(batch)return batch;
+  }
   const commands: Fields[] = [];
   let offset = selection.startOffset;
   let consumed = false;

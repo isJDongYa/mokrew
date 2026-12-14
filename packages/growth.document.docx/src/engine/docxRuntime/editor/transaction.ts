@@ -1,3 +1,4 @@
+import { anonymizeReviewers } from './reviewerPrivacy.js';
 import { DocxPartStore } from '../opc/partStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
@@ -61,6 +62,7 @@ const nativeCommands = new Set([
   'word.deleteHeaderFooter',
   'word.setSectionWatermark',
   'word.setTrackChanges',
+  'word.anonymizeReviewers',
   'word.setDocumentProtection',
   'word.insertNote',
   'word.updateNote',
@@ -265,6 +267,12 @@ export function editDocxParts(
   };
   if (command.kind === 'document.removeDigitalSignatures') {
     removeOoxmlDigitalSignatures(entries, ast.container, partChanges);
+  } else if(command.kind==='word.anonymizeReviewers'){
+    const paths=new Set([ast.mainPart.path]);
+    for(const set of ast.container.relationshipSets)if(set.sourcePart===ast.mainPart.path)
+      for(const rel of set.relationships)if(rel.targetMode==='Internal'&&rel.resolvedTarget
+        &&/\/(?:comments|people|header|footer|footnotes|endnotes)$/u.test(rel.type)) paths.add(rel.resolvedTarget);
+    anonymizeReviewers(partChanges,paths);
   } else if (command.kind === 'word.setCustomProperty') {
     applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges });
   } else {

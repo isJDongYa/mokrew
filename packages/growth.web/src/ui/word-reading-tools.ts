@@ -121,8 +121,9 @@ export function plainWordSelection(root: HTMLElement, selection: Selection | nul
 export function plainWordRange(root: HTMLElement, range: Range): string {
   const owner = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(auxiliary);
   const bodyOnly = !owner(range.startContainer) && !owner(range.endContainer);
-  const fragments: { id?: string; text: string }[] = [];
-  for (const paragraph of root.querySelectorAll<HTMLElement>('p')) {
+  const insideBox=(range.startContainer instanceof Element?range.startContainer:range.startContainer.parentElement)?.closest('.word-text-box-paragraph');
+  const fragments: { id?: string; text: string; cell?:Element|null; separator:string }[] = [];
+  for (const paragraph of root.querySelectorAll<HTMLElement>(insideBox?'.word-text-box-paragraph':'p')) {
     if (!range.intersectsNode(paragraph) || paragraph.closest('[hidden], [data-word-repeated-header]')
       || bodyOnly && paragraph.closest(auxiliary)) continue;
     const parts = sourceText(paragraph).filter(node => range.intersectsNode(node));
@@ -133,9 +134,13 @@ export function plainWordRange(root: HTMLElement, range: Range): string {
     const preceding = fragments.at(-1);
     const id = paragraph.dataset.paragraph;
     if (preceding && id && preceding.id === id && paragraph.dataset.wordFragmentStart) preceding.text += value;
-    else if (parts.length || !paragraph.textContent) fragments.push({ id, text: value });
+    else if (parts.length || !paragraph.textContent) {
+      const cell=paragraph.closest('td,th');
+      const sameRow=cell&&preceding?.cell&&cell!==preceding.cell&&cell.parentElement===preceding.cell.parentElement;
+      fragments.push({ id, text: value,cell,separator:!preceding?'':sameRow?'\t':'\n' });
+    }
   }
-  return fragments.map(fragment => fragment.text).join('\n');
+  return fragments.map(fragment => fragment.separator+fragment.text).join('');
 }
 
 function cloneWordThumbnail(source: HTMLElement, content: PageRoot): HTMLElement {

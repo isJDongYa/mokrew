@@ -2,7 +2,7 @@ import type { WordTableGeometry } from './word-table-pagination.js';
 import type { captureWordTabs } from './word-tabs.js';
 
 type Fields = Record<string,unknown>;
-type Metrics = { narrow?:{available:number;required:number}; height:number; before:number; after:number; rows:number[]; tabs:ReturnType<typeof captureWordTabs>;
+type Metrics = { equationOverflow?:{available:number;required:number}; narrow?:{available:number;required:number}; height:number; before:number; after:number; rows:number[]; tabs:ReturnType<typeof captureWordTabs>;
   rowTabs:ReturnType<typeof captureWordTabs>[]; tableStart?:number; tableGeometry?:WordTableGeometry };
 type Step = { input:string; advances:('page'|'column')[]; used:number; trailing:number };
 type Snapshot = { environment:Record<string,string>; metrics:Map<string,{input:string;value:Metrics}>; flow:Map<string,Step> };

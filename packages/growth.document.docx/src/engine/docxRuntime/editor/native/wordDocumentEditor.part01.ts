@@ -17,7 +17,7 @@ import { writeWordCaption, writeWordCaptionReference } from './wordCaptions.js';
 import { insertWordDocument } from './wordInsertDocument.js';
 import { convertWordNote } from './wordNoteConversion.js';
 import { writeWordHeadingContents } from './wordContentsNative.js';
-import { editWordBibliographyStyle } from './wordBibliographyEditing.js';
+import { editWordBibliographyStyle, editBibliographySource } from './wordBibliographyEditing.js';
 import { applyWordFieldEdits, flattenWordMailMergeFields } from './wordDocumentEditor.part03.js';
 import { formatWordRunRange } from './runFormatting.js';
 import { formatWordDate } from '../../wordFieldEvaluation.js';
@@ -75,6 +75,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     const pkg = officePackageFromArchive(entries);
     const partPath = partChanges?.documentPart ?? resolveOfficeDocumentPart(pkg, 'word/document.xml');
     if (command.kind === 'word.applyBibliographyStyle') {
+        if (command.source) editBibliographySource(partChanges, command.source);
         editWordBibliographyStyle(partChanges, command.stores, command.style);
         if (!command.edits.length) return;
     }

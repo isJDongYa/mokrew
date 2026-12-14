@@ -22,8 +22,9 @@ import { applyWordListCommand } from './wordListCommands.js';
 import { isWordTableLayoutEdit } from './native/wordTableLayoutEditing.js';
 import { isWordTextSelectionEdit } from './native/wordTextSelection.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
+import { planSourceChange } from './native/wordBibliographyEditing.js';
 import { isWordBibliographyStyle } from '../wordBibliography.js';
-import { evaluateWordBibliography } from '../wordBibliographyFields.js';
+import { evaluateWordBibliography, wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { wordHeadingContentsOptions, wordContentsLevel } from '../wordContentsGroups.js';
 import { nativeIndexEntryInstruction } from '../wordReferenceEntries.js';
 import { readWordInteractiveField, validatedWordFieldAnswer, wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
@@ -37,6 +38,13 @@ import { assertDocxDocumentAst, freezeDocxTree } from '../ast/documentAst.js';
 
 export function prepareDocxCommand(ast, command, fieldContext = {}) {
   assertDocxDocumentAst(ast);
+  // Range validation and edit permissions run before command planning.
+  // Most keystrokes only need the metadata of one existing paragraph.
+  if (command.kind === 'word.editTextSelection') {
+    const found = findParagraph(ast.word.blocks, command.paragraphId);
+    if (!found) throw new Error('Word paragraph was not found');
+    return reparseParagraphChange(ast, command, found.paragraph);
+  }
   if (command.kind === 'word.editList') return applyWordListCommand(ast, command);
   if (command.kind === 'word.applyListEdits') throw new Error('Apply DOCX lists through word.editList');
   if (command.kind === 'word.setSectionWatermark') {
@@ -143,6 +151,12 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       }
     }
     return reparseWordChange(ast, command, paragraph.meta.nodeId, command.kind === 'word.insertMath' ? 'insert' : 'replace');
+  }
+  if (command.kind === 'word.anonymizeReviewers') {
+    if (command.confirm !== true) throw new Error('Confirm anonymizing review authors and removing presence identifiers');
+    if (!ast.word.comments.length && !ast.word.revisions.length && !ast.word.people?.records?.length)
+      return Object.freeze({...noChange(ast),skipWrite:true});
+    return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
   }
   if (command.kind === 'word.setTrackChanges') return setTrackChanges(ast, command);
   if (command.kind === 'word.setDocumentProtection') return setDocumentProtection(ast, command);
@@ -373,20 +387,29 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (!section) throw new Error('DOCX section was not found');
     return reparseWordChange(ast, command, section.meta.nodeId, 'replace');
   }
-  if (command.kind === 'word.setBibliographyStyle') {
-    if (!isWordBibliographyStyle(command.style)) throw new Error('Unsupported DOCX bibliography style');
+  if (command.kind === 'word.setBibliographyStyle' || command.kind === 'word.updateBibliographySource') {
     const bibliography = ast.word.bibliography;
     if (!bibliography) throw new Error('DOCX bibliography source store is unavailable');
-    if (bibliography.style === command.style) return Object.freeze({ ...noChange(ast), skipWrite: true });
-    const requested = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart
-      && /^(?:CITATION|BIBLIOGRAPHY)(?:\s|$)/iu.test(field.instruction)).map(field => field.id);
+    const sourceEdit=command.kind==='word.updateBibliographySource';
+    if(sourceEdit && ast.word.trackChanges)throw new Error('Turn off change tracking before editing a source');
+    const style=sourceEdit?bibliography.style:command.style;
+    if (!isWordBibliographyStyle(style)) throw new Error('Unsupported DOCX bibliography style');
+    const change=sourceEdit?planSourceChange(bibliography,command):undefined;
+    if (sourceEdit?!change:bibliography.style===style) return Object.freeze({ ...noChange(ast), skipWrite: true });
+    const requested = ast.word.fields.filter(field => {
+      if(field.sourcePartPath!==ast.container.documentPart || !/^(?:CITATION|BIBLIOGRAPHY)(?:\s|$)/iu.test(field.instruction))return false;
+      if(!change)return true;
+      const tags=wordBibliographicSourceTags(field.instruction);
+      if(tags?.length)return tags.includes(change.source.tag);
+      return /^BIBLIOGRAPHY(?:\s|$)/iu.test(field.instruction);
+    }).map(field => field.id);
     const updates = requested.length ? evaluateWordFieldResults({
-      ...ast, word: { ...ast.word, bibliography: { ...bibliography, style: command.style } },
+      ...ast, word: { ...ast.word, bibliography: change?.bibliography ?? { ...bibliography, style } },
     }, { fieldIds: requested }) : { writes: [], unresolved: [] };
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
       diagnostics: Object.freeze(updates.unresolved.map(id => ({ id, reason: 'field-value-unavailable' }))),
-      writeCommand: { kind: 'word.applyBibliographyStyle', style: command.style,
-        stores: bibliography.stores.map(({ partPath }) => partPath), edits: nativeWordFieldEdits(updates.writes) },
+      writeCommand: { kind: 'word.applyBibliographyStyle', style, source:change?.source,
+        stores: change?[]:bibliography.stores.map(({ partPath }) => partPath), edits: nativeWordFieldEdits(updates.writes) },
     });
   }
   if (command.kind === 'word.insertCitation' || command.kind === 'word.insertBibliography') {
@@ -512,7 +535,18 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (command.kind === 'word.refreshFields') {
     const { writes, unresolved, problems } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
-    const diagnostics = Object.freeze(unresolved.map(id => Object.freeze({ id, reason: problems.get(id) ?? 'field-value-unavailable' })));
+    const skipped = command.report === true && new Set(unresolved);
+    const targets = command.report === true && command.fieldIds && new Set(command.fieldIds);
+    const updatedFields = command.report === true && new Set(writes.map(write => write.paragraphId + '/' + write.ordinal));
+    const diagnostics = Object.freeze(command.report === true ? ast.word.fields.filter(field =>
+      field.sourcePartPath===ast.container.documentPart && (!targets || targets.has(field.id))).map(field=>{
+      const {id,instruction,ordinal,paragraphId,sourcePartPath}=field;
+      const updated=updatedFields.has(paragraphId + '/' + ordinal);
+      const directive=/^(?:PRINT|PRIVATE|ADVANCE)(?:\s|$)/iu.test(instruction.trim());
+      const reason=field.locked?'field-locked':problems.get(id)??(updated?'field-updated':skipped.has(id)
+        ?directive?'field-directive-preserved':'field-unsupported-or-unresolved':'field-unchanged');
+      return Object.freeze({id,paragraphId,ordinal,sourcePartPath,reason,updated});
+    }) : unresolved.map(id => Object.freeze({ id, reason: problems.get(id) ?? 'field-value-unavailable' })));
     if (!writes.length) return Object.freeze({ ...noChange(ast), diagnostics, skipWrite: true });
     const edits = nativeWordFieldEdits(writes);
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), diagnostics,

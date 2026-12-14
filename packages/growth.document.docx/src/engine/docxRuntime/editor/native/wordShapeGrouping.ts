@@ -164,6 +164,17 @@ function eligible(context: Context, frame: FloatingShape): boolean {
   return foreground.has(shape.name.namespaceUri);
 }
 
+// Inspect the selected subtree, including locked descendants of nested groups.
+export function checkDrawingLocks(root: Xml, operations: string[]) {
+  const pending=[root];
+  while(pending.length) {
+    const item=pending.pop()!;
+    if(['spLocks','picLocks','grpSpLocks','graphicFrameLocks','cxnSpLocks'].includes(item.name.localName)
+        && operations.some(key=>boolean(attr(item,key)))) throw new Error('绘图成员已锁定，无法执行此操作');
+    for(const nested of children(item))pending.push(nested);
+  }
+}
+
 function transformChildren(parts:Xml[],command:Command) {
   const ids=command.drawingIds;
   if (!Array.isArray(ids) || !ids.length || ids.length!==new Set(ids).size || ids.some(id=>typeof id!=='string'||!id))
@@ -171,6 +182,7 @@ function transformChildren(parts:Xml[],command:Command) {
   const members=ids.map(id=>{
     const matching=parts.filter(part=>attr(leafIdentity(part),'id')===id);
     if (matching.length!==1) throw new Error('组内对象已更改，请重新选择');
+    checkDrawingLocks(matching[0]!,['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
     const transform=drawingTransform(matching[0]!)!;
     const [x,y]=point(transform,'off','x','y');
     const [width,height]=point(transform,'ext','cx','cy');
@@ -222,6 +234,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
       throw new TypeError('请选择至少两个不同的浮动图形');
     }
     const members = ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing));
+    for(const item of members)checkDrawingLocks(item.shape,['noSelect','noGrp','noMove']);
     if (members.some(item=>item.coordinateSpace!==members[0]!.coordinateSpace)) {
       throw new Error('请组合定位方式和文字环绕一致的浮动图形');
     }
@@ -276,6 +289,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const scaleX=group.position.width/innerW, scaleY=group.position.height/innerH;
   const turn=scalar(attr(transform,'rot'))||0;
   if (command.kind===transformMembers) { transformChildren(parts,command); return }
+  checkDrawingLocks(group.shape,['noSelect','noUngrp','noMove',...(turn?['noRot']:[])]);
   const flipX=boolean(attr(transform,'flipH')) ? -1 : 1;
   const flipY=boolean(attr(transform,'flipV')) ? -1 : 1;
   const radians=turn*Math.PI/10800000;

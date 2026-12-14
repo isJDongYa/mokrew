@@ -1017,6 +1017,10 @@ export async function checkDocxPaperInputLoad(context) {
       const witness = docxInputLoad;
       return { paragraphRevision: Number(witness.surface.dataset.wordParagraphRevision),
         sameRun:witness.originalRun?.isConnected && witness.originalRun===${ui(line)}.querySelector('.word-run'),
+        dirty: Boolean(document.querySelector('[data-view=document] .tab[data-active=true] .tab-dirty:not([hidden])'))
+          && Boolean(document.querySelector('.word-dirty-status:not([hidden])')),
+        active: ${ui(line)}.classList.contains('office-active-object')
+          && !witness.surface.querySelector('[data-word-cell-selected],[data-word-text-edit],[data-word-picture][data-selected],[data-word-graphic][data-selected]'),
         frameMs:witness.frames.at(-1)-witness.start.at(-1),
         elapsedMs: witness.painted.at(-1) - witness.start.at(-1), totalPages: ${ui(root)}.querySelectorAll('.office-page').length,
         samePage: witness.page === ${ui(page)}, sameDistantPage: witness.other === ${ui(other)},
@@ -1027,6 +1031,7 @@ export async function checkDocxPaperInputLoad(context) {
     assert.ok(timing.frameMs>=timing.elapsedMs);
     if (samples.length) assert.equal(timing.paragraphRevision,samples.at(-1).paragraphRevision+1);
     assert.ok(timing.sameRun && timing.samePage && timing.sameDistantPage && !timing.replacedPages);
+    assert.ok(timing.active && timing.dirty, 'the active paragraph and both unsaved indicators must follow each edit');
     samples.push(timing);
   }
   if(profileKeys) {
@@ -1048,10 +1053,28 @@ export async function checkDocxPaperInputLoad(context) {
   await until(async () => (await cursor())?.offset === 7, 'undo returns to the start of QAZ');
   await history('重做');
   await expect(line, changed);
+  // The driver waits for the saved revision by polling. Time the UI
+  // transition separately so a polling tick isn't attributed to writing.
+  await evaluate(`(() => {
+    const tab = '[data-view=document] .tab[data-active=true] .tab-dirty';
+    const save = document.querySelector('.office-quick-actions button[aria-label="保存"]');
+    if (!save || !document.querySelector(tab+':not([hidden])')) throw new Error('Missing dirty tab or save action');
+    save.addEventListener('click', () => {
+      const start = performance.now();
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector(tab+'[hidden]')) return;
+        window.docxInputLoad.saveIndicatorMs = performance.now()-start;
+        observer.disconnect();
+      });
+      observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden']});
+    }, {capture:true,once:true});
+  })()`);
   const saveStart=performance.now();
   await saveDocument();
   const saveMs=performance.now()-saveStart;
-  record('paper-input-latency', undefined, {fixture,target,samples,open,readMs,saveMs});
+  const saveIndicatorMs=await evaluate('docxInputLoad.saveIndicatorMs');
+  assert.ok(Number.isFinite(saveIndicatorMs) && saveIndicatorMs>=0);
+  record('paper-input-latency', undefined, {fixture,target,samples,open,readMs,saveMs,saveIndicatorMs});
   const xml = strFromU8(unzipSync(readFileSync(join(project, fixture)))['word/document.xml']);
   // The second paragraph has no native w14:paraId. Its E… key belongs to the
   // live session. Check its exact position after the authored header.
@@ -8324,7 +8347,15 @@ export async function checkDocxPaperTableRuler(context,compareZoom=false) {
   })()`);
   const drag = async (axis, index, x, y, cancel = false) => {
     const grip = grab(axis, index);
-    const from = await until(() => mousePoint(grip).catch(() => undefined), 'the visible ' + axis + ' ruler marker receives pointer input');
+    // After zoom or a programmatic scroll the ruler follows the page on the
+    // next layout frame. Check the same unobscured handle twice before drag.
+    const from = await until(async () => {
+      const start = await mousePoint(grip).catch(() => undefined);
+      if (!start || !compareZoom) return start;
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+      const ready = await mousePoint(grip).catch(() => undefined);
+      if (ready && ready.x === start.x && ready.y === start.y) return ready;
+    }, 'the visible ' + axis + ' ruler marker receives pointer input');
     const to = { x: from.x + x, y: from.y + y };
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, buttons: 1, button: 'left', clickCount: 1 });
     await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...to, buttons: 1, button: 'left' });

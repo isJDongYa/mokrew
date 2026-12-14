@@ -5,6 +5,7 @@ import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { compareWordDocuments } from './engine/docxRuntime/wordComparison.js';
 import { inspectWordDocument } from './engine/docxRuntime/wordInspection.js';
 import { docxRead } from './engine/docxRuntime/diagnostics.js';
+import { docxClipboardFragment } from './engine/docxRuntime/ast/clipboardFragment.js';
 import { readDocxReference } from './engine/docxRuntime/ast/selectionReference.js';
 import { rememberDocxLayout } from './engine/docxRuntime/ast/layout.js';
 import { readDocxAgentOverview, readDocxAgentView } from './engine/docxRuntime/ast/agentView.js';
@@ -21,7 +22,8 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   previewMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl): unknown;
   exportMailMerge(request: Record<string, unknown>, resources: typeof resourceUrl, signal?: AbortSignal): unknown;
   previewReferencedWord(request: Record<string, unknown>): unknown;
-  previewWordFieldLayout(command: unknown, resources: typeof resourceUrl): unknown;
+  readPreviewResource(resourceId:string): {bytes:Uint8Array};
+  scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal): Promise<unknown>;
 };
 
 export function create() {
@@ -35,6 +37,10 @@ export function create() {
           if (report.state !== 'source-retained') return [];
           return [{ part: 'partPath' in block ? block.partPath : undefined, detail:report.detail, retained:true }];
         });
+      }
+      if (request.view==='word-clipboard-fragment' && native) {
+        const doc=native as WordSession;
+        return {fragment:docxClipboardFragment(doc.ast(),request.range as Record<string,unknown>,name=>doc.readPreviewResource(name).bytes)};
       }
       if (request.view === 'word-paper-positions') {
         if (!native || typeof request.snapshotKey !== 'string') throw new Error('Word 文稿未打开');
@@ -82,7 +88,7 @@ export function create() {
       }
       if (request.view === 'word-field-layout') {
         if (!native) throw new Error('Word 文档没有可分页更新的原生域');
-        return (native as WordSession).previewWordFieldLayout(request.command, resourceUrl);
+        return (native as WordSession).scheduleWordFieldLayout(request.command, resourceUrl, signal);
       }
       if (request.view === 'word-referenced-document') {
         if (!native) throw new Error('Word 文档没有可读取的引用域');

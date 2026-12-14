@@ -11,7 +11,7 @@ import { parseWordAst } from './editor/native/wordDocumentEditor.part04.js';
 import { createRun } from './editor/native/wordDocumentEditor.part06.js';
 import { deterministicWordIdentifier, directWordChild, isWord, wordAttribute, wordElement, wordName,
   wordValElement } from './editor/native/wordDocumentEditor.part09.js';
-import { documentBytesAfterMerge, flattenWordMailMergeRecord, individualWordMergeFiles, materializeWordMailMergeRecord, wordMergeFileName } from './wordMailMergeRuntime.js';
+import { wordMailMergeSelection, documentBytesAfterMerge, flattenWordMailMergeRecord, individualWordMergeFiles, materializeWordMailMergeRecord, wordMergeFileName } from './wordMailMergeRuntime.js';
 
 const documentMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -22,6 +22,8 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
   if (ast.word.settings?.documentProtection?.enforcement || ast.container.signatureInspection.signatures.length) {
     throw new Error('This protected DOCX cannot be exported through mail merge');
   }
+  if (request.destination==='separate' && request.report===true)
+    return separateWithReport(ast,entries,filePath,request,clock,signal);
   const source = ast.word.mailMergeSource;
   const outputs = individualWordMergeFiles(ast, entries, filePath, request, clock, signal);
   if (request.destination === 'email') return previewMergeEmails(outputs, source, request.subject, ast);
@@ -42,6 +44,7 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
       const { name, bytes } = documentBytesAfterMerge(record, filePath, clock);
       total += bytes.length;
       if (total > 24 * 1024 * 1024) throw new RangeError('The DOCX mail merge export exceeds 24 MiB');
+      if(Object.hasOwn(files,name))throw new Error('Duplicate mail merge destination');
       files[name] = bytes;
     }
     return { mime: 'application/zip', name: wordMergeFileName(filePath, 'recipients').replace(/\.[^.]+$/u, '.zip'),
@@ -55,6 +58,56 @@ export function exportWordMailMerge(ast, entries, filePath, request, clock, sign
   const output = compileDocxArchive(joined.ast, joined.entries);
   if (output.length > 24 * 1024 * 1024) throw new RangeError('The DOCX mail merge export exceeds 24 MiB');
   return { name: wordMergeFileName(filePath, 'merged'), mime: documentMime, count: joined.count, base64: output.toString('base64') };
+}
+
+// Build isolated recipient outputs from a single frozen version. The archive
+// contains only newly completed records. Existing destinations are never reused.
+async function separateWithReport(ast,entries,filePath,request,clock,signal){
+  const {rows,source}=wordMailMergeSelection(ast,request);
+  if(rows.length>1000)throw new RangeError('Choose at most 1,000 DOCX mail merge recipients');
+  const existing=request.existingNames??[];
+  if(!Array.isArray(existing)||existing.length>10000||existing.some(s=>typeof s!=='string'||s.length>512))
+    throw new TypeError('Invalid occupied output names');
+  const key=name=>name.normalize('NFC').toLowerCase();
+  const occupied=new Set(existing.map(key));
+  const files=Object.create(null),records=[];
+  let total=0,sequence=1;
+  const options={rows,locale:request.locale};
+  const selected=new Set(rows);
+  const excluded=(request.rows??source.records.map((_,i)=>i)).filter(row=>!selected.has(row));
+  for(let index=0;index<rows.length;index++){
+    await new Promise(resolve=>setImmediate(resolve));
+    const row=rows[index],name=wordMergeFileName(filePath,'recipient-'+(row+1));
+    const item={row,name,status:'cancelled'};
+    records.push(item);
+    if(signal?.aborted){
+      for(const record of rows.slice(index+1))records.push({row:record,name:wordMergeFileName(filePath,'recipient-'+(record+1)),status:'cancelled'});
+      break;
+    }
+    try{
+      const doc=materializeWordMailMergeRecord(ast,entries,filePath,{...options,index,sequence},clock);
+      if(doc.merge.skipped){ item.status='skipped'; continue; }
+      sequence++;
+      if(occupied.has(key(name))){ item.status='conflict'; continue; }
+      if([...doc.unresolved].some(id=>!doc.fields.find(f=>f.id===id)?.locked))
+        throw new Error('Unresolved mail merge fields');
+      const {bytes}=documentBytesAfterMerge(doc,filePath,clock);
+      if(total+bytes.length>24*1024*1024)throw new RangeError('Output budget exceeded');
+      files[name]=bytes;
+      total+=bytes.length;
+      occupied.add(key(name));
+      item.status='completed';
+    }catch(error){
+      item.status='failed';
+      item.reason=error instanceof Error?error.message:'Output failed';
+    }finally{
+      request.onProgress?.(Object.freeze({...item,index,total:rows.length}));
+    }
+  }
+  const count=Object.keys(files).length;
+  return {mime:'application/zip',name:wordMergeFileName(filePath,'recipients').replace(/\.[^.]+$/u,'.zip'),
+    records,excluded,count,cancelled:records.some(item=>item.status==='cancelled'),
+    ...(count?{base64:Buffer.from(zipSync(files,{level:1})).toString('base64')}:{})};
 }
 
 function parsedBody(record, editable) {

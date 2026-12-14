@@ -519,6 +519,11 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const citationTools = [
     tools.form(['引文', 'Citation'], 'quote', [{ id: 'tag', label: ['文献来源', 'Source'], options: citationOptions }],
       bibliographyEditable && citationOptions.length ? values => ({ ...at, kind: 'word.insertCitation', sourceTag: values.tag }) : undefined),
+    tools.form(['修改作者', 'Edit author'], 'user-round', [
+      { id:'tag', label:['文献来源','Source'], options:citationOptions },
+      { id:'author', label:['首位作者姓氏或机构名','First author surname or organization'],value:'' },
+    ], bibliographyEditable && citationOptions.length ? values => ({kind:'word.updateBibliographySource',
+      sourceTag:values.tag,property:'author',value:String(values.author).trim()}) : undefined),
     tools.form(['书目样式', 'Bibliography style'], 'list-filter', [{
       id: 'style', label: ['样式', 'Style'], options: bibliographyStyles, value: stringValue(bibliography.style) || 'APA',
     }], records(bibliography.stores).length && word.trackChanges !== true ? values => ({ kind: 'word.setBibliographyStyle', style: values.style }) : undefined),

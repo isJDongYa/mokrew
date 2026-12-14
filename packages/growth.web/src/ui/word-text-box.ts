@@ -1,3 +1,4 @@
+import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { element } from './dom.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
@@ -15,7 +16,9 @@ type TextBoxFragment = {
   offset: number;
   editable: boolean;
 };
-type TextBoxFlow = Map<string, TextBoxFragment[]>;
+class TextBoxFlow extends Map<string, TextBoxFragment[]> {
+  readonly issues=new Map<string,string>();
+}
 const measure = (point: number) => (point * 4 / 3) + 'px';
 const size = (run: Fields) => Math.max(1, Math.min(300, numeric(run.fontSize) || 11));
 const boxId = (drawing: Fields) => stringValue(drawing.id);
@@ -27,8 +30,9 @@ function textBoxParagraphs(drawing: Fields): TextBoxFragment[] {
   }));
 }
 
+export const emptyWordBoxFlows = new TextBoxFlow();
 export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
-  const flows: TextBoxFlow = new Map();
+  const flows = new TextBoxFlow();
   const chain = new Map<number, Fields[]>();
   function collect(contents: Fields[]) {
     for (const block of contents) {
@@ -49,7 +53,11 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
   if (!painter) return flows;
   for (const boxes of chain.values()) {
     const ordered = boxes.toSorted((a, b) => numeric(object(a.box).sequence) - numeric(object(b.box).sequence));
-    if (ordered.length < 2 || ordered.some((item, index) => object(item.box).sequence !== index || object(item.box).direction !== 'horz')) continue;
+    if (ordered.some((item,index)=>object(item.box).sequence!==index||Boolean(object(item.box).continuation)!==(index>0))) {
+      for(const item of ordered)flows.issues.set(boxId(item),'文本框链有断点或重复序号 / Missing or duplicate text box in chain');
+      continue;
+    }
+    if (ordered.length<2)continue;
     const remaining = textBoxParagraphs(ordered[0]!);
     for (const [index, drawing] of ordered.entries()) {
       if (index === ordered.length - 1) {
@@ -57,8 +65,11 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
         break;
       }
       const insets = object(object(drawing.box).insets);
-      const width = (numeric(drawing.width) - numeric(insets.left) - numeric(insets.right) - 2) * 4 / 3;
-      let room = (numeric(drawing.height) - numeric(insets.top) - numeric(insets.bottom) - 2) * 4 / 3;
+      const vertical=object(drawing.box).direction!=='horz';
+      const x = (numeric(drawing.width) - numeric(insets.left) - numeric(insets.right) - 2) * 4 / 3;
+      const y = (numeric(drawing.height) - numeric(insets.top) - numeric(insets.bottom) - 2) * 4 / 3;
+      const width=vertical?y:x;
+      let room=vertical?x:y;
       const part: TextBoxFragment[] = [];
       while (remaining.length && room > 0 && width > 0) {
         const current = remaining[0]!;
@@ -130,6 +141,12 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   frame.setAttribute('aria-label', stringValue(drawing.alt || drawing.name) || 'Text box');
   if (typeof authored.story === 'number') frame.dataset.textBoxStory = String(authored.story);
   if (typeof authored.sequence === 'number') frame.dataset.textBoxSequence = String(authored.sequence);
+  const issue=flows.issues.get(boxId(drawing));
+  if(issue){
+    frame.dataset.wordLinkIssue=issue;
+    frame.title=issue;
+    frame.setAttribute('aria-description',issue);
+  }
   const wordArt = renderWordArt(authored, width, height);
   if (wordArt) {
     frame.dataset.wordArt = stringValue(authored.wordArtPreset);
@@ -150,6 +167,9 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
   for (const fragment of flows.get(boxId(drawing)) ?? textBoxParagraphs(drawing)) {
     const { paragraph } = fragment;
     const row = element('span', 'word-text-box-paragraph');
+    row.dataset.wordBoxParagraph=String(fragment.index);
+    row.dataset.wordBoxStart=String(fragment.offset);
+    row.dataset.wordBoxEnd=String(fragment.offset+records(paragraph.runs).reduce((sum,r)=>sum+stringValue(r.text).length,0));
     if (authored.wrap === false) row.style.whiteSpace = 'pre';
     paintWordParagraphWidth(row,object(paragraph.paragraphFormat),size(records(paragraph.runs)[0]??{}),
       paragraph.alignment,fragment.offset>0);
@@ -160,6 +180,16 @@ export function renderWordTextBox(drawing: Fields, flows: TextBoxFlow,
       if (run.color) span.style.color = stringValue(run.color);
       if (run.bold) span.style.fontWeight = 'bold';
       if (run.italic) span.style.fontStyle = 'italic';
+      const ruby=object(run.ruby);
+      if (ruby.annotationRuns) {
+        const guide=element('rt','',records(ruby.annotationRuns).map(r=>stringValue(r.text)).join(''));
+        guide.lang=stringValue(ruby.language);
+        if(ruby.fontSize)guide.style.fontSize=measure(numeric(ruby.fontSize));
+        const base=element('ruby','',stringValue(run.text));
+        if(ruby.baseFontSize)base.style.fontSize=measure(numeric(ruby.baseFontSize));
+        base.append(guide);
+        span.replaceChildren(base);
+      } else if (run.eastAsianLayout) paintWordEastAsianLayout(span,object(run.eastAsianLayout),direction!=='horz',false);
       row.append(span);
     }
     if (!row.textContent) row.append(element('br'));

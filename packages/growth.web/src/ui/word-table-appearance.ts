@@ -62,6 +62,8 @@ export function wordTableCellContent(cellNode: HTMLTableCellElement, cell: Field
     vertical.style.textOrientation = cell.textDirection === 'tbRlV' || cell.textDirection === 'tbLrV' ? 'upright' : 'mixed';
     if (cell.textDirection === 'btLr') vertical.style.transform = 'rotate(180deg)';
     vertical.append(...children);
+    for(const run of vertical.querySelectorAll<HTMLElement>('[data-word-east-vertical]'))
+      run.dataset.wordEastVerticalInColumn='';
     cellNode.append(vertical);
   } else cellNode.append(...children);
 }

@@ -27,7 +27,9 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
   signal?: AbortSignal): { report: WordConversion; output?: ReadonlyMap<string, Uint8Array> } {
   const model = readWordPackage(entries);
   const report: WordConversion = { source, target, ready: false, changes: [], issues: [], issueCount: 0 };
+  const blocked = new Set<string>();
   const add = (reason: WordConversionIssue['reason'], part: string, detail: string, line?: number) => {
+    blocked.add(part);
     report.issueCount++;
     if (report.issues.length < 100) report.issues.push({ reason, part, detail, ...(line ? { line } : {}) });
   };
@@ -142,6 +144,11 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
       add('identity', model.documentPart, error instanceof Error ? error.message : String(error));
     }
   }
+  const changes = new Map(report.changes.map(item=>[item.part,item]));
+  report.parts = model.parts.map(({path,contentType})=>({
+    part:path,contentType,normalizedValues:changes.get(path)?.onOff??0,
+    disposition:blocked.has(path)?'blocked':changes.has(path)?'convert':'preserve',
+  }));
   report.ready = report.issueCount === 0;
   return { report, ...(report.ready ? { output } : {}) };
 }

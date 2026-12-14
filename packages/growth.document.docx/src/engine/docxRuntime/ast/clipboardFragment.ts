@@ -1,0 +1,78 @@
+// Domain data only. No document paths, relationship IDs, unrelated styles,
+// hidden text or raw XML should cross the local clipboard boundary.
+type Data=Record<string, any>;
+const limit=10_000_000;
+export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)=>Uint8Array) {
+  const {start,end}=range;
+  const {blocks,bookmarks,settings}=ast.word;
+  if(settings?.documentProtection?.enforcement||ast.word.trackChanges)return;
+  const first=blocks.findIndex((p:Data)=>p.id===start?.paragraphId&&p.type==='paragraph');
+  const last=blocks.findIndex((p:Data)=>p.id===end?.paragraphId&&p.type==='paragraph');
+  if(first<0||last<=first||last-first>128)return;
+  const selection=blocks.slice(first,last+1);
+  const indices=new Map<string,number>();
+  const paragraphs:Data[]=[],tables:Data[]=[],images:Data[]=[];
+  const styles=new Map<string,Data>((ast.word.styleSheet?.styles??[]).map((s:Data)=>[s.id,s]));
+  let size=0;
+  for(const block of selection){
+    if(block.type==='image'&&block.inParagraph)continue;
+    if(block.type==='table'){
+      const rows:string[][]=[];
+      for(const row of block.rows){
+        const cells:string[]=[];
+        for(const cell of row.cells){
+          const [p]=cell.blocks;
+          if(cell.colSpan>1||cell.verticalMerge||cell.blocks.length!==1||p.type!=='paragraph'||/[\n\t\r]/u.test(p.text)
+            ||p.runs.some((r:Data)=>r.hidden||r.image||r.revision||r.fieldId||r.math))return;
+          cells.push(p.text);
+        }
+        if(cells.length<2||rows.length&&rows[0]!.length!==cells.length)return;
+        rows.push(cells);
+      }
+      if(!rows.length||tables.at(-1)?.after===paragraphs.length-1)return;
+      tables.push({after:paragraphs.length-1,rows});
+      continue;
+    }
+    if(block.type!=='paragraph'||block.parentContentControlId)return;
+    const from=block.id===start.paragraphId?start.offset:0;
+    const to=block.id===end.paragraphId?end.offset:block.text.length;
+    if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<from||to>block.text.length)return;
+    let cursor=0;
+    const runs:Data[]=[];
+    for(const r of block.runs){
+      if(r.hidden||r.revision||r.fieldId||r.math||r.noteReference||r.ruby)return;
+      const at=cursor;
+      cursor+=r.text.length;
+      if(r.image&&at>=from&&(at<to||to===block.text.length&&block.id!==end.paragraphId)){
+        const image=r.image,path=image.resourceId;
+        const mimeType=ast.container.parts.find((part:Data)=>part.path===path)?.contentType;
+        if(!path||!['image/png','image/jpeg','image/gif'].includes(mimeType)||image.placement==='anchor')return;
+        const data=resource(path);
+        size+=data.length;
+        if(size>limit)return;
+        images.push({index:paragraphs.length,offset:at-from,base64:Buffer.from(data).toString('base64'),
+          mimeType,width:image.width,height:image.height,alt:image.alt});
+      }
+      if(at>=to||cursor<=from)continue;
+      const text=r.text.slice(Math.max(0,from-at),to-at);
+      if(!text)continue;
+      const format=Object.fromEntries(['bold','italic','fontFamily','fontSize','color','underlineStyle','strike','verticalAlign','characterSpacing']
+        .filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
+      const style=styles.get(r.styleId);
+      runs.push({text,format,href:r.href,...(style?.type==='character'?{named:{name:style.name,format:style.runFormat}}:{})});
+    }
+    indices.set(block.id,paragraphs.length);
+    paragraphs.push({runs,numberingId:block.numberingId,numberingLevel:block.numberingLevel,numberingDefinition:block.numberingDefinition});
+  }
+  const marks=[];
+  for(const b of bookmarks){
+    const begin=indices.get(b.startParagraphId),finish=indices.get(b.endParagraphId??b.startParagraphId);
+    if(begin===undefined||finish===undefined||begin===0&&b.startOffset<start.offset||
+       finish===paragraphs.length-1&&b.endOffset>end.offset)continue;
+    marks.push({name:b.name,begin,finish,start:b.startOffset-(begin===0?start.offset:0),end:b.endOffset-(finish===0?start.offset:0)});
+  }
+  if(!(tables.length||images.length||marks.length))return;
+  const result={paragraphs,tables,images,marks};
+  if(JSON.stringify(result).length>16_000_000)return;
+  return structuredClone(result);
+}

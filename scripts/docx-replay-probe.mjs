@@ -75,6 +75,8 @@ function verify(entry){
     check(actual.changed,'replay-noop');
     const applied=session.ast();
     mark('read');
+    row.legacyFallbackCount=session.state().legacyFallbackCount;
+    check(row.legacyFallbackCount===0,'unexpected-legacy-fallback');
     row.sameParts=isDeepStrictEqual([...actual.changedParts].sort(),[...receipt.changedParts].sort());
     row.sameSource=firstDifference(normalized(after.ast.word),normalized(applied.word));
     check(session.undo()&&session.ast()===originalAst,'undo');

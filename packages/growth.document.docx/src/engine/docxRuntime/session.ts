@@ -115,6 +115,9 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
   const lifetime = new AbortController();
   const childEditors=new Set<()=>void>();
   let plans = new WeakMap();
+  let layoutRequest: AbortController | undefined;
+  const layoutCounts={started:0,projected:0,published:0,cancelled:0};
+  const yieldLayout=()=>new Promise<void>(resolve=>setImmediate(resolve));
   function activeSignal(signal) {
     requireOpen();
     return signal ? AbortSignal.any([lifetime.signal,signal]) : lifetime.signal;
@@ -226,10 +229,14 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     if (local) {
       docxStage('native-operation',writeCommand.kind);
       docxStage('project-paragraph');
-      const result = { ...partChangeResult(command, [local.mainPart.path]), ...metadata, changed: true, ast: local };
+      const parts = [local.mainPart.path];
+      const result = command.kind === 'word.editTextSelection'
+        ? { ...metadata, changedParts: Object.freeze(parts), changed: true, ast: local }
+        : { ...partChangeResult(command, parts), ...metadata, changed: true, ast: local };
       return { ...working, ast: local, result: Object.freeze(result) };
     }
-    const edit = editDocxParts(working.ast, working.sourceEntries, writeCommand, options.clock, importCache);
+    const native = writeCommand.kind === 'word.insertDocumentContent' ? {...writeCommand, destination: filePath} : writeCommand;
+    const edit = editDocxParts(working.ast, working.sourceEntries, native, options.clock, importCache);
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
     const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts, working.ast.sourceMissingTargets, edit.embeddedWorkbooks, working.ast.sourceReferenceProblems);
     const result = { ...partChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
@@ -580,25 +587,57 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
     exportMailMerge(request, resourceUrlBuilder, signal) {
       requireOpen();
       if (encryptedSource) throw new Error('Export from an explicitly decrypted DOCX copy before merging recipients');
-      return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, signal, resourceUrlBuilder);
+      return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
     },
     previewMailMerge(request = {}, resourceUrlBuilder) {
       requireOpen();
       return projectWordMailMergeRecord(documentAst, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
     },
-    previewWordFieldLayout(command, resourceUrlBuilder) {
+    layoutStatus() {
+      return {...layoutCounts,pending:layoutRequest?1:0};
+    },
+    async scheduleWordFieldLayout(command, resourceUrlBuilder, signal) {
+      const caller=activeSignal(signal);
+      caller.throwIfAborted();
+      const expectedRevision=revision;
+      const next=new AbortController();
+      const active=AbortSignal.any([caller,next.signal]);
+      const input=structuredClone(command);
+      layoutRequest?.abort();
+      layoutRequest=next;
+      layoutCounts.started++;
+      try {
+        // Multiple pagination requests in a single turn only need one draft.
+        await yieldLayout();
+        active.throwIfAborted();
+        if(revision!==expectedRevision)throw conflict(expectedRevision);
+        layoutCounts.projected++;
+        const result=session.previewWordFieldLayout(input,resourceUrlBuilder,active);
+        await yieldLayout();
+        active.throwIfAborted();
+        if(revision!==expectedRevision)throw conflict(expectedRevision);
+        layoutCounts.published++;
+        return result;
+      } catch(error) {
+        if(active.aborted)layoutCounts.cancelled++;
+        throw error;
+      } finally {
+        if(layoutRequest===next)layoutRequest=undefined;
+      }
+    },
+    previewWordFieldLayout(command, resourceUrlBuilder, signal) {
       requireOpen();
       if (!command || !['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(command.kind)) {
         throw new Error('Select a DOCX pagination field or contents edit');
       }
       if (documentAst.container.signatureInspection.signatures.length) throw new Error('The signed DOCX must remain unchanged');
-      const preview = plan(command);
+      const preview = plan(command,{signal});
       try { return projectDocxDocumentAst(preview.ast(), filePath, resourceUrlBuilder) }
       finally { preview.discard() }
     },
     previewReferencedWord(request) {
       requireOpen();
-      const source = readWordReferencedDocument(documentAst, request);
+      const source = readWordReferencedDocument(documentAst, request, filePath);
       return projectDocxDocumentAst(source, request.sourceName, () => '');
     },
     reviewAst(reviewMode) {
@@ -715,6 +754,14 @@ function partChangeResult(command, changedParts) {
 }
 
 function mergeChangeResults(command, results) {
+  // A single text edit has no batch envelope or duplicate part/node IDs.
+  // Keep the same public receipt without allocating four flattened arrays.
+  const only = results[0];
+  if (command.kind === 'word.editTextSelection' && only.changed && only.changedParts.length === 1
+    && only.changedNodeIds?.length === 1 && !only.diagnostics) {
+    return Object.freeze({ changed: true, changedParts: only.changedParts, changedNodeIds: only.changedNodeIds,
+      structuralChanges: only.structuralChanges, positionChanges: Object.freeze(only.positionChanges), inverse: only.inverse });
+  }
   const changed = results.filter((result) => result.changed);
   const diagnostics = results.some(r => r.diagnostics?.length)
     ? { diagnostics: Object.freeze(results.flatMap(r => r.diagnostics ?? [])) } : {};

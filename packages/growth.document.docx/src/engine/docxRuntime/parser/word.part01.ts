@@ -1045,12 +1045,15 @@ export function inlineParagraphInput(source, paragraph) {
 }
 
 export function projectEditedInlineParagraph(source, input, propertiesChanged = false, literal) {
-    // A validated w:t edit in the only run cannot change its inherited
-    // properties. Read the new value back from the updated AST leaf.
+    // Reuse unchanged runs only when native and projected run boundaries
+    // matched one-for-one. Read the text from the new immutable AST leaf.
     if (literal && !propertiesChanged) {
         const [runIndex, textIndex, childIndex] = literal.path;
-        const text = source.children[runIndex].children[textIndex].children[childIndex].value;
-        const runs = [{ ...literal.run, text }];
+        const value = source.children[runIndex].children[textIndex].children[childIndex].value;
+        const { previous, runIndex: index, offset, limit } = literal;
+        const runs = [...previous.runs];
+        runs[index] = { ...runs[index], text: value };
+        const text = runs.length === 1 ? value : previous.text.slice(0,offset) + value + previous.text.slice(limit);
         inlineIds.set(source, input.id);
         bindParagraphInputs(runs, { source, input });
         return { runs, text };

@@ -17,7 +17,8 @@ import { createOoxmlPartLookup, readArchiveText, writeArchiveText, } from '@mokr
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { wordPicturePart, writeWordPictureCrop, writeWordPictureStyle } from '../../wordPictures.js';
 import { patchWordAnchorOptions, reorderWordDrawingLayer } from './wordAnchorEditing.js';
-import { setWordShapeAdjustment, setWordShapePathPoint } from './wordShapeAdjustment.js';
+import { checkDrawingLocks } from './wordShapeGrouping.js';
+import { setWordShapeAdjustment, setWordShapePathPoint, setWordShapeOutline } from './wordShapeAdjustment.js';
 import { normalizeWordDocumentGrid } from './wordDocumentGrid.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
 import { formatWordRunRange } from './runFormatting.js';
@@ -1153,9 +1154,16 @@ function patchWordImageProperties(entries, documentPartPath, context, command) {
     }
     const standalone = descendantElementsByLocalName(placement, 'graphicData')[0]?.children
         .find(node => node.kind === 'element' && ['wsp', 'sp'].includes(node.name.localName));
+    const operations=[];
+    if(command.width!==undefined||command.height!==undefined)operations.push('noResize');
+    if(command.rotation!==undefined)operations.push('noRot');
+    if(command.horizontalOffset!==undefined||command.verticalOffset!==undefined||command.placement!==undefined)operations.push('noMove');
+    if(!standalone && operations.length)checkDrawingLocks(placement,operations);
+    if(command.shapeOutline!==undefined)setWordShapeOutline(standalone,command.shapeOutline);
     const locks = standalone ? descendantElementsByLocalName(standalone, 'spLocks') : [];
     const locked = name => locks.some(node => ['1', 'true'].includes(getOoxmlAttribute(node, undefined, name)));
     if ((command.width !== undefined || command.height !== undefined) && locked('noResize')) throw new Error('This Word shape cannot be resized');
+    if (operations.includes('noMove') && locked('noMove')) throw new Error('This Word shape cannot be moved');
     if (command.rotation !== undefined && locked('noRot')) throw new Error('This Word shape cannot be rotated');
     const requestedPlacement = command.placement
         ?? (command.wrap !== undefined || command.behindText !== undefined || placement.name.localName === 'anchor' ? 'floating' : 'inline');

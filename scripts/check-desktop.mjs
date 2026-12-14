@@ -179,6 +179,23 @@ try {
       coreFloatClearance: ['./check-docx-flow-metrics-desktop.mjs','gridFiles','checkFloatClearance'],
       coreBookTargets: ['./check-docx-anchor-layout-desktop.mjs','bookFiles','checkBookTargets'],
       coreReturnToBody: ['./check-docx-anchor-layout-desktop.mjs','storyFiles','checkReturnToBody'],
+      coreLines: ['./check-docx-core-surfaces-desktop.mjs','lineFiles','checkMargins'],
+      coreFrames: ['./check-docx-core-surfaces-desktop.mjs','frameFiles','checkFrames'],
+      coreLegacyFlags: ['./check-docx-core-surfaces-desktop.mjs','flagFiles','checkCompatibility'],
+      coreFormula: ['./check-docx-core-surfaces-desktop.mjs','formulaFiles','checkFormula'],
+      coreJobRange: ['./check-docx-jobs-desktop.mjs','rangeFiles','checkRange'],
+      coreJobBooklet: ['./check-docx-jobs-desktop.mjs','bookletFiles','checkBooklet'],
+      coreJobReview: ['./check-docx-jobs-desktop.mjs','reviewFiles','checkReview'],
+      coreJobDevice: ['./check-docx-jobs-desktop.mjs','deviceFiles','checkDevice'],
+      coreTransfer: ['./check-docx-core-surfaces-desktop.mjs','clipFiles','checkTransfer'],
+      coreStoryChain: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','checkChain'],
+      coreSpoken: ['./check-docx-core-surfaces-desktop.mjs','orderFiles','checkSpoken'],
+      coreCellEdges: ['./check-docx-core-surfaces-desktop.mjs','edgeFiles','checkEdges'],
+      coreVertical: ['./check-docx-core-surfaces-desktop.mjs','chainFiles','checkVertical'],
+      coreComposite: ['./check-docx-core-surfaces-desktop.mjs','compositeFiles','checkComposite'],
+      coreMatrix: ['./check-docx-reference-matrix-desktop.mjs','matrixFiles','checkMatrix'],
+      coreContentsWidth: ['./check-docx-reference-matrix-desktop.mjs','contentsFiles','checkContentsWidth'],
+      coreWindowCycles: ['./check-docx-reference-matrix-desktop.mjs','cycleFiles','checkWindowCycles'],
       coreTableZoom: ['./check-docx-visual-desktop.mjs','paperTableHandleFixtures','checkDocxCoreTableZoom'],
       corePageAssets: ['./check-docx-paper-assets-desktop.mjs','pageAssetFixtures','checkDocxPageAssets'],
       coreImposition: ['./check-docx-paper-assets-desktop.mjs','impositionFixtures','checkDocxImposition'],
@@ -1207,7 +1224,11 @@ try {
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
   const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
-  if (!bundled) args.push(app);
+  if (docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO.startsWith('coreJob')) {
+    assert.ok(!bundled,'Print capture requires an isolated test launcher');
+    environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
+    args.push(resolve('scripts/docx-capture-main.cjs'));
+  } else if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
     const keys = ['MOKREW_DEFAULT_WORKSPACE_DIR','MOKREW_DATA_DIR','MOKREW_RUNTIME_URL','MOKREW_RUNTIME_TOKEN'];

@@ -7,6 +7,31 @@ const drawingNamespaces = new Set([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.st
 const attr = (node, name) => getOoxmlAttribute(node, undefined, name);
 const editableSteps = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
 
+export function setWordShapeOutline(shape, line) {
+  const properties=shape && childOoxmlElements(shape,undefined,'spPr')[0];
+  const geom=properties && childOoxmlElements(properties).find(item=>drawingNamespaces.has(item.name.namespaceUri));
+  if (!geom || !line || (line.width===undefined && line.color===undefined))
+    throw new Error('请选择具有原生轮廓的单个图形');
+  const ns=geom.name.namespaceUri;
+  const node=(name,attrs=[],children=[])=>ooxmlElement(ooxmlName(geom.name.prefix,name,ns),attrs,children);
+  let edge=childOoxmlElements(properties,ns,'ln')[0];
+  if(!edge){
+    edge=node('ln');
+    const index=properties.children.findIndex(child=>child.kind==='element' && ['effectLst','effectDag','scene3d','sp3d','extLst'].includes(child.name.localName));
+    properties.children.splice(index<0?properties.children.length:index,0,edge);
+  }
+  if(line.width!==undefined){
+    if(!Number.isFinite(line.width)||line.width<=0||line.width>1584)throw new RangeError('Invalid shape outline width');
+    setOoxmlAttribute(edge,ooxmlName('','w',''),String(Math.round(line.width*12700)));
+  }
+  if(line.color!==undefined){
+    if(typeof line.color!=='string'||!/^#[0-9a-f]{6}$/iu.test(line.color))throw new TypeError('Invalid shape outline color');
+    edge.children=edge.children.filter(c=>c.kind!=='element'||c.name.namespaceUri!==ns||
+      !['solidFill','noFill','gradFill','pattFill'].includes(c.name.localName));
+    edge.children.unshift(node('solidFill',[],[node('srgbClr',[{name:ooxmlName('','val',''),value:line.color.slice(1).toUpperCase()}])]));
+  }
+}
+
 export function setWordShapePathPoint(context, drawing, edit) {
   const { path, step, point, x, y } = edit ?? {};
   if (![path, step, point].every(index => Number.isSafeInteger(index) && index >= 0)
