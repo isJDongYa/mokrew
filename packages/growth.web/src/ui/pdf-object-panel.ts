@@ -95,7 +95,7 @@ export function mountPdfObjectPanel(app:Workbench,parent:HTMLElement,options:{
       const row=button(caption,()=>options.select(item.key),undefined,'pdf-object-row');
       row.dataset.pdfObjectKey=item.key;
       if (item.key===options.current) row.setAttribute('aria-current','true');
-      const editable=kind==='image' ? Boolean(object(item.value.editTarget).nodeId)
+      const editable=kind==='image' ? Boolean(object(item.value.editTarget ?? item.value.replacementTarget).nodeId)
         : kind==='form' ? item.value.editableFill===true : item.value.vectorLayer===true && !item.clips.length;
       const shared=resourceCounts.get(resourceKey(item)) ?? 1;
       const scope=shared<=1 ? '' : kind==='image' ? local('本页共用图片资源 · '+shared+' 个实例','Shared image resource · '+shared+' instances on this page')

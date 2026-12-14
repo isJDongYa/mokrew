@@ -86,10 +86,12 @@ type ActiveEdit = Entry & {
 };
 
 const nativeEditNotices = new Map<unknown, Caption>([
+  ['shaped-cluster', ['请选择整段文字，使用「用替换字体编辑」重新排版。','Select the whole run and use Edit with a replacement font to reshape it.']],
   ['text-clip', ['此文字定义页面剪裁范围，需保留原字形。', 'This text defines a clipping region and requires its original glyphs.']],
   ['invisible', ['此段为不可见文字。', 'This is an invisible text run.']],
-  ['vertical', ['此段使用原生竖排字形。', 'This text uses native vertical glyph placement.']],
+  ['vertical', ['此竖排编码或推进方向无法可靠回写。请保留原列。', 'This vertical encoding or advance cannot be written back reliably.']],
   ['type3', ['此段使用 Type 3 字形，可通过「编辑选中文字」保留原字体进行修改。', 'This run uses Type 3 glyphs. Edit selected text to keep the original font.']],
+  ['conflicting-map', ['同一字符代码存在不同的 Unicode 映射，无法可靠修改。','Conflicting Unicode mappings prevent reliable editing.']],
   ['unmapped', ['部分字形缺少可靠的 Unicode 映射。', 'Some glyphs lack a reliable Unicode mapping.']],
   ['ligature', ['此段含多个字符共用的连字字形。', 'Some characters share a single ligature glyph.']],
   ['form-content', ['文字位于 Form XObject 中，可按当前实例选择或查找。', 'Text inside a Form XObject can be selected or found in this instance.']],
@@ -262,6 +264,7 @@ export function createPdfInlineTextEditor(options: {
   }
 
   function moveCaret(edit:ActiveEdit,event:KeyboardEvent): boolean {
+    if(edit.run?.writingMode===1)return false;
     if (!(edit.input instanceof HTMLTextAreaElement) || event.ctrlKey || event.metaKey || event.altKey
       || !['ArrowUp','ArrowDown','Home','End'].includes(event.key)) return false;
     const layout=currentLayout(edit);
@@ -297,7 +300,7 @@ export function createPdfInlineTextEditor(options: {
   function paintSelection(edit: ActiveEdit): void {
     const input = edit.input;
     const start = input.selectionStart, end = input.selectionEnd;
-    const projectCaret=start===end && (rightToLeft.test(input.value) || !!edit.runs || !!edit.addition || input.value.includes('\n'));
+    const projectCaret=start===end && (edit.run?.writingMode===1 || rightToLeft.test(input.value) || !!edit.runs || !!edit.addition || input.value.includes('\n'));
     const layout = start!==null && end!==null && (start<end || projectCaret) ? currentLayout(edit) : undefined;
     edit.selectionPaint?.remove();
     edit.selectionPaint=undefined;
@@ -311,6 +314,28 @@ export function createPdfInlineTextEditor(options: {
     layer.setAttribute('preserveAspectRatio','none');
     layer.setAttribute('aria-hidden','true');
     for (const {item,start:offset} of layout.runs) {
+      if(item.writingMode===1 && Array.isArray(item.verticalGlyphs)) {
+        for(const {start:first,end:last,points} of item.verticalGlyphs) {
+          if(!Array.isArray(points)||points.length!==8||!points.every(Number.isFinite))continue;
+          if(projectCaret) {
+            const edge=start===offset+first ? 0 : start===offset+last && last===String(item.text).length ? 4 : -1;
+            if(edge<0)continue;
+            const line=document.createElementNS(namespace,'line');
+            line.classList.add('pdf-inline-caret');
+            line.setAttribute('vector-effect','non-scaling-stroke');
+            line.setAttribute('x1',String(points[edge]));
+            line.setAttribute('y1',String(layout.height-points[edge+1]));
+            line.setAttribute('x2',String(points[edge+2]));
+            line.setAttribute('y2',String(layout.height-points[edge+3]));
+            layer.append(line);
+          } else if(start<offset+last && end>offset+first) {
+            const shape=document.createElementNS(namespace,'polygon');
+            shape.setAttribute('points',[0,2,4,6].map(i=>points[i]+','+(layout.height-points[i+1])).join(' '));
+            layer.append(shape);
+          }
+        }
+        continue;
+      }
       if (projectCaret && typeof item.text==='string' && start>=offset && start<=offset+item.text.length) {
         const quad=pdfTextMarkupQuad(item,0,item.text.length);
         const advances=Array.isArray(item.advances) ? item.advances : [];
@@ -351,6 +376,7 @@ export function createPdfInlineTextEditor(options: {
     stopPreview(edit);
     paintSelection(edit);
     if (!isChanged(edit)) {
+      if(edit.run?.writingMode===1)edit.frame.style.height=edit.anchor.style.height;
       edit.preview?.remove();
       edit.preview = undefined;
       delete edit.frame.dataset.pdfUnprojected;
@@ -371,6 +397,18 @@ export function createPdfInlineTextEditor(options: {
         edit.preview = canvas;
         edit.projectedPage=page;
         edit.projectedText=text;
+        if(edit.run?.writingMode===1) {
+          const layout=currentLayout(edit);
+          const item=layout?.runs[0]?.item;
+          if(layout && Array.isArray(item?.verticalGlyphs)){
+            let top=-Infinity,bottom=Infinity;
+            for(const {points} of item.verticalGlyphs)for(let i=1;i<points.length;i+=2){
+              top=Math.max(top,points[i]);
+              bottom=Math.min(bottom,points[i]);
+            }
+            if (top>bottom)edit.frame.style.height=(top-bottom)/layout.height*100+'%';
+          }
+        }
         delete edit.frame.dataset.pdfUnprojected;
         paintSelection(edit);
       } catch (error) {
@@ -496,6 +534,12 @@ export function createPdfInlineTextEditor(options: {
     }
     if (entry.block && entry.block.text === entry.run?.text && !entry.block.constrainedWidth) {
       frame.dataset.pdfSingleNativeRun = '';
+    }
+    if(entry.run?.writingMode===1) {
+      frame.dataset.pdfVerticalEditor='';
+      frame.style.width=entry.anchor.style.width;
+      frame.style.height=entry.anchor.style.height;
+      frame.style.minInlineSize='0';
     }
     input.className = 'pdf-inline-text-input';
     input.setAttribute('aria-label', label);

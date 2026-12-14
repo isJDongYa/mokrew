@@ -18,6 +18,13 @@ const picker='.path-picker[open]';
 export const pdfImeFixtures=[file];
 export const pdfToolbarImeFixtures=[file,'pdf-01-operations-report.pdf'];
 const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+function worktreeIdentity(){
+  const root=process.env.MOKREW_DOCUMENT_TREE??'dist/tree';
+  const tree=sha256(readFileSync(join(root,'tree-lock.json')));
+  assert.equal(tree,readFileSync(join(root,'tree-lock.sha256'),'utf8').trim());
+  const module=sha256(readFileSync(join(root,'node_modules/@mokrew/growth.web/dist/ui/pdf-embedded-font.js')));
+  return {tree,module};
+}
 
 async function useMacInput(executable,pid,run) {
   const child=spawn(executable,[String(pid)],{stdio:['pipe','pipe','pipe']});
@@ -166,6 +173,32 @@ async function chooseInputMenu(source) {
   return (await systemEvents('/usr/bin/osascript',['-e',script,source],{timeout:8000})).stdout.trim();
 }
 
+// Observe the public tool at the exact UI checkpoints. The IME draft
+// belongs to the renderer and cannot become part of an agent response.
+async function witnessIme(context) {
+  if(process.env.MOKREW_PDF_CORE_WITNESS!=='1')return async()=>{};
+  const {owner,tool}=await import('./check-pdf-core-metrics-desktop.mjs');
+  await owner(context);
+  const rows=[];
+  return async(label,expected)=>{
+    const id=await context.activeDocument();
+    const {content}=await tool(context,'document_read',{id,pdf:{scope:'text',page:1,order:'drawing'}});
+    const text=content.items.map(run=>run.text).join('');
+    const {cursor,dirty}=await context.host.runtime.dispatch('document.status',{id});
+    assert.equal(text,expected,label);
+    rows.push({label,id,revision:content.revision,cursor,dirty,text});
+    if(context.savedChecklistSamples)writeFileSync(join(context.savedChecklistSamples,'ime-ast.json'),JSON.stringify(rows,null,2));
+  };
+}
+async function witnessHistory(context,witness,before,after) {
+  if(process.env.MOKREW_PDF_CORE_WITNESS!=='1')return;
+  const id=await context.activeDocument();
+  for(const direction of ['undo','redo']){
+    await context.host.runtime.dispatch('document.command',{id,workspace:context.workspace.id,session:context.firstChat.id,direction});
+    await witness(direction,direction==='undo'?before:after);
+  }
+}
+
 export async function checkPdfImeDesktop(context) {
   const {activeDocument,call,desktopPid,evaluate,hit,host,mediaFixture,openOffice,passed,project,
     reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}=context;
@@ -187,6 +220,7 @@ export async function checkPdfImeDesktop(context) {
   const beforeCursor=async()=>(await state('status')).cursor;
   const nativeText=async()=>(await state('preview')).content.pages[0].textItems.map(run=>run.text).join('');
   await resize(1440,950);
+  const witnessAst=await witnessIme(context);
   await openOffice(file,canvas);
   await hit('enter the PDF editor','button.document-mode[aria-label="编辑"]');
   await hit('open PDF text controls',ribbon+' [role=tab][aria-label="编辑"]');
@@ -263,6 +297,7 @@ export async function checkPdfImeDesktop(context) {
     }
     assert.equal(await beforeCursor(),cursor);
     assert.equal(await nativeText(),originalText);
+    await witnessAst('preedit',originalText);
     await input('cancel');
     try {
       await until(()=>evaluate(`(${Boolean(replay) || transactionReplay} || pdfImeEvidence.some(item=>item.type==='keydown' && item.key==='Escape' && item.trusted && item.composing))
@@ -275,7 +310,16 @@ export async function checkPdfImeDesktop(context) {
     }
     assert.equal(await beforeCursor(),cursor);
     assert.equal(await nativeText(),originalText);
+    await witnessAst('cancel',originalText);
     await shot(capture+'-cancel');
+    if(!replay && !transactionReplay && savedChecklistSamples && process.env.MOKREW_PDF_MACOS_IME_HELPER){
+      const state=await evaluate('({domEvents:pdfImeEvidence,editorValueAfterEscape:'+ui(editor)+
+        '.value,editorStillFocusedAfterEscape:document.activeElement==='+ui(editor)+'})');
+      assert.equal(state.editorStillFocusedAfterEscape,true);
+      mkdirSync(savedChecklistSamples,{recursive:true});
+      writeFileSync(join(savedChecklistSamples,'mac-pinyin-worktree-witness.json'),
+        JSON.stringify({method:'mac-pinyin',fixtureSha256:sha256(original),...worktreeIdentity(),...state},null,2));
+    }
     if(cancelOnly){
       evidence=await evaluate('pdfImeEvidence');
       return;
@@ -293,6 +337,7 @@ export async function checkPdfImeDesktop(context) {
     assert.equal(await beforeCursor(),cursor);
     assert.equal(await nativeText(),originalText);
     evidence=await evaluate('pdfImeEvidence');
+    await witnessAst('candidate',originalText);
     await shot(capture+'-confirm');
   };
   let restoredInputSource;
@@ -343,6 +388,9 @@ export async function checkPdfImeDesktop(context) {
   await hit('commit the confirmed composition as one native PDF transaction',apply+':not(:disabled)');
   await until(async()=>await nativeText()===committedText,'render the confirmed Chinese PDF text');
   assert.equal(await beforeCursor(),cursor+1);
+  await witnessAst('commit',committedText);
+  await witnessHistory(context,witnessAst,originalText,committedText);
+  assert.deepEqual(readFileSync(source),original);
   await saveDocument();
   const bytes=readFileSync(source);
   assert.deepEqual(bytes.subarray(0,original.length),original);
@@ -356,13 +404,14 @@ export async function checkPdfImeDesktop(context) {
     writeFileSync(join(savedChecklistSamples,'pdf-87-'+method+'-trusted-events.json'),
       JSON.stringify({method,restoredInputSource,cursor,events:evidence},null,2)+'\n');
   }
+  await witnessAst('reopen',committedText);
   await shot(capture+'-reopened');
-  if (context.inlineIme) await checkInlineComposition(context, helper, source, committedText);
+  if (context.inlineIme) await checkInlineComposition(context, helper, source, committedText,witnessAst);
   if(transactionReplay) console.log('Chromium composition confirmation produced one native PDF transaction and reopened successfully');
   else passed('PDF-E015','PDF-E016');
 }
 
-async function checkInlineComposition(context, helper, source, previousText) {
+async function checkInlineComposition(context, helper, source, previousText,witnessAst) {
   const { activeDocument, call, desktopPid, evaluate, hit, host, reopenSavedOffice, savedChecklistSamples,
     saveDocument, shot, ui, until } = context;
   const inline = '.pdf-stage[data-page="1"] .pdf-inline-text-input';
@@ -446,10 +495,12 @@ async function checkInlineComposition(context, helper, source, previousText) {
       await nativeShot('first');
     }
     assert.equal((await status()).cursor, baseline);
+    await witnessAst('inline-preedit',previousText);
     await method('cancel');
     await until(() => evaluate(`document.activeElement === ${ui(inline)} && ${ui(inline)}.value === ${JSON.stringify(inputValue)}`),
       'cancel native Pinyin and keep the PDF caret in its input');
     assert.equal(await native(), previousText);
+    await witnessAst('inline-cancel',previousText);
     if(measure) {
       await evaluate(`${ui(inline)}.setSelectionRange(1,1)`);
       geometry.moved=JSON.parse(await method('geometry'));
@@ -464,6 +515,7 @@ async function checkInlineComposition(context, helper, source, previousText) {
     await method('confirm');
     await until(() => evaluate(`${ui(inline)}?.value.includes('中文中文')`), 'confirm a new Chinese word at the original page caret');
     await until(() => evaluate('Boolean(document.querySelector(".pdf-inline-page-preview"))'), 'paint the native Chinese glyphs before committing');
+    await witnessAst('inline-candidate',previousText);
     await shot('pdf-inline-native-ime-candidate-confirmed');
   });
   assert.equal((await status()).cursor, baseline);
@@ -478,6 +530,8 @@ async function checkInlineComposition(context, helper, source, previousText) {
       issue:document.querySelector('.pdf-inline-text-error:not([hidden])')?.textContent })`);
     throw new Error(error.message + ' ' + JSON.stringify({ state, cursor:(await status()).cursor, native:await native(), changed }), { cause:error });
   });
+  await witnessAst('inline-commit',changed);
+  await witnessHistory(context,witnessAst,previousText,changed);
   await saveDocument();
   if (savedChecklistSamples) {
     copyFileSync(source, join(savedChecklistSamples, 'pdf-87-native-inline-ime-saved.pdf'));
@@ -486,6 +540,7 @@ async function checkInlineComposition(context, helper, source, previousText) {
   }
   await reopenSavedOffice(file, canvas);
   assert.equal(await native(), changed);
+  await witnessAst('inline-reopen',changed);
   await shot('pdf-inline-native-ime-reopened');
 }
 
@@ -498,10 +553,18 @@ export async function checkPdfImeCancellationReplay(context) {
   const witness=JSON.parse(readFileSync(path,'utf8'));
   const originals=process.env.MOKREW_PDF_MAC_CANCEL_APP;
   const candidate=process.env.MOKREW_PDF_MAC_CANCEL_REPLAY_APP;
-  assert.ok(originals && candidate);
-  const modules='Contents/Resources/app/node_modules/@mokrew/growth.web/dist/ui/pdf-embedded-font.js';
-  assert.equal(sha256(readFileSync(join(originals,'Contents/_CodeSignature/CodeResources'))),witness.bundleCodeResourcesSha256);
-  assert.deepEqual(readFileSync(join(originals,modules)),readFileSync(join(candidate,modules)));
+  if(witness.method==='mac-pinyin' && !originals && !candidate){
+    // Independent worktrees run the locked tree directly. Require the exact
+    // executed build, module, fixture and captured native cancellation events.
+    assert.deepEqual({tree:witness.tree,module:witness.module},worktreeIdentity());
+    assert.equal(readFileSync(join(path,'../exit-status.txt'),'utf8').trim(),'macIme 0');
+    assert.equal(readFileSync(join(path,'../build.sha256'),'utf8').trim(),witness.tree);
+  }else{
+    assert.ok(originals && candidate);
+    const modules='Contents/Resources/app/node_modules/@mokrew/growth.web/dist/ui/pdf-embedded-font.js';
+    assert.equal(sha256(readFileSync(join(originals,'Contents/_CodeSignature/CodeResources'))),witness.bundleCodeResourcesSha256);
+    assert.deepEqual(readFileSync(join(originals,modules)),readFileSync(join(candidate,modules)));
+  }
   assert.equal(witness.editorValueAfterEscape,'RED TIDE');
   assert.equal(witness.editorStillFocusedAfterEscape,true);
   assert.ok(witness.domEvents.some(event=>event.key==='Escape' && event.trusted && event.composing));

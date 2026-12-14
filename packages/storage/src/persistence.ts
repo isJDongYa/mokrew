@@ -116,6 +116,8 @@ function diff(previous: Rows, next: Rows): Change {
 function project(state: State): Databases {
   const databases: Databases = new Map([[global, new Map()]]);
   const sessions = new Map(state.sessions.map(session => [session.id, session]));
+  const protectedPdfIds=new Set(state.documents?.filter(doc=>doc.format==='pdf' &&
+    (doc.password || doc.pdfCertificateSession || doc.protectedHistory)).map(doc=>doc.id));
   const workspaceIds = new Set(state.workspaces.map(workspace => workspace.id));
   const sessionWorkspace = (id?: string) => {
     const session = id ? sessions.get(id) : undefined;
@@ -152,11 +154,11 @@ function project(state: State): Databases {
     const database = sessionWorkspace(session.id);
     add(database, 'sessions', session.id, packSession(session, storeContent), index, session.parentId);
     if (database) add(global, 'session-route', session.id, database);
-    turns.forEach((turn, position) => add(database, 'turns', turn.id, packTurn(turn, storeContent), position, session.id));
+    turns.forEach((turn, position) => add(database, 'turns', turn.id, packTurn(turn, storeContent, protectedPdfIds), position, session.id));
   });
   receipts.forEach((row, i) => add(sessionWorkspace(row.sessionId), 'receipts', row.requestId, row, i));
   effects.forEach((row, i) => add(sessionWorkspace(row.sessionId), 'effects', row.sessionId + ':' + row.turnId + ':' + row.callId,
-    packEffect(row, storeContent), i));
+    packEffect(row, storeContent, protectedPdfIds), i));
   drafts.forEach((row, i) => {
     const workspace = row.kind === 'settings'
       ? (row.target === 'runtime' ? undefined : row.target)

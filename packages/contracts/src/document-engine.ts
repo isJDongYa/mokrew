@@ -14,6 +14,8 @@ export interface OpenDocument {
   bytes: Uint8Array;
   password?: string;
   modifyPassword?: string;
+  /** A replaced PDF source starts a new AST lineage within the same open tab. */
+  pdfInstance?: string;
   pdfRecipient?: { bundle: Uint8Array; password: string };
   pdfExternalXrefFiles?: ReadonlyMap<string, Uint8Array>;
   history: readonly DocumentFields[];
@@ -32,7 +34,7 @@ export interface DocumentEngine {
   serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array>;
   asset(id: string, resource: string): Promise<DocumentAsset | undefined>;
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset>;
-  saved(id: string): void;
+  saved(id: string, pdfCursor?: number): void;
   close(id: string): void;
 }
 export const documentEngine = (format: Format) => trait<DocumentEngine>('mokrew.document.engine.' + format, 'mixed',
@@ -60,8 +62,14 @@ export interface CreatePptxEngine {
 }
 export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-pptx', 'call', 'createBlankPptx');
 
-export interface CreatePdfEngine { createBlankPdf(): Uint8Array }
-export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf');
+export interface CreatePdfEngine {
+  createBlankPdf(): Uint8Array;
+  createPdfFromTemplate(source: Uint8Array | undefined, previewOnly: boolean): {
+    structure: { root: string; pages: { mediaBox: number[]; cropBox: number[]; resources: string[]; rotation: number; userUnit: number }[] };
+    bytes?: Uint8Array;
+  };
+}
+export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf', 'createPdfFromTemplate');
 
 export type PrintedPage = { label: string; width: number; height: number };
 export interface PrintPdfEngine {
@@ -79,6 +87,7 @@ export interface PdfReadAccess {
   print: boolean;
   printHigh: boolean;
   copy: boolean;
+  assistive?: boolean;
   modify: boolean;
   annotate: boolean;
   form: boolean;
@@ -105,7 +114,7 @@ export interface PdfCertificateProtectionSettings extends PdfProtectionBase {
 export type PdfProtectionSettings = PdfPasswordProtectionSettings | PdfCertificateProtectionSettings;
 
 export interface PdfProtectionEngine {
-  protectPdf(input: Uint8Array, settings: PdfProtectionSettings): Uint8Array | Promise<Uint8Array>;
+  protectPdf(documentId: string, settings: PdfProtectionSettings): Uint8Array | Promise<Uint8Array>;
 }
 
 export const pdfProtectionEngine = trait<PdfProtectionEngine>('mokrew.document.protect-pdf', 'call', 'protectPdf');
@@ -120,6 +129,7 @@ export interface PdfSigningIdentity {
 }
 
 export interface PdfSigningTargets {
+  source?: {revision:number; dirty:boolean; sha256:string; size:number};
   fields: { id: string; label: string; staticDocumentCheck?: boolean; seed?: {
     reasons?: string[];
     certification?: 0 | 1 | 2 | 3;

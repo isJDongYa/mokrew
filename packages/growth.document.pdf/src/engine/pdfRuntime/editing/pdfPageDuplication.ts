@@ -58,7 +58,11 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
             const value = pendingValue(annotation);
             validateDuplicatableAnnotation(value);
             const clonedRef = nextRef();
-            annotationMap.set(objectKey(annotation.objectNumber, annotation.generationNumber), clonedRef);
+            const id=objectKey(annotation.objectNumber,annotation.generationNumber);
+            if (annotationMap.has(id)) throw new Error('同一批注重复挂载，无法确认副本归属。');
+            if (value.entries.P!==undefined && !sameRef(value.entries.P,sourcePage.pageRef))
+                throw new Error('批注的页面引用与当前页不一致。');
+            annotationMap.set(id, clonedRef);
             return { value, clonedRef };
         });
         const remap = (value) => {
@@ -72,7 +76,23 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
             }
             return value;
         };
-        for (const annotation of annotations) addObject(annotation.clonedRef, remap(annotation.value));
+        // Explicit self-links travel with the clone even when the action or
+        // destination is indirect. Named destinations retain their document scope.
+        const destination=(value)=>{
+            const array=isPdfRef(value)?pendingValue(value):value;
+            return Array.isArray(array) && sameRef(array[0],sourcePage.pageRef)?remap(array):value;
+        };
+        for (const annotation of annotations) {
+            const original=annotation.value.entries;
+            const copy={...remap(annotation.value).entries,P:pageRef};
+            if (original.Dest!==undefined) copy.Dest=destination(original.Dest);
+            const action=isPdfRef(original.A)?pendingValue(original.A):original.A;
+            if (isPdfDict(action) && action.entries.S?.value==='GoTo') {
+                const target=destination(action.entries.D);
+                if(target!==action.entries.D) copy.A=dict({...remap(action).entries,D:target});
+            }
+            addObject(annotation.clonedRef, dict(copy));
+        }
         entries.Annots = annotations.map(({ clonedRef }) => clonedRef);
     }
     else {

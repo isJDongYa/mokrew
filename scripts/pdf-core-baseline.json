@@ -1,0 +1,608 @@
+{
+  "reference": "pikepdf attempt_recovery=False",
+  "count": 80,
+  "cases": [
+    {
+      "name": "comparison-29-shared-form-jpeg-and-packed-samples.pdf",
+      "sha256": "74ad6c668e6fa8191f3f1b3ef75973d45e4a484f78b92673008c6f7ea5f9fe93",
+      "expected": "open",
+      "pages": 5
+    },
+    {
+      "name": "comparison-30-certified-and-approved.pdf",
+      "sha256": "6f5be4327dfc2033b6d87b790ca2f73d3ed2856b3dcfc5f77417d89a72a269cc",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "comparison-30-certified-no-changes.pdf",
+      "sha256": "5fc080a58b2f5a7dfb4133f0dd6f0076a0e914a3315743d2c9fd15ec153232d7",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "comparison-38-certified-with-later-annotation.pdf",
+      "sha256": "8d5954e763a6185226201169cbcb754ec79b3087c826a2ebad644c76d9f4a583",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "comparison-38-certified-with-later-page-content.pdf",
+      "sha256": "07a4556483e3cce709983268e13b9bd633b853d886c5a90ff4294ed3a04ddc11",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "comparison-39-malformed-graphics-operators.pdf",
+      "sha256": "8cb207ef0c5bbb1ca174f16e9efda860f03347ac6a2dc40f553174ab9416d401",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-01-operations-report.pdf",
+      "sha256": "e90156aea5d7c478ad6259a1354681e261ae578b188eb7c9b4608410b9ff52ea",
+      "expected": "open",
+      "pages": 10
+    },
+    {
+      "name": "pdf-02-page-boxes-rotation-labels.pdf",
+      "sha256": "25caac69c2c7ca8c1188e23416c03cda539fc326e87f5f7ab4ecc8992b9e59d2",
+      "expected": "open",
+      "pages": 4
+    },
+    {
+      "name": "pdf-05-image-only-ocr.pdf",
+      "sha256": "265014868941395d3b07cc5d47635e3695afcc79e9062d35acddd375d1743f1a",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-07-long-document-search.pdf",
+      "sha256": "2c45a934e26f960e997fd55fa0dddfc20a80e2e3f363f0903f84b2a891350b99",
+      "expected": "open",
+      "pages": 48
+    },
+    {
+      "name": "pdf-08-tagged-incremental.pdf",
+      "sha256": "cc728118eca3df11c74fb3a529df1e179117e1d91340cbbaadca03c18de6d352",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-09-page-organization.pdf",
+      "sha256": "a78cfc8d778bbd8c48da430e41d79f77a6fc22cc49c95cee0f3d96b7f4652658",
+      "expected": "open",
+      "pages": 6
+    },
+    {
+      "name": "pdf-14-form-tree-and-validation.pdf",
+      "sha256": "c72cb72a342494e3b2c623eb0d74f298f1375b9da86c070c189e76d393812b32",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-17-field-data-and-flatten.pdf",
+      "sha256": "32ecb286786fd404dcd816871d6099a3c43b352e3285a84df9e041393be603e5",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-18-annotation-review-and-measurement.pdf",
+      "sha256": "9a5f23eeab695e35efcb5e648d80aaca65f43494d22420c3881eb126a1c17301",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-20-scanned-registration-and-ocr.pdf",
+      "sha256": "4529a541b01fad73e82a8b1c244c436fc04240f953c9ad459515cd82d0a794ee",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-21-scan-adjustments-and-export.pdf",
+      "sha256": "9e0edc5d9d002eac57a1602df163065ecb689264516400d600808b48ff06a0df",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-22-berth-intake-original.pdf",
+      "sha256": "d6cdc2df7d59e21b777290fb0b990ec89022da2b0c2eb045bcffd2b09337b307",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-23-mixed-scan-image-reference.pdf",
+      "sha256": "035d6c1628bf7c4407e591286f11e9f206d0524bbefa23323d1a738c9f81a648",
+      "expected": "open",
+      "pages": 4
+    },
+    {
+      "name": "pdf-24-editable-scan-register.pdf",
+      "sha256": "3bb894bebb2c190abe893a086ff1db0753988df325ea9c64c764fd42b47b72d8",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-25-release-review-redaction-marks.pdf",
+      "sha256": "c9ab39629e1c2baadc3b5711add9393b656b988667232c2859c69682ae89fe1f",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-26-native-removal-and-revisions.pdf",
+      "sha256": "0ee86612a0c0a89abe81be792a9aa3c3b6a988c1cd5247dcfd14beb0585abd55",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-27-rotated-text-and-native-ocr-redaction.pdf",
+      "sha256": "e86cf7be4cceca161184eea372ad47ce52942197565114cad4614b47ecc21874",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-28-native-path-difference.pdf",
+      "sha256": "0572d7db7db99a157a75a8f3c4efb67d8957b4a97c276e2e5bca72e8d130f3e5",
+      "expected": "open",
+      "pages": 5
+    },
+    {
+      "name": "pdf-29-shared-image-and-soft-mask.pdf",
+      "sha256": "126707ae6d958a243786770dbcc42586b68c936dabfa2b4920e8153243a608d7",
+      "expected": "open",
+      "pages": 5
+    },
+    {
+      "name": "pdf-30-signature-fields-and-appearances.pdf",
+      "sha256": "bf7b32c791c8b44916ce725c11c60ef28bbf18227d954127e24c5a25ad188625",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-31-control-room-signoff.pdf",
+      "sha256": "5e385c2052940634b7b0846aa3bf37d8a0064692a122562af889975fca5fbee8",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-32-embedded-rfc3161-timestamp.pdf",
+      "sha256": "f3e4fb625a9847b8535849ea022de8a6fd8d3e0f5aab6ed7622377cf5ac0e3e8",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-33-offline-signature-validation.pdf",
+      "sha256": "821c75b4b2c4dc8cb70ccd743528522b5248ac3921dcb658010198138f1e285d",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-34-calibration-packet-protection.pdf",
+      "sha256": "946dce6d8e99e88054e054835137a787794d7631abd0d8f9d530652f8e227a4f",
+      "expected": "password"
+    },
+    {
+      "name": "pdf-35-canal-survey-page-tree.pdf",
+      "sha256": "d3cded523e0c06d93a33682cf679078ca5d2b6a0de25c3d36d62caf38041741c",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-36-lexical-objects-and-extensions.pdf",
+      "sha256": "a829a62042c71670d5f17aa24c775af834fd07758b91b7a3459ffdbcc9fb32af",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-37-hybrid-reference-and-filter-pipeline.pdf",
+      "sha256": "29fbd49eee1e183a1f7d5f50c146dc68ac7ffe622f82b9506a67fc48cc4a16bb",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-38-linearized-first-window-and-hints.pdf",
+      "sha256": "11cbdeed83e545af4306c9aea02dfc4f525eaf061cce2851d5aabcef0dbefb01",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-39-native-graphics-operator-atlas.pdf",
+      "sha256": "5483eb81e3187316c45d6fd6216e4179713cc2865fe51a651547d6f793780b59",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-40-native-text-clipping-and-type3-atlas.pdf",
+      "sha256": "ef90f790969081ecb34e36487c711299216ceb272cedbec32e8e5094ce2ef8ef",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-41-calibrated-color-and-shading-atlas.pdf",
+      "sha256": "32c8d72e64c08766dff907976dbef6576daa4dd43fbeb940d601c45f0b07422f",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-42-native-image-filters-and-stencils.pdf",
+      "sha256": "3841eb2445e44b99bec6b21b7df236ab1a9d78c8386621e138528d8ab46e13f7",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-44-harbor-multiscope-associated-files.pdf",
+      "sha256": "a0cd5e34a180282a4e69e6e5de8a5c05c7c1f3dc5629647fbd36724985acdf00",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-46-harbor-tagged-catalog.pdf",
+      "sha256": "f32e308481f758abf4b139d0ebfddead609046abfefb659875a3842e400f31fe",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-47-viewport-physical-scale.pdf",
+      "sha256": "7eac98252c726d3910a46023d1cd7c467a100a438944ffae9c16ae046e2651a8",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-48-canal-issue-copy-page-decoration.pdf",
+      "sha256": "5dc9ed3892a17386e9851ee8c624965d2a2b1592777a98dacb484ec41a4d3718",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-50-canal-native-links-bookmarks-and-text.pdf",
+      "sha256": "c5793b0eb8725341d1312c2aa50fbefd6e2d0ba063230b96f596d3bf1e3efc3f",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-51-harbor-tag-table-controls.pdf",
+      "sha256": "ed573f22a58b1b66445f7824c13e86498d1a4e99b5713af43fa66ff6e999e12d",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-53-harbor-tagged-page-duplication.pdf",
+      "sha256": "07a3977871ef46f023c2b466bca1d78067d7ff993eb9dc8afa4089449e3be834",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-56-native-transparency-compositing.pdf",
+      "sha256": "54efe824e1637baa4bac610c6b60ffefaa3c679c271348bce99fd83bee81cf81",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-57-canal-shared-image-occurrences.pdf",
+      "sha256": "202094ecf011a00c4a41df3c9dcfdfd8d20d27756dd0649f4cb97e2d9f6ccc7f",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-58-native-icc-profile-and-rendering-intents.pdf",
+      "sha256": "14bee034f6274bef4912b375cd5077756ad716db8fceebc287ebe842792acd51",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-59-canal-print-range-and-paper.pdf",
+      "sha256": "c246462d1462213cc3a9f54e68f70b5d9b617dd881c32e06d44a155033df9a99",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-60-native-cid-vertical-and-cff-fonts.pdf",
+      "sha256": "43ad8824a64d8b14c1c725e4090b3acab1b8fcb415119d6f06bd9bbdfa261a9e",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-61-native-tagged-copy-and-reading-order.pdf",
+      "sha256": "201b58929b24a8fa6cad477bb5248f4b4a5ed9cf3e0b923a609e651e0292d072",
+      "expected": "open",
+      "pages": 4
+    },
+    {
+      "name": "pdf-62-native-font-substitution-and-skew.pdf",
+      "sha256": "0654a2b5bbd1ed700b322dd185b43a2e9cf14ab09830ccef772e92eb20bff334",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-63-legacy-type1-outline-font.pdf",
+      "sha256": "cb7696d27282a08e27ab710949b874daa1e46e715960c3031270e4901f9961a9",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-65-native-affine-glyph-hit.pdf",
+      "sha256": "e7bd4c5d67b8068ea997dc32686a43a44e02e93a509edabf279ed8cc64f4a4bd",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-67-native-accessible-reading.pdf",
+      "sha256": "e682a8aa83b391e2345efa02607d471841efe4143e7f435ca4faf4e184c442c0",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-69-native-large-raster-tiles.pdf",
+      "sha256": "2934a5a2fe53a302e9e9dcc76cc28266cb7c6e8ffb60e4cf2e594b3400f69bd2",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-71-native-free-path-source.pdf",
+      "sha256": "da5c1e1a42e5a3405e42cb0e1dd0f0577cc79872fda6f4bf1780476433722d1d",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-72-unused-resource-witness.pdf",
+      "sha256": "dbcaf1fdfa38d123dd6e9870e505f707d90ce962a77eb0e901a3cf7601753379",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-73-saved-calculated-fields.pdf",
+      "sha256": "f01e470bbaef0e713b4da7833f01e734106dd7b8e96aa2c50ebefa94e3b19584",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-74-standard-annotation-appearance-atlas.pdf",
+      "sha256": "fee35e3c00e0c745a619fd77a0593604a8b964700a840ce18f83aa435ae9ab32",
+      "expected": "open",
+      "pages": 3
+    },
+    {
+      "name": "pdf-75-native-annex-q-transparency.pdf",
+      "sha256": "51578d3e26e0f07e49226e3567272bc0329a585c36f2a35c7e8fd7529fd23d00",
+      "expected": "open",
+      "pages": 12
+    },
+    {
+      "name": "pdf-78-native-overprint-and-spot-proof.pdf",
+      "sha256": "3c8d0a92bba6d2b050f319f9947923ca0d7589594915389c63eb1c363e04c40b",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-80-native-vector-objects.pdf",
+      "sha256": "051f35e235b7063243766e41e5bb4044f591cc15ca5521972af5317a0bda4c54",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-82-mixed-page-powerpoint-conversion.pdf",
+      "sha256": "d9d258e1769349e163de7d1f0fbc9a0dcf917a997a074be8937d5c826bc59611",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-83-native-vector-outline-stacking.pdf",
+      "sha256": "978db71fa996ef464066750dc957c00208afc893bcc637a204b714f7a363b1b3",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-84-shared-form-instance-resources.pdf",
+      "sha256": "65e3afbbf4ea6efbb4c9400105a22e6d044d49cce23e97700ac1f6b04d0b01b8",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-84-tagged-and-ruled-table-conversion.pdf",
+      "sha256": "5d1a1c6c067dbd958b1eed43aab75786e4917e069fcc7687a0cb17e92d46e12d",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-87-native-replacement-font.pdf",
+      "sha256": "e85fe419386f083a3b22e7f3c0f65d04b84b49942cc63135cb5366905ce7705e",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-88-tagged-and-inferred-word-conversion.pdf",
+      "sha256": "b6a725540b812e148cc23bf7279f95d6c4621bf2080cbd64c284f9db6e776c0e",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-89-native-form-destination.pdf",
+      "sha256": "66dbd404b4af91d8d231108bbf4955dc4ddecad29dd7c44593dad23e6157df19",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-91-linked-contents-pages.pdf",
+      "sha256": "10adb4277603b319f4cb174077e05ba32e05d951ea718a030f0382d88c2d1290",
+      "expected": "open",
+      "pages": 4
+    },
+    {
+      "name": "pdf-ui-118-hidden-visible-20261212-a9f3.pdf",
+      "sha256": "314f406ba7bc288215168ec42ca73372e77fc6e23ca8663a3e39689330475499",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-ui-ligature-native-hit-20261210.pdf",
+      "sha256": "52d22c913f2f41d84efe2f7d61d33a1943094fa2e390ab33f91b0492a7c97bad",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-ui-locked-annotations-20261211.pdf",
+      "sha256": "f6bd5b1f7d83b6cb155b61eb8c0f04b49d0f06427d1de8537f84784fa5e27643",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-ui-mixed-native-ocr-line-20261211.pdf",
+      "sha256": "4864548da725ae0c25fe6aa91b20b5c827fa4aa8cc8e80e0c830e0c5036ef27b",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-ui-native-caret-mixed-direction-20261211.pdf",
+      "sha256": "93a09620bffc93782b2fbadbe48a7ebc8c6af77ec29451f85a585b8495fb8f22",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-ui-negative-origin-quarter-turns-20261210.pdf",
+      "sha256": "c8366f5cd0cc875eb8c2053a0752dccd860d538405303022337a29030f734e4e",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-ui-overlap-routing-20261210.pdf",
+      "sha256": "82f12fa9b3d9b2da381b6d47646a439386dc82e308c7e1e19e4358f2584fb69b",
+      "expected": "open",
+      "pages": 2
+    },
+    {
+      "name": "pdf-ui-standard-form-calculations-20261210.pdf",
+      "sha256": "8c8d7111458f61756c749321c23ac1f2881d13fa59da7b8713615d172a5eb954",
+      "expected": "open",
+      "pages": 1
+    },
+    {
+      "name": "pdf-ui-visual-native-backgrounds-20261210.pdf",
+      "sha256": "06897d11c852db4d47166586fc71cc065406dfba0ac8d044cc81801b95e06ceb",
+      "expected": "open",
+      "pages": 1
+    }
+  ],
+  "sampled": [
+    {
+      "name": "pdf-09-page-organization.pdf",
+      "page": 1,
+      "fromText": "Foreword",
+      "toText": "Preface",
+      "expectedNative": true,
+      "originTopLeft": [
+        58.0,
+        70.18000030517578,
+        176.4560089111328,
+        105.98200225830078
+      ]
+    },
+    {
+      "name": "pdf-35-canal-survey-page-tree.pdf",
+      "page": 1,
+      "fromText": "FIELD CALIBRATION",
+      "toText": "FIELD VALIDATION",
+      "expectedNative": true,
+      "originTopLeft": [
+        20.0,
+        7.993000030517578,
+        207.3400115966797,
+        33.3390007019043
+      ]
+    },
+    {
+      "name": "pdf-36-lexical-objects-and-extensions.pdf",
+      "page": 1,
+      "fromText": "Harbor syntax reference",
+      "toText": "Harbor syntax guide",
+      "expectedNative": true,
+      "originTopLeft": [
+        34.0,
+        34.5,
+        248.5199737548828,
+        61.97999954223633
+      ]
+    },
+    {
+      "name": "pdf-50-canal-native-links-bookmarks-and-text.pdf",
+      "page": 1,
+      "fromText": "UPPER RED TIDE LOWER",
+      "toText": "UPPER BLUE TIDE LOWER",
+      "expectedNative": true,
+      "originTopLeft": [
+        16.0,
+        170.9499969482422,
+        188.69000244140625,
+        190.18600463867188
+      ]
+    },
+    {
+      "name": "pdf-67-native-accessible-reading.pdf",
+      "page": 1,
+      "fromText": "Harbor shipment",
+      "toText": "Harbor shipping",
+      "expectedNative": true,
+      "originTopLeft": [
+        46.0,
+        24.19999885559082,
+        223.38400268554688,
+        57.17599868774414
+      ]
+    },
+    {
+      "name": "pdf-84-tagged-and-ruled-table-conversion.pdf",
+      "page": 1,
+      "fromText": "Harbor manifest",
+      "toText": "Harbor bulletin",
+      "expectedNative": true,
+      "originTopLeft": [
+        50.0,
+        66.17500305175781,
+        128.2429962158203,
+        81.28900146484375
+      ]
+    },
+    {
+      "name": "pdf-88-tagged-and-inferred-word-conversion.pdf",
+      "page": 1,
+      "fromText": "Harbor operations",
+      "toText": "Harbor service",
+      "expectedNative": true,
+      "originTopLeft": [
+        44.0,
+        58.80999755859375,
+        191.35598754882812,
+        82.21900177001953
+      ]
+    },
+    {
+      "name": "pdf-57-canal-shared-image-occurrences.pdf",
+      "page": 1,
+      "fromText": "East canal dock photo register",
+      "toText": "East canal dock photo index",
+      "expectedNative": true,
+      "originTopLeft": [
+        45.0,
+        23.875,
+        246.7649688720703,
+        44.48500061035156
+      ]
+    }
+  ],
+  "readOnly": [
+    {
+      "name": "pdf-61-native-tagged-copy-and-reading-order.pdf",
+      "page": 1,
+      "text": "First 读 sequence",
+      "reason": "derived"
+    }
+  ],
+  "pixelPolicy": {
+    "scale": 2,
+    "background": "white",
+    "channelDelta": 32,
+    "maxGlobalFraction": 0.002,
+    "grid": 8,
+    "maxZoneFraction": 0.04,
+    "writePaddingPt": 3
+  }
+}

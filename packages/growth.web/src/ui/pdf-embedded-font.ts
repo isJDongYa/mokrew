@@ -35,17 +35,33 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
   const editor = element('textarea', 'pdf-embedded-font-input');
   const editLabel = label(['替换文字', 'Replacement text']);
   editor.rows = 2;
+  editor.dir = 'auto';
   editor.maxLength = 4000;
   editor.value = initial;
   editor.disabled = !allowed;
   const preview = element('output', 'pdf-embedded-font-preview', initial);
+  preview.dir = 'auto';
   preview.setAttribute('aria-label', label(['替换字体预览', 'Replacement font preview']));
   const footer = element('footer', 'pdf-clean-copy-footer');
   let composing = false, loaded = false, pending = false, closed = false;
   let face: FontFace | undefined;
   let measuring:AbortController|undefined, delay=0, fits=!measure;
+  const missing=element('input','pdf-only-missing');
+  const extend=element('input','pdf-extend-line');
+  missing.type=extend.type='checkbox';
+  const subset=field(label(['只为缺字使用同款本机字体','Use this local face for missing glyphs only']),missing);
+  const grow=field(label(['允许向行尾空白处延长','Allow expansion into free space at the end of the line']),extend);
+  grow.hidden=true;
+  missing.disabled=!allowed;
+  missing.addEventListener('change',()=>{
+    grow.hidden=!missing.checked;
+    extend.checked=false;
+    refreshMetrics();
+  });
+  extend.addEventListener('change',refreshMetrics);
   const replacement=()=>({...target,operation:'replaceTextWithFont',
-    replacement:{text:editor.value,fontBase64:file.base64,fitOriginal:Boolean(measure)}});
+    replacement:{text:editor.value,fontBase64:file.base64,fitOriginal:Boolean(measure),
+      ...(missing.checked ? {missingOnly:true,extendLine:extend.checked} : {})}});
   const apply = textButton(label(['应用替换字体', 'Apply replacement font']), () => {
     if (apply.disabled || composing || pending) return;
     pending = true;
@@ -78,7 +94,8 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
         fits=result.fits;
         width.dataset.fits=String(fits);
         const sizes=Number(result.width.toFixed(2))+' / '+Number(result.available.toFixed(2))+' pt';
-        width.textContent=sizes+(fits ? '' : ' · '+label(['超出原选区宽度，请缩短替换文字或扩大选区。',
+        width.textContent=sizes+(fits ? extend.checked && result.width>result.available+.01
+          ? ' · '+label(['已核对行尾空间','Line-end clearance checked']) : '' : ' · '+label(['超出原选区宽度，请缩短替换文字或扩大选区。',
           'The replacement exceeds the original width. Shorten it or select a wider range.']));
         refresh();
       }).catch(error=>{
@@ -100,7 +117,7 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
     dialog.remove();
   }, { once: true });
   footer.append(apply);
-  dialog.append(header, source,status,field(editLabel, editor), preview,width,footer);
+  dialog.append(header, source,status,field(editLabel, editor),...(measure?[subset,grow]:[]),preview,width,footer);
   refresh();
   document.body.append(dialog);
   dialog.showModal();

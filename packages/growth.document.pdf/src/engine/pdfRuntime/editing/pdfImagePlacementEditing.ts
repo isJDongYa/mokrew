@@ -3,7 +3,7 @@
 import { decomposePdfImagePlacement, pdfImageOpacityResource, pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 import { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { pdfInlineImageEditName } from '../document/pdfResourceIds.js';
-import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { pdfDict, pdfName, pdfStream } from './pdfSessionMutationValues.js';
 import { addPdfImageObjects, pdfAddedImagePlan, pdfImageReplacementContext, pdfImportedImage } from './pdfImageReplacement.js';
 
@@ -56,7 +56,8 @@ export function writePdfImageOccurrenceCommands({
     const resolvedContents = resolveValue(rawContents);
     let contents = contentEntries(entries.Contents, resolvedContents);
     const sources = new Map(pageContentSources(model, rawContents, resolveValue).map((source) => [source.key, source]));
-    const deletedNames = new Set();
+    // Keep named resources until the explicit whole-document cleanup pass has checked
+    // shared dictionaries, nested programs and annotation appearances.
     for (const command of commands) {
         const key = targetKey(command.target);
         const source = sources.get(key);
@@ -73,6 +74,7 @@ export function writePdfImageOccurrenceCommands({
                 ...command,
                 rotation: command.rotation ?? existing?.rotation ?? 0,
                 flipX: command.flipX ?? existing?.flipX ?? false,
+                skewX: command.skewX ?? existing?.skewX ?? 0,
             }) };
         }
         else if (command.kind === 'pdf.setImageCrop') {
@@ -109,17 +111,16 @@ export function writePdfImageOccurrenceCommands({
             let suffix = 1;
             while (Object.hasOwn(entriesByName, `MokrewImage${suffix}`)) suffix += 1;
             const name = `MokrewImage${suffix}`;
-            entriesByName[name] = addPdfImageObjects(replacement, nextRef, addObject);
+            const prior=nodes[command.target.operatorIndex].operator==='Do'?resolveValue(entriesByName[command.imageName]):undefined;
+            entriesByName[name] = addPdfImageObjects(replacement, nextRef, addObject,prior,model);
             entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(entriesByName) });
             const index = command.target.operatorIndex;
-            const { inlineImage, ...draw } = nodes[index];
+            const { inlineImage: _inlineImage, ...draw } = nodes[index];
             nodes[index] = { ...draw, operator:'Do', operands: [pdfName(name)] };
             if (command.fit === 'contain' || command.fit === 'cover') fitReplacement(nodes, command, replacement);
-            if (!inlineImage) deletedNames.add(command.imageName);
         }
         else {
             const start = command.target.transformOperatorIndex - 1;
-            if (nodes[command.target.operatorIndex].operator === 'Do') deletedNames.add(command.imageName);
             nodes.splice(start, command.target.operatorIndex + 2 - start);
         }
         const isOwned = isPageOwnedStream(model, page.pageRef, rawContents, resolvedContents, key);
@@ -142,10 +143,9 @@ export function writePdfImageOccurrenceCommands({
     if (contents.some((reference, index) => reference !== oldContents[index])) {
         entries.Contents = Array.isArray(resolvedContents) ? contents : contents[0];
     }
-    removeUnusedImageResources(entries, page, [...sources.values()], deletedNames, resolveDictionary);
 }
 
-function fitReplacement(nodes, {target,fit}, image) {
+export function fitReplacement(nodes, {target,fit}, image) {
     const transformIndex = target.transformOperatorIndex;
     const transform = nodes[transformIndex];
     const [a,b,c,d,e,f] = transform.operands;
@@ -216,26 +216,6 @@ function assertEditableOccurrence(ast, command) {
     }
 }
 
-function removeUnusedImageResources(entries, page, sources, deletedNames, resolveDictionary) {
-    if (deletedNames.size === 0 || sources.some(({ ast }) => ast.opaque)) return;
-    const usedNames = new Set(sources
-        .flatMap(({ ast }) => ast.nodes)
-        .filter(({ operator }) => operator === 'Do')
-        .map(({ operands }) => operands.at(-1))
-        .filter(isPdfName)
-        .map(({ value }) => value));
-    const resources = resolveDictionary(entries.Resources) ?? page.resources;
-    const xObjects = resources && resolveDictionary(resources.entries.XObject);
-    if (!isPdfDict(resources) || !xObjects) return;
-    const nextXObjects = { ...xObjects.entries };
-    let changed = false;
-    for (const imageName of deletedNames) {
-        if (usedNames.has(imageName)) continue;
-        changed = delete nextXObjects[imageName] || changed;
-    }
-    if (changed) entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(nextXObjects) });
-}
-
 function editableContentStream(source) {
     const entries = { ...source.dict.entries };
     delete entries.Length;
@@ -277,6 +257,8 @@ function validatePlacement(command) {
         && (!Number.isFinite(command.rotation) || Math.abs(command.rotation) > 360_000)) {
         throw new RangeError('PDF image placement rotation must be finite and within 360000 degrees');
     }
+    if(command.skewX!==undefined && (!Number.isFinite(command.skewX)||Math.abs(command.skewX)>=89.999995))
+        throw new RangeError('PDF 图片倾斜角过大或不可用');
     if (command.flipX !== undefined && typeof command.flipX !== 'boolean') throw new TypeError('PDF image horizontal flip must be boolean');
 }
 

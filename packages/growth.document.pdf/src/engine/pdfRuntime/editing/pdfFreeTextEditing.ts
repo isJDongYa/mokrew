@@ -73,6 +73,13 @@ export function pdfFreeTextEntries(style) {
 }
 
 export function createPdfFreeTextAppearanceStream(style) {
+    const { program, entries } = pdfFreeTextAppearanceProgram(style);
+    return pdfAuthoredContentDraft(program, entries);
+}
+
+// The screen fallback and an explicitly authored appearance use the same layout.
+// Merely viewing a missing AP must never add an indirect stream to the document.
+export function pdfFreeTextAppearanceProgram(style) {
     const width = style.rect[2] - style.rect[0];
     const height = style.rect[3] - style.rect[1];
     const commands = [
@@ -94,14 +101,14 @@ export function createPdfFreeTextAppearanceStream(style) {
         commands.push(`1 0 0 1 4 ${formatNumber(startY - index * lineHeight)} Tm`, `(${escapeLiteralString(line)}) Tj`);
     }
     commands.push('ET', 'Q');
-    return pdfAuthoredContentDraft(commands.join('\n'), {
+    return { program: commands.join('\n'), entries: {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1,
         BBox: [0, 0, width, height],
         Resources: dict({
             Font: dict({ Helv: dict({ Type: name('Font'), Subtype: name('Type1'), BaseFont: name('Helvetica'), Encoding: name('WinAnsiEncoding') }) }),
             ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), ca: style.opacity, CA: style.opacity }) }),
         }),
-    });
+    } };
 }
 
 function wrapAppearanceText(source, max, rows) {

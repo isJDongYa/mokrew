@@ -6,7 +6,7 @@ import type { Workbench } from './web.js';
 export type PdfPageImportSource = { name:string; edit:Fields };
 export type PdfPageImportPreview = {
   pages: {file:string;source:number;destination:number;label:string;width:number;height:number;rotation:number}[];
-  summaries: {file:string;links:number;bookmarks:number;tagged:boolean;renamed:[string,string][]}[];
+  summaries: {file:string;links:number;bookmarks:number;tagged:boolean;renamed:[string,string][];replacement?:{label:string;anchors:{label:string}[];widgets:string[];fields:string[];linked:string[];retained:string[];removed:string[]}}[];
   thumbnails: {destination:number;image:string}[];
   more:boolean;
 };
@@ -68,9 +68,20 @@ export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortS
       cancelWork.throwIfAborted();
       if (!offset) {
         firstPage=result.pages[0]?.destination;
-        for (const {file,links,bookmarks,tagged,renamed} of result.summaries) {
+        for (const {file,links,bookmarks,tagged,renamed,replacement} of result.summaries) {
           const source=element('section','pdf-page-import-summary');
           source.append(element('strong','',file));
+          if(replacement){
+            const {label,anchors,fields,widgets,linked,retained,removed}=replacement;
+            const show=(caption:string,values:string[])=>source.append(element('p','',caption+' '+(values.join('、')||local('无','None'))));
+            show(local('保留页标签','Keep page label'),[label]);
+            show(local('保留入站引用','Keep incoming references'),anchors.map(a=>a.label));
+            show(local('保留字段','Keep fields'),fields);
+            show(local('保留控件','Keep widgets'),widgets);
+            if(linked.length)show(local('关联结构标签，需保留','Required by structure tags'),linked);
+            show(local('保留旧批注','Keep existing annotations'),retained);
+            show(local('移除旧批注','Remove existing annotations'),removed);
+          }
           if (links) source.append(element('p','',local('内部链接已映射到新页 ','Internal links mapped to new pages ')+links));
           if (bookmarks) source.append(element('p','',local('来源书签保留在来源文件 ','Bookmarks stay in the source file ')+bookmarks));
           if (tagged) source.append(element('p','',local('所选页面经过结构标签检查','Selected pages passed structural tag checks')));

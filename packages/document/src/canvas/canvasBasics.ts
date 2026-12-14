@@ -51,8 +51,8 @@ export const pdfBlendModeToCanvasOperation = (mode) => {
 export const resolvePdfCanvasBitmapSize = (page, scale, devicePixelRatio = 1) => {
     const pixelScale = Math.max(Number.isFinite(scale) ? scale : 1, 0.01)
         * Math.max(Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1, 1);
-    return {
-        width: Math.max(MIN_RENDER_WIDTH, Math.floor(page.width * pixelScale)),
-        height: Math.max(MIN_RENDER_WIDTH, Math.floor(page.height * pixelScale)),
-    };
+    // Keep the last partially covered row and column. Round-off at exact
+    // integers (for example, from a transformed CropBox) adds no extra pixel.
+    const cover = n => Math.max(MIN_RENDER_WIDTH, Math.ceil(n - 4 * Number.EPSILON * Math.abs(n)));
+    return { width:cover(page.width * pixelScale), height:cover(page.height * pixelScale) };
 };

@@ -135,6 +135,13 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
   }
 
   const image = selection.image;
+  if (image && object(image.replacementTarget).nodeId && replaceImage) {
+    caption(['嵌套图片','Nested image']);
+    note(['仅替换当前实例。其他位置继续使用原图。','Replace this occurrence only. Other placements keep the original image.']);
+    panel.append(button(local(['替换图片','Replace image']),event=>
+      replaceImage(event.currentTarget as HTMLElement,selection.page!,image),'image-up'));
+    return panel;
+  }
   const imageTarget = object(image?.editTarget);
   const placement = object(image?.editablePlacement);
   if (image && typeof image.name === 'string' && Object.keys(imageTarget).length && numeric(placement.width) > 0) {

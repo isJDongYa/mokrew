@@ -6,11 +6,12 @@ export type PdfCleanCopyOptions = {
   metadataKeys: string[];
   xmp: boolean;
   revisions: number;
+  scopes?: Record<string,number>;
   signatureImpact?: 'invalidated';
   attachments: { id: string; names: string[]; streams: number }[];
 };
 
-export type PdfCleanCopySelection = { metadataKeys: string[]; xmp: boolean; attachmentIds: string[] };
+export type PdfCleanCopySelection = { metadataKeys: string[]; xmp: boolean; attachmentIds: string[]; scopes:string[] };
 
 export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, signal: AbortSignal,
   download: (selection: PdfCleanCopySelection, signal:AbortSignal) => Promise<void>): void {
@@ -31,8 +32,8 @@ export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, s
       'A full rewrite would invalidate the existing signatures. The file remains available to read.'));
     impact.setAttribute('role', 'status');
     content.append(impact);
-  } else content.append(element('p', 'muted', local('副本会完整重写为一个修订。页面正文以及源文件保留。',
-    'The copy is rewritten as one revision. Page content and the source file are preserved.')));
+  } else content.append(element('p', 'muted', local('副本完整重写为一个修订。仅清除勾选的项目，源文件保留。',
+    'The copy keeps one revision. Only checked items are removed. The original stays unchanged.')));
   const option = (label: string, name: string, value: string) => {
     const row = element('label', 'pdf-clean-copy-option');
     const checkbox = element('input');
@@ -56,13 +57,28 @@ export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, s
       'attachment', item.id));
     content.append(fields);
   }
+  const scopes = ([
+    ['hiddenLayers',local('默认隐藏的图层及其中内容','Layers hidden by default and their content')],
+    ['discussion',local('审阅批注、回复和弹窗','Review annotations, replies and popups')],
+    ['javascript',local('文档和交互动作中的 JavaScript','JavaScript in the document and actions')],
+    ['formValues',local('表单填写值、默认值及控件外观','Entered and default field values and appearances')],
+  ] as const).filter(([key])=>options.scopes?.[key]);
+  if (scopes.length) {
+    const fields=element('fieldset');
+    fields.append(element('legend','',local('整份文档的清理范围','Document-wide cleanup')),
+      ...scopes.map(([key,label])=>option(label+' · '+options.scopes![key],'scope',key)));
+    content.append(fields);
+  }
+  if (!options.signatureImpact) content.append(element('p','muted',local(
+    '清理不覆盖可见正文、OCR 文字、选项列表、外部文件、其他动作或自定义数据。清除页面中的敏感内容请使用区域脱敏。',
+    'Visible text, OCR, option lists, external files, other actions and private data are outside this cleanup. Use redaction for sensitive page content.')));
   const footer = element('footer', 'pdf-clean-copy-footer');
   const counters = element('span', 'muted', local('源文件修订数', 'Source revisions') + ' · ' + options.revisions);
   const save = button(local('下载 PDF 副本', 'Download PDF copy'), () => app.act(async () => {
     save.disabled = true;
     const checked = (name: string) => [...dialog.querySelectorAll<HTMLInputElement>('input[name="' + name + '"]:checked')].map(input => input.value);
     try {
-      await download({ metadataKeys: checked('metadata'), xmp: checked('xmp').length > 0, attachmentIds: checked('attachment') },operation);
+      await download({ metadataKeys: checked('metadata'), xmp: checked('xmp').length > 0, attachmentIds: checked('attachment'), scopes:checked('scope') },operation);
       if (!operation.aborted) dialog.close();
     } catch (error) {
       if (!operation.aborted) throw error;

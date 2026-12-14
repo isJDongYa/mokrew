@@ -33,11 +33,15 @@ export function isPdfDict(value) {
         && typeof value.entries === 'object'
         && value.entries !== null);
 }
+const immutableStreamData = new WeakSet();
+export function markPdfStreamDataFrozen(value) {
+    immutableStreamData.add(value);
+}
 export function isPdfStream(value) {
     return Boolean(value
         && typeof value === 'object'
         && !Array.isArray(value)
         && value.kind === 'stream'
         && isPdfDict(value.dict)
-        && Buffer.isBuffer(value.data));
+        && (immutableStreamData.has(value) || Buffer.isBuffer(value.data)));
 }

@@ -28,6 +28,17 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
   turn.setAttribute('aria-label',angle);
   for (const value of [0,90,180,270]) turn.add(new Option(value+'°',String(value)));
   options.append(field(angle,turn));
+  function choose(label:string,choices:[string,string][]) {
+    const select=element('select');
+    select.setAttribute('aria-label',label);
+    for (const [value,caption] of choices) select.add(new Option(caption,value));
+    options.append(field(label,select));
+    return select;
+  }
+  const background=choose(local('页面背景','Page background'),[
+    ['white',local('白色','White')],['transparent',local('透明','Transparent')],
+  ]);
+  const color=choose(local('输出颜色','Output color'),[['sRGB','sRGB'],['gray',local('灰度','Grayscale')]]);
   const margins=[local('左裁剪','Crop left'),local('上裁剪','Crop top'),local('右裁剪','Crop right'),local('下裁剪','Crop bottom')]
     .map(label=>{const node=add(label+' (pt)','0','number');node.min='0';node.step='.1';return node});
   const toggle=(caption:string)=>{
@@ -68,7 +79,7 @@ export function showPdfImageOutput(app:Workbench,initial:number[],total:number,s
       const pages=pdfPageRange(range.value,total,200);
       if (!pages.length) throw new Error(local('页码范围无效','Invalid page range'));
       const file=await generate({pageNumbers:download ? pages : pages.slice(0,1),dpi:dpi.valueAsNumber,
-        turn:Number(turn.value),crop:margins.map(node=>node.valueAsNumber),printComments:comments.checked,printForms:forms.checked},cancel);
+        background:background.value,color:color.value,turn:Number(turn.value),crop:margins.map(node=>node.valueAsNumber),printComments:comments.checked,printForms:forms.checked},cancel);
       cancel.throwIfAborted();
       if (download) {
         save(new Blob([Uint8Array.from(atob(file.base64),letter=>letter.charCodeAt(0))],{type:file.mimeType}),file.name);

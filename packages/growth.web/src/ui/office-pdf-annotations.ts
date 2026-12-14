@@ -42,7 +42,7 @@ export type PdfReviewTools = {
   placeField?: (label:Caption,setup:(placement:PdfPagePlacement)=>void)=>void;
   pageViewRotation?: ()=>number;
   importFormData?: (file:OfficeFile,retry:()=>void)=>Promise<void>;
-  flattenFormCopy?: (fieldIds:string[])=>Promise<void>;
+  flattenFormCopy?: (fieldIds:string[],pageNumber?:number,includeLinkBorder?:boolean)=>Promise<void>;
   linkTool?: () => void;
   linkToolActive?: boolean;
   placeLink?: (setup:(placement:PdfPagePlacement)=>void)=>void;
@@ -50,6 +50,7 @@ export type PdfReviewTools = {
     preview?:PdfPointPlacementPreview,shape?:PdfShapePreview)=>void;
   placeFreeText?: ()=>void;
   placeImage?: (file:Pick<OfficeFile,'mime'|'base64'>)=>Promise<void>;
+  holdRibbonMenu?: () => () => void;
   placeSignatureAppearance?: (appearance:'draw'|'type'|Pick<OfficeFile,'mime'|'base64'>)=>Promise<void>;
   replaceImage?: (anchor:HTMLElement,page:number,image:Fields)=>void;
   cropImage?: (page:number,image:Fields)=>void;

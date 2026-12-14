@@ -6,6 +6,7 @@ import { isPdfRef, } from '../syntax/pdfValues.js';
 export function createPdfPageFontResolver(input) {
     const embeddedFonts = new Map();
     const fontDefinitions = new Map();
+    const directFonts = new WeakMap();
     return {
         currentFont() {
             const {fontName,fontReference}=input.textOperationState.textState;
@@ -13,9 +14,12 @@ export function createPdfPageFontResolver(input) {
             const rawFontValue = fontReference ?? fontResources?.entries[fontName];
             const fontRef = isPdfRef(rawFontValue) ? rawFontValue : null;
             const fontDict=rawFontValue===undefined ? null : dictFromValue(resolvePdfValue(input.objects,rawFontValue));
+            // Sibling Form XObjects at the same nesting depth may both
+            // declare a direct /F1 with unrelated encodings.
+            if (!fontRef && fontDict && !directFonts.has(fontDict)) directFonts.set(fontDict,fontDefinitions.size);
             const cacheKey = fontRef
                 ? `${fontRef.objectNumber}:${fontRef.generationNumber}:${fontName}`
-                : `${input.resourceStack.length}:${fontName}`;
+                : `direct:${directFonts.get(fontDict)}:${fontName}`;
             const cached = fontDefinitions.get(cacheKey);
             if (cached) {
                 return cached;

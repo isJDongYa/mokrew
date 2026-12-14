@@ -94,9 +94,62 @@ export async function checkPdfRasterTilesDesktop(context) {
     await shot('pdf-large-page-loading-while-resource-is-pending');
   } finally { await evaluate('window.pdfRasterLoadingTest.release()'); }
   await until(()=>evaluate(`Boolean(${ui(canvas)}?.width) && !${ui(stage+' .pdf-page-loading')}`),'display the actual large page after delivery');
+  if(process.env.MOKREW_PDF_CORE_WITNESS==='1'){
+    const thumb='.office-nav [data-office-pdf-page="1"] canvas';
+    if(!await evaluate('Boolean('+ui('.office-nav [data-office-pdf-page="1"]')+')'))
+      await hit('view the real cached thumbnail',reader+' button[aria-label="缩略图"]');
+    const thumbWidth=await until(()=>evaluate(ui(thumb)+'?.width'),'load small page preview');
+    assert.ok(thumbWidth<500);
+    await hit('return to the full source from the thumbnail','.office-nav [data-office-pdf-page="1"]');
+    await valueOf(reader+' input[data-zoom]','30%');
+    await until(()=>evaluate(ui(canvas)+'.width<=1600'),'return to the overview');
+    await magnify();
+    await look(probes[0]);
+    await look(probes[1]);
+    const levels=[50,375,100,275,60,400];
+    for (const level of levels)await valueOf(reader+' input[data-zoom]',String(level));
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'.textContent==="400%"'),'finish rapid scale changes');
+    await look(probes[0]);
+    await look(probes[2]);
+    const actual=await evaluate(`(()=>{
+      const stage=${ui(stage)},tiles=[...stage.querySelectorAll('canvas.pdf-page-tile')];
+      return {overview:${ui(canvas)}.width,zoom:${ui('.pdf-zoom-status')}.textContent,
+        cells:tiles.map(t=>[t.dataset.tileX,t.dataset.tileY,t.width,t.height])};
+    })()`);
+    assert.ok(actual.overview>thumbWidth && actual.cells.length);
+    assert.equal(new Set(actual.cells.map(c=>c.slice(0,2).join(':'))).size,actual.cells.length);
+    writeFileSync(join(savedChecklistSamples??project,'resolution.json'),JSON.stringify({thumbWidth,actual,levels,probes}));
+  }
   await magnify();
   const early=await look(probes[0]);
+  const evidence=[];
+  async function ownership() {
+    const snapshot=await evaluate(`(()=>{
+      const layer=${ui(stage+' .pdf-page-tiles')};
+      if(!layer) return;
+      const {tileBytes,tileEvictions,imageBytes,imageEntries}=layer.dataset;
+      const visible=[...layer.children].reduce((n,c)=>n+c.width*c.height*4,0);
+      return {visible,bytes:Number(tileBytes),evictions:Number(tileEvictions),images:Number(imageEntries),decoded:Number(imageBytes)};
+    })()`);
+    assert.ok(snapshot.visible>0 && snapshot.bytes>=snapshot.visible && snapshot.bytes<=128*1024*1024,JSON.stringify(snapshot));
+    assert.ok(snapshot.images>=1 && snapshot.images<=8 && snapshot.decoded>0 && snapshot.decoded<=64*1024*1024,JSON.stringify(snapshot));
+    evidence.push(snapshot);
+  }
+  await ownership();
+  const target=early.split(':');
+  const selector=stage+' .pdf-page-tile[data-tile-x="'+target[0]+'"][data-tile-y="'+target[1]+'"]';
+  assert.ok(await evaluate('Boolean(window.firstRasterWitness='+ui(selector)+')'));
   const far=await look(probes[2]);
+  await ownership();
+  await until(()=>evaluate('!window.firstRasterWitness.isConnected && window.firstRasterWitness.width===0 && window.firstRasterWitness.height===0'),
+    'return the off-screen raster backing store');
+  await evaluate('delete window.firstRasterWitness');
+  assert.ok(evidence.at(-1).evictions>evidence[0].evictions);
+  assert.equal(await look(probes[0]),early);
+  await ownership();
+  assert.equal(await look(probes[2]),far);
+  await ownership();
+  writeFileSync(join(savedChecklistSamples??project,'tile-memory.json'),JSON.stringify(evidence));
   assert.notEqual(early,far);
   const [oldX,oldY]=early.split(':');
   assert.equal(await evaluate(`Boolean(${ui(stage+` .pdf-page-tile[data-tile-x="${oldX}"][data-tile-y="${oldY}"]`)})`),false);
@@ -129,4 +182,48 @@ export async function checkPdfRasterTilesDesktop(context) {
   await look(probes[1],true);
   await shot('checklist-pdf-69-high-resolution-tiles-reopened');
   passed(...pdfRasterTileIds);
+}
+
+export const pdfCoreTileSwitchFixtures=['pdf-47-viewport-physical-scale.pdf'];
+export async function checkPdfCoreTileSwitchDesktop({openOffice,resize,evaluate,until,hit,ui,shot,valueOf,project,savedChecklistSamples}) {
+  const reader='.document-reading-controls:not([hidden])';
+  const stage=n=>'.pdf-stage[data-page="'+n+'"]:not([hidden])';
+  const go=n=>valueOf(reader+' input[type=number]',String(n));
+  const scale=n=>valueOf(reader+' input[data-zoom]',String(n));
+  await resize(1420,970);
+  await openOffice(pdfCoreTileSwitchFixtures[0],stage(1)+' canvas');
+  await hit('single page for real page switching',reader+' button[aria-label="单页查看"]');
+  const record=[];
+  async function verify(page,zoom,phrase,tiled) {
+    const state=await until(()=>evaluate(`(()=>{
+      const st=${ui(stage(page))},container=st?.closest('.pdf-document');
+      if(!st || !st.querySelector('.pdf-text')?.textContent.includes(${JSON.stringify(phrase)}) ||
+         ${ui('.pdf-zoom-status')}?.textContent!==${JSON.stringify(zoom+'%')})return;
+      const tiles=[...st.querySelectorAll('canvas.pdf-page-tile')],layers=st.querySelectorAll('.pdf-page-tiles');
+      if(layers.length!==${tiled?1:0}||Boolean(tiles.length)!==${tiled})return;
+      const b=st.getBoundingClientRect(),v=container.getBoundingClientRect();
+      if (Math.abs(b.width-${(page===3?800:240)*zoom/75})>1.1)return;
+      let count=0;
+      if(tiles.length)for(let y=Math.max(b.top,v.top)+8;y<Math.min(b.bottom,v.bottom)-5;y+=47)
+        for(let x=Math.max(b.left,v.left)+8;x<Math.min(b.right,v.right)-5;x+=43) {
+          if (tiles.filter(t=>{const r=t.getBoundingClientRect();return r.left<=x&&r.top<=y&&r.right>x&&r.bottom>y}).length!==1)return;
+          count++;
+        }
+      if (tiles.length && count<50)return;
+      return {canvas:st.querySelector('canvas.pdf-page').width,coverage:count,
+        tiles:tiles.map(t=>[t.dataset.tileX,t.dataset.tileY,t.width,t.height])};
+    })()`),'no stale or missing tiles after switching to '+phrase);
+    assert.equal(new Set(state.tiles.map(t=>t.slice(0,2).join(':'))).size,state.tiles.length);
+    record.push({page,zoom,...state});
+  }
+  await go(3);await scale(400);
+  await verify(3,400,'Engineering sheet',true);
+  for(let i=0;i<3;i++){
+    await go(1);await scale(75);await go(3);await scale(375);await go(1);await scale(100);
+    await verify(1,100,'Portrait crop',false);
+    await go(3);await scale(400);
+    await verify(3,400,'Engineering sheet',true);
+  }
+  await shot('pdf-k078-tile-fast-switch');
+  writeFileSync(join(savedChecklistSamples??project,'switch.json'),JSON.stringify(record));
 }

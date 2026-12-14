@@ -33,7 +33,7 @@ export function pdfReviewAnnotations(index: Fields[], author='',display?:PdfRevi
 
 export function mountPdfReview(app: Workbench, target: HTMLElement, index: Fields[], selected: string, author: string,
   filter: (author: string) => void, show: (annotation: Fields) => void, download: (id: string, name: string) => Promise<void>,
-  expanded: Set<string>, refresh: () => void, display:PdfReviewDisplay, batch?: {
+  expanded: Set<string>, refresh: () => void, display:PdfReviewDisplay, visibility:{hidden:boolean;toggle:()=>Promise<void>}, batch?: {
     selection:Set<string>;
     changed:()=>void;
     apply:(commands:Fields[])=>Promise<void>;
@@ -54,6 +54,14 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
   const query=input(local('搜索批注','Search annotations'),display.query,'search');
   const filters=element('div','pdf-review-filters');
   filters.append(field(local('作者','Author'),select),field(local('排序','Sort'),order),query);
+  const visibilityButton=button(visibility.hidden ? local('恢复页上批注','Show page annotations')
+    : local('临时隐藏页上批注','Temporarily hide page annotations'),()=>app.act(async()=>{
+      visibilityButton.disabled=true;
+      try { await visibility.toggle() }
+      finally { visibilityButton.disabled=false }
+    }),visibility.hidden?'eye-off':'eye');
+  visibilityButton.dataset.pdfReviewHidden=String(visibility.hidden);
+  filters.append(visibilityButton);
   panel.append(filters);
   const states=pdfReviewStates(index);
   const list = element('div', 'pdf-review-items');

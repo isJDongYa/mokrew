@@ -1,6 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfSystemFonts.mjs
+import { createHash } from 'node:crypto';
 import { win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parsePdfTrueTypeFont, } from './pdfTruetype.js';
 import { parsePdfCffFont, } from './pdfCff.js';
 import { parsePdfTrueTypeCmap } from './pdfTruetypeCmap.js';
@@ -103,6 +105,14 @@ const STANDARD_LATIN = {
     courieroblique: ['Courier New', 'Italic'],
     courierboldoblique: ['Courier New', 'BoldItalic'],
 };
+// Only unembedded Standard 14 names use the packaged outlines. In
+// particular, don't masquerade as a match for an arbitrary missing font.
+const base14Faces = new Map([
+    ['Helvetica', 'heros-regular'], ['Helvetica-Bold', 'heros-bold'],
+    ['Helvetica-Oblique', 'heros-italic'], ['Helvetica-BoldOblique', 'heros-bolditalic'],
+    ['Times-Roman', 'termes-regular'], ['Times-Bold', 'termes-bold'],
+    ['Times-Italic', 'termes-italic'], ['Times-BoldItalic', 'termes-bolditalic'],
+]);
 const PLATFORM_FONT_CANDIDATES = {
     timesnewromanpsmt: [{
             name: 'Times New Roman',
@@ -179,13 +189,18 @@ const PLATFORM_FONT_CANDIDATES = {
             paths: CJK_SERIF_PATHS,
         }],
 };
-export function listPdfSystemFontCandidates(fontName, environment = {}) {
+export function listPdfSystemFontCandidates(fontName, environment = {}, base14 = false) {
     const normalized = normalizeFontName(fontName);
     const entries = [];
     const envMappings = parseEnvFontMappings(environment);
     const explicit = envMappings.get(normalized);
     if (explicit) {
         entries.push({ name: fontName, path: explicit.path, source: explicit.source });
+    }
+    if (base14 && base14Faces.has(fontName)) {
+        const file = 'texgyre' + base14Faces.get(fontName) + '.otf';
+        const path = fileURLToPath(new URL('../../../../assets/standard-fonts/' + file, import.meta.url));
+        entries.push({ name:fontName, path, source:'standard-font', packaged:true });
     }
     if (Object.hasOwn(STANDARD_LATIN, normalized)) {
         const [family, style] = STANDARD_LATIN[normalized];
@@ -227,7 +242,15 @@ function cffFontFromOpenType(data, preferred) {
         if (!font) continue;
         const cmap = pdfSfntTableSlice(data,tables,'cmap');
         const unicode = cmap && parsePdfTrueTypeCmap(cmap).unicode;
-        const face = {...font,glyphIndexForCodePoint:code=>unicode?.get(code) ?? null};
+        const hhea=pdfSfntTableSlice(data,tables,'hhea');
+        const hmtx=pdfSfntTableSlice(data,tables,'hmtx');
+        const count=hhea?.length>=36 ? hhea.readUInt16BE(34) : 0;
+        const face = {...font,glyphIndexForCodePoint:code=>unicode?.get(code) ?? null,
+            advanceWidth(index) {
+                if (!Number.isInteger(index) || index<0 || !count || !hmtx || count*4>hmtx.length) return null;
+                return hmtx.readUInt16BE(Math.min(index,count-1)*4);
+            },
+        };
         if (normalizeFontName(font.postScriptName)===preferred) return face;
         fallback ??= face;
     }
@@ -252,9 +275,12 @@ function loadSystemOutlineFont(fontPath, filesystem, fontName) {
         if (filesystem?.existsSync(fontPath)) {
             const data = filesystem.readFileSync(fontPath);
             const trueTypeFont = parsePdfTrueTypeFont(data);
-            const cffFont = trueTypeFont ? null : cffFontFromOpenType(data,preferred);
+            // Explicit local mappings may point to stand-alone CFF1 programs, without a surrounding sfnt.
+            const standalone = data.length>=4 && data[0]===1 && data[1]===0 && data[2]>=4 && data[2]<data.length
+                && data[3]>=1 && data[3]<=4;
+            const cffFont = trueTypeFont ? null : standalone ? parsePdfCffFont(data) : cffFontFromOpenType(data,preferred);
             if (trueTypeFont || cffFont) {
-                font = { trueTypeFont, cffFont };
+                font = { trueTypeFont, cffFont, sha256:createHash('sha256').update(data).digest('hex') };
             }
         }
     }
@@ -268,7 +294,7 @@ export function resolvePdfSystemFont(fontName, environmentBonds, accepts = (_fon
     const environment = environmentBonds?.requireById('mokrew.trait.environment.process')?.environment([
         'ECHO_PDF_SYSTEM_FONT_PATHS',
     ]) ?? {};
-    const candidates = listPdfSystemFontCandidates(fontName, environment);
+    const candidates = listPdfSystemFontCandidates(fontName, environment, substitute?.base14);
     if (substitute?.ordering==='Japan1') {
         candidates.push(...JAPAN_SERIF_PATHS.map(path=>({name:'Japanese serif',path,source:'system-substitute'})));
     }
@@ -277,12 +303,14 @@ export function resolvePdfSystemFont(fontName, environmentBonds, accepts = (_fon
     }
     for (const candidate of candidates) {
         const font = loadSystemOutlineFont(candidate.path, environmentBonds?.requireById('mokrew.trait.environment.filesystem'),candidate.name);
-        if (font && accepts(font)) {
+        if (font && (!candidate.packaged || font.cffFont?.postScriptName) && accepts(font)) {
             return {
                 requestedName: fontName,
-                substituteName: candidate.name,
+                substituteName: candidate.packaged ? font.cffFont.postScriptName : candidate.name,
+                packaged: candidate.packaged,
                 source: candidate.source,
                 path: candidate.path,
+                sha256: font.sha256,
                 trueTypeFont: font.trueTypeFont,
                 cffFont: font.cffFont,
             };

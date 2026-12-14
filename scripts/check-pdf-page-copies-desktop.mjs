@@ -85,3 +85,42 @@ export async function checkPdfPageCopiesDesktop(context) {
   }
   passed('PDF-E112','PDF-E113');
 }
+
+const atlas='pdf-core-mokrew-k151-private-reviews-20261214-998b.pdf';
+export const pdfCoreFlattenFixtures=[atlas];
+export async function checkPdfCoreFlattenDesktop(ctx) {
+  const {host,activeDocument,openOffice,evaluate,until,shot,hit,resize,project,savedChecklistSamples,ui,call,waitForForm,toggleMax}=ctx;
+  await resize(1690,990);
+  await openOffice(atlas,paper(1));
+  const source=join(project,atlas),untouched=readFileSync(source);
+  const current=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content;
+  const items=async()=>(await current()).pages[0].annotations;
+  const initial=await items();
+  assert.equal(initial.length,12);
+  await hit('edit the original','button.document-mode[aria-label="编辑"]');
+  await hit('open annotation tools','.document-ribbon [role=tab][aria-label="批注"]');
+  const status=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor;
+  const cursor=await status();
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
+  await hit('open flattened annotations export','.document-ribbon button[aria-label="导出批注扁平化副本"]:enabled');
+  for(const name of ['Line','Square','Link']) await hit('include '+name,'.form-popover label[data-flatten-target="'+name+'"] input');
+  await hit('include the separate Link border','.form-popover .office-flatten-option:not([data-flatten-target]) input');
+  await shot('pdf-core-flatten-before');
+  await hit('download the native copy','.form-popover button[type=submit]:enabled');
+  await waitForForm();
+  const output=atlas.replace('.pdf','-flattened.pdf'),dest=join(project,output);
+  await until(()=>existsSync(dest),'finish saving flattened PDF to the real project');
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  assert.deepEqual(readFileSync(source),untouched);
+  assert.equal(await status(),cursor);assert.deepEqual(await items(),initial);
+  if(savedChecklistSamples)copyFileSync(dest,join(savedChecklistSamples,'flattened.pdf'));
+  await toggleMax(false);
+  await evaluate(`${ui('.file-list')}.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true}))`);
+  await hit('refresh export in the file tree','[role=menuitem][aria-label="刷新"]');
+  await openOffice(output,paper(1));
+  const result=await items();
+  assert.deepEqual(result.map(a=>a.subtype),initial.filter(a=>!['Line','Square','Link'].includes(a.subtype)).map(a=>a.subtype));
+  assert.equal((await current()).pageCount,3);
+  await shot('pdf-core-flatten-reopened');
+  console.log('Verified new active copy without selected Link, Square and Line targets, retaining all nine other targets.');
+}

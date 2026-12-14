@@ -23,7 +23,8 @@ export function writablePdfAnnotationContext(model, page, command) {
     const flags = model.resolve(annotation.object.value.entries.F);
     if (flags & 64) throw new Error('此 PDF 批注为只读。');
     if (flags & 128) throw new Error('此 PDF 批注已锁定。');
-    if (flags & 512 && ['text','overlayText','richText'].some(key=>command[key]!==undefined)) {
+    if (flags & 512 && (['text','overlayText','richText'].some(key=>command[key]!==undefined)
+        || command.kind==='pdf.setAnnotationFlags' && !(command.flags & 512))) {
         throw new Error('此 PDF 批注的内容已锁定。');
     }
     return annotation;

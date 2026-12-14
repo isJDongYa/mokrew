@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pdfPageUserSpaceTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
+import { pdfPageToUserTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
 import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
@@ -17,12 +17,6 @@ export function transformPdfOcrBox(box, matrix) {
     const ys = corners.map(([x,y]) => b*x+d*y+f);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
-function inverse(matrix) {
-    const [a, b, c, d, x, y] = matrix;
-    const det = a*d-b*c;
-    return [d/det, -b/det, -c/det, a/det, (c*y-d*x)/det, (b*x-a*y)/det];
-}
-
 export function planPdfOcrLayers(model, command) {
     if (!Array.isArray(command.pages) || !command.pages.length || command.pages.length > 200) {
         throw new RangeError('A searchable text layer requires up to 200 recognized PDF pages');
@@ -30,7 +24,7 @@ export function planPdfOcrLayers(model, command) {
     const pages = model.getPages();
     const seen = new Set();
     let total = 0;
-    return command.pages.map(({ pageNumber, region, runs }) => {
+    return command.pages.map(({ pageNumber, region, runs, candidateId }) => {
         if (!Number.isSafeInteger(pageNumber) || seen.has(pageNumber) || !pages[pageNumber-1]?.pageRef) {
             throw new RangeError('Invalid or repeated PDF OCR page');
         }
@@ -41,14 +35,15 @@ export function planPdfOcrLayers(model, command) {
         if (region !== undefined && !fits(region)) throw new RangeError('PDF OCR selection is outside the page');
         if (!Array.isArray(runs) || !runs.length || runs.length > 1500) throw new RangeError('PDF OCR has no usable lines or exceeds the page limit');
         for (const run of runs) {
-            if (!run || !fits(run.rect) || region && !intersects(run.rect, region)
+            if (!run || !fits(run.rect) || region && (run.rect[0]<region[0]-.001 || run.rect[1]<region[1]-.001
+                || run.rect[2]>region[2]+.001 || run.rect[3]>region[3]+.001)
                 || !validText(run.text) || (total += run.text.length) > 300_000
                 || !Number.isFinite(run.confidence) || run.confidence < 0 || run.confidence > 1) {
                 throw new RangeError('Invalid PDF OCR line, confidence or geometry');
             }
             encodePdfTextStringHex(run.text);
         }
-        return { page, pageNumber, region, runs };
+        return { page, pageNumber, region, runs, ...(candidateId===undefined?{}:{candidateId}) };
     });
 }
 
@@ -170,7 +165,7 @@ export function buildPdfOcrLayers(model, command) {
     // A blank glyph keeps the searchable layer invisible even in viewers that ignore Tr for Type 3.
     const hiddenGlyph = visible ? undefined : addContent([operation('d1', [1000, 0, 0, 0, 1000, 1000])]);
     const glyphRefs = new Map();
-    for (const { page, region, runs, target, matrix = inverse(pdfPageUserSpaceTransform(page)) } of plan) {
+    for (const { page, region, runs, target, matrix = pdfPageToUserTransform(page) } of plan) {
         if (!isPdfRef(page.pageRef)) throw new Error('PDF OCR requires an indirect page dictionary');
         const scope = region && transformPdfOcrBox(region, matrix);
         const runBoxes = visible && !editing ? runs.map(run => transformPdfOcrBox(run.rect, matrix)) : [];
@@ -251,7 +246,7 @@ export function buildPdfOcrLayers(model, command) {
                 ToUnicode:add(stream(unicodeMap(group))),
             }));
         }
-        for (const { text, rect, confidence, background, color } of outputRuns) {
+        for (const { text, rect, confidence, background, color, corrected,recognition } of outputRuns) {
             const used = new Set();
             const encoded = [];
             const glyphs = Array.from(text);
@@ -275,6 +270,11 @@ export function buildPdfOcrLayers(model, command) {
                 operation('Q'), operation('rg', color)] : [];
             const block = addContent([operation('q'), ...paint, ...drawText, operation('Q')], {
                 EchoInkOCR:true, EchoInkOCRBounds:transformPdfOcrBox(rect,matrix), EchoInkOCRConfidence:confidence,
+                ...(typeof corrected==='boolean'?{EchoInkOCRCorrected:corrected}:{}),
+                ...(recognition?{MokrewRecognition:dict({Channel:name(recognition.channel),
+                    RequestRevision:recognition.revision,SourceRevision:recognition.pageRevision,Line:recognition.line,
+                    Input:recognition.input,Languages:recognition.languages,ReviewCount:recognition.reviewed,
+                    Confirmed:recognition.confirmed})}:{}),
                 EchoInkOCRFonts:[...used].map(name),
                 ...(visible ? { EchoInkOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
                     EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),

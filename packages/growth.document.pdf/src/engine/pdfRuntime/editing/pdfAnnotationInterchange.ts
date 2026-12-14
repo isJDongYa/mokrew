@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { createHash } from 'node:crypto';
+import { pdfExchangeIds } from '../document/pdfXfdf.js';
 import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
 import { pdfNameValue, pdfNumberArray, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { decodePdfTextString } from '../syntax/pdfTextString.js';
@@ -140,18 +142,28 @@ function appearanceFor(data, entries, source) {
   return undefined;
 }
 
-function readAnnotationImport(command) {
+function readAnnotationImport(model,command) {
   const base64 = command.dataBase64;
   if (typeof base64 !== 'string' || !base64 || base64.length > 12_000_000 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(base64)) {
     throw new TypeError('A supported XFDF annotation file is required');
   }
-  const items = parsePdfXfdfAnnotations(Buffer.from(base64, 'base64'));
+  const bytes=Buffer.from(base64,'base64');
+  if(bytes.toString('base64').replace(/=+$/u,'')!==base64.replace(/=+$/u,''))throw new TypeError('Invalid XFDF encoding');
+  const items = parsePdfXfdfAnnotations(bytes,model);
+  const anonymous=new Map();
+  for(const item of items){
+    if(item.name)continue;
+    const key=createHash('sha256').update(JSON.stringify(item)).digest('hex');
+    const index=(anonymous.get(key)??0)+1;
+    anonymous.set(key,index);
+    item.name='mokrew-anonymous-'+key+'-'+index;
+  }
   if (!items.length) throw new TypeError('XFDF contains no annotations');
   return items;
 }
 
 export function previewPdfAnnotationImport(model, command) {
-  const items=readAnnotationImport(command);
+  const items=readAnnotationImport(model,command);
   const pages=model.getPages();
   const existing=pageAnnotations(model,pages);
   const rows=items.map(item=>{
@@ -167,11 +179,13 @@ export function previewPdfAnnotationImport(model, command) {
 }
 
 export function buildPdfAnnotationImport(model, command) {
-  const items=readAnnotationImport(command);
+  const items=readAnnotationImport(model,command);
   const scope=command.pageNumbers;
-  if (scope!==undefined && (!Array.isArray(scope) || !scope.length || !scope.every(page=>Number.isSafeInteger(page) && page>0))) {
+  if (scope!==undefined && (!Array.isArray(scope) || !scope.length || new Set(scope).size!==scope.length || !scope.every(page=>Number.isSafeInteger(page) && page>0))) {
     throw new RangeError('Choose the XFDF annotation pages to import');
   }
+  if(scope?.some(page=>page>model.getPages().length||!items.some(item=>item.pageNumber===page)))
+    throw new RangeError('选择的批注页不在交换文件或目标文档中。');
   const selected=scope ? items.filter(item=>scope.includes(item.pageNumber)) : items;
   if (!selected.length) throw new RangeError('No XFDF annotations match the selected pages');
   const pages = model.getPages();
@@ -180,8 +194,8 @@ export function buildPdfAnnotationImport(model, command) {
   const byRef = new Map();
   for (const entry of [...byPage.values()].flat()) {
     if (entry.ref) byRef.set(refId(entry.ref), entry);
-    if (!entry.name) continue;
-    const key = identity(entry.page.pageNumber, entry.name);
+    if (!entry.name && !entry.ref) continue;
+    const key = identity(entry.page.pageNumber, entry.name||'mokrew-'+refId(entry.ref).replace(' ','-'));
     existing.set(key, existing.has(key) ? null : entry);
   }
   const byName = new Map();
@@ -199,7 +213,10 @@ export function buildPdfAnnotationImport(model, command) {
     const current = key ? existing.get(key) ?? existingPopup : existingPopup;
     if (current && (current.subtype !== item.subtype || !current.ref)) throw new TypeError('XFDF annotation name is already used: ' + item.name);
     if (current && (current.get('F') & (64 | 128 | 512))) throw new Error('A read-only or locked annotation cannot be changed: ' + item.name);
+    if(parent && current && refId(current.entries.Parent)!==refId(parent))
+      throw new TypeError('XFDF popup belongs to a different annotation');
     const target = current?.ref ?? next();
+    if(planned.has(refId(target)))throw new TypeError('Duplicate XFDF annotation target');
     const entry = { item, parent, target, current, page };
     planned.set(refId(target), entry);
     if (key) byName.set(key, entry);
@@ -336,5 +353,5 @@ export function exportPdfAnnotations(document, selection, filename) {
     if (!parent && popup?.subtype === 'Popup' && popup.page === page) item.popup = snapshot(popup, true);
     return item;
   }
-  return serializePdfXfdfAnnotations(output.map(item => snapshot(item, false)), filename);
+  return serializePdfXfdfAnnotations(output.map(item => snapshot(item, false)), filename,pdfExchangeIds(document.model));
 }

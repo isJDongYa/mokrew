@@ -109,6 +109,9 @@ export function readPdfNumber(text, index) {
             cursor += 1;
         }
     }
+    if ((text[cursor]==='e' || text[cursor]==='E') && /^[+-]?\d/.test(text.slice(cursor+1,cursor+3))) {
+        throw new Error('Scientific notation is not a PDF numeric object');
+    }
     const token = text.slice(index, cursor);
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(token)) {
         throw new Error('Invalid PDF numeric object');

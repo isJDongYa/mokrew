@@ -5,6 +5,11 @@ import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { appendPdfPageContent, pdfDict, pdfName, pdfStream, samePdfRef } from './pdfSessionMutationValues.js';
 import { decodePdfImportedPng } from './pdfPngImport.js';
+import { deflateSync,inflateSync } from 'node:zlib';
+import { createPdfImageEncodingContext } from '../content/pdfStreamContexts.js';
+import { pdfImageAlphaMask,pdfImageSamplesAreColorKeyed } from '../image/pdfImageAlpha.js';
+import { pdfImageDimensions,readPdfImageRawSamples } from '../image/pdfImageSamples.js';
+import { pdfColorComponentCount,resolvePdfImageColorSpace } from '../color/pdfColorspaces.js';
 import { pdfImagePlacementMatrix } from '../content/pdfImagePlacement.js';
 
 const MAX_PDF_REPLACEMENT_IMAGE_BYTES = 50 * 1024 * 1024;
@@ -143,7 +148,7 @@ function pdfAddedImageOperations(command, imageName) {
     ];
 }
 
-export function applyPdfPageImageCommand({ command, page, nextRef, addObject, resolveDictionary }) {
+export function applyPdfPageImageCommand({ command, page, nextRef, addObject, resolveDictionary, model, pendingValue }) {
     const currentXObjects = resolveDictionary(page.resources?.entries?.XObject);
     let imageName = command.imageName;
     if (command.kind === 'pdf.replaceImage') {
@@ -158,7 +163,8 @@ export function applyPdfPageImageCommand({ command, page, nextRef, addObject, re
     else {
         imageName = allocatePdfImageResourceName(currentXObjects?.entries ?? {});
     }
-    const imageRef = addPdfImportedImageObjects(command, nextRef, addObject);
+    const previous=command.kind==='pdf.replaceImage'?pendingValue(currentXObjects.entries[imageName]):undefined;
+    const imageRef=addPdfImageObjects(pdfImportedImage(command),nextRef,addObject,previous,model);
     const resources = pdfDict({
         ...page.resources.entries,
         XObject: pdfDict({ ...(currentXObjects?.entries ?? {}), [imageName]: imageRef }),
@@ -168,27 +174,55 @@ export function applyPdfPageImageCommand({ command, page, nextRef, addObject, re
     return command.kind === 'pdf.addImage' ? Object.freeze({ command, imageName }) : null;
 }
 
-function addPdfImportedImageObjects(command, nextRef, addObject) {
-    return addPdfImageObjects(pdfImportedImage(command), nextRef, addObject);
+// A replacement changes image samples, not the geometry of the old mask.
+// Color keys must be evaluated against the original samples. Copying a key
+// into a different color space can expose pixels which were previously hidden.
+function retainedMask(source,model,image){
+    if(!isPdfStream(source))return {};
+    const e=source.dict.entries;
+    if(e.ImageMask===true || model.resolve(e.SMaskInData)>0)throw new Error('无法安全替换模板或内嵌预乘蒙版图片。');
+    const soft=model.resolve(e.SMask),hard=model.resolve(e.Mask);
+    if(!soft && !hard){
+        if(e.Mask || e.SMask)throw new Error('图片蒙版引用不可用。');
+        return {};
+    }
+    if(soft && !isPdfStream(soft) || !soft && !isPdfStream(hard) && !Array.isArray(hard))
+        throw new Error('无法解析图片蒙版。');
+    const pixels=image.width*image.height;
+    let alpha=image.alpha?inflateSync(image.alpha,{maxOutputLength:pixels}):undefined;
+    if(alpha && alpha.length!==pixels)throw new Error('替换图片的透明度通道不完整。');
+    if(alpha?.every(value=>value===255))alpha=undefined;
+    if(!alpha && isPdfStream(soft) && !soft.dict.entries.Matte)return {SMask:e.SMask};
+    if(!alpha && !soft && isPdfStream(hard))return {Mask:e.Mask};
+    const context=createPdfImageEncodingContext(model.objects,undefined,undefined);
+    let opacity;
+    if(!soft && Array.isArray(hard)){
+        const mask=context.resolveValues(e.Mask),dimensions=pdfImageDimensions(context,source);
+        const space=resolvePdfImageColorSpace(context.colorContext,e.ColorSpace);
+        const n=space && pdfColorComponentCount(space);
+        if(!dimensions || !n || mask.length!==2*n || !mask.every(Number.isSafeInteger))
+            throw new Error('颜色键蒙版与原图采样不一致。');
+        const {width,height,bitsPerComponent}=dimensions;
+        const size=Math.ceil(width*bitsPerComponent*n/8)*height;
+        if(width*height>MAX_PDF_REPLACEMENT_IMAGE_PIXELS || size>256*1024*1024)
+            throw new Error('颜色键蒙版超出处理范围。');
+        const raw=context.decodeStream(source);
+        if(raw.length!==size)throw new Error('颜色键蒙版缺少原图样本。');
+        opacity=(x,y)=>pdfImageSamplesAreColorKeyed(readPdfImageRawSamples(raw,width,n,bitsPerComponent,
+            Math.floor(x*width/image.width),Math.floor(y*height/image.height)),mask)?0:1;
+    } else opacity=pdfImageAlphaMask(context,source,image.width,image.height)?.opacityAt;
+    if(!opacity)throw new Error('无法合成原图和新图的透明度。');
+    const combined=alpha??Buffer.alloc(pixels,255);
+    for(let i=0;i<pixels;i++)combined[i]=Math.round(combined[i]*opacity(i%image.width,Math.floor(i/image.width)));
+    return {alpha:deflateSync(combined)};
 }
 
-export function addPdfImageObjects(image, nextRef, addObject) {
-    if (image.kind === 'jpeg') {
-        const imageRef = nextRef();
-        addObject(imageRef, pdfStream(image.data, {
-            Type: pdfName('XObject'),
-            Subtype: pdfName('Image'),
-            Width: image.width,
-            Height: image.height,
-            ColorSpace: pdfName(image.components === 1 ? 'DeviceGray' : image.components === 4 ? 'DeviceCMYK' : 'DeviceRGB'),
-            BitsPerComponent: 8,
-            Filter: pdfName('DCTDecode'),
-        }));
-        return imageRef;
-    }
-    const softMaskRef = image.alpha ? nextRef() : undefined;
+export function addPdfImageObjects(image, nextRef, addObject, source?:unknown,model?:import('../document/pdfDocumentModel.js').PdfDocumentModel) {
+    const {alpha:combined,...mask}=retainedMask(source,model,image);
+    const alpha=combined??(mask.SMask||mask.Mask?undefined:image.alpha);
+    const softMaskRef = alpha ? nextRef() : undefined;
     if (softMaskRef) {
-        addObject(softMaskRef, pdfStream(image.alpha, {
+        addObject(softMaskRef, pdfStream(alpha, {
             Type: pdfName('XObject'), Subtype: pdfName('Image'),
             Width: image.width, Height: image.height,
             ColorSpace: pdfName('DeviceGray'), BitsPerComponent: 8,
@@ -196,11 +230,13 @@ export function addPdfImageObjects(image, nextRef, addObject) {
         }));
     }
     const imageRef = nextRef();
-    addObject(imageRef, pdfStream(image.samples, {
+    const jpeg=image.kind==='jpeg';
+    const space=jpeg?(image.components===1?'DeviceGray':image.components===4?'DeviceCMYK':'DeviceRGB'):image.colorSpace;
+    addObject(imageRef, pdfStream(jpeg?image.data:image.samples, {
         Type: pdfName('XObject'), Subtype: pdfName('Image'),
         Width: image.width, Height: image.height,
-        ColorSpace: pdfName(image.colorSpace), BitsPerComponent: 8,
-        Filter: pdfName('FlateDecode'),
+        ColorSpace: pdfName(space), BitsPerComponent: 8,
+        Filter: pdfName(jpeg?'DCTDecode':'FlateDecode'), ...mask,
         ...(softMaskRef ? { SMask: softMaskRef } : {}),
     }));
     return imageRef;

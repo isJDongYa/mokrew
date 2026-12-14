@@ -31,6 +31,14 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
   dialog.setAttribute('aria-label', title);
   const heading = element('div', 'pdf-signatures-heading');
   heading.append(element('strong', '', title), element('small', 'muted', source.name));
+  if (targets.source) {
+    const revision=targets.source;
+    const note=element('small','muted',
+      (revision.dirty ? local('包含未保存的修改','Includes unsaved changes') : local('已保存版本','Saved revision'))+
+      ' · '+local('修订 ','Revision ')+revision.revision+' · SHA-256 '+revision.sha256.slice(0,12));
+    note.title=revision.sha256;
+    heading.append(note);
+  }
   const header = element('header');
   header.append(heading, button(local('关闭', 'Close'), () => dialog.close(), 'x'));
 
@@ -312,7 +320,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
       title: local('保存签名 PDF 副本', 'Save signed PDF copy'), accept: local('保存签名副本', 'Save signed copy'),
       async confirm([path]) {
         saved = await app.api<Saved>('document.pdfSign', {
-          ...scope, revision: source.revision, certificate: which.value, field: where.value, kind: kind.value,
+          ...scope, revision: source.revision, sourceSha256:targets.source?.sha256, certificate: which.value, field: where.value, kind: kind.value,
           ...(kind.value === 'certification' ? { permission: Number(permission.value) } : {}),
           ...(staticDocumentCheck ? { staticDocumentCheck } : {}),
           ...(signingReason ? { reason: signingReason } : {}),
@@ -339,7 +347,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
       title: local('保存带文档时间戳的副本', 'Save document timestamp copy'),
       accept: local('保存时间戳副本', 'Save timestamped copy'),
       async confirm([path]) {
-        saved = await app.api<Saved>('document.pdfTimestamp', { ...scope, revision: source.revision, timestampAuthority, path }, active);
+        saved = await app.api<Saved>('document.pdfTimestamp', { ...scope, revision: source.revision, sourceSha256:targets.source?.sha256, timestampAuthority, path }, active);
       },
       async accepted() {
         if (!saved) return;

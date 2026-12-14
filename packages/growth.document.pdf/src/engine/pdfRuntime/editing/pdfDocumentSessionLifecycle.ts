@@ -1,9 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfDocumentSessionLifecycle.mjs
+import { randomUUID } from 'node:crypto';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import {
   createPdfDocumentAst,
+  pdfAstHistoryCheckpoint,
   serializePdfDocumentAst,
 } from '../document/pdfDocumentAst.js';
 import { readPdfAttachmentResource } from '../document/pdfAttachmentStructure.js';
@@ -17,6 +19,11 @@ import { createPdfProtectedIncrementalUpdate } from '../document/pdfProtectedInc
 import { requirePermittedCertifiedAnnotationChange } from '../document/pdfCertificationChanges.js';
 import { permitsNativeCertifiedAnnotations, requireCertifiedAnnotationCommands } from './pdfCertifiedAnnotationPolicy.js';
 
+import { pdfQueryUsage } from '../document/pdfQueryBudget.js';
+import { pdfContentCacheUsage, evictPdfContentCache } from '../document/pdfDocumentContentAst.js';
+import { clearOcrCandidates, captureOcrRollback, pdfOcrCandidateUsage } from '../document/pdfOcrCandidates.js';
+import { pdfAffectedPages, pdfChangeLinks } from '../document/pdfChangeImpact.js';
+
 const verifiedCertification = Symbol('verified PDF certification');
 const verifiedRecipient = Symbol('verified PDF recipient');
 
@@ -25,6 +32,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     model; documentAst; history = []; cursor = 0; cleanCursor = 0;
     sessionId; sourceDigest; signatureCount; filePath; clock; environmentBonds;
     #protection;
+    #initialAst;
     #legacyPageReorder;
     #certification;
 
@@ -51,7 +59,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     get legacyPageReorderOnly() { return this.#legacyPageReorder !== undefined; }
 
     constructor(filePath, input, options = {}) {
-      this.sessionId = `pdf:${sha256Hex(Buffer.concat([Buffer.from(filePath), Buffer.from('\0'), Buffer.from(input)])).slice(0, 32)}`;
+      this.sessionId = options.documentId ?? 'pdf:session:' + randomUUID();
       this.filePath = filePath;
       this.clock = options.clock;
       this.environmentBonds = options.environmentBonds;
@@ -59,6 +67,9 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       const recipient = options[verifiedRecipient];
       const original = recipient?.locked ?? options[verifiedCertification]
         ?? parsePdfDocumentModel(input, { externalXrefFiles: options.externalXrefFiles });
+      if (original.xref.ending?.incompleteAt!==undefined) throw Object.assign(
+        new Error('PDF 完整修订末尾存在未确认的附加数据或未完成修订，只允许读取。'),
+        {code:'PDF_UNVERIFIED_TAIL',stage:'open-edit',at:original.xref.ending.incompleteAt,recovery:'read-only'});
       const encrypted = original.trailer.entries.Encrypt !== undefined;
       if (encrypted && original.xref.sections.some(section => section.externalFile !== undefined)) {
         throw new Error('Encrypted PDF editing with an external cross-reference stream is unavailable');
@@ -74,7 +85,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         throw Object.assign(new Error('Signed PDF editing is blocked because an incremental edit can invalidate document signatures'),
           { code: 'PDF_SIGNED_EDITING_BLOCKED' });
       }
-      this.documentAst = createPdfDocumentAst(model, { documentId: options.documentId ?? this.sessionId });
+      this.documentAst = createPdfDocumentAst(model, { documentId: this.sessionId });
+      this.#initialAst = this.documentAst;
       if (encrypted) {
         this.#protection = createPdfProtectedIncrementalUpdate(original, model, recipient?.material ?? options.password);
         if (!this.#protection && this.signatureCount === 0) {
@@ -88,10 +100,11 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     state() { return pdfEditingSessionState(this); }
 
-    apply(command) {
+    stage(command) {
       const before = this.documentAst;
-      const { ast: after, replayCommand, structuralChanges } = editPdfDocumentAst(before, command, {
+      const result = editPdfDocumentAst(before, command, {
         clock: this.clock,
+        environmentBonds:this.environmentBonds,
         validateCommand,
         buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
         ...(this.#certification ? {
@@ -99,16 +112,31 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
           validateResult: candidate => requirePermittedCertifiedAnnotationChange(this.#certification, candidate.model),
         } : {}),
       });
+      const {ast:after, structuralChanges}=result;
+      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after,structuralChanges);
+      return {...result, affectedPages, changes:pdfChangeLinks(before,after,structuralChanges)};
+    }
+
+    apply(command) {
+      const before = this.documentAst;
+      const {ast:after,replayCommand,structuralChanges,affectedPages,changes,pageRelations}=this.stage(command);
       if (before === after) return Object.freeze({ changed: false, revision: before.revision });
       if (this.cleanCursor > this.cursor) this.cleanCursor = -1;
       this.history.splice(this.cursor);
-      this.history.push(Object.freeze({ before, after, command: replayCommand }));
+      this.history.push(Object.freeze({
+        before: pdfAstHistoryCheckpoint(this.#initialAst, before),
+        after: pdfAstHistoryCheckpoint(this.#initialAst, after),
+        command: replayCommand,
+      }));
+      clearOcrCandidates(before);
       this.documentAst = after;
       this.model = after.model;
       this.cursor += 1;
       return Object.freeze({
         changed: true,
+        previousRevision: before.revision,
         revision: after.revision,
+        documentId:after.documentId,changes,affectedPages,...(pageRelations?{pageRelations}:{}),
         changedNodeIds: Object.freeze([...new Set(structuralChanges.map(({ nodeId }) => nodeId))]),
         structuralChanges: Object.freeze(structuralChanges.map(Object.freeze)),
         inverse: Object.freeze({ kind: 'pdf.restoreObjectGraph', revision: before.revision }),
@@ -119,6 +147,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     applyDerived(command) {
       const historyBefore = [...this.history];
       const astBefore = this.documentAst;
+      const restoreSuggestions = captureOcrRollback(astBefore);
       const cursorBefore = this.cursor;
       const cleanCursorBefore = this.cleanCursor;
       const result = this.apply(command);
@@ -131,6 +160,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
           active = false;
           if (this.documentAst !== astAfter) return false;
           this.history = historyBefore;
+          restoreSuggestions();
           this.documentAst = astBefore;
           this.model = astBefore.model;
           this.cursor = cursorBefore;
@@ -142,15 +172,19 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     undo() {
       if (this.cursor === 0) return false;
+      const prior = this.history[this.cursor - 1].before();
+      clearOcrCandidates(this.documentAst);
       this.cursor -= 1;
-      this.documentAst = this.history[this.cursor].before;
+      this.documentAst = prior;
       this.model = this.documentAst.model;
       return true;
     }
 
     redo() {
       if (this.cursor >= this.history.length) return false;
-      this.documentAst = this.history[this.cursor].after;
+      const next = this.history[this.cursor].after();
+      clearOcrCandidates(this.documentAst);
+      this.documentAst = next;
       this.model = this.documentAst.model;
       this.cursor += 1;
       return true;
@@ -173,12 +207,44 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       if (resourceId.startsWith('embedded-media:')) return readPdfEmbeddedMediaResource(this.documentAst.model,resourceId);
       return readPdfAttachmentResource(this.documentAst.model, resourceId, this.filePath);
     }
-    acceptSaved() { this.cleanCursor = this.cursor; }
+    acceptSaved(cursor = this.cursor) {
+      if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > this.history.length) throw new Error('Invalid saved PDF cursor');
+      this.cleanCursor = cursor;
+    }
+
+    // Count native objects, retained checkpoints and replay payloads separately.
+    // Never restore an evicted AST or serialize its source just to report usage.
+    resourceUsage() {
+      const snapshot=this.documentAst;
+      const history=this.history;
+      const checkpoints=new Set();
+      let replayBytes=0;
+      for(const change of history) {
+        checkpoints.add(change.before);
+        checkpoints.add(change.after);
+        replayBytes+=Buffer.byteLength(JSON.stringify(change.command));
+      }
+      return {
+        revision:snapshot?.revision, sourceBytes:snapshot?.baseModel.originalBytes.byteLength??0,
+        decoded:snapshot?pdfContentCacheUsage(snapshot.model):{entries:0,estimatedBytes:0,editedStreams:0},
+        queries:pdfQueryUsage(snapshot),ocr:pdfOcrCandidateUsage(snapshot),
+        history:{entries:history.length,undo:this.cursor,redo:history.length-this.cursor,
+          checkpoints:checkpoints.size,replayBytes,dirtyObjects:snapshot?.pendingObjects.size??0,
+          editedStreams:snapshot?.contentStreams.size??0},
+      };
+    }
+
+    releaseDerivedResources() {
+      if(this.documentAst) evictPdfContentCache(this.documentAst.model);
+    }
 
     close() {
+      this.releaseDerivedResources();
+      if (this.documentAst) clearOcrCandidates(this.documentAst);
       this.#protection?.close();
       this.history.splice(0);
       this.documentAst = undefined;
+      this.#initialAst = undefined;
       this.model = undefined;
       this.cursor = 0;
       this.cleanCursor = 0;

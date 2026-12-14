@@ -2,112 +2,225 @@ import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
 
 type Fields=Record<string,unknown>;
-type Item=Fields&{text:string;x:number;y:number;width:number;height:number;readingLine?:number;structureElementId?:string;writingMode?:number};
-type Paragraph={text:string;heading:number;group:string};
+type Region={page:number;kind:string;reason:string;rect?:unknown;id?:unknown};
+type Source={page:number;block:Fields;spans:Map<string,Fields>};
 const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
 const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];
 const str=(value:unknown):string=>typeof value==='string'?value:'';
 const num=(value:unknown):number=>typeof value==='number'?value:0;
 const open=(id:string,name:string,bytes:Uint8Array):OpenDocument=>({id,name,bytes,history:[],cursor:0,cleanCursor:0});
-const blocks=new Set(['Title','P','H','H1','H2','H3','H4','H5','H6','Caption','LBody','BlockQuote','Code','TH','TD','Note','Footnote']);
+const key=(item:Fields)=>{
+  const selection=obj(item.selection);
+  return selection.nodeId?[selection.nodeId,selection.textOperandIndex,selection.start,selection.end].join('/'):'';
+};
+const clean=(text:string)=>text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu,'');
+const level=(block:Fields)=>num(block.headingLevel)||(['H','Title'].includes(str(block.role))?1:0);
 
-function textJoin(left:string,right:string,newLine:boolean,wideSpace:boolean) {
-  if(!left || !right || /\s$/u.test(left) || /^\s/u.test(right)) return left+right;
-  if(newLine && left.endsWith('\u00ad')) return left.slice(0,-1)+right;
-  if((newLine||wideSpace) && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(left)) return left+' '+right;
-  return left+right;
+function styledRuns({block,spans}:Source) {
+  const parts=list(block.parts),text=str(block.text);
+  const runs=parts.map((part,index)=>{
+    const span=spans.get(key(part));
+    const family=str(span?.fontName).replace(/^[A-Z]{6}\+/u,'');
+    const style=obj(part.style);
+    const color=Array.isArray(style.color)&&style.color.length===3?'#'+style.color.map(c=>
+      Math.round(Math.max(0,Math.min(1,num(c)))*255).toString(16).padStart(2,'0')).join(''):undefined;
+    const size=num(style.fontSize);
+    const start=index===0?0:num(part.groupStart);
+    const end=index<parts.length-1?num(parts[index+1]?.groupStart):text.length;
+    return {text:clean(text.slice(start,end)),...(size?{fontSize:Math.max(1,Math.min(200,Math.round(size*2)/2))}:{}),
+      ...(color?{color}:{}),...(family?{fontFamily:family.replace(/[-,](Bold|Italic|Oblique|Regular).*$/iu,'').slice(0,80)}:{}),
+      ...(/bold|black/iu.test(family)||block.role==='TH'?{bold:true}:{}),...(/italic|oblique/iu.test(family)?{italic:true}:{})};
+  }).filter(r=>r.text);
+  return runs.length&&runs.map(r=>r.text).join('')===clean(text)?runs:[{text:clean(text)}];
 }
 
-function flowItems(page:Fields,tags:Map<string,Fields>):Paragraph[] {
-  const items=list(page.textItems).filter(item=>str(item.text)) as Item[];
-  const paragraphs:Paragraph[]=[];
-  let previous:Item|undefined, group='', firstX=0;
-  for(const item of items) {
-    let node=tags.get(item.structureElementId??'');
-    let role='';
-    while(node) {
-      role=str(obj(node.effectiveRole).role)||str(node.type);
-      if(blocks.has(role)) break;
-      node=tags.get(str(node.treeParentId));
-    }
-    const key=str(node?.id);
-    const heading=role==='Title'||role==='H'?1:/^H[1-6]$/u.test(role)?Number(role[1]):0;
-    const newLine=previous!==undefined &&
-      (Math.abs(item.y-previous.y)>Math.max(2,Math.min(previous.height,item.height)*.55)
-        || item.writingMode===1 && item.readingLine!==previous.readingLine);
-    const separated=key!==group || !key && previous!==undefined && newLine &&
-      (Math.abs(previous.y-item.y)>Math.max(previous.height,item.height)*1.9
-        || Math.abs(item.x-firstX)>Math.max(previous.height,item.height)*1.5
-        || Math.abs(previous.height-item.height)>Math.max(previous.height,item.height)*.3);
-    if(!paragraphs.length || separated) {
-      paragraphs.push({text:item.text,heading,group:key});
-      firstX=item.x;
-    } else {
-      const paragraph=paragraphs.at(-1)!;
-      const wideSpace=previous!==undefined && item.x-(previous.x+previous.width)>Math.max(1,previous.height*.18);
-      paragraph.text=textJoin(paragraph.text,item.text,newLine,wideSpace);
-    }
-    previous=item;
-    group=key;
+function runningStories(data:Fields[]){
+  const stories:{kind:string;text:string;story:string;pageNumber?:string}[]=[];
+  if(data.length<2)return stories;
+  for(const kind of ['header','footer','page-number']){
+    const matches=data.map(p=>list(p.paragraphs).filter(b=>obj(b.region).kind===kind));
+    if(matches.some(group=>group.length!==1))continue;
+    const lines=matches.map(group=>str(group[0]?.text));
+    if(kind==='page-number'){
+      // A Word page field follows reflow. Never treat an arbitrary printed folio as an automatic counter.
+      if(stories.some(item=>item.story==='footer'))continue;
+      if(lines.every((line,i)=>line==='Page '+(i+1)+' of '+data.length))
+        stories.push({kind,story:'footer',text:'Page ',pageNumber:'pageOfPages'});
+      else if(lines.every((line,i)=>line===String(i+1)))stories.push({kind,story:'footer',text:'',pageNumber:'page'});
+    }else if(lines.every(line=>!!line&&line===lines[0]))stories.push({kind,story:kind,text:lines[0]!});
   }
-  return paragraphs.map(paragraph=>({...paragraph,text:paragraph.text.trim()})).filter(({text})=>text);
+  return stories;
 }
 
 export async function convertPdfToDocx(source:DocumentEngine,id:string,target:DocumentEngine,blank:Uint8Array,
-  filename:string,pages:number[],signal:AbortSignal) {
-  const full=obj(await source.project(id,{view:'workbench',pageLimit:0},signal));
+  filename:string,pages:number[],signal:AbortSignal,mode:unknown='flow') {
+  if(mode!=='fixed'&&mode!=='flow')throw new RangeError('请选择流式或固定版面。');
+  const full=obj(await source.project(id,{view:'pdf-output-input',pageLimit:0},signal));
   if(!pages.length||pages.length>80||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>num(full.pageCount))) {
     throw new RangeError('请选择 1 至 80 个有效 PDF 页码。');
   }
-  const tags=new Map(list(obj(full.logicalStructure).elements).map(tag=>[str(tag.id),tag]));
-  const paragraphs:Paragraph[]=[];
-  let estimatedPages=0, length=0, previousPage=0;
-  for(const page of pages) {
-    signal.throwIfAborted();
-    const data=list(obj(await source.project(id,{view:'workbench',page,pageOffset:page-1,pageLimit:1},signal)).pages)[0];
-    if(!data) continue;
-    const flow=flowItems(data,tags);
-    if(flow.length && obj(data.readingOrder).source!=='structure') estimatedPages++;
-    for(const [index,paragraph] of flow.entries()) {
-      // OOXML stores Unicode characters, omitting NUL and other XML-invalid control codes.
-      const text=paragraph.text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu,'');
-      const previous=paragraphs.at(-1);
-      if(!text) continue;
-      if(index===0 && page===previousPage+1 && previous && paragraph.group && paragraph.group===previous.group) {
-        previous.text=textJoin(previous.text,text,true,false);
-      } else paragraphs.push({...paragraph,text});
-      length+=text.length;
-    }
-    previousPage=page;
-    if(paragraphs.length>3_000 || length>1_000_000) throw new RangeError('文字太多，请缩小转换的 PDF 页码范围。');
-  }
-  if(!paragraphs.length) throw new Error('所选 PDF 页面没有可转换的文字。');
+  const layout=mode==='flow'?obj(await source.project(id,{view:'text',textFormat:'structured',pageNumbers:pages},signal)):{};
+  const data=new Map(list(layout.pages).map(row=>[num(row.page),row]));
+  const chosen=pages.map(page=>data.get(page)??{});
+  const stories=runningStories(chosen);
+  const report={mode,paragraphs:0,styledRuns:0,tables:0,cells:0,pictures:0,headings:0,
+    stories,inferred:[] as number[],rasterized:[] as Region[],omitted:[] as Region[],missingText:[] as Region[],
+    limitations:['non-flow-layout','fonts-may-substitute','annotations-and-controls','interactive-actions']};
   const edit=randomUUID(),reopened=randomUUID();
+  let count=0,length=0,totalBytes=0,blankAvailable=true;
   await target.open(open(edit,filename,blank));
+  const word=async()=>obj(obj(await target.project(edit,{},signal)).word);
+  const apply=(change:Fields)=>{signal.throwIfAborted();target.apply(edit,change)};
   try {
-    target.apply(edit,{kind:'word.createStyle',styleId:'Normal',name:'Normal',styleType:'paragraph',
+    apply({kind:'word.createStyle',styleId:'Normal',name:'Normal',styleType:'paragraph',
       paragraphFormat:{spaceAfter:6,lineSpacing:1.15,widowControl:true},runFormat:{fontSize:11}});
-    for(const heading of new Set(paragraphs.map(paragraph=>paragraph.heading).filter(Boolean))) {
-      target.apply(edit,{kind:'word.createStyle',styleId:'Heading'+heading,name:'heading '+heading,styleType:'paragraph',quickFormat:true,basedOn:'Normal',next:'Normal',
+    for(const heading of new Set(chosen.flatMap(p=>list(p.paragraphs).map(level)).filter(Boolean))) {
+      apply({kind:'word.createStyle',styleId:'Heading'+heading,name:'heading '+heading,styleType:'paragraph',quickFormat:true,basedOn:'Normal',next:'Normal',
         paragraphFormat:{outlineLevel:heading-1,spaceBefore:heading===1?12:8,spaceAfter:6,keepWithNext:true},
         runFormat:{bold:true,fontSize:Math.max(11,21-heading*2)}});
     }
-    const existing=obj(obj(await target.project(edit,{},signal)).word);
+    const existing=await word();
     const first=str(list(existing.blocks)[0]?.id);
-    if(!first) throw new Error('Missing native Word document paragraph');
-    const format=(heading:number)=>({styleId:heading?'Heading'+heading:'Normal'});
-    const initial=paragraphs[0]!;
-    target.apply(edit,{kind:'word.setParagraph',paragraphId:first,runs:[{text:initial.text}],paragraphFormat:format(initial.heading)});
-    for(const paragraph of paragraphs.slice(1)) {
+    const sectionId=str(list(existing.sections)[0]?.id);
+    if(!first||!sectionId)throw new Error('Missing native Word document paragraph or section');
+    for(const {story,text,pageNumber} of stories)apply({kind:'word.setHeaderFooter',sectionId,story,type:'default',text,
+      alignment:'center',...(pageNumber?{pageNumber}:{})});
+    const put=(src:Source,cellId?:string)=>{
+      const {block,page}=src;
+      const text=clean(str(block.text));
+      if(text!==block.text)report.missingText.push({page,id:block.id,kind:'characters',reason:'xml-control'});
+      if(!text)return;
+      if(++count>3000||(length+=text.length)>1_000_000)throw new RangeError('文字太多，请缩小转换的 PDF 页码范围。');
+      const paragraphId=cellId??(blankAvailable?first:'word:para:'+(0x53000000+count).toString(16).toUpperCase());
+      const heading=level(block);
+      const styleId=heading?'Heading'+heading:'Normal';
+      if(!cellId&&!blankAvailable)apply({kind:'word.insertParagraph',text,paragraphId,styleId});
+      const runs=styledRuns(src);
+      apply({kind:'word.setParagraph',paragraphId,runs,paragraphFormat:{styleId}});
+      blankAvailable=false;
+      report.styledRuns+=runs.length;
+      if(!cellId)report.paragraphs++;
+      if(heading)report.headings++;
+    };
+    const table=async(cells:Source[])=>{
+      const rows=Math.max(...cells.map(({block:b})=>num(b.rowIndex)+num(b.rowSpan)-1));
+      const columns=Math.max(...cells.map(({block:b})=>num(b.columnIndex)+num(b.columnSpan)-1));
+      if(rows>1000||columns>63||rows*columns>3000){
+        report.omitted.push({page:cells[0]!.page,kind:'table-grid',id:cells[0]!.block.table,reason:'word-grid-limit'});
+        for(const c of cells)put(c);
+        return;
+      }
+      apply({kind:'word.insertTable',rows,columns});
+      blankAvailable=false;
+      const grid=list((await word()).blocks).at(-1);
+      if(grid?.type!=='table')throw new Error('无法创建 Word 表格。');
+      const at=(row:number,column:number)=>list(list(grid.rows)[row-1]?.cells)[column-1]!;
+      const merges:Fields[]=[];
+      for(const cell of cells){
+        const b=cell.block,r=num(b.rowIndex),c=num(b.columnIndex),h=num(b.rowSpan),w=num(b.columnSpan);
+        const start=at(r,c),end=at(r+h-1,c+w-1);
+        put(cell,str(list(start.blocks)[0]?.id));
+        if(h>1||w>1)merges.push({kind:'word.mergeTableCells',tableId:grid.id,startCellId:start.id,endCellId:end.id});
+      }
+      for(const change of merges.reverse())apply(change);
+      report.tables++;
+      report.cells+=cells.length;
+    };
+    const picture=async(page:number,pageData:Fields,image?:Fields)=>{
+      const asset=image?await source.asset(id,str(image.resourceId)):await source.render(id,page,signal);
+      if(!asset||!['image/png','image/jpeg'].includes(asset.mimeType)){
+        report.omitted.push({page,kind:'image',id:image?.occurrenceId,reason:'unavailable-image-codec'});return;
+      }
+      if((totalBytes+=asset.bytes.byteLength)>48*1024*1024)throw new RangeError('图片总量超过 48 MiB，请缩小转换范围。');
+      const w=num((image??pageData).width),h=num((image??pageData).height);
+      const scale=Math.min(440/w,620/h,1);
+      if(!(w>0&&h>0))throw new Error('无法确定 Word 图像尺寸。');
+      const ext=asset.mimeType==='image/jpeg'?'jpg':'png';
+      const name='PDF-'+page+'-'+(++report.pictures)+'.'+ext;
+      apply({kind:'word.insertImage',fileName:name,alt:'PDF · '+page,width:w*scale,height:h*scale,
+        mimeType:asset.mimeType,base64:Buffer.from(asset.bytes).toString('base64')});
+      blankAvailable=false;
+    };
+    for(const [index,page] of pages.entries()){
       signal.throwIfAborted();
-      target.apply(edit,{kind:'word.insertParagraph',text:paragraph.text,...format(paragraph.heading)});
+      if(mode==='fixed'){
+        if(index)apply({kind:'word.insertPageBreak'});
+        await picture(page,list(full.pageSizes)[page-1]!);
+        report.rasterized.push({page,kind:'whole-page',reason:'fixed-layout'});
+        continue;
+      }
+      const content=data.get(page);
+      if(!content){
+        const skip=list(layout.skipped).find(p=>p.page===page);
+        report.missingText.push({page,kind:'page',reason:str(skip?.reason)||'unreadable'});
+        continue;
+      }
+      const pageData=list(obj(await source.project(id,{view:'pdf-output-input',page,pageOffset:page-1,pageLimit:1},signal)).pages)[0]!;
+      const blocks=list(content.paragraphs),images=list(pageData.images);
+      if(!blocks.length&&images.length){
+        await picture(page,pageData);
+        report.rasterized.push({page,kind:'whole-page',reason:'no-text-layer'});
+        report.missingText.push({page,kind:'page',reason:'image-without-text'});
+        continue;
+      }
+      if(blocks.length&&obj(content.readingOrder).source!=='structure')report.inferred.push(page);
+      const spans=new Map(list(content.spans).map(s=>[key(s),s]));
+      const grids=new Map<string,Source[]>(),owners=new Map<string,string>();
+      for(const block of list(content.cells)){
+        const name=str(block.table);
+        const rows=grids.get(name)??[];
+        rows.push({page,block,spans});
+        grids.set(name,rows);
+        for(const part of list(block.parts))if(key(part))owners.set(key(part),name);
+      }
+      const emit=async(name:string)=>{
+        const cells=grids.get(name);
+        if(cells){await table(cells);grids.delete(name)}
+      };
+      for(const block of blocks){
+        if(stories.some(s=>s.kind===obj(block.region).kind))continue;
+        const parts=list(block.parts);
+        const remaining=parts.filter(part=>!owners.has(key(part)));
+        if(remaining.length===parts.length)put({page,block,spans});
+        else {
+          for(const part of parts){
+            const owner=owners.get(key(part));
+            if(owner)await emit(owner);
+            else put({page,block:{...block,text:part.text,parts:[part]},spans});
+          }
+        }
+      }
+      for(const name of grids.keys())await emit(name);
+      for(const image of images)await picture(page,pageData,image);
+      if(images.length)report.limitations.push('images-after-page-text:'+page);
+      const paints=list(pageData.renderOps).filter(item=>['fill','stroke','fillStroke','shadingFill'].includes(str(item.type)));
+      if(paints.length)report.omitted.push({page,kind:'vector-paints',reason:'flow-layout',id:paints.length});
+      for(const issue of list(pageData.annotations))report.omitted.push({page,kind:'annotation',reason:'not-body',id:issue.id});
+      for(const warning of list(content.tableWarnings))report.omitted.push({page,kind:'table-grid',id:warning.id,reason:str(warning.code)});
+      for(const issue of list(list(layout.unresolved).find(row=>row.page===page)?.issues)){
+        if(issue.code==='no-direct-glyph-map'||issue.code==='no-source-anchor')continue;
+        report.missingText.push({page,kind:'text',reason:str(issue.code),rect:issue.rect});
+      }
     }
+    if(!count&&!report.pictures&&!report.tables)throw new Error('所选 PDF 页面没有可转换的内容。');
     const bytes=await target.serialize(edit,false);
     await target.open(open(reopened,filename,bytes));
     try {
       const word=obj(obj(await target.project(reopened,{},signal)).word);
-      if(list(word.blocks).length!==paragraphs.length) throw new Error('Native PDF to DOCX conversion lost paragraph content');
-      return {filename,word,bytes,estimatedPages};
-    } finally { target.close(reopened); }
-  } finally { target.close(edit); }
+      const blocks=list(word.blocks);
+      if(blocks.filter(b=>b.type==='table').length!==report.tables||
+         blocks.filter(b=>b.type==='image').length!==report.pictures||
+         blocks.filter(b=>b.type==='paragraph'&&b.text).length<report.paragraphs)
+        throw new Error('重开 Word 文档时发现内容丢失。');
+      const images:{key:string;asset:{bytes:Uint8Array;mimeType:string}}[]=[];
+      for(const block of blocks)if(block.type==='image'){
+        const key=str(block.resourceId);
+        if(images.some(row=>row.key===key))continue;
+        const asset=await target.asset(reopened,key);
+        if(!asset)throw new Error('Word 副本中的图像不可读取。');
+        images.push({key,asset});
+      }
+      return {filename,word,bytes,estimatedPages:report.inferred.length,report,images};
+    }finally{target.close(reopened)}
+  }finally{target.close(edit)}
 }

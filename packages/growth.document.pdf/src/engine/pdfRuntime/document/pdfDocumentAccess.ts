@@ -87,7 +87,32 @@ export function summarizePdfAccess(model: PdfDocumentModel): PdfReadAccess | und
     keyLengthBits: security.decryption.keyLengthBits,
     encryptMetadata: security.encryptMetadata ?? true, permissions,
     print: allowed(3), printHigh: allowed(3) && (revision < 3 || allowed(12)),
-    copy: allowed(5), modify: allowed(4), annotate: allowed(6), form: revision < 3 ? allowed(6) : allowed(9) || allowed(6),
+    copy: allowed(5), assistive: allowed(5) || revision >= 3 && allowed(10), modify: allowed(4), annotate: allowed(6), form: revision < 3 ? allowed(6) : allowed(9) || allowed(6),
     assemble: revision < 3 ? allowed(4) : allowed(11),
   };
+}
+
+// The file never grants a caller access to a source. Session reference checks
+// precede this policy. Field locks, operation details and signing seeds are checked at execution.
+export function pdfActionPolicy(access:PdfReadAccess | undefined, mode:{
+  writable:boolean; annotationsOnly:boolean; reorderOnly:boolean; signed:boolean;
+}) {
+  const copy=access?.copy!==false;
+  const writable=mode.writable && !mode.reorderOnly;
+  const change=writable && !mode.annotationsOnly;
+  return {
+    source:'authorized-session-required',
+    file:access?.authenticatedAs ?? 'unprotected',
+    mode:mode.annotationsOnly?'certified-annotations':mode.reorderOnly?'reorder-only':writable?'editable':'read-only',
+    actions:{
+      open:true,display:true,copy,assistive:access?.assistive ?? copy,agentRead:copy,extract:copy,
+      editContent:change && access?.modify!==false,
+      annotate:writable && access?.annotate!==false,
+      fill:change && access?.form!==false,
+      assemble:change && access?.assemble!==false,
+      reorder:mode.writable && !mode.annotationsOnly && access?.assemble!==false,
+      print:access?.print!==false,printHigh:access?.printHigh!==false,
+      sign:!access && !mode.annotationsOnly && (change || mode.signed) ? 'check-target' : 'denied',
+    },
+  } as const;
 }

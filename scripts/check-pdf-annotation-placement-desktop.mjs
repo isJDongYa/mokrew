@@ -121,6 +121,46 @@ export async function checkPdfAnnotationLocksDesktop({activeDocument,call,evalua
   assert.deepEqual(await item('Locked square'),locked);
   await hit('undo the batch without changing the protected annotation','.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(()=>item('Available for movement'),'restore the same writable native annotation after the box deletion');
+  const beforeToggle=await status();
+  const original=readFileSync(join(project,lockFixture));
+  const pageHash=()=>evaluate(`(() => {
+    const canvas=${ui(canvas)};
+    if (!canvas || !canvas.width || !canvas.height || !canvas.closest('.pdf-surface')?.dataset.pdfRevision) return;
+    const {width:w,height:h}=canvas;
+    const zone=(l,b,r,t)=>{
+      const data=canvas.getContext('2d').getImageData(w*l/480,h*(1-t/310),w*(r-l)/480,h*(t-b)/310).data;
+      let ink=0,hash=0;
+      for(let i=0;i<data.length;i+=4) {
+        if(data[i+3] && data[i]+data[i+1]+data[i+2]<670) ink++;
+        hash=(Math.imul(hash,31)+data[i]+data[i+1]+data[i+2])|0;
+      }
+      return {ink,hash};
+    };
+    return {w,h,title:zone(25,260,195,300),square:zone(22,190,181,251),contents:zone(20,90,196,155)};
+  })()`);
+  const measure=hidden=>until(async()=>{
+    const current=await pageHash();
+    if (!current?.title.ink) return;
+    return (hidden ? current.square.ink===0 && current.contents.ink===0
+      : current.square.ink>10 && current.contents.ink>10) && current;
+  },'measure actual page text and the two review regions').catch(async error=>{
+    throw new Error(error.message+' '+JSON.stringify({hidden,actual:await pageHash()}));
+  });
+  const withComments=await measure(false);
+  const toggle=state=>'.pdf-review-list [data-pdf-review-hidden="'+state+'"]';
+  await hit('hide review marks without changing file flags',toggle(false));
+  await until(()=>evaluate('Boolean('+ui(toggle(true))+')'),'keep review controls available while hidden');
+  const withoutComments=await measure(true);
+  await shot('pdf-temporary-review-hidden');
+  await hit('show review marks again',toggle(true));
+  await until(()=>evaluate('Boolean('+ui(toggle(false))+')'),'restore review controls');
+  const restored=await measure(false);
+  console.log('Measured temporary review view',JSON.stringify({withComments,withoutComments,restored}));
+  if (restored.w===withComments.w && restored.h===withComments.h) assert.deepEqual(restored,withComments);
+  if (restored.w===withoutComments.w && restored.h===withoutComments.h) assert.deepEqual(restored.title,withoutComments.title);
+  for (const key of ['revision','cursor','dirty']) assert.equal((await status())[key],beforeToggle[key]);
+  assert.deepEqual(readFileSync(join(project,lockFixture)),original);
+  assert.deepEqual(await item('Locked square'),locked);
   await hit('close the review pane before continuing geometry checks','.office-properties .office-side-title button[aria-label="关闭窗格"]');
   await choose(48,125,'批注内容已锁定');
   const contents=await item('Only contents locked');

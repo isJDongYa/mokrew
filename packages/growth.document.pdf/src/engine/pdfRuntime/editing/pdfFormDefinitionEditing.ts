@@ -2,7 +2,7 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
-import { isPdfDict, objectKey } from '../syntax/pdfValues.js';
+import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
 import { isPdfPushbuttonField, validatePdfButtonFieldValue } from './pdfButtonFieldEditing.js';
 import { pdfChoiceFieldSelection, validatePdfChoiceFieldValue } from './pdfChoiceFieldEditing.js';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
@@ -48,6 +48,9 @@ function definitionChanges(model, command) {
     const current = fieldObject(model, field.ref);
     let renamed;
     let widget;
+    const pages=[];
+    const calculations=[];
+    if (command.targetPageNumber!==undefined && !command.widgetId) throw new Error('请选择要移动的控件。');
     if (command.partialName !== undefined) {
         const partial = pdfPartialFieldName(command.partialName);
         const prefix = field.partialName && field.name?.endsWith('.' + field.partialName)
@@ -85,11 +88,51 @@ function definitionChanges(model, command) {
             throw new RangeError('PDF widget bounds must be finite');
         widget = field.ref === selected.ref ? current : fieldObject(model, selected.ref);
         widget.entries.Rect = [x, y, x + command.width, y + command.height];
+        if (command.targetPageNumber!==undefined && command.targetPageNumber!==selected.pageNumber) {
+            const number=command.targetPageNumber;
+            const source=model.getPages()[selected.pageNumber-1],target=model.getPages()[number-1];
+            if (!Number.isSafeInteger(number)|| !source || !target || !isPdfRef(source.pageRef)||!isPdfRef(target.pageRef))
+                throw new RangeError('控件目标页不存在。');
+            if (field.type==='Sig'||widget.entries.StructParent!==undefined||widget.entries.Popup!==undefined)
+                throw new Error('不能跨页移动带标签、弹窗或签名的控件。');
+            const [l,b,r,t]=target.cropBox;
+            if (x<l || y<b || x+command.width>r || y+command.height>t) throw new Error('控件超出了目标页的可见范围。');
+            const owner=ref=>isPdfRef(ref)&&ref.objectNumber===widget.ref.objectNumber&&ref.generationNumber===widget.ref.generationNumber;
+            for(const page of [source,target]){
+                const entries={...page.dict.entries};
+                const annots=model.resolve(entries.Annots)??[];
+                if (!Array.isArray(annots)||annots.filter(owner).length!==(page===source?1:0))throw new Error('控件所属页面不唯一。');
+                const updated=page===source?annots.filter(ref=>!owner(ref)):[...annots,widget.ref];
+                if(updated.length)entries.Annots=updated;else delete entries.Annots;
+                pages.push({ref:page.pageRef,entries});
+            }
+            widget.entries.P=target.pageRef;
+        }
     }
     if (command.partialName === undefined && command.alternateName === undefined && command.defaultValue === undefined && !widget) {
         throw new TypeError('PDF field edit must change a name, description, default value or widget size');
     }
-    return { current, widget, renamed };
+    if(renamed)for(const target of fields){
+        const calc=target.calculation;
+        if(!calc)continue;
+        const {previous,next}=renamed;
+        const rule=calc.rule;
+        if (!rule){
+            const script=target.additionalActions?.find(a=>a.event==='C')?.action?.script;
+            if(script?.includes(previous))throw new Error('未识别的计算脚本可能引用此字段，已保留原名称。');
+            continue;
+        }
+        const names=rule.names.map(name=>name===previous||name.startsWith(previous+'.')?next+name.slice(previous.length):name);
+        if(names.every((name,i)=>name===rule.names[i]))continue;
+        const script='AFSimple_Calculate("'+rule.operation+'",'+JSON.stringify(names)+');';
+        if(names.some(name=>name.length>256)||script.length>4096)throw new Error('字段名称超出计算声明支持的长度。');
+        const item=target.ref===field.ref?current:fieldObject(model,target.ref);
+        const actions=model.resolve(item.entries.AA),action=model.resolve(actions?.entries?.C);
+        if(!isPdfDict(action)||!isPdfDict(actions))throw new Error('无法定位计算动作。');
+        item.entries.AA=pdfDict({...actions.entries,C:pdfDict({...action.entries,JS:encodeFormValue(script)})});
+        if(item!==current)calculations.push(item);
+    }
+    return { current, widget, renamed, pages, calculations };
 }
 
 function rewriteFieldReferences(model, value, { previous, next }, depth = 0) {
@@ -125,8 +168,8 @@ export function validatePdfFormDefinition(model, command) {
 }
 
 export function writePdfFormDefinition(model, command, addObject) {
-    const { current, widget, renamed } = definitionChanges(model, command);
-    const replacements = new Map([current, ...(widget && widget !== current ? [widget] : [])].map(({ ref, entries }) =>
+    const { current, widget, renamed, pages, calculations } = definitionChanges(model, command);
+    const replacements = new Map([current,...pages,...calculations, ...(widget && widget !== current ? [widget] : [])].map(({ ref, entries }) =>
         [objectKey(ref.objectNumber, ref.generationNumber), { ref, value: pdfDict(entries) }]));
     if (renamed) for (const [key, object] of model.objects) {
         const replacement = replacements.get(key);

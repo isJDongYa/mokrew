@@ -33,8 +33,11 @@ function stageWrite(path: string, data: string | Uint8Array, mode: number, publi
   }
 }
 
-export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600): void {
-  stageWrite(path, data, mode, renameSync);
+export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600, beforePublish?: () => void): void {
+  stageWrite(path, data, mode, beforePublish ? (staging, target) => {
+    beforePublish();
+    renameSync(staging, target);
+  } : renameSync);
 }
 
 export function atomicWriteNew(path: string, data: Uint8Array, mode = 0o600): void {

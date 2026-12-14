@@ -314,3 +314,119 @@ export async function checkPdfPrintLayoutDesktop(context) {
   }
   passed('PDF-R081','PDF-R084','PDF-E258','PDF-E259','PDF-E260','PDF-E261','PDF-V139');
 }
+
+const corePrint='pdf-84-tagged-and-ruled-table-conversion.pdf';
+export const pdfCorePrintFixtures=[corePrint];
+export async function checkPdfCorePrintDesktop({openOffice,resize,project,call,hit,until,evaluate,ui,shot,savedChecklistSamples,
+  valueOf,activeDocument,host}) {
+  const original=readFileSync(join(project,corePrint));
+  const downloads=join(project,'dirty-print');
+  const destination=savedChecklistSamples??downloads;
+  mkdirSync(downloads,{recursive:true});
+  const {unlinkSync}=await import('node:fs');
+  await resize(1570,990);
+  await openOffice(corePrint,rendered);
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+  const id=await activeDocument();
+  const status=()=>host.runtime.dispatch('document.status',{id});
+  const visible=text=>evaluate(`[...document.querySelectorAll('.pdf-stage[data-page="1"] .pdf-text span')]
+    .some(node=>node.textContent===${JSON.stringify(text)})`);
+  const printMeasurements=[];
+  const {readdirSync}=await import('node:fs');
+  const {holdSecondPage,releaseSecondPage,profileStage}=await import('./pdf-core-print-probe.mjs');
+  await call('Performance.enable');
+  const toolbar=caption=>hit(caption,preview+' .panel-toolbar '+btn(caption)+':enabled');
+  const openPreview=()=>hit('preview the current document without saving','.document-reading-controls:not([hidden]) '+btn('打印预览'));
+  await holdSecondPage(evaluate);
+  await openPreview();
+  await until(()=>evaluate('window.printProbe.held'),'hold the second rendered sheet');
+  await toolbar('关闭');
+  const cancelled=await releaseSecondPage(evaluate,until);
+  assert.deepEqual(readdirSync(downloads),[]);
+  const capture=async label=>{
+    const preparation=await profileStage(call,downloads,async()=>{
+      await openPreview();
+      await until(()=>evaluate('Boolean('+ui(preview+' '+btn('导出打印版 PDF')+':enabled')+') && Boolean('+ui(sheet(1)+' img')+'?.naturalWidth)'),
+        'render the whole book for print');
+    });
+    await shot('pdf-k201-print-'+label);
+    const file=join(downloads,corePrint.replace('.pdf','-print.pdf'));
+    const delivery=await profileStage(call,downloads,async()=>{
+      await toolbar('导出打印版 PDF');
+      await until(()=>finishedOutput(file),'wait for the actual print-ready file',30000);
+    });
+    const phases=await evaluate(`performance.getEntriesByType('measure').filter(e=>e.name.startsWith('mokrew.pdf.print.'))
+      .map(e=>({name:e.name.split('.').pop(),ms:e.duration,...e.detail}))`);
+    assert.deepEqual(phases.map(e=>e.name).sort(),['encode','mount','plan','preview','publish']);
+    assert.equal(phases.find(e=>e.name==='preview').pages,2);
+    assert.equal(phases.find(e=>e.name==='preview').failed,0);
+    const output=join(destination,label+'.pdf');
+    let properties;
+    const verification=await profileStage(call,downloads,async()=>{
+      copyFileSync(file,output);unlinkSync(file);
+      assert.equal(pageSizes(output).length,2);
+      properties=JSON.parse(execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',`import pikepdf as p,sys,json
+with p.open(sys.argv[1]) as a,p.open(sys.argv[2]) as b:
+    assert len(a.pages)==len(b.pages)==2
+    assert not b.check_pdf_syntax()
+    print(json.dumps(dict(sourceObjects=len(a.objects),outputObjects=len(b.objects))))`,join(project,corePrint),output],{encoding:'utf8'}));
+    });
+    assert.deepEqual(readdirSync(downloads),[]);
+    const outputBytes=readFileSync(output).length;
+    assert.equal(phases.find(e=>e.name==='encode').bytes,outputBytes);
+    printMeasurements.push({label,source:corePrint,pages:2,...properties,sourceBytes:original.length,outputBytes,
+      previewMs:preparation.wallMs,clickToDownloadMs:delivery.wallMs,copyAndVerifyMs:verification.wallMs,
+      phases,preparation,delivery,verification,cancelled});
+    await toolbar('关闭');
+  };
+  await until(()=>visible('Harbor manifest'),'locate the tagged title');
+  await capture('saved-print');
+  await hit('enter editing on the same page',btn('编辑')+'.document-mode');
+  const ribbon='.document-ribbon:not([hidden])';
+  const dialog='.pdf-find-replace[open]';
+  await hit('open native text editing',ribbon+' [role=tab][aria-label="开始"]');
+  await hit('replace only the title',ribbon+' '+btn('查找替换'));
+  await valueOf(dialog+' input[aria-label="查找文字"]','Harbor manifest');
+  await valueOf(dialog+' input[aria-label="替换为"]','Harbor bulletin');
+  await hit('preview the affected region',dialog+' '+btn('预览替换范围'));
+  await hit('accept the first title only',dialog+' input[aria-label="确认第 1 项"]');
+  await hit('commit to the active AST',dialog+' '+btn('替换已确认项目'));
+  await until(()=>visible('Harbor bulletin'),'read the changed title from the native text layer');
+  assert.equal((await status()).dirty,true);
+  await hit('read the changed AST without saving',btn('只读')+'.document-mode');
+  await until(()=>visible('Harbor bulletin'),'retain the active revision while printing');
+  await capture('active-print');
+  const after=await status();
+  assert.equal(after.cursor,1);
+  assert.equal(after.dirty,true);
+  assert.deepEqual(readFileSync(join(project,corePrint)),original);
+  for(const origin of ['active','saved']) {
+    const result=await host.runtime.dispatch('document.preview',{id,view:'page-copy',pdfSource:origin,pageNumbers:[1,2]});
+    assert.equal(result.pdfOutput.origin.kind,origin);
+    writeFileSync(join(destination,origin+'-pages.pdf'),Buffer.from(result.content.base64,'base64'));
+  }
+  const proof=execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',String.raw`import pymupdf,sys,json,hashlib
+from PIL import Image,ImageChops
+from pathlib import Path
+base=Path(sys.argv[1])
+images={}
+for origin,title in [('saved','Harbor manifest'),('active','Harbor bulletin')]:
+    with pymupdf.open(base/(origin+'-pages.pdf')) as d:
+        assert title in d[0].get_text()
+    with pymupdf.open(base/(origin+'-print.pdf')) as d:
+        pages=[]
+        for page in d:
+            px=page.get_pixmap(matrix=pymupdf.Matrix(2,2))
+            pages.append(Image.frombytes('RGB',(px.width,px.height),px.samples))
+        images[origin]=pages
+a,b=images.values()
+assert len(a)==len(b)==2 and a[0].size==b[0].size
+assert ImageChops.difference(a[1],b[1]).getbbox() is None
+box=ImageChops.difference(a[0],b[0]).getbbox()
+width,height=a[0].size
+assert box and box[0]>width*.08 and box[2]<width*.39 and box[1]>height*.10 and box[3]<height*.20,(box,width,height)
+print(json.dumps(dict(bbox=box,width=width,height=height,unchangedPage=hashlib.sha256(a[1].tobytes()).hexdigest())))`,destination],{encoding:'utf8'});
+  console.log('Measured PDF-K-201',proof);
+  writeFileSync(join(destination,'printed.json'),proof);
+  writeFileSync(join(destination,'print-times.json'),JSON.stringify(printMeasurements,null,2));
+}

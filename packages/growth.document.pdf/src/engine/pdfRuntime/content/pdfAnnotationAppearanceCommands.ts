@@ -2,7 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfAnnotationAppearanceCommands.mjs
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState } from './pdfPathOperations.js';
-import { pdfAnnotationAppearanceStream, pdfAnnotationIsVisible, } from '../document/pdfAnnotationAppearanceResolver.js';
+import { pdfFreeTextAppearanceProgram, pdfFreeTextStyle } from '../editing/pdfFreeTextEditing.js';
+import { inheritedPdfFormFieldValue, pdfAnnotationAppearanceStream, pdfAnnotationIsVisible, pdfGeneratedFreeTextInputs } from '../document/pdfAnnotationAppearanceResolver.js';
 import {pdfModelMarkupIsVisible} from '../model3d/pdfModelViewDetails.js';
 import { pdfAnnotationAppearancePlacement } from '../geometry/pdfAnnotationGeometry.js';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
@@ -84,7 +85,13 @@ export function appendPdfAnnotationAppearanceCommands(context) {
         if (!annotation || !subtype) continue;
         index += 1;
         const id='annot:'+(isPdfRef(value) ? pdfStructureRefKey(value) : index);
-        if (context.comments === false && subtype !== 'Widget' || context.forms === false && subtype === 'Widget'
+        // An authored appearance can contain a stale unmasked password.
+        // Never treat it as ordinary text, searchable content or a form object.
+        const protectedWidget = document.agentReading && subtype==='Widget'
+            && pdfNameValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'FT')))==='Tx'
+            && (pdfNumericValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'Ff'))) & 8192);
+        if (protectedWidget || context.hideReview && !['Widget','Link'].includes(subtype)
+            || context.comments === false && subtype !== 'Widget' || context.forms === false && subtype === 'Widget'
             || !pdfAnnotationIsVisible(annotation, context.usage, document.objects)
             || annotation.entries.ExData && !pdfModelMarkupIsVisible(document,annotation.entries.ExData,page)
             || !context.optionalContent.isOptionalContentVisible(annotation.entries.OC, context.currentResources())) {
@@ -95,7 +102,10 @@ export function appendPdfAnnotationAppearanceCommands(context) {
         const phase=context.usage!=='Print' && !['PrinterMark','TrapNet','Watermark'].includes(subtype)
             && context.annotationAppearance?.id===id ? context.annotationAppearance.phase : 'N';
         const authoredAppearance = pdfAnnotationAppearanceStream(document.objects, annotation, phase);
-        const appearance = authoredAppearance ?? (subtype === 'Widget' && rect
+        const inputs = !authoredAppearance && subtype === 'FreeText' && pdfGeneratedFreeTextInputs(document,annotation);
+        const generated = inputs && pdfFreeTextAppearanceProgram(pdfFreeTextStyle({},inputs));
+        const transient = generated ? { dict:{kind:'dict',entries:generated.entries} } : undefined;
+        const appearance = authoredAppearance ?? transient ?? (subtype === 'Widget' && rect
             ? createPdfPushButtonIconAppearance(document, annotation, rect, phase)
             : null);
         const bbox = pdfNumberArray(pdfDictValue(document.objects, appearance?.dict, 'BBox'));
@@ -140,8 +150,8 @@ export function appendPdfAnnotationAppearanceCommands(context) {
         context.graphicsState.ctm = multiplyPdfMatrix(context.graphicsState.ctm, matrix);
         clearPdfPathState(context.pathState);
         try {
-            context.processContent(appearance, undefined, {
-                kind: 'annotation-appearance',
+            context.processContent(generated ? generated.program : appearance, undefined, {
+                kind: generated ? 'generated-annotation-appearance' : 'annotation-appearance',
             });
         }
         finally {

@@ -48,7 +48,7 @@ export function editableOcrColors(image: Raster, rect: number[], width: number, 
   const right = Math.min(image.width - 1, Math.ceil(rect[2]! / width * image.width) - 1);
   const top = Math.max(0, Math.floor((1 - rect[3]! / height) * image.height));
   const bottom = Math.min(image.height - 1, Math.ceil((1 - rect[1]! / height) * image.height) - 1);
-  if (left > right || top > bottom) return { background: [1, 1, 1], color: [0, 0, 0] };
+  if (left >= right || top >= bottom) throw new Error('识别区域太小，无法判断文字背景，已保留原图');
   const edge: Color[] = [], interior: Color[] = [];
   const strideX = Math.max(1, Math.floor((right - left) / 120));
   const strideY = Math.max(1, Math.floor((bottom - top) / 30));
@@ -65,5 +65,28 @@ export function editableOcrColors(image: Raster, rect: number[], width: number, 
   const background = edge.sort((a, b) => luminance(a) - luminance(b))[Math.floor(edge.length / 2)] ?? [1, 1, 1];
   const difference = (color: Color) => Math.abs(luminance(color) - luminance(background));
   const ink = interior.sort((a, b) => difference(b) - difference(a))[Math.floor(interior.length * .10)];
-  return { background, color: ink && difference(ink) > .12 ? ink : luminance(background) > .5 ? [0, 0, 0] : [1, 1, 1] };
+  const color: Color = ink && difference(ink) > .12 ? ink : luminance(background) > .5 ? [0, 0, 0] : [1, 1, 1];
+  // A flat patch is safe only where the outer ring is uniform and the
+  // interior can be explained by ink/background mixtures (including AA).
+  const exterior: Color[] = [];
+  const rim = Math.max(1, Math.round(image.width / width));
+  for (let x=left; x<=right; x+=strideX) {
+    if (top>=rim) exterior.push(sample(x,top-rim));
+    if (bottom+rim<image.height) exterior.push(sample(x,bottom+rim));
+  }
+  for (let y=top; y<=bottom; y+=strideY) {
+    if (left>=rim) exterior.push(sample(left-rim,y));
+    if (right+rim<image.width) exterior.push(sample(right+rim,y));
+  }
+  const vector=color.map((v,i)=>v-background[i]!);
+  const norm=vector.reduce((sum,v)=>sum+v*v,0);
+  const mismatch=interior.filter(pixel=>{
+    const t=Math.min(1,Math.max(0,pixel.reduce((sum,v,i)=>sum+(v-background[i]!)*vector[i]!,0)/norm));
+    return pixel.some((v,i)=>Math.abs(v-background[i]!-vector[i]!*t)>.12);
+  }).length;
+  const mixed=exterior.filter(pixel=>pixel.some((v,i)=>Math.abs(v-background[i]!)>.10)).length;
+  if (!exterior.length || mixed>exterior.length*.12 || mismatch>interior.length*.08) {
+    throw new Error('识别文字背景复杂，单色覆盖可能损失原图。已保留原图，可选择只写入可搜索文字层。');
+  }
+  return { background, color };
 }

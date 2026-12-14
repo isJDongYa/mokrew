@@ -103,7 +103,7 @@ function cffGlyphWidths(font, cffInfo) {
 export function buildOpenTypeFromCff(cff, font, descriptor) {
     const cffInfo = parsePdfCffInfo(cff);
     if (!cffInfo || cffInfo.glyphCount <= 0) {
-        return cff;
+        throw new Error('无法解析内嵌 CFF 字体的字形表。');
     }
     const cmap = buildCmapTable(buildCffUnicodeMap(font, cffInfo));
     const glyphWidths = cffGlyphWidths(font, cffInfo);

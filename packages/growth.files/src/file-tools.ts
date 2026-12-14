@@ -91,9 +91,10 @@ export class FileTools {
         context.signal.throwIfAborted();
         const suffix = extname(path).toLowerCase();
         const video = source ? videoMimes[suffix] : undefined;
-        const kind = video ? { kind: 'video' as const, mime: video }
-          : source && suffix === '.svg' ? { kind: 'image' as const, mime: 'image/svg+xml' }
-          : fileKind(path, Buffer.concat(chunks));
+        const detected=fileKind(path,Buffer.concat(chunks));
+        const kind = detected.kind==='document' && detected.format==='pdf' ? detected
+          : video ? { kind: 'video' as const, mime: video }
+          : source && suffix === '.svg' ? { kind: 'image' as const, mime: 'image/svg+xml' } : detected;
         const value: Record<string, unknown> = { ...kind, ...metadata };
         if (args.sha256 === true) {
           const hash = createHash('sha256');

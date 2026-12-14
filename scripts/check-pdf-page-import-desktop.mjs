@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const base='pdf-49-canal-map-background-and-image-watermark.pdf';
@@ -88,7 +88,8 @@ export async function checkPdfPageImportDesktop(context) {
   await cancelPreview();
   assert.equal((await native(1)).pageCount,3);
   await insertRange(tagged,'1');
-  await until(()=>evaluate(ui(preview+' [role=status]')+'?.textContent.includes("结构标签")'),'report the actual tagged source limitation before writing');
+  await until(()=>evaluate(ui(preview+' .pdf-page-import-summaries')+'?.textContent.includes("结构标签")'),'preview a migrated tag hierarchy before writing');
+  assert.ok(await evaluate('Boolean('+ui(preview+' '+confirm)+')'));
   await cancelPreview();
   assert.equal((await native(1)).pageCount,3);
 
@@ -151,4 +152,135 @@ export async function checkPdfPageImportDesktop(context) {
     assert.deepEqual(readFileSync(before+'.png'),readFileSync(after+'.png'),`source PDF paint preserved on merged page ${output}`);
   }
   passed('PDF-E105','PDF-E107','PDF-E114');
+}
+
+const oldForm='pdf-17-field-data-and-flatten.pdf';
+const art='pdf-06-vector-color-and-fonts.pdf';
+const inventory='pdf-53-harbor-tagged-page-duplication.pdf';
+export const pdfCoreReplacementFixtures=[oldForm,art];
+export const pdfCoreTaggedCopyFixtures=[inventory,tagged];
+
+async function withPageTree(ctx,file){
+  const {activeDocument,evaluate,hit,host,openOffice,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,
+    shot,ui,until,valueOf,waitForForm}=ctx;
+  const {owner,tool}=await import('./check-pdf-core-metrics-desktop.mjs');
+  await resize(1590,990);
+  await owner(ctx);
+  await openOffice(file,paper(1));
+  const id=await activeDocument();
+  const native=async page=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page})).content;
+  const status=()=>host.runtime.dispatch('document.status',{id});
+  const apply=async edit=>tool(ctx,'document_edit',{id,revision:(await status()).revision,edit});
+  const shown=async()=>{
+    const tree=await native(1);
+    return evaluate('Boolean(document.querySelector(\'[data-pdf-revision="'+tree.astRevision.revision+'"]\'))');
+  };
+  await hit('打开 PDF 编辑器','button.document-mode[aria-label="编辑"]');
+  const tab=async()=>hit('显示页面组织工具',tablist+' [role=tab][aria-label="页面"]');
+  await tab();
+  const show=async n=>{
+    await until(shown,'等待最新页面树');
+    await hit('选择第 '+n+' 页','.office-nav [data-office-pdf-page="'+n+'"]');
+    await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.startsWith("'+n+' /")'),'切到页面 '+n);
+    await until(()=>evaluate('Boolean('+ui(paper(n))+')'),'绘制页面 '+n);
+  };
+  const stageFile=async(title,name,fields)=>{
+    await hit(title,tablist+' '+button(title));
+    const path=join(project,name);
+    const choice=picker+' .path-picker-row[data-path='+JSON.stringify(path)+']';
+    await hit('选择来源文件 '+name,choice);
+    await hit('确认来源 PDF',picker+' '+button('确认')+':enabled');
+    await until(()=>evaluate('!'+ui(picker)),'关闭来源选择器');
+    for(const [label,value,control='input'] of fields)
+      await valueOf('.form-popover '+control+'[aria-label="'+label+'"]',value);
+    await evaluate(ui('.form-popover form')+'.requestSubmit()');
+    await waitForForm();
+    return until(()=>evaluate('Boolean('+ui(preview+' '+button('确认页面变更')+':enabled')+') && '+
+      ui(preview+' .pdf-page-import-summaries')+'?.textContent'),'显示实际插页预演和影响范围').catch(async error=>{
+        throw new Error(error.message+' '+await evaluate(ui(preview)+'?.textContent'));
+      });
+  };
+  const confirm=async()=>{
+    await hit('确认页面变更',preview+' '+button('确认页面变更')+':enabled');
+    await until(()=>evaluate('!'+ui(preview)),'完成插页事务');
+    await until(shown,'显示改动后的页面');
+  };
+  const history=async(label,check)=>{
+    await until(shown,'等待撤销或重做前的页面');
+    await hit(label,'.office-quick-actions '+button(label)+':enabled');
+    await until(check,label+'后核验关联');
+    await until(shown,label+'后重新同步页面');
+  };
+  const out=savedChecklistSamples??project;
+  const persist=async name=>{
+    await until(shown,'核对保存前修订');
+    await saveDocument();
+    await reopenSavedOffice(file,paper(1));
+    await shot('pdf-core-'+name);
+    copyFileSync(join(project,file),join(out,name+'.pdf'));
+  };
+  const save=(name,data)=>writeFileSync(join(out,name+'.json'),JSON.stringify(data));
+  return {native,apply,tab,show,stageFile,confirm,history,persist,save};
+}
+
+export async function checkPdfCoreReplacementDesktop(ctx){
+  const {native,apply,tab,show,stageFile,confirm,history,persist,save}=await withPageTree(ctx,oldForm);
+  const edits=[{operation:'addLinkAnnotation',pageNumber:1,x:12,y:12,width:70,height:18,target:{kind:'page',pageNumber:2}},{operation:'addOutlineItem',title:'Settlement',pageNumber:2,parentOutlineId:null},{operation:'addNamedDestination',name:'detail',pageNumber:2,fit:'XYZ',parameters:[45,510,1]},{operation:'setPageLabelRange',pageNumber:2,style:'D',start:15,prefix:'Inv-'}];
+  await apply({operation:'batch',edits});
+  await show(2);
+  await tab();
+  const count=async()=>(await native(2)).pages[0].annotations.length;
+  assert.equal(await count(),5);
+  const summary=await stageFile('用文件页面替换',art,[['来源页码','1'],['旧页交互对象','fields','select']]);
+  for(const text of ['Inv-15','Settlement','detail','链接','intake.manifestRef','intake.route','labels','47 0','移除旧批注 49 0'])
+    assert.ok(summary.includes(text),summary);
+  await ctx.shot('pdf-core-replacement-dependencies');
+  await confirm();
+  assert.equal(await count(),4);
+  await history('撤销',async()=>await count()===5);
+  await history('重做',async()=>await count()===4);
+  await persist('replacement');
+  assert.equal(await count(),4);
+  const one=await native(1),two=await native(2);
+  assert.ok(one.pages[0].annotations.some(a=>a.destination?.pageNumber===2));
+  assert.ok(two.pageLabels.some(item=>item.pageNumber===2&&item.label==='Inv-15'));
+  assert.ok(one.outline.some(row=>row.title==='Settlement'));
+  save('replacement',{summary,ids:two.pages[0].annotations.map(a=>a.id),label:two.pageLabels,outline:one.outline});
+}
+
+export async function checkPdfCoreTaggedCopyDesktop(ctx){
+  const {native,apply,tab,show,stageFile,confirm,history,persist,save}=await withPageTree(ctx,inventory);
+  const edit=label=>ctx.hit(label,tablist+' '+button(label)+':enabled');
+  const keys=async()=>(await native(1)).logicalStructure.parentTree.entries.map(e=>e.key);
+  await edit('复制页');
+  await ctx.until(async()=>(await native(1)).pageCount===3,'创建独立的标签页副本');
+  assert.deepEqual(await keys(),[2,6,7]);
+  await show(1);
+  await apply({operation:'deletePage',pageNumber:1});
+  await history('撤销',async()=>(await keys()).length===3);
+  await history('重做',async()=>(await keys()).length===2);
+  assert.deepEqual(await keys(),[6,7]);
+  const result=await native(1);
+  const copied=result.logicalStructure.parentTree.entries.find(e=>e.key===7).elementRefs;
+  assert.deepEqual(result.pages[0].markedContent.map(m=>m.elementIds[0]),copied.map(r=>'struct:'+r));
+  const previews=[];
+  for(const n of [3,4]){
+    await tab();
+    const summary=await stageFile('从 PDF 插入页面',tagged,[['来源页码范围，留空导入全部','1'],['插入后起始页码',String(n)]]);
+    assert.ok(summary.includes('结构标签'));
+    if(n===4)assert.match(summary,/manifestRef \(2\)/u);
+    previews.push(summary);
+    await ctx.shot('pdf-core-import-tagged-'+n);
+    await confirm();
+    await ctx.until(async()=>(await native(1)).pageCount===n,'让表单和结构随页面迁入');
+    await history('撤销',async()=>(await native(1)).pageCount===n-1);
+    await history('重做',async()=>(await native(1)).pageCount===n);
+  }
+  await persist('tagged-merge');
+  const reopened=await native(1);
+  const fields=reopened.formFields.map(f=>f.name);
+  assert.deepEqual(fields,['manifestRef','manifestRef (2)']);
+  assert.deepEqual(await keys(),[6,7,8,9,10,11]);
+  assert.deepEqual(reopened.pages[0].markedContent.map(m=>m.elementIds[0]),copied.map(r=>'struct:'+r));
+  save('tagged-merge',{copied,previews,fields,keys:await keys()});
 }

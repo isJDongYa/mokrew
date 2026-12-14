@@ -1,21 +1,35 @@
 // @ts-nocheck
+import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
+import { PdfParseBudget } from './pdfParseBudget.js';
+import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { applyPdfMutationToDocumentModel, parsePdfDocumentModel } from './pdfDocumentModel.js';
-import { readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
+import { applyPdfMutationToDocumentModel, createAuthoredPdfModel, parsePdfDocumentModel } from './pdfDocumentModel.js';
+import { capturePdfContentHistory, readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
 import { extractPdfSyntax } from './pdfDocumentHeader.js';
-import { isPdfStream, objectKey } from '../syntax/pdfValues.js';
+import { isPdfStream, markPdfStreamDataFrozen, objectKey } from '../syntax/pdfValues.js';
 
 export { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from './pdfDocumentContentAst.js';
 export { compilePdfDocumentAst, materializePdfDocumentAst, pdfAstCompilationChanges, serializePdfDocumentAst } from './pdfDocumentCompiler.js';
 
 export const PDF_DOCUMENT_AST_KIND = 'pdf.document-ast';
 const lineages = new WeakMap();
+const touchedObjects = new WeakMap();
+
+export function createAuthoredPdfAst(objects, root, info?: { kind:string; objectNumber:number; generationNumber:number }) {
+  const model = createAuthoredPdfModel(objects, root, info);
+  return createPdfDocumentAst(model, { documentId: 'pdf:new:' + randomUUID(), repairPageTree: false });
+}
 
 export function parsePdfDocumentAst(input, options: { documentId?: string; repairPageTree?: boolean; [key: string]: unknown } = {}) {
   const { documentId, repairPageTree, ...parserOptions } = options;
-  return createPdfDocumentAst(parsePdfDocumentModel(Buffer.from(input), parserOptions), { documentId, repairPageTree });
+  const parseBudget = new PdfParseBudget(input.byteLength ?? input.length, options);
+  const model = parsePdfDocumentModel(Buffer.from(input), { ...parserOptions, parseBudget });
+  parseBudget.check('page-tree','Root');
+  const ast = createPdfDocumentAst(model, { documentId, repairPageTree });
+  parseBudget.check('ast','Root');
+  return ast;
 }
 
 export function createPdfDocumentAst(model, { documentId, repairPageTree = true }: {documentId?: string; repairPageTree?: boolean} = {}) {
@@ -42,7 +56,29 @@ export function createPdfDocumentAst(model, { documentId, repairPageTree = true 
     }),
   });
   lineages.set(ast, { lastRevision: 0 });
+  touchedObjects.set(ast,new Set());
   return ast;
+}
+
+// An omitted resource dictionary is interpreted as empty at read time.
+// Materialize that same default on the first real edit, as an inherited
+// dictionary. Do not rewrite individual pages, override named resources,
+// touch signed revisions or make an unchanged document dirty.
+function missingPageResources(ast, replacements) {
+  const {model}=ast;
+  if (ast.revision || model.security.encrypted || !model.originalBytes.length || ast.pageTreeRepairs.length) return;
+  const ref=model.catalog?.entries.Pages;
+  if (ref?.kind!=='ref' || replacements.has(refKey(ref))) return;
+  const root=model.resolve(ref);
+  if (root?.kind!=='dict' || Object.hasOwn(root.entries,'Resources')) return;
+  const affected=model.getPages().filter(page=>page.inheritance.attributes.Resources.objectType==='default');
+  if (!affected.length || countPdfSignatures(model)>0) return;
+  // A malformed explicit dictionary or dangling reference is a separate
+  // recovery decision. Never conceal it with an inherited value.
+  if (affected.some(page=>Object.hasOwn(page.dict.entries,'Resources') ||
+      page.inheritance.ancestors.some(parent=>Object.hasOwn(model.resolve(parent).entries,'Resources')))) return;
+  return {ref,value:{kind:'dict',entries:{...root.entries,Resources:{kind:'dict',entries:{}}}},
+    maintenance:'supply-inherited-empty-resources'};
 }
 
 export function applyPdfDocumentAstMutation(ast, mutation) {
@@ -53,7 +89,10 @@ export function applyPdfDocumentAstMutation(ast, mutation) {
   const changedTrailerEntries = Object.fromEntries(Object.entries(mutation.trailerEntries ?? {})
     .filter(([key, value]) => !isDeepStrictEqual(ast.model.trailer.entries[key], value)));
   if (objects.length === 0 && contentStreams.length === 0 && Object.keys(changedTrailerEntries).length === 0) return ast;
-  const model = applyPdfMutationToDocumentModel(ast.model, { objects, contentStreams, trailerEntries: changedTrailerEntries });
+  const resources=missingPageResources(ast,replacements);
+  if (resources) objects.push(resources);
+  const model = applyPdfMutationToDocumentModel(ast.model, { objects, contentStreams, trailerEntries: changedTrailerEntries },
+    {shareFrozenIndex:true});
   const pendingObjects = new Map(ast.pendingObjects);
   const objectNodes = new Map(ast.objectNodes);
   const repairs = ast.revision === 0 ? ast.pageTreeRepairs : [];
@@ -69,6 +108,8 @@ export function applyPdfDocumentAstMutation(ast, mutation) {
     objectNodes.set(key, pdfObjectNode(model, key, ref, object.value, ast.baseModel.objects.has(key) ? 'modified' : 'created'));
   }
   const lineage = lineages.get(ast);
+  const keys = new Set(touchedObjects.get(ast));
+  for (const change of [...repairs,...objects,...contentStreams]) keys.add(refKey(change.ref));
   const next = freezeAst({
     ...ast,
     revision: ++lineage.lastRevision,
@@ -77,8 +118,9 @@ export function applyPdfDocumentAstMutation(ast, mutation) {
     pendingObjects,
     trailerEntries: Object.freeze({ ...ast.trailerEntries, ...changedTrailerEntries }),
     meta: createNodeMeta({ ...ast.meta, dirtyState: 'modified' }),
-  });
+  }, model.pageTree===ast.model.pageTree && !repairs.length ? ast.pages : undefined);
   lineages.set(next, lineage);
+  touchedObjects.set(next,keys);
   return next;
 }
 
@@ -110,8 +152,10 @@ function refKey(ref) {
 }
 
 const frozenMaps = new WeakSet();
+const frozenMapCopies = new WeakMap();
 function readonlyMap(map) {
   if (frozenMaps.has(map)) return map;
+  if (frozenMapCopies.has(map)) return frozenMapCopies.get(map);
   // Map iterators and get need the actual receiver, while mutations must never reach the snapshot.
   const snapshot = new Proxy(map, {
     get(target, key) {
@@ -124,6 +168,7 @@ function readonlyMap(map) {
     },
   });
   frozenMaps.add(snapshot);
+  frozenMapCopies.set(map,snapshot);
   return snapshot;
 }
 
@@ -138,12 +183,31 @@ const immutableValues = new WeakSet();
 function freezePdfStructure(value) {
   if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || immutableValues.has(value)) return value;
   immutableValues.add(value);
-  for (const property of Object.values(value)) freezePdfStructure(property);
+  if (value instanceof Map) {
+    if (frozenMaps.has(value)) return value;
+    for (const entry of value.values()) freezePdfStructure(entry);
+    return readonlyMap(value);
+  }
+  for (const key of Object.keys(value)) {
+    const descriptor=Object.getOwnPropertyDescriptor(value,key);
+    if (!descriptor || !('value' in descriptor)) continue;
+    const property=descriptor.value;
+    if (Buffer.isBuffer(property) && descriptor.configurable) {
+      // Node cannot freeze a non-empty typed array. Own the original once and
+      // return detached bytes to callers. Revisions reuse these accessors.
+      const bytes=Buffer.from(property);
+      Object.defineProperty(value,key,{enumerable:true,get:()=>Buffer.from(bytes)});
+      if (value.kind==='stream' && key==='data') markPdfStreamDataFrozen(value);
+    } else if (property instanceof Map && descriptor.writable) {
+      freezePdfStructure(property);
+      value[key]=readonlyMap(property);
+    } else if (property && typeof property==='object') freezePdfStructure(property);
+  }
   return Object.freeze(value);
 }
 
 function pdfObjectNode(model, key, {objectNumber, generationNumber}, value, dirtyState) {
-  // Raw Buffer views are storage handles used by PDF decoders. Freeze the structure around them.
+  // Both the native graph and the node index refer to the same frozen object.
   const source = freezePdfStructure(model.objectSources.get(key));
   freezePdfStructure(model.objects.get(key));
   const span = source?.syntaxSpan ?? source?.valueSpan;
@@ -175,14 +239,31 @@ function unresolvedDiagnostics(model) {
   }));
 }
 
-function freezeAst(value) {
+function syntaxDiagnostics(source) {
+  return [
+    ...(source.crossReferenceRepairs ?? []).map(detail=>Object.freeze({severity:'warning',code:'pdf-xref.recovered',detail})),
+    ...(source.pageTreeRepairs ?? []).map(detail=>Object.freeze({severity:'warning',code:'pdf-pages.recovered',detail})),
+    ...(source.ending?.incompleteAt!==undefined ? [Object.freeze({severity:'error',code:'pdf-xref.incomplete-revision',
+      offset:source.ending.incompleteAt,message:'最后一个完整修订后仍有未确认的数据，只允许检查已解析的修订。'})] : []),
+  ];
+}
+
+function freezeAst(value, sharedPages = undefined) {
+  // Resolve the lazy page tree before sealing the graph. Revisions can reuse
+  // immutable indexes while retaining separate content programs.
+  value.model.getPageTree();
+  freezePdfStructure(value.baseModel);
+  freezePdfStructure(value.model);
+  freezePdfStructure(value.trailerEntries);
+  freezePdfStructure(value.source);
+  for (const entry of value.pendingObjects.values()) freezePdfStructure(entry);
   return Object.freeze({
     ...value,
     objectNodes: readonlyMap(value.objectNodes),
     pendingObjects: readonlyMap(value.pendingObjects),
     contentStreams: readonlyMap(readEditedPdfContentStreams(value.model)),
-    diagnostics: Object.freeze(unresolvedDiagnostics(value.model)),
-    pages: Object.freeze(value.model.getPages().map((page) => {
+    diagnostics: Object.freeze([...syntaxDiagnostics(value.source),...unresolvedDiagnostics(value.model)]),
+    pages: sharedPages ?? Object.freeze(value.model.getPages().map((page) => {
       const objectMeta = value.objectNodes.get(refKey(page.pageRef))?.meta;
       return Object.freeze({
         ...page,
@@ -194,4 +275,47 @@ function freezeAst(value) {
       });
     })),
   });
+}
+
+const historyCheckpoints = new WeakMap();
+
+// A live reader keeps the exact AST. Once collected, reconstruct only the
+// derived maps from immutable changed nodes and the same base document.
+export function pdfAstHistoryCheckpoint(initial, current) {
+  assertPdfDocumentAst(initial);
+  assertPdfDocumentAst(current);
+  const lineage = lineages.get(current);
+  if (initial.revision !== 0 || lineage !== lineages.get(initial)) throw new Error('PDF 历史不属于当前文档');
+  if (current === initial) return () => initial;
+  const existing = historyCheckpoints.get(current);
+  if (existing) return existing;
+  const { revision, meta, pendingObjects, trailerEntries } = current;
+  const nodes = new Map();
+  const keys = touchedObjects.get(current);
+  for (const key of keys) {
+    const node=current.objectNodes.get(key);
+    if (node && node !== initial.objectNodes.get(key)) nodes.set(key,node);
+  }
+  const attach = capturePdfContentHistory(current.model);
+  let weak = new WeakRef(current);
+  function restore() {
+    const active = weak.deref();
+    if (active) return active;
+    const model = applyPdfMutationToDocumentModel(initial.model, {
+      objects: [...pendingObjects.values()], trailerEntries,
+    }, { retainContentLineage: false, shareFrozenIndex:true });
+    attach(model);
+    const objectNodes = new Map(initial.objectNodes);
+    for (const [key, node] of nodes) objectNodes.set(key, node);
+    const snapshot = freezeAst({
+      ...initial, revision, meta, model, objectNodes, pendingObjects, trailerEntries,
+    },model.pageTree===initial.model.pageTree ? initial.pages : undefined);
+    lineages.set(snapshot,lineage);
+    touchedObjects.set(snapshot,keys);
+    historyCheckpoints.set(snapshot,restore);
+    weak = new WeakRef(snapshot);
+    return snapshot;
+  }
+  historyCheckpoints.set(current,restore);
+  return restore;
 }

@@ -6,7 +6,7 @@ type Part={operator:'M'|'L'|'C'|'Z';offset:number;count:number};
 const svgNamespace='http://www.w3.org/2000/svg';
 
 export function editablePdfVector(shape:PdfHitShape|undefined):boolean {
-  return Boolean(shape?.source.vectorLayer===true && !shape.clips.length && shape.local.points.length<=576
+  return Boolean((shape?.source.vectorLayer===true || shape?.source.vertices===true) && !shape.clips.length && shape.local.points.length<=576
     && Math.abs(new DOMMatrix(shape.local.transform).inverse().a)<Infinity);
 }
 

@@ -68,9 +68,13 @@ export function resolvePdfCieImageColorSpace(context, resolved, resolveAlternate
         return null;
     }
     const profile = streamFromResolved(context.resolveValue(resolved[1]));
+    const ref=resolved[1]?.kind==='ref'?resolved[1]:undefined;
+    const warn=(reason,alternate)=>context.environmentBonds?.pdfColorFallback?.({ref,reason,alternate:alternate?.kind});
     const parsedComponents = numericValue(profile?.dict.entries.N);
     if (![1, 3, 4].includes(parsedComponents)) {
-        return null;
+        const alternate=profile?.dict.entries.Alternate && resolveAlternate(profile.dict.entries.Alternate);
+        warn(profile?'invalid-components':'missing-profile',alternate);
+        return alternate??null;
     }
     const alternate = resolveAlternate(profile?.dict.entries.Alternate) ?? defaultIccAlternate(parsedComponents);
     let profileData=decodedProfiles.get(profile);
@@ -92,9 +96,16 @@ export function resolvePdfCieImageColorSpace(context, resolved, resolveAlternate
             byteLength: profileData.length,
         } : undefined;
     const matchingComponents = {GRAY:1, RGB:3, CMYK:4}[profileInfo?.colorSpace];
-    const transform = matchingComponents === parsedComponents && context.environmentBonds
-        ? (values,intent) => transformPdfIccColor(context.environmentBonds,profileData,parsedComponents,values,intent)
-        : undefined;
+    const host=context.environmentBonds?.pdfColorHost===undefined ? context.environmentBonds : context.environmentBonds.pdfColorHost;
+    const reason=profileData===null?'decode-failed':!profileInfo?'invalid-header':
+        matchingComponents!==parsedComponents?'component-mismatch':!host?'no-color-runtime':undefined;
+    if(reason)warn(reason,alternate);
+    let rejected=false;
+    const transform = reason ? undefined : (values,intent)=>{
+        const color=transformPdfIccColor(host,profileData,parsedComponents,values,intent);
+        if (!color && !rejected) { rejected=true;warn('transform-rejected',alternate); }
+        return color;
+    };
     return alternate
         ? {
             kind: 'ICCBased',

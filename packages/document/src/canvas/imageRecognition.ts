@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 
 type Box = [number, number, number, number];
 export type OcrWord = { start: number; end: number; rect: Box };
-export type OcrLine = { text: string; rect: Box; confidence: number; words?: OcrWord[] };
+export type OcrDescriptor={revision:number;system:string};
+export type OcrLine = { alternatives?:{text:string;confidence:number}[]; text: string; rect: Box; confidence: number; words?: OcrWord[] };
 
 export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (path: string) => boolean) {
   if (process.platform !== 'darwin') return {
@@ -44,11 +45,18 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
       return { available, languages: Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : [] };
     },
     async recognize(bytes: Uint8Array, languages: unknown, region: Box, signal?: AbortSignal,
-      wordGeometry = false): Promise<OcrLine[]> {
+      wordGeometry = false, report?:(info:OcrDescriptor)=>void): Promise<OcrLine[]> {
       if (!Array.isArray(languages) || languages.length > 4 || languages.some(language => typeof language !== 'string' || !/^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$/u.test(language))) {
         throw new TypeError('Select valid OCR recognition languages');
       }
-      const values = await run(['recognize', ...(wordGeometry ? ['--word-geometry'] : []), ...languages], bytes, signal);
+      const response = await run(['recognize', ...(wordGeometry ? ['--word-geometry'] : []), ...languages], bytes, signal);
+      const info=response as OcrDescriptor & {lines:unknown};
+      if(wordGeometry) {
+        if(!info || !Number.isSafeInteger(info.revision) || info.revision<1 || typeof info.system!=='string')
+          throw new Error('The local OCR component did not identify its revision');
+        report?.({revision:info.revision,system:info.system});
+      }
+      const values=wordGeometry ? info.lines : response;
       if (!Array.isArray(values)) throw new TypeError('The recognition service returned invalid OCR geometry');
       const [x0, y0, x1, y1] = region;
       const clamp = (n: number) => Math.max(0, Math.min(1, n));
@@ -73,7 +81,13 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
           const bounds=mapBox(word.rect);
           if (bounds) words.push({start,end,rect:bounds});
         }
-        lines.push({text,confidence:clamp(item.confidence),rect,...(words.length ? {words} : {})});
+        const alternatives=wordGeometry && Array.isArray(item.alternatives) ?
+          item.alternatives.slice(0,2).filter((alternative:unknown):alternative is {text:string;confidence:number}=>{
+            const v=alternative as {text?:unknown;confidence?:number};
+            return !!v && typeof v.text==='string' && v.text.length<=4096 && Number.isFinite(v.confidence);
+          }):[];
+        lines.push({text,confidence:clamp(item.confidence),rect,...(words.length ? {words} : {}),
+          ...(alternatives.length ? {alternatives}: {})});
       }
       return lines;
     },

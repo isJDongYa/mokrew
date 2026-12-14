@@ -138,6 +138,32 @@ export async function checkPdfArrangeDesktop(context) {
   assert.deepEqual(await state(),grouped);
   await click(220,90);await selected();
   await shot('pdf-objects-reopened-single-click-group');
+  const members=async()=>(await shapes()).map(p=>p.source.streamObjectNumber);
+  const identity=await members();
+  await hit('移动所有成员','button[aria-label="移动组合"]:enabled');
+  await valueOf(field('水平位移（pt）'),'12');
+  await valueOf(field('垂直位移（pt）'),'18');
+  await submit();
+  const moved=grouped.map(([x,y,id])=>[x+12,y+18,id]);
+  const matches=async expected=>JSON.stringify(await state())===JSON.stringify(expected);
+  await until(()=>matches(moved),'每个子对象平移相同距离');
+  await history('撤销',grouped);await history('重做',moved);
+  assert.deepEqual(await members(),identity);
+  await click(230,111);await selected();
+  await arrange('取消组合');
+  const loose=moved.map(([x,y])=>[x,y,0]);
+  await until(()=>matches(loose),'解除组合不移动成员');
+  await history('撤销',moved);await history('重做',loose);
+  await saveDocument();
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'moved-ungrouped.pdf'),readFileSync(join(project,vectorFixture)));
+  await reopenSavedOffice(vectorFixture,canvas);
+  await enterEditor();
+  assert.deepEqual(await state(),loose);
+  assert.deepEqual(await members(),identity);
+  await click(230,111);
+  await until(()=>evaluate(ui('.pdf-selection-status')+'?.textContent!=="已选 3 个对象"'),'解组后独立选择成员');
+  await shot('pdf-objects-reopened-ungrouped');
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'group-motion.json'),JSON.stringify({identity,initial,aligned,spaced,grouped,moved,loose}));
 }
 
 export async function checkPdfVectorDesktop(context) {
@@ -228,8 +254,16 @@ export async function checkPdfVectorAppearanceDesktop(context) {
   await checkPixels(probes.original);
   await enterEditor();
   await choose(40, 89, outline);
-  assert.equal(await evaluate(ui(vertices)+'?.disabled'),true);
-  assert.match(await evaluate(ui(vertices)+'?.title'),/独立矢量路径/u);
+  assert.equal(await evaluate(ui(vertices)+'?.disabled'),false);
+  const beforeNodes=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  await hit('edit the two contours of the original even-odd path',vertices+':enabled');
+  await until(()=>evaluate('document.querySelectorAll(".pdf-vector-point").length===8'),'four points per contour');
+  await shot('pdf-native-evenodd-contours');
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(()=>evaluate('!document.querySelector(".pdf-vector-point")'),'close point editing without a mutation');
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision,beforeNodes.revision);
+  await checkPixels(probes.original);
+  await choose(40,89,outline);
   await hit('apply outline to the selected original path', outline);
   await valueOf(field('边框色'), '#ff00ff');
   await valueOf(field('边框宽度（pt）'), '6');
@@ -408,4 +442,54 @@ export async function checkPdfFormObjectsDesktop(context) {
   await checkPixels([...formProbes.private, formProbes.authored[0], [195,58,[255,255,255]], [351,70,[255,255,255]]]);
   await shot('checklist-pdf-84-deletions-reopened');
   passed('PDF-E096');
+}
+
+export async function checkPdfCoreMatricesDesktop(context) {
+  const {activeDocument,evaluate,host,hit,openOffice,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,
+    shot,ui,until,valueOf}=context;
+  const {checkPixels,choose,enterEditor,submit}=vectorTools(context);
+  const file=join(project,formFixture),original=readFileSync(file);
+  const current=async()=>{
+    const id=await activeDocument();
+    const {content}=await host.runtime.dispatch('document.preview',{id,page:1,textHitGeometry:true});
+    const shown=await evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision');
+    if(String(content.astRevision.revision)!==shown)return;
+    return content.pages[0].formHits.map(o=>[o.source.streamObjectNumber,o.source.streamIndex,o.source.formObjectNumber,o.matrix]);
+  };
+  await resize(1440,1000);
+  await openOffice(formFixture,canvas);
+  await checkPixels(formProbes.source);
+  await enterEditor();
+  const initial=await until(current,'读取两个共享实例的初始状态');
+  const button='button[aria-label="变换所选图形"]:enabled';
+  await choose(64,198,button,'复用图形');
+  await hit('只旋转镜像第一个实例',button);
+  await valueOf(field('水平位移（pt）'),'4');
+  await valueOf(field('绕中心旋转（°）'),'90');
+  await valueOf(field('水平缩放（%，负值镜像）'),'-100');
+  await submit();
+  const updated=async()=>{
+    const actual=await current();
+    if(!actual || actual[0][0]===initial[0][0])return;
+    assert.equal(actual[0][2],6);
+    assert.deepEqual(actual[1],initial[1]);
+    const expected=[0,-1,-1,0,117,243];
+    assert.ok(actual[0][3].every((n,i)=>Math.abs(n-expected[i])<.001),JSON.stringify(actual));
+    return actual;
+  };
+  const changed=await until(updated,'仅改变第一个 Form 的放置');
+  await shot('pdf-matrix-form-isolated');
+  assert.deepEqual(readFileSync(file),original);
+  await hit('撤销单一实例的矩阵变换','.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async()=>JSON.stringify(await current())===JSON.stringify(initial),'恢复原共享流与变换');
+  await checkPixels(formProbes.source);
+  await hit('重做镜像、平移和旋转','.office-quick-actions button[aria-label="重做"]:enabled');
+  assert.deepEqual(await until(updated,'复核变换后的实例'),changed);
+  await saveDocument();
+  await reopenSavedOffice(formFixture,canvas);
+  const reopened=await until(updated,'重开验证两个实例的独立坐标');
+  await shot('pdf-matrix-form-reopened');
+  const out=savedChecklistSamples??project;
+  writeFileSync(join(out,'transformed-panel.pdf'),readFileSync(file));
+  writeFileSync(join(out,'form-instances.json'),JSON.stringify({initial,changed,reopened}));
 }

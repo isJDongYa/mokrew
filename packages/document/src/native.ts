@@ -4,6 +4,7 @@ import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocumen
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
   apply(command: DocumentFields): unknown;
+  applyDerived?(command: DocumentFields): unknown;
   replay?(command: DocumentFields): unknown;
   undo(): boolean;
   redo(): boolean;
@@ -14,7 +15,7 @@ export type NativeSession = {
   readPreviewResource?(id: string): DocumentAsset;
   preview?(options?: DocumentFields): unknown;
   ast?(): { model?: unknown };
-  acceptSaved(): void;
+  acceptSaved(pdfCursor?: number): void;
   close(): void;
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession }
@@ -66,7 +67,7 @@ export class NativeFormat implements DocumentEngine {
     }
   }
   private readonly live = new Map<string, LiveDocument>();
-  private get(id: string): LiveDocument {
+  protected get(id: string): LiveDocument {
     const value = this.live.get(id);
     if (!value) throw new Error('格式引擎中文档未打开');
     return value;
@@ -86,7 +87,7 @@ export class NativeFormat implements DocumentEngine {
   apply(id: string, command: DocumentFields): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
-    return native.apply(command);
+    return this.format==='pdf' && native.applyDerived ? native.applyDerived(command) : native.apply(command);
   }
   undo(id: string): boolean {
     const native = this.requireNative(id);
@@ -126,7 +127,11 @@ export class NativeFormat implements DocumentEngine {
     if (!this.driver.render) throw new Error('请指定此文档中的图像资源 ID');
     return this.driver.render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
   }
-  saved(id: string): void { this.get(id).native?.acceptSaved() }
+  saved(id: string, pdfCursor?: number): void {
+    const native=this.get(id).native;
+    if (this.format==='pdf') native?.acceptSaved(pdfCursor);
+    else native?.acceptSaved();
+  }
   close(id: string): void {
     const value = this.live.get(id);
     this.live.delete(id);

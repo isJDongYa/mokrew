@@ -1,8 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfFormEditing.mjs
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
-import { extractPdfAcroForm } from '../document/pdfAcroformSummary.js';
-import { pdfStandardCalculation, validPdfStandardDate } from '../document/pdfStandardFormRules.js';
+import { pdfNumberAppearance, validPdfStandardDate } from '../document/pdfStandardFormRules.js';
 import { validatePdfButtonFieldValue } from './pdfButtonFieldEditing.js';
 import { validatePdfChoiceFieldValue } from './pdfChoiceFieldEditing.js';
 import { PDF_FORM_VALUE_RESET } from './pdfFormEditingValues.js';
@@ -18,7 +17,9 @@ export function validatePdfFormCommand(model, command) {
         pdfResetFormFields(model, command);
         return;
     }
-    const field = extractPdfAcroFormFields(model).find(({ name, terminal }) => terminal && name === command.fieldName);
+    const matches = extractPdfAcroFormFields(model).filter(({ name, terminal }) => terminal && name === command.fieldName);
+    if (matches.length > 1) throw new Error('PDF 表单字段重名，请先解除名称冲突。');
+    const [field] = matches;
     if (!field) throw new RangeError(`PDF form field was not found: ${command.fieldName}`);
     if (!field.ref) throw new Error(`PDF form field does not have an editable indirect object: ${command.fieldName}`);
     if ((field.flags ?? 0) & 1) throw new Error(`PDF form field is read-only: ${command.fieldName}`);
@@ -26,9 +27,16 @@ export function validatePdfFormCommand(model, command) {
     if (field.type === 'Tx' && typeof command.value !== 'string') {
         throw new TypeError(`PDF text field value must be a string: ${command.fieldName}`);
     }
+    if ((field.flags & 2) && (command.value == null || command.value.length === 0 ||
+            field.type === 'Btn' && command.value === 'Off')) {
+        throw new RangeError('此 PDF 表单字段必填。');
+    }
+    // MaxLen follows the same Unicode code-point budget as the in-page control,
+    // including decomposed accents. Do not normalize the stored value.
     if (field.type === 'Tx' && field.maxLength !== undefined && [...command.value].length > field.maxLength) {
         throw new RangeError(`PDF text field exceeds MaxLen: ${command.fieldName}`);
     }
+    if (field.numberRule) pdfNumberAppearance(command.value,field.numberRule);
     if (field.dateFormat && command.value && !validPdfStandardDate(command.value,field.dateFormat)) {
         throw new RangeError(`PDF date must be a valid ${field.dateFormat} value: ${field.name}`);
     }
@@ -58,21 +66,26 @@ export function applyPdfFormCommandValues(model, command, formValues) {
 
 export function applyPdfStandardCalculations(model, formValues) {
     const fields = extractPdfAcroFormFields(model).filter(field=>field.terminal && field.ref && field.name);
-    const order = extractPdfAcroForm(model,fields)?.calculationOrder ?? [];
-    if (!order.length) return;
-    const named = new Map();
-    for (const field of fields) named.set(field.name,named.has(field.name) ? null : field);
-    const byId = new Map(fields.map(field=>[field.id,field]));
-    const calculated = new Set();
-    for (const id of order) {
-        const target = byId.get(id);
-        if (!target || target.type !== 'Tx' || target.dateFormat || named.get(target.name) !== target
-            || target.additionalActions?.some(({event})=>['F','K','V'].includes(event))) continue;
-        const rule=pdfStandardCalculation(target.additionalActions);
-        if (!rule || rule.names.includes(target.name) || !rule.names.some(name=>formValues.has(name))) continue;
+    const named=new Map(fields.map(field=>[field.name,field]));
+    const consumers=new Map();
+    for(const target of fields)for(const source of target.calculation?.rule?.names??[]){
+        const users=consumers.get(source)??[];
+        users.push(target);
+        consumers.set(source,users);
+    }
+    const affected=new Set(formValues.keys());
+    const scheduled=new Set();
+    for(const name of affected)for(const field of consumers.get(name)??[]) {
+        const state=field.calculation.status;
+        if(state==='unsupported')continue;
+        if(state==='cycle-or-dependent')throw new Error('PDF 表单计算存在循环依赖，已取消更改。'+field.name);
+        if(state!=='local')throw new Error('PDF 表单计算来源缺失、重复或不受支持。'+field.name);
+        scheduled.add(field);
+        affected.add(field.name);
+    }
+    for (const target of [...scheduled].sort((a,b)=>a.calculation.step-b.calculation.step)) {
+        const rule=target.calculation.rule;
         const sources=rule.names.map(name=>named.get(name));
-        if (sources.some(source=>!source || source.type!=='Tx' || source.dateFormat
-            || source.additionalActions?.some(({event})=>event==='C') && !calculated.has(source.name))) continue;
         const numbers=sources.map(source=>{
             const selected=formValues.has(source.name) ? formValues.get(source.name) : source.value;
             const value=selected===PDF_FORM_VALUE_RESET ? source.defaultValue : selected;
@@ -89,6 +102,6 @@ export function applyPdfStandardCalculations(model, formValues) {
         const text = String(Number(result.toPrecision(15)));
         if (target.maxLength !== undefined && text.length > target.maxLength) throw new RangeError(`PDF calculation result exceeds MaxLen: ${target.name}`);
         formValues.set(target.name,text);
-        calculated.add(target.name);
+        pdfNumberAppearance(text,target.numberRule);
     }
 }

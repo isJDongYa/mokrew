@@ -160,6 +160,11 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
     button.setAttribute('aria-haspopup', 'menu');
     return button;
   };
+  const removable=targets.filter(field=>field.terminal && (field.type!=='Sig'||field.signatureStatus==='unsigned'));
+  const remove=tools.form(['删除表单字段','Delete form field'],'trash-2',[
+    {id:'id',label:['字段及其所有控件','Field and all its widgets'],value:stringValue(removable[0]?.id),
+      options:removable.map(field=>[stringValue(field.id),[stringValue(field.name),stringValue(field.name)]])},
+  ],removable.length ? values=>({operation:'deleteFormFields',fieldIds:[values.id]}) : undefined);
   const rename = edit(['重命名字段', 'Rename field'], 'pencil', entries(targets), ({ field }) => [
     text('name', ['字段名', 'Field name'], stringValue(field.partialName)),
   ], (_, values) => ({ partialName: values.name }));
@@ -188,12 +193,13 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
     }));
   const resize = edit(['调整字段尺寸', 'Resize field'], 'move', widgets, ({ widget }) => {
     const [left, bottom, right, top] = widget!.rect as number[];
-    return [size('x', ['左位置（pt）', 'Left position (pt)'], left!), size('y', ['下位置（pt）', 'Bottom position (pt)'], bottom!),
+    return [size('page',['控件所在页','Widget page'],pageNumber),
+      size('x', ['左位置（pt）', 'Left position (pt)'], left!), size('y', ['下位置（pt）', 'Bottom position (pt)'], bottom!),
       size('width', ['宽度（pt）', 'Width (pt)'], right! - left!), size('height', ['高度（pt）', 'Height (pt)'], top! - bottom!)];
   }, ({ widget }, values) => {
     const rect = widget!.rect as number[];
     const x = Number(values.x), y = Number(values.y);
-    return { widgetId: widget!.id, width: Number(values.width), height: Number(values.height),
+    return { widgetId: widget!.id,targetPageNumber:Number(values.page), width: Number(values.width), height: Number(values.height),
       ...(x === rect[0] ? {} : { x }), ...(y === rect[1] ? {} : { y }) };
   });
   const pushbuttons = widgets.filter(({ field }) => field.type === 'Btn' && Boolean(numeric(field.flags) & (1 << 16)));
@@ -217,5 +223,5 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
           action: values.action === 'none' ? 'none' : 'reset', ...(selected ? { fieldNames: names, exclude: values.action === 'exclude' } : {}) });
       });
     } }))), { disabled: !pushbuttons.length });
-  return { addField, placeField, rename, description, defaultValue, resize, configure };
+  return { addField, placeField, remove, rename, description, defaultValue, resize, configure };
 }

@@ -452,15 +452,68 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
   await shot('pdf-mixed-style-continuous-draft-reopened');
   await hit('edit the saved mixed block','button.document-mode[aria-label="编辑"]');
   await hit('show the native content tools again','.document-ribbon [role=tab][aria-label="编辑"]');
-  const anchor=await until(()=>evaluate('(()=>{const n=[...document.querySelectorAll('+JSON.stringify(targets)+')].find(n=>n.textContent==="LZ-X ");if(!n)return;n.scrollIntoView({block:"nearest"});const b=n.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()'),'select the saved bold run');
-  for(const clickCount of [1,2]) {
-    await call('Input.dispatchMouseEvent',{type:'mousePressed',...anchor,button:'left',buttons:1,clickCount});
-    await call('Input.dispatchMouseEvent',{type:'mouseReleased',...anchor,button:'left',clickCount});
-  }
-  await until(()=>evaluate('document.activeElement==='+ui(input)),'open mixed multiline input');
-  assert.equal(await paste('First\nSecond',6,7),true);
+  const multiline=async()=>{
+    const anchor=await until(()=>evaluate('(()=>{const n=[...document.querySelectorAll('+JSON.stringify(targets)+')].find(n=>n.textContent==="LZ-X ");if(!n)return;n.scrollIntoView({block:"nearest"});const b=n.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()'),'select the saved bold run');
+    for(const clickCount of [1,2]) {
+      await call('Input.dispatchMouseEvent',{type:'mousePressed',...anchor,button:'left',buttons:1,clickCount});
+      await call('Input.dispatchMouseEvent',{type:'mouseReleased',...anchor,button:'left',clickCount});
+    }
+    await until(()=>evaluate('document.activeElement==='+ui(input)),'open mixed multiline input');
+    assert.equal(await paste('First\nSecond',6,7),true);
+    assert.equal(await text(),'PlaiLZFirst\nSecondX Italic');
+  };
+  const initialCursor=await cursor();
+  const spanHeight=()=>evaluate(`(()=>{
+    const n=[...document.querySelectorAll(${JSON.stringify(targets)})].find(s=>s.textContent==='LZ-X ');
+    const r=n?.getBoundingClientRect(),p=${ui(canvas)}?.getBoundingClientRect();
+    return r?.width && p?.height ? (p.bottom-r.top)*380/p.height:undefined;
+  })()`);
+  const firstHeight=await until(spanHeight,'measure the actual bold span before the move');
+  await multiline();
+  const collision=await until(()=>evaluate(ui(stage+' .pdf-inline-text-error:not([hidden])')+'?.textContent'),'prevent the third line from hitting the image');
+  assert.match(collision,/19–20.*图片/);
+  assert.equal(await cursor(),initialCursor);
   assert.equal(await text(),'PlaiLZFirst\nSecondX Italic');
-  await until(()=>evaluate('Boolean('+ui(preview)+')'),'project all styled lines before committing');
+  await shot('pdf-mixed-image-collision');
+  for(const type of ['keyDown','keyUp'])await keys(type,'Escape','Escape',27);
+  await until(()=>evaluate('!'+ui(input)),'cancel the rejected draft');
+  const move=stage+' .pdf-text-block-transform [data-pdf-text-block-handle="move"]';
+  const mouse=(type,at,buttons)=>call('Input.dispatchMouseEvent',{type,...at,button:'left',buttons,clickCount:1});
+  const grip=await until(()=>evaluate(`(()=>{
+    const n=${ui(move)},p=${ui(canvas)}.getBoundingClientRect(),r=n?.getBoundingClientRect();
+    if(!r?.width)return;
+    return {x:r.left+r.width/2,y:r.top+r.height/2,scale:p.height/380};
+  })()`),'get the native block move handle');
+  const start={x:grip.x,y:grip.y},end={x:grip.x,y:grip.y-12*grip.scale};
+  await mouse('mousePressed',start,1);
+  await mouse('mouseMoved',end,1);
+  await until(()=>evaluate('Boolean('+ui(stage+' .pdf-text-block-transform[data-pdf-text-block-dragging="move"]')+')'),'preview the raised text block');
+  await mouse('mouseReleased',end,0);
+  const moved=await until(async()=>{
+    const y=(await sameBlock())[0]?.y;
+    return Math.abs(y-276)<1 && y;
+  },'explicitly move the block above the image');
+  const painted=async y=>{
+    const rev=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.astRevision.revision;
+    const shown=await evaluate(ui(stage+' .pdf-surface')+'?.dataset.pdfRevision');
+    if (String(rev)!==shown) return false;
+    const css=await spanHeight();
+    if(!css || Math.abs((await sameBlock())[0]?.y-y)>.01)return false;
+    console.log('mixed frame',JSON.stringify({y,css,firstHeight,rev,shown}));
+    assert.ok(Math.abs(css-firstHeight-(y-264))<.8);
+    return true;
+  };
+  await until(()=>painted(moved),'show the raised block before undo');
+  await history('撤销');
+  await until(()=>painted(264),'show the original block before redo');
+  await history('重做');
+  await until(()=>painted(moved),'observe the actual raised block before reopening input');
+  await multiline();
+  await until(()=>evaluate('Boolean('+ui(preview)+')'),'project all styled lines before committing').catch(async e=>{
+    console.log('multiline preview detail',await evaluate(ui(stage+' .pdf-inline-text-error')+'?.textContent'),await cursor(),await sameBlock().then(r=>r.map(t=>[t.text,t.x,t.y])));
+    await shot('pdf-mixed-failure');
+    throw e;
+  });
   await shot('pdf-mixed-multiline-paste-preview');
   for (const type of ['keyDown','keyUp']) await keys(type,'Enter','Enter',13,process.platform==='darwin'?4:2);
   const expected='PlaiLZFirst\nSecondX Italic';
@@ -489,11 +542,16 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
   await shot('pdf-mixed-multiline-paste-reopened');
 }
 
+export async function checkPdfCoreInlineDesktop(context) {
+  return checkPdfInlineAppearanceDesktop({...context,coreNative:true});
+}
+
 export async function checkPdfInlineAppearanceDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, openOffice, project, reopenSavedOffice, resize,
     savedChecklistSamples, saveDocument, shot, ui, until } = context;
   const source = join(project, fixture);
   const original = readFileSync(source);
+  if (context.coreNative) copyFileSync(source,join(savedChecklistSamples,'original.pdf'));
   const status = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
   const native = async () => (await host.runtime.dispatch('document.preview', {
     id: await activeDocument(), page: 1, textHitGeometry: true,
@@ -549,7 +607,12 @@ export async function checkPdfInlineAppearanceDesktop(context) {
       return { pixels, differences, sameSize: a.length===b.length, inputBackground: getComputedStyle(${ui(input)}).backgroundColor };
     })()`);
   }
-  const replacements = [
+  const replacements = context.coreNative ? [
+    ['White native text', 'White nXative text', 'dark-paper',7],
+    ['Image base', 'Imagxe base', 'image-paper',4],
+    ['BOLD ', 'BOLD+ ', 'mixed-style'],
+    ['Turn type', 'TurnX type', 'rotated-glyph',4],
+  ] : [
     ['White native text', 'Bright native text', 'dark-paper'],
     ['Image base', 'Image note', 'image-paper'],
     ['BOLD ', 'BOLD+ ', 'mixed-style'],
@@ -560,16 +623,16 @@ export async function checkPdfInlineAppearanceDesktop(context) {
   await hit('switch the PDF to native editing', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(targets)}).length === 7`), 'render all native text runs');
   const before = await native();
-  for (const [from, to, tag] of replacements) {
+  for (const [from, to, tag, at] of replacements) {
     const cursor = (await status()).cursor;
     if (tag === 'mixed-style') {
       await openInline(from, 'Plain BOLD Italic');
       await evaluate(ui(input) + '.setSelectionRange(6,11)');
     } else {
       await openInline(from);
-      await evaluate(ui(input) + '.select()');
+      await evaluate(ui(input) + (at===undefined ? '.select()' : '.setSelectionRange('+at+','+at+')'));
     }
-    await call('Input.insertText', { text: to });
+    await call('Input.insertText', { text: at===undefined ? to : to[at] });
     await until(() => evaluate('Boolean(' + ui(preview) + ')'), 'paint the native text draft over its PDF background');
     const draft = await compareDraft();
     assert.ok(draft.sameSize && draft.differences > 25, 'native preview paints the changed glyphs ' + tag + ' ' + JSON.stringify(draft));
@@ -591,6 +654,14 @@ export async function checkPdfInlineAppearanceDesktop(context) {
       (await native()).textItems.some(item => item.text === to), 'commit the typed source text once');
     await until(() => evaluate(`!${ui(input)} && [...document.querySelectorAll(${JSON.stringify(targets)})]
       .some(span => span.textContent === ${JSON.stringify(to)})`), 'display the committed PDF revision before the next gesture');
+    if (context.coreNative) {
+      for (const [action,expected,count] of [['撤销',from,cursor],['重做',to,cursor+1]]) {
+        await hit(action+tag,'.office-quick-actions button[aria-label="'+action+'"]:enabled');
+        await until(async()=> (await status()).cursor===count && (await native()).textItems.some(item=>item.text===expected)
+          && await evaluate(`[...document.querySelectorAll(${JSON.stringify(targets)})].some(span=>span.textContent===${JSON.stringify(expected)})`),
+          'history and rendered hit targets for '+tag+' '+action);
+      }
+    }
   }
   await openInline('Unchanged footer');
   await evaluate(ui(input) + '.select()');
@@ -603,7 +674,7 @@ export async function checkPdfInlineAppearanceDesktop(context) {
   await hit('undo the rotated text edit', '.office-quick-actions button[aria-label="撤销"]:enabled');
   await until(async () => (await native()).textItems.some(item => item.text === 'Turn type'), 'restore the original rotated text');
   await hit('redo the rotated text edit', '.office-quick-actions button[aria-label="重做"]:enabled');
-  await until(async () => (await native()).textItems.some(item => item.text === 'Turn angle'), 'restore the new rotated text');
+  await until(async () => (await native()).textItems.some(item => item.text === replacements.at(-1)[1]), 'restore the new rotated text');
   assert.deepEqual(readFileSync(source), original, 'preview and unsaved edits leave the fixture copy intact');
   await saveDocument();
   const written = readFileSync(source);
@@ -620,6 +691,29 @@ export async function checkPdfInlineAppearanceDesktop(context) {
     assert.deepEqual(current.transform.slice(0, 4), previous.transform.slice(0, 4), previous.text);
   }
   assert.equal(reopened.images.length, before.images.length);
+  if (context.coreNative) {
+    const saved = join(savedChecklistSamples, 'pdf-inline-appearance-saved.pdf');
+    const {stdout}=await promisify(execFile)(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',`import sys,hashlib,pymupdf,json
+def facts(doc):
+ p=doc[0]
+ texts=[(s['text'],s['font'],s['color'],s['size'],list(l['dir']),list(s['origin'])) for b in p.get_text('dict')['blocks'] for l in b.get('lines',[]) for s in l['spans']]
+ images=[hashlib.sha256(doc.xref_stream(i[0])).hexdigest() for i in p.get_images()]
+ return texts,images
+a,b=[pymupdf.open(f) for f in sys.argv[1:3]]
+changes=dict(json.loads(sys.argv[3]))
+x,u=facts(a)
+y,v=facts(b)
+assert len(x)==len(y)==7 and u==v and len(v)==1
+for i,j in zip(x,y):
+ assert changes.get(i[0],i[0])==j[0] and i[1:5]==j[1:5],(i,j)
+ if i[0]!='Italic': assert i[5]==j[5]
+assert y[0][2]==y[4][2]==0xffffff and abs(y[5][4][1])>.5
+assert a[0].get_drawings()==b[0].get_drawings()
+assert not b[0].get_links() and not list(b[0].annots())
+print(json.dumps(dict(image=v,spans=y)))`,join(savedChecklistSamples,'original.pdf'),saved,
+      JSON.stringify(replacements.map(([from,to])=>[from,to]))]);
+    console.log(stdout.trim());
+  }
   await shot('pdf-inline-appearance-reopened');
   console.log('Reopened native PDF: verified dark background, image background, mixed style runs, rotated glyphs, cancel and history.');
 }

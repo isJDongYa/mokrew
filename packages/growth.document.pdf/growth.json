@@ -26,7 +26,7 @@
       "id": "mokrew.document.create-pdf",
       "version": 1,
       "interaction": "call",
-      "operations": ["createBlankPdf"]
+      "operations": ["createBlankPdf", "createPdfFromTemplate"]
     },
     {
       "id": "mokrew.document.scan-pdf",

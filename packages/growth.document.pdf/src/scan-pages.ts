@@ -89,7 +89,16 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     const original=await source.readOriginalImageResourceBuffer(image.resourceId);
     const input=await source.readImageResourceBuffer(image.resourceId);
     if (!input.mimeType.startsWith('image/')) throw new Error('The selected scan does not have a readable raster format');
-    const replacement=await adjustScan(await canvas.context(),input.buffer,options,scope,signal);
+    const ref=isPdfDict(table)?table.entries[image.name]:undefined;
+    const stream=resolvePdfValue(source.document.objects,ref);
+    const masked=!!(stream?.dict?.entries.Mask || stream?.dict?.entries.SMask);
+    const hidden=Array.isArray(view.textItems) && view.textItems.some(raw=>{
+      const item=record(raw);
+      return item.source==='ocr'||item.paintsVisibleInk===false||item.glyphOutlineStatus==='not-painted';
+    });
+    if(options.deskew && (masked || hidden))
+      throw new Error('图片已有蒙版或隐藏文字，单独纠偏会改变配准。请使用识别增强中的纠偏，或旋转整个页面。');
+    const replacement=await adjustScan(await canvas.context(),input.buffer,options,scope,signal,masked);
     originalBytes=original.storedBytes;
     outputBytes=replacement.bytes.byteLength;
     removed=replacement.removed;
@@ -161,10 +170,13 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
     if(request.mode==='original') {
       const {images}=await scanPage(source,page);
       const unique=new Set(images.map(item=>item.resourceId));
+      if (!unique.size) throw new Error('第 '+page+' 页没有可提取的图片，未导出本批文件。');
       values=[];
       for (const id of unique) {
         if (index + values.length >= 4_000) throw new RangeError('The PDF export contains too many image files');
+        signal.throwIfAborted();
         const image=await source.readOriginalImageResourceBuffer(id);
+        signal.throwIfAborted();
         if (!extensions[image.mimeType]) throw new TypeError('The original image format cannot be exported from page '+page);
         total += image.buffer.byteLength;
         if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
@@ -192,10 +204,12 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
       fileType=file.mimeType;
     }
   }
+  signal.throwIfAborted();
   const names=Object.keys(files);
   if(!names.length) throw new Error('No images were found on the selected PDF pages');
   const first=names[0]!;
   const payload=names.length===1?files[first]!:zipSync(files,{level:0});
+  signal.throwIfAborted();
   return { name:names.length===1?first:name+'-images.zip', mimeType:names.length===1?fileType:'application/zip',
     base64:Buffer.from(payload).toString('base64'),entries:names };
 }

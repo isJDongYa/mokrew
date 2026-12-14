@@ -167,6 +167,9 @@ export async function checkPdfSessionDraftDesktop(context) {
   await openOffice(file,canvas);
   const other = { id:await activeDocument(),session:secondChat.id };
   assert.notEqual(other.id,first.id);
+  await assert.rejects(read({id:first.id,session:secondChat.id}),/会话|引用/u);
+  await assert.rejects(invoke({name:'document_read',workspace:workspace.id,session:secondChat.id,
+    input:{id:first.id,pdf:{scope:'text'}}}),/会话|引用/u);
   assert.ok(!(await read(other)).content.pages[0].textItems.some(item=>item.text===inUi || item.text===fromAgent));
   await toggleMax(false);
   await showChat(firstChat.id);

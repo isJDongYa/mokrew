@@ -67,7 +67,7 @@ export function pdfObjectPicks(content: Fields, shapes: PdfHitShape[], width: nu
   const images = list(content.images).flatMap((image): PdfObjectPick[] => {
     const key = pdfObjectKey('image',image);
     const matrix = transform(image.transform);
-    if (!key || !matrix || image.inPageResources===false || image.hitClips===null) return [];
+    if (!key || !matrix || (image.inPageResources===false && !image.formPath) || image.hitClips===null) return [];
     const clips=pdfHitClips(image.hitClips) ?? [];
     const crop = record(image.editableCrop);
     const originalBounds=transformed([0,0,1,1],matrix);

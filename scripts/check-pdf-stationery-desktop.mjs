@@ -119,5 +119,31 @@ export async function checkPdfStationeryDesktop(context) {
     copyFileSync(source, join(savedChecklistSamples, 'pdf-48-native-stationery-desktop-reopened.pdf'));
   }
   await shot('checklist-pdf-48-native-stationery-reopened');
+  if(process.env.MOKREW_PDF_CORE_WITNESS==='1'){
+    if(!await evaluate('Boolean('+ui(ribbon)+')'))await hit('edit the reopened stationery',mode('编辑'));
+    await editTab('页面');
+    await openTool('添加文字水印');
+    for(const [label,value] of [['起始页','1'],['结束页','3'],['文字','ODD REVIEW'],['预览页','3']])
+      await valueOf(field(label),value);
+    await evaluate(`(()=>{const select=${ui('.pdf-decoration-form select[aria-label="应用到"]')};
+      select.value='odd';select.dispatchEvent(new Event('change',{bubbles:true}))})()`);
+    await hit('inspect the selected odd page','.pdf-decoration-form '+button('预览实际页面'));
+    await until(()=>evaluate('Boolean('+ui('.pdf-decoration-form .pdf-decoration-draft:not([hidden])')+'?.naturalWidth)'),'render the changed group');
+    await shot('pdf-k150-odd-watermark-group');
+    await evaluate(ui('.pdf-decoration-form form')+'.requestSubmit()');
+    await waitForForm();
+    const odd=async()=>await present(1,'ODD REVIEW')&&!await present(1,'REVIEW COPY')&&
+      await present(2,'REVIEW COPY')&&!await present(2,'ODD REVIEW')&&await present(3,'ODD REVIEW');
+    await until(odd,'replace only the selected group on odd pages');
+    await hit('undo the odd-page group','.office-quick-actions '+button('撤销')+':enabled');
+    await until(async()=>await present(1,'REVIEW COPY')&&!await present(3,'ODD REVIEW'),'restore original watermark membership');
+    await hit('redo the odd-page group','.office-quick-actions '+button('重做')+':enabled');
+    await until(odd,'restore the odd group');
+    await saveDocument();
+    await reopenSavedOffice(fixture,'canvas.pdf-page');
+    await until(odd,'the chosen odd group remains independent after reopening');
+    if(savedChecklistSamples)copyFileSync(source,join(savedChecklistSamples,'pdf-48-odd-group-reopened.pdf'));
+    console.log('Measured PDF-K-150 saved odd pages 1 and 3 with an unchanged even page 2');
+  }
   passed('PDF-E027','PDF-E122','PDF-E123','PDF-E124','PDF-E125','PDF-E126');
 }

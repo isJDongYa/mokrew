@@ -1,5 +1,4 @@
 // @ts-nocheck
-import { applyPdfMutationToDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfRedactionPath, pdfRedactionPolygons } from '../geometry/pdfRedactionGeometry.js';
 import { decodePdfTextString } from '../syntax/pdfTextString.js';
 import { pdfNameValue, pdfNumberArray } from '../syntax/pdfValueAccessors.js';
@@ -58,7 +57,7 @@ export function planPdfRedactionAppearancePreview(model, pageNumber, annotationI
     ] });
     const text = useOverlay ? undefined : decodePdfTextString(read('OverlayText'));
     return {
-        mutation, model:applyPdfMutationToDocumentModel(model, mutation), page, polygons,
+        mutation, page, polygons,
         appearance:useOverlay ? 'overlay' : fill ? 'fill' : 'transparent',
         ...(text ? { label:{ text, defaultAppearance:read('DA'), repeat:read('Repeat') === true, justify:read('Q') } } : {}),
     };

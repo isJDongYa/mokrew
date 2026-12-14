@@ -2011,6 +2011,10 @@
 .pdf-text-block-transform[data-pdf-text-block-dragging="move"] [data-pdf-text-block-handle="move"] { cursor: grabbing; }
 .pdf-text-block-transform-handle:focus-visible { outline: 2px solid var(--accent, #3178cd); outline-offset: 2px; }
 .pdf-find-replace { inline-size: min(620px, 92vw); }
+.pdf-replacement-impact:not([hidden]) { display: block; padding: 8px 12px; }
+.pdf-replacement-glyphs { margin: 0 12px 8px; }
+.pdf-replacement-glyphs summary { cursor: pointer; }
+.pdf-replacement-glyphs ol { max-block-size: 18vh; overflow: auto; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .pdf-find-replace-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px; }
 .pdf-find-replace-results { min-block-size: 48px; max-block-size: 42vh; overflow: auto; padding-inline: 12px; }
 .pdf-find-replace-match { display: grid; grid-template-columns: auto minmax(55px, max-content) minmax(0, 1fr); align-items: start; gap: 8px; padding: 8px 2px; }
@@ -2411,12 +2415,15 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .pdf-pptx-conversion-tools > button:last-child { margin-inline-start: auto }
 .pdf-pptx-conversion-layout { overflow: auto; padding: 12px; display: grid; justify-items: center }
 .pdf-pptx-conversion-paper { position: relative; background: white; width: min(100%, 65vh); border: 1px solid var(--line) }
+.pdf-pptx-conversion-paper > .slide-surface { inline-size: 100%; margin: 0; pointer-events: none }
 .pdf-pptx-conversion-paper > img { display: block; position: absolute }
 .pdf-pptx-conversion-layout > p { margin: 4px 0 0 }
 .pdf-clean-copy-option { display: flex; align-items: baseline; gap: 6px; min-block-size: 24px; overflow-wrap: anywhere }
 .pdf-clean-copy-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px }
+.pdf-clean-copy .pdf-clean-copy-footer > button, .pdf-text-redaction .pdf-clean-copy-footer > button {
+  inline-size: auto; white-space: nowrap; flex: 0 0 auto; gap: 6px
+}
 .pdf-text-redaction .pdf-clean-copy-footer { justify-content: flex-end }
-.pdf-text-redaction .pdf-clean-copy-footer > button { flex: 0 0 auto; white-space: nowrap }
 .pdf-redaction-transfer { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 4px 12px; margin: 0; }
 .pdf-redaction-transfer dt { color: var(--muted); }
 .pdf-redaction-transfer dd { margin: 0; overflow-wrap: anywhere; }
@@ -3438,6 +3445,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .pdf-xlsx-conversion-grid :is(td, th) { border: 1px solid var(--line); padding: 5px 7px; white-space: pre-wrap; min-inline-size: 5em }
 .pdf-xlsx-conversion-grid th { background: var(--hover); text-align: start }
 .pdf-xlsx-conversion-grid [data-number] { text-align: end }
+.pdf-conversion-details { max-inline-size: 100%; padding: 8px; margin-block-end: 8px; background: var(--surface); overflow-wrap: anywhere }
+.pdf-conversion-details > summary { cursor: pointer }
+.pdf-conversion-details > p { margin: 4px 0 }
+.pdf-pptx-conversion-tools > button:last-child { inline-size: auto; white-space: nowrap; padding-inline: 8px; gap: 6px }
 .pdf-docx-conversion { inline-size: min(980px, 94vw) }
 .pdf-docx-conversion-layout { overflow: auto; padding: 12px; background: var(--navigation) }
 .pdf-docx-conversion-pages { inline-size: max-content; min-inline-size: 100% }
@@ -3788,3 +3799,19 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .worksheet-crop-frame .worksheet-drawing-handle[data-x="right"] { transform: none }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="top"] { top: 0 }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="bottom"] { bottom: 0 }
+
+.pdf-print-issue { grid-column: 1 / -1; overflow-wrap: anywhere }
+.pdf-print-preview .pdf-print-comment-switch[hidden] { display: none }
+
+.pdf-text span[data-pdf-vertical-text][data-pdf-inline-text-target] { pointer-events: auto; cursor: vertical-text }
+.pdf-inline-text[data-pdf-vertical-editor] .pdf-inline-text-input {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  inline-size: 100%;
+  block-size: 100%;
+  cursor: vertical-text;
+}
+
+.pdf-recognition-input > summary { cursor: pointer; padding-block: 4px }
+.pdf-recognition-input > label { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-block: 4px }
+.pdf-recognition-input :is(input[type=number],select) { width: 6em; min-width: 0 }

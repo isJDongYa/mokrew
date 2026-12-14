@@ -138,14 +138,40 @@ function optionalContentVisible(objects, state, resources, value, depth = 0) {
 export function createPdfOptionalContentVisibilityContext(document, options, includeHidden = false) {
     const state = createOptionalContentState(document, options);
     const stack = [];
+    const sources = document.inspectLayerGeometry ? [] : undefined;
+    const base = sources && createOptionalContentState(document,{usage:'View'});
+    // Keep the actual OCG / OCMD reference and both evaluations. All-content
+    // inspection must never mean turning all switches on (e.g. AllOff, Not).
+    function describe(value,resources) {
+        if (!sources || value===undefined) return;
+        const raw=propertyListValue(document.objects,resources,value);
+        const dict=resolvedDict(document.objects,raw);
+        const type=pdfNameValue(dict?.entries.Type);
+        if (type!=='OCG' && type!=='OCMD') return;
+        const id=isPdfRef(raw)?(type==='OCG'?refStateKey(raw):'ocmd:'+pdfStructureRefKey(raw)):undefined;
+        const policy=type==='OCMD' ? (dict.entries.VE ? 'VE' : pdfNameValue(dict.entries.P) ?? 'AnyOn') : undefined;
+        return {type,id,policy,property:isPdfName(value)?value.value:undefined,
+            visible:optionalContentVisible(document.objects,state,resources,raw),
+            visibleByDefault:optionalContentVisible(document.objects,base,resources,raw)};
+    }
     return {
+        sources(value=undefined,resources=undefined) {
+            if (!sources) return;
+            const last=describe(value,resources);
+            const matching=sources.filter(Boolean);
+            if (last) matching.push(last);
+            if (matching.length>128) throw new Error('PDF 图层条件层级过深');
+            return matching.length ? matching : undefined;
+        },
         version: Number(document.version ?? effectivePdfVersion(document)),
         usage: options?.usage ?? 'View',
         beginMarkedContent(operands, resources) {
             stack.push(optionalContentVisible(document.objects, state, resources, operands[1]));
+            sources?.push(describe(operands[1],resources));
         },
         endMarkedContent() {
             stack.pop();
+            sources?.pop();
         },
         isVisible() {
             return includeHidden || stack.every(Boolean);

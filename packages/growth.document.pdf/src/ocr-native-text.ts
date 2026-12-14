@@ -76,11 +76,12 @@ export function removeRecognizedNativeText(lines:OcrLine[], native:PdfText[]) {
     });
   };
   let skippedNative=0;
-  const runs=lines.flatMap(({text,rect,confidence,words})=>{
+  const runs=lines.flatMap(line=>{
+    const {text,rect,confidence,words}=line;
     if (covered(text,rect)) { skippedNative++; return [] }
-    if (!words?.length) return [{text,rect,confidence}];
+    if (!words?.length) return [line];
     const duplicate=words.map(word=>Boolean(covered(text.slice(word.start,word.end),word.rect)));
-    if (!duplicate.includes(true)) return [{text,rect,confidence}];
+    if (!duplicate.includes(true)) return [line];
     const distinct:OcrLine[]=[];
     let start=0;
     for (let index=0;index<=words.length;index++) {
@@ -88,7 +89,12 @@ export function removeRecognizedNativeText(lines:OcrLine[], native:PdfText[]) {
       if (index>start) {
         const first=words[start]!, last=words[index-1]!;
         const content=text.slice(start===0 ? 0 : first.start,index===words.length ? text.length : last.end).trim();
-        if (content) distinct.push({text:content,confidence,rect:join(words.slice(start,index).map(word=>word.rect))});
+        if (content) {
+          const original=text.indexOf(content,start===0 ? 0:first.start);
+          const parts=words.slice(start,index);
+          distinct.push({text:content,confidence,rect:join(parts.map(word=>word.rect)),
+            words:parts.map(word=>({...word,start:word.start-original,end:word.end-original}))});
+        }
       }
       if (index<words.length) skippedNative++;
       start=index+1;

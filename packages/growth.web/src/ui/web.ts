@@ -1072,7 +1072,9 @@ export class Workbench {
     if (tree !== this.state?.tree) return;
     const localFile = file.path;
     const scoped = { path: localFile, localFile, workspaceId, readOnly: readOnly || file.readOnly, ...owner };
-    const files = Object.values(this.content.editors).flatMap(editor => editor.files);
+    const sessionPdf = file.kind==='document' && /\.pdf$/iu.test(localFile);
+    const files = Object.values(this.content.editors).flatMap(editor => editor.files)
+      .filter(tab=>!sessionPdf || toolOwnerKey(tab)===toolOwnerKey(owner));
     const alreadyOpen = files.find(tab => tab.localFile === localFile);
     const aliases = [...new Map(files.filter(tab => !tab.localFile && (tab.path === path || tab.path === localFile
       || tab.type === 'editor' && (tab.resource === path || tab.resource === localFile))).map(tab => [tabKey(tab), tab])).values()];

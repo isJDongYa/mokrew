@@ -6,7 +6,7 @@ import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { createPdfAnnotationSnapshot } from './pdfAnnotationStructure.js';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureRefKey, pdfStructureSnapshotValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
-import { pdfStandardDateFormat } from './pdfStandardFormRules.js';
+import { pdfStandardDateFormat, pdfStandardNumberRule, describePdfCalculations } from './pdfStandardFormRules.js';
 const PDF_FORM_FIELD_FLAGS = {
     common: [
         [1, 'ReadOnly'],
@@ -244,6 +244,8 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
             if (type === 'Tx' && !(flags & (4096 | 8192 | 1048576 | 33554432))) {
                 const dateFormat = pdfStandardDateFormat(additionalActions);
                 if (dateFormat) fieldSnapshot.dateFormat = dateFormat;
+                const numeric=pdfStandardNumberRule(additionalActions);
+                if (numeric) fieldSnapshot.numberRule=numeric;
             }
         }
         if (widgets) {
@@ -281,6 +283,7 @@ export function extractPdfAcroFormFields(document) {
         defaultAppearance: pdfStructureStringValue(acroForm.entries.DA),
         quadding: pdfNumericValue(acroForm.entries.Q) ?? undefined,
     }, widgetPages(document));
+    describePdfCalculations(fields,pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
     return fields;
 }
 export { extractPdfAcroForm } from './pdfAcroformSummary.js';

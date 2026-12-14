@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfGeneratedAnnotationAppearances.mjs
+import { decodePdfTextString } from '../syntax/pdfTextString.js';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
 import { inheritedPdfFormFieldValue, pdfAcroFormDefaultAppearance, pdfAcroFormDefaultResources, pdfAnnotationBorderWidth, pdfAnnotationIsWidget, pdfAnnotationSubtype, pdfAnnotationSupportsGeneratedAppearance, } from '../document/pdfAnnotationAppearanceResolver.js';
 import { pdfDictFromValue, pdfNameValue, pdfNumericValue, resolvePdfValue } from '../syntax/pdfValueAccessors.js';
@@ -80,7 +81,10 @@ function appendGeneratedTextWidgetAppearance(context, annotation, rect) {
     const borderColor = rgbColor(pdfDictFromValue(resolvePdfValue(context.document.objects, annotation.entries.MK))?.entries.BC)
         ?? rgbColor(annotation.entries.C);
     appendRectAppearance(context.renderOps, rect, backgroundColor, borderColor, pdfAnnotationBorderWidth(context.document, annotation));
-    const text = fieldValueText(context.document, annotation);
+    const raw = fieldValueText(context.document, annotation);
+    const password = inheritedFieldName(context.document, annotation, 'FT')==='Tx'
+        && Boolean(inheritedFieldNumber(context.document, annotation, 'Ff') & 8192);
+    const text = password ? '*'.repeat(Array.from(decodePdfTextString(raw)).length) : raw;
     if (!text) {
         return;
     }

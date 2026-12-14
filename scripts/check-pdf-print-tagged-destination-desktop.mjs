@@ -22,7 +22,11 @@ export async function checkPdfPrintDestinationsDesktop({openOffice,reopenSavedOf
     await until(()=>evaluate('Boolean('+ui(number)+')'),'restore the reading page-number control');
     await valueOf(number,String(page));
   };
-  const edit=()=>hit('enter native PDF editing',button('编辑'));
+  const edit=async()=>{
+    if((await host.runtime.dispatch('document.status',{id:await activeDocument()})).mode!=='edit')
+      await hit('enter native PDF editing','button.document-mode[aria-label="编辑"]');
+    await until(()=>evaluate('Boolean('+ui(tab('批注'))+')'),'show PDF editing tools');
+  };
   const read=()=>hit('return to PDF reading tools',button('只读'));
   const close=modal=>hit('close PDF inspection',modal+' '+button('关闭'));
   const shape=(page,x,y,expected)=>until(()=>evaluate(`(() => {

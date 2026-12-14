@@ -6,19 +6,25 @@ import { drawImageMaskData, drawPdfImageUnitSquare, drawRgbaImageData } from './
 import { averagePdfMeshColor, createPdfCanvasGradient, isPdfCanvasGradientShading, paintPdfCanvasShading, pdfColorToCss, setPdfCanvasQuartzShadow } from './canvasShading.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { appendPdfCanvasCubic } from './pdfCanvasPath.js';
-export const patternTileSize = (pattern) => {
-    const bboxWidth = Math.abs(pattern.bbox[2] - pattern.bbox[0]);
-    const bboxHeight = Math.abs(pattern.bbox[3] - pattern.bbox[1]);
-    return {
-        width: Math.max(1, Math.ceil(Math.max(Math.abs(pattern.xStep), bboxWidth))),
-        height: Math.max(1, Math.ceil(Math.max(Math.abs(pattern.yStep), bboxHeight))),
-    };
+export const patternTileSize = (pattern, ctm=undefined) => {
+    const [a,b,c,d]=pattern.matrix;
+    const {a:u,b:v,c:w,d:z}=ctm ?? {a:1,b:0,c:0,d:1};
+    const dx=Math.max(Math.abs(pattern.xStep),Math.abs(pattern.bbox[2]-pattern.bbox[0]));
+    const dy=Math.max(Math.abs(pattern.yStep),Math.abs(pattern.bbox[3]-pattern.bbox[1]));
+    if (![dx,dy].every(n=>Number.isFinite(n)&&n>0)) throw new Error('Invalid PDF pattern repeat distance');
+    // Rasterize a cell at the painted resolution and undo *only* the cell
+    // sampling scale in pattern space. Integer bitmap rounding must not
+    // change the repeat period or the default-space origin while panning.
+    const size=(step,scale)=>Math.max(1,Math.min(2048,Math.round(step*Math.max(1,Math.ceil(scale)))));
+    const width=size(dx,Math.hypot(a*u+b*w,a*v+b*z));
+    const height=size(dy,Math.hypot(c*u+d*w,c*v+d*z));
+    return {width,height,sx:width/dx,sy:height/dy};
 };
-export const applyPdfPatternMatrix = (canvasPattern, matrix, bbox) => {
+export const applyPdfPatternMatrix = (canvasPattern, matrix, bbox, sx=1, sy=1) => {
     if (typeof canvasPattern.setTransform !== 'function') return;
     const [a,b,c,d,e,f] = matrix;
     const [x,y] = bbox;
-    canvasPattern.setTransform({a,b,c,d,e:e+a*x+c*y,f:f+b*x+d*y});
+    canvasPattern.setTransform({a:a/sx,b:b/sx,c:c/sy,d:d/sy,e:e+a*x+c*y,f:f+b*x+d*y});
 };
 function strokeTilePath(context, graphics) {
     const fillAlpha=context.globalAlpha;
@@ -154,7 +160,7 @@ export const createPdfCanvasTilingPattern = async (context, pattern, browserRunt
     if (!browserRuntime?.document) {
         return null;
     }
-    const { width, height } = patternTileSize(pattern);
+    const { width, height, sx, sy } = patternTileSize(pattern,context.getTransform?.());
     const tileCanvas = browserRuntime.document.createElement('canvas');
     tileCanvas.width = width;
     tileCanvas.height = height;
@@ -162,7 +168,7 @@ export const createPdfCanvasTilingPattern = async (context, pattern, browserRunt
     if (!tileContext) {
         return null;
     }
-    tileContext.setTransform(1, 0, 0, 1, -pattern.bbox[0], -pattern.bbox[1]);
+    tileContext.setTransform(sx, 0, 0, sy, -pattern.bbox[0]*sx, -pattern.bbox[1]*sy);
     const graphics={ flatness:0,strokeAlpha:1,saved:[] };
     for (const command of pattern.commands) {
         if (command.type === 'drawImage') {
@@ -175,7 +181,7 @@ export const createPdfCanvasTilingPattern = async (context, pattern, browserRunt
     }
     const canvasPattern = context.createPattern(tileCanvas, 'repeat');
     if (canvasPattern) {
-        applyPdfPatternMatrix(canvasPattern, pattern.matrix, pattern.bbox);
+        applyPdfPatternMatrix(canvasPattern, pattern.matrix, pattern.bbox,sx,sy);
     }
     return canvasPattern;
 };

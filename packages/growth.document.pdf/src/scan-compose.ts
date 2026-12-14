@@ -1,7 +1,7 @@
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanImage, ScanPdfEngine } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
-import { createPdfFile } from './engine/pdfRuntime/document/pdfIncrementalUpdate.js';
+import { compilePdfDocumentAst, createAuthoredPdfAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
 import { addPdfImageObjects, jpegDimensions, readPdfImportedImage } from './engine/pdfRuntime/editing/pdfImageReplacement.js';
 import { pdfDict, pdfName, pdfRef, pdfStream } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
 
@@ -203,7 +203,9 @@ export function scanComposer(canvas: CanvasEnvironment): ScanPdfEngine {
       }
       objects[1] = { ref: pages, value: pdfDict({ Type: pdfName('Pages'), Count: children.length, Kids: children }) };
       signal.throwIfAborted();
-      return createPdfFile(objects, root, info);
+      const ast = createAuthoredPdfAst(objects, root, info);
+      signal.throwIfAborted();
+      return compilePdfDocumentAst(ast);
     },
   };
 }

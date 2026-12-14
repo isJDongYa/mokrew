@@ -43,6 +43,14 @@ export async function checkPdfMeasurementDesktop(context) {
     'show the imported axes and formatted metric result in the review panel');
   await shot('checklist-pdf-rectilinear-calibration');
   await hit('show the paper rotation commands',ribbon+'[role=tab][aria-label="开始"]');
+  const width=()=>evaluate(ui(canvas)+'.getBoundingClientRect().width');
+  await hit('establish the calibrated whole-page zoom','.office-page-tools button[aria-label="适应整页"]');
+  const beforeZoom=await width();
+  await hit('zoom the measured page to the viewport width','.office-page-tools button[aria-label="适应宽度"]');
+  const afterZoom=await until(async()=>{const size=await width();return Math.abs(size-beforeZoom)>5&&size},'change displayed page scale');
+  const zoomed=await preview(1);
+  assert.deepEqual(zoomed.annotations.filter(i=>i.measurement).map(i=>i.measurement),original.annotations.filter(i=>i.measurement).map(i=>i.measurement));
+  console.log('Measured PDF-K-069',JSON.stringify({beforeZoom,afterZoom,values:zoomed.annotations.filter(i=>i.measurement).map(i=>i.measurement.value)}));
   await hit('rotate the live calibrated page','.office-page-tools button[aria-label="顺时针旋转视图"]');
   await hit('fit the rotated calibrated page','.office-page-tools button[aria-label="适应整页"]');
   await hit('return to native measurement comments',ribbon+'[role=tab][aria-label="批注"]');

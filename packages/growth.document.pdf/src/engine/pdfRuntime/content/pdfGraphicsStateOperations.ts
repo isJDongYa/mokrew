@@ -52,6 +52,8 @@ export function snapshotPdfGraphicsState(state) {
         strokeColorSpace: state.strokeColorSpace,
         fillColorSpace: state.fillColorSpace,
         strokeColor: [...state.strokeColor],
+        strokeColorIssue:state.strokeColorIssue,
+        fillColorIssue:state.fillColorIssue,
         strokeManagedColor: state.strokeManagedColor,
         fillManagedColor: state.fillManagedColor,
         fillColor: [...state.fillColor],
@@ -82,6 +84,8 @@ export function restorePdfGraphicsState(state, snapshot) {
     state.strokeColorSpace = snapshot.strokeColorSpace;
     state.fillColorSpace = snapshot.fillColorSpace;
     state.strokeColor = [...snapshot.strokeColor];
+    state.strokeColorIssue=snapshot.strokeColorIssue;
+    state.fillColorIssue=snapshot.fillColorIssue;
     state.strokeManagedColor = snapshot.strokeManagedColor;
     state.fillManagedColor = snapshot.fillManagedColor;
     state.fillColor = [...snapshot.fillColor];

@@ -8,6 +8,7 @@ export type PdfDecorationPreview = (edit:Fields,page:number,signal:AbortSignal)=
 export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, options: {
   first: number; last: number; text: string; number: number; digits: number; fontSize: number; color: number[];
   offsetX?:number; offsetY?:number; angle?:number; opacity?:number;
+  group?:string; parity?:string; numbering?:string;
 }): Fields {
   const sizes = records(snapshot.pageSizes);
   const { first, last, text, number, digits, fontSize, color } = options;
@@ -31,7 +32,12 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
   }
   const measure = document.createElement('canvas').getContext('2d');
   if (measure) measure.font = fontSize + 'px Arial, Helvetica, sans-serif';
-  const commands = sizes.slice(first - 1, last).map((page, index) => {
+  const id=(options.group??kind).trim();
+  const parity=options.parity??'all';
+  if(!/^[A-Za-z0-9_-]{1,48}$/u.test(id))throw new Error('Use 1–48 letters, digits, underscores or hyphens for a group name');
+  const sequence=kind==='page-number'&&first===1&&last===sizes.length&&parity==='all'&&options.numbering!=='fixed';
+  const commands = sizes.slice(first - 1, last).flatMap((page, index) => {
+    if(parity!=='all'&&(first+index)%2!==Number(parity==='odd'))return [];
     const value = numbered ? text + String(number + index).padStart(kind === 'bates' ? digits : 0, '0') : text;
     const rotation = numeric(page.rotation);
     const unit = numeric(page.userUnit) || 1;
@@ -52,9 +58,11 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const point = rotation === 90 ? { x: left + b, y: bottom + i }
       : rotation === 180 ? { x: right - i, y: bottom + b }
       : rotation === 270 ? { x: right - b, y: top - i } : { x: left + i, y: top - b };
-    return { operation: 'appendText', pageNumber: first + index, text: value, ...point, fontSize: fontSize / unit,
-      color, rotationDegrees: (rotation + angle) % 360, ...(opacity===1 ? {} : {opacity}) };
+    return [{ operation: 'appendText', pageNumber: first + index, text: value, ...point, fontSize: fontSize / unit,
+      decoration:{role:kind,id,...(sequence?{policy:'sequence',start:number,prefix:text}:{policy:'fixed'})},
+      color, rotationDegrees: (rotation + angle) % 360, ...(opacity===1 ? {} : {opacity}) }];
   });
+  if(!commands.length)throw new Error('No page in the selected range matches this parity');
   return commands.length === 1 ? commands[0]! : { operation:'batch',edits:commands };
 }
 
@@ -66,6 +74,16 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
   const panel=element('div','menu form-popover pdf-decoration-form');
   const form=element('form');
   const inputs=fields.map(spec=>{
+    if(spec.id==='parity'||spec.id==='numbering') {
+      const control=element('select','office-select');
+      control.setAttribute('aria-label',label(spec.label));
+      const choices=spec.id==='parity'
+        ? [['all',label(['全部','All'])],['odd',label(['奇数页','Odd pages'])],['even',label(['偶数页','Even pages'])]]
+        : [['sequence',label(['全册随页序更新','Renumber whole document'])],['fixed',label(['固定在原页','Keep on original page'])]];
+      for(const [value,caption] of choices)control.add(new Option(caption,value));
+      control.value=spec.value??'';
+      return {id:spec.id,control,view:field(label(spec.label),control)};
+    }
     const control=input(label(spec.label),spec.value,spec.type);
     if (spec.type==='number') control.step='any';
     return {id:spec.id,control,view:field(label(spec.label),control)};

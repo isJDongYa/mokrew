@@ -56,11 +56,53 @@ export async function checkPdfBatchPrintDesktop(context) {
 
   await resize(1480, 980);
   await openOffice(first, 'canvas.pdf-page');
+  const isolated=process.env.MOKREW_PDF_CORE_WITNESS==='1';
+  const restricted='pdf-60-no-print-copy.pdf';
+  let restriction,proof;
+  const states=()=>evaluate(`Array.from(document.querySelectorAll('${queue} .pdf-print-queue-row'),row=>
+    [row.dataset.pdfPrintInput,row.dataset.pdfPrintState,row.querySelector('.pdf-print-issue')?.textContent??''])`);
+  if(isolated) {
+    const id=await context.activeDocument();
+    const send=(action,args)=>context.host.runtime.dispatch(action,args);
+    const path=join(project,restricted);
+    await send('document.pdfProtect',{id,path,method:'password',permissions:[],userPassword:'',
+      ownerPassword:'restricted-owner-test',encryptMetadata:true,revision:(await send('document.status',{id})).revision});
+    const blocked=await send('document.open',{path,editor:true});
+    restriction=(await send('document.preview',{id:blocked.id,page:1})).content.pdfAccess;
+    assert.equal(restriction.print,false);
+    original.set(restricted,readFileSync(path));
+  }
   await hit('open the main PDF print preview', '.document-reading-controls:not([hidden]) ' + button('打印预览'));
   await ready(3);
   await toolbar('添加打印文件…');
-  await hit('choose the second existing PDF', picker + ` .path-picker-row[data-path=${JSON.stringify(join(project, second))}]`);
+  const choose=name=>picker + ` .path-picker-row[data-path=${JSON.stringify(join(project,name))}]`;
+  if(isolated) {
+    await hit('choose the restricted input first',choose(restricted));
+    await evaluate(`${ui(choose(second))}.dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}))`);
+    const {holdSecondPage}=await import('./pdf-core-print-probe.mjs');
+    await holdSecondPage(evaluate);
+  } else await hit('choose the second existing PDF',choose(second));
   await hit('add the chosen PDF to the print queue', picker + ' ' + button('确认') + ':not(:disabled)');
+  if(isolated) {
+    await until(()=>evaluate('window.printProbe.held'),'hold the second page of the good input after a restricted file');
+    assert.deepEqual((await states()).map(s=>s.slice(0,2)),[[first,'ready'],[restricted,'failed'],[second,'rendering']]);
+    await hit('cancel only the second valid PDF',queue+' '+button('取消 · '+second));
+    const {releaseSecondPage}=await import('./pdf-core-print-probe.mjs');
+    proof={restriction,request:await releaseSecondPage(evaluate,until)};
+    await until(async()=>(await states())[2]?.[1]==='cancelled','roll back partial pages only for the cancelled input');
+    proof.cancelled=await states();
+    assert.deepEqual(await sequence(),[['1',first,'1'],['2',first,'2'],['3',first,'3']]);
+    assert.equal(await evaluate(ui(dialog+' '+button('导出打印版 PDF'))+'.disabled'),true);
+    await toolbar('应用打印范围和设置');
+    await until(async()=>(await states())[2]?.[1]==='ready','retry the cancelled input');
+    proof.retried=await states();
+    assert.match(proof.retried[1][2],/权限不允许打印/u);
+    assert.equal(await evaluate(ui(dialog+' '+button('打印'))+'.disabled'),true);
+    await shot('pdf-k210-restriction-and-retry');
+    await hit('consent to printing only the two ready inputs',dialog+' input[aria-label="仅输出就绪文件"]');
+    await ready(5);
+    await hit('remove the restricted input before reordering',queue+' '+button('移除 · '+restricted));
+  }
   await ready(5);
   assert.deepEqual(await sequence(), [['1',first,'1'],['2',first,'2'],['3',first,'3'],['4',second,'1'],['5',second,'2']]);
   await changeRange('2');
@@ -98,6 +140,11 @@ export async function checkPdfBatchPrintDesktop(context) {
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive:true });
     copyFileSync(exported, join(savedChecklistSamples, 'batch-77-59-reordered-print-output.pdf'));
+  }
+  if(proof) {
+    const {writeFileSync}=await import('node:fs');
+    writeFileSync(join(savedChecklistSamples??downloads,'batch-results.json'),JSON.stringify({...proof,
+      printed:await sequence(),boxes,output:'batch-77-59-reordered-print-output.pdf',pixels:witnesses},null,2));
   }
   await toolbar('关闭');
   for (const [file, bytes] of original) assert.deepEqual(readFileSync(join(project, file)), bytes);

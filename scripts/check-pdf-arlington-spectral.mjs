@@ -67,7 +67,7 @@ async function prove(where,bytes,label) {
     const sep=model.getPages()[0].resources.entries.ColorSpace.entries[code];
     assert.equal(sep[1].value,code);
   }
-  execFileSync(join(tree,'node_modules/@mokrew/sand.process/qpdf/bin/qpdf'),['--check',where]);
+  execFileSync(process.env.MOKREW_QPDF??join(tree,'node_modules/@mokrew/sand.process/qpdf/bin/qpdf'),['--check',where]);
   const reader=createPdfPreviewDocumentSource(where,bytes,{environmentBonds});
   const preview=await reader.createPreviewSnapshot(id=>id,{pageOffset:0,pageLimit:1});
   const surface=createCanvas(1,1);

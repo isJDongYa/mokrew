@@ -44,11 +44,43 @@ export async function checkPdfTransparencyDesktop(context) {
     assert.ok(masks.some(command=>command.softMask.subtype==='Luminosity' && command.softMask.group.ref==='21:0'));
     assert.ok(snapshot.renderOps.some(command=>command.type==='setAlphaSource' && command.enabled));
   }
+  const printRecords=[];
+  async function printWitness(label) {
+    if(process.env.MOKREW_PDF_CORE_WITNESS!=='1') return;
+    const {existsSync,renameSync}=await import('node:fs');
+    const {execFileSync}=await import('node:child_process');
+    const folder=join(project,'print-blend');
+    const dest=savedChecklistSamples??folder;
+    mkdirSync(folder,{recursive:true});
+    await context.call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
+    const dialog='dialog.pdf-print-preview[open]';
+    await hit('print the visible compositing atlas','.document-reading-controls:not([hidden]) button[aria-label="打印预览"]');
+    const button=dialog+' button[aria-label="导出打印版 PDF"]:enabled';
+    await until(()=>evaluate('Boolean('+ui(button)+') && Boolean('+ui(dialog+' img')+'?.naturalWidth)'),'wait for the composited page');
+    await hit('export the atlas print copy',button);
+    const temp=join(folder,transparencyFixture.replace('.pdf','-print.pdf'));
+    await until(()=>existsSync(temp)&&readFileSync(temp).subarray(-128).toString('latin1').trimEnd().endsWith('%%EOF'),'finish printing the atlas',30000);
+    const file=join(dest,label+'-blend.pdf');
+    renameSync(temp,file);
+    await hit('return to compositing atlas',dialog+' .panel-toolbar button[aria-label="关闭"]');
+    await context.call('Page.setDownloadBehavior',{behavior:'default'});
+    const samples=JSON.parse(execFileSync('python3',['-c',`import json,sys,pymupdf
+pdf=pymupdf.open(sys.argv[1])
+assert len(pdf)==3
+pic=pdf[0].get_pixmap(matrix=pymupdf.Matrix(3,3))
+points=json.loads(sys.argv[2])
+print(json.dumps([list(pic.pixel(int((x+.5)*pic.width/${width}),int((y+.5)*pic.height/${height})))+[255] for x,y in points]))`,file,JSON.stringify(coordinates)],{encoding:'utf8'}));
+    printRecords.push({label,probes:transparencyProbes,samples});
+    writeFileSync(join(dest,'composite.json'),JSON.stringify(printRecords));
+    let i=0;
+    assertTransparencyPixels(()=>samples[i++],label+' real print file');
+  }
   await resize(1440,1000);
   await openOffice(transparencyFixture,paper);
   await verifyTransparencyRaster('chromium paints blend, opacity, knockout, and soft-mask witnesses');
   await inspectProjection();
   await shot('checklist-pdf-56-native-transparency');
+  await printWitness('before');
   await hit('enter native PDF editor','button.document-mode[aria-label="编辑"]');
   await hit('show native PDF editing tools','[role=tab][aria-label="编辑"]');
   await hit('open native PDF text insertion','.document-ribbon button[aria-label="添加文字"]');
@@ -72,5 +104,6 @@ export async function checkPdfTransparencyDesktop(context) {
   await verifyTransparencyRaster('chromium retains transparent compositing after reopening');
   await inspectProjection();
   await shot('checklist-pdf-56-native-transparency-reopened');
+  await printWitness('reopened');
   passed(...pdfTransparencyIds);
 }

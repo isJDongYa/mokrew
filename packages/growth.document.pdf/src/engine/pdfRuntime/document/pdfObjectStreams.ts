@@ -76,14 +76,18 @@ function validateCompressedXrefEntries(objectStreamNumber, headerEntries, compre
     }
     return entriesByIndex;
 }
-function expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries) {
+function expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries, budget) {
     const stream = objectStreamValue(objects, objectStreamNumber);
     const count = pdfIntegerValue(stream.dict.entries.N);
     const first = pdfIntegerValue(stream.dict.entries.First);
     if (count === null || count <= 0) {
         throw new Error(`Object stream ${objectStreamNumber} has an invalid /N value`);
     }
-    const decoded = decodePdfEmbeddedStreamData(objects,stream);
+    const location = objectStreamNumber+' 0 R';
+    budget?.add('objects',count,'object-stream',location);
+    const decoded = budget ? budget.decode('object-stream',location,remaining =>
+        decodePdfEmbeddedStreamData(objects,stream,{limits:{maxDecodedBytes:Math.min(24*1024*1024,remaining)}}))
+        : decodePdfEmbeddedStreamData(objects,stream);
     if (first === null || first < 0 || first > decoded.length) {
         throw new Error(`Object stream ${objectStreamNumber} has an invalid /First value`);
     }
@@ -93,6 +97,7 @@ function expandObjectStream(objects, objectSources, objectStreamNumber, compress
     // A newer revision can replace a compressed object without changing its old stream.
     const entriesByIndex = validateCompressedXrefEntries(objectStreamNumber, headerEntries, compressedEntries);
     for (const [index, entry] of entriesByIndex) {
+        if (index % 256 === 0) budget?.check('object-stream', location);
         const headerEntry = headerEntries[index];
         const key = objectKey(headerEntry.objectNumber, 0);
         if (objects.has(key)) {
@@ -136,9 +141,9 @@ function expandObjectStream(objects, objectSources, objectStreamNumber, compress
         });
     }
 }
-export function expandPdfObjectStreams(objects, xref, objectSources) {
+export function expandPdfObjectStreams(objects, xref, objectSources, budget = undefined) {
     const entriesByStream = groupCompressedEntriesByStream(xref);
     for (const [objectStreamNumber, compressedEntries] of entriesByStream) {
-        expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries);
+        expandObjectStream(objects, objectSources, objectStreamNumber, compressedEntries, budget);
     }
 }

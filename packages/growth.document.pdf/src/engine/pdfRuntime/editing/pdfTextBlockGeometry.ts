@@ -1,3 +1,4 @@
+import { objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import {
     readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes,
@@ -12,7 +13,7 @@ import { pdfDictFromValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfName, objectKey } from '../syntax/pdfValues.js';
 import { assertPageOwnedContentStream, encodePdfTextForFont, pageContentSources } from './pdfPageTextEditing.js';
 import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
-import { measurePdfTextBlock } from './pdfTextBlockLayout.js';
+import { measurePdfTextBlock, pdfLineBreakUnits } from './pdfTextBlockLayout.js';
 
 type Model = ReturnType<typeof parsePdfDocumentModel>;
 type Page = ReturnType<Model['getPages']>[number];
@@ -34,6 +35,7 @@ export type PdfTextBlockGeometryCommand = {
     dx?: number;
     dy?: number;
     rotationDelta?: number;
+    pageTransform?: number[];
     width?: number;
     height?: number;
     scaleGlyphs?: boolean;
@@ -51,7 +53,7 @@ type ObservedRun = {
     decoded: ReturnType<typeof decodeAndMeasurePdfText>;
 };
 type Run = ObservedRun & { sourceMatrix: Matrix };
-type Reflow = { text: string; first: Run; origin: number[]; lineHeight: number; scaleX: number; leadingBlanks: number; trailingBlanks: number };
+type Reflow = { text: string; first: Run; origin: number[]; lineHeight: number; scaleX: number; scaleY:number; rotated:boolean; leadingBlanks: number; trailingBlanks: number };
 type Block = {
     source: Source;
     stream: ContentAst;
@@ -154,7 +156,12 @@ function sameLayout(left: Run, right: Run) {
 function blockLines(runs: Run[], marker?: Record<string, unknown>) {
     const first = runs[0]!;
     const [a, b, c, d] = first.sourceMatrix;
-    if (![a, d].every(value => Number.isFinite(value) && value! > 0) || !close(b!, 0) || !close(c!, 0)
+    const scaleX=Math.hypot(a!,b!),scaleY=Math.hypot(c!,d!);
+    const rotated=!close(b!,0)||!close(c!,0)||a!<=0||d!<=0;
+    // A frame created by the editor records its line gaps in local text
+    // coordinates. Reuse them after rotation, including for a 90-degree turn.
+    if (!(scaleX>0&&scaleY>0) || !Number.isFinite(scaleX+scaleY)
+        || rotated && (!Array.isArray(marker?.Gaps)||a!*d!-b!*c!<=0)
         || first.textState.fontSize <= 0 || first.textState.horizontalScale <= 0
         || runs.some(run => run.decoded.vertical || !sameLayout(first, run))) return undefined;
     const inverse = invertPdfMatrix(first.sourceMatrix);
@@ -199,7 +206,7 @@ function blockLines(runs: Run[], marker?: Record<string, unknown>) {
     const leadingBlanks = head.split('\n').length - 1;
     const trailingBlanks = tail.split('\n').length - 1;
     const origin = multiplyPdfMatrix(first.textMatrix, [1, 0, 0, 1, 0, leadingBlanks * lineHeight]);
-    return { first, text, origin, lineHeight, scaleX: a!, leadingBlanks, trailingBlanks };
+    return { first, text, origin, lineHeight, scaleX, scaleY, rotated, leadingBlanks, trailingBlanks };
 }
 
 function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sources = ownedSources(model, page)): Block[] {
@@ -280,9 +287,24 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
             const storedWidth = (reflow || mixedInline) && typeof stored === 'number' && Number.isFinite(stored) && stored >= 1 ? stored : undefined;
             const height = marker?.Height;
             const storedHeight = (reflow || mixedInline) && typeof height === 'number' && Number.isFinite(height) && height >= 1 ? height : undefined;
-            const blankSpace=reflow ? (reflow.leadingBlanks+reflow.trailingBlanks)*reflow.lineHeight*reflow.first.sourceMatrix[3]! : 0;
-            const minimumHeight=bounds[3]-bounds[1]+blankSpace;
-            if ((reflow || mixedInline) && (storedWidth !== undefined || storedHeight !== undefined)) {
+            const blankSpace=reflow ? (reflow.leadingBlanks+reflow.trailingBlanks)*reflow.lineHeight*reflow.scaleY : 0;
+            let minimumHeight=bounds[3]-bounds[1]+blankSpace;
+            if(reflow?.rotated){
+                const {first,scaleX,scaleY,leadingBlanks,lineHeight}=reflow;
+                const m=first.sourceMatrix;
+                const inv=invertPdfMatrix(m)!;
+                const ys=runs.map(r=>point(r.sourceMatrix[4],r.sourceMatrix[5],inv)[1]);
+                const size=first.textState.fontSize;
+                minimumHeight=(Math.max(...ys)-Math.min(...ys)+size*1.04)*scaleY+blankSpace;
+                const top=first.textState.textRise+size*.82+leadingBlanks*lineHeight;
+                const bottom=top-(storedHeight??minimumHeight)/scaleY;
+                const right=storedWidth!==undefined?storedWidth/scaleX:Math.max(...runs.map(r=>r.decoded.advance));
+                for(const x of [0,right])for(const y of [top,bottom]){
+                    const [u,v]=point(x,y,m);
+                    bounds[0]=Math.min(bounds[0],u);bounds[1]=Math.min(bounds[1],v);
+                    bounds[2]=Math.max(bounds[2],u);bounds[3]=Math.max(bounds[3],v);
+                }
+            } else if ((reflow || mixedInline) && (storedWidth !== undefined || storedHeight !== undefined)) {
                 if (storedWidth !== undefined) bounds[2] = bounds[0] + storedWidth;
                 if (reflow) bounds[3] += reflow.leadingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
                 if (reflow) bounds[1] -= reflow.trailingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3]!;
@@ -321,8 +343,8 @@ export function projectPdfTextBlocks(model: Model, page: Page, observed: Observe
             canEditText: Boolean(block.reflow),
             ...(block.storedWidth !== undefined ? { hasExplicitWidth: true } : {}),
             ...(block.storedHeight !== undefined ? { hasExplicitHeight: true } : {}),
-            ...(block.reflow ? { lineHeight:block.reflow.lineHeight*block.reflow.first.sourceMatrix[3]!, minimumHeight:block.minimumHeight } : {}),
-            ...(block.mixedInline ? { canEditInlineRanges: true } : {}),
+            ...(block.reflow ? { lineHeight:block.reflow.lineHeight*block.reflow.scaleY, minimumHeight:block.minimumHeight } : {}),
+            ...(block.mixedInline ? { canEditInlineRanges: true,minimumHeight:block.minimumHeight } : {}),
             members,
         };
     });
@@ -333,6 +355,12 @@ export function validatePdfTextBlockGeometry(command: PdfTextBlockGeometryComman
         || !command.target || !Number.isSafeInteger(command.target.streamObjectNumber)
         || !Number.isSafeInteger(command.target.streamGenerationNumber) || !Number.isSafeInteger(command.target.operatorIndex)
         || !Number.isSafeInteger(command.target.textOperandIndex)) throw new TypeError('请选择有效的 PDF 原生文字块。');
+    if (command.pageTransform!==undefined) {
+        objectMatrix(command.pageTransform);
+        if ([command.dx,command.dy,command.rotationDelta,command.width,command.height,command.text,command.runTexts,command.scaleGlyphs].some(x=>x!==undefined))
+            throw new Error('文字块矩阵变换与重排必须分开提交。');
+        return;
+    }
     if ([command.dx, command.dy, command.width, command.height, command.text, command.rotationDelta].every(value => value === undefined)
         || [command.dx, command.dy].some(value => value !== undefined && (!Number.isFinite(value) || Math.abs(value) > 14400))
         || (command.rotationDelta !== undefined && (!Number.isFinite(command.rotationDelta) || Math.abs(command.rotationDelta)>360))
@@ -378,7 +406,12 @@ function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, wid
         throw new Error('请重新选择当前修订的文字样式范围。');
     }
     const size = Math.max(...runs.map(run=>run.textState.fontSize));
-    const leading = size*1.2;
+    // A superscript and a subscript can extend beyond the largest em in the
+    // line. Account for both extrema when reserving the next baseline.
+    const top=Math.max(...runs.map(r=>r.textState.textRise+.82*r.textState.fontSize));
+    const bottom=Math.min(...runs.map(r=>r.textState.textRise-.22*r.textState.fontSize));
+    const occupied=top-bottom;
+    const leading = Math.max(size*1.2,occupied+size*.16);
     const [sx,,,sy] = baseline.sourceMatrix;
     const start = (gaps[0]!.split('\n').length-1)*leading;
     const displayed: string[] = [];
@@ -408,36 +441,35 @@ function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, wid
                 x+=advance;
             };
             let part='',pending=0;
-            for (const token of piece.match(/[^\n ]+|[ ]+|\n/gu) ?? []) {
-                if (token!=='\n' && token.trim()) {
-                    const tokenWidth=measure(token).advance;
-                    if (tokenWidth*sx<=width+.01 && (x+pending+tokenWidth)*sx>width+.01) {
-                        put(part); part=''; pending=0; line++; x=0;
-                    }
+            for (const token of pdfLineBreakUnits(piece)) {
+                if (token==='\n') {
+                    put(part); part=''; pending=0; line++; x=0; continue;
                 }
-                for (const character of token) {
-                    if (character==='\n') {
-                        put(part); part=''; pending=0; line++; x=0; continue;
-                    }
-                    const {advance}=measure(character);
-                    if (advance*sx>width+.01) throw new Error('文字超出了当前框的宽度。请扩大文字框。');
-                    if ((x+pending+advance)*sx>width+.01) {
-                        put(part); part=''; pending=0; line++; x=0;
-                    }
-                    part+=character;
-                    pending+=advance;
+                const {advance}=measure(token);
+                if (advance*sx>width+.01) throw new Error('不可拆分的文字超出了当前框的宽度。请扩大文字框。');
+                if ((x+pending+advance)*sx>width+.01) {
+                    put(part); part=''; pending=0; line++; x=0;
                 }
+                part+=token;
+                pending+=advance;
             }
             put(part);
         }
     }
     if (next!==runs.length || !displayed.length || displayed.length>4000
-        || (line*leading+size*1.04)*sy>(height ?? 14400)+.01) {
+        || (line*leading+occupied)*sy>(height ?? 14400)+.01) {
         throw new Error('文字超出了当前框的高度。请扩大文字框、减小字号或取消。');
     }
     body.unshift(draft('DP',[pdfName(widthMarker),pdfDict({Mixed:true, Width:width, LineHeight:leading,
         Gaps:spacingBetweenLines(contents,displayed), ...(height!==undefined ? {Height:height}: {})})]));
     return body;
+}
+
+export function editableTextBlocks(model:Model,page:Page,revision:Revision,environmentBonds?:unknown) {
+    const observed:ObservedRun[]=[];
+    interpretPdfPage('text-block.pdf',createParsedPdfDocumentFromModel(model),page,undefined,environmentBonds,
+        undefined,undefined,undefined,(run:ObservedRun)=>observed.push(run));
+    return projectPdfTextBlocks(model,page,observed,revision);
 }
 
 export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeometryCommand, environmentBonds?: unknown) {
@@ -465,7 +497,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     if (rotation && runs.some(run=>run.decoded.vertical)) throw new Error('竖排文字块的原生旋转暂不可用。');
     const text = command.text?.replace(/\r\n?/gu, '\n').replace(/\t/gu, '    ');
     if ((requestedWidth !== undefined || requestedHeight !== undefined || text !== undefined) && !reflow && !block.mixedInline) {
-        throw new Error('此文字块的字体或版面无法在保持源式样时调整尺寸。');
+        throw new Error('此文字块无法在保留原有字体和版面的条件下重排或调整尺寸。');
     }
     const currentWidth = block.storedWidth ?? block.bounds[2] - block.bounds[0];
     const currentHeight = block.storedHeight ?? block.bounds[3] - block.bounds[1];
@@ -476,7 +508,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     const glyphScaling = command.scaleGlyphs===true && dimensionsChanged;
     const heightOnly = !glyphScaling && dimensionsChanged && !widthChanged && text===undefined;
     const resize = !glyphScaling && !heightOnly && (dimensionsChanged || text!==undefined && text!==block.text);
-    if (!resize && !heightOnly && !glyphScaling && !dx && !dy && !rotation) return { objects: [] };
+    if (!resize && !heightOnly && !glyphScaling && !dx && !dy && !rotation && !command.pageTransform) return { objects: [] };
     if (heightOnly && height+.01<block.minimumHeight) {
         throw new Error('文字超出了当前框的高度。请扩大文字框、减小字号或取消。');
     }
@@ -487,7 +519,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     const scaleX=glyphScaling ? width/currentWidth : 1;
     const scaleY=glyphScaling ? height/currentHeight : 1;
     const scale:Matrix=[scaleX,0,0,scaleY,left*(1-scaleX),top*(1-scaleY)];
-    let pageTransform:number[]=scale;
+    let pageTransform:number[]=command.pageTransform ?? scale;
     if (rotation) {
         const x=(left+right)/2,y=(bottom+top)/2;
         const radians=rotation*Math.PI/180;
@@ -496,7 +528,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
         pageTransform=multiplyPdfMatrix(turn,scale);
     }
     let localTransform: number[] | undefined;
-    if (glyphScaling || rotation) {
+    if (glyphScaling || rotation || command.pageTransform) {
         const textToPage=multiplyPdfMatrix(invertPdfMatrix(pageMatrix) as Matrix,runs[0]!.ctm) as Matrix;
         localTransform=multiplyPdfMatrix(invertPdfMatrix(textToPage)!,multiplyPdfMatrix(pageTransform,textToPage));
     }
@@ -527,14 +559,14 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     } else if (block.mixedInline) {
         replacement = reflowMixedText(block, command, width, requestedHeight ?? block.storedHeight, transform);
     } else {
-        const { first: baseline, origin, scaleX, lineHeight } = reflow!;
+        const { first: baseline, origin, scaleX,scaleY, lineHeight } = reflow!;
         const contents = text ?? reflow!.text;
         const explicitHeight=requestedHeight ?? block.storedHeight;
-        const capacity=explicitHeight===undefined ? 14400 : Math.max(1,Math.min(14400,explicitHeight/baseline.sourceMatrix[3]!));
+        const capacity=explicitHeight===undefined ? 14400 : Math.max(1,Math.min(14400,explicitHeight/scaleY));
         const layout = measurePdfTextBlock(baseline.font, baseline.textState,
             { text: contents, width: Math.max(1,width / scaleX), height: capacity, lineHeight, indent: 0, align: 'left' });
         if (layout.overflow || layout.usedWidth*scaleX>width+.01 || explicitHeight!==undefined
-            && (layout.usedHeight+baseline.textState.fontSize*.04)*baseline.sourceMatrix[3]!>explicitHeight+.01) {
+            && (layout.usedHeight+baseline.textState.fontSize*.04)*scaleY>explicitHeight+.01) {
             throw new Error('文字超出了当前框的尺寸。请扩大文字框、减小字号或取消。');
         }
         const visible = layout.lines.filter(line => line.codes);

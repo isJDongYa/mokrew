@@ -51,7 +51,8 @@ int main(int argc, const char *argv[]) {
         }
         NSMutableArray *lines = [NSMutableArray array];
         for (VNRecognizedTextObservation *observation in request.results) {
-            VNRecognizedText *candidate = [observation topCandidates:1].firstObject;
+            NSArray<VNRecognizedText *> *ranked = [observation topCandidates:wordGeometry ? 3 : 1];
+            VNRecognizedText *candidate = ranked.firstObject;
             if (!candidate.string.length) continue;
             NSMutableDictionary *line = [@{ @"text": candidate.string, @"confidence": @(candidate.confidence),
                 @"rect": rectValues(observation.boundingBox) } mutableCopy];
@@ -65,10 +66,22 @@ int main(int argc, const char *argv[]) {
                         @"rect": rectValues(word.boundingBox) }];
                 }];
                 line[@"words"] = words;
+                NSMutableArray *alternatives = [NSMutableArray array];
+                for (VNRecognizedText *other in ranked) {
+                    if (other != candidate && other.string.length) {
+                        [alternatives addObject:@{@"text":other.string,@"confidence":@(other.confidence)}];
+                    }
+                }
+                line[@"alternatives"] = alternatives;
             }
             [lines addObject:line];
         }
-        writeJson(lines);
+        if (wordGeometry) {
+            writeJson(@{@"lines":lines,@"revision":@(request.revision),
+                        @"system":[NSProcessInfo processInfo].operatingSystemVersionString});
+        } else {
+            writeJson(lines);
+        }
         return 0;
     }
 }

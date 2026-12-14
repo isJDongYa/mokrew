@@ -103,7 +103,10 @@ export function collectPdfPages(objects, catalog, repairs) {
             };
             const pageResources = resources ?? emptyResources;
             const pageMediaBox = mediaBox ?? defaultMediaBox;
-            const pageCropBox = cropBox ?? pageMediaBox;
+            const pageCropBox = cropBox ?? {value:pageMediaBox.value,
+                source:{...pageMediaBox.source,defaultFrom:'MediaBox'}};
+            const boxSource=key=>hasPdfDictEntry(node,key) && pdfNumberArray(pdfDictValue(objects,node,key))
+                ? {...source} : {...defaultPageAttributeSource(),defaultFrom:'CropBox'};
             const pageBleedBox = hasPdfDictEntry(node, 'BleedBox')
                 ? pdfNumberArray(pdfDictValue(objects, node, 'BleedBox')) ?? pageCropBox.value
                 : pageCropBox.value;
@@ -123,6 +126,8 @@ export function collectPdfPages(objects, catalog, repairs) {
                 value: normalizePdfRotation(rotation?.value ?? 0),
                 source: rotation?.source ?? defaultPageAttributeSource(),
             };
+            const inheritance=pageInheritance(inherited.ancestors,pageResources,pageMediaBox,pageCropBox,pageRotation);
+            for (const key of ['BleedBox','TrimBox','ArtBox']) inheritance.attributes[key]=boxSource(key);
             pages.push({
                 pageNumber: pages.length + 1,
                 pageRef: nodeRef,
@@ -135,7 +140,7 @@ export function collectPdfPages(objects, catalog, repairs) {
                 artBox: pageArtBox,
                 userUnit: directUserUnit ?? 1,
                 rotation: pageRotation.value,
-                inheritance: pageInheritance(inherited.ancestors, pageResources, pageMediaBox, pageCropBox, pageRotation),
+                inheritance,
                 contents: collectPageContentStreams(objects, node),
             });
             visiting.delete(key);

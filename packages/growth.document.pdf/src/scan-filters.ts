@@ -100,7 +100,7 @@ function sharpen(data: Uint8ClampedArray, width: number, height: number, amount:
 }
 
 export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: ScanFilter,
-  region: ScanScope | undefined, signal: AbortSignal) {
+  region: ScanScope | undefined, signal: AbortSignal, retainedMask=false) {
   const image=await drawing.loadImage(Buffer.from(input));
   if (image.width<4||image.height<4||image.width*image.height>30_000_000) throw new RangeError('Scan adjustments require a raster image between 4 × 4 and 30 million pixels');
   signal.throwIfAborted();
@@ -109,6 +109,12 @@ export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: Sca
   context.drawImage(image,0,0);
   let pixels=context.getImageData(0,0,base.width,base.height);
   const background=imageBackground(pixels.data,base.width,base.height);
+  // The decoded image includes its PDF mask. The replacement command
+  // preserves that mask on the original grid, so never apply it twice.
+  if(retainedMask){
+    for(let i=3;i<pixels.data.length;i+=4)pixels.data[i]=255;
+    context.putImageData(pixels,0,0);
+  }
   if (filter.quality !== undefined && pixels.data.some((value, index) => index % 4 === 3 && value !== 255)) {
     throw new Error('JPEG compression requires an opaque scan image');
   }

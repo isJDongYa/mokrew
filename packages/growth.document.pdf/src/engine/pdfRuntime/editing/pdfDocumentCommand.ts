@@ -84,6 +84,7 @@ export function freezePdfDocumentCommand(command) {
     }
     return Object.freeze({
         ...command,
+        ...(Array.isArray(command.pageTransform) ? { pageTransform:Object.freeze([...command.pageTransform]) } : {}),
         ...(Array.isArray(command.color) ? { color: Object.freeze([...command.color]) } : {}),
         ...(Array.isArray(command.fillColor) ? { fillColor: Object.freeze([...command.fillColor]) } : {}),
         ...(Array.isArray(command.strokeColor) ? { strokeColor: Object.freeze([...command.strokeColor]) } : {}),
@@ -102,7 +103,9 @@ export function freezePdfDocumentCommand(command) {
         ...(Array.isArray(command.lineEndings) ? { lineEndings: Object.freeze([...command.lineEndings]) } : {}),
         ...(command.calibration ? { calibration: Object.freeze({ ...command.calibration }) } : {}),
         ...(command.kind === 'pdf.replaceTextWithFont' ? { replacement: Object.freeze({ ...command.replacement }) } : {}),
-        ...(command.kind === 'pdf.reflowTextBlock' ? { layout: Object.freeze({ ...command.layout }) } : {}),
+        ...(command.kind === 'pdf.reflowTextBlock' ? { layout: Object.freeze({ ...command.layout,
+            ...(Array.isArray(command.layout?.paragraphs)?{paragraphs:Object.freeze(command.layout.paragraphs.map(entry=>
+                entry && typeof entry==='object' && !Array.isArray(entry)?Object.freeze({...entry}):entry))}:{}) }) } : {}),
         ...(command.kind === 'pdf.setTextStyle' ? { style: Object.freeze({ ...command.style, ...(Array.isArray(command.style.color)
             ? { color: Object.freeze([...command.style.color]) } : {}) }) } : {}),
         ...(Array.isArray(command.pageNumbers) ? { pageNumbers: Object.freeze([...command.pageNumbers]) } : {}),

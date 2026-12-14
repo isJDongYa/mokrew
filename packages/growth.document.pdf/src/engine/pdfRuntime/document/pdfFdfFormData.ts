@@ -7,6 +7,7 @@ import { matchesPdfKeyword, skipPdfTrivia } from '../syntax/objectParser/pdfStre
 import { isPdfDict, isPdfKeyword, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
+import { validatePdfExchangeIds } from './pdfXfdf.js';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 
 const maxFields = 4_096;
@@ -49,7 +50,7 @@ function graphWithoutXref(bytes) {
     return {objects,trailer};
 }
 
-export function parsePdfFdfFields(bytes) {
+export function parsePdfFdfFields(bytes,model) {
     if (!isPdfFdfFormData(bytes) || bytes.length > maxBytes) throw new TypeError('A valid FDF form-data file is required');
     const xref = parsePdfCrossReference(bytes);
     const {objects,trailer} = xref.sections.length
@@ -64,6 +65,12 @@ export function parsePdfFdfFields(bytes) {
     const catalog = resolve(trailer.entries.Root);
     const fdf = isPdfDict(catalog) ? resolve(catalog.entries.FDF) : undefined;
     if (!isPdfDict(fdf)) throw new TypeError('The FDF catalog is missing');
+    if(fdf.entries.ID!==undefined){
+        const ids=resolve(fdf.entries.ID);
+        if(!Array.isArray(ids)||ids.length!==2||ids.some(id=>typeof resolve(id)!=='string'))
+            throw new Error('FDF 文档标识无效。');
+        validatePdfExchangeIds(model,ids.map(id=>Buffer.from(resolve(id),'latin1').toString('hex')));
+    }
     const fields = new Map();
     const visited = new Set();
     let fieldCount = 0;

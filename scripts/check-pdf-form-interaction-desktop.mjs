@@ -225,7 +225,11 @@ export async function checkPdfSignaturePlacementDesktop({activeDocument,call,eva
   })()`),'reach the actual PDF appearance control '+selector);
   const menu=async mode=>{
     await hit('show signature appearance tools',tab);
-    await hit('open appearance placement',ribbon('在页上放置签名外观')+':enabled');
+    const entry=ribbon('在页上放置签名外观')+':enabled';
+    await hit('open appearance placement',entry);
+    // The page-ready callback may refresh the ribbon on the next animation frame.
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+    assert.equal(await evaluate(ui(entry)+'?.getAttribute("aria-expanded")'),'true',mode);
     await hit(mode,'[role=menuitem][aria-label='+JSON.stringify(mode)+']:enabled');
   };
   const place=async()=>{

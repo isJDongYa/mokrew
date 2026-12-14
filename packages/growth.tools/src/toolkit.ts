@@ -164,7 +164,8 @@ export class ToolKit {
     return prepared;
   }
   compactResult(result: ToolResult, context: ToolContext): ToolResult {
-    if (result.page) return result;
+    // Protected PDF projections already have an AST query byte budget and cursor.
+    if (result.page || result.transientPdf) return result;
     const output = JSON.stringify(result);
     if (Buffer.byteLength(output) < inlineToolResultBytes) return result;
     const asset = this.resources.create('工具结果-' + now().slice(0, 10) + '.json', Buffer.from(output), this.scope(context), toolResultMime);

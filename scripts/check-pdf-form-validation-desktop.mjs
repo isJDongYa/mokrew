@@ -6,7 +6,8 @@ const fixture='pdf-ui-form-date-calculation-20261210.pdf';
 export const pdfFormValidationFixtures=[fixture];
 const calculations='pdf-ui-standard-form-calculations-20261210.pdf';
 const cached='pdf-73-saved-calculated-fields.pdf';
-export const pdfFormCalculationFixtures=[calculations,cached];
+const ruleFixture='pdf-core-mokrew-k157-rules-20261214-b4c1.pdf';
+export const pdfFormCalculationFixtures=[calculations,cached,ruleFixture];
 
 export async function checkPdfFormValidationDesktop({activeDocument,call,evaluate,hit,host,mouseClick,openOffice,project,
   reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf}) {
@@ -223,4 +224,107 @@ export async function checkPdfFormCalculationsDesktop({activeDocument,call,evalu
   await reopenSavedOffice(cached,canvas);
   await matches({quantity:'9',rate:'7.25',cachedTotal:'18.30'},'reopen the cached result and the independent input value');
   await shot('pdf-nonstandard-calculation-preserves-cached-value');
+  await toggleMax(false);
+  await open(ruleFixture);
+  await replace('Input A','1234');
+  const expected={a:'1234',SUM:'1230',AVG:'613',PRD:'-4936'};
+  await matches(expected,'reorder standard rules using their dependencies');
+  await history('撤销');await matches(initial,'restore the numeric input, its dependents and saved appearance');
+  await history('重做');await matches(expected,'redo all linked values together');
+  await saveDocument();
+  await reopenSavedOffice(ruleFixture,canvas);
+  await matches(expected,'reopen the reversed order numeric form');
+  await shot('pdf-core-calculation-order');
+  if(savedChecklistSamples)copyFileSync(join(project,ruleFixture),join(savedChecklistSamples,'calculation-order.pdf'));
+}
+
+const design='pdf-14-form-tree-and-validation.pdf';
+export const pdfCoreDesignFixtures=[design];
+export async function checkPdfCoreDesignDesktop(ctx){
+  const {activeDocument,evaluate,hit,host,openOffice,project,reopenSavedOffice,
+    resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf,waitForForm}=ctx;
+  const {tool,owner}=await import('./check-pdf-core-metrics-desktop.mjs');
+  await owner(ctx);
+  async function painted(){
+    const id=await activeDocument();
+    const {revision}=(await tool(ctx,'document_read',{id,pdf:{scope:'fields',limit:1}})).content;
+    await until(()=>evaluate(ui('.pdf-stage[data-page="1"] .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(revision))),
+      'show design AST revision '+revision);
+  }
+  const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
+  const button=name=>'.document-ribbon button[aria-label='+JSON.stringify(name)+']:enabled';
+  const item=name=>'[role=menuitem][aria-label='+JSON.stringify(name)+']:enabled';
+  const fields=async()=>{
+    const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
+    return Object.fromEntries(content.formFields.map(f=>[f.name,f]));
+  };
+  async function enter(){
+    const edit='button.document-mode[aria-label="编辑"]:not([aria-busy])';
+    await until(()=>evaluate('Boolean('+ui('button.document-mode:not([aria-busy])')+')'),'finish opening the current PDF mode');
+    if(await evaluate('Boolean('+ui(edit)+')'))await hit('edit the form',edit);
+    await until(()=>evaluate('Boolean('+ui('button.document-mode[aria-label="只读"]:not([aria-busy])')+')'),'editor mode transition completed');
+    await painted();
+    await hit('show form tools','.document-ribbon [role=tab][aria-label="填写并签名"]');
+    await hit('design fields',button('设计字段'));
+    // Reopening triggers the read-only -> editor transition. Wait for the
+    // active document's field widgets before opening a transient popover.
+    await painted();
+    await until(()=>evaluate(`(async()=>{
+      const del=${ui(button('删除表单字段'))};
+      if(!del)return false;
+      await document.fonts.ready;
+      for(let i=0;i<4;i++)await new Promise(requestAnimationFrame);
+      return del.isConnected && del===${ui(button('删除表单字段'))};
+    })()`),'editor controls ready on current revision');
+  }
+  async function check(before,after){
+    await hit('confirm the field change','.form-popover button[type=submit]:enabled');
+    await waitForForm();
+    const match=async(predicate,step)=>{
+      await until(async()=>predicate(await fields()),step);
+      await painted();
+    };
+    await match(after,'confirm the field change');
+    for(const [name,predicate] of [['撤销',before],['重做',after]]){
+      await hit(name,'.office-quick-actions button[aria-label="'+name+'"]:enabled');
+      await match(predicate,'verify the field after '+name);
+    }
+  }
+  await resize(1700,1050);
+  await openOffice(design,canvas);
+  await enter();
+  await hit('choose a native field',button('重命名字段'));
+  await hit('target the first field',item('station'));
+  await valueOf('.form-popover input[aria-label="字段名"]','port');
+  await check(f=>f.station&&!f.port,f=>f.port&&!f.station);
+  await hit('set the widget page',button('调整字段尺寸'));
+  console.log('available widgets',await evaluate("Array.from(document.querySelectorAll('[role=menuitem]'),x=>x.ariaLabel)"));
+  await hit('move the renamed field',item('port'));
+  await valueOf('.form-popover input[aria-label="控件所在页"]','2');
+  await valueOf('.form-popover input[aria-label="下位置（pt）"]','140');
+  await check(f=>f.port?.widgets[0].pageNumber===1,f=>f.port?.widgets[0].pageNumber===2);
+  const saved=async label=>{
+    await saveDocument();await reopenSavedOffice(design,canvas);
+    if(savedChecklistSamples)copyFileSync(join(project,design),join(savedChecklistSamples,label+'.pdf'));
+    await shot('pdf-core-design-'+label);
+  };
+  await saved('moved');
+  const moved=(await fields()).port;
+  assert.equal(moved.widgets[0].pageNumber,2);
+  assert.deepEqual(moved.widgets[0].rect,[48,140,220,164]);
+  await enter();
+  await hit('delete a field and its last widget',button('删除表单字段'));
+  const removal='.form-popover select[aria-label="字段及其所有控件"]';
+  await until(()=>evaluate('Array.from('+ui(removal)+'?.options??[]).some(o=>o.text==="port" && o.value==='+JSON.stringify(moved.id)+')'),
+    'reopened field name and ID match the actual delete option').catch(async e=>{
+      await shot('pdf-core-design-options');
+      throw new Error(e.message+' '+JSON.stringify({target:moved.id,observed:
+        await evaluate('Array.from('+ui(removal)+'?.options??[]).map(o=>[o.text,o.value])')}));
+    });
+  await valueOf(removal,moved.id);
+  assert.equal(await evaluate(ui(removal)+'.selectedOptions[0].text'),'port');
+  await check(f=>f.port?.widgets[0].pageNumber===2,f=>!f.port&&f.reviewed);
+  await saved('deleted');
+  assert.equal((await fields()).port,undefined);
+  console.log('Verified native rename, cross-page move and removal including history and both files reopened.');
 }

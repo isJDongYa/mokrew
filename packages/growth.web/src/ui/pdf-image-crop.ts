@@ -75,10 +75,11 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
     const [l,b,r,t]=bounds;
     const crop={left:Math.max(0,l-offset.x),bottom:Math.max(0,b-offset.y),right:Math.max(0,1-r+offset.x),top:Math.max(0,1-t+offset.y)};
     const rotation=numeric(placement.rotation)*Math.PI/180;
+    const second=rotation-numeric(placement.skewX)*Math.PI/180;
     const horizontal=numeric(placement.width)*offset.x*(placement.flipX===true ? -1 : 1);
     const vertical=numeric(placement.height)*offset.y;
-    const move=offset.x || offset.y ? {...placement,x:numeric(placement.x)+Math.cos(rotation)*horizontal-Math.sin(rotation)*vertical,
-      y:numeric(placement.y)+Math.sin(rotation)*horizontal+Math.cos(rotation)*vertical} : undefined;
+    const move=offset.x || offset.y ? {...placement,x:numeric(placement.x)+Math.cos(rotation)*horizontal-Math.sin(second)*vertical,
+      y:numeric(placement.y)+Math.sin(rotation)*horizontal+Math.cos(second)*vertical} : undefined;
     try { await options.apply(crop,move);close() }
     catch (error) {
       applying=confirm.disabled=cancel.disabled=false;

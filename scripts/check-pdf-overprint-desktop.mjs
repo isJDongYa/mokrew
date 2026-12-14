@@ -9,7 +9,6 @@ export const pdfOverprintIds=['PDF-R056'];
 export async function checkPdfOverprintDesktop(context) {
   const {openOffice,activeDocument,reopenSavedOffice,saveDocument,resize,host,evaluate,until,hit,valueOf,waitForForm,
     shot,passed,project,ui,savedChecklistSamples}=context;
-  assert.ok(process.env.MOKREW_MUTOOL,'Provide an actual managed local mutool for this desktop test.');
   const sheet='.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
   const dialog='.pdf-output-proof[open]';
   const paper=dialog+' .pdf-output-proof-paper img';
@@ -31,8 +30,8 @@ export async function checkPdfOverprintDesktop(context) {
     assert.equal(await evaluate(`${ui(profile)}.value`),'output-intent:9:0');
     assert.ok(await evaluate(`!${ui(checkbox)}.disabled`));
     await hit('turn on genuine overprint simulation',checkbox);
-    await until(()=>evaluate(`${ui(dialog+' footer')}?.textContent.includes('MuPDF 叠印模拟') && ${ui(paper)}?.complete && ${ui(paper)}?.naturalWidth>0`),
-      'show the managed local ink-plate proof');
+    await until(()=>evaluate(`${ui(dialog+' footer')}?.textContent.includes('Mokrew 叠印模拟') && ${ui(paper)}?.complete && ${ui(paper)}?.naturalWidth>0`),
+      'show the native ink-plate proof');
     const pixels=await evaluate(`(() => {
       const image=${ui(paper)};
       const canvas=document.createElement('canvas');
@@ -48,6 +47,8 @@ export async function checkPdfOverprintDesktop(context) {
     assert.ok(yellow[0]>210 && yellow[1]>210 && yellow[2]<55,JSON.stringify(pixels));
     const result=await results();
     assert.equal(result.overprint,true);
+    assert.equal(result.engine,'mokrew');
+    assert.deepEqual(result.colorants,['Cyan','Magenta','Yellow','Black','EchoMagentaInk']);
     assert.equal(await evaluate(`${ui(paper)}.src.split(',')[1]`),result.image);
     return result.image;
   }
@@ -55,11 +56,18 @@ export async function checkPdfOverprintDesktop(context) {
 
   await resize(1440,1000);
   await openOffice(overprintFixture,sheet);
-  const report=await host.runtime.dispatch('environment.list',{});
-  assert.ok(report.groups.find(group=>group.kind==='mutool').programs.some(program=>program.path===process.env.MOKREW_MUTOOL && program.version));
   await edit();
   const before=await proof();
   await shot('checklist-pdf-78-process-and-spot-overprint');
+  const choose=dialog+' select[aria-label="印刷色版"]';
+  for(const colorant of ['Cyan','Magenta','Yellow','Black','EchoMagentaInk']){
+    const snapshot=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'output-proof',
+      outputIntent:'output-intent:9:0',page:1,overprint:true,colorant})).content;
+    assert.equal(snapshot.colorant,colorant);
+    await valueOf(choose,colorant);
+    await until(async()=>await evaluate(ui(paper)+'?.src.split(",")[1]')===snapshot.image,'inspect '+colorant+' in the desktop proof');
+  }
+  await shot('pdf-k077-spot-only');
   await close();
   await hit('open native PDF text insertion','button[aria-label="添加文字"]:not(:disabled)');
   await valueOf('.form-popover input[aria-label="文字"]','Current native output proof');
@@ -69,6 +77,10 @@ export async function checkPdfOverprintDesktop(context) {
   const pending=await proof();
   assert.notEqual(pending,before);
   await close();
+  for(const [label,expected] of [['撤销',before],['重做',pending]]){
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await until(async()=>(await results()).image===expected,'check live proof after '+label);
+  }
   await saveDocument();
   const saved=readFileSync(source);
   assert.ok(saved.length>original.length);

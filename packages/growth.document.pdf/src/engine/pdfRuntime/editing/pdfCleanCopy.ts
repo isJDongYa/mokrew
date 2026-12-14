@@ -1,7 +1,9 @@
 // @ts-nocheck
-import { inspectReachablePdfValues, omitPdfValue, rewritePdfDocument } from '../document/pdfFullRewrite.js';
+import { cleanPolicy, cleanScopes, inspectCleanScope, stripHiddenSections } from './pdfCleanScope.js';
+import { parsePdfDocumentAst } from '../document/pdfDocumentAst.js';
+import { inspectReachablePdfValues, omitPdfValue } from '../document/pdfFullRewrite.js';
 import { createPdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
-import { materializePdfDocumentAst } from '../document/pdfDocumentCompiler.js';
+import { compilePdfFullCopy } from '../document/pdfDocumentCompiler.js';
 import { collectPdfNameTree, pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfStream } from '../syntax/pdfValues.js';
@@ -64,8 +66,9 @@ export function pdfCleanCopyOptions(source) {
     if (countPdfSignatures(model)) return {
         signatureImpact:'invalidated', metadataKeys:[], attachments:[], xmp:false, revisions:model.xref.revisions.length,
     };
-    const { groups, info, xmp } = inspection(model);
+    const { groups, info, xmp, values } = inspection(model);
     return {
+        scopes:inspectCleanScope(model,values).counts,
         metadataKeys:Object.keys(info?.entries ?? {}).sort(), xmp:Boolean(xmp), revisions:model.xref.revisions.length,
         attachments:groups.map(({ id, names, streams }) => ({ id, names, streams:streams.size })),
     };
@@ -82,7 +85,21 @@ function selectedStrings(value, known, message) {
 export function createPdfCleanCopy(source, request) {
     const ast = source.kind === PDF_DOCUMENT_AST_KIND ? source : createPdfDocumentAst(source, { repairPageTree:false });
     assertCanRewrite(ast.model);
-    const model = materializePdfDocumentAst(ast);
+    const selected=selectedStrings(request.scopes,new Set(cleanScopes),'The PDF cleanup scope is stale');
+    const candidate=selected.has('hiddenLayers') ? stripHiddenSections(ast) : ast;
+    const result=compilePdfFullCopy(candidate, model => planCleanCopy(model, request, selected));
+    const copy=parsePdfDocumentAst(result.bytes,{repairPageTree:false});
+    const after=pdfCleanCopyOptions(copy);
+    const audit=result.coverage;
+    if(after.revisions!==1 || copy.model.objectReferences.unresolved.length ||
+        after.metadataKeys.some(key=>request.metadataKeys?.includes(key)) || request.xmp && after.xmp ||
+        after.attachments.length!==audit.remainingAttachments ||
+        [...selected].some(scope=>after.scopes[scope]!==0))
+        throw new Error('副本重开检查未通过，无法确认清理结果。');
+    return {...result,coverage:{...audit,verified:true,remaining:after.scopes}};
+}
+
+function planCleanCopy(model, request, selected) {
     const { values, groups, info, xmp } = inspection(model);
     const keys = selectedStrings(request.metadataKeys, new Set(Object.keys(info?.entries ?? {})), 'The PDF metadata selection is stale');
     const chosen = selectedStrings(request.attachmentIds, new Set(groups.map(group => group.id)), 'The PDF attachment selection is stale');
@@ -122,14 +139,26 @@ export function createPdfCleanCopy(source, request) {
         .sort((first, second) => Buffer.compare(Buffer.from(encodeFormValue(first.name),'latin1'), Buffer.from(encodeFormValue(second.name),'latin1')))
         .flatMap(({ name, value }) => [encodeFormValue(name),value]);
     const newInfo = info && keys.size ? Object.fromEntries(Object.entries(info.entries).filter(([key]) => !keys.has(key))) : undefined;
-    const result = rewritePdfDocument(model, value => {
+    const policy=cleanPolicy(model,values,selected,removed);
+    const filter = value => {
         if (removed.has(value)) return omitPdfValue;
         if (value === embeddedTree && embeddedTree) {
             return remainingNames.length ? { kind:'dict', entries:{ Names:remainingNames } } : omitPdfValue;
         }
         if (value === info && newInfo !== undefined) return Object.keys(newInfo).length ? { kind:'dict', entries:newInfo } : omitPdfValue;
-        return undefined;
-    });
-    return { ...result, removedMetadata:keys.size + Number(request.xmp === true),
-        removedAttachments:chosen.size, originalRevisions:model.xref.revisions.length };
+        return policy.project(value);
+    };
+    const metadataCount=Object.keys(info?.entries??{}).length+Number(Boolean(xmp));
+    const metadataRemoved=keys.size+Number(Boolean(request.xmp));
+    const coverage={
+        kind:'document-cleanup',checked:['history','metadata','embeddedFiles','attachmentReferences',...cleanScopes],
+        handled:['history',...(metadataRemoved?['metadata']:[]),...(chosen.size?['embeddedFiles','attachmentReferences']:[]),...selected],
+        retained:[...(metadataCount>metadataRemoved?['metadata']:[]),...(groups.length>chosen.size?['embeddedFiles','attachmentReferences']:[]),
+            ...cleanScopes.filter(name=>!selected.has(name)&&policy.counts[name]>0)],
+        uncovered:['page-text-and-images','ocr','non-javascript-actions','private-extensions','external-files','form-options',
+            'metadata-outside-info-and-catalog-xmp',...(model.resolve(model.catalog.entries.AcroForm)?.entries.XFA!==undefined?['xfa']:[])],
+        counts:policy.counts,remainingAttachments:groups.length-chosen.size,
+    };
+    return { filter, report:{ coverage, removedMetadata:keys.size + Number(request.xmp === true),
+        removedAttachments:chosen.size, originalRevisions:model.xref.revisions.length } };
 }

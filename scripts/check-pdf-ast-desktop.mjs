@@ -82,6 +82,33 @@ export async function checkPdfAstDesktop(context) {
   const intermediate = await astNode(id, selected.nodeId);
   assert.match(JSON.stringify(intermediate.content.node.operands), new RegExp(afterEditor));
   assert.notEqual(intermediate.content.revision, sourceNode.content.revision);
+  const query = async input => {
+    let response = await tool('document_read',input);
+    if (response.detailResource) response = JSON.parse(host.runtime.resources.bytes(response.detailResource).toString());
+    assert.equal(response.ok,true,response.text);
+    return JSON.parse(response.text).content;
+  };
+  const capture = async (id,phrase) => {
+    const response=await query({id,pdf:{scope:'text',page:1}});
+    const item=response.items.find(v=>v.text===phrase);
+    assert.equal(item?.editTarget?.nodeId,selected.nodeId);
+    const {text,rect,userRect,transform,style,sourceCodes,glyphs}=item;
+    assert.equal(glyphs.length,text.length);
+    return {version:response.origin,text,rect,userRect,transform,style,sourceCodes,glyphs};
+  };
+  const byId = await query({id});
+  const byPage = await query({id,page:1});
+  const bySearch = await query({id,pdf:{scope:'search',query:'BLUE TIDE'}});
+  const savedOnly = await query({path,pdf:{scope:'search',query:'RED TIDE'}});
+  assert.deepEqual(byPage,byId);
+  assert.equal(byId.origin.kind,'session');
+  assert.equal(byId.origin.dirty,true);
+  assert.ok(byId.items.some(item=>item.text===afterEditor));
+  assert.equal(bySearch.items[0].parts[0].editTarget.nodeId,selected.nodeId);
+  assert.equal(savedOnly.origin.kind,'saved');
+  assert.equal(savedOnly.items[0].parts[0].text,'RED TIDE');
+  assert.equal(savedOnly.items[0].parts[0].editTarget,undefined);
+  assert.deepEqual(readFileSync(path),original);
   const edit = target => tool('document_edit', { id, revision: intermediate.document.revision,
     edit: { operation: 'replaceText', pageNumber: 1, target, text: afterAgent } });
   await assert.rejects(edit(selected), /revision|stale|版本|失效/iu, 'reject an obsolete AST selection with a current application revision');
@@ -108,7 +135,13 @@ export async function checkPdfAstDesktop(context) {
   assert.match(JSON.stringify((await astNode(id, selected.nodeId)).content.node.operands), new RegExp(afterEditor));
   await host.runtime.dispatch('document.command', { id, session: firstChat.id, direction: 'redo' });
   await until(() => visible(afterAgent), 'redo the shared edit');
-  assert.deepEqual((await astNode(id, selected.nodeId)).content, committed.content);
+  const redone = (await astNode(id, selected.nodeId)).content;
+  assert.ok(redone.origin.revision > committed.content.origin.revision);
+  assert.notEqual(redone.snapshot,committed.content.snapshot);
+  assert.deepEqual(redone,{...committed.content, origin:{...committed.content.origin, revision:redone.origin.revision},
+    snapshot:redone.snapshot});
+  await assert.rejects(query({id,pdf:{scope:'text',snapshot:committed.content.snapshot}}),/快照|版本/u);
+  const liveGreen=await capture(id,afterAgent);
   const beforeSave = await referenceRaster(id);
   await shot('pdf-ast-shared-edit-before-save');
 
@@ -119,6 +152,8 @@ export async function checkPdfAstDesktop(context) {
   await reopenSavedOffice(fixture, canvas);
   const reopenedId = await activeDocument();
   await until(() => visible(afterAgent), 'render the saved text in a new document session');
+  const reloadedGreen=await capture(reopenedId,afterAgent);
+  assert.deepEqual({...liveGreen,version:reloadedGreen.version},reloadedGreen);
   const afterReopen = await referenceRaster(reopenedId);
   assert.equal(sha256(afterReopen), sha256(beforeSave), 'at a fixed scale, saving and reopening preserve the rendered page');
   const reopenedRun = textRun(await preview(reopenedId), afterAgent);
@@ -139,7 +174,9 @@ export async function checkPdfAstDesktop(context) {
     execFileSync('pdftoppm', ['-f', '1', '-l', '1', '-singlefile', '-png', output,
       join(savedChecklistSamples, 'pdf-ast-shared-edit-poppler')]);
     writeFileSync(join(savedChecklistSamples, 'pdf-ast-shared-edit-evidence.json'), JSON.stringify({
-      fixture, sourceNodeId: selected.nodeId, ui: intermediate.content, agent: committed.content, reopened: reopened.content,
+      liveGreen,reloadedGreen,fixture, sourceNodeId: selected.nodeId, ui: intermediate.content, agent: committed.content, reopened: reopened.content,
+      byId:byId.origin, bySearch:bySearch.items[0], savedOnly:savedOnly.items[0], redone:redone.origin,
+      originalSha256:sha256(original), savedSha256:sha256(saved),
       rollbackPreservesSnapshot: true, undoRedoRestoresOperations: true,
       nativePageSha256: sha256(beforeSave), independentTextMatches: true,
     }, null, 2) + '\n');
@@ -187,7 +224,7 @@ export async function checkPdfAstDesktop(context) {
     const earlier = await preview(reopenedId);
     assert.equal(delayedRevision, oldRun.editTarget.revision);
     const outcome = await tool('document_edit', { id:reopenedId, revision:earlier.document.revision,
-      command:replace(oldRun.editTarget,freshText) });
+      edit:replace(oldRun.editTarget,freshText) });
     assert.equal(outcome.ok, true, outcome.text);
     await until(() => visible(freshText), 'show the new PDF page while its earlier response is delayed');
     const freshRaster = await raster();
@@ -214,5 +251,58 @@ export async function checkPdfAstDesktop(context) {
     await until(() => visible(afterAgent), 'restore the reopened sample after the race probe');
   } finally {
     await evaluate('window.pdfLatePreview?.restore()');
+  }
+  const agentFirst='UPPER NAVY TIDE LOWER';
+  const userSecond='UPPER MINT TIDE LOWER';
+  const current=await astNode(reopenedId,oldRun.editTarget.nodeId);
+  const attempt=await tool('document_edit',{id:reopenedId,revision:current.document.revision,
+    edit:{operation:'replaceText',pageNumber:1,target:current.content.node.editTarget,text:agentFirst}});
+  assert.ok(attempt.ok);
+  await until(()=>visible(agentFirst),'render the first Agent edit');
+  const navy=await query({id:reopenedId,pdf:{scope:'search',query:'NAVY TIDE'}});
+  assert.equal(navy.items.length,1);
+  assert.deepEqual(readFileSync(path),saved);
+  await hit('open Start for the reverse order edit',ribbon + ' [role=tab][aria-label="开始"]');
+  await hit('edit the Agent text in the viewer',ribbon + ' ' + button('查找替换'));
+  await valueOf(dialog + ' input[aria-label="查找文字"]','NAVY TIDE');
+  await valueOf(dialog + ' input[aria-label="替换为"]','MINT TIDE');
+  await hit('preview the second edit',dialog + ' ' + button('预览替换范围'));
+  await hit('confirm one occurrence',dialog + ' input[aria-label="确认第 1 项"]');
+  await hit('commit after the Agent',dialog + ' ' + button('替换已确认项目'));
+  await until(()=>visible(userSecond),'show the user edit after the Agent');
+  const mint=await query({id:reopenedId,pdf:{scope:'search',query:'MINT TIDE'}});
+  assert.equal(mint.items.length,1);
+  assert.ok(mint.origin.revision>navy.origin.revision);
+  assert.equal((await query({id:reopenedId,pdf:{scope:'search',query:'NAVY TIDE'}})).items.length,0);
+  for(const [direction,phrase] of [['undo',agentFirst],['redo',userSecond]]) {
+    await host.runtime.dispatch('document.command',{id:reopenedId,session:firstChat.id,direction});
+    await until(()=>visible(phrase),'show '+direction+' in the viewer');
+    assert.equal((await query({id:reopenedId,pdf:{scope:'search',query:phrase}})).items.length,1);
+  }
+  assert.deepEqual(readFileSync(path),saved);
+  const liveMint=await capture(reopenedId,userSecond);
+  const priorImage=await referenceRaster(reopenedId);
+  const reverseBefore=sha256(priorImage);
+  await saveDocument();
+  const final=readFileSync(path);
+  assert.deepEqual(final.subarray(0,saved.length),saved);
+  await reopenSavedOffice(fixture,canvas);
+  const finalId=await activeDocument();
+  await until(()=>visible(userSecond),'reopen both edits');
+  const reloadedMint=await capture(finalId,userSecond);
+  assert.deepEqual({...liveMint,version:reloadedMint.version},reloadedMint);
+  const finalImage=await referenceRaster(finalId);
+  assert.equal(sha256(finalImage),reverseBefore);
+  const verified=execFileSync(process.env.MOKREW_PDF_PYTHON??'python3',
+    ['-c','import pypdf,sys;print(pypdf.PdfReader(sys.argv[1],strict=True).pages[0].extract_text())',path],{encoding:'utf8'});
+  assert.ok(verified.includes(userSecond));
+  assert.ok(!verified.includes('NAVY TIDE'));
+  await shot('pdf-ast-reverse-reopened');
+  if (savedChecklistSamples) {
+    copyFileSync(path,join(savedChecklistSamples,'pdf-ast-reverse-reopened.pdf'));
+    writeFileSync(join(savedChecklistSamples,'pdf-ast-reverse-native-before-save.png'),priorImage);
+    writeFileSync(join(savedChecklistSamples,'pdf-ast-reverse-native-reopened.png'),finalImage);
+    writeFileSync(join(savedChecklistSamples,'pdf-ast-reverse.json'),JSON.stringify({fixture,liveMint,reloadedMint,
+      before:sha256(saved),after:sha256(final),agent:navy.items[0],ui:mint.items[0],reverseBefore,verified},null,2));
   }
 }

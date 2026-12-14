@@ -389,3 +389,55 @@ export async function checkPdfAccessibleReadingDesktop(context) {
   await closeReading();
   passed(...pdfAccessibleReadingIds);
 }
+
+export const pdfCorePermissionsFixtures=[accessibleFixture];
+
+export async function checkPdfCorePermissionsDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,
+  resize,savedChecklistSamples,shot,toggleMax,ui,until,valueOf,workspace}) {
+  const name='pdf-assistive-reader-181.pdf',path=join(project,name),canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
+  const source=join(project,accessibleFixture),original=readFileSync(source);
+  await resize(1500,970);
+  await openOffice(accessibleFixture,canvas);
+  const originalId=await activeDocument();
+  const {revision}=await host.runtime.dispatch('document.status',{id:originalId});
+  await host.runtime.dispatch('document.pdfProtect',{id:originalId,workspaceId:workspace.id,revision,path,
+    userPassword:'local-test-reader-181',ownerPassword:'local-test-owner-181',permissions:['print'],encryptMetadata:true});
+  await toggleMax(false);
+  await hit('open a generated assistive-only file in the tree','.file-row[aria-label='+JSON.stringify(name)+']');
+  const unlock='.pdf-unlock-dialog[open]';
+  const password=unlock+' input[aria-label="打开密码"]';
+  await until(()=>evaluate('Boolean('+ui(password)+')'),'request the test reader credential');
+  await valueOf(password,'local-test-reader-181');
+  await hit('open with the restricted identity',unlock+' button[aria-label="解锁"]:enabled');
+  await until(()=>evaluate(`!${ui(unlock)} && Boolean(${ui(canvas)}) && Boolean(${ui('.tab[data-active=true] button[aria-label='+JSON.stringify(name)+']')})`),
+    'paint the protected PDF copy');
+  const id=await activeDocument();
+  assert.notEqual(id,originalId);
+  const view=async args=>(await host.runtime.dispatch('document.preview',{id,...args})).content;
+  const {policy}=await view({view:'security',policy:true});
+  assert.ok(policy.actions.assistive && !policy.actions.copy && !policy.actions.agentRead);
+  assert.deepEqual((await view({page:1})).pages[0].textItems,[]);
+  await assert.rejects(view({view:'pdf-agent-ast',selector:{scope:'text'}}),/权限/);
+  const trigger='button[aria-label="辅助阅读"]';
+  const dialog='.pdf-accessible-reading[open]';
+  await toggleMax(true);
+  await hit('open only the assistive projection',trigger);
+  await until(()=>evaluate(`Boolean(${ui(dialog+' article h1')})`),'restricted local accessible reading shows the authored heading');
+  const {nodes}=await call('Accessibility.getFullAXTree');
+  const checks=[['heading','Harbor shipment'],['columnheader','Recorded mass'],['cell','940 kg'],['textbox',fieldName]];
+  for(const [role,text] of checks)
+    assert.ok(nodes.some(n=>!n.ignored && n.role?.value===role && n.name?.value===text),role+' '+text);
+  const blocked=await evaluate(`(() => {
+    const h=${ui(dialog+' article h1')};
+    return ['copy','cut','dragstart','contextmenu'].map(type=>!h.dispatchEvent(new Event(type,{bubbles:true,cancelable:true})));
+  })()`);
+  assert.deepEqual(blocked,[true,true,true,true]);
+  await shot('pdf-core-restricted-accessible-reading');
+  await hit('close restricted reading',dialog+' button[aria-label="关闭"]');
+  await until(()=>evaluate(`!${ui(dialog)} && document.activeElement===${ui(trigger)}`),'return to the reading button');
+  assert.deepEqual(readFileSync(source),original);
+  if(savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples,name),readFileSync(path));
+    writeFileSync(join(savedChecklistSamples,'permissions.json'),JSON.stringify({name,checks,blocked,policy},null,2));
+  }
+}

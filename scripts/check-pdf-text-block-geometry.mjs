@@ -145,7 +145,13 @@ test('a block text edit keeps blank lines, absolute frame width, and source care
   assert.equal(source.canEditText, true);
   const savedWidth = source.bounds[2] - source.bounds[0];
   const newText = '\nAlpha one\n\nAlpha one\n';
-  assert.equal(edit(editor, source, { text: newText }).changed, true);
+  // The two new baselines at 599.6 and 570.8 pt would overlap two other
+  // paragraphs. Check rejection first, then explicitly use the blank below.
+  const unchanged=editor.ast();
+  assert.throws(()=>edit(editor,source,{text:newText}),error=>error.code==='PDF_TEXT_COLLISION'
+    && error.conflict.obstacle.kind==='相邻文字');
+  assert.equal(editor.ast(),unchanged);
+  assert.equal(edit(editor, source, { text: newText,dy:-102 }).changed, true);
   assert.equal(editor.cursor, 1);
   const draft = await project(editor);
   const selected = find(draft.view.pages[0], '\nAlpha one');
@@ -203,7 +209,13 @@ test('TJ runs with multiple strings use one geometry block while disallowing uns
   assert.throws(() => editor.apply({ operation: 'setTextStyle', pageNumber: 1, target: block.target,
     start: 0, end: 4, style: { color: [1, 0, 0] } }), /共享文字格式块/u);
   assert.equal(editor.cursor, 0);
-  assert.ok(edit(editor, block, { width: (block.bounds[2] - block.bounds[0]) * .60 }).changed);
+  const width=(block.bounds[2]-block.bounds[0])*.60;
+  const unchanged=editor.ast();
+  assert.throws(()=>edit(editor,block,{width}),error=>error.code==='PDF_TEXT_COLLISION'
+    && error.conflict.obstacle.kind==='批注或表单域');
+  assert.equal(editor.ast(),unchanged);
+  assert.equal(editor.cursor,0);
+  assert.ok(edit(editor, block, { width,dy:-105 }).changed);
   const current = await project(editor);
   const resized = find(current.view.pages[0], 'PUBLIC A ARRAY');
   assert.equal(resized.text, block.text);

@@ -259,9 +259,12 @@ function collectParentTreeEntries(document, value, output, visited) {
         const key = nums[index];
         const rawValue = nums[index + 1];
         if (typeof key === 'number' && typeof rawValue !== 'undefined') {
+            const array=resolvePdfValue(document.objects,rawValue);
+            const slots=Array.isArray(array)?array.map(r=>isPdfRef(r)?refSnapshot(r):null):undefined;
             output.push({
                 key,
                 valueType: pdfStructureValueType(rawValue),
+                ...(slots && (!Array.isArray(rawValue)||slots.includes(null)) ? {slots} : {}),
                 elementRefs: parentTreeElementRefs(rawValue),
             });
         }

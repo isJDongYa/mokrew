@@ -106,6 +106,7 @@ import { openSlideNotesPage, openSlidePrintPreview } from './slide-print-view.js
 import { showPdfProfileInspection } from './pdf-profile-inspection.js';
 import { pdfProofableOutputIntent, showPdfOutputProof } from './pdf-output-proof.js';
 import { showPdfProcessScreenProof } from './pdf-process-screen-proof.js';
+import { PdfWorkQueue, pdfWorkFor, type PdfWork } from './pdf-work-queue.js';
 import { showPdfCleanCopy } from './pdf-clean-copy.js';
 import { openPdfFindReplace } from './pdf-find-replace.js';
 import type { PdfReplacementMatch } from './pdf-find-replace.js';
@@ -775,6 +776,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordComparison: ReturnType<typeof openWordComparison> | undefined;
   const pdfExpandedThreads = new Set<string>();
   let pdfReviewAuthor = '';
+  let hidePdfReview = false;
   const pdfReviewDisplay:PdfReviewDisplay={query:'',order:'page'};
   let pdfReader: ReturnType<typeof mountPdfReader>;
   let pdfViewLanguage = app.language;
@@ -782,6 +784,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let sheetPainter: { sheetId: string; cell: string } | undefined;
   let sheetDrawingRestore: Parameters<typeof mountSheetView>[3]['retainDrawing'];
   let ribbonFrame = 0;
+  let pdfRibbonMenu: {reader:typeof pdfReader; refresh:boolean}|undefined;
   let searchTick = 0;
   let searchKey = '';
   let searchIndex = -1;
@@ -828,14 +831,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     clearWordSearch();
     if (document?.format === 'pdf') clearPdfSearch();
   });
-  const get = (fields: Fields = { page: pdf, view: 'workbench' }, signal?: AbortSignal) =>
-    app.api<{ document: View; content: Fields }>('document.preview', {
+  const pdfQueue=new PdfWorkQueue();
+  const get = (fields: Fields = { page: pdf, view: 'workbench' }, signal?: AbortSignal,work?:PdfWork) => {
+    const read=(cancellation?:AbortSignal)=>app.api<{ document: View; content: Fields }>('document.preview', {
       ...scope,
       ...(wordReview.mode === 'markup' ? {} : { reviewMode: wordReview.mode }),
+      ...(document?.format === 'pdf' && hidePdfReview && !fields.print && (!fields.view || fields.view === 'workbench') ? {hideReview:true} : {}),
       ...(document?.format !== 'pdf' ? {} : document.mode === 'read'
         ? { layerVisibility: { ...pdfLayerVisibility } } : { baseLayerConfig: true, textHitGeometry: true }),
       ...fields,
-    }, signal);
+    }, cancellation);
+    if(document?.format!=='pdf')return read(signal);
+    return pdfQueue.run(work??pdfWorkFor(fields),typeof fields.page==='number'?fields.page:undefined,signal,read);
+  };
 
   const sheetClipboard = createSheetClipboard(app,{
     current: () => document?.format === 'xlsx' ? { id, revision:document.revision } : undefined,
@@ -2195,10 +2203,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const signal=request?.signal;
     if(!total || !state || !signal) return;
     const initial=selectedPdfPages().join(',') || (total<=80 ? '1–'+total : String(pdf));
-    app.form(anchor,[{id:'pages',label:local(['转换页码范围','Pages to convert']),value:initial}],async ({pages=''})=>{
+    const numberOptions=format==='xlsx'?[{id:'pdfCellMode',label:local(['单元格数值','Cell values']),value:'display',options:[
+      {value:'display',label:local(['保留显示格式','Preserve display'])},
+      {value:'source',label:local(['全部按原文','All as text'])},
+      {value:'calculate',label:local(['可计算数值并附原文表','Numeric values with source sheets'])},
+    ]}]:[];
+    const layoutOptions=format==='docx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'flow',options:[
+      {value:'flow',label:local(['流式排版，可编辑文字和表格','Reflow with editable text and tables'])},
+      {value:'fixed',label:local(['固定版面，每页转成一张图片','Fixed layout with one image per page'])},
+    ]}]:format==='pptx'?[{id:'pdfLayout',label:local(['版面模式','Layout']),value:'image',options:[
+      {value:'image',label:local(['整页图片，保留外观','Page images with fixed appearance'])},
+      {value:'editable',label:local(['可编辑对象，复杂区域转图片','Editable objects with images for complex regions'])},
+    ]}]:[];
+    app.form(anchor,[{id:'pages',label:local(['转换页码范围','Pages to convert']),value:initial},...numberOptions,...layoutOptions],async ({pages='',pdfCellMode,pdfLayout})=>{
       const selected=pdfPageRange(pages,total,80);
       if(!selected.length) throw new RangeError(local(['请选择 1 至 80 个有效 PDF 页码。','Choose 1 to 80 valid PDF pages.']));
-      const converted=await get({view:'pdf-'+format+'-conversion',pages:selected},signal);
+      const converted=await get({view:'pdf-'+format+'-conversion',pages:selected,...(format==='xlsx'?{pdfCellMode}:{pdfLayout})},signal);
       signal.throwIfAborted();
       if(converted.document.revision!==state.revision || document?.revision!==state.revision) {
         throw new Error(local(['PDF 已修改，请重新预览转换。','The PDF changed. Preview the conversion again.']));
@@ -2206,10 +2226,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if(format==='docx') {
         showPdfDocxConversion(app,converted.content,signal,downloadOfficeAsset,
           (word,viewport)=>renderWordPapers(word,viewport,false,true,true));
-      } else {
-        const show=format==='pptx'?showPdfPptxConversion:showPdfXlsxConversion;
-        show(app,converted.content,signal,downloadOfficeAsset);
-      }
+      } else if(format==='pptx'){
+        showPdfPptxConversion(app,converted.content,signal,downloadOfficeAsset,async (row,container,live)=>{
+          const model=obj(row.model);
+          const base={slideSize:converted.content.dimensions,slides:list(converted.content.slides).map(s=>obj(s.model))};
+          const media=new Map(list(row.media).map(item=>[text(item.key),text(item.resource)]));
+          const requests:Promise<unknown>[]=[];
+          const track=(work:Promise<unknown>)=>{requests.push(work)};
+          const load=async(source:string)=>{
+            const id=media.get(source.replace(/^echo-resource:/u,''));
+            if(!id)throw new Error(local(['缺少幻灯片资源','Missing slide resource']));
+            const blob=await app.resourceBlob(id);
+            live.throwIfAborted();
+            const url=URL.createObjectURL(blob);
+            live.addEventListener('abort',()=>URL.revokeObjectURL(url),{once:true});
+            return url;
+          };
+          const work={signal:live,load,track,url:(id:string)=>{const value=load(id);track(value);return value},
+            ready:async()=>{await Promise.all(requests);live.throwIfAborted()}};
+          const surface=slideCanvas(base,model,true);
+          container.replaceChildren(surface);
+          slideSurface(base,model,true,undefined,surface,undefined,work);
+          await work.ready();
+        });
+      }else showPdfXlsxConversion(app,converted.content,signal,downloadOfficeAsset);
     });
   }
   const wordPrintButton = button(app.tr('printPreview'), () => app.act(() => printDocument()), 'printer');
@@ -2442,13 +2482,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function replacePdfImage(anchor:HTMLElement,page:number,image:Fields):void {
     const owner=document;
     if (owner?.format!=='pdf' || owner.mode!=='edit' || obj(snapshot.pdfAccess).modify===false || typeof image.name!=='string'
-      || !Object.keys(obj(image.editTarget)).length) return;
+      || !Object.keys(obj(image.editTarget ?? image.replacementTarget)).length) return;
     const current=()=>document?.id===owner.id && document.revision===owner.revision && document.mode==='edit';
     const stale=()=>new Error(local(['PDF 已修改，请重新选择图片。','The PDF changed. Select the image again.']));
     chooseFile(['替换选中的图片实例','Replace the selected image instance'],anchor,['png','jpeg','jpg'],async file=>{
       if (!current()) throw stale();
       const edit=(fit:PdfImageFit)=>({operation:'replaceImageOccurrence',pageNumber:page,imageName:image.name,
-        target:image.editTarget,mimeType:file.mime,dataBase64:file.base64,fit});
+        target:image.editTarget ?? image.replacementTarget,mimeType:file.mime,dataBase64:file.base64,fit});
       showPdfImageReplacement(app,anchor,file,owner.name,page,viewEvents.signal,async (fit,cancel)=>{
         const response=await get({view:'image-replacement-preview',page,edit:edit(fit)},cancel);
         if (!current() || response.document.revision!==owner.revision) throw stale();
@@ -3312,7 +3352,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const signal=request?.signal, owner=document;
           if (!signal || !owner) return;
           const check=(current:View)=>{
-            if (signal.aborted || current.revision!==owner.revision || document?.revision!==owner.revision || document.mode!=='edit') {
+            if (signal.aborted || current.id!==owner.id || document?.id!==owner.id || current.revision!==owner.revision
+              || document.revision!==owner.revision || document.mode!=='edit') {
               throw new Error(local(['PDF 已修改，请重新预览插页。','The PDF changed. Preview the page insertion again.']));
             }
           };
@@ -3329,26 +3370,35 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },
         pageViewRotation:()=>pdfReader?.location().rotation ?? 0,
         importFormData:obj(snapshot.pdfAccess).form!==false ? async (file,retry)=>{
-          const signal=request?.signal;
-          if (!signal) return;
+          const signal=request?.signal, owner=document;
+          if (!signal || !owner) return;
           const previous=await get({view:'form-data-import-preview',dataBase64:file.base64},signal);
           signal.throwIfAborted();
-          showPdfFormImport(app,file.name,previous.content as PdfFormImportPreview,signal,async()=>{
+          if (document?.id!==owner.id || previous.document.id!==owner.id || previous.document.revision!==owner.revision
+            || document.revision!==owner.revision || document.mode!=='edit') {
+            throw new Error(local(['表单已修改，请重新预览导入。','The form changed. Preview the import again.']));
+          }
+          showPdfFormImport(app,file.name,previous.content as PdfFormImportPreview,signal,async fieldNames=>{
             await pendingMutation;
             if (document?.id!==previous.document.id || document.revision!==previous.document.revision || signal.aborted) {
               throw new Error(local(['表单已修改，请重新预览导入。','The form changed. Preview the import again.']));
             }
-            await applyCommand({edit:{operation:'importFormData',dataBase64:file.base64}});
+            const selected=await get({view:'form-data-import-preview',dataBase64:file.base64,fieldNames},signal);
+            if (document?.id!==selected.document.id || document.revision!==previous.document.revision
+              || selected.document.revision!==previous.document.revision || !selected.content.ready)
+              throw new Error(text(selected.content.error)||local(['请重新核对选定的表单字段。','Review the selected fields again.']));
+            await applyCommand({edit:{operation:'importFormData',dataBase64:file.base64,fieldNames}});
           },retry);
         } : undefined,
-        flattenFormCopy:obj(snapshot.metadata).encrypted!==true && obj(snapshot.pdfAccess).form!==false ? async fieldIds=>{
+        flattenFormCopy:obj(snapshot.metadata).encrypted!==true && obj(snapshot.pdfAccess).form!==false ? async (fieldIds,pageNumber,includeLinkBorder)=>{
           const signal=request?.signal;
           const before=document;
           if (!signal || !before) return;
           await pdfReader?.commitTextEdit();
           await pendingMutation;
           signal.throwIfAborted();
-          const result=await get({view:'form-fields-copy',fieldIds},signal);
+          const result=await get(pageNumber===undefined ? {view:'form-fields-copy',fieldIds}
+            : {view:'annotation-flatten-copy',pageNumber,annotationIds:fieldIds,includeLinkBorder},signal);
           if (before.id!==result.document.id || before.revision!==result.document.revision) {
             throw new Error(local(['表单已修改，请重新选择扁平化范围。','The form changed. Choose the flattening scope again.']));
           }
@@ -3379,6 +3429,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pdfReader?.beginPagePlacement('annotation-area',['文本框批注','Text box annotation'],placement=>pdfReader?.openNewFreeText(placement));
         }) : undefined,
         placeImage:pdfReader && obj(snapshot.pdfAccess).modify!==false ? file=>placePdfImage(file) : undefined,
+        holdRibbonMenu:()=>{
+          // Loading the first projected page can finish while the user is choosing
+          // an appearance. Keep its menu anchor until dismissal, then paint once.
+          const hold=pdfRibbonMenu={reader:pdfReader,refresh:false};
+          return ()=>{
+            if (pdfRibbonMenu!==hold) return;
+            pdfRibbonMenu=undefined;
+            if (hold.refresh && !disposed && pdfReader===hold.reader) scheduleRibbon();
+          };
+        },
         placeSignatureAppearance:pdfReader && obj(snapshot.pdfAccess).modify!==false ? async appearance=>{
           if (typeof appearance!=='string') return placePdfImage(appearance,true);
           const signal=request?.signal;
@@ -3465,7 +3525,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const {content}=await get({view:'output-proof-options'},signal);
           signal.throwIfAborted();
           showPdfOutputProof(app,list(snapshot.outputIntents),pdf,number(snapshot.pageCount),signal,content.available===true,
-            async (outputIntent,page,overprint,cancel)=>(await get({view:'output-proof',outputIntent,page,overprint},cancel)).content);
+            async (outputIntent,page,overprint,cancel,colorant)=>(await get({view:'output-proof',outputIntent,page,overprint,colorant},cancel)).content);
         }) : undefined,
         processScreenProof: hasPdfProcessScreen() ? openPdfProcessScreen : undefined,
         cleanCopy: openPdfCleanCopy,
@@ -3620,7 +3680,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function scheduleRibbon(): void {
     if (document?.mode !== 'edit' || ribbonFrame) return;
-    ribbonFrame = requestAnimationFrame(() => { ribbonFrame = 0; if (!disposed) syncRibbon() });
+    ribbonFrame = requestAnimationFrame(() => {
+      ribbonFrame = 0;
+      if (disposed) return;
+      if (document?.format==='pdf' && pdfRibbonMenu && pdfRibbonMenu.reader===pdfReader) {
+        pdfRibbonMenu.refresh=true;
+        return;
+      }
+      syncRibbon();
+    });
   }
   function syncPdfSelectionStatus(): void {
     const caption = document?.format === 'pdf' && document.mode === 'edit' ? pdfSelectionCaption(pdfTarget) : undefined;
@@ -3947,6 +4015,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           renderInspector();
           scheduleRibbon();
         },showReviewAnnotation,downloadDocumentResource,pdfExpandedThreads,renderInspector,pdfReviewDisplay,
+        {hidden:hidePdfReview,toggle:async()=>{
+          selectedPdfAnnotations.clear();
+          pdfTarget={page:pdf};
+          hidePdfReview=!hidePdfReview;
+          try { await load() }
+          catch (error) { hidePdfReview=!hidePdfReview; throw error }
+        }},
         document.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).annotate!==false ? {
           selection:selectedPdfAnnotations,
           changed:()=>pdfReader?.refreshAnnotationBatch(),
@@ -4029,8 +4104,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },
       revision: () => document?.revision ?? -1,
       languages: async signal => (await get({ view: 'ocr-languages' }, signal)).content as { available: boolean; languages: string[] },
-      recognize: async (page, languages, signal, region) =>
-        (await get({ view: 'ocr', page, languages, ...(region ? { region } : {}) }, signal)).content as PdfOcrResult,
+      recognize: async (page, languages, signal, region, preprocess) =>
+        (await get({ view: 'ocr', page, languages, preprocess, ...(region ? { region } : {}) }, signal)).content as PdfOcrResult,
       locate: (page, bounds) => pdfReader?.showOcrRegion(page, bounds),
       write: async (pages, revision, editable, signal) => {
         if (editable) {
@@ -4133,8 +4208,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (!reference || disposed) return;
         const referenceId = reference.id;
         pdfComparison?.dispose();
-        pdfComparison = openPdfComparison(app, pdf, async (leftPage, rightPage, signal) => {
-          const result = await get({ view: 'compare-pdf', referenceId, leftPage, rightPage }, signal);
+        pdfComparison = openPdfComparison(app, pdf, async (leftPage, rightPage, signal, align, pairIndex) => {
+          const result = await get({ view: 'compare-pdf', referenceId, leftPage, rightPage, align, pairIndex }, signal);
           return result.content as PdfComparison;
         });
       },
@@ -4908,8 +4983,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }),
     })), {caption:result.partial ? local(['查找结果 · 已跳过无法读取的页面','Find results · Unreadable pages skipped']) : local(['查找结果','Find results'])});
   }
+  let pdfSearchController:AbortController|undefined;
   function clearPdfSearch(resetInput = false, invalidate = true): void {
-    if (invalidate) searchTick++;
+    if (invalidate) {searchTick++;pdfSearchController?.abort()}
     if (resetInput) find.value='';
     if (pdfMatchSelection && window.getSelection()?.rangeCount && window.getSelection()?.getRangeAt(0)===pdfMatchSelection) {
       window.getSelection()?.removeAllRanges();
@@ -4926,7 +5002,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     pdfFindCount.textContent='…';
     pdfNextMatch.disabled=pdfPreviousMatch.disabled=true;
     const revision=document?.revision;
-    const result=await get({view:'search-matches',query},signal);
+    pdfSearchController?.abort();
+    const current=new AbortController();
+    pdfSearchController=current;
+    const cancel=signal?AbortSignal.any([current.signal,signal]):current.signal;
+    const result=await get({view:'search-matches',query},cancel).catch(error=>{
+      if(!cancel.aborted)throw error;
+      return undefined;
+    });
+    if(!result||cancel.aborted)return;
     if (serial!==searchTick || signal?.aborted || result.document.revision!==revision) return;
     const matches=list(result.content.matches);
     const partial=Array.isArray(result.content.unreadable) && result.content.unreadable.length>0;
@@ -4977,6 +5061,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
         }
         return {revision,matches,truncated:false};
+      },
+      async preview(revision,commands,signal) {
+        const edit=commands.length===1?commands[0]:{operation:'batch',edits:commands};
+        const {content}=await get({view:'pdf-edit-plan',edit,revision},signal);
+        if (document?.revision!==revision || !content.canCompile || !content.textImpact)
+          throw new Error(local(['无法核对字形变化，请重新预览。','Cannot verify glyph positions. Preview the changes again.']));
+        return obj(content.textImpact);
       },
       async apply(revision,commands) {
         if (document?.revision!==revision || document.mode!=='edit') throw new Error(local(['PDF 已变动，请重新预览','The PDF changed. Preview the replacements again.']));
@@ -5084,7 +5175,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return result.content as ScanExport;
     },downloadOfficeAsset);
   }
-  async function exportPdf(kind: 'text' | 'page-image' | 'form-data' | 'annotation-data', options: Fields = {}): Promise<void> {
+  async function exportPdf(kind: 'text' | 'structured' | 'page-image' | 'form-data' | 'annotation-data', options: Fields = {}): Promise<void> {
     if (!document) return;
     if (obj(snapshot.pdfAccess).copy === false) throw new Error(local(['当前 PDF 权限不允许导出内容。', 'The current PDF permissions restrict content export.']));
     if (kind==='page-image') {
@@ -5092,14 +5183,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return openPdfImageOutput([pdf]);
     }
     const filename = document.name.replace(/\.pdf$/iu, '');
-    const body = kind === 'text' ? new Blob([list((await get({ view: 'text', ...options })).content.pages).map(page => text(page.text)).join('\n\n')], { type: 'text/plain' })
-      : new Blob([text((await get({ view: kind, ...options })).content.xfdf)], { type: 'application/xfdf' });
-    if (!body) return;
+    let body:Blob, suffix:string;
+    if (kind==='text'||kind==='structured') {
+      await pdfReader?.commitTextEdit();
+      const {id,revision}=document;
+      const {content,document:source}=await get({view:'text',textFormat:kind==='text'?'plain':'structured',...options});
+      if (document?.id!==id||document.revision!==revision||source.revision!==revision) throw new Error(local(['文档已更改，请重新导出','The document changed. Export again.']));
+      const skipped=list(content.skipped).map(row=>number(row.page));
+      const issues=list(content.unresolved).map(row=>number(row.page));
+      const partial=content.complete!==true;
+      if (partial) {
+        const detail=[...new Set([...skipped,...issues])].slice(0,20).join(', ');
+        app.alert(local([`部分文字或定位未解析。请查看结构化结果，涉及页码 ${detail}`,
+          `Some text or positions were unresolved. Check the structured export for pages ${detail}.`]));
+      }
+      const tail=(options.pageNumbers?'-pages':'')+(partial?'-partial':'');
+      suffix=tail+(kind==='structured'?'.json':'.txt');
+      if(kind==='structured') body=new Blob([JSON.stringify(content)],{type:'application/json'});
+      else {
+        const byPage=new Map(list(content.pages).map(page=>[number(page.page),text(page.text)]));
+        const values=(content.selected as number[]).map(page=>byPage.get(page)??local([`[第 ${page} 页无法读取]`,`[Page ${page} unreadable]`]));
+        body=new Blob([values.join('\n\n')],{type:'text/plain'});
+      }
+    } else {
+      body=new Blob([text((await get({ view: kind, ...options })).content.xfdf)],{type:'application/xfdf'});
+      suffix=kind==='annotation-data'?'-annotations.xfdf':'.xfdf';
+    }
     const url = URL.createObjectURL(body);
     const link = element('a');
     link.href = url;
-    link.download = filename + (kind === 'text' ? options.pageNumbers ? '-pages.txt' : '.txt'
-      : kind === 'annotation-data' ? '-annotations.xfdf' : '.xfdf');
+    link.download = filename + suffix;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
@@ -5115,7 +5228,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       cancel.throwIfAborted();
       if (original.document.revision !== result.document.revision) throw new Error(local(['请重新选择 PDF 清理项目', 'Choose the PDF cleanup items again']));
       const bytes = Uint8Array.from(atob(text(result.content.base64)), char => char.charCodeAt(0));
+      const coverage=obj(result.content.coverage);
+      if (coverage.verified!==true) throw new Error(local(['未能核实清理副本','Could not verify the cleaned copy']));
       downloadOfficeAsset(new Blob([bytes], { type: 'application/pdf' }), filename);
+      const counts=[coverage.checked,coverage.handled,coverage.retained,coverage.uncovered].map(list=>Array.isArray(list)?list.length:0);
+      app.alert(local([
+        `副本已重开核实。已检查 ${counts[0]} 类，处理 ${counts[1]} 类，保留 ${counts[2]} 类，范围外 ${counts[3]} 类。`,
+        `Reopened the copy. Checked ${counts[0]} categories, processed ${counts[1]}, retained ${counts[2]}, outside scope ${counts[3]}.`,
+      ]));
     });
   }
 
@@ -5186,7 +5306,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function pdfPrintPaperSizes(content:Fields):PdfPrintSource['sizes'] {
     const labels=new Map(list(content.pageLabels).map(label=>[number(label.pageNumber),text(label.label)]));
-    return list(content.pageSizes).map((size,index)=>({width:number(size.width),height:number(size.height),label:labels.get(index+1)}));
+    return list(content.pageSizes).map((size,index)=>{
+      const unit=number(size.userUnit)||1;
+      const rotated=number(size.rotation)%180!==0;
+      const boxes:Record<string,{width:number;height:number}>={};
+      for(const key of ['mediaBox','bleedBox','trimBox','artBox']){
+        const rect=size[key];
+        if(!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isFinite)) continue;
+        const w=(rect[2]-rect[0])*unit,h=(rect[3]-rect[1])*unit;
+        if(w>0 && h>0)boxes[key]=rotated?{width:h,height:w}:{width:w,height:h};
+      }
+      return {width:number(size.width),height:number(size.height),label:labels.get(index+1),boxes};
+    });
   }
   function choosePdfPrintFiles(receive: (files: PdfPrintSource[]) => void, signal: AbortSignal): void {
     const files: PdfPrintSource[] = [];
@@ -5195,31 +5326,40 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       async confirm(paths) {
         const selected: PdfPrintSource[] = [];
         for (const path of paths) {
-          if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
-          const entry = await app.api<View>('document.open', { ...scope, path, editor: Boolean(tab.localFile) }, signal);
-          if (entry.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
-          const source = { ...scope, id: entry.id };
-          const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean, printForms?:boolean) =>
-            app.api<{ document: View; content: Fields }>('document.preview', { ...source, page,
-              ...(printComments === undefined ? {} : { print: true, printComments, printForms }) }, requestSignal);
-          const initial = await getPage(1, signal);
-          const access = obj(initial.content.pdfAccess);
-          if (access.print === false)
-            throw new Error(entry.name + ' · ' + local(['当前 PDF 权限不允许打印。', 'The current PDF permissions restrict printing.']));
-          const sizes = pdfPrintPaperSizes(initial.content);
-          if (!sizes.length || sizes.some(size => size.width <= 0 || size.height <= 0)) throw new Error(app.tr('pdfPageUnavailable'));
-          const revision = initial.document.revision;
-          selected.push({ key: entry.id, name: entry.name, sizes,
-            async render(page, comments, cancellation, forms) {
-              const projection = await getPage(page, cancellation, comments, forms);
-              if (projection.document.revision !== revision)
-                throw new Error(entry.name + ' · ' + local(['文件已更改，请重新添加。', 'The file changed. Add it again.']));
-              return renderPdfPrintPage(app, projection.content, sizes[page - 1]!, access.printHigh === true, async resource => {
-                const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...source, resource }, cancellation);
-                return 'data:' + asset.mime + ';base64,' + asset.base64;
-              }, cancellation);
-            },
-          });
+          try {
+            if (!/\.pdf$/iu.test(path)) throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
+            const entry = await app.api<View>('document.open', { ...scope, path, editor: Boolean(tab.localFile) }, signal);
+            if (entry.format !== 'pdf') throw new Error(local(['请选择 PDF 文档', 'Choose PDF documents']));
+            const source = { ...scope, id: entry.id };
+            const getPage = (page: number, requestSignal: AbortSignal, printComments?: boolean, printForms?:boolean, printBox?:string) =>
+              app.api<{ document: View; content: Fields }>('document.preview', { ...source, page,
+                ...(printComments === undefined ? {} : { print: true, printComments, printForms, printBox }) }, requestSignal);
+            const initial = await getPage(1, signal);
+            const access = obj(initial.content.pdfAccess);
+            if (access.print === false)
+              throw new Error(entry.name + ' · ' + local(['当前 PDF 权限不允许打印。', 'The current PDF permissions restrict printing.']));
+            const sizes = pdfPrintPaperSizes(initial.content);
+            if (!sizes.length || sizes.some(size => size.width <= 0 || size.height <= 0)) throw new Error(app.tr('pdfPageUnavailable'));
+            const revision = initial.document.revision;
+            selected.push({ key: entry.id, name: entry.name, sizes,
+              async render(page, comments, cancellation, forms, area) {
+                const projection = await getPage(page, cancellation, comments, forms, area.box);
+                if (projection.document.revision !== revision)
+                  throw new Error(entry.name + ' · ' + local(['文件已更改，请重新添加。', 'The file changed. Add it again.']));
+                return renderPdfPrintPage(app, projection.content, area, access.printHigh === true, async resource => {
+                  const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...source, resource, revision }, cancellation);
+                  return 'data:' + asset.mime + ';base64,' + asset.base64;
+                }, cancellation);
+              },
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            selected.push({
+              key: 'blocked:' + path, name: path.split(/[\\/]/u).pop() || 'PDF', sizes: [],
+              failure: error instanceof Error ? error.message : String(error),
+              async render() { throw error },
+            });
+          }
         }
         files.splice(0, files.length, ...selected);
       },
@@ -5263,7 +5403,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     try {
       const preview = openPdfPrintPreview(name, pages, () => layout.print());
       const layout: ReturnType<typeof mountPdfPrintLayout> = mountPdfPrintLayout(app, preview, pages, name, sizes,
-        (page, comments, signal, forms) => reader.image(page, true, signal, comments, forms),
+        (page, comments, signal, forms, area) => reader.image(page, true, signal, comments, forms, area),
         { key: document.id, selectedPages:selected.length ? selected : [reader.location().page], choose: choosePdfPrintFiles });
       await preview.closed;
     } finally {
@@ -8973,7 +9113,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         renderPdfLayers(editable);
         mountPdfAttachments(pdfAttachments,list(snapshot.attachments),obj(obj(snapshot.catalogResources).collection),
           (filename,resource)=>app.act(async () => {
-            const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, controller.signal);
+            const asset = await app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource, revision:viewerRevision }, controller.signal);
+            controller.signal.throwIfAborted();
             const bytes = Uint8Array.from(atob(asset.base64), character => character.charCodeAt(0));
             const url = URL.createObjectURL(new Blob([bytes], { type: asset.mime }));
             const download = element('a');
@@ -8984,7 +9125,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }),closedPdfAttachmentFolders, {
             signal:controller.signal,
             load: async resource => {
-              const asset=await app.api<{ mime:string; base64:string }>('document.resource', {...scope,resource},controller.signal);
+              const asset=await app.api<{ mime:string; base64:string }>('document.resource', {...scope,resource,revision:viewerRevision},controller.signal);
               return asset.mime==='image/png' ? 'data:image/png;base64,'+asset.base64 : '';
             },
           });
@@ -9134,13 +9275,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           select: page => {
             if (page !== pdfTarget.page) { pdfTarget = { page }; scheduleRibbon() }
             pdf = page;
+            pdfQueue.focus(page);
             localStorage.setItem(savedPage, String(page));
           },
-          read: async (page, signal, print, layers, printComments, printForms) => {
+          read: async (page, signal, print, layers, printComments, printForms, assistive, printBox, prefetch) => {
             const result = await get({
-              page, ...(print ? { print: true, ...(printComments === false ? { printComments } : {}), ...(printForms===false ? {printForms} : {}) } : {}),
+              ...(assistive ? {view:'pdf-accessible-page'} : {}),
+              page, ...(print ? { print: true, ...(printBox?{printBox}:{}), ...(printComments === false ? { printComments } : {}), ...(printForms===false ? {printForms} : {}) } : {}),
               ...(layers ? { baseLayerConfig: false, layerVisibility: layers } : {}),
-            }, signal);
+            }, signal, prefetch?'prefetch':undefined);
             signal.throwIfAborted();
             const astRevision = obj(result.content.astRevision);
             if (result.document.revision !== viewerRevision || document?.revision !== viewerRevision ||

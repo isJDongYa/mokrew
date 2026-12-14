@@ -24,7 +24,7 @@ const { parsePdfDocumentModel, createPdfIncrementalUpdate } = await native('docu
 const { writePdfWithFullCrossReference } = await native('document/pdfIncrementalUpdate.js');
 const { inspectPdfSignatures } = await native('document/pdfSignatureInspection.js');
 const { pdfSignatureCoverage } = await native('document/pdfSignatureCoverage.js');
-const { derContents, legacyPdfSignatureContents } = await native('document/pdfSignatureAsn1.js');
+const { derContents, detachedPdfSignatureContents } = await native('document/pdfSignatureAsn1.js');
 const { pdfSigningTargets, signPdf } = await native('editing/pdfSigning.js');
 const { appendPdfDocumentTimestamp } = await native('editing/pdfDocumentTimestamp.js');
 const { maxPdfObjectNumber, pdfDict: d, pdfRef: ref, pdfName: n, pdfStream } = await native('editing/pdfSessionMutationValues.js');
@@ -40,7 +40,8 @@ const tsa = join(stampKeys, 'fixture-tsa.pem');
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const pdfDate = stamp => 'D:' + stamp.toISOString().slice(0, 19).replace(/[^0-9]/gu, '') + 'Z';
 const run = (program, args) => execFileSync(program, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
-const options = { trustAnchors: [readFileSync(root, 'utf8')] };
+const archiveRoot=mode.startsWith('verify') && process.env.MOKREW_TEST_ARCHIVE_CA || root;
+const options = { trustAnchors: [...new Set([archiveRoot,root].map(path=>readFileSync(path,'utf8')))] };
 const environmentBonds = { requireById: id => ({
   'mokrew.trait.environment.filesystem': { existsSync, readFileSync },
   'mokrew.trait.environment.module': { createRequire },
@@ -80,7 +81,7 @@ function pageSource({ version }) {
 function signatureRow(model, row) {
   const coverage = pdfSignatureCoverage(model, row.reference, row.byteRange);
   assert.ok(coverage);
-  const encoded = row.kind === 'usage-rights' ? legacyPdfSignatureContents(coverage.contents) : derContents(coverage.contents);
+  const encoded = row.kind === 'usage-rights' ? detachedPdfSignatureContents(coverage.contents) : derContents(coverage.contents);
   return { contents: coverage.contents, der: Buffer.from(encoded),
     covered: Buffer.concat([model.originalBytes.subarray(0, row.byteRange[1]),
       model.originalBytes.subarray(row.byteRange[2], coverage.end)]) };
@@ -203,16 +204,16 @@ async function raster(path, bytes, phase, pageOffset = 0, government = false) {
   return { echo: hash(actual), poppler: hash(reference) };
 }
 
-function checkIndependent(model, row, label) {
+function checkIndependent(model, row, label, trustRoot=archiveRoot) {
   const signed = signatureRow(model, row);
   const der = join(output, label + '.der');
   const input = join(output, label + '.covered');
   writeFileSync(der, signed.der);
   writeFileSync(input, signed.covered);
   if (row.kind === 'timestamp') {
-    run(openssl, ['ts', '-verify', '-token_in', '-in', der, '-data', input, '-CAfile', root]);
+    run(openssl, ['ts', '-verify', '-token_in', '-in', der, '-data', input, '-CAfile', trustRoot]);
   } else {
-    const trust = row.kind === 'usage-rights' ? ['-noverify'] : ['-CAfile', root, '-purpose', 'any'];
+    const trust = row.kind === 'usage-rights' ? ['-noverify'] : ['-CAfile', trustRoot, '-purpose', 'any'];
     run(openssl, ['cms', '-verify', '-binary', '-inform', 'DER', '-in', der, '-content', input, ...trust]);
   }
   return hash(signed.covered);
@@ -291,7 +292,7 @@ async function verifyEntry(item, endpoint) {
   assert.ok(reopenedRows.every(row => row.integrity === 'valid'));
   const reopened = join(output, item.file.replace('.pdf', '-native-reopened.pdf'));
   writeFileSync(reopened, nativeSaved);
-  const roundtrip = reopenedRows.map((row, i) => checkIndependent(after, row, item.version + '-' + (item.evidence ?? 'cert') + '-reopened-' + i));
+  const roundtrip = reopenedRows.map((row, i) => checkIndependent(after, row, item.version + '-' + (item.evidence ?? 'cert') + '-reopened-' + i,i===rows.length?root:archiveRoot));
   assert.deepEqual(roundtrip.slice(0, previous.length), previous);
   const expectedDigest = signatureRow(after, reopenedRows[2]);
   assert.equal(requests.at(-1), hash(expectedDigest.covered));
@@ -339,7 +340,7 @@ async function verifyReaderRights(file, digest, endpoint) {
   assert.equal(oldRight.trust, rights.trust);
   assert.equal(stamp.timestamp.status, 'trusted');
   assert.equal(checkIndependent(after, oldRight, file + '-reopened-rights'), originalScope);
-  checkIndependent(after, stamp, file + '-reopened-timestamp');
+  checkIndependent(after, stamp, file + '-reopened-timestamp',root);
   const { Fields: oldFields, ...oldForm } = before.resolve(before.catalog.entries.AcroForm).entries;
   const { Fields: newFields, ...newForm } = after.resolve(after.catalog.entries.AcroForm).entries;
   assert.deepEqual(before.resolve(oldForm.XFA), after.resolve(newForm.XFA));
@@ -387,7 +388,7 @@ try {
     pfx.fill(0);
     writeFileSync(join(fixtures, 'fixture-archive-root.pem'), readFileSync(root));
   } else {
-    assert.deepEqual(readFileSync(join(fixtures, 'fixture-archive-root.pem')), readFileSync(root));
+    assert.deepEqual(readFileSync(join(fixtures, 'fixture-archive-root.pem')), readFileSync(archiveRoot));
     const results = [];
     for (const entry of fixturesMeta) results.push(await verifyEntry(entry, endpoint));
     const official = join(fixtures, 'official-sources.json');

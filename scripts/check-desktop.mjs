@@ -465,12 +465,16 @@ try {
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
       pdfAst: ['./check-pdf-ast-desktop.mjs', 'pdfAstFixtures', 'checkPdfAstDesktop'],
+      pdfKeepText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfKeepTextDesktop'],
+      pdfFlowText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfFlowTextDesktop'],
       pdfDirectEdit: ['./check-pdf-direct-edit-desktop.mjs', 'pdfDirectEditFixtures', 'checkPdfDirectEditDesktop'],
+      pdfCoreInline: ['./check-pdf-inline-appearance-desktop.mjs', 'pdfInlineAppearanceFixtures', 'checkPdfCoreInlineDesktop'],
       pdfInlineAppearance: ['./check-pdf-inline-appearance-desktop.mjs', 'pdfInlineAppearanceFixtures', 'checkPdfInlineAppearanceDesktop'],
       pdfModeRouting: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfModeRoutingDesktop'],
       pdfClipboardRouting: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfClipboardRoutingDesktop'],
       pdfModeDrafts: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfModeDraftsDesktop'],
       pdfModeHover: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeHoverFixtures', 'checkPdfModeHoverDesktop'],
+      pdfCoreDesign: ['./check-pdf-form-validation-desktop.mjs','pdfCoreDesignFixtures','checkPdfCoreDesignDesktop'],
       pdfFormCalculations: ['./check-pdf-form-validation-desktop.mjs', 'pdfFormCalculationFixtures', 'checkPdfFormCalculationsDesktop'],
       pdfTextResize: ['./check-pdf-direct-edit-desktop.mjs', 'pdfTextResizeFixtures', 'checkPdfTextResizeDesktop'],
       pdfMixedStyleDraft: ['./check-pdf-inline-appearance-desktop.mjs', 'pdfInlineAppearanceFixtures', 'checkPdfMixedStyleDraftDesktop'],
@@ -486,6 +490,10 @@ try {
       pdfPageRotation: ['./check-pdf-page-rotation-desktop.mjs', 'pdfPageRotationFixtures', 'checkPdfPageRotationDesktop'],
       pdfPageCrop: ['./check-pdf-page-crop-desktop.mjs', 'pdfPageCropFixtures', 'checkPdfPageCropDesktop'],
       pdfSearch: ['./check-pdf-search-desktop.mjs', 'pdfSearchFixtures', 'checkPdfSearchDesktop'],
+      pdfCoreTextExport: ['./check-pdf-text-export-desktop.mjs','pdfCoreTextExportFixtures','checkPdfCoreTextExportDesktop'],
+      pdfCoreClean: ['./check-pdf-clean-scope-desktop.mjs','pdfCoreCleanFixtures','checkPdfCoreCleanDesktop'],
+      pdfCoreVision: ['./check-pdf-core-vision-desktop.mjs','pdfCoreVisionFixtures','checkPdfCoreVisionDesktop'],
+      pdfCoreOcrRange: ['./check-pdf-ocr-mixed-desktop.mjs','pdfCoreOcrRangeFixtures','checkPdfCoreOcrRangeDesktop'],
       pdfMixedOcr: ['./check-pdf-ocr-mixed-desktop.mjs', 'pdfMixedOcrFixtures', 'checkPdfMixedOcrDesktop'],
       pdfTextMarkup: ['./check-pdf-text-markup-desktop.mjs', 'pdfTextMarkupFixtures', 'checkPdfTextMarkupDesktop'],
       pdfFieldPlacement: ['./check-pdf-field-placement-desktop.mjs', 'pdfFieldPlacementFixtures', 'checkPdfFieldPlacementDesktop'],
@@ -502,6 +510,14 @@ try {
       pdfTextRotation: ['./check-pdf-text-rotation-desktop.mjs', 'pdfTextRotationFixtures', 'checkPdfTextRotationDesktop'],
       pdfLocale: ['./check-pdf-locale-desktop.mjs', 'pdfLocaleFixtures', 'checkPdfLocaleDesktop'],
       pdfStampGallery: ['./check-pdf-stamp-gallery-desktop.mjs', 'pdfStampGalleryFixtures', 'checkPdfStampGalleryDesktop'],
+      pdfCoreStartup: ['./check-pdf-core-fields-desktop.mjs', 'pdfCoreStartupFixtures', 'checkPdfCoreStartupDesktop'],
+      pdfCorePermissions: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfCorePermissionsFixtures', 'checkPdfCorePermissionsDesktop'],
+      pdfCoreFields: ['./check-pdf-core-fields-desktop.mjs', 'pdfCoreFieldsFixtures', 'checkPdfCoreFieldsDesktop'],
+      pdfCoreMatrices: ['./check-pdf-vector-objects-desktop.mjs','pdfFormObjectFixtures','checkPdfCoreMatricesDesktop'],
+      pdfCoreOblique: ['./check-pdf-core-oblique-desktop.mjs','pdfCoreObliqueFixtures','checkPdfCoreObliqueDesktop'],
+      pdfCoreMasks: ['./check-pdf-core-oblique-desktop.mjs','pdfCoreMasksFixtures','checkPdfCoreMasksDesktop'],
+      pdfCoreTableEdges: ['./check-pdf-core-table-edges-desktop.mjs','pdfCoreTableEdgesFixtures','checkPdfCoreTableEdgesDesktop'],
+      pdfCoreTables: ['./check-pdf-core-fields-desktop.mjs', 'pdfCoreTablesFixtures', 'checkPdfCoreTablesDesktop'],
       pdfFormValidation: ['./check-pdf-form-validation-desktop.mjs', 'pdfFormValidationFixtures', 'checkPdfFormValidationDesktop'],
       pdfPolygon: ['./check-pdf-polygon-desktop.mjs', 'pdfPolygonFixtures', 'checkPdfPolygonDesktop'],
       pdfTextGroup: ['./check-pdf-text-group-desktop.mjs', 'pdfTextGroupFixtures', 'checkPdfTextGroupDesktop'],
@@ -515,16 +531,34 @@ try {
       stationery: ['./check-pdf-stationery-desktop.mjs', 'pdfStationeryFixtures', 'checkPdfStationeryDesktop'],
       pageSurfaces: ['./check-pdf-page-surfaces-desktop.mjs', 'pdfPageSurfaceFixtures', 'checkPdfPageSurfacesDesktop'],
       nativeControls: ['./check-pdf-native-controls-desktop.mjs', 'pdfNativeControlFixtures', 'checkPdfNativeControlsDesktop'],
+      pdfNestedImage: ['./check-pdf-picture-edit-desktop.mjs', 'pdfNestedImageFixtures', 'checkPdfNestedImageDesktop'],
       pictureEdit: ['./check-pdf-picture-edit-desktop.mjs', 'pdfPictureEditFixtures', 'checkPdfPictureEditDesktop'],
       pdfInPlacePictureEditing: ['./check-pdf-picture-edit-desktop.mjs', 'pdfPictureEditFixtures', 'checkPdfInPlacePictureEditingDesktop'],
       pdfWorkbench: ['./check-pdf-workbench-desktop.mjs', 'pdfWorkbenchFixtures', 'checkPdfWorkbenchDesktop'],
       pdfOutputForms: ['./check-pdf-print-layout-desktop.mjs','pdfOutputFormsFixtures','checkPdfOutputFormsDesktop'],
+      pdfCoreCoordinates: ['./check-pdf-core-coordinates-desktop.mjs', 'pdfCoreCoordinatesFixtures', 'checkPdfCoreCoordinatesDesktop'],
+      pdfCoreAppearances: ['./check-pdf-core-appearances-desktop.mjs', 'pdfCoreAppearanceFixtures', 'checkPdfCoreAppearancesDesktop'],
+      pdfCoreTaggedCopy: ['./check-pdf-page-import-desktop.mjs','pdfCoreTaggedCopyFixtures','checkPdfCoreTaggedCopyDesktop'],
+      pdfCoreReplacement: ['./check-pdf-page-import-desktop.mjs','pdfCoreReplacementFixtures','checkPdfCoreReplacementDesktop'],
+      pdfCorePages: ['./check-pdf-core-pages-desktop.mjs', 'pdfCorePagesFixtures', 'checkPdfCorePagesDesktop'],
+      pdfCoreReading: ['./check-pdf-core-reading-desktop.mjs', 'pdfCoreReadingFixtures', 'checkPdfCoreReadingDesktop'],
+      pdfCoreLineMetrics: ['./check-pdf-core-lines-desktop.mjs', 'pdfCoreLineFixtures', 'checkPdfCoreLineMetricsDesktop'],
+      pdfCoreFallback: ['./check-pdf-core-metrics-desktop.mjs', 'pdfCoreMissingFixtures', 'checkPdfCoreFallbackDesktop'],
+      pdfCoreClearance: ['./check-pdf-core-metrics-desktop.mjs', 'pdfCoreClearanceFixtures', 'checkPdfCoreClearanceDesktop'],
+      pdfCoreMissing: ['./check-pdf-core-metrics-desktop.mjs', 'pdfCoreMissingFixtures', 'checkPdfCoreMissingDesktop'],
+      pdfCoreGlyphRanges: ['./check-pdf-core-metrics-desktop.mjs', 'pdfCoreGlyphRangesFixtures', 'checkPdfCoreGlyphRangesDesktop'],
+      pdfCorePublic: ['./check-pdf-core-public-desktop.mjs','pdfCorePublicFixtures','checkPdfCorePublicDesktop'],
+      pdfCorePublicHoldout: ['./check-pdf-core-public-desktop.mjs','pdfCorePublicHoldoutFixtures','checkPdfCorePublicHoldoutDesktop'],
+      pdfCoreBoxes: ['./check-pdf-core-boxes-desktop.mjs','pdfCoreBoxesFixtures','checkPdfCoreBoxesDesktop'],
+      pdfCorePaper: ['./check-pdf-core-paper-desktop.mjs', 'pdfCorePaperFixtures', 'checkPdfCorePaperDesktop'],
+      pdfCorePrint: ['./check-pdf-print-layout-desktop.mjs', 'pdfCorePrintFixtures', 'checkPdfCorePrintDesktop'],
       pdfPrintLayout: ['./check-pdf-print-layout-desktop.mjs', 'pdfPrintLayoutFixtures', 'checkPdfPrintLayoutDesktop'],
       pdfBatchPrint: ['./check-pdf-batch-print-desktop.mjs', 'pdfBatchPrintFixtures', 'checkPdfBatchPrintDesktop'],
       pdfPrinter: ['./check-pdf-printer-desktop.mjs', 'pdfPrinterFixtures', 'checkPdfPrinterDesktop'],
       pdfCertificate: ['./check-pdf-certificate-desktop.mjs', 'pdfCertificateFixtures', 'checkPdfCertificateDesktop'],
       pdfCertificateSeed: ['./check-pdf-signed-revision-desktop.mjs', 'pdfCertificateSeedFixtures', 'checkPdfCertificateSeedDesktop'],
       pdfExplicitSigningPolicy: ['./check-pdf-signed-revision-desktop.mjs', 'pdfExplicitSigningPolicyFixtures', 'checkPdfExplicitSigningPolicyDesktop'],
+      pdfCoreFlatten: ['./check-pdf-page-copies-desktop.mjs','pdfCoreFlattenFixtures','checkPdfCoreFlattenDesktop'],
       pageCopies: ['./check-pdf-page-copies-desktop.mjs', 'pdfPageCopyFixtures', 'checkPdfPageCopiesDesktop'],
       pdfDrafts: ['./check-pdf-drafts-desktop.mjs', 'pdfDraftFixtures', 'checkPdfDraftsDesktop'],
       pdfSessionDraft: ['./check-pdf-drafts-desktop.mjs', 'pdfDraftFixtures', 'checkPdfSessionDraftDesktop'],
@@ -549,7 +583,10 @@ try {
       pdfClipboard: ['./check-pdf-translation-desktop.mjs', 'pdfClipboardFixtures', 'checkPdfClipboardDesktop'],
       pdfFindReplace: ['./check-pdf-translation-desktop.mjs', 'pdfFindReplaceFixtures', 'checkPdfFindReplaceDesktop'],
       pdfTextStyle: ['./check-pdf-text-style-desktop.mjs', 'pdfTextStyleFixtures', 'checkPdfTextStyleDesktop'],
+      pdfCoreStandard: ['./check-pdf-core-standard-desktop.mjs','pdfCoreStandardFixtures','checkPdfCoreStandardDesktop'],
+      pdfCoreShaping: ['./check-pdf-core-shaping-desktop.mjs','pdfCoreShapingFixtures','checkPdfCoreShapingDesktop'],
       pdfEmbeddedFont: ['./check-pdf-embedded-font-desktop.mjs', 'pdfEmbeddedFontFixtures', 'checkPdfEmbeddedFontDesktop'],
+      pdfCoreParagraphs: ['./check-pdf-text-block-layout-desktop.mjs', 'pdfCoreParagraphsFixtures', 'checkPdfCoreParagraphsDesktop'],
       pdfTextBlock: ['./check-pdf-text-block-layout-desktop.mjs', 'pdfTextBlockFixtures', 'checkPdfTextBlockDesktop'],
       pdfFormatBrush: ['./check-pdf-format-brush-desktop.mjs', 'pdfFormatBrushFixtures', 'checkPdfFormatBrushDesktop'],
       pdfImageTransform: ['./check-pdf-image-transform-desktop.mjs', 'pdfImageTransformFixtures', 'checkPdfImageTransformDesktop'],
@@ -598,8 +635,13 @@ try {
       pdfClassic3dNodes: ['./check-pdf-classic-3d-desktop.mjs', 'pdfClassic3dNodeFixtures', 'checkPdfClassic3dNodeDesktop'],
       pdfClassic3dAnimation: ['./check-pdf-classic-3d-desktop.mjs', 'pdfClassic3dAnimationFixtures', 'checkPdfClassic3dAnimationDesktop'],
       pdfClassic3dGeoreference: ['./check-pdf-classic-3d-desktop.mjs', 'pdfClassic3dGeoreferenceFixtures', 'checkPdfClassic3dGeoreferenceDesktop'],
+      pdfCoreAlignment: ['./check-pdf-core-alignment-desktop.mjs','pdfCoreAlignmentFixtures','checkPdfCoreAlignmentDesktop'],
+      pdfCoreVertical: ['./check-pdf-core-vertical-desktop.mjs','pdfCoreVerticalFixtures','checkPdfCoreVerticalDesktop'],
+      pdfCoreQueue: ['./check-pdf-queue-desktop.mjs','pdfCoreQueueFixtures','checkPdfCoreQueueDesktop'],
+      pdfCoreSlides: ['./check-pdf-pptx-conversion-desktop.mjs','pdfCoreSlideFixtures','checkPdfCoreSlidesDesktop'],
       pdfPptxConversion: ['./check-pdf-pptx-conversion-desktop.mjs', 'pdfPptxConversionFixtures', 'checkPdfPptxConversionDesktop'],
       pdfXlsxConversion: ['./check-pdf-xlsx-conversion-desktop.mjs', 'pdfXlsxConversionFixtures', 'checkPdfXlsxConversionDesktop'],
+      pdfCoreWord: ['./check-pdf-docx-conversion-desktop.mjs','pdfCoreWordFixtures','checkPdfCoreWordDesktop'],
       pdfDocxConversion: ['./check-pdf-docx-conversion-desktop.mjs', 'pdfDocxConversionFixtures', 'checkPdfDocxConversionDesktop'],
       pdfLinkedContents: ['./check-pdf-linked-contents-desktop.mjs', 'pdfLinkedContentsFixtures', 'checkPdfLinkedContentsDesktop'],
       pdfHistoricalEngineering: ['./check-pdf-historical-engineering-desktop.mjs', 'pdfHistoricalEngineeringFixtures', 'checkPdfHistoricalEngineeringDesktop'],
@@ -618,6 +660,7 @@ try {
       accessibleReading: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfAccessibleReadingDesktop'],
       pdfNativeAccessibility: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfNativeAccessibilityDesktop'],
       pdfVoiceOver: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfVoiceOverDesktop'],
+      pdfCoreTileSwitch: ['./check-pdf-raster-tiles-desktop.mjs', 'pdfCoreTileSwitchFixtures', 'checkPdfCoreTileSwitchDesktop'],
       rasterTiles: ['./check-pdf-raster-tiles-desktop.mjs', 'pdfRasterTileFixtures', 'checkPdfRasterTilesDesktop'],
       pathHit: ['./check-pdf-path-hit-desktop.mjs', 'pdfPathHitFixtures', 'checkPdfPathHitDesktop'],
       annexQ: ['./check-pdf-annex-q-desktop.mjs', 'pdfAnnexQFixtures', 'checkPdfAnnexQDesktop'],
@@ -1138,6 +1181,15 @@ try {
     await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'saved file reopened in the reader');
   };
 
+  const homeFor = async id => {
+    const create='[data-workspace="'+id+'"] .tree-create';
+    if (!await evaluate('Boolean('+ui(create)+')')) await rail('sessions');
+    await hit('return to the workspace home',create);
+    await until(()=>evaluate('document.querySelector(".session-workspace-select")?.value === '+JSON.stringify(id)),
+      'select the expected home workspace');
+  };
+  const selectChat = id => evaluate(`document.querySelector(${JSON.stringify('[data-session="' + id + '"] .tree-label')}).click()`);
+  const rail = view => evaluate(`document.querySelector(${JSON.stringify('#activity [data-rail-view="' + view + '"]')}).click()`);
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
   const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
@@ -1151,7 +1203,7 @@ try {
     for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, workspace,
-      firstChat, secondChat, debugHttp: http });
+      firstChat, secondChat, rail, selectChat, homeFor, debugHttp: http });
   } else {
     await checkWorkbench();
   }
@@ -1184,7 +1236,6 @@ try {
   })()`);
   assert.equal(await singleTreeToolbar(), true, 'the session tree starts directly below its single toolbar');
   const groupLabel = id => evaluate(`document.querySelector(${JSON.stringify('.workspace-row[data-workspace="' + id + '"] .tree-label')}).textContent`);
-  const selectChat = id => evaluate(`document.querySelector(${JSON.stringify('[data-session="' + id + '"] .tree-label')}).click()`);
   const permissionButton = '.composer-permission';
   const currentPermission = () => evaluate(ui(permissionButton) + '?.dataset.mode');
   const setPermission = async (label, mode) => {
@@ -1299,7 +1350,6 @@ try {
   await selectChat(firstChat.id);
   assert.deepEqual(await evaluate('[...document.querySelectorAll(".composer-attachment")].map(chip => chip.dataset.hint).sort()'), texts);
   await evaluate('document.querySelectorAll(".composer-attachment > button:last-child").forEach(control => control.click())');
-  const rail = view => evaluate(`document.querySelector(${JSON.stringify('#activity [data-rail-view="' + view + '"]')}).click()`);
   const dockWindow = dock => evaluate(`document.querySelector(${JSON.stringify('.dock[data-dock="' + dock + '"]')})?.dataset.window`);
   await rail('files');
   assert.equal(await dockWindow(1), 'files');
@@ -1487,11 +1537,6 @@ try {
   await evaluate(`${terminalHeader}.querySelector('.terminal-tab .tab-close').click()`);
   await until(() => !terminalFor(firstChat.id), 'closing the terminal tab removes it from its chat');
 
-  const homeFor = async id => {
-    if (await dockWindow(1) !== 'sessions') await rail('sessions');
-    await evaluate(`document.querySelector(${JSON.stringify('[data-workspace="' + id + '"] .tree-create')}).click()`);
-    assert.equal(await evaluate('document.querySelector(".session-workspace-select").value'), id);
-  };
   const defaultId = host.runtime.snapshot().defaultWorkspaceId;
   await homeFor(workspace.id);
   await host.runtime.dispatch('template.save', { id: 'review-prompt', name: '代码审查', category: '开发',
@@ -8263,6 +8308,13 @@ try {
         'clear the temporary OCR outline on a different active page');
       await mouseClick(correction);
       await until(()=>evaluate(`Boolean(${ui('.pdf-stage[data-page="2"] .pdf-ocr-region')})`),'restore the OCR range from the retained result');
+      const footer='Inspection file NP-020 / Standard intake record';
+      for (const [number,expected] of [[1,['Calibration marker OCR-DELTA-20',footer]],[2,['校准编号 ROTATED-PIER-20',footer]]]) {
+        const selector=card(number)+' input[aria-label="已核对金额或编号"]';
+        const disputed=await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}),e=>e.parentElement.nextElementSibling.querySelector('textarea').value)`);
+        assert.deepEqual(disputed,expected);
+        await evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).forEach(e=>e.click())`);
+      }
       await hit('write corrected text into the native PDF', scanButton('写入可搜索文字层'));
       const id = await activeDocument();
       const search = async query => (await host.runtime.dispatch('document.preview',{id, view:'search', query})).content.matches;
@@ -8519,6 +8571,18 @@ try {
       await until(() => evaluate('Boolean(' + ui(areaOverlay) + '?.getClientRects().length)'), 'show the current PDF revision mark on the page');
       await choose(1,115,326);
       const before = await status();
+      const documentService=host.runtime.tree.startById('mokrew.documents');
+      const committed=async()=>{
+        const entry=documentService.get(id);
+        const provider=await documentService.engine(entry);
+        const content=await provider.project(id,{view:'pdf-agent-ast',selector:{scope:'text',page:1}});
+        assert.ok(content.items.some(row=>row.text.includes('HARBOR PRIVATE ALPHA')));
+        const annotations=await provider.project(id,{view:'pdf-agent-ast',selector:{scope:'annotations',page:1}});
+        assert.ok(annotations.items.some(row=>row.annotation.id===area.id));
+        return structuredClone({cursor:entry.cursor,cleanCursor:entry.cleanCursor,revision:entry.revision,
+          version:entry.version,path:entry.path,history:documentService.history(entry),content,annotations});
+      };
+      const beforeAppearance=await committed();
       await hit('preview redaction on the temporary rendered page', control('预览遮盖外观')).catch(async error => {
         const state = await evaluate(`({
           status: ${ui('.pdf-selection-status')}?.textContent,
@@ -8547,6 +8611,10 @@ try {
       assert.deepEqual(readFileSync(join(project,name)), original);
       await shot('checklist-pdf-redaction-appearance');
       await hit('close the temporary preview', dialog + ' ' + control('关闭预览'));
+      await until(()=>evaluate('!'+ui(dialog)), 'temporary redaction view is dismissed');
+      assert.deepEqual(await committed(),beforeAppearance);
+      assert.deepEqual(readFileSync(join(project,name)),original);
+      console.log('Verified PDF-K-192 dismissed redaction preview preserves current text and annotation AST, both cursors, history, source path and bytes.');
       passed('PDF-E223');
 
       await home();
@@ -9611,6 +9679,8 @@ try {
           const dialog='dialog.pdf-image-output[open]';
           await until(()=>evaluate('Boolean('+ui(dialog+' img[src]')+')'),'show the actual rendered output preview');
           await valueOf(dialog+' input[aria-label="分辨率 (dpi)"]','108');
+          await valueOf(dialog+' select[aria-label="页面背景"]','transparent');
+          await valueOf(dialog+' select[aria-label="输出颜色"]','gray');
           await valueOf(dialog+' input[aria-label="左裁剪 (pt)"]','10');
           await valueOf(dialog+' select[aria-label="顺时针旋转"]','180');
           await hit('hide document annotations on exported pages',dialog+' input[aria-label="真实批注"]');
@@ -9670,6 +9740,17 @@ try {
         const png = Buffer.from(bytes);
         assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
         assert.equal(png.readUInt32BE(png.indexOf(Buffer.from('pHYs'))+4),Math.round(108/.0254));
+        const {createCanvas,loadImage}=await import('@napi-rs/canvas');
+        const img=await loadImage(png);
+        const ctx=createCanvas(img.width,img.height).getContext('2d');
+        ctx.drawImage(img,0,0);
+        const pixels=ctx.getImageData(0,0,img.width,img.height).data;
+        let ink=0;
+        for(let i=0;i<pixels.length;i+=4) {
+          if (pixels[i]!==pixels[i+1]||pixels[i]!==pixels[i+2]) assert.fail('expected grayscale output');
+          if (pixels[i]<200&&pixels[i+3]>128) ink++;
+        }
+        assert.ok(ink>500);
         assert.equal(png.readUInt32BE(16),Math.ceil(revised[0].width*1.5)-15);
         assert.ok(png.readUInt32BE(16) > png.readUInt32BE(20), 'each exported page shows its saved rotation');
       }

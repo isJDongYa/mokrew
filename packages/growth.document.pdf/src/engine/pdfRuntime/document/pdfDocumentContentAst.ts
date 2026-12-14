@@ -51,7 +51,10 @@ type ContentLineage = {
   nextGeneration: number;
   nextOperation: number;
   nextDirectStream: number;
-  parsed: WeakMap<object, Map<string, ContentAst>>;
+  directIds: WeakMap<object, string>;
+  parsed: Map<object, {key:string; ast:ContentAst; bytes:number}>;
+  bytes:number;
+  evicted:number;
 };
 type ModelContents = {
   lineage: ContentLineage;
@@ -70,11 +73,31 @@ type ContentSource = {
 const modelContents = new WeakMap<RefModel, ModelContents>();
 const contentSources = new WeakMap<ContentAst, ContentSource>();
 
+const maxContentEntries=128;
+const maxContentBytes=32*1024*1024;
+
+export function pdfContentCacheUsage(model:RefModel) {
+  const {lineage,edited}=getModelContents(model);
+  return {entries:lineage.parsed.size,estimatedBytes:lineage.bytes,evicted:lineage.evicted,
+    editedStreams:edited.size,maxEntries:maxContentEntries,maxBytes:maxContentBytes};
+}
+
+// Only the original decoded programs are replaceable. The edited programs and
+// their byte origins are part of the immutable history, even after eviction.
+export function evictPdfContentCache(model:RefModel) {
+  const contents=getModelContents(model);
+  const {lineage}=contents;
+  lineage.parsed.clear();
+  lineage.bytes=0;
+  contents.refs=undefined;
+}
+
 function getModelContents(model: RefModel): ModelContents {
   let contents = modelContents.get(model);
   if (!contents) {
     contents = {
-      lineage: { nextGeneration: 0, nextOperation: 0, nextDirectStream: 0, parsed: new WeakMap() },
+      lineage: { nextGeneration:0, nextOperation:0, nextDirectStream:0, directIds:new WeakMap(),
+        parsed:new Map(), bytes:0, evicted:0 },
       generations: new Map(),
       edited: new Map(),
     };
@@ -153,6 +176,16 @@ export function inheritPdfDocumentContentStreams(model: RefModel, next: RefModel
   modelContents.set(next, { lineage, generations: nextGenerations, edited: nextEdited });
 }
 
+// Generations and edits use copy-on-write. Restoring a checkpoint must not
+// reassign node IDs, re-run command code, or retain an old object index.
+export function capturePdfContentHistory(model: RefModel) {
+  const {lineage, generations, edited}=getModelContents(model);
+  return (fresh:RefModel)=>{
+    if (modelContents.has(fresh) || Object.isFrozen(fresh)) throw new Error('PDF 历史只能恢复到新的文档模型');
+    modelContents.set(fresh,{lineage,generations,edited});
+  };
+}
+
 export function readEditedPdfContentStreams(model: RefModel) {
   return new Map(getModelContents(model).edited);
 }
@@ -220,7 +253,14 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
   });
   let ast: ContentAst;
   try {
-    source.decoded = decodePdfEmbeddedStreamData(model.objects, stream);
+    // Some writers emit a zero-byte Flate content stream for a blank page.
+    // Only accept this exact representation, without changing general Flate
+    // handling for truncated payloads, images, embedded files or predictors.
+    const {Length,Filter,DecodeParms,DP}=stream.dict.entries;
+    const filter=Filter as {kind?:string;value?:string}|undefined;
+    const empty=Length===0 && stream.data.length===0 && filter?.kind==='name' &&
+      filter.value==='FlateDecode' && DecodeParms===undefined && DP===undefined;
+    source.decoded = empty ? Buffer.alloc(0) : decodePdfEmbeddedStreamData(model.objects, stream);
     const parsed = parsePdfContentStreamAst(source.decoded);
     let leadingStart = 0;
     const nodes = parsed.nodes.map((operation: OperationInput, index: number) => {
@@ -229,9 +269,12 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
       leadingStart = node.sourceSpan.end;
       return node;
     });
+    const diagnostics = contentDiagnostics(nodes);
+    // Keep the parsed prefix inspectable. Without an EI boundary we cannot
+    // establish which remaining bytes are instructions and which are pixels.
+    const opaque = diagnostics.some((item:Diagnostic)=>item.code==='pdf-content.incomplete-inline-image');
     ast = Object.freeze({
-      ...parsed, kind: 'content-stream', ref, meta, nodes: Object.freeze(nodes), opaque: false,
-      diagnostics: contentDiagnostics(nodes),
+      ...parsed, kind: 'content-stream', ref, meta, nodes: Object.freeze(nodes), opaque, diagnostics,
     });
   } catch (error) {
     const offset = error instanceof Error && 'offset' in error && typeof error.offset === 'number' ? error.offset : undefined;
@@ -264,19 +307,30 @@ export function readPdfDocumentContentStreamAst(model: RefModel, stream: PdfStre
   if (edited) return contentCompatibilityView(edited, compatibilityDepth);
   const generations = contents.generations;
   const lineage = contents.lineage;
-  let cached = lineage.parsed.get(stream);
-  if (!cached) {
-    cached = new Map();
-    lineage.parsed.set(stream, cached);
-  }
+  const cached=lineage.parsed.get(stream);
   const sourceKey = resolved ? `${key}:${generations.get(key!) ?? 0}` : 'direct';
-  let ast = cached.get(sourceKey);
-  if (!ast) {
-    const nodeId = resolved
-      ? `pdf:content:${resolved.objectNumber}:${resolved.generationNumber}:${generations.get(key!) ?? 0}`
-      : `pdf:content:direct:${++lineage.nextDirectStream}`;
-    ast = decodeContentAst(model, stream, resolved, nodeId, lineage);
-    cached.set(sourceKey, ast);
+  if (cached) {
+    lineage.parsed.delete(stream);
+    if (cached.key===sourceKey) {
+      lineage.parsed.set(stream,cached);
+      return contentCompatibilityView(cached.ast,compatibilityDepth);
+    }
+    lineage.bytes-=cached.bytes;
+  }
+  const nodeId=resolved ? `pdf:content:${resolved.objectNumber}:${resolved.generationNumber}:${generations.get(key!) ?? 0}`
+    : lineage.directIds.get(stream) ?? `pdf:content:direct:${++lineage.nextDirectStream}`;
+  if (!resolved) lineage.directIds.set(stream,nodeId);
+  const ast=decodeContentAst(model,stream,resolved,nodeId,lineage);
+  const bytes=ast.sourceLength+ast.nodes.length*192;
+  if (bytes<=maxContentBytes) {
+    lineage.parsed.set(stream,{key:sourceKey,ast,bytes});
+    lineage.bytes+=bytes;
+    while (lineage.parsed.size>maxContentEntries || lineage.bytes>maxContentBytes) {
+      const oldest=lineage.parsed.keys().next().value!;
+      lineage.bytes-=lineage.parsed.get(oldest)!.bytes;
+      lineage.parsed.delete(oldest);
+      lineage.evicted++;
+    }
   }
   return contentCompatibilityView(ast, compatibilityDepth);
 }

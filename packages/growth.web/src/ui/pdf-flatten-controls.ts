@@ -4,10 +4,10 @@ import type { Fields } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number,
-  copyFields?: (fieldIds:string[])=>Promise<void>) {
+  copyFields?: (fieldIds:string[],includeLinkBorder?:boolean)=>Promise<void>) {
   const { tools } = view;
   const fields = kind === 'fields';
-  const title = tools.label(copyFields ? ['导出字段扁平化副本','Export flattened form copy']
+  const title = tools.label(copyFields && !fields ? ['导出批注扁平化副本','Export flattened annotation copy'] : copyFields ? ['导出字段扁平化副本','Export flattened form copy']
     : fields ? ['展平字段', 'Flatten fields'] : ['展平批注', 'Flatten annotations']);
   return tools.action([title, title], 'layers', anchor => {
     const panel = element('div', 'menu form-popover');
@@ -28,6 +28,13 @@ export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fi
       choices.append(label);
       return input;
     });
+    const border=element('input');
+    border.type='checkbox';
+    if(!fields&&targets.some(item=>item.subtype==='Link')){
+      const frame=element('label','office-flatten-option');
+      frame.append(border,element('span','',tools.label(['将链接边框一起画进页面','Include link borders on the page'])));
+      choices.append(frame);
+    }
     const submit = element('button', 'primary-button', tools.label(copyFields ? ['导出副本','Export copy'] : ['展平', 'Flatten']));
     submit.type = 'submit';
     submit.disabled = true;
@@ -40,9 +47,9 @@ export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fi
       submit.disabled = true;
       tools.app.act(async () => {
         try {
-          if (copyFields) await copyFields(picked);
+          if (copyFields) await copyFields(picked,border.checked);
           else await tools.dispatch(fields ? { operation: 'flattenFields', fieldIds: picked }
-            : { operation: 'flattenAnnotations', pageNumber, annotationIds: picked });
+            : { operation: 'flattenAnnotations', pageNumber, annotationIds: picked,includeLinkBorder:border.checked });
           if (panel.isConnected) tools.app.popups.close();
         } finally { submit.disabled = false }
       });

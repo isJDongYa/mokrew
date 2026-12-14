@@ -221,7 +221,8 @@
         "version": 1,
         "interaction": "call",
         "operations": [
-          "createBlankPdf"
+          "createBlankPdf",
+          "createPdfFromTemplate"
         ]
       },
       "optional": true

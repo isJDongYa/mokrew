@@ -132,6 +132,11 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
         if (Array.isArray(actions)) row(properties, caption, actions.filter(action => typeof action === 'string').join(', '), 'rights-' + group);
       }
     }
+    const offline=signature.offlineVerification as Fields|undefined;
+    if (offline?.time==='missing') row(properties,['可信时间','Trusted time'],
+      local(['缺少可验证的时间证据，签名声明时间未经核实','No trusted time evidence. The declared time is unverified.']),'time-evidence');
+    if (offline?.revocationNow==='unknown' && !(signature.validationEvidence as Fields|undefined)?.current)
+      row(properties,['证书吊销状态','Certificate revocation'],local(['离线材料不足，状态未知','Unknown due to insufficient offline evidence']),'offline-revocation');
     if (signature.timestamp && typeof signature.timestamp === 'object') {
       const timestamp = signature.timestamp as Fields;
       const state = timestampLabels[stringValue(timestamp.status)];

@@ -11,7 +11,13 @@ const btn = label => 'button[aria-label=' + JSON.stringify(label) + ']';
 const canvas = page => `.pdf-stage[data-page="${page}"]:not([hidden]) canvas.pdf-page`;
 const blue = [19,93,195], orange = [237,142,52], green = [45,157,87], plum = [155,36,143], clear = [98,202,232];
 
-export async function checkPdfPictureEditDesktop(context) {
+const nestedFile='pdf-core-mokrew-k132-nested-shared-20261214-4b9f.pdf';
+export const pdfNestedImageFixtures=[nestedFile,replacement];
+export const checkPdfNestedImageDesktop=context=>exercisePictureEdit(context,nestedFile,true);
+export const checkPdfPictureEditDesktop=context=>exercisePictureEdit(context,pdf,false);
+
+async function exercisePictureEdit(context,pdf,nested) {
+  const width=nested?360:520,height=nested?240:370;
   const { host, activeDocument, openOffice, saveDocument, reopenSavedOffice, evaluate, until, shot, passed, hit,
     valueOf, resize, project, savedChecklistSamples, ui, waitForForm, call } = context;
   const path = join(project,pdf);
@@ -19,7 +25,7 @@ export async function checkPdfPictureEditDesktop(context) {
   const native = async page => (await host.runtime.dispatch('document.preview',{ id:await activeDocument(), page })).content.pages[0];
   const position = (page,x,y) => evaluate(`(() => {
     const area = ${ui(canvas(page))}?.getBoundingClientRect();
-    return area && { x: area.left + area.width * ${x/520}, y: area.top + area.height * ${1-y/370} };
+    return area && { x: area.left + area.width * ${x/width}, y: area.top + area.height * ${1-y/height} };
   })()`);
   const clickPoint = async (page,x,y) => {
     const where = await until(() => position(page,x,y), 'render the paper for actual image selection');
@@ -32,7 +38,7 @@ export async function checkPdfPictureEditDesktop(context) {
   const sample = (page,x,y) => evaluate(`(() => {
     const node = ${ui(canvas(page))};
     if (!node?.width || !node.height) return;
-    const value = node.getContext('2d').getImageData(Math.floor(node.width * ${x/520}),Math.floor(node.height * ${1-y/370}),1,1).data;
+    const value = node.getContext('2d').getImageData(Math.floor(node.width * ${x/width}),Math.floor(node.height * ${1-y/height}),1,1).data;
     return [value[0],value[1],value[2]].map(n => Math.round((n * value[3] + 255*(255-value[3]))/255));
   })()`);
   const color = (page,x,y,wanted) => until(async () => {
@@ -71,6 +77,55 @@ export async function checkPdfPictureEditDesktop(context) {
   await openOffice(pdf,canvas(1));
   const reader = '.document-reading-controls:not([hidden])';
   await hit('fit the entire first plate',reader + ' ' + btn('适应整页'));
+  if (nested) {
+    const red=[255,0,0],white=[255,255,255];
+    await color(1,200,120,red);
+    await hit('enter editing mode','button.document-mode[aria-label="编辑"]');
+    await tab('编辑');
+    await clickPoint(1,249,120);
+    await until(()=>evaluate(ui('.pdf-selection-status:not([hidden])')+'?.textContent !== "图片"'),'the clipped area cannot select the image');
+    await pickImage(200,120);
+    const id=await activeDocument();
+    const get=()=>host.runtime.dispatch('document.status',{id});
+    const initial=await get();
+    const refs=async page=>(await native(page)).images.map(i=>i.resourceId.split(':').slice(1,3).join(' '));
+    assert.deepEqual(await refs(1),['7 0','7 0','8 0']);
+    await action('替换图片');
+    await choose(replacement);
+    const apply='.pdf-image-replacement[open] button[aria-label="应用图片替换"]:enabled';
+    await until(()=>evaluate('Boolean('+ui(apply)+')'),'preview through the selected nested invocation');
+    assert.deepEqual(await get(),initial);
+    assert.deepEqual(readFileSync(path),before);
+    await shot('nested-replacement-preview');
+    await hit('confirm the selected nested image replacement',apply);
+    await until(async()=>(await get()).revision>initial.revision,'one committed AST transaction');
+    const verify=async()=>{
+      await color(1,200,120,green);
+      await color(1,240,120,plum);
+      await color(1,50,120,red);
+      await color(1,249,120,white);
+      await color(1,20,20,[0,255,0]);
+      assert.deepEqual(await refs(2),['7 0']);
+    };
+    await verify();
+    const changed=await refs(1);
+    assert.notEqual(changed[1],'7 0');
+    assert.deepEqual([changed[0],changed[2]],['7 0','8 0']);
+    await hit('undo nested image replacement','.office-quick-actions '+btn('撤销')+':enabled');
+    await color(1,200,120,red);
+    assert.deepEqual(await refs(1),['7 0','7 0','8 0']);
+    await hit('redo nested image replacement','.office-quick-actions '+btn('重做')+':enabled');
+    await verify();
+    await saveDocument();
+    assert.deepEqual(readFileSync(path).subarray(0,before.length),before);
+    await reopenSavedOffice(pdf,canvas(1));
+    await verify();
+    assert.deepEqual(await refs(1),changed);
+    await shot('nested-replacement-reopened');
+    if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'nested-reopened.pdf'));
+    passed('PDF-K-005 PDF-K-064 PDF-K-132');
+    return;
+  }
   await color(1,70,210,blue);
   await color(1,270,210,blue);
   await hit('enter PDF editing','button.document-mode[aria-label="编辑"]');

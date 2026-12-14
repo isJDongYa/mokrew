@@ -193,8 +193,19 @@ export async function exportSlidePrintPdf(name: string, pages: readonly Printabl
 
 export async function exportPdfPrintLayout(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
   if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('PDF print layout is unavailable.');
-  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'pdf');
-  if (!signal.aborted) downloadPrintedFile(name.replace(/\.pdf$/iu, '') + '-print.pdf', 'application/pdf', new Uint8Array(bytes));
+  const start = performance.now();
+  const bytes = await withPrintPages(name, pages, signal, async () => {
+    const mounted = performance.now();
+    performance.measure('mokrew.pdf.print.mount', { start, end: mounted, detail: { pages: pages.length } });
+    signal.throwIfAborted();
+    const data = await window.mokrew!.wordPrintPdf();
+    performance.measure('mokrew.pdf.print.encode', { start: mounted, detail: { bytes: data.byteLength } });
+    return data;
+  }, 'pdf');
+  if (signal.aborted) return;
+  const publish = performance.now();
+  downloadPrintedFile(name.replace(/\.pdf$/iu, '') + '-print.pdf', 'application/pdf', new Uint8Array(bytes));
+  performance.measure('mokrew.pdf.print.publish', { start: publish, detail: { bytes: bytes.byteLength } });
 }
 
 export async function exportSheetSelectionImage(name: string, range: string, page: PrintablePage, signal: AbortSignal,

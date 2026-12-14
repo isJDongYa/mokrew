@@ -4,19 +4,46 @@ import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/do
 export const xfdfNamespace = 'http://ns.adobe.com/xfdf/';
 export const xfdfChildren = (node, name) => childOoxmlElements(node, xfdfNamespace, name);
 
-export function parsePdfXfdfRoot(bytes) {
+function identifiers(model) {
+    const raw=model?.resolve(model.trailer?.entries.ID);
+    return Array.isArray(raw)?raw.slice(0,2).map(id=>typeof id==='string'?Buffer.from(id,'latin1').toString('hex'):undefined):[];
+}
+
+export function pdfExchangeIds(model) {
+    const [original,modified]=identifiers(model);
+    if(!original||!modified)return '';
+    return '  <ids original="'+original+'" modified="'+modified+'"/>\n';
+}
+
+export function validatePdfExchangeIds(model,values) {
+    if(!model || !values.length)return;
+    const target=identifiers(model);
+    for(const [index,value] of values.entries()){
+        if(value===undefined&&index===1)continue;
+        if(!value || !/^(?:[a-f0-9]{2})+$/iu.test(value)||value.toLowerCase()!==target[index])
+            throw new Error(index===0?'交换文件的原始文档标识不匹配。':'交换文件对应的文档版本已变化。');
+    }
+}
+
+export function parsePdfXfdfRoot(bytes,model?:unknown) {
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
         : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
     const xml = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    const declared=xml.match(/^\s*<\?xml\s[^?]*\bencoding\s*=\s*['"]([^'"]+)['"]/iu)?.[1]?.toLowerCase();
+    if(declared && declared!==encoding && !(declared==='utf-16'&&encoding.startsWith('utf-16')))
+        throw new TypeError('XFDF 编码声明与实际字节不一致。');
     const document = parseOoxmlXml(xml, 'XFDF', { maxSourceCharacters: 8_000_000, maxDepth: 48 });
     if (document.children.some(node => node.kind === 'doctype')) throw new TypeError('XFDF document type declarations are not supported');
     const root = xfdfChildren(document, 'xfdf')[0];
     if (!root) throw new TypeError('The file does not contain an XFDF document');
+    const ids=xfdfChildren(root,'ids');
+    if(ids.length>1)throw new TypeError('XFDF 文档标识重复。');
+    if(ids.length)validatePdfExchangeIds(model,['original','modified'].map(key=>getOoxmlAttribute(ids[0],'',key)));
     return root;
 }
 
-export function parsePdfXfdfFields(bytes) {
-    const root = parsePdfXfdfRoot(bytes);
+export function parsePdfXfdfFields(bytes,model) {
+    const root = parsePdfXfdfRoot(bytes,model);
     const children = xfdfChildren;
     const fields = new Map();
     function visit(node, parents) {
@@ -44,7 +71,7 @@ export function escapePdfXfdfText(text, attribute = false) {
     return attribute ? value.replace(/"/gu, '&quot;').replace(/\n/gu, '&#10;').replace(/\t/gu, '&#9;') : value;
 }
 
-export function serializePdfXfdfFields(fields) {
+export function serializePdfXfdfFields(fields,model) {
     const escapeXml = escapePdfXfdfText;
     const root = new Map();
     for (const field of fields) {
@@ -69,5 +96,5 @@ export function serializePdfXfdfFields(fields) {
             return `${indent}<field name="${escapeXml(name, true)}">${values}${children ? '\n' + children + '\n' + indent : ''}</field>`;
         }).join('\n');
     }
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="${xfdfNamespace}" xml:space="preserve">\n  <fields>\n${elements(root, '    ')}\n  </fields>\n</xfdf>\n`;
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="${xfdfNamespace}" xml:space="preserve">\n${pdfExchangeIds(model)}  <fields>\n${elements(root, '    ')}\n  </fields>\n</xfdf>\n`;
 }

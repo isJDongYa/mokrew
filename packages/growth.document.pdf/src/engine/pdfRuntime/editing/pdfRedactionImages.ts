@@ -19,7 +19,7 @@ const selectionError = () => new Error('The selected samples also appear in a sh
 const key = ref => isPdfRef(ref) ? objectKey(ref.objectNumber,ref.generationNumber) : '';
 const maxPixels = 24_000_000;
 const box = [0,0,1,1];
-const prohibited = ['Alternates','OC','StructParent','Metadata','OPI','AF','ID','PieceInfo'];
+const prohibited = ['StructParent','Metadata','OPI','AF','ID','PieceInfo'];
 
 function inverse([a,b,c,d,x,y]) {
     const det = a*d-b*c;
@@ -98,6 +98,8 @@ function decodeSamples(stream, entries, codecs, components, width, height, depth
 function decodeLayout(model, stream, uses, role) {
     const entries=stream.dict.entries;
     const read=label=>model.resolve(entries[label]);
+    const oc=read('OC');
+    if (entries.OC!==undefined && (!isPdfDict(oc) || !['OCG','OCMD'].includes(pdfNameValue(oc.entries.Type)))) throw formatError();
     if (prohibited.some(label=>read(label)!==undefined) || read('Interpolate')===true || read('F')!==undefined
         || read('FFilter')!==undefined || read('FDecodeParms')!==undefined
         || read('SMaskInData') && read('SMaskInData')!==0) throw formatError();
@@ -155,7 +157,7 @@ function decodeLayout(model, stream, uses, role) {
         const target=stencil?1:0;
         if (mapping[1]===target) fill=255;
     }
-    if (role && (read('SMask')!==undefined || read('Mask')!==undefined)) throw formatError();
+    if (role && (read('SMask')!==undefined || read('Mask')!==undefined || entries.Alternates!==undefined)) throw formatError();
     return { width,height,depth,stride,components,fill,entries,encoded };
 }
 
@@ -260,16 +262,8 @@ export function preparePdfImageRedaction(model, pages, marksByPage) {
         if (totalPixels>maxPixels) throw formatError();
         changes.push({ ref,value:rewriteImage(layout,rasterPlan(layout,group,!kind,sizes)) });
     };
-    for (const [target,group] of candidates) {
-        const selected=group.find(use=>use.selections.length);
-        if (!selected) continue;
-        const ref=selected.ref;
-        if (!isPdfRef(ref) || model.objects.get(key(ref))?.value!==target || group.some(use=>key(use.ref)!==key(ref))) throw imageOwnershipError();
-        assertOwner(target);
-        for (const use of group) use.inverse ??= inverse(use.matrix);
-        update(ref,target,group,undefined);
-        images+=1;
-        verified.set(key(ref),group);
+    const alternatives=new Map();
+    const collectMasks=(target,group)=> {
         for (const [entry,kind] of [['SMask','soft'],['Mask','stencil']]) {
             const source=target.dict.entries[entry];
             const child=model.resolve(source);
@@ -282,13 +276,48 @@ export function preparePdfImageRedaction(model, pages, marksByPage) {
             association.sizes.push(['Width','Height'].map(field=>model.resolve(target.dict.entries[field])));
             masks.set(child,association);
         }
+    };
+    for (const [target,group] of candidates) {
+        const selected=group.find(use=>use.selections.length);
+        if (!selected) continue;
+        const ref=selected.ref;
+        if (!isPdfRef(ref) || model.objects.get(key(ref))?.value!==target || group.some(use=>key(use.ref)!==key(ref))) throw imageOwnershipError();
+        assertOwner(target);
+        for (const use of group) use.inverse ??= inverse(use.matrix);
+        update(ref,target,group,undefined);
+        images+=1;
+        verified.set(key(ref),group);
+        collectMasks(target,group);
+        if (target.dict.entries.Alternates===undefined) continue;
+        const variants=model.resolve(target.dict.entries.Alternates);
+        if (!Array.isArray(variants) || variants.length>128) throw formatError();
+        for (const raw of variants) {
+            const item=model.resolve(raw);
+            const variantRef=item?.entries?.Image;
+            const variant=model.resolve(variantRef);
+            if (!isPdfDict(item) || !isPdfRef(variantRef) || !isPdfStream(variant) || variant===target ||
+                pdfNameValue(variant.dict.entries.Subtype)!=='Image' || variant.dict.entries.Alternates!==undefined ||
+                model.objects.get(key(variantRef))?.value!==variant) throw formatError();
+            const association=alternatives.get(variant) ?? {ref:variantRef,parents:new Set(),group:[]};
+            if (key(variantRef)!==key(association.ref)) throw imageOwnershipError();
+            if (!association.parents.has(target.dict)) {
+                association.parents.add(target.dict);
+                association.group.push(...group);
+            }
+            alternatives.set(variant,association);
+        }
+    }
+    for (const [variant,{ref,parents,group}] of alternatives) {
+        assertOwner(variant,undefined,parents);
+        update(ref,variant,group,undefined);
+        collectMasks(variant,group);
     }
     for (const [target,{ ref,kind,group,parents,sizes }] of masks) {
         assertOwner(target,parents);
         update(ref,target,group,kind,sizes);
     }
     return {
-        changes, images, masks:masks.size,
+        changes, images, masks:masks.size, alternates:alternatives.size,
         matches(page,ref,ctm) {
             const group=verified.get(key(ref));
             if (!group) return undefined;

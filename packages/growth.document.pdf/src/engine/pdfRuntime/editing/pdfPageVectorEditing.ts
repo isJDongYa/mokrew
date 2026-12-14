@@ -1,3 +1,5 @@
+import { localObjectMatrix, objectMatrix } from '../geometry/pdfObjectMatrix.js';
+import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
 import { pdfVectorShapeKey } from '../content/pdfPathHitGeometry.js';
 import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
@@ -17,12 +19,15 @@ type VectorShape = Region & {
 type VectorTarget = {
     streamObjectNumber: number;
     streamGenerationNumber: number;
+    clip?:boolean;
+    nodeId?:string;
     startOperatorIndex: number;
     operatorIndex: number;
     start: number;
     end: number;
 };
-type VectorOutline = { pageNumber: number; target: VectorTarget; strokeColor: Rgb; strokeWidth: number };
+type VectorOutline = { pageNumber: number; target: VectorTarget; strokeColor: Rgb; strokeWidth: number;
+    dash?:number[];phase?:number;fillColor?:Rgb;fillRule?:'nonzero'|'evenodd' };
 type VectorOrder = { pageNumber: number; target: VectorTarget; order: 'front' | 'back' };
 type VectorSelection = Pick<VectorOutline, 'pageNumber' | 'target'>;
 type PdfDocument = ReturnType<typeof parsePdfDocumentModel>;
@@ -133,7 +138,7 @@ export function writePdfPageVectors({ model, entries, commands, nextRef, addObje
     entries.Contents = contents.length === 1 ? contents[0] : contents;
 }
 
-function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSelection) {
+function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSelection, clip=false) {
     const page = model.getPages()[pageNumber - 1];
     if (!page || !isPdfRef(page.pageRef) || !target) throw new RangeError('PDF vector edit requires a page and path target');
     const raw = page.dict.entries.Contents;
@@ -148,20 +153,24 @@ function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSe
     const ast = readPdfDocumentContentStreamAst(model, stream, { ref: reference });
     const { nodes } = ast;
     const { startOperatorIndex: first, operatorIndex: last, start, end } = target;
-    const geometry = nodes.slice(first, last);
+    const clipOp=nodes[last-1];
+    if(clip && (!target.clip || !clipOp || !['W','W*'].includes(clipOp.operator) ||
+      nodes[last]?.operator!=='n' || target.nodeId!==nodes[last]?.meta?.nodeId))
+        throw new Error('无法安全单独修改此剪裁路径。');
+    const geometry = nodes.slice(first, clip?last-1:last);
     const begin = nodes[first];
     const paint = nodes[last];
     if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 0 || last <= first
         || !begin || !paint || !['m', 're'].includes(begin.operator) || pathOperators.has(nodes[first - 1]?.operator ?? '')
         || !geometry.every((node: { operator: string; operandError?: string }) => pathOperators.has(node.operator) && !node.operandError)
-        || !paintOperators.has(paint.operator) || paint.operandError || begin.sourceSpan.start !== start || paint.sourceSpan.end !== end) {
+        || !geometry.length || !clip&&!paintOperators.has(paint.operator) || paint.operandError || begin.sourceSpan.start !== start || paint.sourceSpan.end !== end) {
         throw new RangeError('PDF vector path is stale or does not identify one contiguous painting operation');
     }
     return { page, raw, contents, reference, stream, ast, nodes, first, last, geometry, paint };
 }
 
-function replaceVectorPath(model: PdfDocument, path: ReturnType<typeof selectedVectorPath>, nodes: Parameters<typeof replacePdfContentStreamAstNodes>[1]) {
-    const { page, raw, reference, ast } = path;
+function requirePageOwnedVector(model: PdfDocument, path: ReturnType<typeof selectedVectorPath>) {
+    const { page, raw, reference } = path;
     const pageKey = objectKey(page.pageRef.objectNumber, page.pageRef.generationNumber);
     const owners = new Set([pageKey]);
     if (isPdfRef(raw) && Array.isArray(model.resolve(raw))) {
@@ -172,6 +181,17 @@ function replaceVectorPath(model: PdfDocument, path: ReturnType<typeof selectedV
     if (incoming.some((owner: {fromKey: string}) => !owners.has(owner.fromKey))) {
         throw new Error('PDF vector edits require a page-owned stream');
     }
+}
+export function inspectPdfVectorTarget(model: PdfDocument, command: VectorSelection) {
+    const path=selectedVectorPath(model,command);
+    requirePageOwnedVector(model,path);
+    const vertices=path.geometry.length<=96&&path.geometry.every(n=>['m','l','c','h'].includes(n.operator));
+    try { independentVectorPath(model,command); return {independent:true,vertices} }
+    catch { return {independent:false,vertices} }
+}
+function replaceVectorPath(model: PdfDocument, path: ReturnType<typeof selectedVectorPath>, nodes: Parameters<typeof replacePdfContentStreamAstNodes>[1]) {
+    requirePageOwnedVector(model,path);
+    const { reference, ast }=path;
     return { objects: [], contentStreams: [{ ref: reference, ast: replacePdfContentStreamAstNodes(ast, nodes) }] };
 }
 
@@ -185,11 +205,18 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
     validateStrokeWidth(command.strokeWidth);
     const selected = selectedVectorPath(model, command);
     const { nodes, first, last, geometry, paint } = selected;
-    const previous = nodes.slice(Math.max(first - 4, 0), first).map((node: { operator: string }) => node.operator).join(' ');
-    const earlierSave = nodes[first - 4];
-    const laterRestore = nodes[last + 1];
-    const reuse = earlierSave && laterRestore && previous === 'q RG w d' && laterRestore.operator === 'Q';
-    const converted = paint.operator === 'f*' ? 'B*' : ['f', 'F'].includes(paint.operator) ? 'B' : paint.operator;
+    const prefixSize=[5,4,3].find(size=>first>=size && nodes[last+1]?.operator==='Q' &&
+        /^q (?:rg )?RG w(?: d)?$/u.test(nodes.slice(first-size,first).map(n=>n.operator).join(' ')));
+    const previous=prefixSize?nodes.slice(first-prefixSize,first):[];
+    const {dash,phase=0,fillColor,fillRule}=command;
+    if(dash!==undefined && (!Array.isArray(dash)||dash.length>128 || dash.some(v=>!Number.isFinite(v)||v<0||v>14400)
+      ||dash.length>0&&!dash.some(Boolean)) || !Number.isFinite(phase)||phase<0||phase>14400)
+        throw new RangeError('无效虚线长度或起始相位。');
+    if(fillColor!==undefined && !isRgb(fillColor) || fillRule!==undefined && !['evenodd','nonzero'].includes(fillRule))
+        throw new RangeError('无效填充颜色或填充规则。');
+    const fill=fillColor!==undefined||fillRule!==undefined||!['S','s'].includes(paint.operator);
+    const even=fillRule!==undefined?fillRule==='evenodd':paint.operator.endsWith('*');
+    const converted=fill?(paint.operator.startsWith('b')||paint.operator==='s'?'b':'B')+(even?'*':''):paint.operator;
     const path: Parameters<typeof replacePdfContentStreamAstNodes>[1][number][] = [];
     let open = false;
     for (const node of geometry) {
@@ -199,18 +226,25 @@ export function planPdfVectorOutline(model: PdfDocument, command: VectorOutline)
         if (node.operator === 'h' || node.operator === 're') open = false;
     }
     if (converted !== paint.operator && open) path.push(operation('h'));
-    const prefix = [operation('q'), numeric(command.strokeColor, 'RG'), numeric([command.strokeWidth], 'w'), operation('d', [[], 0])];
-    const begin = reuse ? first - 4 : first;
-    const end = reuse ? last + 1 : last;
+    const previousDash=previous.find(n=>n.operator==='d');
+    const previousFill=previous.find(n=>n.operator==='rg');
+    const prefix = [operation('q'),...(fillColor?[numeric(fillColor,'rg')]:previousFill?[previousFill]:[]),
+      numeric(command.strokeColor, 'RG'),numeric([command.strokeWidth], 'w'),
+      ...(dash!==undefined?[operation('d',[dash,phase])]:previousDash?[previousDash]:[])];
+    const begin=first-previous.length;
+    const end=prefixSize?last+1:last;
     const replacement = [...prefix, ...path, { ...paint, operator: converted }, operation('Q')];
     return replaceVectorPath(model, selected, [...nodes.slice(0, begin), ...replacement, ...nodes.slice(end + 1)]);
 }
 
-const vectorStateOperators = new Set(['q', 'Q', 'rg', 'RG', 'w', 'd', 'BMC', 'BDC', 'EMC']);
+const vectorStateOperators = new Set(['q', 'Q', 'rg', 'RG', 'w', 'd', 'cm']);
 
 function independentVectorPath(model:PdfDocument,command:VectorSelection) {
     const path=selectedVectorPath(model,command);
     const {stream,nodes}=path;
+    if (path.page.dict.entries.Group!==undefined || stream.dict.entries.Group!==undefined || stream.dict.entries.OC!==undefined ||
+        nodes.some(node=>['BMC','BDC','EMC','W','W*','gs'].includes(node.operator)))
+        throw new Error('图形涉及透明度、剪裁或标记内容，不能独立调整层次或组合。');
     const operators: string[] = nodes.map((node: { operator: string }) => node.operator);
     if (!streamMarker(stream, pdfVectorShapeKey) || operators[0] !== 'q' || operators.at(-1) !== 'Q'
         || operators.filter(operator => paintOperators.has(operator)).length !== 1
@@ -227,10 +261,37 @@ function independentVectorPath(model:PdfDocument,command:VectorSelection) {
     return path;
 }
 
-export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection & {points:number[]}) {
-    const path=independentVectorPath(model,command);
+// A clipping path affects subsequent paints until the matching restore.
+export function inspectPdfClipImpact(model:PdfDocument,command:VectorSelection) {
+    const path=selectedVectorPath(model,command,true);
+    requirePageOwnedVector(model,path);
+    const affected:string[]=[];
+    let depth=0;
+    for(const node of path.nodes.slice(path.last+1)){
+        if(node.operator==='q')depth++;
+        if(node.operator==='Q' && --depth<0){
+            if(!affected.length)throw new Error('该剪裁没有可确认的后续绘制。');
+            return {affected,points:path.geometry.flatMap(n=>n.operands),operators:path.geometry.map(n=>n.operator)};
+        }
+        if(paintOperators.has(node.operator)||['Do','Tj','TJ',"'",'"','sh','BI'].includes(node.operator)){
+            if(!node.meta?.nodeId || affected.length>=1024)throw new Error('无法界定剪裁影响。');
+            affected.push(node.meta.nodeId);
+        }
+    }
+    throw new Error('剪裁影响超出当前内容流，请先检查整页。');
+}
+
+export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection & {points:number[];expectedAffected?:string[]}) {
+    const clip=command.target?.clip===true;
+    const path=selectedVectorPath(model,command,clip);
+    if(clip){
+        const {affected}=inspectPdfClipImpact(model,command);
+        if(!Array.isArray(command.expectedAffected)||affected.length!==command.expectedAffected.length ||
+            affected.some((id,i)=>id!==command.expectedAffected![i]))
+            throw new Error('请先核实剪裁影响的绘制节点 '+affected.join(', '));
+    }
     const {geometry,nodes,first,last}=path;
-    if (!geometry.every((node:{operator:string})=>['m','l','c','h'].includes(node.operator)) || geometry.length>96) {
+    if (!geometry.every((node:{operator:string})=>['m','l','c','h',...(clip?['re']:[])].includes(node.operator)) || geometry.length>96) {
         throw new TypeError('Only simple isolated PDF paths can edit vertices');
     }
     const {points}=command;
@@ -244,7 +305,20 @@ export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection 
         offset+=node.operands.length;
         return {...node,operands:points.slice(start,offset).map(value=>Number(value.toFixed(6)))};
     });
-    return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(last)]);
+    return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(clip?last-1:last)]);
+}
+
+export function planPdfTransformVectorShape(model:PdfDocument,command:VectorSelection & {pageTransform:number[]}) {
+    const path=selectedVectorPath(model,command);
+    const {nodes,first,last}=path;
+    const delta=localObjectMatrix(model,path.page,command.target,first,command.pageTransform);
+    const prior=nodes[first-1];
+    if (nodes[first-2]?.operator==='q' && prior?.operator==='cm' && nodes[last+1]?.operator==='Q') {
+        const operands=objectMatrix(multiplyPdfMatrix(objectMatrix(prior.operands),delta));
+        return replaceVectorPath(model,path,nodes.toSpliced(first-1,1,{...prior,operands}));
+    }
+    return replaceVectorPath(model,path,[...nodes.slice(0,first),operation('q'),operation('cm',delta),
+        ...nodes.slice(first,last+1),operation('Q'),...nodes.slice(last+1)]);
 }
 
 export function planPdfVectorMove(model:PdfDocument,command:VectorSelection & {dx:number;dy:number}) {
@@ -252,10 +326,11 @@ export function planPdfVectorMove(model:PdfDocument,command:VectorSelection & {d
     if (![dx,dy].every(n=>Number.isFinite(n) && Math.abs(n)<=14400)) throw new RangeError('PDF 图形位移无效。');
     const path=independentVectorPath(model,command);
     const {geometry,nodes,first,last}=path;
+    const local=localObjectMatrix(model,path.page,command.target,first,[1,0,0,1,dx,dy]);
     const replacement=geometry.map(node=>({...node,operands:node.operands.map((value,index)=>{
         if (typeof value!=='number') throw new TypeError('PDF 路径包含无效坐标。');
         if (node.operator==='re' && index>=2) return value;
-        return Number((value+(index%2 ? dy : dx)).toFixed(6));
+        return Number((value+local[4+index%2]!).toFixed(6));
     })}));
     return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(last)]);
 }

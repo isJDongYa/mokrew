@@ -214,7 +214,7 @@ export async function checkPdfFindReplaceDesktop(context) {
   const originalSource=join(project,findReplaceFixture);
   const initial=readFileSync(originalSource);
   const measure=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1}));
-  const seed='RED TIDE STAYS, RED TIDE FINAL';
+  const seed='RED TIDE, RED TIDE, RED TIDE';
   await resize(1530,970);
   await openOffice(findReplaceFixture,canvas);
   await hit('enter the native PDF editor','button.document-mode[aria-label="编辑"]');
@@ -229,20 +229,31 @@ export async function checkPdfFindReplaceDesktop(context) {
   await hit('open the individual PDF replacement preview',toolbar+' '+button('查找替换'));
   await valueOf(dialog+' input[aria-label="查找文字"]','RED TIDE');
   await valueOf(dialog+' input[aria-label="替换为"]','ACCEPTED');
-  await hit('preview three native text ranges',dialog+' '+button('预览替换范围'));
-  await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(dialog+' .pdf-find-replace-match')}).length===3`),'show each native occurrence in its own row');
+  await hit('preview four native text ranges',dialog+' '+button('预览替换范围'));
+  await until(()=>evaluate(`document.querySelectorAll(${JSON.stringify(dialog+' .pdf-find-replace-match')}).length===4`),'show each native occurrence in its own row');
   assert.equal((await measure()).document.revision,revision);
   assert.equal(await evaluate(`${ui(dialog+' '+button('替换已确认项目'))}?.disabled`),true);
   assert.deepEqual(await evaluate(`[...document.querySelectorAll(${JSON.stringify(dialog+' [data-pdf-replacement-value]')})]
-    .map(node=>node.textContent)`),Array(3).fill('替换为 · ACCEPTED'));
+    .map(node=>node.textContent)`),Array(4).fill('替换为 · ACCEPTED'));
   const matchRows=await evaluate(`[...document.querySelectorAll(${JSON.stringify(dialog+' .pdf-find-replace-match')})]
     .map(row=>({label:row.querySelector('input').getAttribute('aria-label'),before:row.querySelector('mark').previousSibling?.textContent,after:row.querySelector('mark').nextSibling?.textContent}))`);
-  const original=matchRows.find(row=>row.before==='UPPER ' && row.after===' LOWER');
-  const confirmed=matchRows.find(row=>row.before==='RED TIDE STAYS, ' && row.after===' FINAL');
-  assert.ok(original && confirmed,JSON.stringify(matchRows));
-  await hit('confirm the original occurrence',dialog+' input[aria-label='+JSON.stringify(original.label)+']');
-  await hit('confirm only the second occurrence within the newly written text',dialog+' input[aria-label='+JSON.stringify(confirmed.label)+']');
-  assert.equal(await evaluate(`${ui(dialog+' [role=status]')}?.textContent`),'2 / 3 项已确认');
+  const beforeOriginal='UPPER RED TIDE LOWER';
+  const order=matchRows.map(row=>row.before+'RED TIDE'+row.after);
+  assert.deepEqual([...order].sort(),[beforeOriginal,seed,seed,seed].sort());
+  const selected=[1,3];
+  const expected=text=>{
+    let i=0;
+    const occurrences=order.flatMap((t,index)=>t===text?[index]:[]);
+    return text.replaceAll('RED TIDE',()=>selected.includes(occurrences[i++])?'ACCEPTED':'RED TIDE');
+  };
+  const checkTexts=async changed=>{
+    const values=(await measure()).content.pages[0].textItems.map(item=>item.text);
+    return [seed,beforeOriginal].every(text=>values.includes(changed?expected(text):text));
+  };
+  assert.deepEqual(matchRows.filter((_,i)=>selected.includes(i)).map(r=>r.label),['确认第 2 项','确认第 4 项']);
+  for(const index of selected) await hit('confirm occurrence '+(index+1),dialog+' input[aria-label='+JSON.stringify(matchRows[index].label)+']');
+  assert.equal(await evaluate(`${ui(dialog+' [role=status]')}?.textContent`),'2 / 4 项已确认');
+  console.log('PDF-K-128',JSON.stringify({order,selected:[2,4],expected:[expected(beforeOriginal),expected(seed)]}));
   await shot('checklist-pdf-review-each-native-find-replacement');
   await valueOf(dialog+' input[aria-label="替换为"]',String.fromCodePoint(0x10fffd));
   await hit('exercise the native font encoding failure',dialog+' '+button('替换已确认项目'));
@@ -253,7 +264,7 @@ export async function checkPdfFindReplaceDesktop(context) {
   await valueOf(dialog+' input[aria-label="替换为"]','ACCEPTED');
   await hit('apply only the confirmed PDF matches',dialog+' '+button('替换已确认项目'));
   try {
-    await until(async()=>!await evaluate('Boolean('+ui(dialog)+')') && (await measure()).content.pages[0].textItems.some(item=>item.text==='RED TIDE STAYS, ACCEPTED FINAL'),
+    await until(async()=>!await evaluate('Boolean('+ui(dialog)+')') && await checkTexts(true),
       'preserve the unchecked occurrence while applying the two selected matches');
   } catch (error) {
     console.log('PDF replacement evidence',JSON.stringify({matchRows,texts:(await measure()).content.pages[0].textItems.map(item=>item.text),
@@ -261,15 +272,15 @@ export async function checkPdfFindReplaceDesktop(context) {
     throw error;
   }
   await hit('undo the whole replacement batch','.office-quick-actions button[aria-label="撤销"]:enabled');
-  await until(async()=> (await measure()).content.pages[0].textItems.some(item=>item.text===seed),'restore both confirmed native ranges in one undo');
+  await until(()=>checkTexts(false),'restore both confirmed native ranges in one undo');
   await hit('redo the whole replacement batch','.office-quick-actions button[aria-label="重做"]:enabled');
-  await until(async()=> (await measure()).content.pages[0].textItems.some(item=>item.text==='RED TIDE STAYS, ACCEPTED FINAL'),
+  await until(()=>checkTexts(true),
     'restore just the checked changes together');
   await saveDocument();
   assert.deepEqual(readFileSync(originalSource).subarray(0,initial.length),initial);
   await reopenSavedOffice(findReplaceFixture,canvas);
   const texts=(await measure()).content.pages[0].textItems.map(item=>item.text);
-  assert.ok(texts.includes('UPPER ACCEPTED LOWER') && texts.includes('RED TIDE STAYS, ACCEPTED FINAL'));
+  assert.ok(texts.includes(expected(beforeOriginal)) && texts.includes(expected(seed)));
   if(savedChecklistSamples){
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(originalSource,join(savedChecklistSamples,'pdf-50-confirmed-replacements-reopened.pdf'));

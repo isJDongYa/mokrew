@@ -22,7 +22,18 @@ function readUnsignedInteger(buffer, offset) {
     }
     return end === offset ? null : { value, end };
 }
+// Latin-1 has exactly one code unit per input byte. Share the same immutable
+// view throughout a graph walk, including indirect stream lengths. Creating a
+// new suffix for every xref entry otherwise copies quadratic amounts of data.
+export function createPdfIndirectObjectReader(buffer) {
+    let text;
+    return (offset,options={})=>readAt(buffer,offset,options,text ??= buffer.toString('latin1'));
+}
+
 export function parsePdfIndirectObjectAt(buffer, offset, options = {}) {
+    return readAt(buffer,offset,options);
+}
+function readAt(buffer,offset,options,text) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset >= buffer.length) return null;
     const first = readUnsignedInteger(buffer, skipPdfTrivia(buffer, offset));
     if (!first) return null;
@@ -39,10 +50,11 @@ export function parsePdfIndirectObjectAt(buffer, offset, options = {}) {
     }
     const contentStart = keyword + 'obj'.length;
     const valueStart = skipPdfTrivia(buffer, contentStart);
-    const parser = new PdfObjectParser(buffer.toString('latin1', valueStart), 0,
-        { baseOffset: valueStart, maxDepth: options.maxDepth, trackSource: options.trackSource });
+    const baseOffset=text===undefined ? valueStart : 0;
+    const parser = new PdfObjectParser(text ?? buffer.toString('latin1',valueStart), valueStart-baseOffset,
+        { baseOffset, maxDepth: options.maxDepth, trackSource: options.trackSource });
     const parsedValue = parser.readValue();
-    const valueEnd = valueStart + parser.position();
+    const valueEnd = baseOffset + parser.position();
     const streamKeywordOffset = skipPdfTrivia(buffer, valueEnd);
     const valueSpan = { startOffset: valueStart, endOffset: valueEnd };
     const syntaxSpan = { startOffset: contentStart, endOffset: streamKeywordOffset };

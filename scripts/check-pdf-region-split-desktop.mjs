@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 
@@ -35,6 +35,15 @@ export async function checkPdfRegionSplitDesktop(context) {
   await evaluate(`${ui('.form-popover form')}.requestSubmit()`);
   await waitForForm();
   await until(async()=>(await read(2)).pageCount===4,'create two independent native page trees in the expected sequence');
+  const cycle=async(before,after)=>{
+    for (const [history,count] of [['撤销',before],['重做',after]]) {
+      const sel='.office-quick-actions button[aria-label="'+history+'"]:enabled';
+      await until(()=>evaluate('Boolean('+ui(sel)+')'),'history is available for '+history);
+      await hit('page operations '+history,sel);
+      await until(async()=>(await read(2)).pageCount===count,'verify page count after '+history);
+    }
+  };
+  await cycle(3,4);
   await saveDocument();
   await reopenSavedOffice(fixture,canvas(1));
   const after=await Promise.all([2,3].map(async page=>(await read(page)).pages[0]));
@@ -61,5 +70,38 @@ export async function checkPdfRegionSplitDesktop(context) {
     await shot('checklist-pdf-region-split-reopened-'+number);
   }
   if (savedChecklistSamples) copyFileSync(source,join(savedChecklistSamples,'pdf-47-two-native-page-regions-reopened.pdf'));
+  await hit('edit split copy','button.document-mode[aria-label="编辑"]');
+  await hit('select left region','.office-nav [data-office-pdf-page="2"]');
+  await until(()=>evaluate(`Boolean(${ui('.office-nav [data-office-pdf-page="2"][aria-current="page"]')})`),'the left thumbnail is the active page');
+  await hit('return to page operations','.document-ribbon [role=tab][aria-label="页面"]');
+  await hit('stitch both halves','.document-ribbon button[aria-label="拼接页面"]');
+  const range=await evaluate(`${ui('.form-popover input[aria-label="拼接页码范围"]')}?.value`);
+  assert.equal(range,'2-3','active page '+await evaluate(`${ui('.office-nav [data-office-pdf-page][aria-current="page"]')}?.dataset.officePdfPage`)+' default range '+range);
+  await evaluate(`${ui('.form-popover form')}.requestSubmit()`);
+  await waitForForm();
+  await until(async()=>(await read(2)).pageCount===3,'both regions stitched');
+  await cycle(4,3);
+  await saveDocument();
+  await reopenSavedOffice(fixture,canvas(1));
+  const combined=(await read(2)).pages[0];
+  assert.deepEqual([combined.width,combined.height,combined.rotation],[description.width,description.height,0]);
+  const bitmap=await loadImage(raster(2,'pdf-47-stitched'));
+  assert.deepEqual([bitmap.width,bitmap.height],[whole.width,whole.height]);
+  const ctx=createCanvas(bitmap.width,bitmap.height).getContext('2d');
+  ctx.drawImage(bitmap,0,0);
+  const data=ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
+  let same=0;
+  for(let y=0;y<bitmap.height;y++) for(let x=0;x<bitmap.width;x++){
+    if(whole.sample(x,y).every((v,i)=>Math.abs(v-data[(y*bitmap.width+x)*4+i])<18))same++;
+  }
+  const fraction=same/(bitmap.width*bitmap.height);
+  console.log('stitched native visible area agreement',fraction);
+  assert.ok(fraction>.99);
+  writeFileSync(join(folder,'stitch.json'),JSON.stringify({before:description.cropBox,rotation:description.rotation,
+    parts:after.map(p=>p.cropBox),joined:combined.cropBox,agreement:fraction,pixels:bitmap.width*bitmap.height}));
+  await valueOf(pageInput,'2');
+  await until(()=>evaluate(`Boolean(${ui(canvas(2))}) && ${ui('.pdf-page-status')}?.textContent.includes('2 /')`),'paint stitched page');
+  await shot('checklist-pdf-region-stitched-reopened');
+  if(savedChecklistSamples)copyFileSync(source,join(savedChecklistSamples,'pdf-47-stitched-reopened.pdf'));
   passed('PDF-E115');
 }

@@ -16,7 +16,10 @@ export function composePdfPageText(textItems, visit) {
         if (!item.text) {
             continue;
         }
-        if (previous) {
+        const layout=item.layoutBreak;
+        const continuous=layout && previous?.layoutBreak?.group===layout.group && previous.layoutBreak.index+1===layout.index;
+        if (continuous) output+=layout.before;
+        else if (previous) {
             const lineThreshold = Math.max(2, Math.min(previous.height || 0, item.height || 0) * 0.6);
             const differentLine = Number.isInteger(previous.readingLine) && Number.isInteger(item.readingLine)
                 ? previous.readingLine!==item.readingLine : Math.abs(item.y-previous.y)>lineThreshold;
@@ -24,8 +27,10 @@ export function composePdfPageText(textItems, visit) {
                 output += '\n';
             } else if (item.spaceBefore) output += ' ';
         }
+        if(layout?.index===0)output+=layout.before;
         visit?.(item,index,output.length);
         output += item.text;
+        if(layout?.after)output+=layout.after;
         previous = item;
     }
     return visit ? output : output.trim();

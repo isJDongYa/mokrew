@@ -15,6 +15,7 @@ import { canAssociateWorkspace, defaultPromptId, errorText, named, now, optional
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
 import { referenceLabel, resourceReferenceIds, userPrompt } from '@mokrew/contracts/references';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
+import { documentFormat } from '@mokrew/contracts/file-format';
 import type { Documents } from '@mokrew/growth.documents/documents';
 import type { Template } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
@@ -1365,6 +1366,10 @@ export class Sessions {
       }
       const file = this.catalog.readSkillFile(id, path);
       const value = { id, path: file.path, version: versionOf(file.bytes) };
+      if(documentFormat(file.path,file.bytes)==='pdf') {
+        const resource=this.resources.create(file.path,file.bytes,this.toolkit.scope(context),'application/pdf');
+        return {ok:true,text:resource.name,value,resources:[resource.id]};
+      }
       try { return report(value, decoded(file.bytes).text) } catch {
         const resource = this.resources.create(file.path, file.bytes, this.toolkit.scope(context), mimeOf(file.path));
         return { ok: true, text: resource.name, value, resources: [resource.id] };

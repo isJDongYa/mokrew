@@ -105,6 +105,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         ...(typeof context.pageNumber === 'number' ? { pageNumber: context.pageNumber } : {}),
         ...(pageRef ? { pageRef: refSnapshot(pageRef) } : {}),
         subtype,
+        dictionaryKeys:Object.keys(annotation.entries).sort(),
         ...(annotationRef ? { canHaveReplies: true } : {}),
         ...(pdfAnnotationCanHavePopup(subtype) ? { canHavePopup: true } : {}),
     };

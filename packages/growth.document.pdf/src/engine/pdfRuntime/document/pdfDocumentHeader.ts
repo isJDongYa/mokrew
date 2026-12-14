@@ -76,6 +76,8 @@ export function extractPdfSyntax(document) {
     return {
         headerVersion: document.header.version,
         headerSpan: document.header.span,
+        versionSource:versionIsHigher(catalogVersion, document.header.version) ? 'catalog' : 'header',
+        ending:document.xref.ending,
         catalogVersion,
         effectiveVersion,
         extensions,

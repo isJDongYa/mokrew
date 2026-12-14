@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/geometry/pdfPageGeometry.mjs
+import { invertPdfMatrix,multiplyPdfMatrix } from './pdfGeometry.js';
+
 export function pdfPageBoxSize(box) {
     const [x1 = 0, y1 = 0, x2 = 612, y2 = 792] = box;
     return {
@@ -30,4 +32,28 @@ export function pdfPageUserSpaceTransform(page) {
 }
 function positiveUserUnit(value) {
     return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+export function pdfPageToUserTransform(page) {
+    const inverse=invertPdfMatrix(pdfPageUserSpaceTransform(page));
+    if (!inverse || !inverse.every(Number.isFinite)) throw new RangeError('PDF 页面坐标不可逆');
+    return inverse;
+}
+
+// A surface spans an exact page-space rectangle. Axes are measured at the
+// outer pixel edges, with y down. Width/height include device rounding.
+// Keep the region separate from CropBox (unrotated PDF user units).
+export function pdfPageSurfaceTransforms(page,width:number,height:number,region?:readonly number[],left=0,top=0) {
+    const viewport=pdfPageViewportSize(page);
+    const [x0,y0,x1,y1]=region??[0,0,viewport.width,viewport.height];
+    if (![x0,y0,x1,y1,width,height,left,top].every(Number.isFinite) || !(width>0 && height>0 && x1>x0 && y1>y0))
+        throw new RangeError('PDF 输出区域必须具有有效的宽度和高度');
+    const sx=width/(x1-x0), sy=height/(y1-y0);
+    const pageToSurface=[sx,0,0,-sy,left-x0*sx,top+y1*sy];
+    const userToSurface=multiplyPdfMatrix(pageToSurface,pdfPageUserSpaceTransform(page));
+    const surfaceToPage=invertPdfMatrix(pageToSurface);
+    const surfaceToUser=invertPdfMatrix(userToSurface);
+    if(!surfaceToPage || !surfaceToUser || !surfaceToUser.every(Number.isFinite) || !surfaceToPage.every(Number.isFinite))
+        throw new RangeError('PDF 输出表面坐标不可逆');
+    return {pageToSurface,surfaceToPage,userToSurface,surfaceToUser};
 }

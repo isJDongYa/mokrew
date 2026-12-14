@@ -6,12 +6,18 @@ import type { Caption } from './office-ribbon.js';
 import { pdfPageRange } from './pdf-ocr-panel.js';
 import type { Workbench } from './web.js';
 
-type PdfPaper = { width: number; height: number; label?: string };
+type PaperSize = { width:number; height:number };
+type PdfPaper = PaperSize & { label?: string; boxes?:Record<string,PaperSize> };
 type Preview = { dialog: HTMLDialogElement; toolbar: HTMLElement; sheets: HTMLElement; progress: HTMLElement;
   print: HTMLButtonElement; signal: AbortSignal };
-type Render = (page: number, comments: boolean, signal: AbortSignal, forms:boolean) => Promise<Blob>;
-export type PdfPrintSource = { key: string; name: string; sizes: PdfPaper[]; render: Render };
-type PrintFile=PdfPrintSource & {range:string};
+type Render = (page: number, comments: boolean, signal: AbortSignal, forms:boolean,area:PaperSize & {box:string}) => Promise<Blob>;
+export type PdfPrintSource = { key: string; name: string; sizes: PdfPaper[]; render: Render; failure?: string };
+type PrintFile=PdfPrintSource & {
+  range:string;
+  job?:AbortController;
+  state?:'waiting'|'rendering'|'ready'|'failed'|'cancelled';
+  issue?:string;
+};
 type Batch = { key:string; selectedPages:number[]; choose:(receive:(files:PdfPrintSource[])=>void,signal:AbortSignal)=>void };
 const pointsToCss = 4 / 3;
 const pagePaper = {
@@ -52,6 +58,12 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
   selectedOption.disabled=!batch?.selectedPages.length;
   rangeMode.append(new Option(local(['自定义','Custom']),'custom'),new Option(local(['全部页','All pages']),'all'),
     new Option(local(['奇数页','Odd pages']),'odd'),new Option(local(['偶数页','Even pages']),'even'),selectedOption);
+  const area=element('select','office-select');
+  area.setAttribute('aria-label',local(['打印页面框','Print page box']));
+  for(const [key,label] of [
+    ['cropBox',local(['裁切框','Crop box'])],['mediaBox',local(['媒体框','Media box'])],
+    ['bleedBox',local(['出血框','Bleed box'])],['trimBox',local(['成品框','Trim box'])],['artBox',local(['艺术框','Art box'])],
+  ] as const) area.add(new Option(label,key));
   const paper=element('select','office-select');
   paper.setAttribute('aria-label',local(['输出纸张','Output paper']));
   paper.append(new Option(local(['实际大小','Actual size']),'original'),new Option('A4','a4'),new Option('US Letter','letter'));
@@ -87,7 +99,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
   queue.setAttribute('aria-label',local(['批量打印文件','Batch print files']));
   queue.hidden=true;
   const reload=button(local(['应用打印范围和设置','Apply print range and settings']),()=>void load(),'refresh-cw');
-  const held: (HTMLButtonElement|HTMLInputElement|HTMLSelectElement)[]=[range,rangeMode,paper,orientation,scale,margin,comments,forms,reload,print];
+  const held: (HTMLButtonElement|HTMLInputElement|HTMLSelectElement)[]=[range,rangeMode,area,paper,orientation,scale,margin,comments,forms,reload,print];
   const printer = element('select', 'office-select pdf-print-device');
   printer.setAttribute('aria-label', local(['打印机', 'Printer']));
   printer.add(new Option(local(['系统打印对话框', 'System print dialog']), ''));
@@ -102,7 +114,22 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
   const printTitle = () => dialog.dataset.printTitle ?? name;
   const exportCopy=button(local(['导出打印版 PDF','Export print-ready PDF']),()=>app.act(() => runOutput(
     () => exportPdfPrintLayout(printTitle(),pages,signal))),'file-down');
+  const partial=element('label','pdf-print-comment-switch',local(['仅输出就绪文件','Print ready files only']));
+  const acceptPartial=input('','','checkbox');
+  acceptPartial.setAttribute('aria-label',partial.textContent!);
+  partial.prepend(acceptPartial);
+  partial.hidden=true;
+  toolbar.insertBefore(partial,progress);
+  held.push(acceptPartial);
+  const updateActions=()=>{
+    const ready=pages.length>0 && files.every(file=>file.state==='ready' ||
+      (acceptPartial.checked && (file.state==='failed' || file.state==='cancelled')));
+    print.disabled=!ready;
+    exportCopy.disabled=!ready || !window.mokrew?.wordPrintPdf;
+  };
+  acceptPartial.addEventListener('change',updateActions,{signal});
   async function runOutput(operation: () => Promise<unknown>): Promise<void> {
+    if (print.disabled || queue.inert) return;
     exportCopy.disabled=true;
     queue.inert=true;
     for(const control of held) control.disabled=true;
@@ -113,11 +140,11 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     finally {
       queue.inert=false;
       for(const control of held) control.disabled=false;
-      exportCopy.disabled=!window.mokrew?.wordPrintPdf || !pages.length;
+      updateActions();
     }
   }
   exportCopy.disabled=!window.mokrew?.wordPrintPdf;
-  for(const control of [rangeMode,range,paper,orientation,geometry,commentsField,formsField,reload]) toolbar.insertBefore(control,progress);
+  for(const control of [rangeMode,range,area,paper,orientation,geometry,commentsField,formsField,reload]) toolbar.insertBefore(control,progress);
   if(batch) {
     const add=button(local(['添加打印文件…','Add PDF files…']),()=>batch.choose(addFiles,signal),'file-plus');
     toolbar.insertBefore(add,progress);
@@ -138,7 +165,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     void load();
   },{signal});
   for (const control of [paper,orientation,scale,margin]) control.addEventListener('change',()=>void load(),{signal});
-  for (const toggle of [comments,forms]) toggle.addEventListener('change',()=>{cache.clear(); void load()},{signal});
+  for (const toggle of [comments,forms,area]) toggle.addEventListener('change',()=>{cache.clear(); void load()},{signal});
   const urls=new Set<string>();
   const cache=new Map<string,Blob>();
   function clear() {
@@ -178,7 +205,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
   function addFiles(incoming:PdfPrintSource[]) {
     if(signal.aborted) return;
     for(const candidate of incoming) if(!files.some(existing=>existing.key===candidate.key))
-      files.push({...candidate,range:defaultRange(candidate.sizes)});
+      files.push({...candidate,range:candidate.failure ? '' : defaultRange(candidate.sizes)});
     void load();
   }
   function paintQueue() {
@@ -194,18 +221,26 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     for(const [index,file] of files.entries()) {
       const row=element('div','pdf-print-queue-row');
       row.dataset.pdfPrintInput=file.name;
+      row.dataset.pdfPrintState=file.state ?? 'waiting';
       row.dataset.pdfPrintKey=file.key;
       const choose=button(file.name,()=>select(file),undefined,'pdf-print-file-pick');
       choose.textContent=file.name;
       choose.title=file.name;
       choose.setAttribute('aria-pressed',String(file===active));
       const planned=printPageRange(file.range,file.sizes);
-      row.append(choose,element('span','muted',planned.length+' / '+file.sizes.length));
+      choose.disabled=!!file.failure;
+      const status=element('span','muted',file.state==='rendering' ? local(['准备中','Preparing']) :
+        file.state==='ready' ? local(['就绪','Ready'])+' '+planned.length+' / '+file.sizes.length :
+        file.state==='failed' ? local(['失败','Failed']) : file.state==='cancelled' ? local(['已取消','Cancelled']) : local(['等待','Waiting']));
+      row.append(choose,status);
+      if (file.job && (file.state==='rendering' || file.state==='waiting'))
+        status.append(button(local(['取消','Cancel'])+' · '+file.name,()=>file.job?.abort(),'circle-stop'));
       const up=button(local(['前移','Move earlier'])+' · '+file.name,()=>move(file,-1),'chevron-up');
       const down=button(local(['后移','Move later'])+' · '+file.name,()=>move(file,1),'chevron-down');
       up.disabled=index===0;
       down.disabled=index===files.length-1;
       row.append(up,down,button(local(['移除','Remove'])+' · '+file.name,()=>remove(file),'x'));
+      if (file.issue) row.append(element('div','pdf-print-issue',file.issue));
       queue.append(row);
       if (file.key === oldKey) nextFocus = [...row.querySelectorAll('button')]
         .find(control => !control.disabled && control.ariaLabel === oldFocus?.ariaLabel) ?? choose;
@@ -220,15 +255,20 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     build=new AbortController();
     const cancellation=AbortSignal.any([build.signal,signal]);
     clear();
-    paintQueue();
+    for(const phase of ['plan','raster','preview','mount','encode','publish'])
+      performance.clearMeasures('mokrew.pdf.print.'+phase);
+    const start=performance.now();
+    partial.hidden=true;
+    acceptPartial.checked=false;
     print.disabled=exportCopy.disabled=true;
-    const ordered=files.map(file=>({file,selected:printPageRange(file.range,file.sizes)}));
-    const invalid=ordered.find(item=>!item.selected.length);
-    if(invalid) {
-      const label=local(['页码范围无效','Invalid page range']);
-      progress.textContent=files.length>1 ? invalid.file.name+' · '+label : label;
-      return;
-    }
+    const ordered=files.map(file=>{
+      const selected=file.failure ? [] : printPageRange(file.range,file.sizes);
+      file.issue=file.failure || (!selected.length ? local(['页码范围无效','Invalid page range']) : undefined);
+      file.state=file.issue ? 'failed' : 'waiting';
+      file.job=new AbortController();
+      return {file,selected,job:file.job};
+    });
+    paintQueue();
     const inset=margin.valueAsNumber*pointsToCss;
     const zoom=scale.value==='' ? 0 : scale.valueAsNumber/100;
     if (!Number.isFinite(inset) || inset<0 || scale.value!=='' && (!Number.isFinite(zoom) || zoom<.01 || zoom>4)) {
@@ -237,13 +277,23 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     }
     const total=ordered.reduce((sum,item)=>sum+item.selected.length,0);
     const chosen=paper.value==='a4' ? pagePaper.a4 : paper.value==='letter' ? pagePaper.letter : undefined;
-    const printComments=comments.checked,printForms=forms.checked;
+    const printComments=comments.checked,printForms=forms.checked,box=area.value;
     const grouped=ordered.length>1;
     const direction=orientation.value;
     let clipped=0;
     progress.textContent='0 / '+total;
-    try {
-      for(const {file,selected} of ordered) {
+    performance.measure('mokrew.pdf.print.plan',{start,detail:{files:files.length,pages:total}});
+    let renderMs=0, cacheHits=0;
+    for(const {file,selected,job} of ordered) {
+      if(file.issue) continue;
+      const firstPage=pages.length, previousClipped=clipped;
+      const firstSheet=sheets.childElementCount;
+      const created:string[]=[];
+      const request=AbortSignal.any([cancellation,job.signal]);
+      file.state='rendering';
+      paintQueue();
+      try {
+        request.throwIfAborted();
         if(grouped) {
           const label=element('div','pdf-print-source-heading');
           label.dataset.pdfPrintSource=file.name;
@@ -251,7 +301,9 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
           sheets.append(label);
         }
         for(const page of selected) {
-          const size=file.sizes[page-1]!;
+          const entry=file.sizes[page-1]!;
+          const size=box==='cropBox'?entry:entry.boxes?.[box];
+          if(!size || !(size.width>0 && size.height>0)) throw new Error(local(['当前页的打印框无效','Invalid print box on this page']));
           const sourceWidth=size.width*pointsToCss, sourceHeight=size.height*pointsToCss;
           const sizes=chosen ?? [sourceWidth,sourceHeight];
           const wide=direction==='auto' ? sourceWidth>sourceHeight : direction==='landscape';
@@ -262,12 +314,17 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
           const fit=Math.min(paintWidth/sourceWidth,paintHeight/sourceHeight);
           const zoomFactor=zoom || fit;
           if (zoomFactor>fit+.001) clipped++;
-          const key=[file.key,page,printComments,printForms].join('|');
-          const blob=cache.get(key) ?? await file.render(page,printComments,cancellation,printForms);
-          cancellation.throwIfAborted();
+          const key=[file.key,page,printComments,printForms,box].join('|');
+          const cached=cache.get(key);
+          const before=performance.now();
+          const blob=cached ?? await file.render(page,printComments,request,printForms,{box,width:size.width,height:size.height});
+          request.throwIfAborted();
+          if(cached) cacheHits++;
+          else renderMs+=performance.now()-before;
           cache.set(key,blob);
           const url=URL.createObjectURL(blob);
           urls.add(url);
+          created.push(url);
           const sheet=element('div','pdf-print-surface');
           sheet.dataset.pdfPrintPage=String(page);
           sheet.dataset.pdfPrintSourceName=file.name;
@@ -276,14 +333,14 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
           const artwork=element('div','pdf-print-artwork');
           artwork.style.cssText=`position:relative;width:${paintWidth}px;height:${paintHeight}px;overflow:hidden`;
           const image=element('img');
-          const pageLabel=app.tr('page')+' '+page+(size.label && size.label!==String(page) ? ' · '+size.label : '');
+          const pageLabel=app.tr('page')+' '+page+(entry.label && entry.label!==String(page) ? ' · '+entry.label : '');
           image.alt=(grouped ? file.name+' · ' : '')+pageLabel;
           image.src=url;
           image.style.cssText=`position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${sourceWidth*zoomFactor}px;height:${sourceHeight*zoomFactor}px;max-width:none`;
           artwork.append(image);
           sheet.append(artwork);
           pages.push({node:sheet,width,height});
-          if (grouped || size.label && size.label!==String(page)) {
+          if (grouped || entry.label && entry.label!==String(page)) {
             const figure = element('figure', 'pdf-print-sheet');
             const label = grouped ? local(['打印页', 'Print page'])+' '+pages.length+' · '+file.name+' · '+pageLabel : pageLabel;
             figure.append(element('figcaption', 'muted', label), sheet);
@@ -291,13 +348,31 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
           } else sheets.append(sheet);
           progress.textContent=pages.length+' / '+total;
         }
+        file.state='ready';
+      } catch(error) {
+        // A superseding build owns the sheets now. Never roll it back.
+        if(cancellation.aborted) return;
+        file.state=job.signal.aborted ? 'cancelled' : 'failed';
+        file.issue=job.signal.aborted ? local(['重新应用设置可重试','Apply settings to retry'])
+          : error instanceof Error ? error.message : String(error);
+        pages.length=firstPage;
+        clipped=previousClipped;
+        while(sheets.childElementCount>firstSheet) sheets.lastElementChild!.remove();
+        for(const url of created) { URL.revokeObjectURL(url); urls.delete(url) }
+        for(const key of cache.keys()) if(key.startsWith(file.key+'|')) cache.delete(key);
       }
-      if (clipped) progress.textContent+=' · '+clipped+' '+local(['页按所选比例裁到打印区域','pages clipped at the selected scale']);
-      print.disabled=false;
-      exportCopy.disabled=!window.mokrew?.wordPrintPdf;
-    } catch(error) {
-      if(!cancellation.aborted) progress.textContent=error instanceof Error ? error.message : String(error);
+      paintQueue();
     }
+    const issues=files.filter(file=>file.state!=='ready');
+    const cachedBytes=[...cache.values()].reduce((size,blob)=>size+blob.size,0);
+    progress.textContent=issues.length && !grouped ? issues[0]!.issue! : pages.length+' / '+total;
+    if(grouped && issues.length) {
+      progress.textContent+=' · '+issues.length+' '+local(['个文件未就绪','files unavailable']);
+      partial.hidden=!pages.length;
+    }
+    if (clipped) progress.textContent+=' · '+clipped+' '+local(['页按所选比例裁到打印区域','pages clipped at the selected scale']);
+    performance.measure('mokrew.pdf.print.preview',{start,detail:{pages:pages.length,renderMs,cacheHits,cachedBytes,failed:issues.length}});
+    updateActions();
   }
   void load();
   return { print: () => runOutput(() => printer.value

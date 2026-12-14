@@ -10,10 +10,10 @@ const deviceColorOperators = {
     RG: 'DeviceRGB', rg: 'DeviceRGB',
     K: 'DeviceCMYK', k: 'DeviceCMYK',
 };
-function setPdfColor(context, isStroke, color, managedColor) {
+function setPdfColor(context, isStroke, color, managedColor, ink) {
     context.state[isStroke ? 'strokeColor' : 'fillColor'] = color;
     context.state[isStroke ? 'strokeManagedColor' : 'fillManagedColor'] = managedColor;
-    context.renderOps.push({ type: isStroke ? 'setStrokeColor' : 'setFillColor', color });
+    context.renderOps.push({ type: isStroke ? 'setStrokeColor' : 'setFillColor', color, ...(ink?{ink}:{}) });
 }
 function colorContextOf(context) {
     return createPdfColorContext(context.objects, context.environmentBonds, context.state.renderingIntent);
@@ -21,7 +21,8 @@ function colorContextOf(context) {
 function applyResolvedColor(context, colorContext, isStroke, space, components) {
     const color = colorFromPdfPaintingSpace(colorContext, space, components);
     const managed = pdfSpaceUsesProfile(space) ? { space, components } : undefined;
-    setPdfColor(context, isStroke, color, managed);
+    const ink=context.environmentBonds?.pdfInkProof?.(space,components,colorContext);
+    setPdfColor(context, isStroke, color, managed, ink);
 }
 export function refreshPdfManagedColors(context) {
     const colorContext=colorContextOf(context);

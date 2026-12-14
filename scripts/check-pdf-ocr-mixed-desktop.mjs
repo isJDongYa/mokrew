@@ -174,6 +174,7 @@ export async function checkPdfMixedOcrDesktop({activeDocument,call,evaluate,hit,
   assert.deepEqual(await evaluate('window.mixedOcrTransport.pages'),[1,2,2,3,3]);
   await evaluate('window.mixedOcrTransport.restore()');
   assert.equal(await evaluate(ui(first(1))+'.value'),retained);
+  await verifyNumbers({ui,evaluate,hit},[1,2]);
   await hit('write the retained correction and recovered page layers',button('写入可搜索文字层'));
   await until(async()=> (await api({view:'search',query:retained})).matches[0]?.source==='ocr','write the successfully retained correction');
   await saveDocument();
@@ -185,4 +186,59 @@ export async function checkPdfMixedOcrDesktop({activeDocument,call,evaluate,hit,
   }
   assert.equal((await api({view:'search',query:retained})).matches[0].page,1);
   await shot('pdf-ocr-retried-batch-reopened');
+}
+
+async function verifyNumbers({ui,evaluate,hit},pages){
+  for(const page of pages){
+    const card='.pdf-ocr-panel [data-ocr-page="'+page+'"]';
+    const query=card+' input[aria-label="已核对金额或编号"]';
+    const warnings=await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(query)}),x=>x.parentElement.nextElementSibling.querySelector('textarea').value)`);
+    assert.deepEqual(warnings,['03 Signed intake retained on file']);
+    await hit('compare the disputed register line number 03 with the paper source',query);
+  }
+}
+export const pdfCoreOcrRangeFixtures=[batch];
+export async function checkPdfCoreOcrRangeDesktop(ctx){
+  const {activeDocument,evaluate,hit,host,openOffice,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,
+    shot,ui,until,valueOf}=ctx;
+  await resize(1510,930);
+  const canvas='.pdf-stage[data-page="1"] canvas.pdf-page',panel='.pdf-ocr-panel ';
+  const button=label=>panel+'button[aria-label="'+label+'"]';
+  const read=async page=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page})).content.pages[0];
+  const counts=async()=>Promise.all([1,2,3].map(async page=>(await read(page)).textItems.filter(item=>item.source==='ocr').length));
+  const check=(target,label)=>until(async()=>String(await counts())===String(target),label);
+  await openOffice(batch,canvas);
+  await hit('begin OCR in the active PDF','button.document-mode[aria-label="编辑"]');
+  await hit('show native PDF tools','[role=tab][aria-label="工具"]');
+  await hit('show OCR panel','button[aria-label="扫描识别"]');
+  const lang=panel+'select[aria-label="识别语言"]';
+  await until(()=>evaluate('Boolean('+ui(lang+' option[value="en-US"]')+')'),'confirm the installed language');
+  await valueOf(lang,'en-US');
+  await valueOf(panel+'input[aria-label="页码范围"]','1-3');
+  await hit('request all three pages',button('识别指定页'));
+  await until(()=>evaluate('document.querySelectorAll(".pdf-ocr-page[data-ocr-status=done]").length===3'),'finish three pages',60000);
+  const save=button('写入可搜索文字层');
+  assert.equal(await evaluate(ui(save)+'.disabled'),true);
+  await hit('exclude the second OCR result',panel+'input[aria-label="写入第 2 页"]');
+  await verifyNumbers(ctx,[1]);
+  await shot('pdf-core-ocr-confirm-1-3');
+  await hit('commit only selected accepted pages',save+':enabled');
+  const expected=[6,0,6];
+  await check(expected,'only first and last pages were committed');
+  for(const [name,target] of [['撤销',[0,0,0]],['重做',expected]]){
+    await hit(name,'.office-quick-actions button[aria-label="'+name+'"]:enabled');
+    await check(target,'check range after '+name);
+  }
+  await saveDocument();
+  await reopenSavedOffice(batch,canvas);
+  assert.deepEqual(await counts(),expected);
+  const confirmed=(await read(1)).textItems.find(i=>i.source==='ocr'&&i.text==='03 Signed intake retained on file');
+  assert.equal(confirmed.ocrRecognition.channel,'editor');
+  assert.ok(confirmed.ocrRecognition.confirmed);
+  if(savedChecklistSamples){
+    copyFileSync(join(project,batch),join(savedChecklistSamples,'pages-1-and-3.pdf'));
+    writeFileSync(join(savedChecklistSamples,'confirmation.json'),JSON.stringify({counts:expected,details:confirmed.ocrRecognition}));
+  }
+  await shot('pdf-core-ocr-1-3-reopened');
+  console.log('Verified OCR confirmation, one undo and one redo, reopened counts 6/0/6 and editor provenance.');
 }

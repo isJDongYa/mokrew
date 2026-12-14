@@ -76,7 +76,7 @@ type Options = {
   storage: string;
   signal: AbortSignal;
   select: (page: number) => void;
-  read: (page: number, signal: AbortSignal, print?: boolean, layers?: Record<string, boolean>, printComments?: boolean, printForms?:boolean) => Promise<Fields>;
+  read: (page: number, signal: AbortSignal, print?: boolean, layers?: Record<string, boolean>, printComments?: boolean, printForms?:boolean, assistive?:boolean, printBox?:string, prefetch?:boolean) => Promise<Fields>;
   asset: (id: string, signal: AbortSignal) => Promise<string>;
   editing?: boolean;
   tool?: () => PdfCanvasTool;
@@ -341,6 +341,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   let viewRotation = options.restore?.rotation ?? (stored.rotation === 90 || stored.rotation === 180 || stored.rotation === 270 ? stored.rotation : 0);
   const zoomPercent = () => slots[current - 1]!.scale / pixelsPerPoint * 100;
   let queue = 0;
+  let displayDensity=window.devicePixelRatio;
   let frame = 0;
   let mounted = false;
   let presenting = false;
@@ -507,9 +508,11 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       ...named.map(item=>({label:stringValue(item.name),disabled:!item.pageNumber,run:()=>follow(item)})),
     ]);
   }, 'signpost'));
-  if (object(snapshot.pdfAccess).copy!==false) {
+  const restrictedReading=object(snapshot.pdfAccess).copy===false;
+  if (!restrictedReading || object(snapshot.pdfAccess).assistive===true) {
     const accessible=button(local(['辅助阅读','Accessible reading']),()=>showPdfAccessibleReading(app,accessible,current,slots.length,
-      async (page,cancel)=>slots[page-1]?.snapshot ?? options.read(page,cancel),signal,jumpWithHistory),'book-open-text');
+      async (page,cancel)=>restrictedReading ? options.read(page,cancel,false,undefined,undefined,undefined,true)
+        : slots[page-1]?.snapshot ?? options.read(page,cancel),signal,jumpWithHistory,restrictedReading),'book-open-text');
     accessible.setAttribute('aria-haspopup','dialog');
     navTools.append(accessible);
   }
@@ -637,8 +640,11 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     return { page: slot.number, offset: Math.max(0, Math.min(1, (top - slot.top) / Math.max(1, slot.stage.clientHeight))) };
   }
   function moved(): void {
-    if (!mounted || presenting || viewport.clientWidth !== measuredWidth || viewport.clientHeight !== measuredHeight) return;
+    if (!mounted || presenting) return;
+    // Scrollbars may change twice during a zoom burst, before ResizeObserver
+    // runs. Tile visibility always depends on the current viewport rectangle.
     refreshTiles();
+    if (viewport.clientWidth !== measuredWidth || viewport.clientHeight !== measuredHeight) return;
     if (appliedScroll !== undefined) {
       const atTarget = Math.abs(viewport.scrollTop - appliedScroll.top) < 1
         && Math.abs(viewport.scrollLeft - appliedScroll.left) < 1;
@@ -985,13 +991,15 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   }
 
   async function raster(slot: Page, scale: number, cancellation: AbortSignal, retain = true, print = false, layers?: Record<string, boolean>,
-    printComments?: boolean, ratio = retain ? window.devicePixelRatio : 1, printForms?:boolean) {
-    const data = print || layers ? await options.read(slot.number, cancellation, print, layers, printComments, printForms)
-      : slot.snapshot ?? await options.read(slot.number, cancellation);
+    printComments?: boolean, ratio = retain ? window.devicePixelRatio : 1, printForms?:boolean, printBox?:string) {
+    const data = print || layers ? await options.read(slot.number, cancellation, print, layers, printComments, printForms, undefined, printBox)
+      : slot.snapshot ?? await options.read(slot.number,cancellation,undefined,undefined,undefined,undefined,undefined,undefined,!retain);
     cancellation.throwIfAborted();
-    if (retain) slot.snapshot = data;
-    return paintPdfPageProjection(app, data, scale, ratio,
-      name => options.asset(name, cancellation), cancellation);
+    const painted=await paintPdfPageProjection(app,data,scale,ratio,
+      name=>options.asset(name,cancellation),cancellation);
+    cancellation.throwIfAborted();
+    if(retain)slot.snapshot=data;
+    return painted;
   }
   const textTargets = new WeakMap<HTMLElement, Fields>();
   const verticalText = new WeakMap<HTMLElement, VerticalGlyph[]>();
@@ -1087,8 +1095,22 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       if (glyphs && pdfGlyphAt(glyphTester,glyphs,x,y)) return span;
     }
   }
+  function wholeGlyphRange(item:Fields,word:string,start:number,end:number):[number,number] {
+    if (start>=end || start===0 && end===word.length) return [start,end];
+    const graphemes=readingGraphemeSegmenter.segment(word);
+    const within=Array.isArray(item.compoundGlyphRanges) ? item.compoundGlyphRanges : [];
+    const bounds=new Set<number>([word.length]);
+    let index=0;
+    for(const cluster of graphemes) {
+      while(index<within.length && within[index][1]<=cluster.index) index++;
+      if (index>=within.length || cluster.index<=within[index][0]) bounds.add(cluster.index);
+    }
+    while(start>0 && !bounds.has(start)) start--;
+    while(end<word.length && !bounds.has(end)) end++;
+    return [start,end];
+  }
   function selectedPdfText(range:Range): string {
-    const pieces: {text:string;line:string;spaceBefore:boolean}[]=[];
+    const pieces: {text:string;line:string;spaceBefore:boolean;group?:string;index?:number;gap?:string}[]=[];
     for (const span of viewport.querySelectorAll<HTMLElement>('.pdf-text span')) {
       if (!range.intersectsNode(span)) continue;
       const item=textTargets.get(span);
@@ -1100,9 +1122,17 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       if (start>=end) continue;
       const page=span.closest<HTMLElement>('.pdf-stage')?.dataset.page;
       const line=page+':'+String(item.readingLine ?? item.y);
-      pieces.push({text:typeof item.actualText==='string' ? item.actualText : word.slice(start,end),line,spaceBefore:item.spaceBefore===true});
+      const gap=object(item.layoutBreak);
+      pieces.push({...(typeof gap.group==='string' && typeof gap.before==='string' ? {
+        group:page+':'+gap.group,index:value(gap.index),gap:gap.before,
+      }:{}),text:typeof item.actualText==='string' && !item.shaped ? item.actualText : word.slice(...wholeGlyphRange(item,word,start,end)),line,spaceBefore:item.spaceBefore===true});
     }
-    return pieces.map((piece,index)=>(index===0 ? '' : piece.line!==pieces[index-1]!.line ? '\n' : piece.spaceBefore ? ' ' : '')+piece.text).join('');
+    return pieces.map((piece,index)=>{
+      const prior=pieces[index-1];
+      const continuous=prior && piece.group!==undefined && prior.group===piece.group && prior.index!+1===piece.index;
+      const separator=!prior?'':continuous?piece.gap:piece.line!==prior.line?'\n':piece.spaceBefore?' ':'';
+      return (separator??'')+piece.text;
+    }).join('');
   }
   window.document.addEventListener('copy', event => {
     const selection=window.getSelection();
@@ -1119,6 +1149,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const fresh = !slot.snapshot;
     const overviewScale=pdfRasterPreviewScale(slot,scale,ratio);
     const { page, canvas, prepared, renderResources } = await raster(slot, overviewScale, cancellation, true, false, undefined, undefined, ratio);
+    cancellation.throwIfAborted();
+    if (scale!==rasterScale(slot) || ratio!==window.devicePixelRatio) return;
     if (options.editing) {
       slot.imagePreviews = new Map(list(prepared.images).flatMap(image => {
         const key = pdfObjectKey('image',image);
@@ -1148,13 +1180,14 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const selection = options.objectSelection?.();
     const measure = canvas.getContext('2d');
     const imagePage = list(page.images).some(image => image.inPageResources !== false);
-    const runs: { span: HTMLElement; size: number; width: number; angle: number }[] = [];
+    const runs: { span: HTMLElement; size: number; width: number; angle: number; axes?:number[] }[] = [];
     slot.stage.removeAttribute('data-pdf-vertical-page');
     let hasTextEntry = false;
     for (const [index,item] of list(page.textItems).entries()) {
       if (typeof item.text !== 'string' || !item.text) continue;
       const span = element('span', '', item.text);
       span.dataset.pdfSearchRun=String(index);
+      if(item.shaped)span.dir='auto';
       if (item.source === 'ocr') span.dataset.pdfTextSource = 'ocr';
       if (typeof object(item.ocrBlock).ref === 'string') span.dataset.pdfOcrBlock = String(object(item.ocrBlock).ref);
       const { requestedName, substituteName } = object(item.fontSubstitution);
@@ -1163,7 +1196,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         span.dataset.pdfFontSubstitute = substituteName;
       }
       textTargets.set(span, item);
-      const vertical = !options.editing && item.writingMode===1 && Array.isArray(item.verticalGlyphs)
+      const vertical = item.writingMode===1 && (!options.editing || editablePdfInlineRun(item)) && Array.isArray(item.verticalGlyphs)
         ? item.verticalGlyphs as VerticalGlyph[] : undefined;
       if (options.editing && imagePage && (item.glyphOutlineStatus === 'not-painted' || item.paintsVisibleInk === false)) {
         span.dataset.pdfNonpaintingText = '';
@@ -1209,7 +1242,11 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       span.style.top = (slot.height - value(item.y) - size) / slot.height * 100 + '%';
       span.style.fontSize = size / slot.width * 100 + 'cqw';
       const transform = Array.isArray(item.transform) ? item.transform : [];
-      runs.push({ span, size, width: value(item.width), angle: -Math.atan2(value(transform[1]), value(transform[0])) });
+      const [a,b,c,d]=[value(transform[0]),value(transform[1]),value(transform[2]),value(transform[3])];
+      const sx=Math.hypot(a,b),sy=Math.hypot(c,d);
+      const axes=sx && sy && (a*d-b*c<0 || Math.abs(a*c+b*d)>sx*sy*1e-7) ?
+        [a/sx,-b/sx,-c/sy,d/sy] : undefined;
+      runs.push({ span, size, width: value(item.width), angle: -Math.atan2(b,a),axes });
       layer.append(span);
     }
     slot.surface.replaceChildren(canvas, layer);
@@ -1235,9 +1272,12 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       measure.font = size + 'px sans-serif';
       return measure.measureText(span.textContent ?? '').width;
     });
-    for (const [index, { span, width, angle }] of runs.entries()) {
+    for (const [index, { span, width, angle, axes }] of runs.entries()) {
       const laidOut = widths[index]!;
-      if (laidOut > 0 && width > 0) span.style.transform = 'rotate(' + angle + 'rad) scaleX(' + width / laidOut + ')';
+      if (laidOut > 0 && width > 0) {
+        const basis=axes ? 'matrix('+axes.join(',')+',0,0)' : 'rotate(' + angle + 'rad)';
+        span.style.transform = basis+' scaleX(' + width / laidOut + ')';
+      }
     }
     if (searchPages.has(slot.number)) paintPageSearch(slot);
     if (selection?.page === slot.number && selection.text && !selection.selectedText) highlightTextBlock(slot,selection.text,selection.textBlocks);
@@ -1969,7 +2009,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const candidate = pdfPathAt(glyphTester,graphicsPaths(content),paper.x,paper.y,slot.scale);
     const imageSource = object(image?.editTarget);
     if (candidate && (!image || typeof image.paintOrder === 'number' && value(candidate.paintOrder)>image.paintOrder
-        || Boolean(candidate.formName) && image.inPageResources === false
+        || Boolean(candidate.formName) && image.inPageResources === false && !image.formPath
         || image.paintOrder === undefined && candidate.streamObjectNumber===imageSource.streamObjectNumber
           && value(candidate.operatorIndex)>value(imageSource.operatorIndex))) return candidate;
   }
@@ -2318,7 +2358,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       options.picked?.({page:slot.number,objects,...(objects.length===1 ? {[focused.kind]:focused.value}:{})});
     },{signal});
   }
-  type TextPoint = { node:Text; offset:number; verticalWordOffset?:number };
+  type TextPoint = { node:Text; offset:number; glyphOffset?:number };
   function verticalTextPoint(stage:HTMLElement, x:number, y:number): TextPoint | undefined {
     if (!stage.hasAttribute('data-pdf-vertical-page')) return;
     const slot=slots[Number(stage.dataset.page)-1];
@@ -2335,12 +2375,40 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         if (Math.abs(det)<1e-6) continue;
         const dx=px-x0,dy=py-y0;
         const u=(dx*by-dy*bx)/det,v=(ax*dy-ay*dx)/det;
-        if (u>=0 && u<=1 && v>=0 && v<=1) return {node,offset:v<.5 ? start : end,verticalWordOffset:start};
+        if (u>=0 && u<=1 && v>=0 && v<=1) return {node,offset:v<.5 ? start : end,glyphOffset:start};
       }
+    }
+  }
+  function transformedTextPoint(stage:HTMLElement,span:HTMLElement,x:number,y:number):TextPoint|undefined {
+    const node=span.firstChild,item=textTargets.get(span),slot=slots[Number(stage.dataset.page)-1];
+    if (!slot || !(node instanceof Text) || !item || !Array.isArray(item.advances) ||
+        item.writingMode===1 || !Array.isArray(item.transform)) return;
+    const [a,b,c,d,e,f]=item.transform;
+    if(a>0 && d>0 && Math.abs(b)+Math.abs(c)<.0001) return;
+    const det=a*d-b*c;
+    if(Math.abs(det)<1e-8) return;
+    const bounds=stage.getBoundingClientRect();
+    const paper=turned((x-bounds.left)/Math.max(1,bounds.width),(y-bounds.top)/Math.max(1,bounds.height),(360-viewRotation)%360);
+    const distance=((paper.x*slot.width-e)*d-((1-paper.y)*slot.height-f)*c)/det;
+    const advances=item.advances;
+    if(advances.map(g=>g[0]).join('')!==node.data || advances.some(g=>!Number.isFinite(g[1])||g[1]<0)) return;
+    let start=0,position=0;
+    for(const [i,[text,width]] of advances.entries()){
+      const end=start+text.length;
+      if (distance<=position+width || i===advances.length-1) {
+        const [first,last]=wholeGlyphRange(item,node.data,start,end);
+        return {node,offset:distance-position<width/2?first:last,glyphOffset:first};
+      }
+      position+=width;
+      start=end;
     }
   }
   function textPoint(stage:HTMLElement,x:number,y:number,closest:boolean): TextPoint | undefined {
     const targetSpan=document.elementFromPoint(x,y)?.closest<HTMLElement>('.pdf-text span');
+    if(targetSpan && stage.contains(targetSpan) && !targetSpan.hasAttribute('data-pdf-nonpainting-text')) {
+      const transformed=transformedTextPoint(stage,targetSpan,x,y);
+      if(transformed)return transformed;
+    }
     if (!options.editing && !targetSpan) {
       const vertical=verticalTextPoint(stage,x,y);
       if (vertical) return vertical;
@@ -2399,7 +2467,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       selection?.removeAllRanges();
       options.picked?.({ page: slot.number, text: run });
       clearTextBlockFrame();
-      const target = textBlockForRun(slot,run);
+      const target = run.writingMode===1 ? undefined : textBlockForRun(slot,run);
       const sourcePage=list(slot.snapshot?.pages)[0];
       const layoutForRun=(page:Fields,text:string,multiline=false)=>{
         const items=list(page.textItems);
@@ -2502,7 +2570,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   const readingWordSegmenter=new Intl.Segmenter(undefined,{granularity:'word'});
   const readingGraphemeSegmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
   function readingWord(point:TextPoint): { start:number; end:number } | undefined {
-    const segment=readingWordSegmenter.segment(point.node.data).containing(Math.min(point.verticalWordOffset ?? point.offset,point.node.length-1));
+    const segment=readingWordSegmenter.segment(point.node.data).containing(Math.min(point.glyphOffset ?? point.offset,point.node.length-1));
     return segment && segment.segment.trim() ? { start:segment.index, end:segment.index+segment.segment.length } : undefined;
   }
   function clearMarkup(): void {
@@ -2526,7 +2594,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const node=span.firstChild;
         const start=range.startContainer===node ? range.startOffset : 0;
         const end=range.endContainer===node ? range.endOffset : node.length;
-        const quad=pdfTextMarkupQuad(item,start,end);
+        const quad=pdfTextMarkupQuad(item,...wholeGlyphRange(item,node.data,start,end));
         if (!quad) continue;
         for (const p of quad) {
           const native=nativePaperPoint(slot,p.x/slot.width,1-p.y/slot.height);
@@ -2799,9 +2867,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       if (selected?.anchorNode && viewport.contains(selected.anchorNode)) selected.removeAllRanges();
       return;
     }
-    const {node,offset,verticalWordOffset}=textDrag.anchor;
+    const {node,offset,glyphOffset}=textDrag.anchor;
     if (event.detail!==2) {
-      if (verticalWordOffset!==undefined) {
+      if (glyphOffset!==undefined) {
         event.preventDefault();
         viewport.focus({preventScroll:true});
         window.getSelection()?.collapse(node,offset);
@@ -3114,18 +3182,21 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
 
   let thumbnailObserver: IntersectionObserver | undefined;
   const thumbnailQueue = new Map<HTMLElement, Page>();
-  let thumbnailBusy = false;
+  let activeThumbnail:{tile:HTMLElement;controller:AbortController}|undefined;
   function pumpThumbnails(): void {
-    if (thumbnailBusy || signal.aborted) return;
+    if (activeThumbnail || signal.aborted) return;
     const next = thumbnailQueue.entries().next().value;
     if (!next) return;
     const [tile, slot] = next;
     thumbnailQueue.delete(tile);
-    thumbnailBusy = true;
-    void raster(slot, Math.min(1, 150 / slot.width), signal, false).then(({ canvas }) => {
+    const controller=new AbortController();
+    const lifetime=AbortSignal.any([signal,controller.signal]);
+    activeThumbnail={tile,controller};
+    void raster(slot, Math.min(1, 150 / slot.width), lifetime, false).then(({ canvas }) => {
+      lifetime.throwIfAborted();
       tile.replaceChildren(canvas);
       thumbnailObserver?.unobserve(tile);
-    }).catch(() => { thumbnailObserver?.unobserve(tile) }).finally(() => { thumbnailBusy = false; pumpThumbnails() });
+    }).catch(() => { if(!lifetime.aborted)thumbnailObserver?.unobserve(tile) }).finally(() => { activeThumbnail = undefined; pumpThumbnails() });
   }
   function thumbnails(): void {
     const navigation = options.navigation;
@@ -3135,7 +3206,10 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       for (const entry of entries) {
         const tile = entry.target as HTMLElement;
         if (entry.isIntersecting) thumbnailQueue.set(tile, tiles.get(tile)!);
-        else thumbnailQueue.delete(tile);
+        else {
+          thumbnailQueue.delete(tile);
+          if(activeThumbnail?.tile===tile)activeThumbnail.controller.abort();
+        }
       }
       pumpThumbnails();
     });
@@ -3158,6 +3232,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   function pump(): void {
     if (!mounted || signal.aborted) return;
     const ratio=window.devicePixelRatio;
+    // Resize and intersection callbacks may produce a complete new raster
+    // between two density polls. Compare against the last render request.
+    displayDensity=ratio;
     while (queue < 2) {
       const target = [...visible].filter(page => !page.render && (page.drawn !== rasterScale(page) || page.drawnRatio !== ratio))
         .sort((left, right) => Math.abs(left.number - current) - Math.abs(right.number - current))[0];
@@ -3182,6 +3259,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
           target.drawn = undefined;
           pump();
         });
+        target.snapshot=undefined;
         problem.append(element('span','',local(['第 '+target.number+' 页','Page '+target.number])+' · '+app.tr('pdfPageUnavailable')),retry);
         target.tiles?.dispose();
         target.tiles=undefined;
@@ -3189,7 +3267,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       }).finally(() => {
         loading?.remove();
         if (loading) target.stage.removeAttribute('aria-busy');
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && scale===rasterScale(target) && ratio===window.devicePixelRatio) {
           target.drawn = scale;
           target.drawnRatio = ratio;
         }
@@ -3291,11 +3369,15 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     pump();
   }, { root: viewport, rootMargin: '300px 0px' });
   const resizeObserver = new ResizeObserver(() => { if (mounted && !presenting) resize() });
-  let displayDensity=window.devicePixelRatio;
+  let densityMedia:MediaQueryList;
+  function watchDensity() {
+    densityMedia=window.matchMedia('(resolution: '+window.devicePixelRatio+'dppx)');
+    densityMedia.addEventListener('change',watchDensity,{once:true});
+    if (mounted && viewport.isConnected && viewport.clientWidth) pump();
+  }
+  watchDensity();
   const resolutionTimer=window.setInterval(()=>{
-    if (!mounted || !viewport.isConnected || !viewport.clientWidth || displayDensity===window.devicePixelRatio) return;
-    displayDensity=window.devicePixelRatio;
-    pump();
+    if (displayDensity!==window.devicePixelRatio && mounted && viewport.isConnected && viewport.clientWidth) pump();
   },250);
   const placementObserver = new MutationObserver(records => {
     if (!mounted || presenting || !viewport.isConnected) return;
@@ -3313,6 +3395,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     viewport.removeAttribute('data-pdf-highlight-fields');
     resizeObserver.disconnect();
     window.clearInterval(resolutionTimer);
+    densityMedia.removeEventListener('change',watchDensity);
     placementObserver.disconnect();
     thumbnailObserver?.disconnect();
     for (const slot of searchPaint.keys()) clearPageSearch(slot);
@@ -3642,13 +3725,13 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       const info = list(slot.snapshot?.pages)[0] ?? (slot.number === initial?.pageNumber ? initial : undefined);
       return info ? list(info.annotations) : undefined;
     },
-    async image(page: number, print = false, cancellation?: AbortSignal, printComments?: boolean, printForms?:boolean) {
+    async image(page: number, print = false, cancellation?: AbortSignal, printComments?: boolean, printForms?:boolean, area?:{box:string;width:number;height:number}) {
       const slot = slots[clampPage(page) - 1]!;
       const pending = cancellation ? AbortSignal.any([signal, cancellation]) : signal;
       const access = object(snapshot.pdfAccess);
       if (print ? access.print === false : access.copy === false) throw new Error(app.tr('pdfPageUnavailable'));
       const highQuality = print && access.printHigh === true;
-      const { canvas } = await raster(slot, pdfImageScale(slot, highQuality), pending, false, print, undefined, printComments, 1, printForms);
+      const { canvas } = await raster(slot, pdfImageScale(area??slot, highQuality), pending, false, print, undefined, printComments, 1, printForms, area?.box);
       return pdfImageBlob(app, canvas);
     },
   };

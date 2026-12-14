@@ -105,6 +105,20 @@ export async function checkPdfComplexTextDesktop({activeDocument,call,evaluate,h
 
   await openOffice(ligature,canvas(1));
   await hit('fit the minimal native ligature sample','button[aria-label="适应整页"]');
+  await until(()=>evaluate(`[...document.querySelectorAll('.pdf-stage[data-page="1"] .pdf-text span')].some(span=>span.textContent==='fi')`),'mount one ligature in reading mode');
+  const copies=await evaluate(`(() => {
+    const node=[...document.querySelectorAll('.pdf-stage[data-page="1"] .pdf-text span')].find(span=>span.textContent==='fi').firstChild;
+    const selection=getSelection();
+    const values=[[0,1],[1,2],[0,2]].map(([start,end])=>{
+      selection.setBaseAndExtent(node,start,node,end);
+      const data=new DataTransfer();
+      document.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data}));
+      return data.getData('text/plain');
+    });
+    selection.removeAllRanges();
+    return values;
+  })()`);
+  assert.deepEqual(copies,['fi','fi','fi']);
   await begin();
   const compound=(await preview(1)).textItems;
   const ligatureRun=pick(compound,'ligature');

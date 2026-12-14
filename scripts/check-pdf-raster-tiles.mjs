@@ -81,3 +81,38 @@ test('High-resolution destination tiles match the original path, sharing image l
   assert.deepEqual(after.resolve(ref(5)),before.resolve(ref(5)));
   await verify(target,saved,true);
 });
+
+test('Fractional CropBox keeps the exact baseline and the outermost pixel of the bottom-right tile',async()=>{
+  const source=join(fixtures,tilesFixture);
+  const doc=createPdf2DocumentSession(source,readFileSync(source));
+  const initial=doc.ast();
+  assert.equal(doc.apply({operation:'setPageGeometry',pageNumber:1,cropBox:[15,590,315.25,790.375]}).changed,true);
+  const edited=doc.ast();
+  doc.undo();
+  assert.equal(doc.ast(),initial);
+  doc.redo();
+  assert.equal(doc.ast(),edited);
+  const pdf=join(output,'fractional.pdf');
+  writeFileSync(pdf,doc.serialize());
+  const view=createPdfPreviewDocumentSource(pdf,readFileSync(pdf));
+  const preview=await view.createPreviewSnapshot((_,id)=>'echo-resource:'+id);
+  const page=await replacePdfImageUrls(preview.pages[0],async id=>{
+    const {mimeType,buffer}=await view.readImageResourceBuffer(id);
+    return `data:${mimeType};base64,${Buffer.from(buffer).toString('base64')}`;
+  });
+  assert.deepEqual([page.width,page.height],[300.25,200.375]);
+  const render=async rasterTile=>{
+    const canvas=createCanvas(1,1),ctx=canvas.getContext('2d'),transforms=[];
+    const transform=ctx.setTransform.bind(ctx);
+    ctx.setTransform=(...args)=>{transforms.push(args);return transform(...args)};
+    await renderPdfPageToCanvas({canvas,page,renderResources:preview.renderResources,scale:1,devicePixelRatio:2,rasterTile,
+      browserRuntime:{window:{Image,DOMMatrix,DOMException},document:{createElement:()=>createCanvas(1,1)}}});
+    assert.equal(transforms[1][5],400.75-(rasterTile?.y??0));
+    return ctx;
+  };
+  const full=await render(),tile=await render({x:128,y:8,width:473,height:393});
+  assert.deepEqual([full.canvas.width,full.canvas.height],[601,401]);
+  const region=full.getImageData(128,8,473,393).data;
+  assert.ok(region.some(v=>v>0));
+  assert.deepEqual(tile.getImageData(0,0,473,393).data,region);
+});

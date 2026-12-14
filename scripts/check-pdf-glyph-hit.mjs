@@ -64,6 +64,9 @@ test('Actual skewed Type3 and embedded font glyph contours and unpainted holes d
   assert.deepEqual(bytes,buildGlyphHitFixture(model.resolve(ref(7)).data));
   const target=await checkStage(file,bytes);
   const session=createPdf2DocumentSession(file,bytes);
+  const original=session.ast();
+  assert.throws(()=>session.apply({kind:'pdf.replaceText',pageNumber:1,target,text:'Z'}),/CharProc|cannot encode/u);
+  assert.equal(session.ast(),original);
   assert.equal(session.apply({kind:'pdf.replaceText',pageNumber:1,target,text:'B'}).changed,true);
   const saved=session.serialize();
   const reopened=join(output,'pdf-65-native-glyph-hit-saved-reopened.pdf');

@@ -14,7 +14,7 @@ export type { PdfXrefOptions } from './xref/parser.js';
 
 const MAX_STARTXREF_DRIFT = 64;
 
-function recoverLatestXrefTable(buffer, marker) {
+function recoverLatestXrefTable(buffer, marker, options: PdfXrefOptions) {
     const start = Math.max(0, marker.offset - MAX_STARTXREF_DRIFT);
     const end = Math.min(marker.keywordOffset, marker.offset + MAX_STARTXREF_DRIFT + 4);
     const text = buffer.toString('latin1', start, end);
@@ -23,7 +23,8 @@ function recoverLatestXrefTable(buffer, marker) {
         const offset = start + match.index + match[0].lastIndexOf('xref');
         if (offset > 0 && buffer[offset - 1] !== 13 && buffer[offset - 1] !== 10) continue;
         try {
-            const section = parseClassicXrefSection(buffer, offset, { kind: 'startxref' });
+            options.parseBudget?.add('sections',1,'xref-recovery','offset '+offset);
+            const section = parseClassicXrefSection(buffer, offset, { kind: 'startxref' }, options);
             if (!section || skipPdfTrivia(buffer, section.endOffset) !== marker.keywordOffset) continue;
             const root = section.trailer.entries.Root;
             if (!isPdfRef(root)) continue;
@@ -34,7 +35,8 @@ function recoverLatestXrefTable(buffer, marker) {
                 !isPdfDict(catalog.value) || pdfNameValue(catalog.value.entries.Type) !== 'Catalog') continue;
             candidates.push(section);
         }
-        catch {
+        catch (error) {
+            if (error?.code==='PDF_PARSE_LIMIT' || error?.code==='PDF_PARSE_CANCELLED') throw error;
             // A nearby keyword inside unrelated content is not a valid recovery candidate.
         }
     }
@@ -42,7 +44,9 @@ function recoverLatestXrefTable(buffer, marker) {
 }
 
 export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
-    const marker = findLatestXrefMarker(buffer);
+    const text = buffer.toString('latin1');
+    options = {...options,tableText:()=>text};
+    const marker = findLatestXrefMarker(buffer,text);
     if (!marker) {
         if (buffer.subarray(0, 1024).includes('%PDF-')) {
             throw new PdfSyntaxError('PDF cross-reference section or end-of-file marker was not found', buffer.length, 'unexpected-end');
@@ -64,9 +68,10 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
         if (!Number.isSafeInteger(nextOffset) || nextOffset >= buffer.length) {
             throw new PdfSyntaxError('PDF cross-reference offset exceeds available bytes', buffer.length, 'unexpected-end');
         }
+        options.parseBudget?.add('sections',1,'xref','offset '+nextOffset);
         let section = parseXrefSection(buffer, nextOffset, nextSource, options);
         if (!section && nextSource.kind === 'startxref') {
-            section = recoverLatestXrefTable(buffer, marker);
+            section = recoverLatestXrefTable(buffer, marker, options);
             if (section) repairs.push({
                 kind: 'startxref-offset', declaredOffset: nextOffset, recoveredOffset: section.startOffset, span: marker.offsetSpan,
             });
@@ -85,13 +90,23 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
         nextOffset = prev !== null ? prev : null;
         nextSource = prev !== null ? { kind: 'previous', fromOffset: section.startOffset } : nextSource;
     }
-    const revisions = buildPdfXrefRevisions(sections);
+    if (nextOffset!==null) {
+        throw new PdfSyntaxError('PDF cross-reference Prev cycle at offset '+nextOffset,nextOffset);
+    }
+    const trailing=skipPdfTrivia(buffer,marker.endOffset);
+    const ending={
+        keywordOffset:marker.keywordOffset,endOffset:marker.endOffset,declaredOffset:marker.offset,
+        selectedOffset:sections[0]?.startOffset,tailBytes:buffer.length-marker.endOffset,
+        ...(trailing < buffer.length ? {incompleteAt:trailing} : {}),
+    };
+    const revisions = buildPdfXrefRevisions(sections,buffer);
     const entries = mergePdfXrefEntries(sections, revisions);
     return {
         trailer: sections[0]?.trailer ?? { kind: 'dict', entries: {} },
         sections,
         revisions,
         entries,
+        ending,
         repairs,
     };
 }

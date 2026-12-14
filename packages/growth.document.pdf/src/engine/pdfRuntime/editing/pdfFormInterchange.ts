@@ -2,7 +2,7 @@
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { parsePdfXfdfFields } from '../document/pdfXfdf.js';
 import { isPdfFdfFormData, parsePdfFdfFields } from '../document/pdfFdfFormData.js';
-import { validatePdfFormCommand } from './pdfFormEditing.js';
+import { applyPdfStandardCalculations, validatePdfFormCommand } from './pdfFormEditing.js';
 import { isPdfMultiSelectChoiceField } from './pdfChoiceFieldEditing.js';
 import { isPdfPushbuttonField } from './pdfButtonFieldEditing.js';
 
@@ -10,11 +10,17 @@ function inspectPdfFormImport(model, command) {
     const source = command.dataBase64;
     if (typeof source !== 'string' || !source || source.length > 12_000_000) throw new TypeError('A supported FDF or XFDF form-data file is required');
     const bytes = Buffer.from(source, 'base64');
+    if(!/^[A-Za-z0-9+/]+={0,2}$/u.test(source) || bytes.toString('base64').replace(/=+$/u,'')!==source.replace(/=+$/u,''))
+        throw new TypeError('Invalid PDF form data encoding');
     const format = isPdfFdfFormData(bytes) ? 'FDF' : 'XFDF';
-    const data = format === 'FDF' ? parsePdfFdfFields(bytes) : parsePdfXfdfFields(bytes);
+    const data = format === 'FDF' ? parsePdfFdfFields(bytes,model) : parsePdfXfdfFields(bytes,model);
+    const selected=command.fieldNames;
+    if(selected!==undefined && (!Array.isArray(selected)||!selected.length||new Set(selected).size!==selected.length
+        ||selected.some(name=>typeof name!=='string'||!data.has(name))))throw new Error('待导入字段为空、重复或已从交换文件中移除。');
     const fields = extractPdfAcroFormFields(model);
     const rows = [];
     for (const [name, values] of data) {
+        if(selected && !selected.includes(name))continue;
         const matches = fields.filter(field => field.terminal && field.name === name);
         const [field] = matches;
         const row={name,values,current:field?.value,masked:field?.type==='Tx' && Boolean(field.flags&(1<<13))};
@@ -35,12 +41,16 @@ function inspectPdfFormImport(model, command) {
             } catch (problem) { row.problem=problem }
         }
     }
+    if(selected)for(const row of rows)if(!row.edit && !row.problem)row.problem=new Error('选定的字段不存在或不可编辑。'+row.name);
     return {format,rows};
 }
 
 export function previewPdfFormImport(model, command) {
     const {format,rows}=inspectPdfFormImport(model,command);
-    return {format,ready:rows.some(row=>row.edit) && !rows.some(row=>row.problem),
+    const proposed=new Map(rows.filter(row=>row.edit).map(row=>[row.name,row.edit.value]));
+    let error;
+    if(proposed.size)try {applyPdfStandardCalculations(model,proposed)}catch(cause){error=cause.message}
+    return {format,error,ready:!error&&rows.some(row=>row.edit) && !rows.some(row=>row.problem),
         rows:rows.map(({edit,problem,result,...row})=>({...row,result:problem ? 'invalid' : result,
             ...(problem ? {reason:problem.message} : {})}))};
 }
@@ -51,5 +61,5 @@ export function planPdfFormImport(model, command) {
     if (rejected) throw rejected.problem;
     const commands=rows.flatMap(row=>row.edit ? [row.edit] : []);
     if (!commands.length) throw new Error(`${format} does not contain any matching editable PDF fields`);
-    return commands;
+    return rows.filter(row=>row.edit && JSON.stringify(row.current)!==JSON.stringify(row.edit.value)).map(row=>row.edit);
 }

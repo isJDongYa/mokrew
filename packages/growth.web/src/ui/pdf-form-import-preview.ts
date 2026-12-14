@@ -11,7 +11,7 @@ type FormImportRow = {
   masked?:boolean;
   reason?:string;
 };
-export type PdfFormImportPreview = { format:string; ready:boolean; rows:FormImportRow[] };
+export type PdfFormImportPreview = { format:string; error?:string; ready:boolean; rows:FormImportRow[] };
 
 const results:Record<FormImportRow['result'],Caption>={
   matched:['可导入','Ready'], unmatched:['未找到字段','Field not found'],
@@ -19,7 +19,7 @@ const results:Record<FormImportRow['result'],Caption>={
 };
 
 export function showPdfFormImport(app:Workbench, name:string, plan:PdfFormImportPreview, signal:AbortSignal,
-  apply:()=>Promise<void>, retry:()=>void):void {
+  apply:(names:string[])=>Promise<void>, retry:()=>void):void {
   const local=(caption:Caption)=>officeLabel(app,caption);
   const title=local(['预览表单导入','Preview form import']);
   const dialog=element('dialog','pdf-scan-preview pdf-form-import');
@@ -39,6 +39,7 @@ export function showPdfFormImport(app:Workbench, name:string, plan:PdfFormImport
   const head=element('thead');
   head.append(headings);
   const rows=element('tbody');
+  const selected=new Set<string>();
   const text=(value:string|string[]|undefined,masked?:boolean)=>{
     const display=Array.isArray(value) ? value.join('\n') : value ?? '';
     return display ? masked ? '••••' : display : '—';
@@ -48,13 +49,26 @@ export function showPdfFormImport(app:Workbench, name:string, plan:PdfFormImport
     row.dataset.result=item.result;
     const outcome=element('td','',local(results[item.result]));
     if (item.reason) outcome.append(element('small','muted',item.reason));
-    row.append(element('td','',item.name),element('td','',text(item.current,item.masked)),
+    const cell=element('td','',item.name);
+    if(item.result==='matched') {
+      const check=element('input');
+      check.type='checkbox';check.checked=true;
+      selected.add(item.name);
+      check.setAttribute('aria-label',local(['导入字段 ','Import field '])+item.name);
+      check.addEventListener('change',()=>{
+        if(check.checked)selected.add(item.name);else selected.delete(item.name);
+        confirm.disabled=!selected.size || choose.disabled;
+      });
+      cell.prepend(check);
+    }
+    row.append(cell,element('td','',text(item.current,item.masked)),
       element('td','',text(item.values,item.masked)),outcome);
     rows.append(row);
   }
   layout.append(head,rows);
   const error=element('p','muted');
-  error.hidden=true;
+  error.textContent=plan.error??'';
+  error.hidden=!plan.error;
   error.setAttribute('role','status');
   body.append(layout,error);
   const footer=element('footer','pdf-clean-copy-footer');
@@ -63,13 +77,13 @@ export function showPdfFormImport(app:Workbench, name:string, plan:PdfFormImport
     confirm.disabled=choose.disabled=true;
     error.hidden=true;
     try {
-      await apply();
+      await apply([...selected]);
       if (!signal.aborted) dialog.close();
     } catch (cause) {
       if (signal.aborted) return;
       error.textContent=cause instanceof Error ? cause.message : String(cause);
       error.hidden=false;
-    } finally { confirm.disabled=!plan.ready; choose.disabled=false }
+    } finally { confirm.disabled=!selected.size; choose.disabled=false }
   },'download','primary-button');
   confirm.disabled=!plan.ready;
   footer.append(choose,confirm);

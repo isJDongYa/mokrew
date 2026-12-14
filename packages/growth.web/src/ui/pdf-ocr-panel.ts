@@ -3,7 +3,8 @@ import { officeLabel } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 export type PdfOcrBox = [number, number, number, number];
-type Line = { text: string; rect: PdfOcrBox; confidence: number };
+type Line = { text: string; rect: PdfOcrBox; confidence: number; review?:{start:number;end:number;basis:string}[];
+  confirmed?:boolean;sensitive?:boolean };
 type Coverage = { native:number; existing:number; images:number; skippedNative:number };
 export type PdfOcrResult = { pageNumber:number; region?:PdfOcrBox; runs:Line[]; coverage?:Coverage };
 type Selection = { page:number; total:number; region?:PdfOcrBox; name?:string };
@@ -11,12 +12,12 @@ type Services = {
   selection(): Selection;
   revision(): number;
   languages(signal: AbortSignal): Promise<{ available: boolean; languages: string[] }>;
-  recognize(page: number, languages: string[], signal: AbortSignal, region?: PdfOcrBox): Promise<PdfOcrResult>;
+  recognize(page: number, languages: string[], signal: AbortSignal, region?: PdfOcrBox, preprocess?:Record<string,number|boolean>): Promise<PdfOcrResult>;
   locate(page: number, bounds: PdfOcrBox): void;
   write(pages: PdfOcrResult[], revision: number, editable: boolean, signal: AbortSignal): Promise<void>;
 };
 type Status = 'queued' | 'reading' | 'done' | 'empty' | 'error' | 'cancelled';
-type Result = { page:number; status:Status; region?:PdfOcrBox; result?:PdfOcrResult; error?:string; card?:HTMLElement };
+type Result = { page:number; selected?:boolean;status:Status; region?:PdfOcrBox; result?:PdfOcrResult; error?:string; card?:HTMLElement };
 const lowConfidence = .75;
 
 export function pdfPageRange(text: string, total: number, limit = 200): number[] {
@@ -41,6 +42,30 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   const range = input(local('页码范围', 'Page range'), String(service.selection().page));
   range.setAttribute('aria-label', local('页码范围', 'Page range'));
   range.placeholder = '1–3, 5';
+  const enhancement=element('details','pdf-recognition-input');
+  enhancement.append(element('summary','',local('识别增强（保留原图）','Enhance OCR input (keep original)')));
+  const turn=element('select');
+  turn.setAttribute('aria-label',local('识别方向','OCR orientation'));
+  for(const n of [0,90,180,270])turn.append(new Option(n+'°',String(n)));
+  const numeric=(label:string,min:number,max:number,step:number,initial:number)=>{
+    const control=input(label,String(initial));
+    control.type='number';
+    control.min=String(min);
+    control.max=String(max);
+    control.step=String(step);
+    control.setAttribute('aria-label',label);
+    return control;
+  };
+  const deskew=numeric(local('纠偏角度','Deskew angle'),-15,15,.1,0);
+  const contrast=numeric(local('识别对比度','OCR contrast'),.5,4,.1,1);
+  const threshold=numeric(local('二值化阈值','Threshold'),0,254,1,0);
+  const denoise=element('input');
+  denoise.type='checkbox';
+  denoise.setAttribute('aria-label',local('识别降噪','Reduce OCR noise'));
+  enhancement.append(field(local('顺时针旋转','Clockwise'),turn),field(local('纠偏角度','Deskew angle'),deskew),
+    field(local('对比度','Contrast'),contrast),field(local('二值化（0 关闭）','Threshold (0 disables)'),threshold),
+    field(local('降噪','Reduce noise'),denoise),
+    element('div','muted',local('使用选区裁边。处理仅用于本次识别，不修改文件中的图片。','Select a region to trim edges. Processing affects recognition only.')));
   const options = element('div', 'pdf-ocr-options');
   const list = element('div', 'pdf-ocr-results');
   const report = element('div', 'muted');
@@ -81,7 +106,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   const outputs = element('div', 'pdf-ocr-options');
   outputs.append(save, editable);
   root.append(field(local('识别语言', 'Recognition language'), language), field(local('页码范围', 'Page range'), range),
-    options, available, report, outputs, list);
+    enhancement, options, available, report, outputs, list);
   range.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) multiple.click() });
 
   const retryable=()=>results.filter(item=>['error','cancelled','empty'].includes(item.status));
@@ -91,11 +116,13 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     multiple.disabled = current.disabled;
     area.disabled = current.disabled || !service.selection().region;
     language.disabled = !ready || busy;
+    for(const control of [turn,deskew,contrast,threshold,denoise])control.disabled=language.disabled;
     range.disabled = !ready || busy;
     stop.hidden = !batch;
     retry.hidden=!retryable().length;
     retry.disabled=busy || revision!==service.revision();
-    editable.disabled = save.disabled = busy || !results.some(result => result.result?.runs.some(line => line.text.trim()));
+    const lines=results.flatMap(result=>result.selected===false?[]:result.result?.runs??[]).filter(line=>line.text.trim());
+    editable.disabled = save.disabled = busy || !lines.length || lines.some(line=>line.sensitive&&!line.confirmed);
   }
 
   function show(result: Result) {
@@ -117,6 +144,15 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     }
     if (result.error) card.append(element('p', 'muted', result.error));
     if (result.result?.runs.length) {
+      const include=element('input');
+      include.type='checkbox';
+      include.checked=result.selected!==false;
+      const selected=local('写入第 '+result.page+' 页','Include page '+result.page);
+      include.setAttribute('aria-label',selected);
+      include.addEventListener('change',()=>{result.selected=include.checked;update()});
+      const label=element('label','pdf-ocr-include');
+      label.append(include,element('span','',selected));
+      card.append(label);
       const snippets = element('div', 'pdf-ocr-lines');
       for (const [index, line] of result.result.runs.entries()) {
         const wrapper = element('label', 'pdf-ocr-line');
@@ -131,6 +167,23 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         const locate = () => service.locate(result.page, line.rect);
         edit.addEventListener('focus', locate);
         edit.addEventListener('pointerdown', locate);
+        if(line.review?.length) {
+          const ranges=line.review.slice(0,24).map(r=>'「'+line.text.slice(r.start,r.end)+'」').join('');
+          wrapper.append(element('span','muted',local('建议核对 ','Check ')+ranges));
+        }
+        const original=line.text;
+        if(line.sensitive){
+          const check=element('input');
+          check.type='checkbox';
+          check.checked=Boolean(line.confirmed);
+          const title=local('已核对金额或编号','Amount or identifier checked');
+          check.setAttribute('aria-label',title);
+          check.addEventListener('change',()=>{line.confirmed=check.checked;update()});
+          const label=element('label','pdf-ocr-include');
+          label.append(check,element('span','',title));
+          snippets.append(label);
+          edit.addEventListener('input',()=>{check.checked=line.confirmed=edit.value.trim()!==original});
+        }
         edit.addEventListener('input', () => { line.text = edit.value; update() });
         wrapper.append(edit);
         snippets.append(wrapper);
@@ -152,6 +205,13 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
 
   async function recognize(targets:Result[]) {
     if (batch || writing || !ready || !targets.length || revision!==service.revision()) return;
+    if([deskew,contrast,threshold].some(control=>!control.value || !control.checkValidity())){
+      enhancement.open=true;
+      report.textContent=local('请检查纠偏角度、对比度和二值化范围。','Check deskew angle, contrast and threshold.');
+      return;
+    }
+    const preprocess={turn:Number(turn.value),deskew:Number(deskew.value),threshold:Number(threshold.value),
+      contrast:Number(contrast.value),denoise:denoise.checked};
     const controller = new AbortController();
     batch = controller;
     const capturedLanguages=language.value ? [language.value] : [];
@@ -175,7 +235,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         show(result);
         try {
           if (revision !== service.revision()) throw new Error(local('PDF 已修改，请重新识别', 'The PDF changed. Run recognition again.'));
-          const recognized = await service.recognize(result.page,capturedLanguages,signal,result.region);
+          const recognized = await service.recognize(result.page,capturedLanguages,signal,result.region,preprocess);
           signal.throwIfAborted();
           if (revision !== service.revision()) throw new Error(local('PDF 已修改，请重新识别', 'The PDF changed. Run recognition again.'));
           result.result = recognized;
@@ -193,7 +253,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   async function write(asEditable: boolean) {
     const pages = results.flatMap(result => {
       const saved = result.result;
-      if (!saved) return [];
+      if (!saved || result.selected===false) return [];
       const runs = saved.runs.flatMap(line => line.text.trim()
         ? [{ ...line, text: line.text.trim().replace(/[\r\n\t]+/gu, ' ') }] : []);
       return runs.length ? [{ ...saved, runs }] : [];

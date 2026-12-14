@@ -123,7 +123,7 @@ export async function checkPdfBookmarkPaneDesktop({activeDocument,call,evaluate,
   await shot('pdf-bookmark-pane-closed-with-reading-position');
 }
 
-export async function checkPdfLayerPanelDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,resize,shot,toggleMax,ui,until,valueOf}) {
+export async function checkPdfLayerPanelDesktop({activeDocument,workspace,firstChat,selectChat,rail,call,evaluate,hit,host,openOffice,project,resize,shot,toggleMax,ui,until,valueOf}) {
   const initial=layers.split('/').at(-1);
   const sidebar='.pdf-layers:not([hidden])';
   const layer=name=>sidebar+' input[aria-label='+JSON.stringify(name)+']';
@@ -134,6 +134,10 @@ export async function checkPdfLayerPanelDesktop({activeDocument,call,evaluate,hi
   };
   const source=join(project,initial),before=readFileSync(source);
   await resize(1480,960);
+  const chat='[data-session='+JSON.stringify(firstChat.id)+'] .tree-label';
+  if(!await evaluate('Boolean('+ui(chat)+')'))await rail('sessions');
+  await selectChat(firstChat.id);
+  if(!await evaluate('Boolean('+ui('.file-list')+')'))await rail('files');
   await openOffice(initial,canvas(1));
   await show();
   const section=sidebar+' details',summary=section+' summary';
@@ -147,14 +151,40 @@ export async function checkPdfLayerPanelDesktop({activeDocument,call,evaluate,hi
   assert.match(await evaluate(ui(layer('Required content'))+'.getAttribute("aria-description")'),/锁定/u);
   assert.match(await evaluate(ui(sidebar+' .pdf-layer-purpose')+'.textContent'),/当前视图.*打印/u);
   const matches=term=>evaluate(ui(page(1)+' .pdf-text')+'?.textContent.includes('+JSON.stringify(term)+')');
+  const current=await activeDocument();
+  const query=async pdf=>{
+    let r=await host.runtime.dispatch('tool.invoke',{name:'document_read',workspace:workspace.id,session:firstChat.id,
+      input:{id:current,pdf}});
+    if(r.detailResource)r=JSON.parse(host.runtime.resources.bytes(r.detailResource).toString());
+    assert.ok(r.ok,r.text);
+    return JSON.parse(r.text).content;
+  };
+  const groups=await query({scope:'layers'});
+  const overlay=groups.items.find(g=>g.name==='Print overlay');
+  assert.equal(overlay.visible,false);
+  assert.equal(overlay.printable,true);
+  const compareLayers=async()=>{
+    const layerVisibility={[overlay.id]:await checked('Print overlay')};
+    const projected=await query({scope:'text',page:1,layerMode:'visible',layerVisibility});
+    const all=await query({scope:'text',page:1,layerMode:'all',layerVisibility});
+    for(const term of ['PRINT LAYER','SCREEN LAYER','NEGATED GROUP','SINGLE GROUP']) {
+      const shown=await matches(term);
+      assert.equal(projected.items.some(i=>i.text===term),shown,term);
+      assert.equal(all.items.find(i=>i.text===term).layerProjection.visible,shown,term);
+    }
+    assert.deepEqual(await query({scope:'layers'}),groups);
+  };
   assert.equal(await matches('PRINT LAYER'),false);
+  await compareLayers();
   await evaluate(ui(layer('Print overlay'))+'.focus()');
   await key(' ',32,'Space');
   await until(async()=>await matches('PRINT LAYER') && await checked('Print overlay'),'paint and enable hits in the toggled layer');
+  await compareLayers();
   await until(()=>evaluate('document.activeElement==='+ui(layer('Print overlay'))),'return keyboard focus to the changed layer');
   await key(' ',32,'Space');
   await until(async()=>!await matches('PRINT LAYER') && !await checked('Print overlay'),'remove both the paint and the hit target');
   assert.deepEqual(readFileSync(source),before);
+  await compareLayers();
   await shot('pdf-layer-eye-lock-and-expanded-group');
 
   await toggleMax(false);

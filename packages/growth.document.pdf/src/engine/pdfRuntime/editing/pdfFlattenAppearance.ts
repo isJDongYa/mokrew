@@ -10,7 +10,29 @@ import { createPdfShapeAnnotationAppearanceStream, pdfShapeAnnotationStyle } fro
 import { createFormTextAppearanceStream, formTextAppearancePlan } from './pdfTextAppearanceEditing.js';
 import { pdfName, pdfStream } from './pdfSessionMutationValues.js';
 
-export function planPdfFlattenAppearance(model, annotation, field, snapshot) {
+function linkFrame(model,annotation,rect){
+    const read=v=>model.resolve(v);
+    const style=read(annotation.entries.BS)?.entries;
+    const border=read(annotation.entries.Border);
+    const width=pdfAnnotationBorderWidth(model,annotation);
+    if(!(width>0)||rect.length!==4)return [];
+    const color=read(annotation.entries.C)??[0];
+    if(Array.isArray(color)&&!color.length)return [];
+    const op={1:'G',3:'RG',4:'K'}[color?.length];
+    const kind=pdfNameValue(read(style?.S))??'S';
+    if(!op||!Array.isArray(color)||color.some(x=>!Number.isFinite(x)||x<0||x>1)||!['S','U','D'].includes(kind)
+        || (!style && border && (border[0]||border[1])))throw new Error('无法将此链接的边框样式转换为线条。');
+    const dash=style ? kind==='D'?read(style.D)??[3]:[] : read(border?.[3])??[];
+    if(!Array.isArray(dash)||dash.length>64||dash.some(x=>!Number.isFinite(x)||x<0)||dash.length&&!dash.some(Boolean))
+        throw new Error('链接边框的虚线间隔无效。');
+    const [l,b,r,t]=rect;
+    if(![l,b,r,t,width].every(Number.isFinite)||width>14400)throw new Error('链接边框的范围无效。');
+    const numbers=xs=>xs.map(x=>x.toFixed(8)).join(' ');
+    return ['q',numbers(color)+' '+op,numbers([width])+' w','['+numbers(dash)+'] 0 d',
+        kind==='U'?numbers([l,b])+' m '+numbers([r,b])+' l S':numbers([l,b,r-l,t-b])+' re S','Q'];
+}
+
+export function planPdfFlattenAppearance(model, annotation, field, snapshot,includeLinkBorder=false) {
     const read = key => model.resolve(annotation.entries[key]);
     const sourceRect = pdfNumberArray(read('Rect'));
     const structParent = model.resolve(annotation.entries.StructParent);
@@ -21,11 +43,14 @@ export function planPdfFlattenAppearance(model, annotation, field, snapshot) {
     }
     const subtype = pdfNameValue(read('Subtype'));
     const reference = normalPdfAnnotationAppearanceValue(model.objects, annotation);
+    const frame=subtype==='Link' && (includeLinkBorder||!reference)?linkFrame(model,annotation,rect):[];
     let stream = model.resolve(reference);
     if (!isPdfStream(stream)) {
         if (field && ['Tx', 'Ch'].includes(field.type) && rect.length === 4) {
             const plan = formTextAppearancePlan(model, field, field.value ?? '');
             stream = createFormTextAppearanceStream(plan, { ...snapshot, rect });
+        } else if (subtype==='Link' && frame.length) {
+            stream=emptyAppearance();
         } else if (subtype === 'Square' && rect.length === 4) {
             stream = createPdfShapeAnnotationAppearanceStream(pdfShapeAnnotationStyle({ shapeType: 'Square', geometry: rect,
                 color: rgbColor(read('C')) ?? [0, 0, 0], fillColor: rgbColor(read('IC')) ?? undefined,
@@ -38,7 +63,7 @@ export function planPdfFlattenAppearance(model, annotation, field, snapshot) {
     const matrix = pdfNumberArray(model.resolve(stream.dict.entries.Matrix));
     const placement = bbox && pdfAppearancePlacement(rect, bbox, matrix);
     if (!placement) throw new Error(`PDF ${subtype} has invalid appearance bounds`);
-    return { stream, ref: isPdfRef(reference) ? reference : undefined, fit: placement.fit,
+    return { stream, frame, ref: isPdfRef(reference) ? reference : undefined, fit: placement.fit,
         optionalContent: annotation.entries.OC, ...(tagged ? { structParent } : {}) };
 }
 

@@ -6,7 +6,7 @@ import { menuRect } from '@mokrew/workbench/workbench';
 type Point = { x:number; y:number };
 type Anchor = 0 | .5 | 1;
 type Grip = readonly [Anchor, Anchor];
-type Placement = { x:number; y:number; width:number; height:number; rotation:number; flipX:boolean };
+type Placement = { x:number; y:number; width:number; height:number; rotation:number; flipX:boolean; skewX?:number };
 type DragPoint = Pick<PointerEvent,'clientX'|'clientY'|'shiftKey'|'altKey'|'ctrlKey'|'metaKey'>;
 type Labels = { grip: (grip: Grip) => string; shortcut: string; rotate?: string; rotateHint?:string };
 type ApplyPlacement = (position:Fields)=>Promise<void>;
@@ -72,8 +72,10 @@ function transformVector(matrix: DOMMatrix, {x,y}: Point): Point {
 }
 
 export function pdfImagePlacementMatrix(position: Placement) {
+  const skew=(position.skewX??0)*Math.PI/180;
   return new DOMMatrix().translate(position.x + position.width/2, position.y + position.height/2)
-    .rotate(position.rotation).scale(position.width * (position.flipX ? -1 : 1), position.height).translate(-.5,-.5);
+    .rotate(position.rotation).multiply(new DOMMatrix([position.width*(position.flipX?-1:1),0,
+      position.height*Math.sin(skew),position.height*Math.cos(skew),0,0])).translate(-.5,-.5);
 }
 
 export function pdfImageTransformHandle(image: Fields, band: Band, labels: Labels,
@@ -82,6 +84,7 @@ export function pdfImageTransformHandle(image: Fields, band: Band, labels: Label
   const position: Placement = {
     x:numeric(properties.x), y:numeric(properties.y), width:numeric(properties.width), height:numeric(properties.height),
     rotation:numeric(properties.rotation), flipX:properties.flipX === true,
+    ...(typeof properties.skewX==='number'?{skewX:properties.skewX}:{}),
   };
   const matrix = imageMatrix(image.transform);
   if (!Object.keys(object(image.editTarget)).length || !matrix || position.width <= 0 || position.height <= 0) return;

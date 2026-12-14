@@ -4,6 +4,7 @@ import { composePdfSoftMaskSurface, copyPdfCanvasState, createPdfSoftMaskSurface
 import { clampPdfAlpha, PdfCanvasRenderError, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
 import { averagePdfMeshColor, makePdfCanvasShadingPattern, paintPdfCanvasShading, pdfColorToCss } from './canvasShading.js';
 import { appendPdfGlyphPathToContext, missingGlyphResourceError } from './canvasGlyphs.js';
+import { standardGlyphPainter } from './pdfStandardGlyph.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { paintPdfCanvasCommands } from './pdfCanvasCommandPainter.js';
 import { loadPdfImageResource } from './canvasImages.js';
@@ -44,7 +45,9 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
             sharedImageCache.set(resourceId, pending);
             return pending;
         };
-        const initialMatrix = initialPdfCanvasMatrix(pageBitmap.height, scale, devicePixelRatio);
+        // Canvas allocation rounds outwards, but the PDF baseline is relative
+        // to the mathematical page edge, including when rendering a tile.
+        const initialMatrix = initialPdfCanvasMatrix(page.height * scale * devicePixelRatio, scale, devicePixelRatio);
         if (rasterTile) {
             initialMatrix[4] -= rasterTile.x;
             initialMatrix[5] -= rasterTile.y;
@@ -156,6 +159,7 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
             context.clip('nonzero');
             context.beginPath();
         };
+        const paintStandard = standardGlyphPainter(() => browserRuntime.document.createElement('canvas'));
         const paintGlyphRun = (command) => {
             if (command.renderingMode === 3) {
                 return;
@@ -172,6 +176,12 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
                 }
                 context.save();
                 applyPdfMatrixToContext(context, command.glyphs.slice(cursor + 1, cursor + 7));
+                if (command.standardEm && command.renderingMode === 0 && !fillMeshShading && !activeKnockoutGroup()
+                    && browserRuntime?.document?.createElement
+                    && paintStandard(context, path, glyphIndex, command.standardEm, clampPdfAlpha(fillAlpha))) {
+                    context.restore();
+                    continue;
+                }
                 if (command.renderingMode >= 4) {
                     textClipStack.at(-1)?.push({ matrix: matrixSnapshot(), path });
                 }

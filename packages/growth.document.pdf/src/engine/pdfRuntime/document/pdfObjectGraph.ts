@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfObjectGraph.mjs
-import { parsePdfIndirectObjectAt, } from '../syntax/objectParser/pdfObjectParser.js';
+import { createPdfIndirectObjectReader } from '../syntax/objectParser/pdfIndirectObjectParser.js';
 import { pdfDictFromValue, pdfNameValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey, } from '../syntax/pdfValues.js';
 import { PdfSyntaxError } from '../syntax/pdfSyntaxError.js';
@@ -18,7 +18,7 @@ export function findPdfCatalog(objects, trailer) {
     }
     throw new Error('PDF catalog was not found');
 }
-function createPdfStreamLengthResolver(buffer, xref) {
+function createPdfStreamLengthResolver(readObject, xref) {
     const resolving = new Set();
     const cache = new Map();
     const resolveLength = (value) => {
@@ -45,7 +45,7 @@ function createPdfStreamLengthResolver(buffer, xref) {
         }
         resolving.add(key);
         try {
-            const parsed = parsePdfIndirectObjectAt(buffer, entry.offset, { resolveStreamLength: resolveLength });
+            const parsed = readObject(entry.offset, { resolveStreamLength: resolveLength });
             if (parsed?.objectNumber !== value.objectNumber || parsed.generationNumber !== value.generationNumber
                 || typeof parsed.value !== 'number' || !Number.isSafeInteger(parsed.value) || parsed.value < 0) {
                 throw new Error(`PDF stream Length reference ${key} must resolve to a non-negative integer`);
@@ -78,15 +78,17 @@ function objectSourceFromParsedObject(parsed, entry) {
         syntaxSpan: parsed.syntaxSpan,
     };
 }
-export function parsePdfObjectGraphFromXref(buffer, xref) {
+export function parsePdfObjectGraphFromXref(buffer, xref, budget = undefined) {
     const objects = new Map();
     const objectSources = new Map();
-    const resolveStreamLength = createPdfStreamLengthResolver(buffer, xref);
+    const readObject=createPdfIndirectObjectReader(buffer);
+    const resolveStreamLength = createPdfStreamLengthResolver(readObject, xref);
     for (const entry of xref.entries.values()) {
         if (entry.kind !== 'in-use') {
             continue;
         }
-        const parsed = parsePdfIndirectObjectAt(buffer, entry.offset, { resolveStreamLength });
+        budget?.add('objects',1,'indirect-object',entry.objectNumber+' '+entry.generationNumber+' R');
+        const parsed = readObject(entry.offset, { resolveStreamLength });
         if (!parsed) {
             throw new Error(`PDF xref entry ${entry.objectNumber} ${entry.generationNumber} points to a missing indirect object`);
         }
@@ -105,6 +107,7 @@ export function parsePdfObjectGraphFromXref(buffer, xref) {
 }
 /** Walk in-use objects replaced or retired by a later revision using their own Length references. */
 export function visitSupersededPdfObjects(buffer, xref, visitor) {
+    const readObject=createPdfIndirectObjectReader(buffer);
     const live = new Map();
     const keyByNumber = new Map();
     const seen = new Set([...xref.entries.values()].filter(({ kind }) => kind === 'in-use').map(({ offset }) => offset));
@@ -119,10 +122,10 @@ export function visitSupersededPdfObjects(buffer, xref, visitor) {
                 changes.set(entry.objectNumber,entry);
             }
         }
-        const resolveStreamLength = createPdfStreamLengthResolver(buffer,{entries:live});
+        const resolveStreamLength = createPdfStreamLengthResolver(readObject,{entries:live});
         for (const entry of changes.values()) {
             if (entry.kind !== 'in-use' || seen.has(entry.offset)) continue;
-            const parsed = parsePdfIndirectObjectAt(buffer,entry.offset,{resolveStreamLength});
+            const parsed = readObject(entry.offset,{resolveStreamLength});
             if (parsed?.objectNumber !== entry.objectNumber || parsed.generationNumber !== entry.generationNumber) {
                 throw new Error('The PDF contains an invalid historical cross-reference entry');
             }

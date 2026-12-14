@@ -1,83 +1,151 @@
-import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
-import type { EnvironmentCandidate } from '@mokrew/contracts/programs';
-import type { managedPrograms } from '@mokrew/contracts/domain';
+import {processColorants} from './engine/pdfRuntime/graphics/pdfProcessScreenProof.js';
 
-type Files=Pick<FileEnvironment,'mkdirSync'|'atomicWrite'|'rmSync'>;
-type Programs=NonNullable<typeof managedPrograms.contract>;
-const maximumPng=16*1024*1024;
-const maximumInput=128*1024*1024;
-const pngHeader=Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
+type Space={kind:string;colorantName?:string;colorantNames?:string[];alternate?:Space;tintTransform?:unknown};
+type ColorContext={evaluateFunction(fn:unknown,inputs:number[]):number[]|undefined};
+type Brush={kind:string;names:string[];tints:number[]};
+type Command={type:string;ink?:Brush;[key:string]:unknown};
+type Alternate={names:string[];convert:(values:number[])=>number[];fn:unknown};
+type State={fill:Brush;stroke:Brush;op:boolean;OP:boolean;mode:number;fillAlpha:number;strokeAlpha:number};
+const clamp=(value:number)=>Math.max(0,Math.min(1,value));
+const processInks:string[]=[...processColorants];
+const black:Brush={kind:'DeviceGray',names:['Black'],tints:[1]};
 
-function render(spawn:ProcessEnvironment['spawn'],program:EnvironmentCandidate,directory:string,source:string,icc:string,page:number,signal:AbortSignal) {
-  const [major=0,minor=0]=(program.version ?? '').split('.').map(Number);
-  const option=major>1 || minor>=28 ? '-M' : '-O';
-  const timeout=AbortSignal.any([signal,AbortSignal.timeout(60_000)]);
-  timeout.throwIfAborted();
-  return new Promise<Buffer>((resolve,reject)=>{
-    const env=Object.fromEntries(['SystemRoot','WINDIR','HOME','USERPROFILE','TEMP','TMP','TMPDIR'].map(key=>[key,process.env[key]]));
-    const task=spawn(program.path,['draw','-q','-F','png','-o','-','-r','144','-w','1400','-h','1400','-c','rgb','-L',
-      '-m',String(512*1024*1024),option,'1','-e',icc,source,String(page)],{
-      stdio:['ignore','pipe','pipe'],signal:timeout,killSignal:'SIGKILL',windowsHide:true,cwd:directory,env,
-    });
-    const chunks:Buffer[]=[];
-    let size=0;
-    let details='';
-    let cause:Error|undefined;
-    task.stdout.on('data',(chunk:Buffer)=>{
-      size+=chunk.length;
-      if (size<=maximumPng) chunks.push(chunk);
-      else task.kill('SIGKILL');
-    });
-    task.stderr.on('data',(chunk:Buffer)=>{ if (details.length<1000) details+=chunk.toString('utf8').slice(0,1000-details.length) });
-    task.once('error',error=>{cause=error});
-    task.once('close',code=>{
-      if (timeout.aborted) { reject(timeout.reason); return }
-      if (cause) { reject(cause); return }
-      if (size>maximumPng) { reject(new Error('叠印预览超出输出大小限制。')); return }
-      if (code!==0 || size<25) {
-        reject(new Error(details.replaceAll(directory,'').trim() || 'MuPDF 未能生成叠印预览。'));
-        return;
-      }
-      const bytes=Buffer.concat(chunks,size);
-      if (!bytes.subarray(0,pngHeader.length).equals(pngHeader)) { reject(new Error('MuPDF 叠印预览没有生成有效的 PNG。')); return }
-      resolve(bytes);
-    });
-  });
+function unsupported(reason:string):never {
+  throw new Error('当前页无法模拟叠印（'+reason+'）。可关闭叠印查看普通印刷预览。');
+}
+function cmyk(kind:string,components:number[]){
+  if(!Array.isArray(components)||!components.every(Number.isFinite))unsupported('无效色值');
+  const values=components.map(clamp);
+  if(kind==='DeviceCMYK' && values.length===4)return values;
+  if(kind==='DeviceGray' && values.length===1)return [0,0,0,1-values[0]!];
+  if(kind==='DeviceRGB' && values.length===3){
+    const [r=0,g=0,b=0]=values,white=Math.max(r,g,b);
+    return white?[1-r/white,1-g/white,1-b/white,1-white]:[0,0,0,1];
+  }
+  return unsupported('不支持的分色空间 '+kind);
 }
 
-export function pdfOverprintProof(files:Files,spawn:ProcessEnvironment['spawn'],programs:Programs,temporaryRoot=tmpdir()) {
-  async function choose(signal:AbortSignal) {
-    try { return await programs.resolveProgram('mutool',signal) }
-    catch { signal.throwIfAborted(); return undefined }
-  }
-  return {
-    async options(signal:AbortSignal) {
-      const program=await choose(signal);
-      return program ? {available:true,version:program.version} : {available:false};
-    },
-    async draw(pdf:Uint8Array,icc:Uint8Array,page:number,signal:AbortSignal) {
-      if (!pdf.byteLength || pdf.byteLength>maximumInput) throw new RangeError('叠印预览支持最大 128 MB 的 PDF。');
-      if (!icc.byteLength || icc.byteLength>16*1024*1024) throw new RangeError('ICC 配置超出叠印预览的大小限制。');
-      const program=await choose(signal);
-      if (!program) throw new Error('叠印预览需要管理中心已识别的 MuPDF mutool 1.26.1 或更高版本。');
-      const done=programs.track('mutool',program);
-      const directory=join(temporaryRoot,randomUUID());
-      let created=false;
-      try {
-        files.mkdirSync(directory,{recursive:true,mode:0o700});
-        created=true;
-        const proof=join(directory,'proof.icc');
-        const source=join(directory,'preview.pdf');
-        files.atomicWrite(source,pdf);
-        files.atomicWrite(proof,icc);
-        return await render(spawn,program,directory,source,proof,page,signal);
-      } finally {
-        try { if (created) files.rmSync(directory,{recursive:true,force:true}) }
-        finally { done() }
+// Collect original colorants during interpretation, before RGB conversion
+// discards the distinction between a zero process component and an absent ink.
+export function pdfOverprintProof(){
+  const groups:Alternate[]=[];
+  const names=[...processInks];
+  const seen=new Map<string,Alternate>();
+  function brush(space:Space,components:number[],context:ColorContext):Brush{
+    const kind=space.kind;
+    if(kind==='Separation'||kind==='DeviceN'){
+      const inks=kind==='Separation'?[space.colorantName??'']:space.colorantNames??[];
+      if(!inks.length||!inks.every(Boolean)||inks.length!==components.length||!components.every(Number.isFinite)
+        ||new Set(inks).size!==inks.length||inks.length>12)unsupported('色版定义不完整');
+      if(inks.includes('All')&&inks.length!==1)unsupported('多通道套版色');
+      const spots=inks.filter(n=>n!=='All' && n!=='None' && !processInks.includes(n));
+      if(spots.length){
+        const existing=seen.get(spots[0]!);
+        if(!existing){
+          if(!space.alternate||spots.some(n=>seen.has(n))||names.length+spots.length>12)
+            unsupported('专色相互冲突或超过 8 个');
+          const group:Alternate={names:inks,fn:space.tintTransform,convert:values=>{
+            const alt=context.evaluateFunction(space.tintTransform,values);
+            if(!alt)unsupported('专色转换函数');
+            return cmyk(space.alternate!.kind,alt);
+          }};
+          group.convert(components);
+          groups.push(group);
+          for(const spot of spots){names.push(spot);seen.set(spot,group)}
+        } else if(existing.names.length!==inks.length || existing.names.some((n,i)=>n!==inks[i]) ||
+          existing.fn!==space.tintTransform)unsupported('同名专色定义不一致');
       }
-    },
-  };
+      return {kind,names:inks,tints:components.map(clamp)};
+    }
+    const tints=cmyk(kind,components);
+    return kind==='DeviceGray'?{kind,names:['Black'],tints:[tints[3]!]}:{kind,names:processInks,tints};
+  }
+  function compose(planes:Uint8Array[],output:Uint8ClampedArray,transform:(values:number[],intent:string)=>number[]|null,signal:AbortSignal){
+    const lookup=new Map<string,number[]>();
+    const mapping=groups.map(group=>group.names.map(n=>processInks.includes(n)?-1:names.indexOf(n)));
+    const inks=new Array<number>(planes.length);
+    for(let i=0;i<planes[0]!.length;i++){
+      if((i&4095)===0)signal.throwIfAborted();
+      let key='';
+      for(let c=0;c<planes.length;c++){
+        const value=planes[c]![i]!;
+        key+=String.fromCharCode(value);
+        inks[c]=value/255;
+      }
+      let rgb=lookup.get(key);
+      if(!rgb){
+        const values=inks.slice(0,4);
+        // Spot plates remain independent until final soft proof. Only spot
+        // inputs enter the alternate transform. Process values already have
+        // their own plates and must not be applied a second time.
+        for(const [j,group] of groups.entries()){
+          const tints=mapping[j]!.map(index=>index<0?0:inks[index]!);
+          if(!tints.some(Boolean))continue;
+          const extra=group.convert(tints);
+          for(let k=0;k<4;k++)values[k]=1-(1-values[k]!)*(1-extra[k]!);
+        }
+        rgb=transform(values,'RelativeColorimetric')??unsupported('输出 ICC 无法转换');
+        if(lookup.size>=65536)unsupported('颜色组合过多');
+        lookup.set(key,rgb);
+      }
+      for(let c=0;c<3;c++)output[i*4+c]=Math.round(clamp(rgb[c]!)*255);
+      output[i*4+3]=255;
+    }
+  }
+  return {brush,names,compose};
+}
+
+// undefined means preserve this plate. Zero means knock it out.
+function inkCoverage(brush:Brush,ink:string,overprint:boolean,mode:number){
+  if(brush.names.every(n=>n==='None'))return;
+  if(brush.names[0]==='All')return brush.tints[0];
+  const i=brush.names.indexOf(ink);
+  if(i<0)return overprint?undefined:0;
+  const tint=brush.tints[i]!;
+  if(overprint && mode===1 && brush.kind==='DeviceCMYK' && tint===0)return;
+  return tint;
+}
+
+export function plateCommands(source:Command[],ink:string){
+  const stack:State[]=[];
+  const ops:Command[]=[];
+  let state:State={fill:black,stroke:black,op:false,OP:false,mode:0,fillAlpha:1,strokeAlpha:1};
+  function colors(){
+    const fill=inkCoverage(state.fill,ink,state.op,state.mode);
+    const stroke=inkCoverage(state.stroke,ink,state.OP,state.mode);
+    ops.push({type:'setGraphicsAlpha',fillAlpha:fill===undefined?0:state.fillAlpha,strokeAlpha:stroke===undefined?0:state.strokeAlpha});
+    if(fill!==undefined)ops.push({type:'setFillColor',color:Array(3).fill(1-fill)});
+    if(stroke!==undefined)ops.push({type:'setStrokeColor',color:Array(3).fill(1-stroke)});
+  }
+  colors();
+  for(const op of source){
+    switch(op.type){
+      case 'save':stack.push({...state});break;
+      case 'restore':state=stack.pop()??unsupported('图形状态栈不匹配');break;
+      case 'setFillColor':
+      case 'setStrokeColor':
+        if(!op.ink)unsupported('缺少原生油墨信息');
+        state[op.type==='setFillColor'?'fill':'stroke']=op.ink;
+        colors();
+        continue;
+      case 'setOverprint':
+        state.op=op.fill===true;state.OP=op.stroke===true;state.mode=Number(op.mode);
+        colors();
+        continue;
+      case 'setGraphicsAlpha':
+        state.fillAlpha=Number(op.fillAlpha);state.strokeAlpha=Number(op.strokeAlpha);
+        colors();
+        continue;
+      case 'setGraphicsBlendMode':
+        if(op.mode!=='Normal'&&op.mode!=='Compatible')unsupported('非普通混合模式');
+        break;
+      case 'setSoftMask':if(op.softMask)unsupported('透明蒙版');break;
+      case 'setFillTilingPattern':case 'setStrokeTilingPattern':case 'setStrokeShading':case 'setFillShading':
+      case 'paintShading':case 'drawImage':case 'drawInlineImage':case 'drawImageMask':
+      case 'beginTransparencyGroup':case 'setQuartzShadow':case 'setTransferFunction':
+        unsupported('尚未支持该绘制操作 '+op.type);
+    }
+    ops.push(op);
+  }
+  return ops;
 }

@@ -19,8 +19,12 @@ export function decomposePdfImagePlacement(matrix) {
     const direction = flipX ? -1 : 1;
     const cosine = a / width * direction;
     const sine = b / width * direction;
-    const tolerance = MATRIX_TOLERANCE * Math.max(1, width, height);
-    if (Math.abs(c + height * sine) > tolerance || Math.abs(d - height * cosine) > tolerance) return undefined;
+    // Use the angle between the two basis vectors. Both lengths remain
+    // physical edge lengths, including for a mirrored, oblique placement.
+    const parallel=(c*cosine+d*sine)/height;
+    const normal=(d*cosine-c*sine)/height;
+    if(!Number.isFinite(normal)||normal<MATRIX_TOLERANCE)return undefined;
+    const skewX=stableNumber(Math.atan2(parallel,normal)*180/Math.PI);
     const centerX = e + (a + c) / 2;
     const centerY = f + (b + d) / 2;
     const rotation = normalizePdfImageRotation(Math.atan2(sine, cosine) * 180 / Math.PI);
@@ -31,18 +35,20 @@ export function decomposePdfImagePlacement(matrix) {
         height: stableNumber(height),
         ...(rotation === 0 ? {} : { rotation }),
         ...(flipX ? { flipX: true } : {}),
+        ...(skewX?{skewX}:{}),
     });
 }
 
-export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, flipX = false }) {
+export function pdfImagePlacementMatrix({ x, y, width, height, rotation = 0, flipX = false, skewX = 0 }) {
     const radians = normalizePdfImageRotation(rotation) * Math.PI / 180;
     const cosine = Math.cos(radians);
     const sine = Math.sin(radians);
     const direction = flipX ? -1 : 1;
     const a = width * cosine * direction;
     const b = width * sine * direction;
-    const c = -height * sine;
-    const d = height * cosine;
+    const second=radians-skewX*Math.PI/180;
+    const c = -height * Math.sin(second);
+    const d = height * Math.cos(second);
     const centerX = x + width / 2;
     const centerY = y + height / 2;
     return [

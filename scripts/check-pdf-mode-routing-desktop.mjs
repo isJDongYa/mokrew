@@ -335,8 +335,9 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   const annotationSource=async()=>(await revision()).pages[0].annotations;
   const fieldValue=async()=>(await revision()).formFields.find(item=>item.name==='overlap').value;
   const expectedField='Field confirmed on mode exit';
-  const expectedText='Native draft confirmed';
-  const finalText='Native text confirmed on exit';
+  const colliding='Native draft confirmed';
+  const expectedText='Paid in full';
+  const finalText='Paid now';
   const expectedAnnotation='FreeText confirmed on mode exit';
   async function replace(selector,text) {
     await evaluate(ui(selector)+'.select()');
@@ -403,9 +404,23 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
     && document.activeElement===${ui(edit)}`),'keep invalid PDF text in its editor when another tool is requested');
   await view('content');
   assert.equal(await cursor(),1);
+  // The field, native text and link intentionally occupy the same rectangle.
+  // Extending the original run through it must not silently switch tools.
+  await replace(edit,colliding);
+  await mouseClick(tab('批注'));
+  await until(()=>evaluate(`${ui(edit)}?.getAttribute('aria-invalid')==='true' &&
+    /字符位置.*冲突/u.test(document.body.innerText) && document.activeElement===${ui(edit)}`),
+    'report the native overlap before switching tools');
+  await view('content');
+  assert.equal(await cursor(),1);
+  assert.equal((await nativeSource()).includes(colliding),false);
   await replace(edit,expectedText);
   assert.equal((await nativeSource()).includes(expectedText),false);
   await mouseClick(tab('批注'));
+  await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfTool==="annotation" || '+ui(edit)+'?.getAttribute("aria-invalid")==="true"'),
+    'commit the text or report the precise editing conflict');
+  const invalidDraft=await evaluate('('+ui(edit)+'?.getAttribute("aria-invalid")==="true" ? '+ui(edit)+'?.title || document.body.innerText.slice(-450) : null)');
+  assert.equal(invalidDraft,null,'Native text could not commit. '+invalidDraft);
   await view('annotation');
   await until(async()=> (await nativeSource()).includes(expectedText),'confirm the valid text draft before the annotation tool starts');
   await until(()=>evaluate('!'+ui(edit)+ ' && !'+ui('.pdf-text-block-transform')),'remove native text input and stale handles in the annotation tool');

@@ -231,6 +231,40 @@ export async function checkPdfIsolationDesktop(context) {
   assert.ok(await visible(draft));
   await shot('checklist-pdf-late-search-keeps-originating-document');
 
+  const importDialog='dialog.pdf-page-import-preview[open]';
+  const beforeA=readFileSync(a);
+  if ((await host.runtime.dispatch('document.status',{id:reopened})).mode!=='edit')
+    await hit('edit the first same-name PDF when planning an import',editing);
+  await hit('show page import tools',ribbon+' [role=tab][aria-label="页面"]');
+  const revisions=async()=>Promise.all([reopened,second].map(async id=>{
+    const {revision,cursor,version,dirty}=await host.runtime.dispatch('document.status',{id});
+    return {id,revision,cursor,version,dirty};
+  }));
+  const unchanged=await revisions();
+  await holdResult(reopened,'page-import-preview','"thumbnails"');
+  await hit('import a page from a real local PDF',ribbon+' '+button('从 PDF 插入页面'));
+  const picker='.path-picker[open]';
+  await hit('choose the physical source of the other file',picker+' .path-picker-row[data-path='+JSON.stringify(join(project,other))+']');
+  await hit('confirm the import source',picker+' '+button('确认')+':enabled');
+  const range='.form-popover input[aria-label="来源页码范围，留空导入全部"]';
+  await until(()=>evaluate('Boolean('+ui(range)+')'),'finish loading the PDF source and show import settings');
+  await valueOf(range,'1');
+  await evaluate(`${ui('.form-popover form')}.requestSubmit()`);
+  await waitForForm();
+  await until(()=>evaluate('window.pdfLateResult.ready'),'hold real imported page thumbnails');
+  assert.ok(await evaluate(ui(importDialog+' '+button('确认页面变更'))+'?.disabled'));
+  await hit('cancel while real thumbnails are in flight',importDialog+' '+button('取消'));
+  await until(()=>evaluate('window.pdfLateResult.aborted'),'import cancellation reaches the preview transport');
+  await hit('switch to a same-name document before the cancelled response',title(b));
+  await until(async()=>await activeDocument()===second && await visible('Canal map: authors'),'only the target file owns this tab');
+  await releaseResult();
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  assert.equal(await evaluate('Boolean('+ui(importDialog)+')'),false);
+  assert.deepEqual(await revisions(),unchanged);
+  assert.deepEqual(readFileSync(a),beforeA);
+  assert.deepEqual(readFileSync(b),beforeB);
+  await shot('pdf-core-late-import-keeps-both-same-named-documents');
+  console.log('Verified PDF-K-045 late native page import after cancellation preserves both PDF revisions, histories and files.');
   await openOffice(signed,canvas(1));
   const signedId=await activeDocument();
   const signedPath=join(project,signed);
@@ -250,5 +284,16 @@ export async function checkPdfIsolationDesktop(context) {
   assert.deepEqual(readFileSync(b),beforeB);
   await shot('checklist-pdf-late-signature-report-after-source-close');
   console.log('Verified late page rendering, Vision, native search and valid signature data remain scoped to their PDF views.');
+  const unchangedCopy=join(project,'same-after-zoom.pdf');
+  await valueOf(zoom,'175');
+  await until(()=>evaluate(ui('.pdf-zoom-status')+'?.textContent.includes("175")'),'zoom the second unmodified PDF');
+  assert.ok((await read(second)).pages[0].textItems.some(item=>item.text.includes('Canal map: authors')));
+  const saved=await host.runtime.dispatch('document.save',{id:second,path:unchangedCopy});
+  assert.equal(saved.path,unchangedCopy);
+  assert.equal(saved.dirty,false);
+  assert.deepEqual(readFileSync(unchangedCopy),beforeB);
+  assert.deepEqual(readFileSync(b),beforeB);
+  if(savedChecklistSamples) copyFileSync(unchangedCopy,join(savedChecklistSamples,'pdf-49-after-zoom-unchanged.pdf'));
+  console.log('Verified PDF-K-173 save as after reading, searching and 175% zoom is byte-identical to the source.');
   passed('PDF-V122','PDF-V123');
 }
