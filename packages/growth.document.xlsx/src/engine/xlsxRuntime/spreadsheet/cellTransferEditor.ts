@@ -122,7 +122,7 @@ function retainTransferredNamespaces(source, reference, destination, destination
         setOoxmlAttribute(destinationCell,ooxmlName('xmlns',prefix,OOXML_NAMESPACE.xmlns),namespace);
     }
 }
-function applyAssociatedCommentTransfer(entries, edit, sourceModel, destinationModel) {
+export function applyAssociatedCommentTransfer(entries, edit, sourceModel, destinationModel) {
     if (edit.kind === 'copy' && edit.paste !== 'all')
         return;
     const source = sourceModel.comments.find(({ reference }) => reference === edit.sourceCell);

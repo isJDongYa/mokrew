@@ -56,6 +56,7 @@ declare global {
     onLocalFiles?(handler: () => void): void;
     nextLocalFile?(): Promise<string | undefined>;
     completeLocalFile?(path: string): Promise<void>;
+    saveSheetPictures?(items:{name:string;bytes:Uint8Array}[]):Promise<{directory:string;saved:string[];conflicts:string[];error?:string}|undefined>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;

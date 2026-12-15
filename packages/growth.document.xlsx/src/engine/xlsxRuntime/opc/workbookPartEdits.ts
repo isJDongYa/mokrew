@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
+import { writeXlsxCustomViewTargets } from '../spreadsheet/workbookEditor.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
 import { xlsxWorkbookPropertiesCommand } from '../ast/workbookProperties.js';
 import { compactXlsxNativeRows } from '../spreadsheet/dataCompactionEditor.js';
@@ -198,11 +199,16 @@ function materializeSheetOrder(entries, ast, options) {
       applyXlsxCommand(entries, { kind: 'workbook.moveSheet', sheetId: sheet.id, position }, options);
     }
   }
-  for (const sheetId of ast.dirtySheetStateIds) {
-    const sheet = ast.workbook.sheets.find(({ id }) => id === sheetId);
-    if (sheet) applyXlsxCommand(entries, {
-      kind: 'workbook.setSheetState', sheetId, state: sheet.state,
+  if (ast.dirtySheetStateIds.length) {
+    // Reveal all final visible sheets first so a valid sequence can never
+    // hide the last visible sheet while coalescing repeated state edits.
+    const dirty = new Set(ast.dirtySheetStateIds);
+    const sheets = ast.workbook.sheets.filter(sheet => dirty.has(sheet.id));
+    sheets.sort((a,b) => Number(b.state === 'visible') - Number(a.state === 'visible'));
+    for (const sheet of sheets) applyXlsxCommand(entries, {
+      kind: 'workbook.setSheetState', sheetId:sheet.id, state:sheet.state,
     }, options);
+    if (ast.workbook.customWorkbookViews.length) writeXlsxCustomViewTargets(entries, ast.workbook);
   }
 }
 

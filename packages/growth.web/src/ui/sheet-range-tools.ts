@@ -1,3 +1,5 @@
+import { sheetTextTools } from './sheet-text-tools.js';
+import { sheetFillTools } from './sheet-fill-tools.js';
 import { sheetAddress,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button,element,field,input,type MenuAction } from './dom.js';
 import { object,records,stringValue,type Caption,type Fields,type OfficeTools } from './office-ribbon.js';
@@ -32,7 +34,8 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
   };
   const verify=(selection:SheetSelection)=>{
     const target=active();
-    if(target.sheet!==selection.sheet||target.range!==selection.range||target.cell!==selection.cell)
+    if(target.sheet!==selection.sheet||target.range!==selection.range||target.cell!==selection.cell||
+      JSON.stringify(target.ranges)!==JSON.stringify(selection.ranges))
       throw new Error(label('选区已更改，请重试','Selection changed. Try again.'));
   };
   const batch=async(commands:Fields[])=>{
@@ -51,10 +54,50 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     verify(selection);
     await batch(records(result.commands));
   });
-  const clear=(locked:boolean)=>tools.menu(['清除','Clear'],'eraser',([
-    ['all','全部清除','Clear all'],['contents','清除内容','Clear contents'],['styles','清除格式','Clear formatting'],
-    ['validation','清除数据验证','Clear validation'],['notes','清除批注和备注','Clear comments and notes'],['hyperlinks','清除超链接','Clear hyperlinks'],
-  ] as const).map(([id,zh,en])=>({label:label(zh,en),disabled:locked&&id!=='contents',run:()=>remove(id)})));
+  const textTools=sheetTextTools(tools,active,read,batch);
+  const fillTools=sheetFillTools(tools,active,read,batch);
+  const branch=(zh:string,en:string,children:MenuAction[]):MenuAction=>({label:label(zh,en),children,run:()=>{}});
+  const textMenus=[
+    branch('插入文本','Insert text',textTools('insert')),
+    branch('删除与清空','Delete and clear',textTools('clean')),
+    branch('大小写转换','Change case',textTools('changeCase')),
+    branch('标点转换','Convert punctuation',textTools('punctuation')),
+    branch('格式与公式','Formats and formulas',textTools('convert')),
+    branch('提取文本','Extract text',textTools('extract')),
+  ];
+  const clear=(locked:boolean,extras:MenuAction[]=[])=>{
+    const selection=selected();
+    const areas=selection?(selection.ranges?.length?selection.ranges:[selection.range]).map(sheetRange):[];
+    const review=object(sheets.find(item=>item.id===selection?.sheet)?.review);
+    const annotated=[...records(review.classicComments),...records(review.conversations)].some(item=>{
+      const pos=sheetAddress(stringValue(item.ref??item.reference));
+      return pos&&areas.some(area=>area&&pos.row>=area.start.row&&pos.row<=area.end.row&&
+        pos.column>=area.start.column&&pos.column<=area.end.column);
+    });
+    const readOnly=!selection||selection.writable===false;
+    const action=(id:string,zh:string,en:string,icon?:string,disabled=readOnly):MenuAction=>
+      ({label:label(zh,en),icon,disabled,run:()=>remove(id)});
+    const submenu=(zh:string,en:string,icon:string,children:MenuAction[]):MenuAction=>
+      ({...branch(zh,en,children),icon,disabled:readOnly});
+    return tools.menu(['清除','Clear'],'eraser',[
+      action('all','清除全部','Clear all','eraser',locked||readOnly),
+      action('styles','清除格式','Clear formatting','paintbrush',locked||readOnly),
+      action('contents','清除内容','Clear contents','delete'),
+      action('constants','清除数据(保留公式)','Clear data (keep formulas)','table-2'),
+      action('formulas','清除公式(仅保留值)','Clear formulas (keep values)','function-square'),
+      submenu('清除重复值','Clear duplicates','copy',[
+        action('keepFirst','保留第一次出现值','Keep first occurrence'),
+        action('keepLast','保留最后一次出现值','Keep last occurrence'),
+      ]),
+      action('errors','清除错误值','Clear errors','circle-alert'),
+      action('validation','清除数据验证','Clear validation','list-checks',locked||readOnly),
+      action('notes','清除批注','Clear comments','message-square',locked||readOnly||!annotated),
+      submenu('选择性清除','Clear by character type','mouse-pointer-2',textTools('selective')),
+      submenu('清除特殊字符','Clear special characters','type',textTools('special')),
+      {...submenu('清除部分文本','Clear part of text','text-cursor-input',textTools('partial')),separated:true},
+      ...extras,
+    ]);
+  };
 
   const toLinks=()=>tools.app.act(async()=>{
     const selection=active();
@@ -74,109 +117,274 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
   });
 
   const compute=async(anchor:HTMLElement,op:Operation)=>{
-    const selection=active(),sheet=selection.sheet,range=selection.range;
-    const bounds=sheetRange(range);
-    if(!bounds||(selection.ranges?.length??1)>1)throw new Error(label('请选择连续区域','Choose a continuous range'));
-    const items=await source(sheet,range);
-    verify(selection);
-    const counts=new Map<string,number>();
-    const distinct=new Map<string,Scalar>();
-    for(const {value} of items){
-      if(value==null||value==='')continue;
-      const id=key(value);
-      counts.set(id,(counts.get(id)??0)+1);distinct.set(id,value);
-    }
+    const selection={...active()},sheet=selection.sheet,range=selection.range;
+    const initial=sheetRange(range);
+    const marking=op.startsWith('mark'),unique=op.endsWith('Unique'),ranking=op==='rank';
+    const comparing=marking||op.startsWith('extract');
+    const areas=selection.ranges?.length?selection.ranges:[range];
+    if(!initial||areas.length>(comparing?2:1))throw new Error(label('请选择连续区域','Choose a continuous range'));
     const names:Record<Operation,Caption>={
       rank:['计算并录入排名','Calculate ranks'],count:['重复项统计','Duplicate counts'],
       markDuplicate:['标记重复数据','Mark duplicates'],markUnique:['标记唯一数据','Mark unique values'],
       extractDuplicate:['提取重复数据','Extract duplicates'],extractUnique:['提取唯一数据','Extract unique values'],
     };
     const title=tools.label(names[op]);
-    const marking=op.startsWith('mark'),unique=op.endsWith('Unique'),ranking=op==='rank';
-    const panel=element('div','menu form-popover sheet-range-analysis');
+    const panel=element('div','menu form-popover sheet-range-analysis sheet-local-dialog');
     panel.setAttribute('role','dialog');panel.setAttribute('aria-label',title);
-    const options=element('div','sheet-range-fields');
-    const color=input(label('标记颜色','Color'),'#ffcc80','color');
-    const keep=input(label('重复数据保留一条','Keep one copy'),'','checkbox');keep.checked=true;
-    const descending=element('select');
-    descending.setAttribute('aria-label',label('排名顺序','Rank order'));
-    descending.append(new Option(label('降序','Descending'),'desc'),new Option(label('升序','Ascending'),'asc'));
-    const target=element('select');
-    target.setAttribute('aria-label',label('输出位置','Destination'));
-    target.append(new Option(label('新工作表','New sheet'),'new'),new Option(label('当前工作表','Current sheet'),'current'));
+    const options=element('div','sheet-range-fields sheet-local-body sheet-text-fields');
+    const select=(caption:string,choices:string[][])=>{
+      const control=element('select');
+      control.setAttribute('aria-label',caption);
+      for(const [id,text] of choices)control.append(new Option(text,id));
+      return control;
+    };
+    const option=(control:HTMLInputElement)=>{
+      const wrapper=element('label','office-flatten-option');
+      wrapper.append(control,element('span','',control.getAttribute('aria-label')!));
+      return wrapper;
+    };
+    const scope=select(label('对比范围','Scope'),[
+      ['range',label('单区域','Single range')],['ranges',label('两区域','Two ranges')],
+      ['sheet',label('单工作表','Single sheet')],['sheets',label('两工作表','Two sheets')],
+      ...(unique?[['cells',label('单元格','Cells')]]:[]),
+    ]);
+    if(areas.length===2)scope.value='ranges';
+    const rangeInput=input(label('列表区域','List range'),areas[0]??range);
+    const otherInput=input(label('对比区域','Reference range'),areas[1]??'');
+    const sheetOptions=sheets.filter(s=>s.kind!=='chartSheet'&&s.state!=='hidden'&&s.state!=='veryHidden')
+      .map(s=>[stringValue(s.id),stringValue(s.name)]);
+    const firstSheet=select(label('列表工作表','List sheet'),sheetOptions);
+    const otherSheet=select(label('对比工作表','Reference sheet'),sheetOptions);
+    firstSheet.value=sheet;
+    otherSheet.value=sheetOptions.find(([id])=>id!==sheet)?.[0]??'';
+    const by=select(label('对比方式','Compare by'),[['rows',label('整行对比','Rows')],['cells',label('单元格对比','Cells')]]);
+    const header=input(label('数据包含标题','Data has headers'),'','checkbox');
+    const frequencies=input(label('显示重复次数','Show occurrence counts'),'','checkbox');
+    const matchCase=input(label('区分大小写','Match case'),'','checkbox');
+    const color=input(label('标记颜色','Color'),'#ed7d31','color');
+    const keep=input(label('重复数据保留一条','Keep one copy'),'one','radio');
+    const removeAll=input(label('重复数据全部删除','Remove all repeated values'),'none','radio');
+    keep.name=removeAll.name='duplicates';keep.checked=true;
+    const controls=element('div','sheet-local-body sheet-text-fields');
+    const columns=element('fieldset');
+    const rangeField=field(rangeInput.placeholder,rangeInput),otherField=field(otherInput.placeholder,otherInput);
+    const dropdown=(control:HTMLSelectElement)=>field(control.getAttribute('aria-label')!,control);
+    const firstField=dropdown(firstSheet),secondField=dropdown(otherSheet),method=dropdown(by);
+    const descending=select(label('排名顺序','Rank order'),[['desc',label('降序','Descending')],['asc',label('升序','Ascending')]]);
+    const target=select(label('输出位置','Destination'),[['new',label('新工作表','New sheet')],['current',label('当前工作表','Current sheet')]]);
     if(ranking)target.value='current';
-    const destination=input(label('输出首格','Output cell'),sheetColumn(Math.min(bounds.end.column+1,16384))+bounds.start.row);
-    const name=input(label('工作表名','Sheet name'),freshSheet(sheets,title));
-    const outputName=field(name.getAttribute('aria-label')!,name);
-    const outputCell=field(destination.getAttribute('aria-label')!,destination);
-    if(ranking)options.append(field(label('排名顺序','Rank order'),descending));
-    if(op==='extractUnique')options.append(field(label('重复数据保留一条','Keep one copy'),keep));
-    if(marking)options.append(field(label('标记颜色','Color'),color));
-    else options.append(field(label('输出位置','Destination'),target),outputName,outputCell);
+    const destination=input(label('输出首格','Output cell'),sheetColumn(Math.min(initial.end.column+1,16384))+initial.start.row);
+    const existing=new Set(sheets.map(s=>stringValue(s.name).toLowerCase()));
+    let number=1;
+    while(existing.has('sheet'+number))number++;
+    const name=input(label('工作表名','Sheet name'),comparing?'Sheet'+number:freshSheet(sheets,title));
+    const outputName=field(name.placeholder,name),outputCell=field(destination.placeholder,destination);
+    if(comparing){
+      controls.append(dropdown(scope),rangeField,otherField,firstField,secondField);
+      options.append(controls,method,columns,option(header),option(matchCase));
+    }
+    if(ranking)options.append(dropdown(descending));
+    if(op==='extractDuplicate')options.append(option(frequencies));
+    if(op==='extractUnique')options.append(option(keep),option(removeAll));
+    if(marking)options.append(field(color.placeholder,color));
+    else options.append(dropdown(target),outputName,outputCell);
     const preview=element('table','sheet-range-preview');
     const status=element('div','muted');
+    status.setAttribute('role','status');
     const cancel=button(tools.app.tr('cancel'),()=>tools.app.popups.closeAll());
     const confirm=button(tools.app.tr('confirm'),()=>tools.app.act(apply),undefined,'primary-button');
     const footer=element('div','sheet-range-footer');footer.append(cancel,confirm);
-    panel.append(element('strong','',title+' · '+range),options,preview,status,footer);
-    const rows=()=>{
+    const body=element('div','sheet-local-body');
+    if(comparing){
+      panel.style.inlineSize='min(730px,94vw)';
+      body.style.gridTemplateColumns='repeat(auto-fit,minmax(min(285px,100%),1fr))';
+    }
+    const report=element('div','sheet-text-status');
+    report.append(preview,status);
+    body.append(options,report);
+    panel.append(element('strong','',title),body,footer);
+
+    type Block={id:string;bounds:NonNullable<ReturnType<typeof sheetRange>>;rows:Awaited<ReturnType<typeof source>>[]};
+    const block=async(id:string,reference:string,whole:boolean):Promise<Block>=>{
+      if(whole){
+        const item=sheets.find(s=>s.id===id);
+        const last=object(item?.usedCell);
+        reference='A1:'+sheetColumn(Number(last.column??item?.maxColumn))+Number(last.row??item?.maxRow);
+      }
+      const bounds=sheetRange(reference);
+      if(bounds?.sheet)id=stringValue(sheets.find(s=>stringValue(s.name).toLowerCase()===bounds.sheet!.toLowerCase())?.id);
+      if(!id||!bounds)throw new Error(label('请输入有效的数据区域','Enter a valid range'));
+      const {start,end}=bounds,width=end.column-start.column+1;
+      const rows:Block['rows']=[];
+      // AST clipboard projections contain at most 500 cells. Preserve row boundaries between pages.
+      const page=Math.floor(500/width);
+      if(!page||width*(end.row-start.row+1)>100000)throw new Error(label('请选择较小的连续区域','Choose a smaller continuous range'));
+      for(let row=start.row;row<=end.row;row+=page){
+        const address=sheetColumn(start.column)+row+':'+sheetColumn(end.column)+Math.min(end.row,row+page-1);
+        const cells=await source(id,address);
+        verify(selection);
+        for(let i=0;i<cells.length;i+=width)rows.push(cells.slice(i,i+width));
+      }
+      return {id,bounds,rows};
+    };
+    let list:Block,other:Block|undefined,checks:HTMLInputElement[]=[];
+    let ready=false,submitting=false,generation=0;
+    const perCell=()=>!comparing||scope.value==='cells'||by.value==='cells';
+    const analyze=()=>{
+      const rows=(data:Block)=>{
+        const items=data.rows.slice(header.checked?1:0);
+        return perCell()?items.flatMap(row=>row.map(cell=>[cell])):items;
+      };
+      const inputRows=rows(list);
       if(ranking){
-        const numbers=items.map(c=>c.value).filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
+        const values=inputRows.map(row=>row[0]!.value);
+        const numbers=values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
         const ranks=new Map<number,number>();
         numbers.sort((a,b)=>descending.value==='asc'?a-b:b-a).forEach((v,i)=>{if(!ranks.has(v))ranks.set(v,i+1)});
-        return items.map(({value})=>[value,typeof value==='number'?ranks.get(value)??null:null]);
+        return {values:values.map(v=>[v,typeof v==='number'?ranks.get(v)??null:null]),ranges:[] as string[]};
       }
-      return [...distinct].flatMap(([id,v])=>{
-        const n=counts.get(id)!;
-        if(op==='count')return [[v,n]];
-        return (unique?n===1||op==='extractUnique'&&keep.checked:n>1)?[[v]]:[];
-      });
+      const indices=perCell()?[0]:checks.flatMap((c,i)=>c.checked?[i]:[]);
+      const identity=(row:Block['rows'][number])=>{
+        const values=indices.map(i=>row[i]!.value);
+        if(values.every(v=>v===null||v===''))return;
+        return JSON.stringify(values.map(v=>matchCase.checked?v:key(v)));
+      };
+      const counts=new Map<string,number>();
+      for(const row of other?rows(other):inputRows){
+        const id=identity(row);
+        if(id!==undefined)counts.set(id,(counts.get(id)??0)+1);
+      }
+      const seen=new Set<string>(),values:Scalar[][]=[],ranges:string[]=[];
+      for(const row of inputRows){
+        const id=identity(row);
+        if(id===undefined)continue;
+        const n=counts.get(id)??0;
+        const duplicate=other?n>0:n>1;
+        const keepFirst=op==='extractUnique'&&!other&&keep.checked;
+        if(op!=='count'&&!keepFirst&&duplicate===unique)continue;
+        if(!marking&&seen.has(id))continue;
+        seen.add(id);
+        const result=row.map(cell=>cell.value);
+        if(op==='count'||frequencies.checked)result.push(n);
+        values.push(result);
+        if(marking)ranges.push(row.length===1?row[0]!.ref:row[0]!.ref+':'+row.at(-1)!.ref);
+      }
+      return {values,ranges};
     };
     const paint=()=>{
       outputName.hidden=target.value!=='new';outputCell.hidden=target.value==='new';
-      const all=rows();
-      confirm.disabled=!all.length||ranking&&!all.some(r=>r[1]!=null);
-      preview.replaceChildren(...all.slice(0,10).map(r=>{
+      columns.hidden=perCell();method.hidden=scope.value==='cells';
+      if(op==='extractUnique')keep.parentElement!.hidden=removeAll.parentElement!.hidden=!!other;
+      const action=marking?label('确认标记','Mark'):comparing&&target.value==='new'?label('提取到新工作表','Extract to new sheet'):tools.app.tr('confirm');
+      confirm.textContent=action;confirm.setAttribute('aria-label',action);
+      if(!ready||submitting)return;
+      const {values}=analyze();
+      confirm.disabled=!values.length||ranking&&!values.some(r=>r[1]!=null);
+      preview.replaceChildren(...values.slice(0,10).map(r=>{
         const tr=element('tr');
-        tr.append(...r.map(v=>element('td','',String(v??''))));
+        tr.append(...r.slice(0,6).map(v=>element('td','',String(v??''))));
         if(marking)tr.style.backgroundColor=color.value;
         return tr;
       }));
-      status.textContent=label('共 '+all.length+' 项，预览前 10 项',all.length+' items. First 10 shown.');
+      status.textContent=!perCell()&&!checks.some(c=>c.checked)?label('请至少选择一列','Select a column'):
+        label('共 '+values.length+' 项，预览前 10 项',values.length+' items. First 10 shown.');
     };
+    async function refresh(){
+      const version=++generation;
+      const whole=scope.value==='sheet'||scope.value==='sheets',pair=scope.value==='ranges'||scope.value==='sheets';
+      rangeField.hidden=whole;otherField.hidden=whole||!pair;
+      firstField.hidden=!whole;secondField.hidden=!whole||!pair;
+      confirm.disabled=true;ready=false;
+      preview.replaceChildren();columns.replaceChildren();
+      status.textContent=label('正在读取数据…','Reading data…');
+      try{
+        if(whole&&pair&&(!otherSheet.value||otherSheet.value===firstSheet.value))
+          throw new Error(label('请选择两个不同的工作表','Select two different worksheets'));
+        const primary=await block(whole?firstSheet.value:sheet,rangeInput.value,whole);
+        const secondary=pair?await block(whole?otherSheet.value:sheet,otherInput.value,whole):undefined;
+        if(version!==generation)return;
+        if(secondary&&primary.rows[0]!.length!==secondary.rows[0]!.length)
+          throw new Error(label('两个区域的列数应相同','Both ranges must have the same number of columns'));
+        list=primary;other=secondary;
+        columns.append(element('legend','',label('请选择整行对比的列','Compare these columns')));
+        checks=primary.rows[0]!.map(({value},i)=>{
+          const column=sheetColumn(primary.bounds.start.column+i);
+          const control=input(String(value??'')+' ('+label(column+'列','Column '+column)+')',column,'checkbox');
+          control.checked=true;
+          columns.append(option(control));
+          return control;
+        });
+        ready=true;
+        paint();
+      }catch(error){
+        if(version===generation)status.textContent=error instanceof Error?error.message:String(error);
+      }
+    }
     async function apply(){
-      if(!bounds)return;
+      if(!ready||confirm.disabled||submitting)return;
       verify(selection);
       const commands:Fields[]=[];
+      const {values,ranges}=analyze();
       if(marking){
-        for(const {ref,value} of items)if(value!=null&&value!==''&&((counts.get(key(value))===1)===unique)){
-          commands.push({kind:'sheet.setRangeStyle',sheetId:sheet,range:ref,style:{fill:{pattern:'solid',foreground:{kind:'rgb',rgb:'FF'+color.value.slice(1).toUpperCase()}}}});
+        const style={fill:{pattern:'solid',foreground:{kind:'rgb',rgb:'FF'+color.value.slice(1).toUpperCase()}}};
+        // Coalesce adjacent rows so a long run of matches remains one undoable format change.
+        let previous:ReturnType<typeof sheetRange>;
+        for(const ref of ranges){
+          const area=sheetRange(ref)!;
+          if(previous&&previous.end.row+1===area.start.row&&previous.start.column===area.start.column&&previous.end.column===area.end.column){
+            previous.end=area.end;
+            commands.at(-1)!.range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
+          }else{
+            commands.push({kind:'sheet.setRangeStyle',sheetId:list.id,range:ref,style});
+            previous=area;
+          }
         }
       }else{
-        const values=rows().map(r=>ranking?[r[1]]:r);
+        if(ranking)for(const row of values)row.shift();
         if(op==='count')values.unshift([label('数据','Value'),label('次数','Count')]);
-        const create=target.value==='new';
-        const next='workbook:sheet:'+(Math.max(0,...sheets.map(s=>Number(stringValue(s.id).split(':').at(-1))||0))+1);
-        const to=create?next:sheet;
+        if(header.checked){
+          const titles=perCell()?[list.rows[0]![0]!.value]:list.rows[0]!.map(c=>c.value);
+          if(frequencies.checked)titles.push(label('重复次数','Count'));
+          values.unshift(titles);
+        }
+        const create=target.value==='new',titleName=name.value.trim();
         const start=create?'A1':destination.value.trim().toUpperCase();
         const at=sheetAddress(start);
-        if(!at)throw new Error(label('请输入有效的输出首格','Choose a valid output cell'));
-        if(!create&&at.column<=bounds.end.column&&at.row<=bounds.end.row&&at.row+values.length>bounds.start.row&&at.column+values[0]!.length>bounds.start.column)
+        if(!at||at.row+values.length-1>1048576||at.column+values[0]!.length-1>16384)
+          throw new Error(label('请输入有效的输出首格','Choose a valid output cell'));
+        if(!create&&[list,other].some(data=>data&&data.id===sheet&&at.column<=data.bounds.end.column&&at.row<=data.bounds.end.row&&
+          at.row+values.length>data.bounds.start.row&&at.column+values[0]!.length>data.bounds.start.column))
           throw new Error(label('请将结果放在源区域之外','Choose an output outside the source range'));
-        if(create)commands.push({kind:'workbook.addSheet',name:name.value.trim()});
-
-        commands.push({kind:'sheet.setRange',sheet:to,startCell:start,values});
+        if(create){
+          if(!titleName||existing.has(titleName.toLowerCase()))throw new Error(label('请输入未使用的工作表名','Enter an unused sheet name'));
+          commands.push({kind:'workbook.addSheet',name:titleName});
+        }
+        commands.push({kind:'sheet.setRange',sheet:create?book.nextSheetId:sheet,startCell:start,values});
         if(create&&op==='count'&&values.length>1){
-          const prefix="'"+name.value.trim().replaceAll("'","''")+"'!";
-          commands.push({kind:'sheet.addChart',sheetId:to,name:title,title,chartType:'pie',
+          const prefix="'"+titleName.replaceAll("'","''")+"'!";
+          commands.push({kind:'sheet.addChart',sheetId:book.nextSheetId,name:title,title,chartType:'pie',
             categoriesFormula:prefix+'$A$2:$A$'+values.length,valuesFormula:prefix+'$B$2:$B$'+values.length,
             seriesName:label('次数','Count'),anchor:{kind:'oneCell',from:{row:2,column:4},width:320,height:210}});
         }
       }
-      await batch(commands);
-      if(panel.isConnected)tools.app.popups.closeAll();
+      submitting=true;confirm.disabled=true;
+      try{
+        await read({view:'sheet-organization',expected:book.expected});
+        if(!panel.isConnected)return;
+        verify(selection);
+        if(commands.length>1000)throw new Error(label('匹配区域超过 1000 段，请分次标记','Over 1,000 matches. Mark a smaller selection.'));
+        await batch(commands);
+        if(panel.isConnected)tools.app.popups.closeAll();
+      }finally{ submitting=false;paint() }
     }
-    options.oninput=paint;paint();
+    const snapshot=await read({view:'sheet-organization'});
+    const book=object(snapshot.content??snapshot);
+    verify(selection);
+    controls.oninput=event=>{event.stopPropagation();confirm.disabled=true;ready=false;generation++};
+    controls.onchange=()=>void refresh();
+    otherInput.placeholder=label('如 Sheet2!A2:A10','e.g. Sheet2!A2:A10');
+    options.oninput=paint;
+    await refresh();
     tools.app.popups.open(anchor,panel);
   };
   const compare=(more:MenuAction)=>{
@@ -271,5 +479,5 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         criteria:{kind:'values',values:accepted.filter(Boolean),blank:accepted.includes('')}}]);
     });
   }
-  return {clear,remove,compute,compare,toLinks,convertChinese,advanced};
+  return {clear,remove,compute,compare,toLinks,convertChinese,advanced,textMenus,fillTools,active,batch};
 }

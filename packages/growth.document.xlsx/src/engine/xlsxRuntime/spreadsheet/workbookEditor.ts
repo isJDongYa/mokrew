@@ -476,7 +476,41 @@ function viewIndex(view, attribute) {
 function setViewIndex(view, attribute, value) {
     setOoxmlAttribute(view, ooxmlName('', attribute, ''), String(value));
 }
+// activeSheetId is stable across reordering, unlike activeTab and
+// localSheetId. Resolve legacy zero-based input before positions change.
+function retainCustomViewTargets(context, removed, replacement) {
+    if (!context.model.customWorkbookViews.length) return;
+    const targets = new Map(context.model.customWorkbookViews.map(view => {
+        const index = view.activeSheet === removed ? replacement : view.activeSheet;
+        return [view.guid.toUpperCase(), context.model.sheets[index].sheetId];
+    }));
+    bindCustomViewTargets(context.root, targets);
+}
+function bindCustomViewTargets(root, targets) {
+    let changed = false;
+    for (const container of childOoxmlElements(root, root.name.namespaceUri, 'customWorkbookViews')) {
+        for (const view of childOoxmlElements(container, root.name.namespaceUri, 'customWorkbookView')) {
+            const guid = getOoxmlAttribute(view, undefined, 'guid')?.toUpperCase();
+            const sheetId = targets.get(guid);
+            if (sheetId !== undefined && viewIndex(view, 'activeSheetId') !== sheetId) {
+                setViewIndex(view, 'activeSheetId', sheetId);
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+// Domain changes may be batched and materialized in a different order
+// (move then hide). The replacement chosen at hide time belongs to the AST.
+export function writeXlsxCustomViewTargets(entries, workbook) {
+    const targets = new Map(workbook.customWorkbookViews.map(view =>
+        [view.guid.toUpperCase(), workbook.sheets[view.activeSheet].sheetId]));
+    const document = readXlsxPartTree(entries, workbook.partPath);
+    const root = document.children.find(node => node.kind === 'element');
+    if (bindCustomViewTargets(root, targets)) writeXlsxPartTree(entries, workbook.partPath, document);
+}
 function adjustWorkbookViewsForInsert(context, position) {
+    retainCustomViewTargets(context);
     for (const view of workbookViews(context)) {
         for (const attribute of ['activeTab', 'firstSheet']) {
             const value = viewIndex(view, attribute);
@@ -486,6 +520,7 @@ function adjustWorkbookViewsForInsert(context, position) {
     }
 }
 function remapWorkbookViews(context, map) {
+    retainCustomViewTargets(context);
     for (const view of workbookViews(context)) {
         for (const attribute of ['activeTab', 'firstSheet']) {
             setViewIndex(view, attribute, map(viewIndex(view, attribute)));
@@ -493,6 +528,7 @@ function remapWorkbookViews(context, map) {
     }
 }
 function remapActiveViewsAfterHide(context, hidden, replacement) {
+    retainCustomViewTargets(context, hidden, replacement);
     for (const view of workbookViews(context)) {
         if (viewIndex(view, 'activeTab') === hidden)
             setViewIndex(view, 'activeTab', replacement);
@@ -503,6 +539,7 @@ function remapActiveViewsAfterHide(context, hidden, replacement) {
 function adjustWorkbookViewsForDelete(context, deleted) {
     const remainingVisible = context.model.sheets.filter((sheet) => sheet.position !== deleted && sheet.state === 'visible');
     const replacementOriginal = remainingVisible[0]?.position ?? context.model.sheets.find(({ position }) => position !== deleted)?.position ?? 0;
+    retainCustomViewTargets(context, deleted, replacementOriginal);
     const replacement = replacementOriginal > deleted ? replacementOriginal - 1 : replacementOriginal;
     for (const view of workbookViews(context)) {
         for (const attribute of ['activeTab', 'firstSheet']) {

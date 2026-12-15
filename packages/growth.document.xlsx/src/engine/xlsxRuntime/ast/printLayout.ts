@@ -1,4 +1,4 @@
-import { sheetAddress, sheetAxes, sheetLimits } from '@mokrew/document/sheet-layout';
+import { sheetAddress, sheetAxes, sheetLimits, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import type { SheetLayout, SheetPageBoundary, SheetPrintPage } from '@mokrew/document/sheet-layout';
 
 type Band = { first: number; last: number };
@@ -30,20 +30,7 @@ type HeaderRun = HeaderAppearance & ({ text: string; image?: never } | { text?: 
 type NotePoint = { column:number; row:number; columnOffset:number; rowOffset:number };
 type PrintNote = { ref:string; text:string; author?:string; visible?:boolean; anchor?:{from:NotePoint;to:NotePoint} };
 type PrintSource = { notes?: PrintNote[]; name: string; maxRow: number; maxColumn: number; layout?: SheetLayout; area?: string;
-  titles?: string; fitToPage: boolean; rightToLeft?: boolean; printSettings?: PrintSettings };
-
-const millimeters = (size: number) => size * 96 / 25.4;
-const paperSizes: Record<number, readonly [number, number]> = {
-  1: [816, 1056], 3: [1056, 1632], 5: [816, 1344],
-  8: [millimeters(297), millimeters(420)], 9: [millimeters(210), millimeters(297)],
-  11: [millimeters(148), millimeters(210)], 13: [millimeters(182), millimeters(257)],
-};
-function measurement(measure: Measure | undefined, fallback: number): number {
-  if (!measure) return fallback;
-  const units: Record<string, number> = { mm: millimeters(1), cm: millimeters(10), in: 96, pt: 4 / 3, pc: 16, pi: 16 };
-  const size = measure.value * (units[measure.unit] ?? 0);
-  return size > 0 && Number.isFinite(size) ? size : fallback;
-}
+  titles?: string; fitToPage: boolean; autoPageBreaks?: boolean; rightToLeft?: boolean; printSettings?: PrintSettings };
 
 function references(formula = ''): string[] {
   // Quoted worksheet names can contain commas and escaped apostrophes.
@@ -78,17 +65,45 @@ function repetitions(formula?: string): { rows?: Band; columns?: Band } {
   return result;
 }
 
+function lastFittingIndex(axis: Axis, first: number, budget: number, repeat?: Band) {
+  const reserved = repeat && repeat.first < first ? axis.offset(Math.min(first, repeat.last + 1)) - axis.offset(repeat.first) : 0;
+  const edge = axis.offset(first) + Math.max(1, budget - reserved);
+  return edge >= axis.total ? Number.MAX_SAFE_INTEGER : axis.at(edge) - 1;
+}
+
+// A ratio based only on the total width/height can produce an extra page
+// when a repeated title takes space, or a row cannot be split. Check the
+// same boundaries as the paginator without allocating trial page lists.
+function fitScale(scale: number, range: Band, axis: Axis, space: number, limit: number, repeat?: Band) {
+  if (!limit || scale <= .1) return scale;
+  let high = Math.min(scale, space * limit / Math.max(1, axis.offset(range.last + 1) - axis.offset(range.first)));
+  const fits = (candidate: number) => {
+    let first = range.first;
+    for (let index = 0; index < limit && first <= range.last; index++) {
+      const last = lastFittingIndex(axis, first, space / candidate, repeat);
+      if (last < first) return false;
+      first = last + 1;
+    }
+    return first > range.last;
+  };
+  if (high <= .1) return .1;
+  if (fits(high)) return high;
+  let low = .1;
+  while (high - low > 1e-7) {
+    const mid = (high + low) / 2;
+    if (fits(mid)) low = mid;
+    else high = mid;
+  }
+  return low;
+}
+
 function bands(range: Band, axis: Axis, budget: number, breaks: ManualBreaks | undefined, repeat?: Band): Band[] {
   const manual = (breaks?.breaks ?? []).filter(item => item.manual).map(item => item.position + 1).sort((a, b) => a - b);
   const result: Band[] = [];
   let breakIndex = 0;
   for (let first = range.first; first <= range.last;) {
     while (manual[breakIndex] !== undefined && manual[breakIndex]! <= first) breakIndex++;
-    const repeatEnd = repeat && Math.min(repeat.last, first - 1);
-    const reserved = repeat && repeatEnd! >= repeat.first ? axis.offset(repeatEnd! + 1) - axis.offset(repeat.first) : 0;
-    const edge = axis.offset(first) + Math.max(1, budget - reserved);
-    const index = axis.at(edge);
-    const fit = edge >= axis.total ? range.last : index - 1;
+    const fit = lastFittingIndex(axis, first, budget, repeat);
     const last = Math.max(first, Math.min(range.last, fit, (manual[breakIndex] ?? Infinity) - 1));
     result.push({ first, last });
     first = last + 1;
@@ -113,8 +128,8 @@ function sizes(axis: Axis, band: Band, scale: number, repeat?: Band): { index: n
   return items;
 }
 function pageHeader(raw: string, page: number, count: number, name: string): string {
-  return raw.replace(/&&|&[PNALCR]|&"[^"]*"|&\d+|&[BIOUESXY]/gu, field => ({
-    '&&': '&', '&P': String(page), '&N': String(count), '&A': name, '&L': '  ', '&R': '  ', '&C': '  ',
+  return raw.replace(/&&|&P[+-]\d+|&[PNALCR]|&"[^"]*"|&\d+|&[BIOUESXY]/gu, field => field.startsWith('&P') ? String(page + Number(field.slice(2))) : ({
+    '&&': '&', '&N': String(count), '&A': name, '&L': '  ', '&R': '  ', '&C': '  ',
   })[field] ?? '').trim();
 }
 
@@ -185,10 +200,9 @@ function paginateNotes(notes: PrintNote[], width: number, height: number) {
 export function createSheetPrintLayout(source: PrintSource) {
   const settings = source.printSettings ?? {};
   const setup = settings.pageSetup ?? {};
-  const [defaultWidth, defaultHeight] = paperSizes[setup.paperSize ?? 1] ?? paperSizes[1]!;
-  let width = measurement(setup.paperWidth, defaultWidth);
-  let height = measurement(setup.paperHeight, defaultHeight);
-  if (setup.orientation === 'landscape' && width < height || setup.orientation === 'portrait' && height < width) [width, height] = [height, width];
+  const paper = sheetPaperDimensions(setup);
+  const width = paper.width * 96 / 25.4;
+  const height = paper.height * 96 / 25.4;
   const margins = settings.margins ?? { top: .75, bottom: .75, left: .7, right: .7, header: .3, footer: .3 };
   const padding = Object.fromEntries(Object.entries(margins).map(([side, value]) => [side, Math.max(0, value) * 96]));
   const availableWidth = Math.max(1, width - padding.left! - padding.right! - (settings.options?.headings ? 38 : 0));
@@ -197,14 +211,12 @@ export function createSheetPrintLayout(source: PrintSource) {
   const axes = sheetAxes(source.layout);
   const areas = regions(source);
   const scaleTargets = source.fitToPage ? [setup.fitToWidth ?? 1, setup.fitToHeight ?? 1] : [0, 0];
-  let scale = Math.max(.1, Math.min(4, (setup.scale ?? 100) / 100));
+  // Fit-to-page overrides the stored scale only when a target is active.
+  let scale = scaleTargets.some(Boolean) ? 1 : Math.max(.1, Math.min(4, (setup.scale ?? 100) / 100));
   if (source.fitToPage) for (const area of areas) {
-    if (scaleTargets[0]) scale = Math.min(scale, availableWidth * scaleTargets[0]!
-      / Math.max(1, axes.columns.offset(area.columns.last + 1) - axes.columns.offset(area.columns.first)));
-    if (scaleTargets[1]) scale = Math.min(scale, availableHeight * scaleTargets[1]!
-      / Math.max(1, axes.rows.offset(area.rows.last + 1) - axes.rows.offset(area.rows.first)));
+    scale = fitScale(scale, area.columns, axes.columns, availableWidth, scaleTargets[0]!, repeat.columns);
+    scale = fitScale(scale, area.rows, axes.rows, availableHeight, scaleTargets[1]!, repeat.rows);
   }
-  scale = Math.max(.1, scale);
   const groups = areas.map(area => {
     const rows = bands(area.rows, axes.rows, availableHeight / scale, source.fitToPage ? undefined : settings.rowBreaks, repeat.rows);
     const columns = bands(area.columns, axes.columns, availableWidth / scale, source.fitToPage ? undefined : settings.columnBreaks, repeat.columns);
@@ -280,7 +292,8 @@ export function createSheetPrintLayout(source: PrintSource) {
       }
       for (let index = low; index < partitions.length && partitions[index]!.first <= to; index++) {
         const position = partitions[index]!.first - 1;
-        result.push({ axis, position, start, stop, manual: !source.fitToPage && explicit.has(position) });
+        const manual = !source.fitToPage && explicit.has(position);
+        if (manual || source.autoPageBreaks !== false) result.push({ axis, position, start, stop, manual });
       }
     };
     for (const group of groups) {
@@ -332,6 +345,7 @@ export function createSheetPrintLayout(source: PrintSource) {
     const header = headers?.[`${variant}Header`];
     const footer = headers?.[`${variant}Footer`];
     return { index, number, width, height, scale, padding, rows, columns,
+      ...(paper.paperSizeDiagnostic && {paperSizeDiagnostic: paper.paperSizeDiagnostic}),
       ...(endNotes !== undefined && {endNotes}), ...(displayNotes.length && {displayNotes}), rightToLeft: source.rightToLeft === true,
       gridStart: { row: rowBand.first, column: columnBand.first },
       gridEnd: { row: rowBand.last, column: columnBand.last },

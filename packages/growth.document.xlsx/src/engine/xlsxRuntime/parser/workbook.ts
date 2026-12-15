@@ -138,6 +138,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   let conditionalStyles = [];
   try {
     const styles = parseXlsxStylesModel(entries);
+    if (styles?.diagnostics) parseDiagnostics.push(...styles.diagnostics);
     if (styles?.differentialFormats.length) {
       const theme = parseXlsxThemeModel(entries);
       conditionalStyles = styles.differentialFormats.map((_, index) => resolveXlsxDifferentialFormat(styles, theme, index));

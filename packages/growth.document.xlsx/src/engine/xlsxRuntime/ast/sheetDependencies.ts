@@ -68,7 +68,7 @@ export function sheetDependencies(ast:Model,query:Query,signal?:AbortSignal){
       ...(cell.formula?references(formulaText(cell)??cell.formula.text):{}),
       ...(metadata?{blocker:'cell-metadata'}:{})});
   }
-  return {scope,sheetId,offset,items,scanned:index-offset,dateSystem:book.properties.dateSystem,
+  return {scope,sheetId,offset,items,scanned:index-offset,scanLimit,scanUnit:'input-records',dateSystem:book.properties.dateSystem,
     protected:!!book.security?.protection?.lockStructure,opaque:!!sheet.opaqueSource,paged:!!sheet.pages,
     ...(index<total?{nextOffset:index}:{}),truncated:index<total};
 }

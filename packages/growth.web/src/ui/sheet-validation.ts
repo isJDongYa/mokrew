@@ -314,7 +314,10 @@ export function promptSheetValidation(app: Workbench, issue: ValidationIssue, ke
   const severity = issue.severity ?? 'stop';
   const title = issue.title || (severity === 'stop' ? label(app, '输入不符合验证规则', 'Value does not meet validation rules')
     : severity === 'warning' ? label(app, '数据验证警告', 'Data validation warning') : label(app, '数据验证提示', 'Data validation information'));
-  const alert = element('div', 'menu sheet-validation-alert');
+  // A modal tool makes the ordinary overlay host inert. Present validation
+  // in the same top layer so the user can review the affected cells.
+  const modal = document.querySelector('dialog:modal') ? element('dialog','sheet-settings sheet-validation-alert') : undefined;
+  const alert = modal ?? element('div', 'menu sheet-validation-alert');
   alert.dataset.severity = severity;
   alert.setAttribute('aria-label', title);
   alert.setAttribute('role', 'alertdialog');
@@ -329,9 +332,21 @@ export function promptSheetValidation(app: Workbench, issue: ValidationIssue, ke
     cells.slice(0, 8).join(', ') + (cells.length > 8 ? ' · +' + (cells.length - 8) : '')));
   const actions = element('div', 'sheet-validation-actions');
   alert.append(actions);
-  return new Promise(resolve => {
+  return new Promise((resolve,reject) => {
     let decision: 'accepted' | 'cancelled' | 'retry' = 'cancelled';
-    const finish = (outcome: typeof decision) => { decision = outcome; app.popups.close(true) };
+    const finish = (outcome: typeof decision) => {
+      decision = outcome;
+      if (!modal) { app.popups.close(true); return }
+      modal.onclose = null;
+      modal.close();
+      modal.remove();
+      if (decision === 'accepted') return resolve(decision);
+      // Modal tools close on a fulfilled write. Keep the editor and its
+      // preview intact when validation stops or the user cancels the edit.
+      const message = decision === 'retry' ? label(app,'未写入，请调整后重试。','Revise the input and try again.')
+        : label(app,'已取消写入。','Edit cancelled.');
+      reject(Object.assign(new Error(message),{code:'XLSX_VALIDATION_CANCELLED',decision}));
+    };
     const cancel = button(app.tr('cancel'), () => finish('cancelled'));
     const confirm = button(severity === 'stop' ? label(app, '重试', 'Retry')
       : severity === 'warning' ? label(app, '仍然输入', 'Continue anyway') : app.tr('confirm'),
@@ -339,7 +354,14 @@ export function promptSheetValidation(app: Workbench, issue: ValidationIssue, ke
     actions.append(cancel);
     if (severity === 'warning') actions.append(button(label(app, '重试', 'Retry'), () => finish('retry')));
     actions.append(confirm);
-    app.popups.open(new DOMRect(innerWidth / 2 - 164, innerHeight / 2 - 72, 0, 0), alert, !keepCurrent, true, 'bottom', () => resolve(decision));
+    if (modal) {
+      modal.oncancel = event => { event.preventDefault(); finish('cancelled') };
+      modal.onclose = () => finish('cancelled');
+      document.body.append(modal);
+      modal.showModal();
+    } else {
+      app.popups.open(new DOMRect(innerWidth / 2 - 164, innerHeight / 2 - 72, 0, 0), alert, !keepCurrent, true, 'bottom', () => resolve(decision));
+    }
     cancel.focus();
   });
 }

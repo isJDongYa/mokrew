@@ -6,7 +6,8 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, } from './cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
+import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { xlsxWorksheetChildOrder, } from './worksheetSchema.js';
 import { resolveXlsxCells, resolveXlsxRows } from './worksheetGridXml.js';
 import { parseXlsxCellContent, } from './cellContent.js';
@@ -127,18 +128,17 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     const smartTags = parseXlsxCellSmartTags(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTags'), inspection.profile.spreadsheetml, stableSheetId, workbook.smartTagTypes);
     const webPublishItems = parseXlsxWebPublishItems(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems'), inspection.profile.spreadsheetml, stableSheetId);
     const extensions = parseXlsxWorksheetExtensions(sourceRoot ?? root, inspection.profile.spreadsheetml, stableSheetId);
+    const parsedStyles = parseXlsxStylesModel(entries);
+    const styles = parsedStyles?.cellFormats.length ? parsedStyles : defaultXlsxStylesModel();
     const columns = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cols');
     const columnRanges = columns
-        ? childOoxmlElements(columns, inspection.profile.spreadsheetml, 'col').map((column, index) => parseColumnRange(column, stableSheetId, index))
+        ? childOoxmlElements(columns, inspection.profile.spreadsheetml, 'col').map((column, index) => parseColumnRange(column, stableSheetId, index, styles.cellFormats.length))
         : [];
     const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
     const metadata = sharedMetadata ?? parseXlsxMetadataModel(entries);
     const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
-    const parsedStyles = parseXlsxStylesModel(entries);
-    const styles = parsedStyles?.cellFormats.length ? parsedStyles : defaultXlsxStylesModel();
     const theme = parseXlsxThemeModel(entries);
-    validateWorksheetStyleIndexes(columnRanges, styles, 'column');
     const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
         styles, theme, columnRanges, dateSystem: workbook.properties.dateSystem,
     });
@@ -329,7 +329,12 @@ function parseWorksheetProperties(element) {
     if (!element)
         return Object.freeze({});
     const syncReference = getOoxmlAttribute(element, undefined, 'syncRef');
-    const pageSetup = firstOoxmlElement(element, element.name.namespaceUri, 'pageSetUpPr');
+    const pageOptions = childOoxmlElements(element, element.name.namespaceUri, 'pageSetUpPr');
+    const pageSetup = pageOptions[0];
+    if (pageOptions.length > 1 || (pageSetup && childOoxmlElements(pageSetup).length))
+        throw new Error('XLSX sheetPr must contain at most one empty pageSetUpPr');
+    if (pageSetup && childOoxmlElements(element, element.name.namespaceUri).at(-1) !== pageSetup)
+        throw new Error('XLSX sheetPr pageSetUpPr is out of order');
     const tabColor = firstOoxmlElement(element, element.name.namespaceUri, 'tabColor');
     const outline = firstOoxmlElement(element, element.name.namespaceUri, 'outlinePr');
     return Object.freeze({
@@ -347,6 +352,7 @@ function parseWorksheetProperties(element) {
         ...optionalProperty('codeName', getOoxmlAttribute(element, undefined, 'codeName')),
         ...optionalProperty('filterMode', optionalBooleanAttribute(element, 'filterMode')),
         ...optionalProperty('enableFormatConditionsCalculation', optionalBooleanAttribute(element, 'enableFormatConditionsCalculation')),
+        ...(pageSetup ? optionalProperty('autoPageBreaks', optionalBooleanAttribute(pageSetup, 'autoPageBreaks')) : {}),
         ...(pageSetup ? optionalProperty('fitToPage', optionalBooleanAttribute(pageSetup, 'fitToPage')) : {}),
     });
 }
@@ -441,17 +447,15 @@ export function parseXlsxWorksheetPane(element) {
     });
 }
 export function parseXlsxWorksheetSelection(element) {
-    const pane = getOoxmlAttribute(element, undefined, 'pane') ?? 'topLeft';
-    if (!isPanePosition(pane))
-        throw new Error(`XLSX selection pane is invalid: ${pane}`);
-    const activeCell = optionalCellReference(element, 'activeCell') ?? 'A1';
-    const activeCellId = optionalUnsignedInteger(element, 'activeCellId') ?? 0;
     const sqref = getOoxmlAttribute(element, undefined, 'sqref');
-    const ranges = sqref === undefined ? Object.freeze(['A1']) : parseXlsxSequenceOfReferences(sqref);
-    if (activeCellId >= ranges.length) {
-        throw new Error(`XLSX selection activeCellId ${activeCellId} exceeds sqref range count ${ranges.length}`);
-    }
-    return Object.freeze({ pane, activeCell, activeCellId, ranges });
+    const activeCell = getOoxmlAttribute(element, undefined, 'activeCell');
+    const activeCellId = optionalUnsignedInteger(element, 'activeCellId');
+    const normalized = worksheetSelection({
+        pane: getOoxmlAttribute(element, undefined, 'pane'),
+        activeCell, activeCellId, ranges: sqref?.trim().split(/\s+/u),
+    }, true);
+    if (!sqref?.includes('$') && !activeCell?.includes('$')) return normalized;
+    return Object.freeze({ ...normalized, rawSqref: sqref ?? 'A1', rawActiveCell: activeCell });
 }
 function parseWorksheetFormat(element) {
     if (!element)
@@ -472,20 +476,20 @@ function parseWorksheetFormat(element) {
         ...(dyDescent !== undefined ? { dyDescent } : {}),
     });
 }
-function parseColumnRange(element, stableSheetId, index) {
+function parseColumnRange(element, stableSheetId, index, styleCount) {
     const min = constrainedUnsignedInteger(element, 'min', 16_384, true);
     const max = constrainedUnsignedInteger(element, 'max', 16_384, true);
     if (min < 1 || max < 1 || min > max) {
         throw new Error(`XLSX column range is invalid: ${min}:${max}`);
     }
     const width = constrainedFiniteNumber(element, 'width', 0, 255, false);
-    const styleIndex = constrainedUnsignedInteger(element, 'style', 65_429, false);
+    const style = worksheetStyleReference(element, 'style', styleCount);
     return Object.freeze({
         id: `${stableSheetId}:column-range:${index}`,
         min,
         max,
         ...(width !== undefined ? { width } : {}),
-        ...(styleIndex !== undefined ? { styleIndex } : {}),
+        ...style,
         hidden: booleanAttribute(element, 'hidden', false),
         bestFit: booleanAttribute(element, 'bestFit', false),
         customWidth: booleanAttribute(element, 'customWidth', false),
@@ -498,16 +502,13 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
     const cells = [];
     const presentations = new Map();
     const rows = resolveXlsxRows(sheetData, namespaceUri).map(({ element, index }) => {
-        const styleIndex = constrainedUnsignedInteger(element, 's', 65_490, false);
-        if (styleIndex !== undefined)
-            assertWorksheetStyleIndex(styleIndex, styleContext.styles, `row ${index}`);
+        const styleCount = styleContext.styles.cellFormats.length;
+        const rowStyle = worksheetStyleReference(element, 's', styleCount);
         const height = constrainedFiniteNumber(element, 'ht', 0, 409.5, false);
         const dyDescent = namespacedFiniteNumber(element, ADDITIONAL_CHARACTERISTICS_NAMESPACE, 'dyDescent', 0);
         for (const cell of resolveXlsxCells(element, index, namespaceUri)) {
             const rawStyleIndex = getOoxmlAttribute(cell.element, undefined, 's');
-            const parsedStyleIndex = rawStyleIndex !== undefined && /^\d+$/u.test(rawStyleIndex.trim()) ? Number(rawStyleIndex) : undefined;
-            const styleCount = styleContext.styles.cellFormats.length;
-            const cellStyleIndex = Number.isSafeInteger(parsedStyleIndex) && parsedStyleIndex < styleCount ? parsedStyleIndex : undefined;
+            const cellStyleIndex = worksheetStyleIndex(rawStyleIndex, styleCount);
             const cellMetadataIndex = optionalUnsignedInteger(cell.element, 'cm');
             const valueMetadataIndex = optionalUnsignedInteger(cell.element, 'vm');
             const dynamicMetadata = cellMetadataIndex === undefined
@@ -518,7 +519,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
             if (dynamicMetadata && !parsedContent.formula) {
                 throw new Error(`XLSX dynamic-array metadata on ${cell.address} requires an array formula`);
             }
-            const rowStyleIndex = styleIndex !== undefined && booleanAttribute(element, 'customFormat', false) ? styleIndex : undefined;
+            const rowStyleIndex = rowStyle && booleanAttribute(element, 'customFormat', false) ? rowStyle.styleIndex : undefined;
             const inheritedColumnStyle = columnStyleIndex(styleContext.columnRanges, cell.reference.column);
             const effectiveStyleIndex = cellStyleIndex ?? rowStyleIndex ?? inheritedColumnStyle ?? 0;
             const resolvedStyle = resolveXlsxStyle(styleContext.styles, styleContext.theme, effectiveStyleIndex);
@@ -557,7 +558,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
             id: `${stableSheetId}:row:${index}`,
             index,
             spans: parseColumnSpans(getOoxmlAttribute(element, undefined, 'spans')),
-            ...(styleIndex !== undefined ? { styleIndex } : {}),
+            ...rowStyle,
             customFormat: booleanAttribute(element, 'customFormat', false),
             ...(height !== undefined ? { height } : {}),
             hidden: booleanAttribute(element, 'hidden', false),
@@ -585,16 +586,21 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
     return Object.freeze({ rows: Object.freeze(rows), cells: Object.freeze(resolvedCells), presentations });
 }
 
-function validateWorksheetStyleIndexes(columnRanges, styles, label) {
-    for (const range of columnRanges) {
-        if (range.styleIndex !== undefined)
-            assertWorksheetStyleIndex(range.styleIndex, styles, `${label} ${range.min}:${range.max}`);
-    }
+function worksheetStyleIndex(raw, styleCount) {
+    if (raw === undefined || !/^\d+$/u.test(raw.trim())) return undefined;
+    const index = Number(raw);
+    return Number.isSafeInteger(index) && index < styleCount ? index : undefined;
 }
 
-function assertWorksheetStyleIndex(index, styles, label) {
-    if (index < 0 || index >= styles.cellFormats.length)
-        throw new RangeError(`XLSX ${label} style index ${index} is outside cellXfs 0:${styles.cellFormats.length - 1}`);
+// A dangling row or column index cannot be inherited by its cells. Keep the
+// bad reference on that owner, and let valid lower-priority styles apply.
+function worksheetStyleReference(element, attribute, styleCount) {
+    const value = getOoxmlAttribute(element, undefined, attribute);
+    if (value === undefined) return undefined;
+    const styleIndex = worksheetStyleIndex(value, styleCount);
+    return styleIndex === undefined
+        ? { styleDiagnostic: Object.freeze({ code: 'invalid-style-index', value, styleCount }) }
+        : { styleIndex };
 }
 
 function columnStyleIndex(ranges, column) {
@@ -671,7 +677,7 @@ function parseColumnSpans(raw) {
 }
 function optionalCellReference(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
-    return raw === undefined ? undefined : formatXlsxCellReference(parseXlsxCellReference(raw));
+    return raw === undefined ? undefined : viewCell(raw);
 }
 function constrainedUnsignedInteger(element, name, maximum, required) {
     const raw = getOoxmlAttribute(element, undefined, name);

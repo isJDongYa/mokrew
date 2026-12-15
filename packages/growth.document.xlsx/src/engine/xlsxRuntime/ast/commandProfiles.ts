@@ -38,7 +38,7 @@ const declarations:Readonly<Record<string,readonly [string,...string[]]>>={
   'sheet.deleteComment': ['source','cell=string,noteId=string,sheetId=string'],
   'sheet.deleteConditionalFormattingRule': ['domain','ruleId=string,sheetId=string'],
   'sheet.deleteDataValidation': ['domain','sheetId=string,validationId=string'],
-  'sheet.deleteDrawing': ['source','drawingId=string,sheetId=string'],
+  'sheet.deleteDrawing': ['source','drawingId=string,sheetId=string','deleteAttachment=true,drawingId=string,sheetId=string'],
   'sheet.deleteHyperlink': ['domain','range=cell,sheetId=string'],
   'sheet.deleteRows': ['source','count=many,sheetId=string,startRow=number','count=one,sheetId=string,startRow=number'],
   'sheet.deleteSparklineGroup': ['source','groupId=string,sheetId=string'],

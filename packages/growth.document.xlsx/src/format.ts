@@ -5,12 +5,15 @@ import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 import type { WorkbookPackageView, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import type { NativeSession } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
-import type { CanvasEnvironment } from '@mokrew/contracts/environment';
+import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
+import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { resolveSheetFont, sheetTextFont } from '@mokrew/document/xlsx/text-layout';
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
-export function create(drawing?: CanvasEnvironment) {
+export function create(drawing?: CanvasEnvironment, files?: Pick<FileEnvironment,'existsSync'>,
+  processes?: Pick<ProcessEnvironment,'spawn'>) {
+  const ocr=files&&processes?imageRecognition(processes.spawn,files.existsSync):undefined;
   const workbookSessions = new Map<string, () => number>();
   const openWorksheetCount = () => [...workbookSessions.values()].reduce((total, count) => total + count(), 0);
   return new NativeFormat('xlsx', {
@@ -62,6 +65,17 @@ export function create(drawing?: CanvasEnvironment) {
       } } as unknown as NativeSession;
     },
     projection(value, request, signal) {
+      if (request.view === 'screenshot-ocr') {
+        if (!ocr) throw new Error('本机文字识别服务不可用');
+        const raw=request.pngBase64;
+        if(typeof raw!=='string'||raw.length>16_000_000)throw new RangeError('请选择更小的识别区域。');
+        const image=Buffer.from(raw,'base64');
+        if(image.length<33||!image.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||
+          image.toString('ascii',12,16)!=='IHDR')throw new TypeError('本机文字识别需要 PNG 图片。');
+        const pixels=image.readUInt32BE(16)*image.readUInt32BE(20);
+        if(!pixels||pixels>32_000_000)throw new RangeError('请选择更小的识别区域。');
+        return ocr.recognize(image,request.languages??[],[0,0,1,1],signal).then(lines=>({lines}));
+      }
       if (value.native?.readWorkbookWindow && (request.view==='grid' || request.view==='selection-summary' ||
         request.view==='drawing-hit' || request.view==='xlsx-agent-ast')) {
         return value.native.readWorkbookWindow(request,signal);
@@ -73,7 +87,8 @@ export function create(drawing?: CanvasEnvironment) {
       if (request.view === 'selection-locate' || request.view === 'table-style-preview' || request.view === 'conditional-scale' || request.view === 'print-break-preview' || request.view === 'print-band-preview') {
         return value.native?.readWorkbookView?.(request);
       }
-      if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'sheet-compressed-copy' || request.view === 'sheet-removable-objects' || request.view === 'sheet-picture-source') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'sheet-organization' || request.view === 'blank-rows' || request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {
         const sheet = value.native as (NativeSession & { validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> }) | undefined;

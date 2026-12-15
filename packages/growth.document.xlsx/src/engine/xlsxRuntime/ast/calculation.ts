@@ -23,7 +23,10 @@ export function deriveUncachedXlsxSpillErrors(ast) {
         cells.add(cell.reference);
         uncached.set(sheetId, cells);
       }
-      if (cell.formula.kind === 'dynamicArray' && (missing || cell.content.code === '#SPILL!')) {
+      // WPS may drop XLDAPR while retaining a t="array" anchor with
+      // ANCHORARRAY dependents. The evaluator verifies both before spilling.
+      if ((cell.formula.kind === 'dynamicArray' || cell.formula.kind === 'array')
+          && (missing || cell.content.code === '#SPILL!')) {
         references.push([sheetId, cell.reference]);
       }
     }

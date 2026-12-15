@@ -43,7 +43,7 @@ export function readXlsxFormulaAudit(ast, request, formulaEnvironment) {
     const source = worksheet.cells.find(item => item.reference === cell && item.formula);
     const formula = source ? formulaText(source) : undefined;
     const diagnostic = graph.diagnostics.find(item => item.sheetId === request.sheet && item.cell === cell);
-    const spill = source?.formula.kind === 'dynamicArray'
+    const spill = source?.formula.kind === 'dynamicArray' || source?.formula.kind === 'array'
         ? readSpillAudit(ast, request.sheet, source, formulaEnvironment) : undefined;
     return { targets: (graph.dependencyAreas.get(key) ?? []).map(area => describe(area)),
         ...(source ? { source: { kind: 'cell', id: source.id, sheetId: request.sheet, cell, partPath: worksheet.partPath } } : {}),
@@ -57,6 +57,7 @@ function readSpillAudit(ast, sheetId, source, formulaEnvironment) {
     const calculation = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
         { references: [[sheetId, anchor]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
     const proposed = calculation.spillSources.get(sheetId + '!' + anchor);
+    if (!proposed && source.formula.kind === 'array') return undefined;
     return { sheetId, anchor, sourceRange, cachedBlocked: source.content?.code === '#SPILL!', ...(proposed ? { proposed } : {}) };
 }
 

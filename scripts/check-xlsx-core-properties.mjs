@@ -552,8 +552,8 @@ test('K061 K066 function signatures, localized numbers, Unicode and multiple lit
   const s=blank('text.xlsx',{formulaEnvironment:{locale:'de-DE'}});
   const inventory=[];
   for(let offset=0;offset<600;offset+=100)inventory.push(...query(s,{scope:'functions',limit:100,offset}).items);
-  assert.equal(inventory.length,531);
-  assert.equal(new Set(inventory.map(r=>r.name)).size,531);
+  assert.equal(inventory.length,535);
+  assert.equal(new Set(inventory.map(r=>r.name)).size,535);
   assert.equal(localFunctions(inventory).length,legacyNames.length+additions.size);
   for(const row of inventory){
     if(row.parameters==='opaque-provider') {

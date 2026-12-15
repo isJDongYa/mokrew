@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
 import {resolve,join} from 'node:path';
-import {localFunctions,expressionFor,modes,checkMatrix,sha} from './xlsx-regression-contract.mjs';
+import {localFunctions,expressionFor,modes,checkMatrix,sha,formulaMatrixInput} from './xlsx-regression-contract.mjs';
 
 const out=resolve(process.argv[2]??'dist/test-results/xlsx-matrix');
 const privateRun=process.argv.includes('--fixture');
@@ -37,14 +37,7 @@ const local=localFunctions(inventory);
 const sheet='workbook:sheet:1';
 const options={preview:false,clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};
 const read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell}}).xlsx.cell;
-function generatedInput(){
-  const s=blank('check.xlsx',options);
-  try{
-    s.apply({kind:'sheet.setRange',sheet,startCell:'B2',values:[['No','Price'],[1,5],[2,7],[3,8],[4,9]]});
-    return s.serialize();
-  } finally {s.close();}
-}
-const source=privateRun?readFileSync(file('Mokrew-Core2.xlsx')):generatedInput();
+const source=privateRun?readFileSync(file('Mokrew-Core2.xlsx')):formulaMatrixInput(blank,options);
 if(privateRun)assert.equal(sha(source),'a89354ec387fdccfe3c1f4e0552105b6c58b194b5c6bec4ad2c81fcff3dd30b4');
 const rows=[];
 for(const mode of modes){

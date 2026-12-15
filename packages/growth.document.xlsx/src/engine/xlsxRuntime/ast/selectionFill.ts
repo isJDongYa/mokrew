@@ -1,10 +1,11 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { roman } from '../spreadsheet/formulaAdditionalText.js';
 import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 
 type Address = { row: number; column: number };
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
-type Cell = Address & { textKind?: string; rawValue?: unknown; formula?: string; formulaBarValue?: string;
+type Cell = Address & { textKind?: string; rawValue?: unknown; value?: unknown; formula?: string; formulaBarValue?: string;
   occupied?: boolean; style?: DocumentFields; temporal?: { kind: string } };
 type Row = { index: number; cells: Cell[] };
 type Axis = { size(index: number): number };
@@ -111,6 +112,79 @@ function planGestureFill(rows: ReadonlyMap<number,Row>, sheet: string, source: R
   return commands;
 }
 
+// Read from the current projected sheet. All changes are planned before
+// dispatch so one undo also covers a run of propagated blanks.
+type Value = string | number | boolean;
+function fillValue(cell?: Cell): Value | undefined {
+  if (!cell || !hasValue(cell) || cell.textKind === 'error') return;
+  const value = cell.rawValue ?? cell.value;
+  if (cell.textKind === 'number' && value !== '' && value != null && Number.isFinite(Number(value))) return Number(value);
+  if (cell.textKind === 'boolean') return value === true || value === 1 || /^(?:1|TRUE)$/iu.test(String(value));
+  if (!cell.formula && cell.textKind === 'text') return cell.formulaBarValue ?? String(value ?? '');
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? value : undefined;
+}
+
+function planLocalFill(rows: ReadonlyMap<number, Row>, sheet: string, target: Range,
+    visible: (row:number,column:number)=>boolean, request: DocumentFields): DocumentFields[] {
+  const {mode,series,direction,operation,constant,text} = request;
+  const changes: DocumentFields[] = [];
+  const {start,end} = target;
+  const set = (row:number,column:number,value:Value) => changes.push({kind:'sheet.setCell',sheet,cell:ref({row,column}),value});
+  if (mode === 'blanks') {
+    if (direction==='text') {
+      if (typeof text !== 'string' || !text.length || text.length>32767) throw new RangeError('Invalid fill text');
+      for (let row=start.row;row<=end.row;row++) for (let column=start.column;column<=end.column;column++) {
+        if (visible(row,column) && !hasValue(cellAt(rows,{row,column}))) set(row,column,text);
+      }
+      return changes;
+    }
+    if (!['above','below','left','right'].includes(String(direction))) throw new RangeError('Invalid fill direction');
+    const vertical = direction==='above' || direction==='below';
+    const step = direction==='above' || direction==='left' ? 1 : -1;
+    const from = vertical ? start.row : start.column;
+    const to = vertical ? end.row : end.column;
+    for (let line=vertical?start.column:start.row;line<=(vertical?end.column:end.row);line++) {
+      const point = (i:number) => vertical ? {row:i,column:line} : {row:line,column:i};
+      const first = step>0 ? from : to;
+      const previous = point(first-step);
+      let carry = previous.row>0 && previous.column>0 && visible(previous.row,previous.column)
+        ? fillValue(cellAt(rows,previous)) : undefined;
+      for (let i=first;i>=from && i<=to;i+=step) {
+        const {row,column}=point(i);
+        if (!visible(row,column)) continue;
+        const cell=cellAt(rows,{row,column});
+        if (hasValue(cell)) carry=fillValue(cell);
+        else if (carry!==undefined) set(row,column,carry);
+      }
+    }
+    return changes;
+  }
+  if (mode==='ordinal') {
+    if (!['numeric','alphabetic','roman'].includes(String(series))) throw new RangeError('Invalid ordinal series');
+  } else if (!['add','subtract','multiply','divide'].includes(String(operation))
+    || typeof constant!=='number' || !Number.isFinite(constant) || operation==='divide' && constant===0) {
+    throw new RangeError('Invalid arithmetic operation or constant');
+  }
+  let ordinal=0;
+  for (let row=start.row;row<=end.row;row++) for (let column=start.column;column<=end.column;column++) {
+    if (!visible(row,column)) continue;
+    if (mode==='ordinal') {
+      ordinal++;
+      set(row,column,series==='roman' ? roman(ordinal,0) : series==='alphabetic' ? sheetColumn(ordinal) : ordinal);
+      continue;
+    }
+    const cell=cellAt(rows,{row,column});
+    if (cell?.formula || cell?.textKind!=='number') continue;
+    const value=fillValue(cell);
+    if (typeof value!=='number') continue;
+    const n=Number(constant);
+    const result=operation==='add'?value+n:operation==='subtract'?value-n:operation==='multiply'?value*n:value/n;
+    if (!Number.isFinite(result)) throw new RangeError('Arithmetic result is outside the numeric range');
+    if (result!==value) set(row,column,Number(result.toPrecision(15)));
+  }
+  return changes;
+}
+
 export function planXlsxFill(rows: ReadonlyMap<number, Row>, axes: Layout, dateSystem: '1900'|'1904', request: DocumentFields) {
   const source = rangeOf(request.source ?? request.range);
   const target = request.doubleClick === true ? downTo(rows,source) : rangeOf(request.range);
@@ -121,6 +195,9 @@ export function planXlsxFill(rows: ReadonlyMap<number, Row>, axes: Layout, dateS
     || axes.rows.size(row)>0 && axes.columns.size(column)>0;
   const commands: DocumentFields[] = [];
   const mode = request.mode;
+  if (mode === 'ordinal' || mode === 'blanks' || mode === 'constant') {
+    return { range:ref(target.start)+':'+ref(target.end), commands:planLocalFill(rows,sheet,target,visible,request) };
+  }
   if (mode === 'shrink') {
     if (members(source)>1_000 || ref(source.start)!==ref(target.start) || !covers(source,target.end)
       || source.end.row!==target.end.row && source.end.column!==target.end.column) {

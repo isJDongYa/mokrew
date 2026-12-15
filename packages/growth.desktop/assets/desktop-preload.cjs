@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('mokrew', {
   spellingLanguageOverride: process.platform === 'darwin',
   wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
   wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),
+  saveSheetPictures: files => ipcRenderer.invoke('mokrew/save-sheet-pictures',files),
   wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),
   presentationDisplays: () => ipcRenderer.invoke('mokrew/presentation-displays'),
   presentationWindow: displayId => ipcRenderer.invoke('mokrew/presentation-window', displayId),

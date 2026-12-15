@@ -174,6 +174,9 @@ function scanSharedStringReferences(entries, inspection, itemCount, semantic) {
                 throw new Error(`XLSX shared string cell must not contain a formula in ${sheet.name}`);
             }
             const values = childOoxmlElements(cell, inspection.profile.spreadsheetml, 'v');
+            // CT_Cell.v is optional. With no value a styled t="s" cell is
+            // blank, not a reference to the first item in the string table.
+            if (values.length === 0) continue;
             if (values.length !== 1)
                 throw new Error(`XLSX shared string cell must contain exactly one value in ${sheet.name}`);
             const lexical = textOnly(values[0], 'shared string cell value');
@@ -230,8 +233,7 @@ function rewriteSharedStringCellIndexes(entries, inspection, mapping) {
             if (getOoxmlAttribute(cell, undefined, 't') !== 's')
                 continue;
             const value = firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'v');
-            if (!value)
-                throw new Error(`XLSX shared string cell value is missing in ${sheet.name}`);
+            if (!value) continue;
             const oldIndex = Number(textOnly(value, 'shared string cell value'));
             const newIndex = mapping.get(oldIndex);
             if (newIndex === undefined)

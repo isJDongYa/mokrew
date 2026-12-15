@@ -11,7 +11,7 @@ import { inspectXlsxPackage } from './package.js';
 import { rewriteXlsxFormulaSheetReference } from './formulaReferences.js';
 import { tokenizeXlsxFormula } from './formulaLanguage.js';
 import { ensureXlsxCellStyle,insertXlsxDifferentialStyleXml } from './styleEditor.js';
-import { parseXlsxStyleColor,resolveXlsxStyle,resolveXlsxStyleColor } from './styles.js';
+import { parseXlsxStylesModel,parseXlsxStyleColor,resolveXlsxStyle,resolveXlsxStyleColor } from './styles.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxWorkbookStructureEdit, applyXlsxWorksheetTransferParts } from './workbookEditor.js';
@@ -89,7 +89,9 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
     for(const [alias,value] of swaps)out=rewriteXlsxFormulaSheetReference(out,alias,value);
     return out;
   }
-  const sourceStyle=ast.textResources?.styles;
+  // A pending domain edit may have introduced new styles while binding the
+  // source AST draft. Resolve indices against that same draft, not the prior snapshot.
+  const sourceStyle=parseXlsxStylesModel(entries);
   const theme=ast.textResources?.theme;
   const worksheet= parseXlsxWorksheetModel(entries,sheet.id,undefined);
   const styleRoot=inspection.parts.styles ? root(readXlsxPartTree(entries, inspection.parts.styles)) : undefined;

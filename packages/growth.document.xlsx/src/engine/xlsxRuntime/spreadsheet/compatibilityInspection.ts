@@ -43,6 +43,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
   const attributeLocations = new WeakMap<Attribute, AttributeRange>();
   const ast = parseOoxmlXml(text, part, { locations, attributeLocations }) as { children: Node[] };
   const traces: RecordRow[] = [];
+  const preserved = new WeakSet<Attribute>();
   let diagnostic: string | undefined;
   const range = (node: Element, attribute?: Attribute): Range => {
     if (attribute) {
@@ -94,6 +95,9 @@ function readCompatibility(bytes: Uint8Array, part: string) {
   try {
     processMarkupCompatibility(ast, SUPPORTED_XLSX_NAMESPACES, {
       validateOrder: true,
+      onPreserve(_element: Element, attribute?: Attribute) {
+        if (attribute) preserved.add(attribute);
+      },
       onScope(node: Element, scope: ReadonlyMap<string, string>) {
         for (const directive of node.attributes) {
           if (directive.name.namespaceUri !== compatibility) continue;
@@ -107,7 +111,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
         if (original.attributes.length === projected.attributes.length) return;
         const kept = new Set(projected.attributes.map(({ name }) => expanded(name)));
         for (const attribute of original.attributes) {
-          if (!kept.has(expanded(attribute.name))) traces.push(row('removed', original, attribute));
+          if (attribute.name.namespaceUri !== compatibility && !preserved.has(attribute) && !kept.has(expanded(attribute.name))) traces.push(row('removed', original, attribute));
         }
       },
       onUnknown(_kind: string, _name: QName, node: Element, attribute?: Attribute) {

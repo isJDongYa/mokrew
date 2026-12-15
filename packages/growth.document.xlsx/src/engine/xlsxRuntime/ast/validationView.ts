@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -86,7 +87,7 @@ export function inspectXlsxDataValidationInputs(ast, mutations, options) {
 
 export function xlsxTransferValidationTargets(ast, command) {
   if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind)
-      || ['formats','validation','column-widths'].includes(command.paste)) return [];
+      || ['formats','validation','column-widths','comments'].includes(command.paste)) return [];
   const sheet = ast.worksheets.get(command.destinationSheetId);
   if (!sheet?.dataValidations.some(rule => rule.showErrorMessage)) return [];
   const result = [];
@@ -154,7 +155,7 @@ export function readXlsxValidationOptions(ast, request, options) {
 }
 
 /** Plan only. The caller submits the returned native edits in a single undo unit. */
-export function selectionRemovalPlan(ast,request) {
+export function selectionRemovalPlan(ast,request,environment) {
   const sheetId=request.sheet,sheet=ast.worksheets.get(sheetId);
   if(!sheet||sheet.opaqueSource) throw new Error('Worksheet unavailable');
   const cuts=request.ranges.map(parseXlsxCellRangeReference);
@@ -164,6 +165,40 @@ export function selectionRemovalPlan(ast,request) {
   const scope=request.scope,all=scope==='all';
   const commands=[];
   const edit=(kind,fields)=>commands.push({kind:'sheet.'+kind,sheetId,...fields});
+  // Freeze or compare original typed results before clearing any precedents.
+  const duplicates=scope==='keepFirst'||scope==='keepLast';
+  if(duplicates||scope==='constants'||scope==='formulas'||scope==='errors'){
+    if(sheet.pages)throw Object.assign(new Error('请先完整加载工作表'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
+    if(duplicates||scope==='formulas')for(const area of cuts)assertXlsxPasteValues(ast,sheetId,area,environment);
+    const seen=new Set();
+    const cells=sheet.cells.filter(cell=>cuts.some(({start,end})=>
+      cell.row>=start.row&&cell.row<=end.row&&cell.column>=start.column&&cell.column<=end.column));
+    if(scope==='keepLast')cells.reverse();
+    for(const cell of cells){
+      const {content,reference}=cell;
+      if(scope==='constants'&&(cell.formula||cell.formulaMembership))continue;
+      if(scope==='formulas'&&!cell.formula)continue;
+      if(!content||content.kind==='blank')continue;
+      if(scope==='errors'){
+        if(content.kind!=='error')continue;
+        if(cell.formula)assertXlsxPasteValues(ast,sheetId,{start:cell,end:cell},environment);
+      }
+      if(duplicates){
+        const text=content.kind==='sharedString'?ast.sharedStrings[content.index]?.text:
+          content.kind==='inlineString'?content.value.text:content.kind==='formulaString'?content.value:undefined;
+        if(text==='')continue;
+        const key=text!==undefined?'text:'+text.toLocaleLowerCase('und'):
+          content.kind+':'+(content.code??content.iso??content.value);
+        if(!seen.has(key)){seen.add(key);continue}
+      }
+      if(commands.length>=20000)throw new RangeError('请缩小清除范围');
+      if(scope==='formulas'){
+        const value=content.kind==='formulaString'?{kind:'inlineString',value:{kind:'plain',text:content.value}}:content;
+        edit('setTypedCell',{cell:reference,content:value});
+      }else commands.push({kind:'sheet.setCell',sheet:sheetId,cell:reference,value:null});
+    }
+    return {commands};
+  }
   if(all||scope==='contents'||scope==='styles'){
     let count=0;
     for(const area of cuts){

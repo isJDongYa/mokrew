@@ -69,7 +69,15 @@ function parseStyleSheet(root, namespaceUri, partPath) {
     const fills = parseCounted(containers.get('fills'), namespaceUri, 'fill', 'fills', parseFill);
     const borders = parseCounted(containers.get('borders'), namespaceUri, 'border', 'borders', parseBorder);
     const cellStyleFormats = parseCounted(containers.get('cellStyleXfs'), namespaceUri, 'xf', 'cellStyleXfs', parseFormat);
-    const cellFormats = parseCounted(containers.get('cellXfs'), namespaceUri, 'xf', 'cellXfs', parseFormat);
+    // §18.8.10 indexes the actual xf records, not the count attribute.
+    // Some WPS files append valid records without updating that attribute.
+    // Never pad or truncate the table, or rewrite the source during a read.
+    const diagnostics = [];
+    const cellFormats = parseCounted(containers.get('cellXfs'), namespaceUri, 'xf', 'cellXfs', parseFormat,
+        (declared, actual, message) => diagnostics.push(Object.freeze({
+            code: 'XLSX_CELL_XFS_COUNT_MISMATCH', severity: 'warning', partPath,
+            sourceNodeId: 'xlsx:part:' + partPath, collection: 'cellXfs', declared, actual, message,
+        })));
     const namedStyles = parseCounted(containers.get('cellStyles'), namespaceUri, 'cellStyle', 'cellStyles', parseNamedStyle);
     const differentialFormats = parseCounted(containers.get('dxfs'), namespaceUri, 'dxf', 'dxfs', parseDifferentialFormat);
     const tableStyles = parseTableStyles(containers.get('tableStyles'), namespaceUri);
@@ -77,6 +85,7 @@ function parseStyleSheet(root, namespaceUri, partPath) {
     validateStyleResources({ fonts, fills, borders, cellStyleFormats, cellFormats, namedStyles, differentialFormats, numberFormats, tableStyles });
     return Object.freeze({
         partPath,
+        ...(diagnostics.length && { diagnostics: Object.freeze(diagnostics) }),
         numberFormats,
         fonts,
         fills,
@@ -260,20 +269,23 @@ function parseNumberFormats(container, namespaceUri) {
     return Object.freeze(formats);
 }
 
-function parseCounted(container, namespaceUri, childName, label, parser) {
-    const children = countedChildren(container, namespaceUri, childName, label);
+function parseCounted(container, namespaceUri, childName, label, parser, onCountMismatch) {
+    const children = countedChildren(container, namespaceUri, childName, label, onCountMismatch);
     return Object.freeze(children.map((child, index) => Object.freeze({ index, ...parser(child, namespaceUri, index) })));
 }
 
-function countedChildren(container, namespaceUri, childName, label) {
+function countedChildren(container, namespaceUri, childName, label, onCountMismatch) {
     if (!container)
         return [];
     const children = childOoxmlElements(container);
     if (children.some(({ name }) => name.namespaceUri !== namespaceUri || name.localName !== childName))
         throw new Error(`XLSX ${label} contains an unsupported child`);
     const count = getOoxmlAttribute(container, undefined, 'count');
-    if (count !== undefined && parseUnsigned(count, `${label} count`, 0xFFFF_FFFF) !== children.length)
-        throw new Error(`XLSX ${label} count ${count} does not match ${children.length} ${childName} elements`);
+    if (count !== undefined && parseUnsigned(count, `${label} count`, 0xFFFF_FFFF) !== children.length) {
+        const message = `XLSX ${label} count ${count} does not match ${children.length} ${childName} elements`;
+        if (!onCountMismatch) throw new Error(message);
+        onCountMismatch(Number(count), children.length, message);
+    }
     return children;
 }
 

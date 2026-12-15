@@ -1,0 +1,45 @@
+import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
+
+type Selection = {
+  pane?: string;
+  activeCell?: string;
+  activeCellId?: number;
+  ranges?: readonly string[];
+};
+
+// WPS writes mixed absolute A1 references for a whole-row or whole-column
+// selection. Only view positions are coordinates independent of copy semantics.
+export function viewCell(value: string): string {
+  const match = typeof value === 'string' && /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$/u.exec(value.trim());
+  if (!match) throw new TypeError(`Invalid XLSX view cell reference: ${value}`);
+  return formatXlsxCellReference(parseXlsxCellReference(match[1]! + match[2]!));
+}
+
+function selectionArea(value: string) {
+  if (typeof value !== 'string') throw new TypeError('Invalid XLSX selection range');
+  return parseXlsxCellRangeReference(value.split(':').map(viewCell).join(':'));
+}
+
+export function worksheetSelection(selection: Selection, reading = false) {
+  if (!selection || typeof selection !== 'object' || Array.isArray(selection))
+    throw new TypeError('XLSX selection must be an object');
+  const {pane = 'topLeft', activeCellId: index = 0, ranges = ['A1']} = selection;
+  if (!['topLeft','topRight','bottomLeft','bottomRight'].includes(pane))
+    throw new TypeError(`XLSX selection pane is invalid: ${pane}`);
+  if (!Array.isArray(ranges) || !ranges.length) throw new TypeError('XLSX selection ranges must not be empty');
+  if (!Number.isSafeInteger(index) || index < 0 || index > 0xFFFFFFFF)
+    throw new TypeError('Invalid XLSX selection activeCellId');
+  const areas = ranges.map(selectionArea);
+  const activeCell = selection.activeCell === undefined ? areas[index]?.startCell : viewCell(selection.activeCell);
+  if (!activeCell) throw new TypeError('XLSX selection activeCellId exceeds ranges count');
+  const point = parseXlsxCellReference(activeCell);
+  const contains = (area: ReturnType<typeof selectionArea>) =>
+    point.row >= area.start.row && point.row <= area.end.row &&
+    point.column >= area.start.column && point.column <= area.end.column;
+  // ECMA-376-1 §18.3.1.78 permits recovery from an invalid index using
+  // activeCell. New commands must not publish an explicitly conflicting pair.
+  const activeCellId = areas[index] && contains(areas[index]) ? index : areas.findIndex(contains);
+  if (activeCellId < 0 || !reading && selection.activeCellId !== undefined && index !== activeCellId)
+    throw new TypeError('XLSX selection activeCell is outside the indexed range');
+  return Object.freeze({pane,activeCell,activeCellId,ranges:Object.freeze(areas.map(area=>area.reference))});
+}

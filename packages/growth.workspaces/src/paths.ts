@@ -60,6 +60,7 @@ export function browsePaths(files: FileEnvironment, data: string, workspaces: Wo
     if (inside(data, child)) continue;
     let type: Pick<typeof entry, 'isDirectory' | 'isFile'> = entry;
     if (entry.isSymbolicLink()) {
+      if (args.skipSymbolicLinks === true) continue;
       try { type = files.statSync(check(child)) } catch { continue }
     }
     if (type.isDirectory()) children.push({ path: child, name: entry.name, kind: 'directory' });

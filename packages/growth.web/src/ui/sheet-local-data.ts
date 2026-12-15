@@ -1,3 +1,4 @@
+import {bookOutputMenu} from './sheet-book-output.js';
 import type {PathListing} from '@mokrew/contracts/paths';
 import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-package';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
@@ -13,7 +14,7 @@ type Scalar=string|number|boolean|null;
 type Matrix=Scalar[][];
 type Source={id:string;revision:number;name:string;sheets:Fields[]};
 export type DataContext={counts:()=>Fields;scope:{workspace?:string;id:string};file:(path:string,extensions:readonly string[])=>Promise<OfficeFile>;
-  current:()=>{id:string;revision:number;name:string}|undefined;locate:(sheet:string,ref:string)=>void;
+  current:()=>{id:string;revision:number;name:string;shared?:boolean}|undefined;locate:(sheet:string,ref:string)=>void;
   authorized:Map<string,string>};
 type State={id:string;revision:number;name:string};
 const pathName=(path:string)=>path.split(/[\\/]/u).at(-1)??path;
@@ -74,7 +75,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
   const read=async(id:string,fields:Fields)=>app.api<{document:State;content:Fields}>('document.preview',{...scope,id,...fields});
   const current=()=>({...context.current()!,sheets});
   async function book(path:string){
-    const state=await app.api<State>('document.open',{...scope,path,editor:true});
+    const state=await app.api<State>('document.open',{...scope,path,editor:context.current()?.shared===true});
     const result=await read(state.id,{view:'workbench'});
     return {...result.document,sheets:records(object(result.content.workbook).sheets)};
   }
@@ -425,5 +426,30 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     add(source);mode.onchange=reset;name.oninput=reset;reset();
     p.body.append(field(mode.ariaLabel!,mode),list,files,field(name.placeholder,name),prepare,sample);p.open();
   },{disabled:locked});
-  return {sourceTools,split,merge};
+  const outputs=bookOutputMenu(tools,{
+    current,active:()=>selected()?.sheet,
+    read:async(id,fields)=>(await read(id,fields)).content,
+    check:async source=>{
+      const status=await app.api<State>('document.status',{...scope,id:source.id});
+      if(status.revision!==source.revision)throw Error(t('来源已更改，请重新预览','Source changed. Preview again.'));
+    },
+    add:next=>pick(t('选择工作簿','Choose workbooks'),tableExt,true,async paths=>next(await Promise.all(paths.map(book)))),
+    folder:next=>folder(t('选择目录','Choose folder'),async dir=>next(dir)),
+    create:async path=>{
+      const created=await invoke(app,'document_create',{path},scope.workspace);
+      const target=await book(output<{path:string}>(created).path);
+      const id=target.id;
+      let revision=(await app.api<State>('document.mode',{...scope,id,edit:true})).revision;
+      return {id,first:stringValue(target.sheets[0]!.id),
+        send:async commands=>{
+          const command=commands.length===1?commands[0]:{kind:'document.batch',commands};
+          revision=(await app.api<State>('document.command',{...scope,id,revision,editOnApply:true,command})).revision;
+        },
+        sheets:async()=>records(object((await read(id,{view:'workbench'})).content.workbook).sheets),
+        save:async()=>{await app.api('document.save',{...scope,id,revision})},
+        close:async()=>{await app.api('document.discard',{...scope,id})},
+      };
+    },
+  });
+  return {sourceTools,split,merge,outputs};
 }

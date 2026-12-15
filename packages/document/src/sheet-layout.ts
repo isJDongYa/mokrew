@@ -1,3 +1,5 @@
+export { isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from './xlsx/paper.js';
+
 export const sheetLimits = { rows: 1_048_576, columns: 16_384 };
 export interface SheetLayout {
   defaultRowHeight?: number;

@@ -28,11 +28,17 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
     if (!sheetsElement)
         throw new Error(`XLSX workbook sheets are missing: ${inspection.parts.workbook}`);
     const sheets = parseWorkbookSheets(childOoxmlElements(sheetsElement, inspection.profile.spreadsheetml, 'sheet'), inspection);
+    if (!sheets.some(sheet => sheet.state === 'visible'))
+        throw new Error('XLSX workbook must retain at least one visible sheet');
+    for (const view of views) {
+        if (!sheets[view.firstSheet] || !sheets[view.activeSheet])
+            throw new Error(`XLSX workbook view ${view.id} has an out-of-range sheet index`);
+    }
     const definedNames = parseWorkbookDefinedNames(root, inspection.profile.spreadsheetml, sheets);
     const calculation = parseCalculationProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'calcPr'));
     const calculationChain = parseCalculationChain(readXmlPart, inspection, sheets);
     const security = parseWorkbookSecurity(root, inspection.profile.spreadsheetml);
-    const resources = parseXlsxWorkbookResourceCatalog(entries, inspection, root);
+    const resources = parseXlsxWorkbookResourceCatalog(entries, inspection, root, sheets);
     const smartTagProperties = parseXlsxSmartTagProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagPr'));
     const smartTagTypes = parseXlsxSmartTagTypes(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagTypes'), inspection.profile.spreadsheetml);
     const extensions = inspectXlsxExtensions(entries);
@@ -444,10 +450,12 @@ function parseWorkbookSheets(elements, inspection) {
     const ids = new Set();
     const names = new Set();
     const relationships = new Set();
+    const targets = new Set();
     return elements.map((element, position) => {
         const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
         validateXlsxSheetName(name);
-        const sheetId = requiredPositiveUnsignedInteger(element, 'sheetId');
+        const sheetId = optionalUnsignedInteger(element, 'sheetId');
+        if (sheetId === undefined) throw new Error(`XLSX sheetId is missing for ${name}`);
         const relationshipId = getOoxmlAttribute(element, inspection.profile.relationshipAttributes, 'id') ?? '';
         if (!relationshipId)
             throw new Error(`XLSX sheet relationship is missing: ${name}`);
@@ -468,6 +476,9 @@ function parseWorkbookSheets(elements, inspection) {
         const part = inspection.parts.sheets.find((candidate) => candidate.relationshipId === relationshipId);
         if (!part)
             throw new Error(`XLSX sheet relationship is unresolved: ${name} (${relationshipId})`);
+        if (targets.has(part.partPath))
+            throw new Error(`Duplicate XLSX sheet target: ${name} (${part.partPath})`);
+        targets.add(part.partPath);
         return Object.freeze({
             id: `workbook:sheet:${sheetId}`,
             sheetId,
@@ -513,12 +524,6 @@ export function validateXlsxSheetName(name) {
         throw new Error(`XLSX sheet name is invalid: ${name || '<empty>'}`);
     }
 }
-function requiredPositiveUnsignedInteger(element, name) {
-    const value = optionalUnsignedInteger(element, name);
-    if (value === undefined || value === 0)
-        throw new Error(`XLSX ${name} must be a positive unsigned integer`);
-    return value;
-}
 export function applyXlsxWorkbookPropertiesEdit(entries, edit) {
     validateWorkbookPropertiesEdit(edit);
     const inspection = inspectXlsxPackage(entries);
@@ -555,6 +560,15 @@ export function applyXlsxWorkbookViewEdit(entries, edit) {
         bookViews = ensureWorkbookChild(root, inspection.profile.spreadsheetml, 'bookViews');
     }
     const viewIndex = workbookViewIndex(edit.viewId);
+    if (edit.firstSheet !== undefined || edit.activeSheet !== undefined) {
+        const container = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheets');
+        const sheets = childOoxmlElements(container ?? root, inspection.profile.spreadsheetml, 'sheet');
+        if (edit.firstSheet !== undefined && !sheets[edit.firstSheet])
+            throw new RangeError('XLSX workbook view first sheet is outside the sheet range');
+        if (edit.activeSheet !== undefined && (!sheets[edit.activeSheet] ||
+            (getOoxmlAttribute(sheets[edit.activeSheet], undefined, 'state') ?? 'visible') !== 'visible'))
+            throw new RangeError('XLSX workbook view active sheet must be visible');
+    }
     const views = childOoxmlElements(bookViews, inspection.profile.spreadsheetml, 'workbookView');
     if (viewIndex > views.length)
         throw new Error(`XLSX workbook view was not found: ${edit.viewId}`);

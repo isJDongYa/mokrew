@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetPrint.mjs
+import { isSheetPaperSize, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -39,30 +40,42 @@ export function parseXlsxPageSetup(entries, element, context) {
     const relationshipId = getOoxmlAttribute(element, context.relationshipAttributeNamespace, 'id');
     const printerRelationship = resolvePrinterSettingsRelationship(entries, context, relationshipId);
     return Object.freeze({
-        paperSize: unsignedAttribute(element, 'paperSize', 1),
-        ...optionalMeasureProperty('paperHeight', element),
-        ...optionalMeasureProperty('paperWidth', element),
-        scale: scaleAttribute(element),
-        firstPageNumber: unsignedAttribute(element, 'firstPageNumber', 1),
-        fitToWidth: unsignedAttribute(element, 'fitToWidth', 1),
-        fitToHeight: unsignedAttribute(element, 'fitToHeight', 1),
-        pageOrder: enumAttribute(element, 'pageOrder', PAGE_ORDERS, 'downThenOver'),
-        orientation: enumAttribute(element, 'orientation', PAGE_ORIENTATIONS, 'default'),
+        ...parseXlsxPaperSetup(element),
+        ...(!context.chartSheet && {
+            scale: scaleAttribute(element),
+            fitToWidth: unsignedAttribute(element, 'fitToWidth', 1),
+            fitToHeight: unsignedAttribute(element, 'fitToHeight', 1),
+            pageOrder: enumAttribute(element, 'pageOrder', PAGE_ORDERS, 'downThenOver'),
+            cellComments: enumAttribute(element, 'cellComments', PRINTED_CELL_COMMENTS, 'none'),
+            errors: enumAttribute(element, 'errors', PRINT_ERROR_HANDLING, 'displayed'),
+        }),
         usePrinterDefaults: booleanAttribute(element, 'usePrinterDefaults', true),
-        blackAndWhite: booleanAttribute(element, 'blackAndWhite', false),
-        draft: booleanAttribute(element, 'draft', false),
-        cellComments: enumAttribute(element, 'cellComments', PRINTED_CELL_COMMENTS, 'none'),
-        useFirstPageNumber: booleanAttribute(element, 'useFirstPageNumber', false),
-        errors: enumAttribute(element, 'errors', PRINT_ERROR_HANDLING, 'displayed'),
         horizontalDpi: unsignedAttribute(element, 'horizontalDpi', 600),
         verticalDpi: unsignedAttribute(element, 'verticalDpi', 600),
         copies: unsignedAttribute(element, 'copies', 1),
-        ...(printerRelationship
-            ? {
-                printerSettingsRelationshipId: printerRelationship.id,
-                printerSettingsPartPath: printerRelationship.resolvedTarget,
-            }
-            : {}),
+        ...(printerRelationship && {
+            printerSettingsRelationshipId: printerRelationship.id,
+            printerSettingsPartPath: printerRelationship.resolvedTarget,
+        }),
+    });
+}
+// The stock, orientation and page-number fields are common to SML worksheets,
+// chart sheets and DrawingML charts. Printer relationships belong to SML.
+export function parseXlsxPaperSetup(element) {
+    const paper = {
+        paperSize: unsignedAttribute(element, 'paperSize', 1),
+        ...optionalMeasureProperty('paperHeight', element),
+        ...optionalMeasureProperty('paperWidth', element),
+    };
+    const { paperSizeDiagnostic } = sheetPaperDimensions(paper);
+    return Object.freeze({
+        ...paper,
+        ...(paperSizeDiagnostic && { paperSizeDiagnostic: Object.freeze(paperSizeDiagnostic) }),
+        firstPageNumber: unsignedAttribute(element, 'firstPageNumber', 1),
+        orientation: enumAttribute(element, 'orientation', PAGE_ORIENTATIONS, 'default'),
+        blackAndWhite: booleanAttribute(element, 'blackAndWhite', false),
+        draft: booleanAttribute(element, 'draft', false),
+        useFirstPageNumber: booleanAttribute(element, 'useFirstPageNumber', false),
     });
 }
 export function parseXlsxHeaderFooter(element, namespaceUri) {
@@ -87,7 +100,11 @@ export function parseXlsxHeaderFooter(element, namespaceUri) {
         if (childOoxmlElements(child).length > 0)
             throw new Error(`XLSX ${field} must contain text only`);
         const raw = child.children.flatMap((node) => node.kind === 'text' || node.kind === 'cdata' ? [node.value] : []).join('');
-        contents[field] = parseXlsxHeaderFooterContent(raw);
+        const xmlSpace = getOoxmlAttribute(child, OOXML_NAMESPACE.xml, 'space');
+        if (xmlSpace !== undefined && xmlSpace !== 'default' && xmlSpace !== 'preserve')
+            throw new Error('XLSX header/footer xml:space is invalid: ' + xmlSpace);
+        const parsed = parseXlsxHeaderFooterContent(raw);
+        contents[field] = xmlSpace === undefined ? parsed : Object.freeze({ ...parsed, xmlSpace });
     }
     return Object.freeze({
         differentOddEven: booleanAttribute(element, 'differentOddEven', false),
@@ -129,8 +146,12 @@ export function parseXlsxHeaderFooterContent(raw) {
         text = '';
     };
     const requireSection = () => {
-        if (!current)
-            throw new Error('XLSX header/footer content must begin with a left, center, or right section code');
+        if (!current) {
+            // Keep the exact source, including whitespace before the first
+            // explicit code, and project unqualified text in the centre.
+            current = { position: 'center', tokens: [] };
+            sections.push(current);
+        }
         return current;
     };
     for (let index = 0; index < raw.length;) {
@@ -252,6 +273,7 @@ export function buildXlsxPageMarginsElement(prefix, namespaceUri, edit) {
     return element;
 }
 export function buildXlsxPageSetupElement(entries, prefix, namespaceUri, edit, context) {
+    validatePageSetupEdit(edit);
     const element = ooxmlElement(ooxmlName(prefix, 'pageSetup', namespaceUri));
     for (const field of PAGE_SETUP_UNSIGNED_FIELDS)
         setNullableAttribute(element, field, edit[field]);
@@ -316,13 +338,21 @@ export function applyXlsxWorksheetPrintSettingsEdit(entries, edit) {
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
-    if (sheet.kind !== 'worksheet') {
+    const chartSheet = sheet.kind === 'chartSheet';
+    if (!chartSheet && sheet.kind !== 'worksheet') {
         throw new Error(`XLSX ${sheet.kind} does not expose worksheet print settings: ${sheet.name}`);
     }
-    parseXlsxWorksheetModel(entries, edit.sheetId);
+    if (chartSheet) {
+        if (edit.rowBreaks !== undefined || edit.columnBreaks !== undefined || edit.printOptions !== undefined)
+            throw new TypeError('XLSX chart sheets do not support worksheet breaks or print options');
+        for (const name of ['scale', 'fitToWidth', 'fitToHeight', 'pageOrder', 'cellComments', 'errors']) {
+            if (edit.pageSetup?.[name] != null)
+                throw new TypeError('XLSX chart sheet pageSetup does not support ' + name);
+        }
+    } else parseXlsxWorksheetModel(entries, edit.sheetId);
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
-    if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
+    if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== (chartSheet ? 'chartsheet' : 'worksheet')) {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
     if (edit.printOptions !== undefined) {
@@ -611,6 +641,9 @@ function validatePageSetupEdit(edit) {
         if (value !== undefined && value !== null)
             validateUnsignedInteger(value, `page setup ${field}`);
     }
+    if (edit.paperSize != null && !isSheetPaperSize(edit.paperSize)) {
+        throw new RangeError('XLSX page setup paperSize must be 1–47 or 50–118');
+    }
     if (edit.scale !== undefined && edit.scale !== null && (edit.scale < 10 || edit.scale > 400)) {
         throw new TypeError('XLSX page setup scale must be between 10 and 400');
     }
@@ -653,7 +686,7 @@ function requiredFiniteDouble(element, name) {
     if (raw === undefined)
         throw new Error(`XLSX page margin ${name} is required`);
     const value = Number(raw);
-    if (!Number.isFinite(value))
+    if (!Number.isFinite(value) || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw.trim()))
         throw new Error(`XLSX page margin ${name} must be a finite number: ${raw}`);
     return value;
 }

@@ -29,7 +29,7 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
     { kind: 'session', documentId: source.id, revision: source.revision, dirty: source.cursor !== source.cleanCursor };
   const owner = saved ? ['saved',source.path,source.version] : ['session',source.id,source.revision];
   const stale = () => Object.assign(new Error('工作簿版本或查询条件已更改，请重新读取第一页'), { code: 'XLSX_STALE_READ' });
-  const query = Object.keys(selector).sort().map(key => [key,selector[key]]);
+  const query = [selectorVersion ?? 0,...Object.keys(selector).sort().map(key => [key,selector[key]])];
   // Validate the owner and selector before doing work. The second digest pins
   // the native session across same-revision undo/replace and session reopen.
   const prefix = (index:number) => index + '.' + digest([owner,query,index]).slice(0,22) + '.';
@@ -42,7 +42,7 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
   } else if (offset !== undefined && offset !== 0 && snapshot === undefined) {
     throw stale();
   }
-  const result = await project({ view: 'xlsx-agent-ast', pinAst:!saved, selector: {
+  const result = await project({ view: 'xlsx-agent-ast', pinAst:!saved, savedRead:saved, selector: {
     ...selector, ...(index !== undefined ? { offset: index } : {}),
   } }) as { kind?: string; xlsx?: Fields; astStamp?: unknown };
   if (result?.kind !== 'xlsx.ast-selection' || !result.xlsx) throw new Error('当前工作簿 AST 不可用');
@@ -53,11 +53,11 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
   const cost=includeCost?{
     payloadBytes:Buffer.byteLength(JSON.stringify(page)),
     scanned:page.scanned??null,
-    scanLimit:selector.scanLimit??null,
-    measurement:page.scanned===undefined?'payload-only':'input-cells',
+    scanLimit:page.scanLimit??selector.scanLimit??null,
+    measurement:page.scanned===undefined?'payload-only':page.scanUnit??'input-cells',
     dependencyQuery:['precedents','dependents','impact','dependencies'].includes(String(selector.scope)),
     continuation:page.nextOffset===undefined?null:page.continuation??'page',
-    truncated:page.truncated===true || page.nextOffset!==undefined,
+    truncated:page.truncated===true || page.nextOffset!==undefined || page.incomplete===true,
   }:undefined;
   return {
     kind: result.kind, xlsx: { ...page, origin, snapshot: identity,...(cost&&{cost}),

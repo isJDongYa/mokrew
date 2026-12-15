@@ -164,6 +164,7 @@ function build(name) {
     bundleWebEngine(directory, 'pptx-picture-batch');
     bundleWebEngine(directory, 'slide-qr-engine');
     bundleWebEngine(directory, 'office-print');
+    bundleWebEngine(directory, 'sheet-picture-processing');
   }
   if (name === '@mokrew/document' && process.platform === 'darwin') {
     execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',

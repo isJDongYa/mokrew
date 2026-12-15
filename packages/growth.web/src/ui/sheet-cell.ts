@@ -193,6 +193,42 @@ export function paintConditionalVisual(content: HTMLElement, visual: Conditional
   return 16;
 }
 
+// Diagonal headers use ordinary SpreadsheetML rich text, a line break and a down border.
+// Keep the leading indentation in a separate run for readers without split-label layout.
+export function diagonalHeaderLabels(runs:readonly {text:string}[]|undefined) {
+  if (!runs || runs.length!==4 || !/^ +$/u.test(runs[0]!.text) || runs[2]!.text!=='\n') return;
+  const row=runs[1]!.text, column=runs[3]!.text;
+  if (row && column && !/[\r\n]/u.test(row+column)) return {row,column};
+}
+
+function paintDiagonalLabels(content: HTMLElement, cell: Cell, style: CellStyle, size: SheetCellSize, scale: number) {
+  const labels=diagonalHeaderLabels(cell.richText?.runs);
+  if (!labels || !size.width || !size.height || cell.formula || style.textRotation) return false;
+  const measure=browserMeasure(content.ownerDocument);
+  const {width,height}=size;
+  const padX=Math.min(width*.06,3*scale),padY=Math.min(height*.08,2*scale);
+  for (const part of ['row','column'] as const) {
+    const row=part==='row';
+    const title=content.ownerDocument.createElement('span');
+    title.className='worksheet-cell-text';
+    title.dataset.diagonalLabel=part;
+    title.textContent=labels[part];
+    const text={fontFamily:'Calibri',fontSize:11,...style,...cell.richText?.runs[row?1:3]?.style};
+    font(title,text);
+    const box=measure(labels[part],text);
+    // The corner nearest the diagonal must satisfy x / width + y / height < 1,
+    // measuring both offsets from the outside corner of the corresponding triangle.
+    const fit=(.96-padX/width-padY/height)/(box.width/width+box.height/height);
+    const ratio=Math.min(scale,fit);
+    title.style.transform='scale('+ratio+')';
+    title.style.transformOrigin=row?'right top':'left bottom';
+    title.style[row?'right':'left']=padX+'px';
+    title.style[row?'top':'bottom']=padY+'px';
+    content.append(title);
+  }
+  return true;
+}
+
 export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined, size: SheetCellSize, pageScale = 1): void {
   const content = td.ownerDocument.createElement('div');
   content.className = 'worksheet-cell-content';
@@ -214,6 +250,10 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   const visuals = cell.conditionalFormatting?.visuals ?? [];
   const inset = Math.max(0, ...visuals.map(visual => paintConditionalVisual(content, visual, pageScale)));
   if (scalar(cell.value) && !visuals.some(visual => visual.kind !== 'colorScale' && !visual.showValue)) {
+    if (style.diagonalBorder?.down && !style.diagonalBorder.up && paintDiagonalLabels(content, cell, style, size, pageScale)) {
+      td.dataset.cellDisplay='diagonal-header';
+      return;
+    }
     const natural = { width: Math.max(1, size.width / pageScale - inset), height: size.height / pageScale };
     const layout = layoutSheetCell(td.ownerDocument, cell, natural.width);
     if (cell.textKind === 'error') td.dataset.cellDisplay = 'error';

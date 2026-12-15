@@ -29,6 +29,7 @@ import { readXlsxSolver } from '../ast/solverView.js';
 import { readXlsxWhatIf } from '../ast/whatIfAnalysis.js';
 import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
+import { readForeignClipboardSource } from '../ast/foreignClipboard.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
 import { previewXlsxSmartFill } from '../ast/smartFill.js';
 import { selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
@@ -95,7 +96,7 @@ interface WorkbookAst {
     definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean; comment?:string }[];
   };
   worksheets: Map<string, { drawings?:{id:string;name?:string;hidden?:boolean}[];tables?:{id:string;numericId:number;columns:{id:number;name:string}[];
-    filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
+    filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; autoPageBreaks?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
     cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
@@ -364,7 +365,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const settings=itemBreaks.size ? {...prior,rowBreaks:{breaks:[...(prior?.rowBreaks?.breaks??[]),
     ...[...itemBreaks].map(position=>({position,manual:true}))]}} : prior;
   const printSource = {...outline,notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
-    fitToPage:model?.properties?.fitToPage ?? false,area,titles};
+    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles};
   function print(selection?: string, image = false) {
     const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles};
     if (image && selection) return createSheetSelectionImage(source, selection, outline.view?.showGridLines !== false);
@@ -388,7 +389,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   }
   let printLayout: ReturnType<typeof createSheetPrintLayout> | undefined;
   const columns = axes.columns;
-  return { outline: { ...outline, printArea: area, printTitles: titles, fitToPage: model?.properties?.fitToPage ?? false },
+  return { outline: { ...outline, printArea: area, printTitles: titles, fitToPage: printSource.fitToPage, autoPageBreaks: printSource.autoPageBreaks },
     rows, byIndex, ranges, axes, columns, printBreakPreview,
     print: (selection?: string, image = false) => selection ? print(selection, image) : (printLayout ??= print()) };
 }
@@ -767,7 +768,9 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (view.outline.kind !== 'worksheet' || ast.workbook.security?.protection.lockStructure === true) {
       throw new Error('当前工作簿结构不允许分拆工作表。');
     }
-    return planXlsxWorksheetSplit(ast.workbook.sheets,view.outline,view.byIndex,request);
+    return planXlsxWorksheetSplit(ast.workbook.sheets,view.outline,view.byIndex,request,
+      range=>readForeignClipboardSource(ast as unknown as Parameters<typeof readForeignClipboardSource>[0],
+        {sheet:view.outline.id,range},formulaEnvironment));
   }
   if (request.view === 'selection-fill') return planXlsxFill(view.byIndex,view.axes,ast.workbook.properties.dateSystem ?? '1900',request);
   if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);

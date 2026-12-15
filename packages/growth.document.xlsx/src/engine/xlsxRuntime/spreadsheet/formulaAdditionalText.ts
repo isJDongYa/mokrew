@@ -68,7 +68,7 @@ function valueOperand(operand: Operand, dateSystem: DateSystem, currentYear: () 
 
 const romanSymbols = ['M', 'D', 'C', 'L', 'X', 'V', 'I'];
 const romanNumbers = [1000, 500, 100, 50, 10, 5, 1];
-function roman(value: number, mode: number): string {
+export function roman(value: number, mode: number): string {
   let remaining = Math.trunc(value);
   let result = '';
   for (let index = 0; index < romanNumbers.length; index++) {

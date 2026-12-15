@@ -9,7 +9,7 @@ import { analyzeWpsFormula,wpsPolicy,wpsSequenceDisplay } from '../spreadsheet/w
 import { xlsxFunctionInventory } from '../spreadsheet/functionInventory.js';
 import type { XlsxRowPages } from './rowPages.js';
 import { xlsxCommands, xlsxProtocol } from './contract.js';
-import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
+import { cellAt, cellOffset, groupedFormulas, rowOffset } from './gridIndex.js';
 import { sheetCellWritable, type SheetProtectionRanges, sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
 import { manualCalculationPending, formulaIssue, formulaSnapshot, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
@@ -35,6 +35,7 @@ type CellFormula = {
   kind: string; text: string; range?: { reference: string }; role?: string; sharedIndex?: number;
   masterCell?: string; masterText?: string; dynamicMetadata?: { index?: number; dynamic?: boolean; collapsed?: boolean };
   inputCell1?: string; inputCell2?: string; twoDimensional?: boolean; rowInput?: boolean;
+  inactiveAttributes?: {rowInput?:boolean};
 };
 type Cell = CellAddress & {
   id: string; storageType?: string; content?: CellContent; formula?: CellFormula;
@@ -56,7 +57,8 @@ type Worksheet = {
   cellPresentations?:ReadonlyMap<string,{effectiveStyleIndex?:number; resolvedStyle?:{numberFormat?:{code?:string};protection?:{locked?:boolean;hidden?:boolean}}}>;
   protection?: {sheet?:boolean};protectedRanges?:SheetProtectionRanges;
   opaqueSource?: boolean; dimension?: { reference: string };
-  views?: readonly { pane?: Fields }[]; autoFilter?: { reference?: string };
+  views?: readonly { id?:string; pane?: Fields; selections?:readonly ViewSelection[] }[];
+  customViews?: readonly {id?:string;selection?:ViewSelection}[]; autoFilter?: { reference?: string };
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
   tables?: readonly (Structure & { columns?: readonly unknown[] })[];
   drawings?: readonly Structure[];
@@ -285,7 +287,7 @@ function windowPage(sheets:readonly Sheet[],ast:XlsxReadAst,offset:number,limit:
     const end=range ? cellOffset(model.cells,{row:range.end.row,column:range.end.column+1}) : model.cells.length;
     for(let i=first+Math.max(0,offset-base);i<end;i++){
       if(scanned>=budget || items.length>=limit)
-        return {offset,items,scanned,nextOffset:base+i-first,truncated:true,continuation:'cell-index'};
+        return {offset,items,scanned,scanLimit:budget,nextOffset:base+i-first,truncated:true,continuation:'cell-index'};
       scanned++;
       const cell=model.cells[i]!;
       if(range){
@@ -301,7 +303,7 @@ function windowPage(sheets:readonly Sheet[],ast:XlsxReadAst,offset:number,limit:
     }
     base+=Math.max(0,end-first);
   }
-  return {offset,items,scanned,truncated:false,continuation:'cell-index'};
+  return {offset,items,scanned,scanLimit:budget,truncated:false,continuation:'cell-index'};
 }
 
 function *cellMatches(ast: XlsxReadAst, sheets: readonly Sheet[], query: string, target: SearchTarget) {
@@ -392,6 +394,19 @@ function *sheetObjects(worksheet: Worksheet,workbook:Workbook) {
   }
 }
 
+type ViewSelection = {activeCell:string;activeCellId:number;ranges:readonly string[];rawSqref?:string;rawActiveCell?:string};
+function *selectionDiagnostics(worksheet:Worksheet|undefined,sheet:Sheet) {
+  const describe=(sourceNodeId:string|undefined,selection:ViewSelection)=>({
+    kind:'selection',code:'XLSX_SELECTION_ABSOLUTE',sheetId:sheet.id,partPath:sheet.partPath,sourceNodeId,
+    range:selection.ranges.join(' '),raw:selection.rawSqref,rawActiveCell:selection.rawActiveCell,
+    activeCell:selection.activeCell,activeCellId:selection.activeCellId,
+  });
+  for(const view of worksheet?.views??[])for(const selection of view.selections??[])
+    if(selection.rawSqref)yield describe(view.id,selection);
+  for(const view of worksheet?.customViews??[])
+    if(view.selection?.rawSqref)yield describe(view.id,view.selection);
+}
+
 function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:XlsxFormulaEnvironment) {
   for (const entry of ast.parseDiagnostics ?? []) {
     const detail = entry as Fields;
@@ -400,9 +415,17 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
     }
   }
   for (const sheet of selected ? [selected] : ast.workbook.sheets) {
+    yield* selectionDiagnostics(ast.worksheets.get(sheet.id),sheet);
     if (ast.worksheets.get(sheet.id)?.opaqueSource) yield {kind:'unreadable',sheetId:sheet.id,partPath:sheet.partPath};
     if (!ast.worksheets.has(sheet.id)) yield {kind:'unavailable',sheetId:sheet.id,partPath:sheet.partPath,
       capabilities:sheet.capabilities};
+    const cells=ast.worksheets.get(sheet.id)?.cells;
+    if (cells) for (const {formula, reference} of groupedFormulas(cells)) {
+      if (formula?.kind==='dataTable' && formula.twoDimensional && formula.inactiveAttributes?.rowInput)
+        yield {kind:'formula',code:'XLSX_DATA_TABLE_IGNORED_DTR',sheetId:sheet.id,partPath:sheet.partPath,
+          cell:reference,range:formula.range?.reference,input1:formula.inputCell1,input2:formula.inputCell2,
+          message:'双变量模拟运算表使用两个输入单元格，已忽略仅适用于单变量的 dtr 方向。'};
+    }
   }
   if (manualCalculationPending(ast,ast.workbook.calculation)) {
     yield {kind:'manual',code:'MANUAL',state:'pending'};
@@ -516,13 +539,25 @@ function pivotDetails(ast:XlsxReadAst,sheet:Worksheet,id:string,offset:number,li
   }
   const freshness=compare();
   const dependencies=info.dependencies.map(d=>pick(d,['id','name','sheet','reference']));
-  return {kind:'pivot',...pivot,cacheId:info.cache?.id,records:info.cache?.records,freshness,scanned,
+  return {kind:'pivot',...pivot,cacheId:info.cache?.id,records:info.cache?.records,freshness,scanned,scanLimit:scanBudget,
     source:source&&pick(source,['kind','sheetName','reference','name']),
     slicers:info.slicers.length,timelines:info.timelines.length,charts:info.charts.length,
     ...pageArray(dependencies,offset,limit,descriptor)};
 }
 
 function objectDetails(worksheet:Worksheet,id:string,offset:number,limit:number) {
+  const table=worksheet.tables?.find(t=>t.id===id);
+  if(table)return {id,kind:'table',...pick(table,['name','displayName','range','partPath','headerRowCount','totalsRowCount']),
+    ...pageArray(table.columns??[],offset,limit,column=>descriptor(pick(column as Fields,
+      ['id','name','uniqueName','totalsRowLabel','totalsRowFunction','calculatedColumnFormula','totalsRowFormula'])))};
+  const link=worksheet.hyperlinks?.find(h=>h.id===id);
+  if(link)return {id,kind:'hyperlink',linkKind:link.kind,...descriptor(pick(link,
+    ['reference','relationshipId','target','location','activation','display','tooltip']))};
+  const merge=worksheet.mergedRanges?.find(m=>m.id===id);
+  if(merge)return {id,kind:'merge',reference:merge.reference,topLeftCell:merge.topLeftCell};
+  const group=worksheet.sparklineGroups?.find(g=>g.id===id);
+  if(group)return {id,kind:'sparklineGroup',type:group.type,
+    ...pageArray(Array.isArray(group.sparklineIds)?group.sparklineIds:[],offset,limit,v=>v)};
   const drawing=worksheet.drawings?.find(d=>d.id===id);
   if(drawing){
     const plots=(drawing.chart as {plots?:{series?:Fields[]}[]}|undefined)?.plots??[];
@@ -536,14 +571,14 @@ function objectDetails(worksheet:Worksheet,id:string,offset:number,limit:number)
       ...scanPage(seriesRows(),offset,limit,descriptor)};
   }
   const item=[...(worksheet.dataValidations??[]),...(worksheet.conditionalFormattingRules??[])].find(v=>v.id===id);
-  if(item)return {id,rule:descriptor(pick(item,['type','priority','formula1','formula2','formulas','operator','allowBlank',
+  if(item)return {id,kind:worksheet.dataValidations?.includes(item)?'dataValidation':'conditionalFormattingRule',rule:descriptor(pick(item,['type','priority','formula1','formula2','formulas','operator','allowBlank',
       'stopIfTrue','differentialStyle','showErrorMessage','errorStyle'])),
       ...pageArray(Array.isArray(item.ranges)?item.ranges:[],offset,limit,v=>v)};
   const note=worksheet.comments?.find(c=>c.id===id);
-  if(note)return {id,reference:note.reference,...textFragment(note.text.text,offset,limit)};
+  if(note)return {id,kind:'note',reference:note.reference,...textFragment(note.text.text,offset,limit)};
   for(const thread of worksheet.reviewConversations??[]){
     const message=thread.messages.find(m=>m.id===id);
-    if(message)return {id,reference:thread.reference,done:thread.done,...textFragment(message.text,offset,limit)};
+    if(message)return {id,kind:'threadedComment',reference:thread.reference,done:thread.done,...textFragment(message.text,offset,limit)};
   }
   throw new RangeError('Unknown worksheet object');
 }
@@ -630,10 +665,11 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
       if(request.target!==undefined)throw new TypeError('A named field does not take a search target');
       const name=workbook.definedNames.find(n=>n.id===query&&(!sheet||n.scope.kind==='workbook'||n.scope.sheetId===sheet.id));
       if(!name)throw new RangeError('Unknown defined name');
-      return {id:name.id,...textFragment(name.formula,offset,limit)};
+      return {id:name.id,name:name.name,owner:name.scope,...textFragment(name.formula,offset,limit)};
     }
     if(!worksheet)throw new RangeError('Worksheet unavailable');
-    return pivotDetails(ast,worksheet,query,offset,limit,environment) ?? objectDetails(worksheet,query,offset,limit);
+    const detail=pivotDetails(ast,worksheet,query,offset,limit,environment) ?? objectDetails(worksheet,query,offset,limit);
+    return {sheet:summarizeSheet(sheet!,worksheet),...detail};
   }
   if (scope === 'functions') return pageArray(xlsxFunctionInventory,offset,limit,item=>({...item,...(wpsPolicy(item.name)&&{wps:wpsPolicy(item.name)})}));
   if (scope === 'capabilities') return { ...xlsxProtocol, ...pageArray(xlsxCommands, offset, limit, item => item) };

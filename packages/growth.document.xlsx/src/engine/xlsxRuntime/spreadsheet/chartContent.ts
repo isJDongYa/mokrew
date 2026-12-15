@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/wordDrawing.mjs
 import { chart2012,importNativeChartFilter } from './chartFilter.js';
+import { parseXlsxPaperSetup } from './worksheetPrint.js';
 import { textParagraphs } from './worksheetDrawingSource.js';
 import { getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
@@ -77,9 +78,11 @@ export function parseWordChartContent(pkg, partPath) {
     const indices=key=>(getOoxmlAttribute(hidden,'',key)||'').split(' ').filter(v=>/^\d{1,5}$/u.test(v)).map(Number);
     const plotVisibleOnly = booleanValue(firstChild(chart, 'plotVisOnly'));
     const displayBlanksAs = valueOf(firstChild(chart, 'dispBlanksAs'));
+    const pageSetup = firstChild(firstChild(root, 'printSettings'), 'pageSetup');
     const pivotSource = textValue(firstChild(firstChild(root, 'pivotSource'), 'name'));
     return {
         format: 'classic',
+        ...(pageSetup && {printSettings: {pageSetup: parseXlsxPaperSetup(pageSetup)}}),
         ...(hidden?{hiddenCategories:indices('categories'),hiddenSeries:indices('series')}:native&&{...native,pointIndicesAreVisible:true}),
         ...(title ? { title } : {}),
         ...(titleRich?{titleParagraphs:textParagraphs(titleRich)}:{}),

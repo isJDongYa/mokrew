@@ -102,7 +102,10 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
         throw new Error('XLSX data-table formula ref is required');
     assertRangeContains(reference, cellReference, 'data-table formula');
     const isTwoDimensional = twoDimensional ?? false;
-    const isRowInput = rowInput ?? false;
+    // P1 §18.3.1.40 gives dtr meaning only for a one-variable table.
+    // WPS sometimes emits dt2D=1 and dtr=1 together. Keep the authored
+    // direction as inactive metadata without changing the two input axes.
+    const isRowInput = !isTwoDimensional && (rowInput ?? false);
     const isInput1Deleted = input1Deleted ?? false;
     const isInput2Deleted = input2Deleted ?? false;
     if (!inputCell1 && !isInput1Deleted)
@@ -110,8 +113,6 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
     if (isTwoDimensional) {
         if (!inputCell2 && !isInput2Deleted)
             throw new Error('XLSX two-dimensional data-table formula r2 is required unless del2 is true');
-        if (isRowInput)
-            throw new Error('XLSX data-table dtr applies only to a one-dimensional table');
     }
     else if (inputCell2 || isInput2Deleted) {
         throw new Error('XLSX one-dimensional data-table formula must not specify r2 or del2');
@@ -127,7 +128,7 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
         input1Deleted: isInput1Deleted,
         input2Deleted: isInput2Deleted,
         ...common,
-        ...inactiveFormulaAttributes({ sharedIndex, alwaysCalculateArray }),
+        ...inactiveFormulaAttributes({ sharedIndex, alwaysCalculateArray, rowInput: isTwoDimensional ? rowInput : undefined }),
     });
 }
 export function validateXlsxFormulaEdit(edit, cellReference) {

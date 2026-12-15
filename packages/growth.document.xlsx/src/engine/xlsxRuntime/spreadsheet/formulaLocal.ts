@@ -1,3 +1,4 @@
+import { Script } from 'node:vm';
 import { valueRows, type Scalar, type Value } from './formulaDynamicArrays.js';
 import { sumNumbers } from '../ast/accumulator.js';
 
@@ -19,6 +20,7 @@ type Runtime={
   documentPath?:string;
 };
 const bounds:Record<string,[number,number]>={
+  REGEXTEST:[2,3],REGEXEXTRACT:[2,4],REGEXREPLACE:[3,5],
   NUMBERSTRING:[2,2],ROUNDBANK:[2,2],REGEXP:[2,4],SUBSTITUTES:[3,4],
   ARRAYTOTEXT:[1,2],VALUETOTEXT:[1,2],PERCENTOF:[2,2],REPTARRAY:[2,3],TRIMRANGE:[1,3],
   GROUPBY:[3,8],PIVOTBY:[4,11],BOOKNAME:[0,0],SHEETSNAME:[0,3],ENCODEURL:[1,1],
@@ -61,6 +63,68 @@ function halfEven(n:number,places:number) {
   const lower=Math.floor(shifted);
   const rounded=shifted-lower===.5 ? lower+lower%2 : Math.round(shifted);
   return Math.sign(n)*Number(rounded+'e'+(-places));
+}
+
+// Only the constant call below is compiled as JavaScript. Worksheet values and
+// patterns are data. A watchdog bounds backtracking even for short patterns.
+const boundedMatch = new Script('scan()');
+function regexFunction(name:string, input:string, pattern:string, replacement:string, option:number,
+  sensitivity:number, api:Runtime):Value {
+  const {error,text,boolean,array}=api;
+  const invalid=()=>error('#VALUE!');
+  if (pattern.length>512 || input.length>32767 || replacement.length>32767 ||
+      ![0,1].includes(sensitivity) || !Number.isSafeInteger(option) ||
+      name==='REGEXEXTRACT' && ![0,1,2].includes(option)) return invalid();
+  // The local engine implements Unicode RegExp syntax and leading PCRE mode
+  // switches. Unsupported constructs fail without changing the stored formula.
+  const modifier=/^\(\?([ims]+)\)/u.exec(pattern);
+  const flags=new Set('gu'+(sensitivity?'i':'')+(modifier?.[1]??''));
+  function scan():Value {
+    const re=new RegExp(pattern.slice(modifier?.[0].length??0),[...flags].join(''));
+    if (name==='REGEXTEST') return boolean(re.test(input));
+    if (name==='REGEXEXTRACT') {
+      if (option===1) {
+        const hits:Scalar[]=[];
+        for (const match of input.matchAll(re)) {
+          if (hits.length>=16384) return error('#NUM!');
+          hits.push(text(match[0]));
+        }
+        return hits.length ? array([hits]) : error('#N/A');
+      }
+      const match=re.exec(input);
+      if (!match) return error('#N/A');
+      if (option===0) return text(match[0]);
+      return match.length>1 ? array([match.slice(1).map(value=>text(value??''))]) : error('#N/A');
+    }
+    let target=option;
+    if (target<0) {
+      for (const _ of input.matchAll(re)) target++;
+      if (++target<=0) return text(input);
+    }
+    let result='',count=0,start=0;
+    for (const match of input.matchAll(re)) {
+      if (target && ++count!==target) continue;
+      result+=input.slice(start,match.index);
+      // Expand capture references incrementally to cap intermediate strings.
+      let offset=0;
+      for (const ref of replacement.matchAll(/\$(\d+|\$)/gu)) {
+        result+=replacement.slice(offset,ref.index)+(ref[1]==='$'?'$':match[Number(ref[1])]??'');
+        if (result.length>32767) return invalid();
+        offset=ref.index+ref[0].length;
+      }
+      result+=replacement.slice(offset);
+      if (result.length>32767) return invalid();
+      start=match.index+match[0].length;
+      if (target) break;
+    }
+    result+=input.slice(start);
+    return result.length<=32767 ? text(result) : invalid();
+  }
+  try {
+    return boundedMatch.runInNewContext({scan},{timeout:100,contextCodeGeneration:{strings:false,wasm:false}});
+  } catch {
+    return invalid();
+  }
 }
 
 function regexp(value:string,pattern:string,mode:number,replacement:string|undefined,api:Runtime):Value {
@@ -166,6 +230,11 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
     const sum=(i:number)=>sumNumbers(grid(i).flatMap(row=>row.flatMap(v=>v.kind==='number'?[v.value]:[])));
     const denominator=sum(1);
     return denominator===0 ? error('#DIV/0!') : number(sum(0)/denominator);
+  }
+  if (name==='REGEXTEST' || name==='REGEXEXTRACT' || name==='REGEXREPLACE') {
+    if (!args[0] || !args[1] || name==='REGEXREPLACE' && !args[2]) return invalid();
+    const option=name==='REGEXTEST' ? 0 : num(max-2,0);
+    return regexFunction(name,str(0),str(1),name==='REGEXREPLACE'?str(2):'',option,num(max-1,0),api);
   }
   if (name==='REGEXP') return regexp(str(0),str(1),num(2,0),args[3]?str(3):undefined,api);
   if (name==='SUBSTITUTES') return substitute(str(0),grid(1).flat().map(toText),grid(2).flat().map(toText),args[3]?num(3):undefined,api);

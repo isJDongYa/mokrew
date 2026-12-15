@@ -130,7 +130,7 @@ const xlsxAgentSelectorSchema = {
   description: '读取 XLSX 当前工作副本。先读 overview 获取工作表节点 ID，再指定工作表、区域或搜索条件。',
   properties: {
     scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact', 'changes', 'details', 'field', 'object', 'availability', 'changeLog', 'calculation', 'compatibility', 'dependencies'] },
-    section: { type: 'string', enum: ['nodes','parts','references','imports'], description: 'changes 查询当前已发布变更的明细类型。' },
+    section: { type: 'string', enum: ['nodes','parts','references','imports','structural'], description: 'changes 查询当前已发布变更的明细类型。' },
     since: {type:'integer',minimum:0,description:'changeLog 从指定的 AST 发布代次之后开始读取，超出保留范围时重新获取完整快照。'},
     scanLimit: {type:'integer',minimum:1,maximum:16384},
     maxBytes: {type:'integer',minimum:1024,maximum:1048576},

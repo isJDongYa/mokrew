@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readArchiveText, writeArchiveText, cloneOoxmlResources, sharesDeferredOoxmlResource } from '@mokrew/document/opc/opc/package';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import { parseOoxmlXml, serializeOoxmlXml, type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseOoxmlXml, type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { serializeXlsxXmlText } from './xmlPartBytes.js';
 import type { XlsxXmlPart, XlsxXmlTree } from '../ast/xmlPart.js';
 
 export const xlsxXmlPartDrafts = Symbol('xlsx.xmlPartDrafts');
@@ -74,7 +75,7 @@ export function writeXlsxPartTree(
     const document = tree.kind === 'document' ? tree : { ...tree, kind: 'document' };
     return drafts.write(normalized, document as XlsxXmlTree);
   }
-  const serialized = serializeOoxmlXml(tree);
+  const serialized = serializeXlsxXmlText(tree as XlsxXmlTree);
   if (entries.has(normalized) && serialized === readArchiveText(entries, normalized)) return false;
   writeArchiveText(entries, normalized, serialized);
   return true;

@@ -1,13 +1,17 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
 import { sheetCellWritable, sheetAddress } from '@mokrew/document/sheet-layout';
+import { formulaContextKey } from './spreadsheet/formulaSnapshot.js';
+import { blankRowPlan } from './ast/blankRows.js';
+import { removableObjects, worksheetPicture } from './ast/removableObjects.js';
+import { worksheetOrganization } from './ast/sheetOrganization.js';
 import { scalarValue, calculationStatus } from './ast/agentView.js';
 import { selectionRanges, summarizeXlsxSelection } from './ast/selectionView.js';
 import { cellOffset as summaryCellOffset, rowOffset as summaryOffset, cellAt as summaryCell } from './ast/gridIndex.js';
 import { serialize as encodeCommand } from 'node:v8';
 import { createBlankXlsxParts } from '../../blank.js';
 import { exportDelimited } from './render/delimited.js';
-import { ooxmlResourceStatus } from '@mokrew/document/opc/opc/package';
+import { ooxmlResourceStatus,writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
@@ -137,6 +141,16 @@ function openSession(filePath,originalBytes,options) {
   let cleanCursor = 0;
   let validationGeneration = 0;
   let environmentRevision = 0;
+  // Keep raw provider references and document paths out of the read protocol.
+  // Same revision does not imply the same calculation inputs (e.g. INFO or RTD).
+  let providerRevision = 0, lastProvider = options.formulaEnvironment?.rtd;
+  const readContext = () => {
+    if (lastProvider !== options.formulaEnvironment?.rtd) {
+      lastProvider = options.formulaEnvironment?.rtd;
+      providerRevision++;
+    }
+    return createHash('sha256').update(formulaContextKey(options.formulaEnvironment)).digest('base64url');
+  };
   let publication = {direction:'initial',result:{}};
   let receipt, savedParts, savedGeneration=0;
   let saveEpoch=0;
@@ -414,7 +428,7 @@ function openSession(filePath,originalBytes,options) {
   // An explicit compatibility export is an isolated AST transaction. It cannot
   // mark the editable workbook saved or replace an existing save receipt.
   function compileSnapshot({mode='incremental',strict=true,target,inspectCompatibility=false,
-      acceptFormulaTextChange=false}={}) {
+      acceptFormulaTextChange=false}={},detached=false) {
       const copy=target==='wps';
       if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
@@ -469,7 +483,7 @@ function openSession(filePath,originalBytes,options) {
           changedSinceSaved:Object.freeze(sinceSaved)});
         if(compatibility)report=Object.freeze({...report,compatibility:{...compatibility.report,
           rewritten:copy?compatibility.commands.map(c=>({sheetId:c.sheet,cell:c.cell})):[]}});
-        return copy ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts)};
+        return copy || detached ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts)};
       };
       if (originalBytes && mode === 'incremental' && ast === originalAst && sourceEntries === originalEntries) {
         inspect(originalEntries);
@@ -478,6 +492,62 @@ function openSession(filePath,originalBytes,options) {
       const bytes = compileXlsxArchive(ast,inputs,options,{mode,preserveCompatibility,inspect});
       return finish(bytes);
     }
+
+  // A copy must never publish a normal save receipt or advance the clean cursor.
+  function compressedCopy(request) {
+    if (encryptedSource || documentAst.source.signatureParts.length)
+      throw new Error('加密或签名的文件不能直接压缩导出');
+    if (!/\.xlsx$/iu.test(filePath)) throw new Error('请先另存为 XLSX 文件');
+    const {bytes}=compileSnapshot({},true);
+    const expected={id:sessionId,generation:validationGeneration};
+    const originalSize=bytes.length;
+    const resources=new Map();
+    const pictures=[];
+    for(const sheet of documentAst.worksheets.values()){
+      if(sheet.opaqueSource)continue;
+      const items=removableObjects(documentAst,{sheetId:sheet.id,ranges:['A1:XFD1048576'],floatingOnly:true});
+      for(const item of items){
+        if(item.category!=='picture'||item.protected||!item.media||!['image/png','image/jpeg'].includes(item.mime))continue;
+        const size=sourceEntries.get(item.media)?.length;
+        if(!size)continue;
+        resources.set(item.media,size);
+        pictures.push({sheetId:sheet.id,drawingId:item.id,name:item.name,media:item.media,size});
+      }
+    }
+    const details={expected,originalSize,mediaBytes:[...resources.values()].reduce((a,b)=>a+b,0),
+      filename:filePath.split(/[\\/]/u).pop().replace(/\.xlsx$/iu,'（已压缩）.xlsx')};
+    if(request.inspect===true)return {...details,pictures};
+    let output=bytes;
+    const replacements=request.replacements??[];
+    if(!Array.isArray(replacements)||replacements.length>pictures.length)throw new Error('压缩图片列表无效');
+    if(replacements.length){
+      checkRevision(request.expected);
+      if(!request.expected)throw new Error('请先预览可压缩图片');
+      const allowed=new Map(pictures.map(item=>[item.drawingId,item]));
+      const commands=replacements.map(({drawingId,sheetId,mimeType,dataBase64})=>{
+        const item=allowed.get(drawingId);
+        if(!item||item.sheetId!==sheetId||!allowed.delete(drawingId)||!['image/png','image/jpeg'].includes(mimeType)||
+          typeof dataBase64!=='string'||Buffer.byteLength(dataBase64,'base64')>=item.size)
+          throw new Error('无效的压缩图片');
+        return {kind:'sheet.replaceDrawingImage',sheetId,drawingId,mimeType,dataBase64};
+      });
+      const plan=applyXlsxTransaction(snapshot(),{kind:'document.batch',commands},{
+        filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
+        allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
+      if(plan.validationIssues.length)throw new Error('压缩图片未通过校验');
+      const copy=reserveXlsxWorkbookSheetIds(plan.working.ast,issuedSheetIdCeiling);
+      output=compileXlsxArchive(copy,plan.working.sourceEntries,options,{mode:'incremental',preserveCompatibility});
+    }
+    const parts=openXlsxPackage(output,options.archiveLimits,options.signal).entries;
+    const packed=writeOoxmlArchive(parts,{level:9});
+    const best=packed.length<output.length?packed:output;
+    const verified=openXlsxPackage(best,options.archiveLimits,options.signal).entries;
+    if(verified.size!==parts.size||[...parts].some(([path,data])=>!verified.has(path)||!Buffer.from(data).equals(verified.get(path))))
+      throw new Error('压缩结果的部件校验失败');
+    const smaller=best.length<originalSize;
+    return {...details,compressedSize:Math.min(originalSize,best.length),changed:smaller?replacements.length:0,
+      ...(request.export===true&&smaller?{base64:Buffer.from(best).toString('base64')}:{})};
+  }
 
   function semanticSummary(ast,request) {
     const sheet=ast.worksheets.get(request.sheet);
@@ -715,6 +785,25 @@ function openSession(filePath,originalBytes,options) {
     },
     readWorkbookView(request) {
       checkRevision(request.expected);
+      if (request.view === 'sheet-compressed-copy') return compressedCopy(request);
+      if (request.view === 'blank-rows') {
+        return {spans:blankRowPlan(documentAst.worksheets.get(request.sheet),request.range),
+          expected:{id:sessionId,generation:validationGeneration}};
+      }
+      if (request.view === 'sheet-picture-source') {
+        const item=worksheetPicture(documentAst,request);
+        const bytes=sourceEntries.get(item.media);
+        if (!bytes?.length) throw new Error('图片资源不可用');
+        return {id:item.id,name:item.name,mime:item.mime,base64:Buffer.from(bytes).toString('base64')};
+      }
+      if (request.view === 'sheet-removable-objects') {
+        return {items:removableObjects(documentAst,request),expected:{id:sessionId,generation:validationGeneration}};
+      }
+      if (request.view === 'sheet-organization') {
+        const nextId = issuedSheetIdCeiling + 1;
+        return {...worksheetOrganization(documentAst, request),nextSheetId:'workbook:sheet:'+nextId,
+          expected:{id:sessionId,generation:validationGeneration}};
+      }
       if(request.view==='grid' && documentAst.preview.deferred) withPreview(documentAst);
       if (request.view==='selection-summary' && (documentAst.preview.deferred || request.windowed===true)) {
         if (request.windowRows!==undefined && (!Number.isSafeInteger(request.windowRows) ||
@@ -736,9 +825,8 @@ function openSession(filePath,originalBytes,options) {
           const view=session.readWorkbookView({...request,pinAst:false,selector:inner});
           if(maxBytes!==undefined && Buffer.byteLength(JSON.stringify(view.xlsx))>maxBytes)
             throw Object.assign(new RangeError('本页超出字节预算，请减少 limit 或缩小范围'),{code:'XLSX_READ_BUDGET'});
-          // Only the calculation report changes on a same-value explicit calculation.
-          // Transient RTD display state never participates in a persistent AST page.
-          return request.pinAst ? {...view,astStamp:[sessionId,validationGeneration,
+          // Same-value recalculation only changes the calculation report.
+          return request.pinAst ? {...view,astStamp:[sessionId,validationGeneration,readContext(),environmentRevision,providerRevision,
             selector?.scope==='calculation'?evaluationEpoch:0]}:view;
         }
         if(selector?.scope==='dependencies'){
@@ -813,18 +901,18 @@ function openSession(filePath,originalBytes,options) {
               cellEdit && commandKind==='sheet.setCell' && parameters.value!==undefined && !parameters.formula
                 && !sheet.mergedRanges?.length && !sheet.dataValidations?.length && !sheet.pivotTables?.length &&
                 !summaryCell(sheet.cells,address)?.formulaMembership ? 'available' : 'requires-command-check';
-          return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,sheetId,generation:validationGeneration,
+          return {kind:'xlsx.ast-selection',xlsx:{scope,commandKind,sheetId,...(!request.savedRead && {generation:validationGeneration}),
             status,...invalid,loadMode:sheet?.pages?'paged':cells?'mixed':'full',pagedCells:cells,expansionCells,limit,
             ...(status==='limited'&&{code:'XLSX_GRID_NEEDS_FULL_LOAD',alternative:'Use a local scalar edit or reopen with a higher expansion budget.'}),
             ...(status==='forbidden'&&{code:'XLSX_FORBIDDEN'}),...(status==='protected'&&{code:'XLSX_PROTECTED'}),
             ...(status==='signed'&&{code:'XLSX_SIGNED'}),
-            ...(cellEdit && !['forbidden','protected','signed','unreadable'].includes(status) &&
+            ...(!request.savedRead && cellEdit && !['forbidden','protected','signed','unreadable'].includes(status) &&
               {precondition:{sheetId,cell:parameters.cell,locator:cellLocator(sheetId,parameters.cell)}}),
             ...(entry?.reason&&{reason:entry.reason})}};
         }
         if (request.selector?.scope==='changes') {
           const {scope,offset,limit,section,...other}=request.selector;
-          if (Object.keys(other).length || section!==undefined&&!['nodes','parts','references','imports'].includes(section))
+          if (Object.keys(other).length || section!==undefined&&!['nodes','parts','references','imports','structural'].includes(section))
             throw new TypeError('Invalid changes selector');
           return {kind:'xlsx.ast-selection',xlsx:{scope,...session.changes({generation:validationGeneration,offset,limit,section})}};
         }
@@ -889,21 +977,24 @@ function openSession(filePath,originalBytes,options) {
         return {unlockTicket:protectionTicket(sheetId,prior)};
       }
       if (request.view === 'recordForm') return readXlsxRecordForm(documentAst,request);
-      if (request.view === 'selection-remove')return selectionRemovalPlan(documentAst,request);
+      if (request.view === 'selection-remove')return selectionRemovalPlan(documentAst,request,options.formulaEnvironment);
       if (request.view === 'validationOptions') return readXlsxValidationOptions(documentAst, request, options);
       if (request.view === 'validateInput') {
         const command = request.command;
         const base = replaceableInteraction(command)?.before ?? snapshot();
         const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
-        const preview = commands.filter(item => validationPreviewCommands.has(item.kind));
-        if (preview.length && preview.length===commands.length && !command.revisionIdentity && !command.validationApproval) {
+        // A cell write can depend on a preceding addition, move or rename.
+        // Validate the full ordered transaction on the same reserved sheet IDs.
+        const preview = commands.some(item => validationPreviewCommands.has(item.kind));
+        if (preview && !command.revisionIdentity && !command.validationApproval) {
           const plan=session.prepare(command);
           return {issues:structuredClone(pending.transaction.validationIssues),approval:{
             generation: validationGeneration, command:validationFingerprint(command), proof:approvalProof(command), plan:plan.token,
           }};
         }
-        const issues = preview.length ? applyXlsxTransaction(base,{kind:'document.batch',commands:preview},{
-          filePath,options,validationGeneration,calculateFeed,collectValidation:true,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,
+        const issues = preview ? applyXlsxTransaction({...base,ast:reserveXlsxWorkbookSheetIds(base.ast,issuedSheetIdCeiling)},command,{
+          filePath,options:{...options,cellLocator,authorizeUnlock},validationGeneration,calculateFeed,
+          collectValidation:true,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,
         }).validationIssues : [];
         return { issues, approval: { generation: validationGeneration, command: validationFingerprint(command), proof: approvalProof(command) } };
       }
@@ -981,7 +1072,12 @@ function openSession(filePath,originalBytes,options) {
       if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
       return Object.freeze({ bytes: session.readPart(normalized), mimeType: resource.mimeType });
     },
-    entries: () => materializedEntries(),
+    // The compiler shares unchanged member buffers internally. A consumer
+    // requesting every part owns its copy, just as it does with readPart().
+    entries() {
+      checkRevision();
+      return new Map(Array.from(materializedEntries(), ([part, bytes]) => [part, Buffer.from(bytes)]));
+    },
     close() {
       approvalKey.fill(0);
       pending = undefined;

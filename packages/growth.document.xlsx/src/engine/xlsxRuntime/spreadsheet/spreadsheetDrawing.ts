@@ -116,6 +116,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
                 context.documentRelationshipNamespace + '/image', resourcePartPath, mimeType);
             return Object.freeze({
                 ...common, kind: attachmentPartPath ? 'attachment' : camera ? 'camera' : 'image', relationshipId: imageRelationshipId,
+                ...(top?.name.localName !== 'pic' && { indirectObject:true }),
                 ...(attachmentPartPath ? { attachmentPartPath } : {}),
                 ...(camera ? { camera } : {}),
                 ...(crop ? { crop } : {}),
@@ -167,8 +168,11 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context) {
         const timelineName=getOoxmlAttribute(timeline,'','name');
         if(timelineName) return Object.freeze({...common,kind:'timeline',timelineName,
             ...(shape?{tree:readWorksheetShapeTree(shape,textImage)}:{})});
-        if (shape)
-            return Object.freeze({ ...common, kind: 'shape', tree: readWorksheetShapeTree(shape,textImage) });
+        if (shape) {
+            const textBox=booleanAttribute(findOoxmlElements(shape,shape.name.namespaceUri,'cNvSpPr')[0],'txBox',false);
+            return Object.freeze({ ...common, kind: 'shape', ...(textBox && {textBox:true}), ...(shape!==top && {indirectObject:true}),
+                tree: readWorksheetShapeTree(shape,textImage) });
+        }
         return Object.freeze({ ...common, kind: 'unknown' });
     });
     return Object.freeze(anchors);

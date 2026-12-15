@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/mce.mjs
-import { OOXML_NAMESPACE } from './namespaces.js';
+import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from './namespaces.js';
 import { cloneOoxmlNode, getOoxmlAttribute, } from './xmlAst.js';
 const emptyContext = {
     namespaces: new Map(),
@@ -25,21 +25,40 @@ function processNodes(nodes, inherited, supportedNamespaces, options) {
             output.push(cloneOoxmlNode(node));
             continue;
         }
+        // ECMA-376-3 §9.4. The SpreadsheetML extension list is opaque to
+        // MCE. It may itself contain directives for a different consumer.
+        if (supportedNamespaces === SUPPORTED_XLSX_NAMESPACES && node.name.localName === 'extLst'
+            && (node.name.namespaceUri === OOXML_NAMESPACE.spreadsheetml
+                || node.name.namespaceUri === OOXML_NAMESPACE.strictSpreadsheetml)) {
+            const copy = cloneOoxmlNode(node);
+            options.onElement?.(node, copy, inherited.namespaces);
+            output.push(copy);
+            continue;
+        }
         const context = contextFor(node, inherited);
         options.onScope?.(node, context.namespaces);
-        assertMustUnderstand(node, context, supportedNamespaces);
         if (isMce(node, 'AlternateContent')) {
+            assertMustUnderstand(node, context, supportedNamespaces);
             output.push(...selectAlternateContent(node, context, supportedNamespaces, options));
             continue;
         }
         const unsupportedIgnorable = context.ignorable.has(node.name.namespaceUri)
             && !supportedNamespaces.has(node.name.namespaceUri);
+        // Ignored subtrees are discarded before MustUnderstand is tested.
+        // An unwrapped node still participates, even though only its children survive.
+        const unwrap = unsupportedIgnorable && matchesQualifiedName(context.processContent, node);
+        if (!unsupportedIgnorable || unwrap || supportedNamespaces !== SUPPORTED_XLSX_NAMESPACES)
+            assertMustUnderstand(node, context, supportedNamespaces);
         if (unsupportedIgnorable) {
             if (!options.ignorePreservation && matchesQualifiedName(context.preserveElements, node)) {
                 options.onPreserve?.(node);
-                output.push(compatibleElement(node, context, supportedNamespaces, options));
+                // Keep the source for round trips, independently of the reading view.
+                if (supportedNamespaces !== SUPPORTED_XLSX_NAMESPACES) {
+                    output.push(compatibleElement(node, context, supportedNamespaces, options));
+                    continue;
+                }
             }
-            else if (matchesQualifiedName(context.processContent, node)) {
+            if (unwrap) {
                 output.push(...processNodes(node.children, context, supportedNamespaces, options));
             }
             continue;
@@ -60,7 +79,9 @@ function compatibleElement(node, context, supportedNamespaces, options) {
         if (name.namespaceUri && name.namespaceUri !== OOXML_NAMESPACE.xml && name.namespaceUri !== OOXML_NAMESPACE.xmlns
             && !supportedNamespaces.has(name.namespaceUri) && !context.ignorable.has(name.namespaceUri)) options.onUnknown?.('attribute', name, node, attribute);
     }
-    const projected = { ...node, name: { ...node.name }, attributes: attributes.map(attribute => ({ ...attribute, name: { ...attribute.name } })),
+    const projected = { ...node, name: { ...node.name }, attributes: attributes.filter(attribute =>
+        supportedNamespaces !== SUPPORTED_XLSX_NAMESPACES || !context.ignorable.has(attribute.name.namespaceUri)
+            || supportedNamespaces.has(attribute.name.namespaceUri)).map(attribute => ({ ...attribute, name: { ...attribute.name } })),
         children: processNodes(node.children, context, supportedNamespaces, options) };
     options.onElement?.(node, projected, context.namespaces);
     return projected;
@@ -119,6 +140,8 @@ function contextFor(element, inherited) {
 }
 function filterIgnorableAttributes(attributes, context, supportedNamespaces, ignorePreservation) {
     return attributes.filter((attribute) => {
+        if (supportedNamespaces === SUPPORTED_XLSX_NAMESPACES
+            && attribute.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return false;
         if (attribute.name.namespaceUri === OOXML_NAMESPACE.xmlns
             || attribute.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility
             || !context.ignorable.has(attribute.name.namespaceUri)

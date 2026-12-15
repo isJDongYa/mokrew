@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
+  from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+import {pagePlan,inspectPages,outputPlan,outputPaths,writeOutput} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-book-output.js';
+const sheet='workbook:sheet:1',zh=s=>s,options={preview:false};
+function source(id,names,width,height){
+  const native=blank(id+'.xlsx',options);
+  native.apply({kind:'workbook.renameSheet',sheetId:sheet,name:names[0]});
+  for(const name of names.slice(1))native.apply({kind:'workbook.addSheet',name});
+  for(const [idx,tab] of native.ast().workbook.sheets.entries()){
+    const values=Array.from({length:height},(_,r)=>Array.from({length:width},(_,c)=>r===0?'H'+c:idx*100+r+c));
+    native.apply({kind:'sheet.setRange',sheet:tab.id,startCell:'A1',values});
+    native.apply({kind:'sheet.setRangeStyle',sheetId:tab.id,range:'B2',style:{numberFormat:'0.0000'}});
+    if(height>=15)native.apply({kind:'sheet.setCell',sheet:tab.id,cell:'C15',value:14,formula:{kind:'normal',text:'SUM(B2:B5)'}});
+  }
+  return {id,revision:1,native,name:id+'.xlsx',sheets:native.ast().workbook.sheets.map(s=>({id:s.id,name:s.name,usedCell:{row:height,column:width}}))};
+}
+const selected=books=>books.flatMap(book=>book.sheets.map(sheet=>({book,sheet})));
+const at=(book,name)=>[...book.ast().worksheets.values()].find(s=>s.name===name);
+const cell=(tab,ref)=>tab.cells.find(c=>c.reference===ref);
+async function run(job,verify){
+  const out=blank(job.file,options),sources=new Map(job.parts.map(p=>[p.book.id,p.book.native]));
+  const originals=[...sources.values()].map(s=>s.serialize());
+  const read=async(id,r)=>(id==='target'?out:sources.get(id)).readWorkbookView(r);
+  const target={id:'target',first:sheet,sheets:async()=>out.ast().workbook.sheets,send:async commands=>{
+    const changes=commands.map(c=>{
+      if(c.kind!=='workbook.copyWorksheetFrom')return c;
+      const peers=commands.filter(p=>p.sourceId===c.sourceId&&p.sheetId!==c.sheetId).map(p=>({sheet:p.sheetId,name:p.name}));
+      const transfer=sources.get(c.sourceId).readWorkbookView({view:'sheet-copy-package',sheet:c.sheetId,peers});
+      return {kind:'workbook.importWorksheet',transfer,position:c.position,name:c.name,state:c.state};
+    });
+    out.apply(changes.length===1?changes[0]:{kind:'document.batch',commands:changes});
+  },save:async()=>{
+    for(const mode of ['full','incremental']){
+      const after=open(job.file,out.compile({mode}).bytes,options);
+      try{verify(after)}finally{after.close()}
+    }
+  }};
+  try{
+    await writeOutput(job,target,read,async b=>assert.equal(b.revision,1),zh);
+    assert.deepEqual([...sources.values()].map(s=>s.serialize()),originals);
+  }finally{out.close()}
+}
+test('V010 V014 V015 native copies, duplicate titles, formula preservation, report and file conflicts',async()=>{
+  const books=['One','Two'].map(id=>source(id,['Cases','Zinc','Alpha'],3,15));
+  try{
+    const rows=selected(books);
+    const split=outputPlan('split',rows.slice(0,2),1,'',zh);
+    assert.deepEqual(split.map(j=>j.file),['Cases.xlsx','Zinc.xlsx']);
+    assert.throws(()=>outputPaths(split,{path:'/demo',separator:'/',entries:[{name:'CASES.xlsx'}]},zh));
+    assert.deepEqual(outputPaths(split,{path:'/demo',separator:'/',entries:[]},zh),['/demo/Cases.xlsx','/demo/Zinc.xlsx']);
+    for(const job of split)await run(job,b=>{
+      assert.equal(b.ast().workbook.sheets.length,1);
+      assert.equal(cell(at(b,job.parts[0].name),'C15').formula.text,'SUM(B2:B5)');
+    });
+    const combine=outputPlan('combine',[rows[0],...rows.slice(3)],1,'Output',zh)[0];
+    await run(combine,b=>{
+      assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['合并报告','Cases','Cases (2)','Zinc','Alpha']);
+      assert.equal(at(b,'合并报告').hyperlinks.length,4);
+      for(const name of ['Cases','Cases (2)'])assert.equal(cell(at(b,name),'C15').formula.text,'SUM(B2:B5)');
+    });
+    const regroup=outputPlan('regroup',rows,1,'',zh);
+    assert.deepEqual(regroup.map(j=>j.file),['Cases.xlsx','Zinc.xlsx','Alpha.xlsx']);
+    for(const job of regroup)await run(job,b=>{
+      assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['One','Two']);
+      for(const name of ['One','Two'])assert.equal(cell(at(b,name),'C15').formula.text,'SUM(B2:B5)');
+    });
+  }finally{books.forEach(b=>b.native.close())}
+});
+test('V011 two linked result ranges, start row 1 and 2, values and number format',async()=>{
+  const b=source('Stations',['North Pier','Outer Bay'],6,9);
+  try{
+    for(const start of [1,2]){
+      const job=outputPlan('append',selected([b]),start,'Result',zh)[0];
+      const expected=start===1?['B1:G9','B10:G18']:['B1:G8','B9:G16'];
+      assert.deepEqual(job.parts.map(p=>p.range),expected);
+      await run(job,out=>{
+        assert.deepEqual(at(out,'合并报告').hyperlinks.map(h=>h.location),expected.map(r=>"'总表'!"+r));
+        const result=at(out,'总表');
+        assert.equal(cell(result,'C'+(start===1?11:9)).content.value,102);
+        const style=out.readWorkbookView({view:'foreign-clipboard',sheet:result.id,range:'C'+(start===1?2:1)}).content.cells[0].style;
+        assert.equal(style.numberFormat,'0.0000');
+      });
+    }
+  }finally{b.native.close()}
+});
+test('V012 append same titles only, one resulting sheet per distinct title',async()=>{
+  const first=source('First',['Cases'],10,17),second=source('Second',['Cases','Zinc','Alpha'],10,17);
+  try{
+    const job=outputPlan('same',selected([first,second]),1,'Result',zh)[0];
+    assert.deepEqual(job.parts.map(p=>p.range),['B1:K17','B18:K34','B1:K17','B1:K17']);
+    await run(job,b=>{
+      assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['合并报告','Cases','Zinc','Alpha']);
+      assert.equal(cell(at(b,'Cases'),'D32').formula,undefined);
+      assert.equal(cell(at(b,'Cases'),'D32').content.value,14);
+      assert.equal(cell(at(b,'Alpha'),'B17').content.value,216);
+    });
+  }finally{first.native.close();second.native.close()}
+});
+if(process.env.XLSX_TEST_CHROME)test('V010–012 V014–015 actual controls, group preview, folder and cancellation',async()=>{
+  const {checkDialogs}=await import('./xlsx-sheet-dialog.mjs');
+  await checkDialogs('sheet-book-output',async()=>{
+    const make=id=>({id,name:id+'.xlsx',revision:1,sheets:['Cases','Zinc','Alpha'].map(name=>({id:name,name,usedCell:{row:17,column:10}}))});
+    const check=v=>{if(!v)throw Error('assertion')};
+    const app={popups:{open:(_,panel)=>document.body.append(panel),closeAll:()=>document.querySelector('[role=dialog]')?.remove()}};
+    let written=false;
+    const actions=tools.bookOutputMenu({app,label:p=>p[0]},{
+      read:async()=>({count:1}),current:()=>make('One'),active:()=>'Cases',check:async()=>{},create:async()=>{written=true},
+      folder:cb=>cb({entries:[],path:'/tmp',separator:'/'}),add:cb=>cb([make('Two')]),
+    })(document.body);
+    const panel=()=>document.querySelector('[role=dialog]');
+    const click=label=>panel().querySelector('[aria-label="'+label+'"]').click();
+    check(actions.length===7);
+    for(const [i,action] of actions.slice(0,5).entries()){
+      action.run();
+      if(i===0||i===4)click('One.xlsx');
+      if(i!==0)click('添加文件');
+      click('预览结果');
+      check(panel().innerText.includes(['Zinc.xlsx','B1:K17','B18:K34','Cases (2)','Alpha.xlsx'][i]));
+      check(panel().querySelector('.primary-button').disabled);
+      click('选择目录');
+      check(!panel().querySelector('.primary-button').disabled);
+      if(i===1||i===2){
+        const box=panel().querySelector('[type=number]');
+        box.value='2';box.dispatchEvent(new Event('input'));
+        check(panel().querySelector('.primary-button').disabled);
+        click('预览结果');check(panel().innerText.includes('B1:K16'));
+      }
+      check(panel().scrollWidth<=panel().clientWidth);
+      click('取消');check(!panel()&&!written);
+    }
+    const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
+    actions[6].run();await settle();
+    const disabled=()=>panel().querySelector('.primary-button').disabled;
+    check(disabled());click('选择目录');click('预览结果');await settle();check(disabled());
+    click('添加文件');await settle();click('下移');click('预览结果');await settle();
+    check(!disabled()&&panel().innerText.includes('Cases (2)')&&panel().innerText.includes('6 页'));
+    check(panel().innerText.indexOf('Two.xlsx')<panel().innerText.indexOf('One.xlsx'));
+    click('移除');check(disabled());click('取消');check(!written);
+    document.body.textContent='UI_OK';
+  });
+});
+test('V099 V100 split visible print pages and merge whole worksheets without a report tab',async()=>{
+  const books=['One','Two'].map(id=>source(id,['Cases','Zinc','Alpha'],3,15));
+  const tall=source('Tall',['North'],3,93);
+  const read=async(id,r)=>[tall,...books].find(b=>b.id===id).native.readWorkbookView(r);
+  const pages=async book=>{const info=await inspectPages(book,read,zh);return {...info,from:1,to:info.count}};
+  try{
+    const [one,two]=await Promise.all(books.map(pages));
+    assert.equal(one.count,3);
+    const jobs=await pagePlan([one],1,'',read,zh);
+    assert.deepEqual(jobs.map(j=>j.file),['Cases.xlsx','Zinc.xlsx','Alpha.xlsx']);
+    const group=await pagePlan([{...one,from:2}],2,'',read,zh);
+    await run(group[0],b=>assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['Zinc','Alpha']));
+    await assert.rejects(pagePlan([one],undefined,'demo',read,zh));
+    await assert.rejects(pagePlan([one,one],undefined,'demo',read,zh));
+    await assert.rejects(pagePlan([{...one,to:4}],1,'',read,zh));
+    const [merged]=await pagePlan([two,one],undefined,'Result.xlsx',read,zh);
+    assert.equal(merged.file,'Result.xlsx');
+    assert.equal(merged.parts[0].book.id,'Two');
+    await run(merged,b=>{
+      assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['Cases','Zinc','Alpha','Cases (2)','Zinc (2)','Alpha (2)']);
+      for(const name of ['Cases','Cases (2)'])assert.equal(cell(at(b,name),'C15').formula.text,'SUM(B2:B5)');
+    });
+    const north=await pages(tall);
+    assert.ok(north.count>1);
+    const parts=await pagePlan([north],1,'file-',read,zh);
+    assert.equal(parts.length,north.count);
+    for(const job of parts)await run(job,b=>{
+      const tab=at(b,job.parts[0].name),{rows,columns}=job.parts[0].axes;
+      assert.equal(columns[0],1);
+      const top=cell(tab,'A1').content.value;
+      assert.equal(top.text??top,rows[0]===1?'H0':rows[0]-1);
+      assert.equal(cell(tab,'B'+rows.length).content.value,rows.at(-1));
+    });
+    const [mixed]=await pagePlan([{...north,from:2,to:2},{...one,to:1}],undefined,'mix',read,zh);
+    await run(mixed,b=>assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['North p2','Cases']));
+  }finally{for(const b of [tall,...books])b.native.close()}
+});

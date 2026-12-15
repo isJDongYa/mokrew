@@ -14,6 +14,10 @@ export const additions=new Map([
   ['FINDB', {round:4,expression:'FINDB("A","中A")',value:3}],
   ['SEARCHB', {round:4,expression:'SEARCHB("a","中A")',value:3}],
   ['REPLACEB', {round:4,expression:'REPLACEB("中A",1,2,"n")',value:"nA"}],
+  ['JIS', {round:5,expression:'JIS("Aｶﾞ")',value:'Ａガ'}],
+  ['REGEXTEST', {round:5,expression:'REGEXTEST("abc","^a")',value:true}],
+  ['REGEXEXTRACT', {round:5,expression:'REGEXEXTRACT("ab12","[0-9]+")',value:'12'}],
+  ['REGEXREPLACE', {round:5,expression:'REGEXREPLACE("a1","[0-9]","x")',value:'ax'}],
   ['WIDECHAR', {round:4,expression:'WIDECHAR("A1")',value:"Ａ１"}],
   ['REGEXP', {round:4,expression:'REGEXP("ab123","[0-9]+")',value:"123"}],
   ['REPTARRAY', {round:4,expression:'REPTARRAY(42,1)',value:42}],
@@ -46,6 +50,15 @@ export const additions=new Map([
 ]);
 export const modes=['原始','省略','错误','空白','引用','数组','易变'];
 export const sha=data=>createHash('sha256').update(data).digest('hex');
+
+export function formulaMatrixInput(blank,options){
+  const sheet='workbook:sheet:1';
+  const s=blank('check.xlsx',options);
+  try{
+    s.apply({kind:'sheet.setRange',sheet,startCell:'B2',values:[['No','Price'],[1,5],[2,7],[3,8],[4,9]]});
+    return s.serialize();
+  } finally {s.close();}
+}
 
 export function localFunctions(inventory) {
   assert.equal(new Set(inventory.map(r=>r.name)).size,inventory.length,'duplicate catalog name');

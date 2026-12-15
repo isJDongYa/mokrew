@@ -46,6 +46,7 @@ export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
     definition('ISTEXT', 'information', 1, 1, 'Test whether a value is text'),
     definition('LEFT', 'text', 1, 2, 'Take characters from the left'),
     definition('LEN', 'text', 1, 1, 'Count text characters'),
+    definition('JIS', 'text', 1, 1, 'Convert half-width letters and katakana to full-width characters'),
     definition('LOWER', 'text', 1, 1, 'Convert text to lowercase'),
     definition('MAXIFS', 'statistical', 3, 255, 'Maximum for matching rows'),
     definition('MINIFS', 'statistical', 3, 255, 'Minimum for matching rows'),
@@ -291,13 +292,13 @@ export function inspectXlsxFormula(source) {
 
 const storedNamespaces=new Map([
     ...'ROUNDBANK REGEXP SUBSTITUTES SHEETSNAME REPTARRAY BOOKNAME'.split(' ').map(name=>[name,'_wpsfn.']),
-    ...'PERCENTOF GROUPBY PIVOTBY TRIMRANGE ARRAYTOTEXT VALUETOTEXT'.split(' ').map(name=>[name,'_xlfn.']),
+    ...'REGEXEXTRACT REGEXTEST REGEXREPLACE PERCENTOF GROUPBY PIVOTBY TRIMRANGE ARRAYTOTEXT VALUETOTEXT'.split(' ').map(name=>[name,'_xlfn.']),
 ]);
-export function xlsxStoredFormulaText(source) {
+export function xlsxStoredFormulaText(source, functionNamespaces?: ReadonlyMap<string, string>) {
     if (!/[#@(]/u.test(source)) return source;
     const edits = [];
     try {
-        const parser = new FormulaParser(source, tokenizeXlsxFormula(source), edits);
+        const parser = new FormulaParser(source, tokenizeXlsxFormula(source), edits, functionNamespaces);
         parser.expression(0);
         parser.expect('eof');
     } catch { return source; }
@@ -327,10 +328,11 @@ export function diagnoseXlsxFormula(source) {
 
 class FormulaParser {
     index = 0;
-    constructor(source, tokens, storageEdits) {
+    constructor(source, tokens, storageEdits, functionNamespaces) {
         this.source = source;
         this.tokens = tokens;
         this.storageEdits = storageEdits;
+        this.functionNamespaces = functionNamespaces;
     }
     current() {
         return this.tokens[this.index];
@@ -353,6 +355,9 @@ class FormulaParser {
     }
     arguments(functionName) {
         const args = [];
+        const outerBindings = this.localBindings;
+        const bind = this.functionNamespaces && (functionName === 'LET' || functionName === 'LAMBDA');
+        if (bind) this.localBindings = new Set(outerBindings);
         if (!this.match(')')) {
             while (true) {
                 const token = this.current();
@@ -367,9 +372,16 @@ class FormulaParser {
                     args.push(value);
                 }
                 if (this.match(')')) break;
+                // LET binds a name only after its value expression. LAMBDA binds
+                // each parameter for the body. Local calls are never future functions.
+                if (bind && (functionName === 'LAMBDA' || args.length % 2 === 0)) {
+                    const param = args[args.length - (functionName === 'LAMBDA' ? 1 : 2)];
+                    if (param.kind === 'name' && !param.sheet) this.localBindings.add(param.name.toUpperCase());
+                }
                 this.expect('operator', ',');
             }
         }
+        if (bind) this.localBindings = outerBindings;
         return Object.freeze(args);
     }
     expression(minimum, allowUnion = true, cubeMemberArray = false) {
@@ -449,7 +461,8 @@ class FormulaParser {
             }
             if (!Object.keys(scope).length && this.match('(')) {
                 const functionName = parseFunctionName(current.value);
-                const prefix=storedNamespaces.get(functionName.name);
+                const prefix = !this.localBindings?.has(functionName.name) &&
+                    (this.functionNamespaces?.get(functionName.name) ?? storedNamespaces.get(functionName.name));
                 if (prefix && !functionName.namespace) this.storageEdits?.push([current.start,current.start,prefix]);
                 return node('call', { ...functionName, arguments: this.arguments(functionName.name) });
             }

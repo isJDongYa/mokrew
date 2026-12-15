@@ -303,6 +303,7 @@ try {
       viewportRevision: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxViewportRevision'],
       resourceRender: ['./check-xlsx-resource-render-desktop.mjs', 'xlsxResourceRenderFixtures', 'checkXlsxResourceRender'],
       coreCommands: ['./check-xlsx-core-commands-desktop.mjs', 'xlsxCoreCommandFixtures', 'checkXlsxCoreCommands'],
+      localTools: ['./check-xlsx-local-tools-desktop.mjs', 'localToolsFixtures', 'checkLocalTools'],
       astEditor: ['./check-xlsx-ast-editor-desktop.mjs', 'xlsxAstEditorFixtures', 'checkXlsxAstEditor'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
       foreignClipboard: ['./check-xlsx-foreign-clipboard-desktop.mjs', 'xlsxForeignClipboardFixtures', 'checkXlsxForeignClipboard'],

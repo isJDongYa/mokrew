@@ -124,7 +124,7 @@ export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard): MenuA
   return items;
 }
 
-export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, selection: SheetSelection | undefined): HTMLElement {
+export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, selection: SheetSelection | undefined, copyTools:MenuAction[]=[]): HTMLElement {
   const split = element('div','sheet-paste-split');
   split.setAttribute('role','group');
   split.setAttribute('aria-label',tools.label(['粘贴','Paste']));
@@ -151,6 +151,7 @@ export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, sele
       item.run = () => apply(mode);
     }
     items.at(-1)!.disabled = disjoint || cutting;
+    if(copyTools.length)items.push(...copyTools.map((item,i)=>({...item,separated:!i})));
     options.setAttribute('aria-expanded','true');
     tools.app.popups.menu(anchor,items,{
       restoreFocus:anchor, onClose:()=>options.setAttribute('aria-expanded','false'),
@@ -229,7 +230,7 @@ export function sheetQuickFormat(tools: OfficeTools, selection: SheetSelection, 
 }
 
 export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: SheetSelection, protection: Fields,
-  clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction): void {
+  clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction, picture?:MenuAction): void {
   const single = (selection.ranges?.length ?? 1) === 1;
   const writable = !protection.readOnly && selection.writable!==false;
   const structure = single && !protection.readOnly && protection.sheet !== true;
@@ -264,6 +265,7 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
     tools.item(['清除格式', 'Clear formatting'], sheetSelectionStyle(selection,protection,null)),
     { label: label('设置单元格格式', 'Format cells'), icon: 'sliders-horizontal', separated: true,
       shortcut:shortcut+'1', disabled: !sheetSelectionStyle(selection,protection,{}), run:format },
+    ...(picture ? [picture] : []),
     ...(reference ? [{ ...reference, separated:true }] : []),
   ], { caption: [scope,limit].filter(Boolean).join(' · '), toolbar: sheetQuickFormat(tools,selection,protection,palette) });
 }

@@ -33,7 +33,7 @@ import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from './web.js';
 import type { SheetSelection } from './office-workbench.js';
 import { sheetFontFlags } from './sheet-edit-controls.js';
-import type { Anchor } from './dom.js';
+import type { Anchor, MenuAction } from './dom.js';
 import { worksheetTabInteractions } from './sheet-tab-interactions.js';
 import { worksheetTabStrip } from './sheet-tab-strip.js';
 import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
@@ -156,6 +156,7 @@ type SheetOptions = {
   clearClipboardSource?: (force?: boolean) => boolean;
   toggleFilter?: () => void;
   cellMenu?: (anchor: Anchor, cell: HTMLElement, selection: SheetSelection) => void;
+  pictureMenu?: (sheet:string,ranges:readonly string[])=>MenuAction;
   quickFormat?: (selection: SheetSelection) => HTMLElement | undefined;
   clearCells?: (selection: SheetSelection) => Promise<void>;
   transfer?: (edit: SheetRangeTransfer, anchor: Anchor) => Promise<void>;
@@ -2660,7 +2661,27 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         if (!event.metaKey && !event.ctrlKey) axisDrag = { pointer:event.pointerId,kind,index:item.index };
         focusGrid();
       });
-      if (!resizeGrip || !sheet || !changeAxis) return node;
+      if (!sheet) return node;
+      const headerSelection = (event:MouseEvent) => {
+        event.preventDefault();
+        if (entry || writing || composing || cellDrag || rangeDrag || fillDrag) return;
+        activePane = pane;
+        if (!selectedDimensions(kind,true).some(({min,max})=>item.index>=min && item.index<=max)) selectGridAxis(kind,item.index);
+        focusGrid();
+        return dimensionSpans(kind,item.index,true);
+      };
+      const pictureItems = (spans:SheetAxisSpan[]):MenuAction[] => {
+        if (!options.pictureMenu) return [];
+        const ranges=spans.map(({min,max})=>horizontal?sheetColumn(min)+':'+sheetColumn(max):min+':'+max);
+        return [{...options.pictureMenu(sheet.id,ranges),separated:true}];
+      };
+      if (!resizeGrip || !changeAxis) {
+        if (options.pictureMenu) node.addEventListener('contextmenu',event=>{
+          const selected=headerSelection(event);
+          if (selected) app.popups.menu(cursor(event),pictureItems(selected));
+        });
+        return node;
+      }
       const protectedSheet = sheet.protection?.sheet === true;
       const mayFormat = !protectedSheet || (horizontal ? sheet.protection?.formatColumns : sheet.protection?.formatRows) === false;
       if (!mayFormat) node.title = label('工作表保护已禁止调整尺寸', 'Worksheet protection prevents resizing');
@@ -2678,12 +2699,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         app.act(() => changeAxis(sheetAxisVisibility(sheet.id, kind, start, end, hidden)));
       };
       node.addEventListener('contextmenu', event => {
-        event.preventDefault();
-        if (entry || writing || composing || cellDrag || rangeDrag || fillDrag) return;
-        activePane = pane;
-        if (!selectedDimensions(kind,true).some(({min,max})=>item.index>=min && item.index<=max)) selectGridAxis(kind,item.index);
-        focusGrid();
-        const selected = dimensionSpans(kind,item.index,true);
+        const selected = headerSelection(event);
+        if (!selected) return;
         const formatIndex = horizontal ? columnCaption : String;
         const scope = selected.map(({min,max})=>min===max ? formatIndex(min) : formatIndex(min)+':'+formatIndex(max)).join(', ');
         const caption = (horizontal ? label('列 ','Columns ') : label('行 ','Rows '))+scope
@@ -2722,7 +2739,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           }),
         }, { icon: 'eye', label: horizontal ? label('取消隐藏列','Unhide columns') : label('取消隐藏行','Unhide rows'),
           disabled: !mayFormat, run: () => visibility(selected[0]!.min,selected.at(-1)!.max,false),
-        }], { caption });
+        }, ...pictureItems(selected)], { caption });
       });
       if (!mayFormat) return node;
       const previous = offset > 0 ? axis.at(Math.max(0, offset - 0.001)) : 0;

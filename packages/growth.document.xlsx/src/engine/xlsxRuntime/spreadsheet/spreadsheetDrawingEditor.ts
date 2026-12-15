@@ -4,7 +4,8 @@ import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsx
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { embeddedShapes,worksheetPackageAttachment } from '../ast/removableObjects.js';
+import { ooxmlContentTypeForPart,parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { appendFilteredSeries,chart2012,clearNativeSeriesFilter,importNativeChartFilter,resolveChartExclusions,setFullReference } from './chartFilter.js';
@@ -191,6 +192,26 @@ export function applyXlsxInsertDrawingShapeEdit(entries, edit) {
     parseXlsxWorksheetModel(entries,edit.sheetId);
 }
 
+function releaseDrawingResource(entries,drawing,target) {
+    const relationshipId = target.relationshipId;
+    // Several pictures (including grouped shapes) may embed the same r:id.
+    let shared = false;
+    if (relationshipId) visitOoxmlElements(drawing.root, element => {
+        if (element.attributes.some(a => a.value === relationshipId &&
+            [OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes].includes(a.name.namespaceUri))) shared = true;
+    });
+    if (relationshipId && !shared) {
+        const relationship = relationshipsFor(entries, drawing.partPath).find(({ id }) => id === relationshipId);
+        updateOoxmlRelationships(entries, drawing.partPath, { removeIds: [relationshipId] }, xlsxPartDrafts(entries));
+        if (relationship?.targetMode === 'Internal'
+            && !readXlsxPackageGraph(entries).relationshipSets.some(set =>
+                set.relationships.some(r => r.targetMode === 'Internal' && r.resolvedTarget === relationship.resolvedTarget))) {
+            entries.delete(relationship.resolvedTarget);
+            updateOoxmlContentTypes(entries, { overrides: { [relationship.resolvedTarget]: null }, cleanupOrphans: true }, xlsxPartDrafts(entries));
+        }
+    }
+}
+
 export function applyXlsxReplaceDrawingImageEdit(entries, edit) {
     const { context, target, drawing, object } = objectEditingContext(entries, edit);
     const xdr = drawing.root.name.namespaceUri;
@@ -204,6 +225,7 @@ export function applyXlsxReplaceDrawingImageEdit(entries, edit) {
     const prefix = ensureNamespace(drawing.root, 'r', ns);
     setOoxmlAttribute(blip, ooxmlName(prefix, 'embed', ns), relationship);
     setOoxmlAttribute(blip, ooxmlName(prefix, 'link', ns), undefined);
+    releaseDrawingResource(entries,drawing,target);
     writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
 }
@@ -1193,17 +1215,33 @@ export function applyXlsxDeleteDrawingEdit(entries, edit) {
         throw new Error(`XLSX drawing was not found: ${edit.drawingId}`);
     const drawing = openDrawing(entries, context, target.drawingPartPath);
     const anchor = drawingAnchorById(drawing.root, target.numericId);
-    drawing.root.children.splice(drawing.root.children.indexOf(anchor), 1);
-    const relationshipId = target.relationshipId;
-    if (relationshipId) {
-        const relationship = relationshipsFor(entries, drawing.partPath).find(({ id }) => id === relationshipId);
-        updateOoxmlRelationships(entries, drawing.partPath, { removeIds: [relationshipId] }, xlsxPartDrafts(entries));
-        if (relationship?.targetMode === 'Internal'
-            && !relationshipsFor(entries, drawing.partPath).some(({ resolvedTarget }) => resolvedTarget === relationship.resolvedTarget)) {
-            entries.delete(relationship.resolvedTarget);
-            updateOoxmlContentTypes(entries, { overrides: { [relationship.resolvedTarget]: null }, cleanupOrphans: true }, xlsxPartDrafts(entries));
-        }
+    const sheetPart=context.sheet.partPath;
+    const worksheet=readXlsxPartTree(entries,sheetPart);
+    const embedded=embeddedShapes(worksheet);
+    const objects=embedded.get(target.numericId)??[];
+    if(embedded.size&&findOoxmlElements(anchor,drawing.root.name.namespaceUri,'cNvPr').some(node=>{
+        const id=Number(getOoxmlAttribute(node,'','id'));
+        return id!==target.numericId&&embedded.has(id);
+    }))throw new Error('选中对象包含嵌入对象或控件，已保留。');
+    if(objects.length||target.kind==='attachment'||target.kind==='control'||edit.deleteAttachment!==undefined){
+        if(edit.deleteAttachment!==true||target.kind!=='attachment'||model.protection?.sheet&&model.protection?.objects)
+            throw new Error('请在删除对象中明确勾选可删除的本地附件，控件及其他嵌入对象将保留。');
+        const graph=readXlsxPackageGraph(entries);
+        const edges=graph.relationshipSets.flatMap(set=>set.relationships.map(rel=>({
+            source:set.sourcePart,id:rel.id,type:rel.type,mode:rel.targetMode,resolved:rel.resolvedTarget,
+        })));
+        const record=worksheetPackageAttachment(sheetPart,worksheet,drawing.document,target,objects,edges,
+            part=>ooxmlContentTypeForPart(graph.contentTypes,part));
+        if(!record)throw new Error('附件引用不明确，已保留嵌入对象。');
+        const {root,container,object,id,preview}=record;
+        container.children.splice(container.children.indexOf(object),1);
+        if(!childOoxmlElements(container).length)root.children.splice(root.children.indexOf(container),1);
+        writeXlsxPartTree(entries,sheetPart,worksheet);
+        const owner={partPath:sheetPart,root};
+        for(const relationshipId of [id,preview])releaseDrawingResource(entries,owner,{relationshipId});
     }
+    drawing.root.children.splice(drawing.root.children.indexOf(anchor), 1);
+    releaseDrawingResource(entries,drawing,target);
     if (childOoxmlElements(drawing.root).length > 0)
         writeXlsxPartTree(entries, drawing.partPath, drawing.document);
     else

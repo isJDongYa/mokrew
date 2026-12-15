@@ -164,5 +164,12 @@ const rows: readonly (readonly [string, string, FunctionSupport])[] = [
   ["_xlfn.Z.TEST","2010","recalculate"],
 ];
 
+// Use the same spelling table for import inspection and new cell formulas.
+export const futureFunctionNamespaces = new Map<string, string>();
+for (const [token] of rows) {
+  const prefix = /^_xlfn\.(?:_xlws\.)?/u.exec(token)?.[0];
+  if (prefix) futureFunctionNamespaces.set(token.slice(prefix.length), prefix);
+}
+
 export const xlsxFutureFunctionCatalog = new Map(rows.map(([token,version,support]) =>
   [token.toUpperCase(),{version,support}]));

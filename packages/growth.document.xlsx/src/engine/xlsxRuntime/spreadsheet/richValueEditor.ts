@@ -846,6 +846,48 @@ export function compactXlsxValueMetadata(entries, before) {
     rewriteWorksheetMetadataIndexes(entries, root.name.namespaceUri, blockMap);
     compactRichValueCatalog(entries, parseXlsxMetadataModel(entries));
 }
+// Rich pictures are indexed by the position of <rel>, not by the relationship
+// ID. Renumber retained slots and preserve media referenced by any other part.
+function compactPictureRelations(entries, catalog, valueMap) {
+    const part = catalog.parts.relations;
+    if (!part) return;
+    const discarded = new Set(), retained = new Set();
+    for (const [index, value] of catalog.values.entries()) {
+        for (const entry of value.entries) {
+            if (!entry.key.startsWith('_rvRel:') || entry.valueType !== 'integer') continue;
+            if (valueMap.has(index)) retained.add(entry.value);
+            else if (value.localImage && entry.key === '_rvRel:LocalImageIdentifier') discarded.add(entry.value);
+        }
+    }
+    for (const index of retained) discarded.delete(index);
+    if (!discarded.size) return;
+    const document = readXlsxPartTree(entries, part);
+    const root = rootElement(document, RICH_RELATIONS_NAMESPACE, 'richValueRels', part);
+    const slots = childOoxmlElements(root, RICH_RELATIONS_NAMESPACE, 'rel');
+    const mapping = new Map(), removeIds = new Set(), keep = new Set();
+    for (const [index, slot] of slots.entries()) {
+        const id = getOoxmlAttribute(slot,OOXML_NAMESPACE.relationshipAttributes,'id')
+            ?? getOoxmlAttribute(slot,OOXML_NAMESPACE.strictRelationshipAttributes,'id');
+        if (discarded.has(index)) removeIds.add(id);
+        else { mapping.set(index,mapping.size); keep.add(id); }
+    }
+    removeUnmappedChildren(root, slots, mapping);
+    writeXlsxPartTree(entries, part, document);
+    for (const id of keep) removeIds.delete(id);
+    if (removeIds.size) {
+        updateOoxmlRelationships(entries, part, {removeIds:[...removeIds]}, xlsxPartDrafts(entries));
+        const graph = readXlsxPackageGraph(entries);
+        const paths = new Set(catalog.values.filter(value => removeIds.has(value.localImage?.relationshipId))
+            .map(value => value.localImage.partPath));
+        for (const set of graph.relationshipSets) for (const rel of set.relationships)
+            if (rel.targetMode === 'Internal') paths.delete(rel.resolvedTarget);
+        if (paths.size) {
+            for (const path of paths) entries.delete(path);
+            updateOoxmlContentTypes(entries,{overrides:Object.fromEntries([...paths].map(path => [path,null])),cleanupOrphans:true},xlsxPartDrafts(entries));
+        }
+    }
+    return mapping;
+}
 function compactRichValueCatalog(entries, metadata) {
     const catalog = metadata.richValues;
     if (!catalog)
@@ -926,6 +968,7 @@ function compactRichValueCatalog(entries, metadata) {
     for (const index of roots)
         visitValue(index);
     const valueMap = indexMapping(reachableValues, catalog.values.length);
+    const imageMap = compactPictureRelations(entries,catalog,valueMap);
     const arrayMap = indexMapping(reachableArrays, catalog.arrays.length);
     const bagMap = indexMapping(reachableBags, catalog.supportingPropertyBags.length);
     const bagArrayMap = indexMapping(reachableBagArrays, catalog.supportingPropertyBagArrays.length);
@@ -943,6 +986,8 @@ function compactRichValueCatalog(entries, metadata) {
         setOoxmlAttribute(element, ooxmlName('', 's', ''), String(requiredMappedIndex(structureMap, model.structureIndex, 'rich value structure')));
         const valueElements = childOoxmlElements(element, XLSX_RICH_VALUE_NAMESPACE, 'v');
         for (const entry of model.entries) {
+            if (imageMap && entry.key.startsWith('_rvRel:') && entry.valueType === 'integer' && imageMap.has(entry.value))
+                setElementText(valueElements[entry.index], String(imageMap.get(entry.value)));
             if (typeof entry.value !== 'object')
                 continue;
             if (entry.value.kind === 'richValueReference')

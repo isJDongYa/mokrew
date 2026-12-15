@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customSheetView.mjs
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
+import { viewCell } from './worksheetSelection.js';
 import { parseXlsxAutoFilter } from './filter.js';
 import { parseXlsxHeaderFooter, parseXlsxPageBreaks, parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxPrintOptions, } from './worksheetPrint.js';
 import { parseXlsxWorksheetPane, parseXlsxWorksheetSelection, } from './worksheetModel.js';
@@ -126,5 +126,5 @@ function enumValue(element, name, values, fallback) {
     return value;
 }
 function formatCell(value) {
-    return formatXlsxCellReference(parseXlsxCellReference(value));
+    return viewCell(value);
 }

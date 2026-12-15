@@ -157,14 +157,47 @@ function activeGrid(root, namespace, indexCells = true) {
     }
     indexParents(root);
     const rows = new Map();
-    const cells = new Map();
+    const columns = new Map();
     for (const { element, index } of resolveXlsxRows(data, namespace)) {
+        const cells = new Map();
+        columns.set(index, cells);
         rows.set(index, originals.get(element));
-        for (const { element: projectedCell, address } of resolveXlsxCells(element, index, namespace)) {
-            cells.set(address, originals.get(projectedCell));
+        for (const { element: projectedCell, reference } of resolveXlsxCells(element, index, namespace)) {
+            cells.set(reference.column, originals.get(projectedCell));
         }
     }
-    return { originalData, rows, cells, parents };
+    return { originalData, rows, columns, parents };
+}
+
+// The lexical children may be Choice/Fallback or ProcessContent wrappers.
+// Insert at the shallowest boundary between the active neighbours. Only
+// descend into a wrapper if both neighbours are inside that same wrapper.
+function insertActive(parent, parents, positions, index, namespace, kind, address) {
+    let before, after, low = -1, high = Infinity;
+    for (const [key, node] of positions) {
+        if (key < index && key > low) { low = key; before = node; }
+        if (key > index && key < high) { high = key; after = node; }
+    }
+    let owner = parent;
+    if (after) {
+        const ancestors = new Set([parent]);
+        for (let node = before; node && node !== parent; node = parents.get(node)) ancestors.add(node);
+        while (!ancestors.has(parents.get(after))) after = parents.get(after);
+        owner = parents.get(after);
+    }
+    const position = after ? owner.children.indexOf(after) : owner.children.findIndex(node =>
+        node.kind === 'element' && node.name.namespaceUri === namespace && node.name.localName === 'extLst');
+    const child = ooxmlElement(ooxmlName(parent.name.prefix, kind, namespace),
+        [{ name: ooxmlName('', 'r', ''), value: address }]);
+    owner.children.splice(position < 0 ? owner.children.length : position, 0, child);
+    positions.set(index, child);
+    parents.set(child, owner);
+    return child;
+}
+
+function pinImplicit(next, address) {
+    if (next && getOoxmlAttribute(next, undefined, 'r') === undefined)
+        setOoxmlAttribute(next, ooxmlName('', 'r', ''), address);
 }
 function ensureSheetData(root, namespaceUri) {
     const existing = firstOoxmlElement(root, namespaceUri, 'sheetData');
@@ -240,21 +273,39 @@ function writeScalarGrid(data, namespace, mutations, dateSystem) {
 
 function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
     const reference = formatXlsxCellReference(mutation.reference);
-    const row = active?.rows.get(mutation.reference.row) ?? ensureXlsxRow(sheetData, namespace, mutation.reference.row);
-    const existing = active?.cells.get(reference)
-        ?? resolveXlsxCells(row, mutation.reference.row, namespace).find(({ address }) => address === reference)?.element;
-    const cell = existing ?? ensureXlsxCell(row, namespace, mutation.reference);
+    const { row: index, column } = mutation.reference;
+    let row, existing, cell;
+    if (active) {
+        row = active.rows.get(index) ?? insertActive(sheetData, active.parents, active.rows, index, namespace, 'row', String(index));
+        if (!active.columns.has(index)) active.columns.set(index, new Map());
+        const cells = active.columns.get(index);
+        existing = cells.get(column);
+        cell = existing ?? insertActive(row, active.parents, cells, column, namespace, 'c', reference);
+    } else {
+        row = ensureXlsxRow(sheetData, namespace, index);
+        existing = resolveXlsxCells(row, index, namespace).find(({ address }) => address === reference)?.element;
+        cell = existing ?? ensureXlsxCell(row, namespace, mutation.reference);
+    }
     writeXlsxTypedCellContent(cell, namespace, mutation.content, mutation.formula, dateSystem, reference);
     const remove = xlsxCellHasNoSemanticContent(cell);
     if (remove) {
         const parent = active?.parents.get(cell) ?? row;
         parent.children.splice(parent.children.indexOf(cell), 1);
-        active?.cells.delete(reference);
+        if (active) {
+            const cells = active.columns.get(index);
+            cells.delete(column);
+            if (cells.has(column + 1)) pinImplicit(cells.get(column + 1),
+                formatXlsxCellReference({ row: index, column: column + 1 }));
+        }
     }
     if (xlsxRowHasNoSemanticContent(row)) {
         const parent = active?.parents.get(row) ?? sheetData;
         parent.children.splice(parent.children.indexOf(row), 1);
-        active?.rows.delete(mutation.reference.row);
+        if (active) {
+            active.rows.delete(index);
+            active.columns.delete(index);
+            pinImplicit(active.rows.get(index + 1), String(index + 1));
+        }
     }
     return existing ? remove : !remove;
 }

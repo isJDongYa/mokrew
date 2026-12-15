@@ -39,7 +39,7 @@ export function checkCellConditions(ast:Grid, command:Operation, handles:CellHan
 // loses its previous handle. Copy never transfers the original identity.
 function transform(addr:Address, command:Operation):Address|undefined {
   const {kind} = command;
-  if (kind.startsWith('sheet.copy') && ['formats','validation'].includes(command.paste ?? '')) return addr;
+  if (kind.startsWith('sheet.copy') && ['formats','validation','comments'].includes(command.paste ?? '')) return addr;
   const point:Point = parseXlsxCellReference(addr.cell);
   if (/^sheet\.(?:move|copy)(?:Range|Cell)$/u.test(kind)) {
     const {start,end} = parseXlsxCellRangeReference(command.range ?? command.sourceCell!);

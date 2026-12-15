@@ -149,7 +149,8 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
       ? temporal.value : undefined;
     const display = typeof displayValue==='string' ? displayValue : undefined;
     cells.push({row,column,content,style,...(unavailable ? {unavailable}:{}),
-      ...(sourceCell?.formula?.kind==='normal' && sourceCell.formula.text ? {formula:sourceCell.formula.text} : {}),
+      ...(sourceCell?.formula?.kind==='normal' && sourceCell.formula.text ? {formula:sourceCell.formula.text} :
+        sourceCell?.formula && request.includeFormulaKind===true ? {formulaKind:sourceCell.formula.kind} : {}),
       ...(date?{date}:{}),...(display?{display}:{})});
   }
   const validations = sheet.dataValidations?.filter(rule=>rule.ranges.some(ref=>intersection(range,parseXlsxCellRangeReference(ref))))

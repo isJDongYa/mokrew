@@ -7,6 +7,9 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocu
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { indexedGrid } from './gridSource.js';
 import { inspectXlsxPartTree, xlsxXmlPartReader } from '../opc/partTrees.js';
+// XML 1.0 NameStartChar and NameChar without ':' (xsd:ID).
+const nameStart = String.raw`A-Z_a-z\xC0-\xD6\xD8-\xF6\xF8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}`;
+const relationshipId = new RegExp(`^[${nameStart}][${nameStart}0-9.·\u0300-\u036F\u203F-\u2040-]*$`, 'u');
 const TRANSITIONAL_DOCUMENT_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const STRICT_DOCUMENT_RELATIONSHIPS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const MICROSOFT_OFFICE_RELATIONSHIPS = 'http://schemas.microsoft.com/office/2006/relationships';
@@ -54,11 +57,27 @@ export function resolveXlsxWorkbookPart(entries, packageModel) {
 export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof parseOoxmlPackageModel>, readPart = path => inspectXlsxPartTree(entries, path)) {
     packageModel ??= parseOoxmlPackageModel(entries, { readXmlPart: readPart });
     const workbookPart = resolveXlsxWorkbookPart(entries, packageModel);
+    for (const set of packageModel.relationshipSets) {
+        for (const { id, type } of set.relationships) {
+            if (!relationshipId.test(id))
+                throw new Error(`Invalid relationship Id ${id} in ${set.relationshipPart}`);
+            if (/[\u0000-\u0020<>"{}|\\^`]|%(?![\da-f]{2})/iu.test(type))
+                throw new Error(`Invalid relationship Type for ${id} in ${set.relationshipPart}`);
+        }
+    }
     const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, workbookPart);
     const identity = workbookIdentities[contentType];
     const workbookDocument = readPart(workbookPart);
     const rawWorkbookRoot = documentRoot(workbookDocument, 'workbook', workbookPart);
     const profile = profileForWorkbook(rawWorkbookRoot, workbookPart);
+    const declared = getOoxmlAttribute(rawWorkbookRoot, undefined, 'conformance');
+    if (declared !== undefined && declared !== profile.conformance)
+        throw new Error(`XLSX conformance ${declared} conflicts with ${profile.conformance} namespace in ${workbookPart}`);
+    const office = packageModel.relationshipSets.find(set => !set.sourcePart)?.relationships
+        .find(rel => [STRICT_DOCUMENT_RELATIONSHIPS, TRANSITIONAL_DOCUMENT_RELATIONSHIPS]
+            .some(base => rel.type === base + '/officeDocument'));
+    if (office?.type !== profile.documentRelationships + '/officeDocument')
+        throw new Error(`XLSX officeDocument relationship does not match ${profile.conformance} workbook in ${workbookPart}`);
     const workbookRoot = documentRoot(processMarkupCompatibility(workbookDocument, SUPPORTED_XLSX_NAMESPACES), 'workbook', workbookPart);
     const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === workbookPart);
     const relationships = relationshipSet?.relationships ?? [];
@@ -113,7 +132,9 @@ function assertRelationshipFamily(relationships, profile) {
     const governedKinds = new Set(['worksheet', 'chartsheet', 'dialogsheet', 'sharedStrings', 'styles', 'theme', 'calcChain', 'sheetMetadata']);
     for (const relationship of relationships) {
         const kind = relationship.type.slice(relationship.type.lastIndexOf('/') + 1);
-        if (!governedKinds.has(kind))
+        // An unknown relationship may legitimately have the same final segment.
+        if (!governedKinds.has(kind) || ![STRICT_DOCUMENT_RELATIONSHIPS, TRANSITIONAL_DOCUMENT_RELATIONSHIPS]
+            .some(base => relationship.type === base + '/' + kind))
             continue;
         if (!relationship.type.startsWith(`${profile.documentRelationships}/`)) {
             const label = profile.conformance === 'strict' ? 'Strict' : 'Transitional';

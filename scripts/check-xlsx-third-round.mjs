@@ -180,14 +180,57 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
 {
  const b=seed();
  const branches=b.capabilities().commands;
- assert.equal(branches.length,157);
- const profiles=branches.reduce((n,x)=>n+x.profiles.length,0);
- for(const entry of branches)assert.ok(entry.routes.length&&entry.profiles.length&&entry.inverse);
+ // Check each published shape against the reviewed protocol fixture. Counts
+ // alone miss a removed command replaced by another, or a duplicate profile.
+ const expected=new Map();
+ for(const row of readFileSync(new URL('xlsx-command-profiles-v1.tsv',import.meta.url),'utf8').trim().split('\n').slice(1)){
+   const [kind,readPolicy,routes,profiles]=row.split('\t');
+   assert.ok(!expected.has(kind),'duplicate expected command '+kind);
+   expected.set(kind,{readPolicy,routes:routes.split(','),profiles:profiles.split('|')});
+ }
+ const {XLSX_COMMAND_CATALOG}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/commandProtocol.js')));
+ const registered=new Set(XLSX_COMMAND_CATALOG.map(item=>item.kind));
+ assert.equal(registered.size,XLSX_COMMAND_CATALOG.length);
+ for(const kind of registered)assert.ok(expected.has(kind),'unlisted handler '+kind);
+ const editor=join(root,'packages/growth.document.xlsx/src/engine/xlsxRuntime/editor');
+ const mentions=(...files)=>new Set(files.flatMap(file=>[...readFileSync(file,'utf8')
+   .matchAll(/['"]((?:document|workbook|sheet)\.\w+)['"]/gu)].map(match=>match[1])));
+ const transaction=join(editor,'transaction.ts');
+ const handlers={
+   domain:mentions(join(editor,'workbook.ts'),transaction),
+   source:new Set([...registered,...mentions(join(editor,'sourceCommands.ts'),transaction)]),
+   transaction:mentions(transaction),
+   service:mentions(join(root,'packages/growth.documents/src/documents.ts')),
+ };
+ function validateCatalog(entries){
+   const seen=new Set();
+   for(const entry of entries){
+     const {kind,profiles,readPolicy,routes}=entry;
+     assert.ok(!seen.has(kind),'duplicate command '+kind);
+     seen.add(kind);
+     assert.ok(expected.has(kind),'unexpected command '+kind);
+     assert.equal(new Set(profiles).size,profiles.length,'duplicate profile '+kind);
+     assert.deepEqual({readPolicy,routes,profiles:[...profiles].sort()},expected.get(kind),kind);
+     for(const route of routes)assert.ok(handlers[route]?.has(kind),'missing '+route+' handler '+kind);
+     const service=kind==='workbook.copyWorksheetFrom',internal=kind==='workbook.importWorksheet';
+     assert.deepEqual(entry.versions,[0,1],kind);
+     assert.deepEqual([entry.agent,entry.human,entry.headless],[!internal,!internal,!service],kind);
+     assert.equal(entry.permission,internal?'internal':service?'read-source/write-target':'write',kind);
+     assert.equal(entry.inverse,'transaction-snapshot',kind);
+   }
+   for(const kind of expected.keys())assert.ok(seen.has(kind),'missing command '+kind);
+ }
+ validateCatalog(branches);
+ assert.throws(()=>validateCatalog(branches.slice(1)),/missing command/u);
+ assert.throws(()=>validateCatalog([branches[0],...branches]),/duplicate command/u);
+ assert.throws(()=>validateCatalog([{...branches[0],profiles:[...branches[0].profiles,...branches[0].profiles]}]),/duplicate profile/u);
+ const profiles=[...expected.values()].reduce((n,x)=>n+x.profiles.length,0);
  write('command-profiles.json',branches);
  // Exercise each published envelope independently of workbook-specific
  // object IDs. Live command replays exercise the domain checks separately.
  const {checkXlsxProtocol}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js')));
  const sample=(field,tag)=>{
+   if(tag==='array0')return [];
    if(tag==='array1'||tag==='arrayN') {
      const size=tag==='array1'?1:2;
      return Array.from({length:size},(_,i)=>field==='keys'?{column:i+1}:
@@ -241,7 +284,7 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
    checked.push({kind,profile,fields:fields.length,missing:fields.length,invalid:fields.length,
      versionAndFeature:2,internalAndUnknown:3,rollback:true});
  }
- assert.equal(checked.length,257);
+ assert.equal(checked.length,profiles);
  write('command-validation.json',checked);
  const good={...set('A11',1),commandVersion:1,argumentProfile:'cell=string,sheet=string,value=number'};
  b.apply(good);
@@ -262,7 +305,6 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
  b.undo();assert.equal(val(b,'A12'),1);
  b.redo();assert.equal(val(b,'A12'),9);
  b.close();
- assert.equal(profiles,257);
  console.log('command profiles',profiles,'dependency inventory, mutation and rollback OK');
 }
 {

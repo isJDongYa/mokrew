@@ -11,7 +11,7 @@ export function gridValue(cell:Fields):string|number|boolean|null{
   return typeof value==='string'||typeof value==='number'||typeof value==='boolean'?value:null;
 }
 
-export function localPanel(tools:OfficeTools,anchor:HTMLElement,title:string,confirm:string,apply:()=>Promise<void>){
+export function localPanel(tools:OfficeTools,anchor:HTMLElement,title:string,confirm:string,apply:()=>Promise<void>,enabled=()=>true){
   const panel=element('div','menu form-popover sheet-local-dialog');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',title);
@@ -19,7 +19,7 @@ export function localPanel(tools:OfficeTools,anchor:HTMLElement,title:string,con
   status.setAttribute('role','status');
   const action=button(confirm,()=>{
     action.disabled=true;
-    void apply().catch(e=>{status.textContent=e instanceof Error ? e.message:String(e)}).finally(()=>{action.disabled=false});
+    void apply().catch(e=>{status.textContent=e instanceof Error ? e.message:String(e)}).finally(()=>{action.disabled=!enabled()});
   },undefined,'primary-button');
   const close=()=>tools.app.popups.closeAll();
   const actions=element('div','sheet-settings-actions');

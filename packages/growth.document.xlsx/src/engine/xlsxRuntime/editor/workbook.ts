@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { validateXlsxWorksheetViewEdit } from '../spreadsheet/worksheetViewEditor.js';
+import { viewCell, worksheetSelection } from '../spreadsheet/worksheetSelection.js';
 import { filterPagedRecords, sortPagedRecords } from './pagedData.js';
 import { updatePagedWorksheet, independentPages } from '../ast/pagedWorkbook.js';
 import { cellAt, cellOffset, rowOffset, inheritGroups, gridExtent } from '../ast/gridIndex.js';
@@ -357,7 +359,7 @@ function applyNumberFormatMutation(ast, command) {
 
 const WORKSHEET_PROPERTY_FIELDS = Object.freeze([
   'syncHorizontal', 'syncVertical', 'syncReference', 'transitionEvaluation', 'transitionEntry',
-  'published', 'codeName', 'filterMode', 'enableFormatConditionsCalculation', 'fitToPage',
+  'published', 'codeName', 'filterMode', 'enableFormatConditionsCalculation', 'fitToPage', 'autoPageBreaks',
 ]);
 
 function applyWorksheetPropertiesMutation(ast, command) {
@@ -443,6 +445,7 @@ function applyWorksheetViewMutation(ast, command) {
   }
   const viewIndex = worksheet.views.findIndex(({ workbookViewId }) => workbookViewId === command.workbookViewId);
   if (viewIndex < 0) return undefined;
+  validateXlsxWorksheetViewEdit(command);
   const previous = worksheet.views[viewIndex];
   const nextView = { ...previous };
   const changedFields = [];
@@ -497,26 +500,16 @@ function applyWorksheetViewMutation(ast, command) {
 
 function normalizeWorksheetViewValue(field, value, previous) {
   if (value === null) return undefined;
-  if (field === 'topLeftCell') return formatCellReference(value);
+  if (field === 'topLeftCell') return viewCell(value);
   if (field === 'pane') {
     const pane = { ...(previous ?? {}), ...structuredClone(value) };
-    if (pane.topLeftCell !== undefined) pane.topLeftCell = formatCellReference(pane.topLeftCell);
+    if (pane.topLeftCell !== undefined) pane.topLeftCell = viewCell(pane.topLeftCell);
     pane.activePane ??= 'topLeft';
     pane.state ??= 'split';
     return freezeXlsxTree(pane);
   }
-  if (field === 'selections') return Object.freeze(value.map((selection) => freezeXlsxTree({
-    pane: selection.pane ?? 'topLeft',
-    activeCell: formatCellReference(selection.activeCell ?? 'A1'),
-    activeCellId: selection.activeCellId ?? 0,
-    ranges: Object.freeze((selection.ranges ?? ['A1']).map((range) => parseXlsxCellRangeReference(range).reference)),
-  })));
+  if (field === 'selections') return Object.freeze(value.map(selection => worksheetSelection(selection)));
   return structuredClone(value);
-}
-
-function formatCellReference(value) {
-  const reference = parseXlsxCellReference(value);
-  return cellReference(reference.row, reference.column);
 }
 
 const WORKSHEET_FORMAT_FIELDS = Object.freeze([
@@ -591,6 +584,9 @@ function applySheetOrderMutation(ast, command) {
       meta: rootMeta,
       workbook: Object.freeze({
         ...ast.workbook, sheets: positionedSheets, views, meta: rootMeta,
+        customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map(view => Object.freeze({
+          ...view, activeSheet: movedSheetIndex(view.activeSheet, previousPosition, command.position),
+        }))),
       }),
       sheetOrderDirty: true,
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
@@ -693,6 +689,9 @@ function applySheetStateMutation(ast, command) {
     meta: rootMeta,
     sheets: Object.freeze(sheets),
     views: Object.freeze(views),
+    customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map(view =>
+      command.state !== 'visible' && view.activeSheet === previous.position
+        ? Object.freeze({...view, activeSheet:replacement.position}) : view)),
   });
   const nodeId = `xlsx:sheet:${previous.id}`;
   return Object.freeze({
@@ -732,6 +731,10 @@ function applyWorkbookViewMutation(ast, command) {
   const viewIndex = ast.workbook.views.findIndex(({ id }) => id === command.viewId);
   if (viewIndex < 0) return undefined;
   validateWorkbookViewMutation(command);
+  if (command.firstSheet !== undefined && !ast.workbook.sheets[command.firstSheet])
+    throw new RangeError('XLSX workbook view first sheet is outside the sheet range');
+  if (command.activeSheet !== undefined && ast.workbook.sheets[command.activeSheet]?.state !== 'visible')
+    throw new RangeError('XLSX workbook view active sheet must be visible');
   const previous = ast.workbook.views[viewIndex];
   const nextView = { ...previous };
   const changedFields = [];

@@ -1,12 +1,12 @@
 // @ts-nocheck
 import { groupedFormulas } from '../ast/gridIndex.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
-import { parseXlsxFormula, serializeXlsxFormula, xlsxStoredFormulaText } from './formulaLanguage.js';
+import { parseXlsxFormula, xlsxStoredFormulaText } from './formulaLanguage.js';
+import { futureFunctionNamespaces } from './futureFunctionCatalog.js';
 import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 
-const arrayNamespaces = new Set(['FILTER','SORT']);
-const localArrays = new Set(['GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','SHEETSNAME']);
+const localArrays = new Set(['GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME']);
 const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL','SCAN']);
 
 export function prepareXlsxSpillCommand(ast, command) {
@@ -69,18 +69,16 @@ export function prepareXlsxSpillCommand(ast, command) {
             tree = parseXlsxFormula(formula.text);
             while (tree.kind === 'group') tree = tree.expression;
         } catch { /* The formula editor reports the syntax after preserving authored text. */ }
-        if (tree?.kind === 'call' && localArrays.has(tree.name)) {
+        if (tree?.kind === 'call' && (tree.name === 'RTD' || localArrays.has(tree.name)
+            || dynamicXlsxFunctions.has(tree.name) || lambdaArrayFunctions.has(tree.name))) {
             const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
-            formula = { kind:'dynamicArray', text:xlsxStoredFormulaText(formula.text), range:survivor?.formula.range.reference ?? reference };
-        } else if (tree?.kind === 'call' && (tree.name === 'RTD' || dynamicXlsxFunctions.has(tree.name) || lambdaArrayFunctions.has(tree.name))) {
-            const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
-            const namespace = arrayNamespaces.has(tree.name) ? '_xlfn._xlws.' : '_xlfn.';
-            formula = { kind: 'dynamicArray', text: tree.namespace || tree.name === 'RTD' ? formula.text : serializeXlsxFormula({ ...tree, namespace }),
-                range: survivor?.formula.range.reference ?? reference };
+            formula = { kind: 'dynamicArray', text: formula.text, range: survivor?.formula.range.reference ?? reference };
         }
     }
-    if (formula?.kind==='normal') {
-        const text=xlsxStoredFormulaText(formula.text);
+    // Only authored edits receive the MS-XLSX namespaces. Do not rewrite imported
+    // formulas on load, unrelated edits or recalculation.
+    if (typeof formula?.text === 'string') {
+        const text = xlsxStoredFormulaText(formula.text, futureFunctionNamespaces);
         if (text!==formula.text) {
             formula={...formula,text};
             command={...command,formula};

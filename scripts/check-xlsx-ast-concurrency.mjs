@@ -302,3 +302,30 @@ for(const cause of ['close','revision','destination','scope'])test('K2-047 sourc
   assert.equal(documents.get(id).revision,revision+Number(cause==='destination'));
   if(cause!=='close')assert.equal(documents.get(sourceId).revision,sourceRevision+Number(cause==='revision'));
 });
+
+test('C-005/C-008 read mode and saved-path probes cannot publish session preconditions',async t=>{
+  const {documents,id,path,read,invoke}=await fixture(t);
+  const probe={scope:'availability',commandKind:'sheet.setCell',sheetId:second,parameters:{cell:'B4',value:33}};
+  const active=(await read(probe)).content.xlsx;
+  assert.ok(active.precondition.locator);
+  assert.equal(active.origin.documentId,id);
+  const saved=async xlsx=>(await invoke('document_read',{path,xlsx})).content.xlsx;
+  const file=await saved(probe);
+  assert.equal(file.origin.kind,'saved');
+  assert.ok(file.origin.version);
+  assert.equal(file.generation,undefined);
+  assert.equal(file.precondition,undefined);
+  for(const scope of ['changeLog','changes'])await assert.rejects(saved({scope}),error=>error.result.value.error.code==='XLSX_NO_SESSION');
+  await assert.rejects(saved({scope:'cell',sheetId:second,cell:'B4',locator:true}),error=>error.result.value.error.code==='XLSX_NO_SESSION');
+  const first=await saved(range);
+  const next=await saved({...range,cursor:first.nextCursor});
+  assert.equal(first.snapshot,next.snapshot);
+  assert.equal(next.items[0].reference,'B5');
+  const before=(await read(range)).content.xlsx;
+  for(const editing of [false,true]){
+    await documents.mode(id,editing);
+    const page=(await read(range)).content.xlsx;
+    assert.deepEqual(page.items,before.items);
+    assert.equal(page.origin.dirty,false);
+  }
+});

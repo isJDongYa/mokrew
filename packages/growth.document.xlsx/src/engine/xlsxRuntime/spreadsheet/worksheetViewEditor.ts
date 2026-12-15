@@ -3,7 +3,8 @@
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseXlsxCellRangeReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, formatXlsxCellReference, } from './cellReference.js';
+import { parseXlsxCellRangeReference } from './cellReference.js';
+import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel, } from './worksheetModel.js';
@@ -14,7 +15,7 @@ export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
     const target = worksheetEditTarget(entries, edit.sheetId);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
-    const hasMutation = edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field] !== undefined);
+    const hasMutation = edit.autoPageBreaks !== undefined || edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field] !== undefined);
     if (!hasMutation)
         return Object.freeze([]);
     const properties = ensureWorksheetChild(root, target.namespaceUri, 'sheetPr');
@@ -27,14 +28,16 @@ export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
         else
             setOoxmlAttribute(properties, ooxmlName('', attribute, ''), value === null ? undefined : String(value));
     }
-    if (edit.fitToPage !== undefined) {
-        if (edit.fitToPage !== null && typeof edit.fitToPage !== 'boolean') throw new TypeError('XLSX fitToPage must be a boolean or null');
+    for (const field of ['fitToPage', 'autoPageBreaks']) {
+        const value = edit[field];
+        if (value === undefined) continue;
+        if (value !== null && typeof value !== 'boolean') throw new TypeError('XLSX ' + field + ' must be a boolean or null');
         let pageOptions = firstOoxmlElement(properties, target.namespaceUri, 'pageSetUpPr');
-        if (!pageOptions && edit.fitToPage !== null) {
+        if (!pageOptions && value !== null) {
             pageOptions = ooxmlElement(ooxmlName(properties.name.prefix, 'pageSetUpPr', target.namespaceUri));
             properties.children.push(pageOptions);
         }
-        if (pageOptions) setBooleanAttribute(pageOptions, 'fitToPage', edit.fitToPage);
+        if (pageOptions) setBooleanAttribute(pageOptions, field, value);
     }
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
@@ -55,7 +58,7 @@ export function applyXlsxWorksheetTabColorEdit(entries, { sheetId, rgb }) {
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
 export function applyXlsxWorksheetViewStateEdit(entries, edit) {
-    validateViewEdit(edit);
+    validateXlsxWorksheetViewEdit(edit);
     const target = worksheetEditTarget(entries, edit.sheetId);
     const workbook = parseXlsxWorkbookModel(entries);
     if (edit.workbookViewId >= Math.max(1, workbook.views.length)) {
@@ -75,7 +78,7 @@ export function applyXlsxWorksheetViewStateEdit(entries, edit) {
             setBooleanAttribute(view, attribute, value);
     }
     setOptionalAttribute(view, 'view', edit.view);
-    setOptionalAttribute(view, 'topLeftCell', edit.topLeftCell);
+    setOptionalAttribute(view, 'topLeftCell', edit.topLeftCell == null ? edit.topLeftCell : viewCell(edit.topLeftCell));
     setOptionalAttribute(view, 'colorId', edit.colorId);
     setOptionalAttribute(view, 'zoomScale', edit.zoomScale);
     setOptionalAttribute(view, 'zoomScaleNormal', edit.zoomScaleNormal);
@@ -163,7 +166,7 @@ function validatePropertiesEdit(edit) {
         parseXlsxCellRangeReference(edit.syncReference);
     }
 }
-function validateViewEdit(edit) {
+export function validateXlsxWorksheetViewEdit(edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     validateUnsignedInteger('workbookViewId', edit.workbookViewId);
@@ -179,7 +182,7 @@ function validateViewEdit(edit) {
     if (edit.view !== undefined && !isViewKind(edit.view))
         throw new TypeError(`XLSX sheet view kind is invalid: ${edit.view}`);
     if (edit.topLeftCell !== undefined && edit.topLeftCell !== null)
-        parseXlsxCellReference(edit.topLeftCell);
+        viewCell(edit.topLeftCell);
     validateNullableUnsignedInteger('colorId', edit.colorId);
     for (const [name, value] of Object.entries({
         zoomScale: edit.zoomScale,
@@ -195,7 +198,7 @@ function validateViewEdit(edit) {
             throw new TypeError('XLSX sheet selections must be an array');
         const panes = new Set();
         for (const selection of edit.selections) {
-            validateSelection(selection);
+            worksheetSelection(selection);
             const pane = selection.pane ?? 'topLeft';
             if (panes.has(pane))
                 throw new TypeError(`Duplicate XLSX selection pane: ${pane}`);
@@ -210,7 +213,7 @@ function validatePane(pane) {
         }
     }
     if (pane.topLeftCell !== undefined)
-        parseXlsxCellReference(pane.topLeftCell);
+        viewCell(pane.topLeftCell);
     if (pane.activePane !== undefined && !isPanePosition(pane.activePane)) {
         throw new TypeError(`XLSX pane activePane is invalid: ${pane.activePane}`);
     }
@@ -222,25 +225,6 @@ function validatePane(pane) {
             throw new TypeError('XLSX frozen pane xSplit must be an integer');
         if (pane.ySplit !== undefined && !Number.isSafeInteger(pane.ySplit))
             throw new TypeError('XLSX frozen pane ySplit must be an integer');
-    }
-}
-function validateSelection(selection) {
-    if (!selection || typeof selection !== 'object')
-        throw new TypeError('XLSX selection must be an object');
-    if (selection.pane !== undefined && !isPanePosition(selection.pane)) {
-        throw new TypeError(`XLSX selection pane is invalid: ${selection.pane}`);
-    }
-    if (selection.activeCell !== undefined)
-        parseXlsxCellReference(selection.activeCell);
-    if (selection.activeCellId !== undefined)
-        validateUnsignedInteger('selection activeCellId', selection.activeCellId);
-    const ranges = selection.ranges === undefined
-        ? ['A1']
-        : selection.ranges.map((range) => parseXlsxCellRangeReference(range).reference);
-    if (ranges.length === 0)
-        throw new TypeError('XLSX selection ranges must not be empty');
-    if ((selection.activeCellId ?? 0) >= ranges.length) {
-        throw new TypeError('XLSX selection activeCellId exceeds ranges count');
     }
 }
 function worksheetEditTarget(entries, sheetId) {
@@ -296,21 +280,19 @@ function setPane(view, namespaceUri, edit) {
     }
     setOptionalAttribute(pane, 'xSplit', edit.xSplit);
     setOptionalAttribute(pane, 'ySplit', edit.ySplit);
-    setOptionalAttribute(pane, 'topLeftCell', edit.topLeftCell);
+    setOptionalAttribute(pane, 'topLeftCell', edit.topLeftCell == null ? edit.topLeftCell : viewCell(edit.topLeftCell));
     setOptionalAttribute(pane, 'activePane', edit.activePane);
     setOptionalAttribute(pane, 'state', edit.state);
 }
 function setSelections(view, namespaceUri, selections) {
     view.children = view.children.filter((node) => !isViewChild(node, namespaceUri, ['selection']));
     const elements = selections.map((selection) => {
-        const ranges = selection.ranges ?? ['A1'];
+        const viewSelection = worksheetSelection(selection);
         return ooxmlElement(ooxmlName(view.name.prefix, 'selection', namespaceUri), [
-            { name: ooxmlName('', 'pane', ''), value: selection.pane ?? 'topLeft' },
-            { name: ooxmlName('', 'activeCell', ''), value: selection.activeCell === undefined
-                    ? 'A1'
-                    : formatXlsxCellReference(parseXlsxCellReference(selection.activeCell)) },
-            { name: ooxmlName('', 'activeCellId', ''), value: String(selection.activeCellId ?? 0) },
-            { name: ooxmlName('', 'sqref', ''), value: parseXlsxSequenceOfReferences(ranges.join(' ')).join(' ') },
+            { name: ooxmlName('', 'pane', ''), value: viewSelection.pane },
+            { name: ooxmlName('', 'activeCell', ''), value: viewSelection.activeCell },
+            { name: ooxmlName('', 'activeCellId', ''), value: String(viewSelection.activeCellId) },
+            { name: ooxmlName('', 'sqref', ''), value: viewSelection.ranges.join(' ') },
         ]);
     });
     const boundary = view.children.findIndex((node) => isViewChild(node, namespaceUri, ['pivotSelection', 'extLst']));

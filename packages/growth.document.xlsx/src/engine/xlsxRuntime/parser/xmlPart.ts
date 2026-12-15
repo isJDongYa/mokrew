@@ -5,6 +5,16 @@ export function readXlsxXmlPart(path: string, entries: Pick<ReadonlyMap<string, 
   const bytes = entries.get(path);
   if (!bytes) throw new Error(`Missing XLSX XML part: ${path}`);
   const spans = new WeakMap<object, XlsxSourceSpan>();
-  const tree = parseOoxmlXml(decodeOoxmlXmlSource(bytes), path, { locations: spans });
+  const source = decodeOoxmlXmlSource(bytes);
+  const tree = parseOoxmlXml(source, path, { locations: spans });
+  const { declaration } = tree as typeof tree & { declaration?: { encoding?: string } };
+  const encoding = declaration?.encoding?.toUpperCase();
+  const utf16 = bytes[0] === 0xff || bytes[0] === 0xfe || bytes[0] === 0 || bytes[1] === 0;
+  if (encoding && encoding !== (utf16 ? 'UTF-16' : 'UTF-8')) {
+    throw new Error(`Unsupported or inconsistent XML encoding in ${path}: ${encoding}`);
+  }
+  if (tree.children.some((child: { kind: string }) => child.kind === 'doctype')) {
+    throw new Error(`Document type declarations are forbidden in XLSX XML parts: ${path}`);
+  }
   return parsedXlsxXmlPart(path, tree, bytes, spans);
 }

@@ -12,7 +12,7 @@ import { readXlsxXmlPart } from './xmlPart.js';
 export function openXlsxPackage(input: Uint8Array, limits = {}, signal?:AbortSignal, deferResources=false) {
   signal?.throwIfAborted();
   const physicalEntries: WorkbookZipEntry[] = [];
-  const entries = readOoxmlArchive(input, limits, (entry: WorkbookZipEntry) => {
+  const entries = readOoxmlArchive(input, { ...limits, verifyZipHeaders: true }, (entry: WorkbookZipEntry) => {
     signal?.throwIfAborted();
     physicalEntries.push(Object.freeze(entry));
   },'reuse-large',deferResources ? (name:string,size:number)=>size>=128*1024 &&

@@ -139,9 +139,9 @@ function editCustomView(entries, edit) {
         }
     }
     else {
-        if (!edit.name)
+        if (typeof edit.name !== 'string' || !edit.name.trim())
             throw new TypeError('XLSX custom workbook view name is invalid');
-        if (!Number.isSafeInteger(edit.activeSheet) || edit.activeSheet < 0 || edit.activeSheet >= context.model.sheets.length) {
+        if (!Number.isSafeInteger(edit.activeSheet) || edit.activeSheet < 0 || context.model.sheets[edit.activeSheet]?.state !== 'visible') {
             throw new TypeError(`XLSX custom workbook view active sheet is invalid: ${edit.activeSheet}`);
         }
         if (edit.includePrintSettings !== undefined && typeof edit.includePrintSettings !== 'boolean') {
@@ -153,8 +153,14 @@ function editCustomView(entries, edit) {
             container.children.push(element);
         setOptional(element, 'name', edit.name);
         setOptional(element, 'guid', edit.guid.toUpperCase());
-        setOptional(element, 'activeSheetId', edit.activeSheet);
-        setBoolean(element, 'includePrintSettings', edit.includePrintSettings ?? false);
+        setOptional(element, 'activeSheetId', context.model.sheets[edit.activeSheet].sheetId);
+        // Leave dimensions captured by the original window alone. Required
+        // extents default to the current view, or zero for a headless book.
+        if (getOoxmlAttribute(element, undefined, 'windowWidth') === undefined)
+            setOptional(element, 'windowWidth', context.model.views[0]?.width ?? 0);
+        if (getOoxmlAttribute(element, undefined, 'windowHeight') === undefined)
+            setOptional(element, 'windowHeight', context.model.views[0]?.height ?? 0);
+        setBoolean(element, 'includePrintSettings', edit.includePrintSettings);
     }
     const changed = [];
     if (writeXlsxPartTree(entries, context.partPath, context.document)) {

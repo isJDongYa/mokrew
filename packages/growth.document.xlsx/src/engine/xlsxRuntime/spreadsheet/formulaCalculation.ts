@@ -65,7 +65,7 @@ const cashFlowFunctions = new Set(['NPV', 'IRR', 'MIRR', 'XIRR', 'XNPV', 'FVSCHE
 function fixedMatrixExpression(node,depth=0){
     if(node?.kind!=='call'||depth>32)return false;
     if(node.name==='IF')return node.arguments.slice(1).some(arg=>fixedMatrixExpression(arg,depth+1));
-    return node.name==='MUNIT'||matrixFunctions.has(node.name);
+    return node.name==='MUNIT'||node.name==='IFERROR'||node.name==='IFNA'||matrixFunctions.has(node.name);
 }
 const matrixFunctions = new Set(['TRANSPOSE', 'FREQUENCY', 'MDETERM', 'MINVERSE', 'MMULT', 'PROB', 'LINEST', 'LOGEST', 'TREND', 'GROWTH']);
 const databaseAggregates = new Map([
@@ -252,7 +252,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     if (!reuse) for (const [key, formula] of formulas) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
             formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
-            formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','MODE.MULT','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','SHEETSNAME'].includes(formula.ast.name));
+            formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','MODE.MULT','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME'].includes(formula.ast.name));
         const legacy = formula.cell.formula.kind === 'array' && fixedMatrixExpression(formula.ast);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;
@@ -349,7 +349,8 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         }
         const touchedSheets = new Set(options.references.map(([sheet]) => sheet));
         if (!reuse) for (const { item, cell } of formulas.values()) {
-            if (cell.formula.kind === 'dynamicArray' && cell.content?.code === '#SPILL!' && touchedSheets.has(item.sheet.id)) {
+            if (cell.content?.code === '#SPILL!' && touchedSheets.has(item.sheet.id)
+                && dynamicArrays.has(cellKey(item.sheet.id, cell.reference))) {
                 changed.push([item.sheet.id, cell.reference]);
             }
         }
@@ -544,7 +545,9 @@ function readCalculatedCell(key, context) {
     if (result.kind === 'sparse') result = result.first;
     if (result.kind === 'reference')
         result = evaluateCell(result.key, local);
-    if (result.kind === 'blank' && formula.ast?.kind === 'reference')
+    // A blank item in the anchor position has the same numeric result
+    // as a blank follower. It is not an absent calculation cache.
+    if (result.kind === 'blank' && (formula.ast?.kind === 'reference' || context.dynamicArrays.has(key)))
         result = number(0);
     if (result.kind === 'error' && result.code === '#NUM!' && context.state.get(key) === 'visiting') {
         context.results.set(key,result);
@@ -1063,16 +1066,26 @@ function evaluateCall(ast, current, context) {
         if (branch?.kind === 'missing') return number(0);
         return branch ? evaluateAst(branch, current, context) : boolean(false);
     }
-    if (ast.name === 'IFERROR') {
-        const value = evaluateAst(ast.arguments[0] ?? { kind: 'missing' }, current, context);
-        return scalar(value).kind === 'error' ? evaluateAst(ast.arguments[1] ?? { kind: 'text', value: '' }, current, context) : value;
-    }
-    if (ast.name === 'IFNA') {
+    if (ast.name === 'IFERROR' || ast.name === 'IFNA') {
         if (ast.arguments.length !== 2) return error('#VALUE!');
-        const value = evaluateAst(ast.arguments[0], current, context);
-        return scalar(value).kind === 'error' && scalar(value).code === '#N/A'
-            ? evaluateAst(ast.arguments[1], current, context)
-            : value;
+        const traps = value => value.kind === 'error' && (ast.name === 'IFERROR' || value.code === '#N/A');
+        // ECMA-376 Part 1 §18.17.7.148 treats a referenced empty cell
+        // as empty text. An explicitly omitted operand is a zero.
+        const normalize = value => value.kind === 'blank' ? text('') : value;
+        const operand = node => node.kind === 'missing' ? number(0) : evaluateAst(node, current, context);
+        const source = operand(ast.arguments[0]);
+        if (source.kind !== 'array') {
+            const result = traps(source) ? operand(ast.arguments[1]) : source;
+            return result.kind === 'array' ? array(result.rows.map(row=>row.map(normalize))) : normalize(result);
+        }
+        // Evaluate a fallback at most once and only if a matching error exists.
+        let fallback;
+        return array(source.rows.map((line,i) => line.map((value,j) => {
+            if (!traps(value)) return normalize(value);
+            fallback ??= valueRows(operand(ast.arguments[1]));
+            const row = fallback[fallback.length === 1 ? 0 : i];
+            return normalize(row?.[row.length === 1 ? 0 : j] ?? error('#N/A'));
+        })));
     }
     if (ast.name === 'IFS') {
         if (ast.arguments.length < 2 || ast.arguments.length > 254 || ast.arguments.length % 2 !== 0)

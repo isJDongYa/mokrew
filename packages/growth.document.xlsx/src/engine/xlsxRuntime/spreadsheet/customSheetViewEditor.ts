@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customSheetViewEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfReferences } from './cellReference.js';
+import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { parseXlsxCustomSheetViews } from './customSheetView.js';
 import { buildXlsxAutoFilterElement } from './filterEditor.js';
 import { inspectXlsxPackage } from './package.js';
@@ -76,26 +76,25 @@ function buildCustomView(entries, edit, context) {
         ['fitToPage', edit.fitToPage], ['printArea', edit.printArea], ['filter', edit.filter],
         ['showAutoFilter', edit.showAutoFilter], ['hiddenRows', edit.hiddenRows], ['hiddenColumns', edit.hiddenColumns],
         ['state', edit.state], ['filterUnique', edit.filterUnique], ['view', edit.view], ['showRuler', edit.showRuler],
-        ['topLeftCell', edit.topLeftCell ? formatXlsxCellReference(parseXlsxCellReference(edit.topLeftCell)) : undefined],
+        ['topLeftCell', edit.topLeftCell ? viewCell(edit.topLeftCell) : undefined],
     ];
     for (const [name, value] of values)
         setValue(element, name, value);
     if (edit.pane) {
         const pane = ooxmlElement(ooxmlName(context.prefix, 'pane', context.namespaceUri));
         for (const [name, value] of [['xSplit', edit.pane.xSplit], ['ySplit', edit.pane.ySplit],
-            ['topLeftCell', edit.pane.topLeftCell], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
+            ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
             setValue(pane, name, value);
         }
         element.children.push(pane);
     }
     if (edit.selection) {
-        const ranges = edit.selection.ranges ?? ['A1'];
+        const view = worksheetSelection(edit.selection);
         const selection = ooxmlElement(ooxmlName(context.prefix, 'selection', context.namespaceUri));
-        setValue(selection, 'pane', edit.selection.pane);
-        setValue(selection, 'activeCell', edit.selection.activeCell
-            ? formatXlsxCellReference(parseXlsxCellReference(edit.selection.activeCell)) : undefined);
-        setValue(selection, 'activeCellId', edit.selection.activeCellId);
-        setValue(selection, 'sqref', parseXlsxSequenceOfReferences(ranges.join(' ')).join(' '));
+        setValue(selection, 'pane', view.pane);
+        setValue(selection, 'activeCell', view.activeCell);
+        setValue(selection, 'activeCellId', view.activeCellId);
+        setValue(selection, 'sqref', view.ranges.join(' '));
         element.children.push(selection);
     }
     if (edit.rowBreaks)

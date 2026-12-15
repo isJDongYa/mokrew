@@ -6,7 +6,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { parseXlsxLocalCubeDefinitions } from './localCubeModel.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRoot) {
+export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRoot, sheets) {
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships ?? [];
@@ -18,7 +18,13 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
     const webPublishingElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'webPublishing');
     const webPublishing = webPublishingElement ? parseWebPublishing(webPublishingElement) : undefined;
     const customViewsElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookViews');
-    const customWorkbookViews = childOoxmlElements(customViewsElement ?? workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookView').map(parseCustomWorkbookView);
+    const customWorkbookViews = childOoxmlElements(customViewsElement ?? workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookView').map(element => parseCustomWorkbookView(element, sheets));
+    const viewGuids = new Set();
+    for (const view of customWorkbookViews) {
+        const key = view.guid.toUpperCase();
+        if (viewGuids.has(key)) throw new Error(`Duplicate XLSX custom workbook view GUID: ${view.guid}`);
+        viewGuids.add(key);
+    }
     return Object.freeze({
         externalReferences: Object.freeze(externalReferences),
         connections: Object.freeze(connections),
@@ -152,18 +158,25 @@ function parseWebPublishing(element) {
         ...(characterSet ? { characterSet } : {}),
     });
 }
-function parseCustomWorkbookView(element) {
+function parseCustomWorkbookView(element, sheets) {
     const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
     const guid = getOoxmlAttribute(element, undefined, 'guid') ?? '';
     if (!name || !/^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/iu.test(guid)) {
         throw new Error(`XLSX custom workbook view name or GUID is invalid: ${name || '<unnamed>'}`);
     }
+    // ECMA-376 18.2.3 uses a sheetId. The UI, like workbookView.activeTab,
+    // selects by position. A legacy zero without a sheet 0 means the first tab.
+    const id = optionalUnsignedInteger(element, 'activeSheetId');
+    const target = sheets.find(sheet => sheet.sheetId === id) ?? (id === 0 ? sheets[0] : undefined);
+    if (!target) throw new Error(`XLSX custom workbook view ${guid} has an unknown activeSheetId: ${id}`);
     return Object.freeze({
         id: `workbook:custom-view:${encodeURIComponent(guid.toUpperCase())}`,
         name,
         guid,
-        activeSheet: optionalUnsignedInteger(element, 'activeSheetId') ?? 0,
-        includePrintSettings: parseBoolean(element, 'includePrintSettings', false),
+        activeSheet: target.position,
+        width: optionalUnsignedInteger(element, 'windowWidth'),
+        height: optionalUnsignedInteger(element, 'windowHeight'),
+        includePrintSettings: parseBoolean(element, 'includePrintSettings', true),
     });
 }
 function semanticPartRoot(entries, partPath, inspection, localName) {

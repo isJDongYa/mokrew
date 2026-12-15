@@ -1,6 +1,6 @@
 import { diffXlsxPartState, snapshotXlsxPartState } from '../opc/partTrees.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
-import { applyXlsxCopyCellEdit, conditionalFormattingTransfer, dataValidationEdit } from './cellTransferEditor.js';
+import { applyAssociatedCommentTransfer, applyXlsxCopyCellEdit, conditionalFormattingTransfer, dataValidationEdit } from './cellTransferEditor.js';
 import { applyXlsxSetConditionalFormattingRuleEdit } from './conditionalFormattingEditor.js';
 import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit } from './dataValidationEditor.js';
 import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from './mergedCellEditor.js';
@@ -35,7 +35,7 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
   const transfer = xlsxRangeMoveBounds(command);
   const { sourceSheetId,destinationSheetId,source,destination,height,width,axis } = transfer;
   const paste = command.paste ?? 'all';
-  if (!['all','values','formulas','formats','validation','column-widths'].includes(String(paste))) {
+  if (!['all','values','formulas','formats','validation','column-widths','comments'].includes(String(paste))) {
     throw new Error('请选择适用于整行列的粘贴选项。');
   }
   const same = sourceSheetId === destinationSheetId;
@@ -55,6 +55,22 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
   const shift = (address: Address) => formatXlsxCellReference({row:address.row+rowDelta,column:address.column+columnDelta});
   const shiftRange = ({start,end}: Rectangle) => rangeText({start:{row:start.row+rowDelta,column:start.column+columnDelta},
     end:{row:end.row+rowDelta,column:end.column+columnDelta}});
+  if (paste==='comments') {
+    if (target.protection?.sheet && target.protection.objects!==false)
+      throw new Error('工作表受保护，无法复制批注。');
+    // Use the existing native transfer for VML notes and threaded comments. Its two
+    // immutable worksheet snapshots preserve the original source during overlaps.
+    const notes=new Set<string>();
+    for(const item of [...origin.comments,...origin.reviewConversations]){
+      if(contains(source,parseXlsxCellReference(item.reference)))notes.add(item.reference);
+    }
+    if(notes.size>1000)throw new RangeError('单次最多复制 1000 条批注。');
+    for(const sourceCell of notes){
+      applyAssociatedCommentTransfer(entries,{kind:'copy',paste:'all',sourceSheetId,destinationSheetId,sourceCell,
+        destinationCell:shift(parseXlsxCellReference(sourceCell))},origin,target);
+    }
+    return diffXlsxPartState(before,entries);
+  }
   if (paste==='column-widths') {
     if (axis!=='column') throw new Error('仅列宽粘贴需要整列作为源范围。');
     copyAxisProperties(entries,origin,target,transfer,paste);

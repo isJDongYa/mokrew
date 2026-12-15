@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationChain.mjs
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
+import { opcPartComparisonKey } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -99,10 +100,14 @@ function deleteCalculationChainPart(entries) {
     if (inspection.parts.calcChain) {
         entries.delete(inspection.parts.calcChain);
         changed.add(inspection.parts.calcChain);
+        // A scalar edit invalidates the calculation chain only. OPC allows
+        // unused defaults, including ones authored by other producers.
+        const key = opcPartComparisonKey(inspection.parts.calcChain);
+        const declared = Object.keys(packageModel.contentTypes.overrides)
+            .find(part => opcPartComparisonKey(part.slice(1)) === key);
+        if (declared && updateOoxmlContentTypes(entries, { overrides: { [declared]: null } }, xlsxPartDrafts(entries)).changed)
+            changed.add('[Content_Types].xml');
     }
-    const receipt = updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
-    if (receipt.changed)
-        changed.add('[Content_Types].xml');
     return Object.freeze([...changed].sort());
 }
 function allocateCalculationChainPath(entries, workbookPart) {

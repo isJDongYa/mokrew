@@ -6,6 +6,7 @@ import { retainXlsxRuleIdentities } from './rangeMoveRules.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
+import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { compactXlsxCellMetadata } from './metadataEditor.js';
 import { parseXlsxMetadataModel } from './metadata.js';
 import { inspectXlsxPackage } from './package.js';
@@ -345,17 +346,20 @@ function rewriteCustomSheetViewAnchors(root, spreadsheetNamespace, edit) {
         const selection = childOoxmlElements(view, spreadsheetNamespace, 'selection')[0];
         if (selection) {
             const rawRanges = getOoxmlAttribute(selection, undefined, 'sqref') ?? 'A1';
-            let ranges = transformSequenceOfReferences(rawRanges, edit);
+            const original = worksheetSelection({
+                activeCell: getOoxmlAttribute(selection, undefined, 'activeCell'),
+                activeCellId: Number(getOoxmlAttribute(selection, undefined, 'activeCellId') ?? '0'),
+                ranges: rawRanges.trim().split(/\s+/u),
+            }, true);
+            let ranges = transformSequenceOfReferences(original.ranges.join(' '), edit);
             if (ranges.length === 0)
                 ranges = ['A1'];
             setOoxmlAttribute(selection, ooxmlName('', 'sqref', ''), ranges.join(' '));
-            const oldActiveId = Number(getOoxmlAttribute(selection, undefined, 'activeCellId') ?? '0');
-            const activeId = Number.isSafeInteger(oldActiveId) ? Math.min(Math.max(0, oldActiveId), ranges.length - 1) : 0;
-            setOoxmlAttribute(selection, ooxmlName('', 'activeCellId', ''), String(activeId));
-            const rawActive = getOoxmlAttribute(selection, undefined, 'activeCell') ?? 'A1';
-            const transformedActive = transformAnchorReference(rawActive, edit);
-            const fallback = parseXlsxCellRangeReference(ranges[activeId]).startCell;
-            setOoxmlAttribute(selection, ooxmlName('', 'activeCell', ''), transformedActive?.startCell ?? fallback);
+            const transformed = transformAnchorReference(original.activeCell, edit);
+            const fallback = parseXlsxCellRangeReference(ranges[Math.min(original.activeCellId, ranges.length - 1)]).startCell;
+            const next = worksheetSelection({ ranges, activeCell: transformed?.startCell ?? fallback });
+            setOoxmlAttribute(selection, ooxmlName('', 'activeCellId', ''), String(next.activeCellId));
+            setOoxmlAttribute(selection, ooxmlName('', 'activeCell', ''), next.activeCell);
         }
         rewritePageBreaks(view, spreadsheetNamespace, edit);
         rewriteWorksheetFilterAnchors(view, spreadsheetNamespace, edit);
@@ -365,7 +369,7 @@ function rewriteOptionalCellAttribute(element, attribute, edit) {
     const value = getOoxmlAttribute(element, undefined, attribute);
     if (value === undefined)
         return;
-    const transformed = transformAnchorReference(value, edit);
+    const transformed = transformAnchorReference(viewCell(value), edit);
     setOoxmlAttribute(element, ooxmlName('', attribute, ''), transformed?.startCell);
 }
 function rewriteWorksheetFilterAnchors(root, spreadsheetNamespace, edit) {

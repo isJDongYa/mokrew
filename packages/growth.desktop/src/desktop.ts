@@ -1,3 +1,4 @@
+import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
 import {installSheetWindows} from './sheet-windows.js';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
@@ -212,6 +213,14 @@ async function launch(): Promise<void> {
         else reject(new Error(reason || 'Unable to print the selected pages.'));
       }));
     } finally { printing = false }
+  });
+  ipcMain.handle('mokrew/save-sheet-pictures',async(event,input:unknown)=>{
+    const owner=authorize(event);
+    const files=checkPictureExport(input);
+    const {canceled,filePaths}=await dialog.showOpenDialog(owner,{properties:['openDirectory','createDirectory'],
+      message:'导出 '+files.length+' 个文件，保留已有文件'});
+    if(canceled||!filePaths[0])return;
+    return savePictureFiles(filePaths[0],files);
   });
   ipcMain.handle('mokrew/word-print-pdf', async event => {
     const owner = authorize(event);

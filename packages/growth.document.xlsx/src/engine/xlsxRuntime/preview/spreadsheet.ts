@@ -4,6 +4,7 @@ import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/
 import { inspectXlsxPackage } from '../spreadsheet/package.js';
 import { parseXlsxSharedStringTable } from '../spreadsheet/sharedStrings.js';
 import { parseXlsxWorkbookModel } from '../spreadsheet/workbookModel.js';
+import { parseXlsxPageSetup, parseXlsxPageMargins, parseXlsxHeaderFooter } from '../spreadsheet/worksheetPrint.js';
 import { parseXlsxWorksheetModel, } from '../spreadsheet/worksheetModel.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, resolveDifferentialFont, resolveFont,
@@ -83,6 +84,17 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
                 readXmlPart: parsed.readXmlPart,
                 advancedData: workbookModel.advancedData,
             });
+        if (workbookSheet?.kind === 'chartSheet' && source) {
+            const pageSetup = parseXlsxPageSetup(entries, firstOoxmlElement(source, namespace, 'pageSetup'), {
+                chartSheet: true, worksheetPart: workbookSheet.partPath,
+                relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
+                documentRelationshipNamespace: inspection.profile.documentRelationships,
+            });
+            const margins = parseXlsxPageMargins(firstOoxmlElement(source, namespace, 'pageMargins'));
+            const headerFooter = parseXlsxHeaderFooter(firstOoxmlElement(source, namespace, 'headerFooter'), namespace);
+            if (pageSetup || margins || headerFooter)
+                projected.printSettings = { pageSetup, margins, headerFooter };
+        }
         sheetResources.set(projected, paths);
         return [projected];
     });
