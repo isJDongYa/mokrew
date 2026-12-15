@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { versionOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
+import { approvalTargetLabel } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/cmd-syntax.js';
 import { inspectNativeRisk, inspectShellCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/shell-risk.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
@@ -305,6 +306,7 @@ test('interactive terminals share command policy, keep their shell, and page com
   const permission = await f.pending(request);
   assert.equal(permission.once, true);
   assert.match(permission.targets[0].label, /shell-parser-witness/u);
+  assert.equal(permission.targets[0].diagnostic.kind, 'syntax');
   await f.decide(permission, 'allow');
   const approved = firstResult(await f.finish(request));
   assert.equal(approved.value?.status, 'exited', approved.text);
@@ -459,6 +461,62 @@ test('read-only Agent uses one checked terminal command entry', { timeout: 120_0
   assert.equal(f.approvals().length, 0);
 });
 
+test('terminal diagnostics and checked scripts survive actual shell selection, PTY dispatch, and approval',
+  { timeout: 120_000, skip: process.platform === 'win32' }, async t => {
+  const f = await fixture(t, undefined, 'desktop');
+  const workspace = await f.workspace('Shell 语法验收');
+  const read = await f.session(workspace, 'read-only', 'Selected shell');
+  const approval = await f.session(workspace, 'approval', 'Approval details');
+  const invoke = async (owner, command) => firstResult(await f.finish(await f.send(owner, 'terminal_run', { command })));
+  writeFileSync(join(workspace.path, 'a b.txt'), '第一行\n第二行\n');
+  const select = async path => {
+    await f.entry('environment.register', { kind: 'shell', path });
+    await f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
+  };
+  await select('/bin/sh');
+  const glob = "printf '%s\\n' ./[[:alpha:]]*.txt";
+  assert.equal((await invoke(read, glob)).value.stdout, './a b.txt\n');
+  const input = "cat <<'END' | while IFS= read -r line; do printf '<%s>\\n' \"$line\"; done\n中文\n$HOME literal\nEND";
+  assert.equal((await invoke(approval, input)).value.stdout, '<中文>\n<$HOME literal>\n');
+  const noMatch = "printf '%s\\n' ./*.missing";
+  assert.equal((await invoke(read, noMatch)).value.stdout, './*.missing\n');
+  if (existsSync('/bin/zsh')) {
+    await select('/bin/zsh');
+    const failure = await invoke(read, noMatch);
+    assert.equal(failure.ok, false);
+    assert.equal(failure.value.code, 1);
+    assert.match(failure.value.stderr, /no matches found/u);
+    const terminal = await f.entry('terminal.start', { session: read.id });
+    const command = 'for file in ./*.txt; do [[ -f "$file" ]] && head -n 1 "$file"; done';
+    const run = await f.send(read, 'internal_terminal_run', { id: terminal.id, command, waitMs: 5000 });
+    const result = firstResult(await f.finish(run));
+    assert.equal(result.ok, true, result.text);
+    assert.equal(result.text.trim(), '第一行');
+  }
+  const source = 'echo "中文第一行 🎉"\n"$cmd"\npwd\npwd';
+  assert.match((await invoke(read, source)).text, /第 2 行.*动态指定/u);
+  const dynamic = await f.send(approval, 'terminal_run', { command: source });
+  const warning = await f.pending(dynamic);
+  assert.equal(warning.once, true);
+  assert.equal(warning.targets[0].diagnostic.line, 2);
+  assert.match(approvalTargetLabel(warning.targets[0]), /^第 2 行.*动态指定/u);
+  await f.decide(warning, 'deny');
+  await f.finish(dynamic);
+  const script = 'echo "不应执行"\nsort -o result.txt "a b.txt"';
+  const denied = await invoke(read, script);
+  assert.equal(denied.value, undefined);
+  assert.doesNotMatch(denied.text, /不应执行/u);
+  assert.match(denied.text, /第 2 行.*-o.*写入文件/u);
+  const write = await f.send(approval, 'terminal_run', { command: script });
+  const request = await f.pending(write);
+  assert.equal(request.targets[0].label, workspace.path + '\n' + script);
+  assert.deepEqual(request.targets[0].diagnostic, { kind: 'write', message: '选项 -o 会写入文件', line: 2 });
+  await f.decide(request, 'deny', 'operation', 'session');
+  await f.finish(write);
+  assert.equal(existsSync(join(workspace.path, 'result.txt')), false);
+  assert.equal(f.approvals().length, 0);
+});
+
 test('terminal risk checks recognize commands inside compound input and inspect known wrappers', () => {
   const blocked = [
     'rm -fr fixture', 'rm --force --recursive fixture', 'rm -r -f fixture',
@@ -559,8 +617,19 @@ test('native terminal runs Agent commands with the selected CMD or PowerShell', 
     }
     const gitWrite = await run(read, 'git diff --output=forbidden.txt | ' + gitOutput);
     assert.match(gitWrite.text, /只读模式拦截命令.*--output/u);
+    const redirect = (cmd ? 'echo 中文第一行\r\necho second' : 'Write-Output 中文第一行\nWrite-Output second') + ' > forbidden.txt';
+    const attempt = await f.send(approval, 'terminal_run', { command: redirect });
+    const confirmation = await f.pending(attempt);
+    assert.equal(confirmation.targets[0].diagnostic.kind, 'write');
+    assert.equal(confirmation.targets[0].diagnostic.line, 2);
+    await f.decide(confirmation, 'deny', 'operation', 'session');
+    await f.finish(attempt);
     assert.equal(existsSync(join(workspace.path, 'forbidden.txt')), false);
     if (!cmd) {
+      const malformed = await run(read, 'Write-Output 中文第一行\nWrite-Output "missing');
+      assert.match(malformed.text, /第 2 行.*PowerShell 语法有误/u);
+      const expanded = await run(read, 'Write-Output 中文第一行\nWrite-Output $env:HOME');
+      assert.match(expanded.text, /第 2 行.*动态表达式/u);
       const parameters = await run(full, 'param([string]$Label = "原始参数")\nWrite-Output $Label');
       assert.equal(parameters.ok, true, parameters.text);
       assert.equal(parameters.value.stdout.trim(), '原始参数');
@@ -630,6 +699,8 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   assert.equal(f.approvals().length, 0);
   const writable = await f.send(session, 'terminal_run', { command: 'sort -n --output=output.txt numbers.txt' });
   const sortPermission = await f.pending(writable);
+  assert.equal(sortPermission.targets[0].diagnostic.kind, 'write');
+  assert.match(approvalTargetLabel(sortPermission.targets[0]), /第 1 行.*--output.*写入文件/u);
   assert.equal(existsSync(join(workspace.path, 'output.txt')), false);
   await f.decide(sortPermission, 'allow', 'operation', 'session');
   assert.equal(firstResult(await f.finish(writable)).ok, true);
@@ -651,6 +722,8 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   const sent = await f.send(session, 'terminal_run', { command: script });
   const pending = await f.pending(sent);
   assert.equal(pending.targets[0].label, workspace.path + '\n' + script);
+  assert.equal(pending.targets[0].diagnostic.line, 4);
+  assert.equal(pending.targets[0].diagnostic.kind, 'write');
   assert.equal(existsSync(output), false);
   await f.decide(pending, 'allow', 'operation', 'session');
   assert.equal(firstResult(await f.finish(sent)).value.stdout, '<two words>\n<three>\n');
@@ -668,7 +741,8 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   const riskyRequest = await f.send(full, 'terminal_run', { command: riskyCommand });
   const riskyApproval = await f.pending(riskyRequest);
   assert.equal(riskyApproval.once, true);
-  assert.match(riskyApproval.targets[0].label, /递归或强制删除/u);
+  assert.equal(riskyApproval.targets[0].diagnostic.kind, 'risk');
+  assert.match(approvalTargetLabel(riskyApproval.targets[0]), /递归或强制删除/u);
   assert.ok(riskyApproval.targets[0].label.endsWith(workspace.path + '\n' + riskyCommand));
   assert.equal(existsSync(discard), true);
   await f.entry('session.permissionMode', { id: full.id, mode: 'approval' });
@@ -717,6 +791,7 @@ test('repository checks precede all pipeline execution and a pending grant stays
   const sent = await call(approval, command);
   const target = await f.pending(sent);
   assert.equal(target.targets[0].label, workspace.path + '\n' + command);
+  assert.match(approvalTargetLabel(target.targets[0]), /第 2 行.*外部过滤器/u);
   assert.equal((await f.entry('message.receipt', { requestId: sent.requestId })).turn.status, 'waiting');
   git('config', '--unset', 'filter.fixture.clean');
   await f.decide(target, 'allow', 'operation', 'session');
@@ -767,7 +842,7 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
     ['Git', checkedGit + ' rev-list --count HEAD', /^1$/mu],
     ['Git', checkedGit + ' ls-tree --name-only HEAD', /^sample\.txt$/mu],
     ['Git', checkedGit + ' cat-file -p HEAD:sample.txt', /^mokrew terminal coverage$/mu],
-    ['Git', checkedGit + ' branch --list coverage-*', /\* coverage-fixture/u],
+    ['Git', checkedGit + ' branch --list "coverage-*"', /\* coverage-fixture/u],
     ['Git', checkedGit + ' stash list', /^$/u],
     ['Git', checkedGit + ' worktree list --porcelain', /branch refs\/heads\/coverage-fixture/u],
     ['Git', checkedGit + ' branch unexpected-branch', denied],

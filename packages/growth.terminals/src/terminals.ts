@@ -74,7 +74,7 @@ function commandOutput(stdout: CapturedText, stderr: CapturedText, exit: Command
 const text = { type: 'string' };
 const integer = { type: 'integer' };
 const commandFields = {
-  command: { ...text, description: '当前目标 Shell 的完整命令，支持管道、条件链和多行命令。' },
+  command: { ...text, description: '当前目标 Shell 的完整命令，支持管道、条件链和多行命令。文件名通配符由 Shell 展开，传给 Git 或 rg 的匹配模式请加引号。' },
   cwd: { ...text, description: '单次命令工作目录。默认采用终端的当前目录或会话工作区。' },
   timeoutMs: { ...integer, minimum: 1, maximum: 2_147_483_647 },
 };

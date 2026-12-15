@@ -186,12 +186,26 @@ export interface ToolResult {
   outputFiles?: ToolOutputFile[];
   page?: TextPage;
 }
+export interface CommandDiagnostic {
+  kind: 'syntax' | 'unsupported' | 'dynamic' | 'write' | 'risk';
+  message: string;
+  line?: number;
+}
+export function commandDiagnosticText({ line, message }: CommandDiagnostic): string {
+  return line ? '第 ' + line + ' 行 ' + message : message;
+}
 export interface ApprovalTarget {
   kind: 'file' | 'directory' | 'operation';
   value: string;
   label?: string;
+  /** Explanation of the command check, independent of the capability and its identity. */
+  diagnostic?: CommandDiagnostic;
   /** An operation capability shared by multiple tools. */
   capability?: 'browser.tab' | 'computer.control';
+}
+export function approvalTargetLabel(target: ApprovalTarget, fallback = target.value): string {
+  const label = target.label ?? fallback;
+  return target.diagnostic ? commandDiagnosticText(target.diagnostic) + '\n' + label : label;
 }
 export interface ApprovalRule {
   id: string;

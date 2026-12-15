@@ -1,5 +1,6 @@
 import { approvalDecision, approvalLabels, approvalOptions, pendingApproval } from '@mokrew/workbench/session-ui';
 import type { ApprovalTarget, Session, ToolAuthorization, ToolCall, Turn } from '@mokrew/contracts/schema';
+import { approvalTargetLabel } from '@mokrew/contracts/schema';
 import { approvalCapability, describeTool } from './conversation-tools.js';
 import { button, element, icon } from './dom.js';
 import type { Workbench } from './web.js';
@@ -56,7 +57,7 @@ export function createApprovalCard(app: Workbench) {
     const authorized = target.value === 'directory' ? request.directoryTargets ?? request.targets : request.targets;
     const description = describeTool(app, active.session, active.call);
     paths.replaceChildren(...authorized.map((entry, index) => {
-      const label = entry.label ?? (entry.kind === 'operation' ? index === 0 ? description.target : '' : entry.value);
+      const label = approvalTargetLabel(entry, entry.kind === 'operation' ? index === 0 ? description.target : '' : entry.value);
       return element('div', 'session-approval-target', label);
     }).filter(row => row.textContent));
   }

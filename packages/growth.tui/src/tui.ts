@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
-import { canAssociateWorkspace, checkingGoal, errorText, resumableTurn } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, checkingGoal, commandDiagnosticText, errorText, resumableTurn } from '@mokrew/contracts/schema';
 import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
@@ -604,7 +604,10 @@ class Tui {
     const layer = this.layer(title, () => [
       ...(capability ? [{ id: 'coverage', label: this.tr(capability[1]), disabled: true, use() {} }] : []),
       ...(target === 'directory' ? pending.request.directoryTargets ?? pending.request.targets : pending.request.targets)
-        .map((entry, i) => ({ id: 'target:' + i, label: entry.label ?? entry.value, disabled: true, use() {} })),
+        .flatMap((entry, i) => [
+          ...(entry.diagnostic ? [{ id: 'reason:' + i, label: commandDiagnosticText(entry.diagnostic), disabled: true, use() {} }] : []),
+          { id: 'target:' + i, label: entry.label ?? entry.value, disabled: true, use() {} },
+        ]),
       ...(!pending.request.once ? [
         { id: 'targetKind', label: this.tr(labels[target]) + ' ▾', close: false, use: () => this.menu(this.tr('approvalTarget'),
           targets.map(kind => ({ id: kind, label: this.tr(labels[kind]), use: () => { target = kind } })), target, 'targetKind') },

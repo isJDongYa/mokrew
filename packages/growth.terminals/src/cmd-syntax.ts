@@ -43,8 +43,8 @@ function commandWords(words: string[]): string[] {
 export function parseCmd(source: string): NativeShellSyntax {
   const calls: NativeCall[] = [];
   const writes: NativeShellSyntax['writes'] = [];
-  let uncertainty: string | undefined;
-  let checkedStructure = true;
+  let uncertainty: NativeShellSyntax['uncertainty'];
+  let unsupported: NativeShellSyntax['unsupported'];
   let compound = false;
   let line = 1;
   let quoted = false;
@@ -56,6 +56,10 @@ export function parseCmd(source: string): NativeShellSyntax {
   let headEnd = 0;
   let callLine = 1;
   let redirect: '<' | '>' | undefined;
+  let pendingConnector = 0;
+  let quoteLine = 0;
+  const unsupportedAt = (message: string, at = line) => unsupported ??= { kind: 'unsupported', message, line: at };
+  const syntaxError = (message: string, at = line) => uncertainty ??= { kind: 'syntax', message, line: at };
 
   function finishWord(end: number): void {
     if (tokenStart < 0) return;
@@ -72,35 +76,37 @@ export function parseCmd(source: string): NativeShellSyntax {
 
   function finishCall(end: number): void {
     finishWord(end);
-    if (redirect) { uncertainty ??= 'CMD 重定向缺少目标'; redirect = undefined; }
+    if (redirect) { syntaxError('CMD 重定向缺少目标'); redirect = undefined; }
     if (!words.length) return;
+    pendingConnector = 0;
     const first = commandName(words[0]!);
-    if (['if', 'for', 'else'].includes(first) || words[0]!.startsWith('@')) checkedStructure = false;
+    if (['if', 'for', 'else'].includes(first) || words[0]!.startsWith('@')) unsupportedAt('CMD 控制语句需要授权', callLine);
     if (first !== 'rem' && !first.startsWith('::')) calls.push({
       words: commandWords(words),
       start: callStart, headEnd, end, line: callLine,
     });
-    else checkedStructure = false;
+    else unsupportedAt('CMD 注释或标签需要授权', callLine);
     words = [];
   }
 
   for (let index = 0; index < source.length; index += 1) {
     const char = source[index]!;
-    if (char === '%') uncertainty ??= 'CMD 命令含有变量展开';
+    if (char === '%') uncertainty ??= { kind: 'dynamic', message: 'CMD 命令含有变量展开', line };
     if (char === '"') {
       if (tokenStart < 0) tokenStart = index;
+      if (!quoted) quoteLine = line;
       quoted = !quoted;
     } else if (!quoted && char === '^') {
-      checkedStructure = false;
+      unsupportedAt('CMD 转义或续行需要授权');
       if (tokenStart < 0) tokenStart = index;
       const escaped = source[++index];
       if (escaped === '\r' && source[index + 1] === '\n') index += 1;
       if (escaped === '\r' || escaped === '\n') line += 1;
-      else if (escaped === undefined) uncertainty ??= 'CMD 转义缺少后续字符';
+      else if (escaped === undefined) syntaxError('CMD 转义缺少后续字符');
       else word += escaped;
     } else if (!quoted && (char === '>' || char === '<')) {
       finishWord(index);
-      checkedStructure = false;
+      unsupportedAt('CMD 文件描述符或输入重定向需要授权');
       compound = true;
       redirect = char;
       if (source[index + 1] === char) index += 1;
@@ -112,23 +118,32 @@ export function parseCmd(source: string): NativeShellSyntax {
       char === '(' && (!words.length && tokenStart < 0 || /^(?:if|for|else)$/iu.test(commandName(words[0] ?? ''))) ||
       char === ')' && groupDepth > 0)) {
       finishCall(index);
+      if (char === '|' || char === '&' && source[index + 1] === '&') {
+        pendingConnector = line;
+        if (source[index + 1] === char) index += 1;
+      }
       if (char === '(' || char === ')') {
         groupDepth += char === '(' ? 1 : -1;
-        checkedStructure = false;
+        unsupportedAt('CMD 命令块需要授权');
       }
-      if (char === '\n') line += 1;
+      if (char === '\n' || char === '\r' && source[index + 1] !== '\n') line += 1;
       if (char !== '\r' && char !== '\n') compound = true;
     } else if (!quoted && (/[ \t]/u.test(char) || !words.length && /[;,=\v\f\xff]/u.test(char) ||
       /^(?:rd|rmdir|del|erase)$/iu.test(commandName(words[0] ?? '')) && /[;,\v\f\xff]/u.test(char))) {
       finishWord(index);
     } else {
       if (tokenStart < 0) tokenStart = index;
-      if (char === '\r' || char === '\n') uncertainty ??= 'CMD 引号内含换行';
+      if (char === '\r' || char === '\n') {
+        syntaxError('CMD 引号内含换行');
+        if (char === '\n' || source[index + 1] !== '\n') line += 1;
+      }
       word += char;
     }
   }
   finishCall(source.length);
-  if (quoted) uncertainty ??= 'CMD 引号未闭合';
-  if (groupDepth) uncertainty ??= 'CMD 命令块未闭合';
-  return { calls, writes, checkedStructure: checkedStructure && !uncertainty, singleCommand: !compound && calls.length === 1, uncertainty };
+  if (quoted) syntaxError('CMD 引号未闭合', quoteLine);
+  if (groupDepth) syntaxError('CMD 命令块未闭合');
+  if (pendingConnector) syntaxError('CMD 连接符缺少后续命令', pendingConnector);
+  return { calls, writes, checkedStructure: !unsupported && !uncertainty, singleCommand: !compound && calls.length === 1,
+    uncertainty, unsupported };
 }

@@ -5,7 +5,7 @@ import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import type { PathListing } from '@mokrew/contracts/paths';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { checkingGoal, named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
+import { approvalTargetLabel, checkingGoal, named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
 import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
 import { say, thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted } from '@mokrew/tree/transport';
@@ -660,7 +660,7 @@ export const commands = [
   command('approval pending', '', '列出当前会话待处理的授权', noArgs, context => {
     context.needSession();
     const entries = context.numbered('pending:' + requirePage(context), pendingApprovals(context.session));
-    return list(entries, item => item.tool + '  ' + item.targets.map(target => target.label ?? target.value).join(' · '), '当前会话没有待授权请求');
+    return list(entries, item => item.tool + '  ' + item.targets.map(target => approvalTargetLabel(target)).join(' · '), '当前会话没有待授权请求');
   }),
   command('approval allow', '<ID|序号>', '批准当前会话的授权请求', one, (context, input) => decide(context, input, 'allow'),
     [option('target', '保存到当前会话的授权目标', 'file|directory|operation')]),

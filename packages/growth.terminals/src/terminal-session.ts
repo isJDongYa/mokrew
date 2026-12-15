@@ -32,9 +32,8 @@ export class TerminalSession {
   readonly exitWaiters = new Set<() => void>();
   private readonly readyWaiters = new Set<() => void>();
   private remainder = '';
-  private ready = false;
+  private prompt: 'waiting' | 'ready' | 'editing' | 'invalid' = 'waiting';
   private initialized = false;
-  private awaitingPrompt = true;
   private data = '';
   private offset = 0;
   private job?: Run;
@@ -53,7 +52,7 @@ export class TerminalSession {
     shell.pty.onData(data => this.consume(data));
     shell.pty.onExit(({ exitCode, signal }) => {
       this.ownExit = { code: exitCode, signal: signal ?? null };
-      this.ready = false;
+      this.prompt = 'invalid';
       if (this.remainder) this.output(this.remainder);
       this.remainder = '';
       if (this.job) this.finish(this.job, 'uncertain');
@@ -66,7 +65,7 @@ export class TerminalSession {
 
   get active(): boolean { return this.ownExit === undefined }
   get working(): boolean { return Boolean(this.job) }
-  get idle(): boolean { return this.active && this.ready && !this.job }
+  get idle(): boolean { return this.active && this.prompt === 'ready' && !this.job }
   get pid(): number { return this.shell.pty.pid }
   get columns(): number { return this.shell.pty.cols }
   get rows(): number { return this.shell.pty.rows }
@@ -81,7 +80,7 @@ export class TerminalSession {
   transcript() { return { ...this.describe(), data: this.data } }
 
   async waitUntilReady(signal: AbortSignal): Promise<void> {
-    if (this.awaitingPrompt && !this.idle && !this.job && this.active) {
+    if (this.prompt === 'waiting' && !this.job && this.active) {
       let wake!: () => void;
       const ready = new Promise<void>(resolve => { wake = resolve; this.readyWaiters.add(resolve) });
       try { await Promise.race([ready, delay(4500, undefined, { signal, ref: false })]) }
@@ -103,8 +102,7 @@ export class TerminalSession {
     this.runs.set(id, run);
     if (this.runs.size > 128) this.runs.delete(this.runs.keys().next().value!);
     this.job = run;
-    this.ready = false;
-    this.awaitingPrompt = true;
+    this.prompt = 'waiting';
     this.revision++;
     try {
       run.cancelTicket = this.shell.run(id, launch, cwd, source, !options.readOnly);
@@ -164,8 +162,8 @@ export class TerminalSession {
     if (!this.active) throw new Error('终端进程已经结束');
     if (this.job?.status === 'starting') throw new Error('终端正在交接前台任务');
     if (!this.job) {
-      this.ready = false;
-      this.awaitingPrompt = /[\r\n\x03]/u.test(input);
+      // A paste can submit one line while leaving the next one under edit.
+      this.prompt = /[\r\n\x03]$/u.test(input) ? 'waiting' : 'editing';
       this.revision++;
     }
     this.shell.pty.write(input);
@@ -184,7 +182,7 @@ export class TerminalSession {
       this.job.interruption = reason;
       if (this.job.status === 'starting') this.job.cancelTicket?.();
     }
-    this.awaitingPrompt = true;
+    this.prompt = 'waiting';
     this.shell.pty.write('\x03');
     this.changed();
   }
@@ -245,11 +243,12 @@ export class TerminalSession {
       try {
         if (!isAbsolute(path)) throw new Error('无效的终端目录');
         this.cwd = this.directory(path);
-        this.ready = true;
-      } catch { this.ready = false }
+        // The shell emits its prompt after the job's exit frame. A user may already
+        // have typed into the PTY by the time that older prompt is delivered.
+        if (this.prompt !== 'editing') this.prompt = 'ready';
+      } catch { this.prompt = 'invalid' }
       this.revision++;
       this.initialized = true;
-      this.awaitingPrompt = false;
       for (const waiter of this.readyWaiters) waiter();
       return;
     }

@@ -2,9 +2,10 @@ import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { ShellKind, ShellLaunch } from '@mokrew/contracts/programs';
-import { checkedGit } from './read-commands.js';
+import { checkedGit, uncheckedProgram } from './read-commands.js';
 import type { NativeCall, NativeShellSyntax } from './native-shell-syntax.js';
-import { gitDefaults, gitFlags } from './shell-policy.js';
+import { gitDefaults, gitFlags, languageEnvironment, systemRoots } from './shell-policy.js';
+import { diagnostic, ShellIssue } from './shell-diagnostic.js';
 import { windowsGitRoots } from './windows-git.js';
 
 const management = 'Microsoft.PowerShell.Management';
@@ -52,12 +53,13 @@ function psQualifiedName(name: string): string | undefined {
   return module + '\\' + cmdlet;
 }
 
-function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeCommand'], args: string[], cwd: string, compound: boolean): ShellLaunch {
+function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeCommand'], args: string[], cwd: string, compound: boolean,
+  environment: ShellLaunch['env']): ShellLaunch {
   const { global, invocation, safeguards, worktree } = checkedGit(args.map(value =>
     ({ value, script: value, glob: false, mayBeOption: false })));
   const roots = process.platform === 'win32'
     ? windowsGitRoots().map(root => join(root, 'cmd', 'git.exe'))
-    : ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'];
+    : systemRoots(environment, ['/usr/bin', '/opt/homebrew/bin', '/usr/local/bin']).map(root => join(root, 'git'));
   const path = roots.find(candidate => {
     try { return files.statSync(candidate).isFile() } catch { return false }
   });
@@ -66,7 +68,7 @@ function nativeGit(files: FileEnvironment, probe: ProcessEnvironment['probeComma
     HOME: homedir(), USERPROFILE: process.env.USERPROFILE, SystemRoot: process.env.SystemRoot,
     PATH: [dirname(path), ...(process.platform === 'win32'
       ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')] : ['/usr/bin', '/bin'])].join(delimiter),
-    LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',
+    ...languageEnvironment(environment), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
   };
   const globalArgs = global.map(arg => arg.value);
@@ -100,12 +102,23 @@ function nativeInvocation(kind: 'cmd' | 'powershell', path: string, args: string
 
 export function checkNativeShell(files: FileEnvironment, probe: ProcessEnvironment['probeCommand'],
   kind: 'cmd' | 'powershell', syntax: NativeShellSyntax, source: string, cwd: string,
-  buildCommand: (command: string) => ShellLaunch): ShellLaunch {
-  if (!syntax.checkedStructure || !syntax.calls.length || syntax.writes.length) throw new Error('当前 Shell 结构未确认为只读');
+  buildCommand: (command: string) => ShellLaunch, environment: ShellLaunch['env']): ShellLaunch {
+  const issue = syntax.uncertainty ?? syntax.unsupported;
+  const write = syntax.writes[0];
+  if (write) throw new ShellIssue('write', '输出重定向到 ' + (write.path ?? '动态路径') + ' 需要授权', write.line);
+  if (issue) throw new ShellIssue(issue.kind, issue.message, issue.line);
+  if (!syntax.checkedStructure || !syntax.calls.length) throw new Error('当前 Shell 结构未确认为只读');
+  function git(args: string[], line: number, compound: boolean) {
+    try { return nativeGit(files, probe, args, cwd, compound, environment) }
+    catch (error) {
+      const failure = diagnostic(error, line);
+      throw new ShellIssue(failure.kind, failure.message, failure.line);
+    }
+  }
   const [first] = syntax.calls;
   if (syntax.singleCommand && first && isGit(first)) {
     const args = first.words.slice(1);
-    if (args.every((word): word is string => word !== null)) return nativeGit(files, probe, args, cwd, false);
+    if (args.every((word): word is string => word !== null)) return git(args, first.line, false);
   }
   if (syntax.calls.some(isGit) && syntax.calls.some(call => changesDirectory(kind, call.words[0] ?? ''))) {
     throw new Error('请用 git -C 指定 Git 目录，或授权执行带目录切换的组合命令');
@@ -114,18 +127,18 @@ export function checkNativeShell(files: FileEnvironment, probe: ProcessEnvironme
   let gitEnv: NodeJS.ProcessEnv | undefined;
   for (const call of [...syntax.calls].sort((a, b) => b.start - a.start)) {
     const [program, ...args] = call.words;
-    if (!program || !args.every((arg): arg is string => arg !== null)) throw new Error('第 ' + call.line + ' 行参数无法确认为静态值');
+    if (!program || !args.every((arg): arg is string => arg !== null)) throw new ShellIssue('dynamic', '参数无法确认为静态值', call.line);
     if (isGit(call)) {
-      const git = nativeGit(files, probe, args, cwd, true);
-      gitEnv = Object.fromEntries(Object.entries(git.env).filter(([name]) => name.startsWith('GIT_')));
-      script = script.slice(0, call.start) + nativeInvocation(kind, git.path, git.args) + script.slice(call.end);
+      const plan = git(args, call.line, true);
+      gitEnv = Object.fromEntries(Object.entries(plan.env).filter(([name]) => name.startsWith('GIT_')));
+      script = script.slice(0, call.start) + nativeInvocation(kind, plan.path, plan.args) + script.slice(call.end);
       continue;
     }
     const name = program.toLowerCase();
     const cmdlet = kind === 'powershell' ? psQualifiedName(program) : undefined;
     if (cmdlet) {
       if (args.some(arg => /^(?:[a-z][\w-]{1,}:|[^\\]+::)/iu.test(arg ?? ''))) {
-        throw new Error('第 ' + call.line + ' 行包含需要授权的 PowerShell 提供程序路径');
+        throw new ShellIssue('unsupported', 'PowerShell 提供程序路径需要授权', call.line);
       }
       script = script.slice(0, call.start) + cmdlet + script.slice(call.headEnd);
       continue;
@@ -138,7 +151,7 @@ export function checkNativeShell(files: FileEnvironment, probe: ProcessEnvironme
       script = script.slice(0, call.start) + nativeInvocation(kind, executable) + script.slice(call.headEnd);
       continue;
     }
-    throw new Error('第 ' + call.line + ' 行命令 ' + program + ' 未确认为只读');
+    throw uncheckedProgram(program, call.line);
   }
   if (kind === 'powershell') {
     const bootstrap = [
@@ -149,6 +162,6 @@ export function checkNativeShell(files: FileEnvironment, probe: ProcessEnvironme
   }
   const launch = buildCommand(script);
   if (!gitEnv) return launch;
-  const environment = Object.entries(launch.env).filter(([name]) => !/^GIT_/iu.test(name));
-  return { ...launch, env: { ...Object.fromEntries(environment), ...gitEnv } };
+  const filtered = Object.entries(launch.env).filter(([name]) => !/^GIT_/iu.test(name));
+  return { ...launch, env: { ...Object.fromEntries(filtered), ...gitEnv } };
 }

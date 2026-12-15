@@ -1,13 +1,19 @@
+import { ShellIssue } from './shell-diagnostic.js';
+
 export interface ShellArgument {
   value: string;
   script: string;
   glob: boolean;
   mayBeOption: boolean;
+  line?: number;
 }
 
 interface Options {
   flags?: string;
   values?: string;
+  /** Long options accepting no value, =value or a separate non-option value. */
+  optionalValues?: string;
+  /** Required arguments that can start with a dash, e.g. a regexp or a descending sort key. */
   literalValues?: string;
   pairs?: string;
   attached?: RegExp;
@@ -15,21 +21,38 @@ interface Options {
   writeOptions?: string;
 }
 
+const writingPrograms = new Set([
+  'cp', 'mv', 'rm', 'rmdir', 'mkdir', 'touch', 'tee', 'truncate', 'ln', 'chmod', 'chown', 'chgrp',
+  'copy', 'move', 'del', 'erase', 'rd', 'md', 'ren', 'rename', 'set-content', 'add-content', 'out-file',
+  'new-item', 'remove-item', 'set-item', 'clear-content', 'copy-item', 'move-item', 'rename-item',
+]);
+export function uncheckedProgram(name: string, line?: number): ShellIssue {
+  return writingPrograms.has(name.toLowerCase())
+    ? new ShellIssue('write', '命令 ' + name + ' 可能修改文件，需要授权', line)
+    : new ShellIssue('unsupported', '程序 ' + name + ' 未确认为只读', line);
+}
+
+const writingGitCommands = new Set([
+  'add', 'apply', 'am', 'checkout', 'cherry-pick', 'clean', 'clone', 'commit', 'fetch', 'init', 'merge',
+  'mv', 'pull', 'push', 'rebase', 'reset', 'restore', 'revert', 'rm', 'switch', 'update-ref',
+]);
+
 function options(args: ShellArgument[], rule: Options) {
   const flags = new Set(rule.flags?.split(' '));
   const values = new Set(rule.values?.split(' '));
+  const optionalValues = new Set(rule.optionalValues?.split(' '));
   const literalValues = new Set(rule.literalValues?.split(' '));
   const pairs = new Set(rule.pairs?.split(' '));
   const writes = new Set(rule.writeOptions?.split(' '));
-  const unknown = (key: string) => new Error(writes.has(key)
-    ? '选项 ' + key + ' 会写入文件'
-    : '选项 ' + key + ' 未确认为只读');
   const used = new Set<string>();
   const operands: ShellArgument[] = [];
   let end = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index]!;
     const text = arg.value;
+    const unknown = (key: string) => writes.has(key)
+      ? new ShellIssue('write', '选项 ' + key + ' 会写入文件', arg.line)
+      : new ShellIssue('unsupported', '选项 ' + key + ' 未确认为只读', arg.line);
     if (!end && text === '--' && !arg.glob) {
       end = true;
       continue;
@@ -47,14 +70,16 @@ function options(args: ShellArgument[], rule: Options) {
     const consume = (key: string, attached?: string) => {
       used.add(key);
       if (attached !== undefined) return;
-      const next = args[++index];
+      const next = args[index + 1];
+      if (optionalValues.has(key) && (!next || next.value.startsWith('-'))) return;
       if (!next || next.glob || !literalValues.has(key) &&
           next.value.startsWith('-') && next.value !== '-' && !/^-\d+$/u.test(next.value)) {
-        throw new Error('请为 ' + key + ' 提供明确的参数值');
+        throw new ShellIssue('unsupported', '请为 ' + key + ' 提供明确的参数值', arg.line);
       }
+      index += 1;
     };
     if (flags.has(text)) used.add(text);
-    else if (values.has(text)) consume(text);
+    else if (values.has(text) || optionalValues.has(text)) consume(text);
     else if (pairs.has(text)) {
       const [name, value] = args.slice(index + 1, index + 3);
       if (!name || !value || name.glob || value.glob || !/^[A-Za-z_]\w*$/u.test(name.value)) {
@@ -66,7 +91,7 @@ function options(args: ShellArgument[], rule: Options) {
     else if (text.startsWith('--')) {
       const equal = text.indexOf('=');
       const key = equal < 0 ? text : text.slice(0, equal);
-      if (equal < 0 || !values.has(key)) throw unknown(key);
+      if (equal < 0 || !values.has(key) && !optionalValues.has(key)) throw unknown(key);
       consume(key, text.slice(equal + 1));
     } else {
       for (let letter = 1; letter < text.length; letter += 1) {
@@ -92,8 +117,10 @@ const ordinary: Record<string, Options> = {
   grep: { flags: '-a -b -c -E -F -G -h -H -i -I -l -L -n -o -P -q -r -R -s -v -w -x -z -Z --count --color --fixed-strings --extended-regexp --ignore-case --invert-match --line-number --only-matching --quiet --recursive --with-filename --no-filename --word-regexp',
     values: '-A -B -C -D -d -e -f -m --after-context --before-context --context --exclude --exclude-dir --include --max-count --regexp --file --label --binary-files',
     literalValues: '-e --regexp', attached: /^--color=(?:auto|always|never)$/u, leadingGlob: true },
-  rg: { flags: '-a -c -F -H -h -i -l -L -n -N -o -P -p -q -s -S -u -U -v -w -x -z -0 --column --count --count-matches --files --files-with-matches --files-without-match --fixed-strings --heading --hidden --ignore-case --invert-match --json --line-number --no-heading --no-ignore --no-ignore-vcs --no-line-number --only-matching --quiet --smart-case --stats --text --trim --with-filename --word-regexp --multiline --multiline-dotall --pcre2 --no-config',
+  rg: { flags: '-a -b -c -F -H -h -i -I -l -L -n -N -o -P -p -q -s -S -u -U -v -V -w -x -z -0 --column --count --count-matches --files --files-with-matches --files-without-match --fixed-strings --heading --hidden --ignore-case --invert-match --json --line-number --no-heading --no-ignore --no-ignore-vcs --no-line-number --only-matching --quiet --smart-case --stats --text --trim --with-filename --word-regexp --multiline --multiline-dotall --pcre2 --no-config ' +
+      '--version --help --type-list --no-messages --no-filename --no-ignore-parent --no-ignore-global --no-ignore-dot --no-ignore-exclude --no-ignore-files --no-require-git --follow --no-follow --no-hidden --byte-offset --line-regexp --null --null-data --case-sensitive --crlf --no-unicode --passthru --vimgrep --max-columns-preview --sort-files --glob-case-insensitive',
     values: '-A -B -C -d -e -f -g -m -M -r -t -T -j -E --after-context --before-context --context --color --colors --encoding --glob --iglob --max-count --max-columns --max-depth --max-filesize --regexp --replace --sort --sortr --threads --type --type-not --type-add --type-clear',
+    literalValues: '-e --regexp',
   },
   sort: { flags: '-b -d -f -g -h -i -M -n -r -s -u -V -z --ignore-leading-blanks --ignore-case --numeric-sort --reverse --stable --unique --check',
     values: '-k -t --key --field-separator --sort --parallel --buffer-size', attached: /^--check=(?:quiet|silent|diagnose)$/u,
@@ -148,6 +175,7 @@ function sed(args: ShellArgument[]): void {
         scriptExpected = false;
         continue;
       }
+      if (/^-(?:[nEr]*i|-in-place(?:=|$))/u.test(arg.value)) throw new ShellIssue('write', 'sed 选项 ' + arg.value + ' 会修改文件', arg.line);
       if (arg.value.startsWith('-') && arg.value !== '-') throw new Error('sed 选项 ' + arg.value + ' 未确认为只读');
     }
     if (!end && arg.mayBeOption) throw new Error('请在 sed 的通配路径前使用 -- 或 ./');
@@ -219,13 +247,13 @@ export function checkReadCommand(name: string, args: ShellArgument[]) {
     return;
   }
   const rule = Object.hasOwn(ordinary, name) ? ordinary[name] : undefined;
-  if (!rule) throw new Error('程序 ' + name + ' 未确认为只读');
+  if (!rule) throw uncheckedProgram(name);
   const { operands, end } = options(args, rule);
   if (name === 'ps' && operands.some(arg => arg.glob || !/^(?:aux?w*|[0-9]+)$/u.test(arg.value))) {
     throw new Error('ps 只允许已确认的进程查询参数');
   }
   if (name === 'uniq' && (operands.length > 1 || operands.some(arg => arg.glob))) {
-    throw new Error('uniq 的第二个文件参数是输出文件');
+    throw new ShellIssue('write', 'uniq 的第二个文件参数是输出文件');
   }
   return { end };
 }
@@ -241,7 +269,9 @@ const logOptions: Options = {
 };
 const listOptions: Options = {
   flags: '-a -r -v --list --all --remotes --verbose --no-color --color --ignore-case --show-current --no-column --omit-empty --abbrev',
-  values: '--sort --format --contains --no-contains --merged --no-merged --points-at',
+  values: '--sort --format --points-at',
+  literalValues: '--sort',
+  optionalValues: '--contains --no-contains --merged --no-merged',
   attached: /^--(?:(?:color|column)=.+|abbrev=\d+)$/u,
 };
 
@@ -312,6 +342,7 @@ export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; in
       options(operands, {
         flags: '-a -i -w -v -h -H -E -G -P -F -n -l -L -z -o -c -q -p -W --cached --untracked --no-index --no-recurse-submodules --no-textconv --text --ignore-case --line-number --column --fixed-strings --heading --count --only-matching --quiet --all-match --and --or --not --full-name --name-only --exclude-standard --no-exclude-standard --no-color --color',
         values: '-A -B -C -e -f -m --after-context --before-context --context --max-count --max-depth --threads',
+        literalValues: '-e',
         attached: /^--color=(?:auto|always|never)$/u,
       });
       safeguards = ['--no-textconv'];
@@ -348,10 +379,15 @@ export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; in
           attached: /^(?:-n\d+|--(?:color|column)=.+)$/u }
         : listOptions);
       if (names.length && !used.has('--list') && !(verb === 'tag' && used.has('-l'))) {
-        throw new Error('git ' + verb + ' 带名称会创建引用。查询时请使用 --list');
+        throw new ShellIssue('write', 'git ' + verb + ' 带名称会创建引用。查询时请使用 --list', names[0]?.line);
       }
       break;
     }
+    case 'for-each-ref':
+      options(operands, { flags: '--ignore-case --omit-empty --no-color --color',
+        optionalValues: listOptions.optionalValues, literalValues: '--sort',
+        values: '--count --sort --format --points-at --exclude', attached: /^--color=(?:auto|always|never)$/u });
+      break;
     case 'ls-files': {
       const { used } = options(operands, { flags: '-c -d -i -k -m -o -s -t -u -v -z --cached --deleted --ignored --killed --modified --others --stage --unmerged --exclude-standard --full-name --error-unmatch --deduplicate',
         values: '-x -X --exclude --exclude-from --exclude-per-directory --format' });
@@ -379,6 +415,7 @@ export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; in
         attached: /^--(?:hash|abbrev)=\d+$/u });
       break;
     default:
+      if (writingGitCommands.has(verb)) throw new ShellIssue('write', 'git ' + verb + ' 可能修改仓库，需要授权', command.line);
       throw new Error('git ' + verb + ' 未确认为只读');
   }
   return { global, invocation: args.slice(offset), safeguards, worktree };

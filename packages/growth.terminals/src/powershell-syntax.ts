@@ -14,8 +14,8 @@ $errors = $null
 $tree = [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors)
 $calls = [Collections.Generic.List[object]]::new()
 $writes = [Collections.Generic.List[object]]::new()
-$structure = $errors.Count -eq 0
-$unknownInvocation = $null -ne $tree.ScriptRequirements
+$unsupported = $null
+$unknownInvocation = if ($null -ne $tree.ScriptRequirements) { 1 } else { 0 }
 $allowed = @(
   'ScriptBlockAst', 'NamedBlockAst', 'PipelineAst', 'PipelineChainAst', 'CommandAst',
   'CommandParameterAst', 'StringConstantExpressionAst', 'ExpandableStringExpressionAst',
@@ -40,13 +40,21 @@ function Add-Argument($words, $element) {
 
 foreach ($entry in $tree.FindAll({param($item) $true}, $true)) {
   $type = $entry.GetType().Name
-  if ($type -notin $allowed) { $structure = $false }
+  if ($type -notin $allowed -and !$unsupported -and $type -ne 'FileRedirectionAst') {
+    if ($type -in @('VariableExpressionAst', 'SubExpressionAst', 'InvokeMemberExpressionAst')) {
+      $unsupported = @{ kind = 'dynamic'; message = 'PowerShell 动态表达式需要授权'; line = $entry.Extent.StartLineNumber }
+    } else {
+      $unsupported = @{ kind = 'unsupported'; message = 'PowerShell 结构需要授权（' + $type + '）'; line = $entry.Extent.StartLineNumber }
+    }
+  }
   if ($type -eq 'CommandAst') {
     $words = [Collections.Generic.List[object]]::new()
     $words.Add($entry.GetCommandName())
     if ($entry.InvocationOperator.ToString() -ne 'Unknown') {
-      $structure = $false
-      if ($entry.InvocationOperator.ToString() -eq 'Dot') { $unknownInvocation = $true }
+      if (!$unsupported) {
+        $unsupported = @{ kind = 'dynamic'; message = 'PowerShell 间接调用需要授权'; line = $entry.Extent.StartLineNumber }
+      }
+      if ($entry.InvocationOperator.ToString() -eq 'Dot') { $unknownInvocation = $entry.Extent.StartLineNumber }
     }
     foreach ($element in $entry.CommandElements | Microsoft.PowerShell.Utility\Select-Object -Skip 1) {
       if ($element -is [System.Management.Automation.Language.CommandParameterAst]) {
@@ -76,7 +84,7 @@ foreach ($entry in $tree.FindAll({param($item) $true}, $true)) {
   }
   if ($type -eq 'InvokeMemberExpressionAst' -or
       ($type -eq 'UsingStatementAst' -and $entry.UsingStatementKind.ToString() -ne 'Namespace')) {
-    $unknownInvocation = $true
+    $unknownInvocation = $entry.Extent.StartLineNumber
   }
 }
 
@@ -86,10 +94,15 @@ $single = $tree.EndBlock.Statements.Count -eq 1 -and
   $first.PipelineElements.Count -eq 1 -and
   $first.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and $calls.Count -eq 1
 $finding = @{
-  calls = $calls.ToArray(); writes = $writes.ToArray(); checkedStructure = $structure; singleCommand = $single
+  calls = $calls.ToArray(); writes = $writes.ToArray(); singleCommand = $single
+  checkedStructure = !$unsupported -and !$errors.Count -and !$unknownInvocation -and !$writes.Count
 }
-if ($errors.Count) { $finding.uncertainty = 'PowerShell 第 ' + $errors[0].Extent.StartLineNumber + ' 行语法有误' }
-elseif ($unknownInvocation) { $finding.uncertainty = 'PowerShell 命令包含需要核实的调用或依赖加载' }
+if ($unsupported) { $finding.unsupported = $unsupported }
+if ($errors.Count) {
+  $finding.uncertainty = @{ kind = 'syntax'; message = 'PowerShell 语法有误。' + $errors[0].Message; line = $errors[0].Extent.StartLineNumber }
+} elseif ($unknownInvocation) {
+  $finding.uncertainty = @{ kind = 'dynamic'; message = 'PowerShell 命令包含需要核实的调用或依赖加载'; line = $unknownInvocation }
+}
 [Console]::WriteLine((Microsoft.PowerShell.Utility\ConvertTo-Json -InputObject $finding -Depth 6 -Compress))
 `;
 
