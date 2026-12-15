@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import type { PathListing } from '@mokrew/contracts/paths';
@@ -229,6 +229,7 @@ async function submitOnce(context: Context, requestId: string, send: (signal: Ab
 async function send(context: Context, input: Input) {
   requireObservation(context);
   const draft = await context.draft();
+  if (draft.directive === 'goal' && !draft.body.trim()) throw new Error('目标草稿需要正文，请先用 mokrew message 输入目标');
   if (!draft.body.trim() && !draft.references.length) throw new Error('草稿为空，请先录入消息正文或添加引用');
   const { selection } = context.modelContext();
   if (!selection) throw new Error('请先连接提供商并选择模型。可用 mokrew provider link 和 mokrew session model list');
@@ -249,7 +250,7 @@ async function send(context: Context, input: Input) {
   const edited = Boolean(draft.pendingRequestId && receipt.submissionId !== String(draft.version));
   context.profile.accept(tree, workspace, page, receipt, !context.session && !edited);
   if (edited) return { data: { ...receipt, draftKept: true }, notice: '上一条消息已送达，当前草稿已保留。' };
-  return waitForReply(context.client, receipt, input.json, context.signal);
+  return waitForReply(context.client, receipt, input.json, context.signal, receipt.goalId);
 }
 
 const providerList = (context: Context) => context.snapshot.providers;
@@ -347,6 +348,14 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
   return show(report, [report.text, ...(report.resources ?? []).map(id => '资源 ' + id)].filter(Boolean).join('\n'));
 }
 
+async function markGoal(context: Context, directive: 'goal' | null): Promise<Result> {
+  if (!context.snapshot.available.actions.includes('draft.directive')) throw new Error('请更新运行端以使用目标草稿');
+  const draft = await context.call<Draft>('draft.directive', { ...context.draftTarget(), directive });
+  return show({ directive: draft.directive ?? null, version: draft.version }, draft.directive
+    ? '已标记 ^goal，运行 mokrew message send 提交目标'
+    : '当前草稿未标记 ^goal，将按普通消息发送');
+}
+
 function showGoal(goal: SessionGoal | null | undefined): Result {
   if (!goal) return show(null, '当前会话没有目标');
   const status = goal.checkingTurnId ? '正在检查目标'
@@ -360,22 +369,10 @@ export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
   command('login', '', '在官网授权登录墨伴账号', noArgs, undefined, [option('no-browser', '打印网址和短码，手动打开网页')]),
   command('logout', '', '退出本机运行端的墨伴账号'),
-  command('goal set', '<目标>', '在当前会话设定目标，或从首页创建会话并执行', [1, many], async (context, input) => {
-    const workspace = context.needWorkspace();
-    const page = requirePage(context);
-    const tree = context.snapshot.tree;
-    const objective = input.positional.join(' ');
-    const { selection } = context.modelContext();
-    if (!selection) throw new Error('请先连接提供商并选择模型');
-    const version = createHash('sha256').update(objective).digest('hex');
-    const requestId = context.profile.begin(tree, page, version, undefined, context.state.focus);
-    const accepted = await submitOnce(context, requestId, signal => context.client.call<Receipt>('goal.set', {
-      session: context.session?.id, workspace: workspace.id, text: objective, model: selection, requestId,
-      permissionMode: context.session ? undefined : context.permission(), language: 'zh-CN',
-    }, signal));
-    context.profile.accept(tree, workspace, page, accepted, !context.session);
-    return show(accepted, '已提交目标  ' + objective);
-  }),
+  command('goal set', '', '给当前草稿加上 ^goal 标记，运行 mokrew message send 时提交目标',
+    noArgs, context => markGoal(context, 'goal')),
+  command('goal unset', '', '去掉草稿的 ^goal 标记，保留正文和引用，已提交的目标不受影响',
+    noArgs, context => markGoal(context, null)),
   command('goal edit', '<目标>', '编辑当前会话的已有目标', [1, many], async (context, input) => {
     const session = context.needSession().id;
     const goal = await context.call<SessionGoal | null>('goal.show', { session });
@@ -385,7 +382,7 @@ export const commands = [
   }),
   command('goal show', '', '查看当前会话的目标及状态', noArgs, async context =>
     showGoal(await context.call<SessionGoal | null>('goal.show', { session: context.needSession().id }))),
-  ...([['pause', '暂停目标'], ['resume', '继续目标'], ['clear', '清除目标']] as const).map(([action, label]) =>
+  ...([['pause', '暂停目标'], ['resume', '继续目标'], ['clear', '清除当前会话已提交的目标']] as const).map(([action, label]) =>
     command('goal ' + action, '', label, noArgs, async context =>
       showGoal((await context.call<Session>('goal.' + action, { session: context.needSession().id })).goal))),
   command('terminal attach', '<ticket>', '将当前系统终端接入 Mokrew 终端会话，Ctrl+] 断开显示', one),
@@ -599,8 +596,8 @@ export const commands = [
   }),
   command('archive restore', '<ID|序号>', '还原到原工作区', one, (context, input) => changeArchive(context, input, 'restore')),
   command('archive delete', '<ID|序号>', '永久删除归档会话', one, (context, input) => changeArchive(context, input, 'delete')),
-  command('message send', '', '发送当前草稿并等待回复', noArgs, send),
-  command('message clear', '', '清空当前草稿正文和引用', noArgs, async context =>
+  command('message send', '', '发送当前草稿并等待回复，带 ^goal 标记时等待目标检查和自动续跑', noArgs, send),
+  command('message clear', '', '清空当前草稿的正文、引用和 ^goal 标记', noArgs, async context =>
     show(await context.call('draft.clear', context.draftTarget()), '已清空草稿')),
   command('message', '[正文…]', '输入或查看当前消息草稿', [0, many], async (context, input) => {
     const fromStdin = input.flags.has('from-stdin');
@@ -608,12 +605,13 @@ export const commands = [
     if (fromStdin || input.positional.length) {
       const body = fromStdin ? await readStdin() : input.positional.join(' ');
       const result = await context.call<Draft>('draft.edit', { ...context.draftTarget(), body });
-      return show({ body: result.body, version: result.version }, '已保存草稿正文');
+      return show({ body: result.body, directive: result.directive, version: result.version },
+        result.directive ? '已保存草稿正文 · ^goal' : '已保存草稿正文');
     }
     const draft = await context.draft();
     const references = draftReferences(context, draft.references);
-    const text = draft.body || '草稿正文为空';
-    return show({ body: draft.body, references, version: draft.version },
+    const text = (draft.directive ? '^goal\n' : '') + (draft.body || '草稿正文为空');
+    return show({ body: draft.body, directive: draft.directive, references, version: draft.version },
       references.length ? text + '\n\n引用\n' + references.map(item => item.number + '. ' + referenceDescription(item.reference)).join('\n') : text);
   }, [option('from-stdin', '从标准输入读取正文')]),
   command('reference list', '', '列出当前草稿的引用', noArgs, async context =>

@@ -297,6 +297,7 @@
           "draft.edit",
           "draft.add",
           "draft.set",
+          "draft.directive",
           "draft.attach",
           "draft.detach",
           "draft.copy",

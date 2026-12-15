@@ -63,7 +63,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
     owner.environment.subscribe(publish), owner.mcp.subscribe(publish), owner.diagnostics.subscribe(publish),
     owner.account.subscribe(publish), owner.files.subscribe(publish)];
   const actions = new Map<string, Operation>();
-  const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'tool.catalog', 'tool.invoke']);
+  const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'draft.submit', 'tool.catalog', 'tool.invoke']);
   const snapshot = (fileObserver?: unknown) => ({ ...project(owner, version, store, tree, [...actions.keys()], true, fileObserver), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
     const bound = wiring.use(contract as Trait<Record<string, Operation>>);

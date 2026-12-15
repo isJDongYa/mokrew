@@ -604,7 +604,10 @@ export class Sessions {
           session.replacement = { targetTurnId: target.id, input };
         } else {
           if (source.kind === 'user') cancelGoalInputs(next, session);
-          if (directive === 'goal') session.goal = reserveGoal(input);
+          if (directive === 'goal') {
+            session.goal = reserveGoal(input);
+            queued.goalId = session.goal.id;
+          }
           session.queue.push(input);
         }
         if (model) session.model = model;

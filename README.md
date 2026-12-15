@@ -82,6 +82,17 @@ mokrew message send
 
 `mokrew skill list` 列出技能及其序号。可用 `mk ref skill 2` 或 `mk ref skill <技能ID>` 把技能加入当前草稿，作为发送后的本轮必用技能。
 
+用 `mokrew goal set` 给当前消息草稿加上 `^goal` 标记。可以先标记再写正文，也可以先写正文再标记。用 `mokrew message` 查看正文、标记和引用，用 `mokrew status` 查看草稿摘要。
+
+```sh
+mokrew message "修复登录失败并验证回归测试"
+mokrew goal set
+mokrew message
+mokrew message send
+```
+
+只有 `mokrew message send` 才提交草稿。目标草稿需要正文，发送后 CLI 会跟随目标检查与自动续跑。发送前可用 `mokrew goal unset` 移除标记，正文和引用都会保留。发送后用 `mokrew goal show` 查看目标，用 `mokrew goal edit <目标>` 编辑，用 `mokrew goal clear` 清除已提交的目标。
+
 等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
 
 `mokrew approval pending` 列出当前会话待处理的授权。普通 CLI 命令和 `mokrew status` 使用已启动的运行端。`mokrew version` 可在服务关闭时运行。

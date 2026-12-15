@@ -106,7 +106,7 @@ export class Drafts {
     signal.throwIfAborted();
     return this.revise({ ...data, references }, 'attach');
   }
-  revise(args: unknown, operation: 'edit' | 'add' | 'set' | 'attach' | 'detach' | 'copy'): ReturnType<Drafts['expose']> {
+  revise(args: unknown, operation: 'edit' | 'add' | 'set' | 'directive' | 'attach' | 'detach' | 'copy'): ReturnType<Drafts['expose']> {
     const data = record(args);
     const target = this.identify(data);
     const { kind } = target;
@@ -115,7 +115,17 @@ export class Drafts {
       if (data.version !== undefined && data.version !== (existing?.version ?? 0)) throw new Error('草稿已被其他命令修改，请重新打开');
       if (existing && operation === 'copy') throw new Error('已经有一份草稿，原草稿保留');
       const draft = existing ?? emptyDraft(target);
-      if (operation === 'copy') {
+      if (operation === 'directive') {
+        if (kind !== 'message' || (data.directive !== 'goal' && data.directive !== null)) throw new Error('消息草稿标记无效');
+        const directive = data.directive ?? undefined;
+        if (draft.directive === directive) return this.expose(draft);
+        if (directive && data.session !== undefined) {
+          const session = this.sessions.get(target.target);
+          if (session.parentId) throw new Error('目标只能在主会话中设置');
+          if (session.goal) throw new Error('当前会话已有目标，请用 mokrew goal edit 编辑或用 mokrew goal clear 清除');
+        }
+        draft.directive = directive;
+      } else if (operation === 'copy') {
         const source = this.sessions.get(target.target).turns.findLast(turn => turn.input.source.kind === 'user');
         if (!source) throw new Error('找不到可复制的开轮用户消息');
         draft.body = source.input.text;
@@ -181,7 +191,8 @@ export class Drafts {
       const workspace = target.startsWith('workspace:') ? target.slice('workspace:'.length) : undefined;
       const previous = this.store.read().receipts.find(item => item.requestId === draft.submission!.requestId);
       result = previous ?? await this.sessions.submit({ session, workspace,
-        text: draft.body, references: draft.references, language: data.language, permissionMode: data.permissionMode,
+        text: draft.body, references: draft.references, directive: draft.directive, clientEntry: data.clientEntry,
+        language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
         submissionId: draft.submission!.submissionId,
         mode: data.replace === true ? 'replace' : 'send',
@@ -220,6 +231,7 @@ export const draftOperations = {
   'draft.edit': (owner, args) => owner.revise(args, 'edit'),
   'draft.add': (owner, args) => owner.revise(args, 'add'),
   'draft.set': (owner, args) => owner.revise(args, 'set'),
+  'draft.directive': (owner, args) => owner.revise(args, 'directive'),
   'draft.attach': (owner, args, signal) => owner.attach(args, signal),
   'draft.detach': (owner, args) => owner.revise(args, 'detach'),
   'draft.copy': (owner, args) => owner.revise(args, 'copy'),

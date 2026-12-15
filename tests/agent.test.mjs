@@ -1662,7 +1662,57 @@ test('CLI stops waiting if the original goal is removed or paused', async () => 
   }
 });
 
-test('CLI starts a goal from home, waits across checking and continuation, and reports tool results', { timeout: 30_000 }, async t => {
+test('CLI goal set and unset only change the draft marker and preserve its text and references', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-marker-'));
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { await host.close(); rmSync(folder, { recursive: true, force: true }) });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'cli-draft' };
+  const { command, start, fromStdin } = makeCli(env);
+  const { command: other } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'independent' });
+  const file = join(folder, 'notes.txt');
+  writeFileSync(file, 'Keep this reference');
+  await assert.rejects(command('goal', 'set', 'old syntax'), /用法/u);
+  const marked = await command('goal', 'set');
+  assert.equal(marked.directive, 'goal');
+  assert.deepEqual(await command('goal', 'set'), marked);
+  assert.equal((await other('message')).directive, undefined);
+  await command('ref', file);
+  await assert.rejects(command('message', 'send'), /目标草稿需要正文/u);
+  const body = 'First line\nKeep this message';
+  await fromStdin(body, 'message', '--from-stdin');
+  const draft = await command('message');
+  assert.equal(draft.directive, 'goal');
+  assert.equal(draft.body, body);
+  assert.equal(draft.references[0].reference.path, realpathSync(file));
+  assert.match(await start('message').done, /^\^goal\nFirst line/u);
+  assert.equal((await command('status')).draft.directive, 'goal');
+  const unmarked = await command('goal', 'unset');
+  assert.equal(unmarked.directive, null);
+  assert.deepEqual(await command('goal', 'unset'), unmarked);
+  const plain = await command('message');
+  assert.equal(plain.directive, undefined);
+  assert.equal(plain.body, body);
+  assert.deepEqual(plain.references, draft.references);
+  assert.equal(host.runtime.snapshot().sessions.length, 0);
+  assert.equal(host.runtime.store.read().receipts.length, 0);
+
+  await choose(host.runtime, await fakeProvider(t, () => text('Ordinary reply')));
+  const sent = await command('message', 'send');
+  const session = await host.runtime.dispatch('session.show', { id: sent.sessionId });
+  assert.equal(session.goal, undefined);
+  assert.equal(session.turns[0].input.directive, undefined);
+  assert.equal(session.turns[0].input.text, body);
+  assert.equal(session.turns[0].input.references[0].path, realpathSync(file));
+  await command('msg', 'Next draft');
+  await command('goal', 'set');
+  assert.equal((await command('msg')).directive, 'goal');
+  await command('msg', 'clear');
+  assert.equal((await command('message')).directive, undefined);
+  assert.equal((await command('goal', 'show')), null);
+});
+
+test('CLI starts a goal from home, waits across checking and continuation, and reports tool results', { timeout: 45_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-goal-'));
   const host = await Host.open(join(folder, 'data'));
   const release = Promise.withResolvers();
@@ -1693,19 +1743,34 @@ test('CLI starts a goal from home, waits across checking and continuation, and r
   const { command } = makeCli(env);
   await command('session', 'new');
   await command('session', 'permission', 'full');
-  const receipt = await command('goal', 'set', 'Verify command output');
-  await untilGoalState(host.runtime, receipt.sessionId, session => session.goal?.checkingTurnId);
-  const status = await command('session', 'status');
-  assert.equal(status.running, true);
-  assert.equal(status.state, 'checking-goal');
-  const waiter = startTerminal(env, 'session', 'wait');
+  await command('message', 'Verify command output');
+  await command('goal', 'set');
+  assert.equal(host.runtime.snapshot().sessions.length, 0);
+  const sender = startTerminal(env, 'message', 'send');
   try {
-    await waiter.visible('正在检查目标');
-    release.resolve();
-    assert.equal((await waiter.done).exitCode, 0);
-    assert.match(waiter.output(), /Confirmed proof/u);
-  } finally { waiter.close() }
+    await sender.visible('正在检查目标');
+    const status = await command('session', 'status');
+    assert.equal(status.running, true);
+    assert.equal(status.state, 'checking-goal');
+    const waiter = startTerminal(env, 'session', 'wait');
+    try {
+      await waiter.visible('正在检查目标');
+      release.resolve();
+      for (const terminal of [sender, waiter]) {
+        assert.equal((await terminal.done).exitCode, 0);
+        assert.match(terminal.output(), /Confirmed proof/u);
+      }
+    } finally { waiter.close() }
+  } finally { sender.close() }
   assert.equal(checks, 2);
+  const first = host.runtime.snapshot().sessions[0].turns[0].input;
+  assert.equal(first.text, 'Verify command output');
+  assert.equal(first.directive, 'goal');
+  assert.equal(first.entry, 'cli');
+  assert.equal((await command('message')).directive, undefined);
+  await command('goal', 'unset');
+  assert.equal((await command('goal', 'show')).status, 'complete');
+  await assert.rejects(command('goal', 'set'), /已有目标/u);
   const [turn] = await command('session', 'content');
   assert.equal(turn.number, 2);
   assert.equal(turn.source, 'goal');
@@ -2826,6 +2891,12 @@ test('runtime drafts protect credentials, retain references and reject stale rep
   await action('draft.attach', { ...draft, references: refs });
   assert.deepEqual((await action('draft.detach', { ...draft, paths: [refs[0].path] })).references, []);
   assert.deepEqual((await action('draft.attach', { ...draft, references: refs })).references, refs);
+  const goal = await action('draft.directive', { ...draft, directive: 'goal' });
+  assert.equal(goal.directive, 'goal');
+  await assert.rejects(action('draft.directive', { ...settings, directive: 'goal' }), /标记无效/u);
+  await assert.rejects(action('draft.directive', { ...draft, directive: 'unknown' }), /标记无效/u);
+  await action('draft.directive', { ...draft, directive: null, version: goal.version });
+  await assert.rejects(action('draft.submit', { ...draft, version: goal.version }), /版本已变化/u);
   const edited = await action('draft.edit', { ...draft, body: 'first content' });
   assert.equal(edited.body, 'first content');
   assert.deepEqual(edited.references, refs);

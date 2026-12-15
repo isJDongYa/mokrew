@@ -370,6 +370,7 @@ export function canAssociateWorkspace(session: Session): boolean {
 }
 export interface Receipt {
   sessionId: string;
+  goalId?: string;
   requestId: string;
   submissionId?: string;
   state: 'queued' | 'active' | 'supplement' | 'applied' | 'cancelled' | 'complete' | 'failed';
@@ -390,6 +391,7 @@ export interface Draft {
   slot?: string;
   version: number;
   body: string;
+  directive?: Input['directive'];
   references: ConversationReference[];
   copyFrom?: { turnId: string; requestId: string };
   secret?: string;
