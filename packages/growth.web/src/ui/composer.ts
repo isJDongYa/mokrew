@@ -38,6 +38,9 @@ const actions = {
 export function createComposer(app: Workbench, id: string | undefined, accepted: () => void, expanded: (active: boolean) => void, home?: SessionHome) {
   const key = id ?? app.homeDraftKey(home);
   const draft = app.draft(key);
+  const connection = element('div', 'composer-connection');
+  connection.setAttribute('role', 'status');
+  connection.append(element('span', 'dot offline'), app.tr('reconnecting'));
   const editor = element('div', 'composer');
   const edge = element('span', 'composer-edge');
   edge.setAttribute('aria-hidden', 'true');
@@ -612,7 +615,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     editorText.scrollTop = draft.caret.scroll;
   }
   return {
-    editor, update,
+    connection, editor, update,
     focus: () => editorText.focus({ preventScroll: true }),
     viewGoal: () => goalBar.reveal(),
     edit(value: Input, turn: Turn) {

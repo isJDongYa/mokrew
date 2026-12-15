@@ -152,18 +152,21 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   }
   if (tool.name === 'terminal_run' && !target) target = state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
-  const status = tool.state === 'done' ? result?.ok ? 'completed' : 'failed' : tool.state;
   const value = { ...obj(result?.summary), ...obj(result?.value) };
   const terminalJob = isTerminalRun(tool.name) || /_terminal_read$/u.test(tool.name) && input.runId !== undefined;
   const exit = terminalJob && typeof value.code === 'number' ? value.code : undefined;
   const signal = terminalJob ? str(value.signal) : undefined;
   const failure = result?.failure ?? tool.uncertainty;
+  const status = tool.state !== 'done' ? tool.state
+    : !result?.ok || failure || tool.authorization?.decision === 'deny' ? 'failed'
+    : terminalJob && (value.status === 'running' || value.status === 'starting') ? 'running'
+    : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
   const statusText = terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
     : terminalJob && value.status === 'starting' ? tr('toolTerminalJobStarting')
     : exit !== undefined && !failure ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
     failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
       : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
-  return { title, target, status, statusText };
+  return { title, target, status, statusText } as const;
 }
 
 export function goalCheckLog(state: Snapshot | undefined, session: Session, check: GoalCheck, tr: Translate, language: string) {

@@ -177,7 +177,14 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
 }
 
 interface Job { controller: AbortController; done: Promise<void> }
-interface ModelOutput { turnId: string; text: string; reasoning?: string; media?: MediaProgress }
+interface ModelOutput {
+  turnId: string;
+  text: string;
+  reasoning?: string;
+  reasoningDurationMs?: number;
+  media?: MediaProgress;
+}
+
 type PendingStop = '停用' | '替换';
 
 function publicTurn(turn: Turn): Turn {
@@ -1119,9 +1126,17 @@ export class Sessions {
       });
     }
     const stream: ModelOutput = { turnId: turn.id, text: '' };
+    let reasoningStartedAt: number | undefined;
+    const finishReasoning = () => {
+      if (reasoningStartedAt === undefined) return;
+      stream.reasoningDurationMs = Math.round(performance.now() - reasoningStartedAt);
+      reasoningStartedAt = undefined;
+    };
     const reply = await this.agent.request(() => this.live(session.id), selection, signal, context => {
       stream.text = '';
       stream.reasoning = undefined;
+      reasoningStartedAt = undefined;
+      delete stream.reasoningDurationMs;
       this.streams.set(session.id, stream);
       this.change(session.id, turn.id, (_next, live, active) => {
         live.summaries = context.summaries;
@@ -1132,6 +1147,7 @@ export class Sessions {
     }, {
       onImage: image => {
         if (signal.aborted || this.streams.get(session.id) !== stream) return;
+        finishReasoning();
         const [block] = saveBlocks(this, { sessionId: session.id, workspaceId: session.workspaceId }, [image]);
         if (!block || block.type !== 'image') return;
         this.change(session.id, turn.id, (_next, _live, active) => {
@@ -1145,18 +1161,25 @@ export class Sessions {
         this.emit();
       },
       onDelta: delta => {
-        if (!signal.aborted) { stream.text += delta; this.emit() }
+        if (signal.aborted || !delta) return;
+        finishReasoning();
+        stream.text += delta;
+        this.emit();
       },
       onReasoning: reasoning => {
-        if (!signal.aborted) { stream.reasoning = reasoning; this.emit() }
+        if (signal.aborted) return;
+        if (reasoning && !stream.reasoning && !stream.text) reasoningStartedAt = performance.now();
+        stream.reasoning = reasoning;
+        this.emit();
       },
     }, (code, delayMs) => {
+      finishReasoning();
       const reason = code === 'model-rate-limit' ? '模型服务限流' : code === 'model-timeout' ? '模型响应超时'
         : code === 'model-network' ? '模型连接中断' : '模型请求中断';
       const wait = delayMs && delayMs >= 1000 ? '（等待 ' + Math.ceil(delayMs / 1000) + ' 秒）' : '';
       this.notify(session, turn, { code: 'model-retrying', message: reason + '，正在重试' + wait + '。', level: 'info', untilCleared: true });
     },
-    attempt => this.recordUsage(session.id, turn.id, attempt));
+    attempt => this.recordUsage(session.id, turn.id, attempt)).finally(finishReasoning);
     signal.throwIfAborted();
     if (!reply.text && !reply.content?.length && !reply.calls.length) throw new Error('模型未返回文本、媒体或工具调用');
     const received = current(this.live(session.id))?.receivedMedia?.map(entry => entry.block) ?? [];
@@ -1168,7 +1191,8 @@ export class Sessions {
       delete active.pendingMedia;
       delete active.receivedMedia;
       const step: AssistantStep = {
-        kind: 'assistant', content, text: content?.flatMap(b => b.type === 'text' ? [b.text] : []).join('') ?? reply.text, reasoning: reply.reasoning, continuation: reply.continuation,
+        kind: 'assistant', content, text: content?.flatMap(b => b.type === 'text' ? [b.text] : []).join('') ?? reply.text, reasoning: reply.reasoning,
+        reasoningDurationMs: stream.reasoningDurationMs, continuation: reply.continuation,
         continuationModel: reply.continuation ? selection : undefined,
         tools: reply.calls.map(call => ({ ...call, state: 'pending' })),
       };
@@ -1322,7 +1346,7 @@ export class Sessions {
       turn.interruptedText = output.text;
     }
     if (state === 'stopped' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
-      turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, tools: [] });
+      turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, reasoningDurationMs: output.reasoningDurationMs, tools: [] });
     }
     if (turn.receivedMedia?.length) {
       turn.steps.push({ kind: 'assistant', text: '', tools: [], content: turn.receivedMedia.map(entry => entry.block) });

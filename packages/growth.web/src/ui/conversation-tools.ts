@@ -4,7 +4,7 @@ import { obj, str } from '@mokrew/contracts/json-values';
 import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { toolFields, toolOutput } from './conversation-tool-output.js';
 import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
-import { button, element, icon, updateIconButton } from './dom.js';
+import { button, element, icon, syncChildren, updateIconButton } from './dom.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { Workbench } from './web.js';
 
@@ -14,6 +14,56 @@ export function toolTitle(app: Workbench, name: string): string {
 
 export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
   return describe(app.state, session, tool, (label, values) => app.tr(label, values));
+}
+
+export interface ToolGroup {
+  element: HTMLElement;
+  update: (tools: readonly ToolExecution[]) => void;
+}
+
+export function createToolGroup(app: Workbench): ToolGroup {
+  const group = element('section', 'tool-event-list');
+  const toggle = element('button', 'tool-group-toggle');
+  const count = element('span', 'tool-group-count');
+  const result = element('span', 'tool-group-result');
+  const list = element('div', 'tool-group-items');
+  list.id = 'mokrew-tools-' + crypto.randomUUID();
+  toggle.type = 'button';
+  toggle.setAttribute('aria-controls', list.id);
+  toggle.append(icon('layers'), count, result, icon('chevron-right'));
+  group.append(toggle, list);
+
+  let manual: boolean | undefined;
+  function show(open: boolean): void {
+    toggle.setAttribute('aria-expanded', String(open));
+    if (list.hidden === !open) return;
+    list.hidden = !open;
+    if (!open) for (const media of list.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
+  }
+  toggle.addEventListener('click', () => {
+    manual = list.hidden;
+    show(manual);
+  });
+  return {
+    element: group,
+    update(tools) {
+      const rows = tools.map(tool => tool.element);
+      const total = rows.length;
+      const done = rows.filter(row => row.dataset.state === 'completed').length;
+      const issues = rows.filter(row => row.hasAttribute('data-attention')).length;
+      const reveal = issues > 0 && rows.some(row => row.hasAttribute('data-attention') && row.parentNode !== list);
+      syncChildren(list, rows);
+      toggle.hidden = total === 1;
+      count.textContent = app.tr('toolGroupCount', { count: total });
+      result.textContent = issues ? app.tr('toolGroupIssues', { count: issues })
+        : done === total ? app.tr('toolGroupDone') : app.tr('toolGroupProgress', { done, total });
+      group.toggleAttribute('data-attention', issues > 0);
+      // Never fold a result the user is inspecting, or bury a new failure or approval.
+      if (reveal) manual = undefined;
+      const inspecting = list.contains(document.activeElement) || rows.some(row => row.hasAttribute('data-expanded'));
+      show(toggle.hidden || (manual ?? (done !== total || inspecting)));
+    },
+  };
 }
 
 interface ToolViewState { detailsOpen: boolean; scrollTop?: number }
@@ -67,6 +117,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const card = element('section', terminal ? 'toolrow terminal-execution' : 'toolrow');
   card.dataset.call = tool.id;
   card.dataset.state = status;
+  card.toggleAttribute('data-attention', status === 'failed' || status === 'uncertain' || status === 'permission');
   card.dataset.operation = operation.color;
   const header = element('div', 'tool-summary');
   const summary = element('div', 'tool-summary-label');
@@ -89,8 +140,10 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     state.append(tag);
   }
   stateText.hidden = authorization?.decision === 'deny' || (!terminal && status === 'completed' && statusText === app.tr('completed'));
-  state.hidden = stateText.hidden && !state.childElementCount;
-  state.append(stateText);
+  const glyph = { pending: 'clock', running: 'loader-circle', completed: 'check', failed: 'circle-x',
+    permission: 'shield-question-mark', uncertain: 'triangle-alert' }[status];
+  state.append(icon(glyph), stateText);
+  if (stateText.hidden) state.setAttribute('aria-label', statusText);
 
   const body = element('div', 'tool-body');
   body.id = 'mokrew-tool-details-' + crypto.randomUUID();
@@ -249,7 +302,8 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     else for (const media of body.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
   }
   header.addEventListener('click', event => {
-    if (event.defaultPrevented || event.target instanceof Element && event.target.closest('a, button')) return;
+    // Updating the disclosure replaces its icon before the click bubbles here.
+    if (event.defaultPrevented || event.composedPath().some(node => node instanceof Element && node.matches('a, button'))) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && selection.containsNode(header, true)) return;
     setDetails(body.hidden);

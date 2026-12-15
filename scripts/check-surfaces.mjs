@@ -29,12 +29,9 @@ let continueComposerReply;
 let finishComposerReply;
 let finishAutomaticRetry;
 const retryText = 'Keep this draft when the reply is interrupted.';
-const liveReasoning = [
-  'First I will check the conversation state.',
-  ...Array.from({ length: 10 }, (_, index) => 'Check reasoning step ' + (index + 1) + '.'),
-  'Then I will verify the in-progress response.',
-].join('\n');
-const lastReasoning = '\nFinally I will confirm the visible answer.';
+const liveReasoning = 'First I will check the conversation state. ' + '核对连续输出与可见宽度。'.repeat(100)
+  + 'Then I will verify the in-progress response.';
+const lastReasoning = ' Finally I will confirm the visible answer. 👩🏽‍💻';
 const homeInput = 'Review the referenced project. Please write a plan.';
 const homeTitle = '项目审查计划';
 const queuedFixture = 'Hold the current test turn until stopped.';
@@ -1707,6 +1704,7 @@ try {
   const missingFileInput = 'Read the missing conversation fixture';
   const automaticRetryInput = 'Send while the provider is temporarily unavailable';
   let automaticRetryAttempts = 0;
+  const groupedToolInput = 'Show consecutive tools and a separate final check.';
   const rejectedModelMessage = 'Model deepseek-flash has been removed from this endpoint.';
   const rejectedEffortMessage = 'The reasoning_effort value max is unsupported for deepseek-flash.';
   site = createServer(async (req, res) => {
@@ -1777,12 +1775,15 @@ try {
         ['session_read_turns', { session: nested.id }],
         ['file_replace', { path: 'tool-fixtures/zz-tool-changes.txt', search: 'Change this line.', replacement: 'Changed by the fixture.' }],
       ] : [];
-      if (userText === missingFileInput) input.push(['file_read', { path: 'missing-conversation-fixture.txt' }]);
+      if (userText === missingFileInput) input.push(['file_read', { path: 'missing-conversation-fixture.txt' }], ['file_list', { path: '.' }]);
+      // Each tool belongs to a separate model request. Only the third one starts a new group.
+      const part = userText === groupedToolInput ? 1 : latest.tool_call_id === 'group-1' ? 2 : latest.tool_call_id === 'group-2' ? 3 : 0;
+      if (part) input.push(['file_list', { path: part === 2 ? 'src' : '.' }]);
       if (userText === riskFixture) input.push(['terminal_run', { command: riskCommand }]);
       const delta = input.length ? {
-        content: conversationReply,
-        reasoning_content: 'Check the execution before composing the answer.',
-        tool_calls: input.map(([name, args], index) => ({ id: 'surface-call-' + index, index,
+        content: part ? undefined : conversationReply,
+        reasoning_content: !part || part === 3 ? 'Check the execution before composing the answer.' : undefined,
+        tool_calls: input.map(([name, args], index) => ({ id: part ? 'group-' + part : 'surface-call-' + index, index,
           function: { name, arguments: JSON.stringify(args) } })),
       } : { content: 'Fixture complete' };
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -1951,7 +1952,9 @@ try {
     const create = list.querySelector('[data-call="surface-call-1"]');
     const read = list.querySelector('[data-call="surface-call-3"]');
     const paper = getComputedStyle(read);
-    return !list.closest('.turn').querySelector('.assistant-author')
+    return list.querySelector('.tool-group-toggle').getAttribute('aria-expanded') === 'true'
+      && list.querySelector('.tool-group-count').textContent === '10 operations'
+      && !list.closest('.turn').querySelector('.assistant-author')
       && create.querySelector('.tool-name').textContent === 'Create file'
       && read.querySelector('.tool-name').textContent === 'Read file'
       && getComputedStyle(create.querySelector('.tool-name')).color !== getComputedStyle(read.querySelector('.tool-name')).color
@@ -2179,7 +2182,8 @@ try {
     const card = ${commandCard};
     const output = card?.querySelector('.terminal-execution-viewport');
     return card?.dataset.state === 'completed' && card.querySelector('.tool-state').textContent === 'Exit 0'
-      && card.hasAttribute('data-expanded') && output?.textContent.includes('line 18')
+      && card.hasAttribute('data-expanded') && !card.closest('.tool-group-items').hidden
+      && output?.textContent.includes('line 18')
       && output.querySelector('.terminal-execution-stderr').textContent.trim() === 'diagnostic'
       && output.querySelector('strong') === null && !card.querySelector('.tool-body').hidden;
   })()`), 'the terminal keeps expansion and displays stdout, stderr and exit status');
@@ -2189,7 +2193,7 @@ try {
     const file = ${readTool}.querySelector('.tool-file-link');
     return file.clientWidth >= file.scrollWidth;
   })()`), 'the filename remains visible when its directory is abbreviated');
-  await evaluate(`${readTool}.querySelector('.tool-disclosure').click()`);
+  await evaluate(`${readTool}.querySelector('.tool-disclosure .icon').click()`);
   assert.deepEqual(await evaluate(`(() => {
     const paper = ${readTool}.querySelector('.tool-body .chat-markdown-body');
     return [getComputedStyle(paper.querySelector('.markdown-renderer')).display,
@@ -2233,9 +2237,10 @@ try {
     const summary = ${callRow(4)}.querySelector('.tool-summary-label');
     return !body.querySelector('.tool-raw') && output.scrollHeight > output.clientHeight
       && body.scrollHeight === body.clientHeight && hit.querySelector('mark').textContent === 'Preview hit'
-      && getComputedStyle(body).backgroundColor === 'rgba(0, 0, 0, 0)'
+      && getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)'
+      && getComputedStyle(body).borderInlineStartWidth === '2px'
       && Math.abs(summary.getBoundingClientRect().left - output.getBoundingClientRect().left) < 1;
-  })()`));
+  })()`), 'tool output uses an inset surface and aligns with the summary text');
   await evaluate(`${callRow(4)}.querySelector('.tool-body').scrollIntoView({block:'center'})`);
   await shot('conversation-search-tool');
   const resultViewport = `${callRow(4)}.querySelector('.tool-result')`;
@@ -2363,28 +2368,36 @@ try {
   await until(() => evaluate(`(() => {
     const thought = ${activeThought};
     const viewport = thought?.querySelector('.assistant-thought-viewport');
-    return thought?.hasAttribute('data-live') && !thought.hasAttribute('data-expanded') && viewport.clientHeight === 112
-      && viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 2
+    const line = thought?.querySelector('.assistant-thought-preview');
+    return thought?.hasAttribute('data-live') && !thought.hasAttribute('data-expanded') && viewport.hidden
+      && line.textContent.startsWith('…') && line.textContent.endsWith('in-progress response.')
+      && line.scrollWidth <= line.clientWidth && line.clientHeight < 32
       && thought.querySelector('.assistant-thought-expand').getAttribute('aria-expanded') === 'false'
       && viewport.textContent === ${JSON.stringify(liveReasoning)} && !thought.parentElement.querySelector('.response');
   })()`), 'model reasoning is visible in the compact tail-following preview before the first answer chunk');
   const toggleThought = () => evaluate(`${activeThought}.querySelector('.assistant-thought-expand').click()`);
   await evaluate(`window.streamedThought = ${activeThought}`);
   await toggleThought();
-  assert.ok(await evaluate(`window.streamedThought.hasAttribute('data-expanded')
-    && window.streamedThought.querySelector('.assistant-thought-viewport').clientHeight === 240`));
-  await toggleThought();
-  await evaluate(`(() => {
-    window.streamedThought.querySelector('.assistant-thought-viewport').scrollTop = 0;
-    return new Promise(resolve => requestAnimationFrame(() => resolve(true)));
-  })()`);
+  await until(() => evaluate(`(() => {
+    const view = window.streamedThought.querySelector('.assistant-thought-viewport');
+    return window.streamedThought.hasAttribute('data-expanded') && view.clientHeight === 240
+      && view.scrollTop > 0 && view.scrollHeight - view.scrollTop - view.clientHeight < 2;
+  })()`), 'expanded reasoning follows the live tail');
+  await evaluate(`new Promise(resolve => {
+    const view = window.streamedThought.querySelector('.assistant-thought-viewport');
+    view.addEventListener('scroll', () => resolve(true), { once: true });
+    view.scrollTop = 0;
+  })`);
   continueComposerReply();
   await until(() => evaluate(`(() => {
     const panel = window.streamedThought;
     const viewport = panel.querySelector('.assistant-thought-viewport');
-    return panel.isConnected && !panel.hasAttribute('data-expanded') && viewport.clientHeight === 112
+    return panel.isConnected && panel.hasAttribute('data-expanded') && viewport.clientHeight === 240
       && viewport.scrollTop === 0 && viewport.textContent === ${JSON.stringify(liveReasoning + lastReasoning)};
-  })()`), 'a compact trace keeps receiving text without moving someone who has scrolled up');
+  })()`), 'streaming preserves the reading position when the user scrolls up');
+  await toggleThought();
+  await until(() => evaluate(`window.streamedThought.querySelector('.assistant-thought-preview').textContent.endsWith('answer. 👩🏽‍💻')
+    && !window.streamedThought.hasAttribute('data-live')`), 'the single line shows the final grapheme once the answer starts');
   await toggleThought();
   const borderAnimation = `getComputedStyle(document.querySelector('.composer-edge'), '::before').animationName`;
   assert.equal(await evaluate(borderAnimation), 'composer-sweep');
@@ -2404,15 +2417,21 @@ try {
   const finalStep = finalChat.turns.find(turn => turn.id === retryTurn.id).steps.at(-1);
   assert.equal(finalStep.text, liveReply);
   assert.equal(finalStep.reasoning, liveReasoning + lastReasoning);
+  assert.ok(Number.isFinite(finalStep.reasoningDurationMs) && finalStep.reasoningDurationMs >= 0);
+  assert.ok(await evaluate(`window.streamedThought.querySelector('.assistant-thought-label').textContent.startsWith('Thought for ')
+    && getComputedStyle(window.streamedReply).backgroundColor !== 'rgba(0, 0, 0, 0)'`));
   assert.equal(finalStep.continuation, undefined);
   await shot('conversation-reasoning');
   runtime.store.write(next => {
     const previous = next.sessions.find(session => session.id === queued.sessionId).turns.find(turn => turn.id === retryTurn.id).steps.at(-1);
     delete previous.reasoning;
+    delete previous.reasoningDurationMs;
   });
   await openChat(first.id);
   await openChat(queued.sessionId);
-  await until(() => evaluate(`${activeThought}?.querySelector('.assistant-thought-viewport').clientHeight === 112
+  await until(() => evaluate(`${activeThought}?.querySelector('.assistant-thought-viewport').hidden
+    && ${activeThought}.querySelector('.assistant-thought-preview').textContent.endsWith('answer. 👩🏽‍💻')
+    && ${activeThought}.querySelector('.assistant-thought-label').textContent === 'Thought'
     && !${activeThought}.hasAttribute('data-expanded') && ${activeThought} !== window.streamedThought`),
     'reopened conversations show readable reasoning from older stored continuations');
   await until(() => evaluate(`!${activeThought}?.querySelector('.assistant-thought-expand').hidden`), 'the historical preview can expand');
@@ -2618,7 +2637,8 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(retryButton)}).length`), 1);
   assert.equal(await evaluate(`${retry}.textContent`), '');
   assert.equal(await evaluate(`${retry}.hasAttribute('data-hint')`), false);
-  assert.equal(await diagnostic(), '');
+  assert.equal(await diagnostic(failedTurnId), 'Turn failed', 'a reopened turn retains its outcome without the provider message');
+  assert.doesNotMatch(await evaluate('document.querySelector(".messages").innerText'), /has been removed|is unsupported/u);
   await evaluate(`document.querySelector('.composer-thinking').click()`);
   await evaluate(`document.querySelector(${JSON.stringify(menuAction('max'))}).click()`);
   await until(() => evaluate(`document.querySelector('.composer-thinking').textContent === 'max'`), 'the rejected effort is selected again');
@@ -2637,6 +2657,18 @@ try {
     && await evaluate(`!document.querySelector(${JSON.stringify(retryButton)})`),
   'the completed turn clears both the inline retry and its diagnostic');
   assert.equal(modelDirectoryLookups, 0);
+  await sendFromComposer(groupedToolInput);
+  await until(() => evaluate(`(() => {
+    const turn = document.querySelector('.turn:last-child');
+    const groups = turn.querySelectorAll('.tool-event-list');
+    return groups.length === 2 && groups[0].querySelectorAll('.toolrow').length === 2
+      && groups[0].querySelector('.tool-group-items').hidden
+      && groups[0].nextElementSibling.matches('.assistant-thought')
+      && groups[1].querySelector('.tool-group-toggle').hidden && !groups[1].querySelector('.tool-group-items').hidden
+      && turn.querySelector('.response')?.textContent === 'Fixture complete';
+  })()`), 'consecutive successful calls fold together without crossing reasoning');
+  await evaluate("document.querySelector('.turn:last-child .tool-group-toggle').click()");
+  assert.equal(await evaluate("document.querySelector('.turn:last-child .tool-group-items').hidden"), false);
   await sendFromComposer(missingFileInput);
   await until(async () => {
     const chat = await runtime.dispatch('session.show', { id: errorChat.id });
@@ -2650,9 +2682,11 @@ try {
   await openChat(errorChat.id);
   const failedTool = `.turn[data-turn="${fileTurn.id}"] .toolrow[data-call="${fileTool.id}"][data-state="failed"]`;
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool)}))`), 'the saved tool error is still rendered after reopening');
+  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(failedTool)}).closest('.tool-group-items').hidden`), false,
+    'a failed operation keeps the group open');
   await evaluate(`document.querySelector(${JSON.stringify(failedTool + ' .tool-disclosure')}).click()`);
   assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool + ' .tool-error')})?.textContent.trim())`));
-  assert.equal(await diagnostic(), '');
+  assert.equal(await diagnostic(fileTurn.id), '', 'the failed tool does not mark the completed turn as failed');
   await sendFromComposer(automaticRetryInput);
   const automaticRetryNotice = '.messages .turn:last-child .turn-actions .turn-diagnostic[data-level=info]';
   await until(() => Boolean(finishAutomaticRetry) && evaluate(`Boolean(document.querySelector(${JSON.stringify(automaticRetryNotice)}))`),

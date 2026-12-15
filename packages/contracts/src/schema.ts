@@ -245,6 +245,7 @@ export interface AssistantStep {
   text: string;
   content?: ReplyBlock[];
   reasoning?: string;
+  reasoningDurationMs?: number;
   tools: ToolCall[];
   continuation?: Record<string, unknown>;
   continuationModel?: ModelSelection;

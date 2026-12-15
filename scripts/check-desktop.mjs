@@ -9542,30 +9542,32 @@ try {
   const thought = 'document.querySelector(".assistant-thought")';
   await until(() => evaluate(`${thought}?.hasAttribute('data-live')
     && ${thought}.querySelector('.assistant-thought-viewport').textContent === ${JSON.stringify(firstThought)}
-    && ${thought}.querySelector('.assistant-thought-expand').hidden`), 'short reasoning is visible without an expand button');
+    && ${thought}.querySelector('.assistant-thought-preview').textContent === ${JSON.stringify(firstThought)}
+    && ${thought}.querySelector('.assistant-thought-viewport').hidden`), 'short reasoning is visible on the disclosure line');
   await setPermission('完全', 'full');
   assert.equal((await host.runtime.dispatch('session.show', { id: firstChat.id })).permissionMode, 'full');
   assert.equal((await host.runtime.dispatch('session.show', { id: secondChat.id })).permissionMode, 'read-only');
   continueThought();
   await until(() => evaluate(`${thought}?.hasAttribute('data-live') && !${thought}.hasAttribute('data-expanded')
-    && ${thought}.querySelector('.assistant-thought-viewport').clientHeight === 112
+    && ${thought}.querySelector('.assistant-thought-viewport').hidden
+    && ${thought}.querySelector('.assistant-thought-preview').textContent.endsWith('Review step 12.')
     && ${thought}.querySelector('.assistant-thought-viewport').textContent === ${JSON.stringify(thoughtText)}
     && !${thought}.querySelector('.assistant-thought-expand').hidden
     && !document.querySelector('.messages .response')`), 'the installed app displays live reasoning in a compact preview');
+  await shot('reasoning-live-collapsed');
+  const toggleThought = () => evaluate(`${thought}.querySelector('.assistant-thought-expand').click()`);
+  await toggleThought();
+  assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').clientHeight`), 240);
   const scrollbar = await evaluate(`(() => {
     const view = ${thought}.querySelector('.assistant-thought-viewport');
     const bar = getComputedStyle(view, '::-webkit-scrollbar');
     const thumb = getComputedStyle(view, '::-webkit-scrollbar-thumb');
-    return { overflow: view.scrollHeight > view.clientHeight, gutter: view.offsetWidth - view.clientWidth,
+    return { overflow: view.scrollHeight > view.clientHeight, gutter: view.offsetWidth - view.clientWidth - parseFloat(getComputedStyle(view).borderInlineStartWidth),
       width: bar.width, inset: thumb.borderTopWidth, clip: thumb.backgroundClip };
   })()`);
   assert.ok(scrollbar.overflow && [0, 10].includes(scrollbar.gutter) && scrollbar.width === '10px'
     && ['2px', '3px'].includes(scrollbar.inset) && scrollbar.clip === 'padding-box',
   'the packaged conversation uses the thin scrollbar: ' + JSON.stringify(scrollbar));
-  await shot('reasoning-live-collapsed');
-  const toggleThought = () => evaluate(`${thought}.querySelector('.assistant-thought-expand').click()`);
-  await toggleThought();
-  assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').clientHeight`), 240);
   await toggleThought();
   finishReply();
   await until(() => evaluate(`!${thought}?.hasAttribute('data-expanded') && !${thought}?.hasAttribute('data-live')
@@ -9599,8 +9601,10 @@ try {
   assert.ok((await evaluate(diagnosticText)).includes(desktopDiagnosticMessage), 'the open turn retains the error after the live notice expires');
   await selectChat(firstChat.id);
   await selectChat(diagnosticChat.id);
-  assert.equal(await evaluate(diagnosticText), '');
   await until(() => evaluate(`Boolean(${retry}?.querySelector('.icon'))`), 'desktop renders retry within the failed turn');
+  const reopenedDiagnostic = await evaluate(diagnosticText);
+  assert.match(reopenedDiagnostic, /^本轮失败/u);
+  assert.ok(!reopenedDiagnostic.includes(desktopDiagnosticMessage), 'the saved outcome omits the live provider error');
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(retryButton)}).length`), 1);
   assert.equal(await evaluate(`${retry}.textContent`), '');
   assert.equal(await evaluate(`${retry}.hasAttribute('data-hint')`), false);

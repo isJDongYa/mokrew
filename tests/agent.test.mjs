@@ -858,6 +858,34 @@ test('a transient provider failure retries once before output and a partial repl
   assert.deepEqual(partial.turn.steps, []);
 });
 
+test('reasoning time freezes with the first answer chunk and survives a stopped stream', async t => {
+  const { runtime } = runtimeFixture(t);
+  const answer = Promise.withResolvers();
+  const url = await fakeProvider(t, () => response => {
+    const write = delta => response.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n');
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    write({ reasoning_content: 'First ' });
+    write({ reasoning_content: 'check the document.' });
+    answer.promise.then(() => write({ content: 'Partial answer' }));
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Reasoning duration' });
+  const sent = await runtime.dispatch('message.send', { session: id, text: 'Review' });
+  const signal = wait();
+  const progress = async () => (await runtime.dispatch('message.progress', { id: sent.requestId })).output;
+  while ((await progress())?.reasoning !== 'First check the document.') await delay(20, undefined, { signal });
+  assert.equal((await progress()).reasoningDurationMs, undefined);
+  answer.resolve();
+  while (!(await progress())?.text) await delay(20, undefined, { signal });
+  const { reasoningDurationMs } = await progress();
+  assert.ok(Number.isFinite(reasoningDurationMs) && reasoningDurationMs >= 0);
+  await runtime.dispatch('session.stop', { id, turnId: sent.turnId });
+  const { turn } = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  assert.equal(turn.steps[0].reasoning, 'First check the document.');
+  assert.equal(turn.steps[0].reasoningDurationMs, reasoningDurationMs);
+  assert.equal(turn.interruptedText, 'Partial answer');
+});
+
 test('stopping a stream retains the visible partial reply outside the next model request', async t => {
   const { runtime } = runtimeFixture(t);
   const requests = [];

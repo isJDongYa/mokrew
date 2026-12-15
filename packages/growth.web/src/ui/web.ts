@@ -1507,6 +1507,7 @@ export class Workbench {
 
   private renderStatus(): void {
     const offline = this.offline || this.target?.online === false;
+    document.documentElement.toggleAttribute('data-runtime-offline', offline);
     const label = this.target ? this.tr(offline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: this.target.host })
       : this.state && !offline ? this.tr('runtimeLocal') : this.tr(this.state ? 'disconnected' : 'awaitingConnection');
     const target = this.state || this.target
