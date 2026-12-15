@@ -32,6 +32,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   available: () => boolean;
   place: (paragraph: string, offset: number) => void;
   prepare: () => Promise<void>;
+  history: (direction:'undo'|'redo')=>void;
   changed: () => void;
 }) {
   const local = (caption: Caption) => officeLabel(app,caption);
@@ -317,9 +318,104 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       ...(enabled ? [{label:local(['关闭第二视图','Close second view']), icon:'x', separated:true, run:close}] : []),
     ]);
   }
+  let detached:{child:Window;frame:string;body:HTMLElement;controller?:AbortController;other?:Tab}|undefined;
+  let pendingWindow=false;
+  const native=window.mokrew?.wordWindow;
+  const hasWindow=()=>!!detached&&!detached.child.closed;
+  function refreshWindow(){
+    const state=detached;
+    if(!state||state.child.closed||stopped||!handlers.available())return;
+    state.controller?.abort();
+    const controller=state.controller=new AbortController();
+    const {signal}=controller;
+    app.act(async()=>{
+      const source=state.other?await handlers.readOther(state.other,signal):undefined;
+      if(signal.aborted||state.child.closed)return;
+      const body=state.body;
+      const at=position(body);
+      const pages=handlers.render(body,source);
+      body.replaceChildren(...pages);
+      const stream=wordPageWindow(pages,body,undefined,(resource,abort)=>handlers.readAsset(resource,abort,state.other),app.tr('retryDocumentPage'),signal);
+      stream.select(1);
+      restore(body,at);
+      state.child.document.documentElement.dataset.theme=document.documentElement.dataset.theme??'';
+      state.child.document.title=(state.other??tab).name+' · 2';
+    });
+  }
+  function closeWindow(){
+    detached?.controller?.abort();
+    if(detached&&!detached.child.closed)detached.child.close();
+    detached=undefined;
+  }
+  async function openWindow(other?:Tab){
+    if(!native||pendingWindow)return;
+    if(detached&&!detached.child.closed&&other===detached.other){detached.child.focus();return}
+    pendingWindow=true;
+    try {
+      await handlers.prepare();
+      const frame=await native('reserve');
+      if(stopped)return;
+      closeWindow();
+      const child=window.open('about:blank',frame);
+      if(!child)throw new Error(local(['未能打开文档窗口。','Unable to open a document window.']));
+      const doc=child.document;
+      doc.documentElement.lang=document.documentElement.lang;
+      for(const original of document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')){
+        const link=doc.createElement('link');link.rel='stylesheet';link.href=original.href;doc.head.append(link);
+      }
+      for(const font of document.fonts)doc.fonts.add(font);
+      const frameNode=element('main','document-pane word-native-view');
+      const header=element('div','panel-toolbar');
+      header.append(element('strong','',(other??tab).name),element('span','spacer'));
+      const body=element('div','document-body word-paired-body');
+      body.dataset.wordSecondary='';
+      if(!other){
+        const history=(label:Caption,direction:'undo'|'redo')=>button(local(label),()=>handlers.history(direction),direction==='undo'?'undo-2':'redo-2');
+        header.append(history(['撤销','Undo'],'undo'),history(['重做','Redo'],'redo'));
+        body.addEventListener('dblclick',event=>{
+          const caret=doc.caretRangeFromPoint(event.clientX,event.clientY);
+          const p=caret?.startContainer.parentElement?.closest<HTMLElement>('p[data-paragraph]');
+          if(p?.dataset.paragraph&&caret){
+            const offset=wordSourceOffset(p,{node:caret.startContainer,offset:caret.startOffset});
+            window.focus();handlers.place(p.dataset.paragraph,offset);
+          }
+        });
+      }
+      header.append(button(local(['关闭窗口','Close window']),()=>child.close(),'x'));
+      frameNode.append(header,body);
+      doc.body.replaceChildren(frameNode);
+      detached={child,frame,body,other};
+      child.addEventListener('pagehide',()=>{
+        if(detached?.child!==child)return;
+        detached.controller?.abort();detached=undefined;
+        if(!stopped)handlers.changed();
+      },{once:true});
+      refreshWindow();handlers.changed();
+    }finally{pendingWindow=false}
+  }
+  function tile(action:'tile'|'stack'|'cascade'|'reset',other?:Tab){
+    app.act(async()=>{
+      if(!hasWindow()||other&&detached?.other!==other)await openWindow(other);
+      if(detached&&native)await native(action,detached.frame);
+    });
+  }
+  function arrange(anchor:HTMLElement){
+    const others=peers();
+    const modes=[['tile',['垂直平铺','Tile vertically']],['stack',['水平平铺','Tile horizontally']],['cascade',['层叠','Cascade']]] as const;
+    const items=(other?:Tab)=>modes.map(([action,name])=>({label:local(name),run:()=>tile(action,other)}));
+    app.popups.menu(anchor,[...items(detached?.other),...others.filter(other=>other!==detached?.other).map(other=>({
+      label:other.name,children:items(other),run:()=>{},
+    }))]);
+  }
+  function reset(){
+    if(hasWindow())tile('reset');
+    if(dual()){reversed=false;resize(50);align()}
+  }
   let otherCount=peers().length;
   return {
-    open,split,compare,sync,swap,
+    open,split,compare,sync,swap,arrange,reset,canReset:()=>dual()||hasWindow(),
+    newWindow:native?()=>app.act(()=>openWindow()):undefined,
+    hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',
     comparing:()=>!!pair,
     linked:()=>!!pair?.linked,
@@ -331,6 +427,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if (pair && !others.includes(peer()!)) close();
     },
     rebuild() {
+      if(hasWindow())requestAnimationFrame(refreshWindow);
       if (mounted && pair && peer()) pair.positions.set(peer()!,position(viewport));
       request?.abort();
       mounted=false;
@@ -341,7 +438,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         pair.positions.set(tab,position(primary));
         pair.positions.set(peer()!,position(viewport));
       }
-      stopped=true;
+      stopped=true;closeWindow();
       primary.removeEventListener('scroll',onPrimary);
       cancelAnimationFrame(ready);
       cancelAnimationFrame(frame);

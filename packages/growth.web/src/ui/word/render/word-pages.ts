@@ -121,6 +121,52 @@ function columnsFor(layout: Fields, width: number) {
   }));
 }
 
+// A vertical section consumes the column's width as paragraphs are added.
+// Keep each editable paragraph and its source offsets intact. Only the
+// pagination pass sees the strip as one block, bounded by each hard break.
+function verticalBands(flow: (PageChunk & {node: HTMLElement})[], probe: HTMLElement, width: number, height: number) {
+  const bands: typeof flow = [];
+  for (const {node} of flow) {
+    if (!node.dataset.wordVerticalFlow) continue;
+    const before = node.style.marginTop;
+    const after = node.style.marginBottom;
+    node.style.margin = '0';
+    node.style.marginBlockStart = before;
+    node.style.marginBlockEnd = after;
+    node.style.maxInlineSize = height + 'px';
+  }
+  const advances = flow.map(({node}) => {
+    if (!node.dataset.wordVerticalFlow) return 0;
+    const style = getComputedStyle(node);
+    return node.getBoundingClientRect().width + (parseFloat(style.marginLeft) || 0) + (parseFloat(style.marginRight) || 0);
+  });
+  let band: HTMLElement | undefined;
+  let used = 0;
+  for (const [i, item] of flow.entries()) {
+    const direction = item.node.dataset.wordVerticalFlow;
+    if (!direction) {
+      band = undefined;
+      bands.push(item);
+      continue;
+    }
+    const wrap = band && used + advances[i]! > width + .05;
+    if (!band || item.before || wrap || direction !== band.dataset.wordVerticalBand) {
+      band = element('div', 'word-vertical-band');
+      band.dataset.wordVerticalBand = direction;
+      band.style.display = 'flex';
+      band.style.alignItems = 'flex-start';
+      band.style.flexDirection = item.node.style.writingMode === 'vertical-rl' ? 'row-reverse' : 'row';
+      bands.push({...item, node: band, before: item.before ?? (wrap ? 'column' : undefined)});
+      used = 0;
+    }
+    item.node.style.flex = 'none';
+    band.append(item.node);
+    used += advances[i]!;
+  }
+  probe.replaceChildren(...bands.map(item => item.node));
+  return bands;
+}
+
 function blockSize(node: HTMLElement) {
   const style = getComputedStyle(node);
   const before = parseFloat(style.marginTop) || 0;
@@ -420,7 +466,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       });
     applyWordContextSpacing(painted.map(item=>item.block),painted.map(item=>item.node));
     const initials = paintWordDropCaps(painted.map(item => item.node));
-    const flow = painted.filter(item => !initials.has(item.node));
+    let flow = painted.filter(item => !initials.has(item.node));
     const previousSection = sections[sectionIndex - 1];
     if (previousSection && flow[0]) {
       flow[0].node.dataset.wordSectionBreakBefore = String(previousSection.id ?? '');
@@ -459,10 +505,15 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     });
     const columns = columnsFor(layout, paperWidth - sample.margin.left - sample.margin.right);
     const widths = new Set(columns.map(column => column.width));
+    const vertical = !!layout.textDirection && flow.some(({node}) => !!node.dataset.wordVerticalFlow);
+    if (vertical) {
+      flow = verticalBands(flow, probeBody, Math.min(...widths),
+        Math.max(1, paperHeight - sample.margin.top - sample.margin.bottom));
+    }
     // A measurement key includes the authored run/row content and all
     // computed block attributes. Notes, drop caps and live media are measured
     // in context. Distinct column widths never share an observation.
-    const pass=initials.size || floating.length ? undefined : reflow;
+    const pass=vertical || initials.size || floating.length ? undefined : reflow;
     const sources = pass && flow.map(({block,node,before})=>
       node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
         : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
@@ -924,19 +975,19 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     while (remainingNotes.length) advance('page');
     if (section === sections.at(-1) || position(section,'endnote')==='sectEnd') {
       const endnotes = [...pendingEndnotes].filter(([,owner])=>section===sections.at(-1)||owner===section).map(([key])=>key);
-      if (endnotes.length && position(section,'endnote')!=='sectEnd' && (used > 0 || tallest > 0 || offset > 0 || page.reserved > 0)) advance('page');
+      // docEnd chooses where to collect the notes, not a mandatory page break.
+      // Try the space above this page's reserved footnotes before advancing.
       let started = false;
       for (const key of endnotes) {
         pendingEndnotes.delete(key);
         let entry: HTMLElement | undefined = noteBody(key);
         while (entry) {
           const continued:boolean=entry.hasAttribute('data-word-footnote-continuation');
-          const separator=!started && (continued || specialNotes.some(s=>s.noteType==='endnote' && s.kind==='separator'))
-            ? noteSeparator(continued,'endnote') : undefined;
+          const separator = started ? undefined : noteSeparator(continued, 'endnote');
           const separatorHeight=separator ? measureNote(separator) : 0;
           const room=capacity-used-page.reserved-separatorHeight;
           const fit:ReturnType<typeof fitWordFootnote>=room>0 ? fitWordFootnote(entry,room,measureNote) : {};
-          if (!fit.part && used>0) {
+          if (!fit.part && (used > 0 || tallest > 0 || offset > 0 || page.reserved > 0)) {
             advance('page');
             started=false;
             continue;

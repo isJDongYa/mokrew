@@ -2,6 +2,18 @@ import { numeric as number, stringValue as text } from '../../office-ribbon.js';
 type Fields=Record<string,unknown>;
 const points=(v:unknown)=>typeof v==='number' && Number.isFinite(v) ? v+'pt' : '';
 
+// Word gives logical start/end priority over the legacy physical sides.
+// Character indents stay relative to type size, including after reopening.
+export function wordTextIndent(style: Fields, before: boolean) {
+  const logical = before ? 'start' : 'end';
+  const physical = before !== (style.bidi === true) ? 'left' : 'right';
+  const side = typeof style[logical+'Chars'] === 'number' || typeof style[logical+'Indent'] === 'number'
+    ? logical : physical;
+  const chars = side+'Chars', points = side+'Indent';
+  const relative = typeof style[chars] === 'number' || typeof style[points] !== 'number';
+  return { chars, points, relative, value: number(style[relative ? chars : points]) };
+}
+
 export function wordParagraphInsets(style:Fields,sizePt:number,continued=false) {
   const rtl=style.bidi===true;
   const measure=(side:string)=>typeof style[side+'Chars']==='number'

@@ -1,4 +1,7 @@
 // @ts-nocheck
+import {writeLocalWordDiagram} from './wordDocumentEditor.part08.js';
+import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
+import { insertWordSetting } from './wordSettingsOrder.js';
 import { writeWordPermissionRange } from './writeWordPermissionRange.js';
 import { wordHardBreaks } from '../../wordHardBreaks.js';
 import { moveWordChapter } from './wordChapterEditing.js';
@@ -107,6 +110,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (command.kind === 'word.undoCommentTaskEvent') return undoWordCommentTaskEvent(entries, partPath, context, command, clock);
     if (command.kind === 'word.updateChart') return updateWordChart(entries, partPath, context, command);
     if (command.kind === 'word.updateInk') return updateWordInk(entries, partPath, context, command);
+    if (command.kind === 'word.editLocalDiagram') return writeLocalWordDiagram(entries,partPath,context,command);
     if (command.kind === 'word.updateDiagram') return updateWordDiagram(entries, partPath, context, command);
     if (command.kind === 'word.refreshDiagramDrawing') return refreshWordDiagramDrawing(entries, partPath, context, command);
     if (command.kind === 'word.changeDiagramLevel') return changeWordDiagramLevel(entries, partPath, context, command);
@@ -175,6 +179,17 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
             patchParagraphFormat(context, paragraph, command.paragraphFormat);
     }
     else if (command.kind === 'word.setParagraphFormat') {
+        if (command.defaultTabStop !== undefined) {
+            const distance = command.defaultTabStop;
+            if (!Number.isFinite(distance) || distance < 0.05 || distance > 1584 || trackChanges)
+                throw new RangeError('Invalid default tab stop or tracked setting change');
+            const settings = ensureWordSettingsPart(entries, partPath, context);
+            const target = wordSettingsContext(context,settings.root);
+            if (!directWordChild(settings.root,'defaultTabStop'))
+                insertWordSetting(settings.root,wordElement(target,'defaultTabStop'));
+            patchValChild(target,settings.root,'defaultTabStop',String(Math.round(distance*20)));
+            writeWordSettingsPart(entries,context,settings);
+        }
         const paragraph = requireParagraph(context, command.paragraphId);
         if (trackChanges) {
             patchTrackedParagraphFormat(context, paragraph, command.paragraphFormat, {
@@ -450,6 +465,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.setImageProperties') {
         patchWordImageProperties(entries, partPath, context, command);
+    }
+    else if (command.kind === 'word.insertDiagram') {
+        writeLocalWordDiagram(entries,partPath,context,command);
     }
     else if (command.kind === 'word.insertInk') {
         insertWordInk(entries, partPath, context, command);

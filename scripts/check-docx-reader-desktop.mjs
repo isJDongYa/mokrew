@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -354,11 +355,12 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await click(tab('视图'));
   await hit('show Word formatting marks', button('显示格式标记'));
   await jump(editPage, 2);
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12))},'::after').content`), '"¶"');
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12) + ' [data-word-tab]')},'::before').content`), '"→"');
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12) + ' [data-word-soft-break]')},'::before').content`), '"↵"');
+  // The DOCX editor now paints nonprinting marks on a viewport overlay.
+  const marks = () => evaluate('[...document.querySelectorAll(".word-format-mark")].filter(m=>m.getClientRects().length).map(m=>m.dataset.wordFormatMark+" "+m.textContent)');
+  await evaluate(`${query(paragraph(12))}.scrollIntoView({block:"center"})`);
+  await until(async()=>{const shown=await marks();return ['paragraph ¶','tab →','soft ↵'].every(s=>shown.includes(s))},'visible paragraph, tab, and soft break markers');
   await returnToReader();
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12))},'::after').content`), 'none');
+  await until(async()=>!(await marks()).length,'no formatting marks in reader');
   passed('DOCX-E034', 'DOCX-R023');
 
   await enterEdit();
@@ -421,10 +423,9 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
 
   await click(tab('开始'));
   await resize(460, 880);
-  await hit('open the overflow of collapsed Word ribbon groups', ribbon + ' .office-group-overflow:not([hidden])');
-  await hit('unfold the Editing group at narrow width', '[role=menuitem][aria-label="编辑"]');
-  await hit('run the hidden Word Find command', '.office-group-popup button[aria-label="查找"]');
-  await wait('.word-advanced-find[open] input[aria-label="查找内容"]', 'the overflow opens the same find and replace dialog');
+  await frame();
+  await clickWordRibbon({evaluate,mouseClick,until},'button[aria-label="查找"]');
+  await wait('.word-advanced-find[open] input[aria-label="查找内容"]', 'the narrow ribbon opens the same find and replace dialog');
   await key('Escape');
   await resize(1536, 960);
   await frame();
@@ -584,14 +585,18 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await enterEdit();
   const pictureFrame = paper(1) + ' [data-word-picture][tabindex="0"]';
   await wait(pictureFrame, 'editable Word picture is exposed as a keyboard focus target');
+  await frame();
   await evaluate(`(() => {
     const picture = ${query(pictureFrame)};
-    const focusables = [...document.querySelectorAll('.document-body [tabindex="0"]')];
+    // Headings also contain a native collapse button with an implicit tab stop.
+    const focusables = [...document.querySelectorAll('.document-body :is([tabindex],button,a[href],input,select,textarea)')]
+      .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.checkVisibility());
     const previous = focusables[focusables.indexOf(picture) - 1];
     if (!previous) throw Error('No preceding Word tab stop');
     previous.focus({preventScroll:true});
   })()`);
   await key('Tab');
+  await frame();
   await until(() => evaluate(`document.activeElement.matches('[data-word-picture][data-selected]') && ${query(tab('图片格式'))}?.getAttribute('aria-selected') === 'true'`),
     'tab focuses the figure and activates the contextual Word Picture tab');
   await shot('docx-23-reopened-keyboard-picture');

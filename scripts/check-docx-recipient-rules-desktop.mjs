@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,8 +17,10 @@ export async function checkDocxRecipientRules(context) {
   const control = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const row = index => panel + ' [data-word-merge-recipient="' + index + '"] input[type="checkbox"]';
   const chooseMailings = async () => {
-    await hit('Open editable Word template', 'button.document-mode[aria-label="编辑"]');
-    await hit('Open mailings ribbon', '[role=tab][aria-label="邮件合并"]');
+    const edit='button.document-mode[aria-label="编辑"]';
+    if(await evaluate('Boolean('+ui(edit)+')')) await hit('Open editable Word template',edit);
+    await hit('Open command tab','[data-office-tab="reference"]');
+    await clickWordRibbon(context,'button[aria-label="打开邮件合并"]');
   };
   const openRecipients = async () => {
     await hit('Open the embedded recipient list', control('收件人表'));

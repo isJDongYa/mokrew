@@ -32,7 +32,24 @@ export function wordSizeValue(value: string): number | undefined {
   if (wordPointSizes.has(input)) return wordPointSizes.get(input);
   if (!/^\d+(?:[.,]\d+)?\s*(?:pt|磅)?$/iu.test(input)) return;
   const n = Number(input.replace(/\s*(?:pt|磅)$/iu, '').replace(',', '.'));
-  return n >= 1 && n <= 400 && Number.isInteger(n * 2) ? n : undefined;
+  return n >= 1 && n <= 1638 && Number.isInteger(n * 2) ? n : undefined;
+}
+
+export function wordSizeLimit(tools: OfficeTools, restore?: () => void): void {
+  tools.app.popups.closeAll();
+  const dialog=element('dialog','archive-confirmation word-size-limit');
+  const message=tools.label(['请指定字号在 1 和 1638 之间。','Enter a font size between 1 and 1638 points.']);
+  dialog.setAttribute('role','alertdialog');
+  dialog.setAttribute('aria-label',message);
+  const actions=element('div','actions');
+  const ok=button(tools.label(['确定','OK']),()=>dialog.close(),undefined,'primary');
+  ok.autofocus=true;
+  actions.append(ok);
+  dialog.append(element('h2','',message),actions);
+  dialog.addEventListener('close',()=>{ dialog.remove(); restore?.() },{once:true});
+  dialog.addEventListener('keydown',event=>event.stopPropagation());
+  (document.fullscreenElement ?? document.body).append(dialog);
+  dialog.showModal();
 }
 
 export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'family' | 'size', value: string,
@@ -71,7 +88,10 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
   if (size && tools.app.language.startsWith('zh')) {
     const named = [...wordPointSizes].map(([name, pt]) =>
       [String(pt), [name + '  ·  ' + pt + ' 磅', String(pt)]] as const);
-    options = [...named, ...options.filter(([id]) => !named.some(item => item[0] === id))];
+    // The point list follows the aliases. The menu and the A+/A− buttons
+    // have distinct progressions (e.g. 28 goes to 36 here and 30 on A+).
+    const points = [5,5.5,6.5,7.5,8,9,10,10.5,11,12,14,16,18,20,22,26,28,36,48,56,72];
+    options = [...named, ...points.map(n => [String(n), [String(n), String(n)]] as const)];
     const alias = [...wordPointSizes].find(([, pt]) => String(pt) === value)?.[0];
     if (alias) {
       control.value = alias;
@@ -91,7 +111,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
   });
   const open = () => {
     if (!change || control.getAttribute('aria-expanded') === 'true') return;
-    const release = holdTarget?.();
+    let release = holdTarget?.();
     const selection = control.ownerDocument.getSelection()?.toString().trim().slice(0, 42);
     const pane = element('div', 'menu word-font-combo-menu');
     const query = input(tools.label(size ? ['输入字号', 'Enter font size'] : ['筛选字体', 'Find a font']));
@@ -108,7 +128,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
     const preview = element('div', 'word-font-combo-preview', selection || value || label);
     preview.setAttribute('aria-hidden', 'true');
     const error = element('div', 'word-font-combo-error', tools.label(size
-      ? ['输入中文字号或 1–400 磅，精确到半磅。', 'Enter 1–400 points in half-point increments.']
+      ? ['输入中文字号或 1–1638 磅，精确到半磅。', 'Enter 1–1638 points in half-point increments.']
       : ['请输入有效的字体名称。', 'Enter a valid font name.']));
     error.hidden = true;
     error.id = list.id + '-error';
@@ -116,7 +136,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
     const source = element('div', 'word-font-source');
     source.setAttribute('role', 'status');
     pane.append(query, list, preview, source, error);
-    if (value && !options.some(option => option[0] === value) && normalize(value) === value && value !== tools.label(['混合', 'Mixed'])) {
+    if (!size && value && !options.some(option => option[0] === value) && normalize(value) === value && value !== tools.label(['混合', 'Mixed'])) {
       options = [[value, [value, value]], ...options];
     }
     let candidates = options;
@@ -135,6 +155,15 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
     const choose = (candidate: string) => {
       const next = normalize(candidate);
       if (next === undefined) {
+        const points = candidate.trim().replace(/\s*(?:pt|磅)$/iu,'').replace(',','.');
+        if (size && /^-?\d+(?:\.\d+)?$/u.test(points) && (Number(points)<1 || Number(points)>1638)) {
+          // Keep the paper range until the modal releases focus. Closing
+          // the option popup alone cannot focus an inert editor.
+          const restore = release;
+          release = undefined;
+          wordSizeLimit(tools, restore);
+          return;
+        }
         query.setAttribute('aria-invalid', 'true');
         query.setAttribute('aria-describedby', error.id);
         error.hidden = false;
@@ -162,13 +191,14 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
       const search = query.value.trim().toLocaleLowerCase();
       const items = candidates.filter(([item, name]) => item.toLocaleLowerCase().includes(search)
         || tools.label(name).toLocaleLowerCase().includes(search));
+      const selectedIndex = items.findIndex(([id]) => id === normalize(control.value));
       matches = items.map(([value, caption], index) => {
         const option = button(tools.label(caption), () => choose(value), undefined, 'word-font-combo-option');
         option.id = list.id + '-' + index;
         if (!size && (typography?.families.has(value.toLowerCase()) || value === control.value)) annotate(option, value);
         option.tabIndex = -1;
         option.setAttribute('role', 'option');
-        option.setAttribute('aria-selected', String(normalize(control.value) === value));
+        option.setAttribute('aria-selected', String(index === selectedIndex));
         option.addEventListener('pointerdown', event => event.preventDefault());
         option.addEventListener('pointerenter', () => { paintPreview(value); previewOnPaper?.(value) });
         option.addEventListener('pointerleave', () => { paintPreview(matches[active]?.value || control.value); previewOnPaper?.(matches[active]?.value !== control.value ? matches[active]?.value : undefined) });
@@ -186,7 +216,18 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
     query.addEventListener('compositionend', () => { delete query.dataset.composing; filter() });
     query.addEventListener('keydown', event => {
       if (event.isComposing) return;
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (size && event.key === 'Tab') {
+        // A typed draft becomes a format only on Enter or an option click.
+        event.preventDefault();
+        tools.app.popups.close();
+        if (control.isConnected) control.focus({ preventScroll: true });
+        return;
+      }
+      if (size && !query.value && (event.key === 'Home' || event.key === 'End')) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (matches.length) point(event.key === 'Home' ? 0 : matches.length - 1, true);
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         if (matches.length) point(Math.max(0, Math.min(matches.length - 1, active + (event.key === 'ArrowUp' ? -1 : 1))), true);
       } else if (event.key === 'Enter') {
@@ -204,6 +245,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
       release?.();
     }, wrap);
     query.focus({ preventScroll: true });
+    if (size) matches[active]?.element.scrollIntoView({block:'nearest'});
     if (!size) void discoverFonts().then(fonts => {
       if (!pane.isConnected) return;
       const keep = query.value ? matches[active]?.value : undefined;

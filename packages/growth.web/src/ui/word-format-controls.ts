@@ -4,18 +4,12 @@ import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon
 import { fontSizes, typefaces } from './office-workbench.js';
 import { wordColorPicker } from './word-color-picker.js';
 import type { WordTypography } from './word-typography.js';
-import { wordFontCombo, wordPointSizes } from './word-font-combo.js';
+import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
+import { wordFontCombo } from './word-font-combo.js';
 
 export const isWordTextEditable = (runs: Fields[]) => runs.every(run => !run.resourceId && !run.image && !run.field && !run.revision && !run.contentControl
   && !run.reviewMarkers && !run.href && !run.lastRenderedPageBreak && (!run.break || object(run.break).kind === 'line') && !run.ruby && !run.noteReference && !run.drawing && !run.dynamicBlock && !run.math);
 
-const underlineOptions: OfficeOption[] = [
-  ['none', ['无下划线', 'None']], ['single', ['单线', 'Single']], ['double', ['双线', 'Double']],
-  ['words',['只为单词加下划线','Words only']],['thick',['粗线','Thick']],
-  ['dotted', ['点线', 'Dotted']], ['dash', ['虚线', 'Dashed']], ['wave', ['波浪线', 'Wavy']],
-  ['dashLong',['长虚线','Long dash']],['dotDash',['点划线','Dot dash']],['dotDotDash',['双点划线','Dot dot dash']],
-  ['dottedHeavy',['粗点线','Heavy dotted']],['dashedHeavy',['粗虚线','Heavy dashed']],['wavyDouble',['双波浪线','Double wave']],
-];
 const highlightOptions: OfficeOption[] = [
   ['none', ['无高亮', 'None']], ['yellow', ['黄色', 'Yellow']], ['green', ['绿色', 'Green']],
   ['cyan', ['青色', 'Cyan']], ['magenta', ['品红', 'Magenta']], ['blue', ['蓝色', 'Blue']], ['red', ['红色', 'Red']],
@@ -173,11 +167,12 @@ export function wordRangeAllowed(word:Fields, ranges:WordFormatRange[]) {
   const permits=wordRangePermission(word);
   return !permits || ranges.length>0 && ranges.every(({paragraph,start,end})=>permits(stringValue(paragraph?.id),start,end));
 }
-const wordSizeSteps = [...new Set([1, ...wordPointSizes.values(), ...fontSizes.map(([pt]) => Number(pt))])].sort((a,b) => a - b);
+// WPS has named menu sizes (e.g. 小三 = 15) that aren't increments.
+const wordSizeSteps = [1,2,3,4,5,5.5,6.5,7.5,8,9,10,10.5,11,12,14,16,18,20,22,24,26,28,30,36,48,56,72,96,100];
 function nextSize(value: unknown, step: 1 | -1): number {
   const size = Number(value) || 11;
-  if (step > 0) return wordSizeSteps.find(pt => pt > size) ?? Math.min(400, size + 10);
-  if (size > 72) return Math.max(72, size - 10);
+  if (step > 0) return wordSizeSteps.find(pt => pt > size) ?? Math.min(1638, (Math.floor(size / 10) + 1) * 10);
+  if (size > 100) return (Math.ceil(size / 10) - 1) * 10;
   return wordSizeSteps.findLast(pt => pt < size) ?? 1;
 }
 
@@ -209,7 +204,9 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
       ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
   const uniform = (key: string) => formats.every(item => item[key] === format[key]);
   const pressed = (key: string) => formats.length > 0 && formats.every(item => item[key] === true);
-  const toggle = (key: string) => patch({ [key]: !pressed(key) });
+  // WPS switches a mixed bold selection using the first selected character
+  // in document order. Keep the toolbar's mixed indicator independent of it.
+  const toggle = (key: string) => patch({ [key]: key === 'bold' ? format.bold !== true : !pressed(key) });
   // Apply a relative step to each intersecting run, including partial first and last runs.
   function stepSize(step: 1 | -1) {
     if (!canFormat) return;
@@ -277,12 +274,25 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
     const action=tools.item(label,patch({[key]:value}));
     return {...action,run:()=>{
       if(key==='highlightName'||value!=='none')last[key]=value;
-      if(key==='underlineStyle' && typeof format.underlineColor==='string')last.underlineColor=format.underlineColor;
+      if(key==='underlineStyle')last.underlineColor=uniform('underlineColor') && typeof format.underlineColor==='string' ? format.underlineColor : undefined;
       action.run?.();
     }};
   }
   const underline = tools.menu(['下划线样式', 'Underline style'], 'underline', canFormat
-    ? underlineOptions.map(option=>pick(option,'underlineStyle')) : [], true, anchor);
+    ? quickUnderlines.map(option=>{
+      const [style]=option;
+      const checked=uniform('underlineStyle') && format.underlineStyle===style;
+      return {
+        ...pick(option,'underlineStyle'),checked,icon:checked?'check':undefined,
+        sample:()=>{
+          const swatch=element('span','word-underline-sample','\u00a0'.repeat(18));
+          swatch.setAttribute('aria-hidden','true');
+          swatch.dataset.underline=style;
+          decorateWordRun(swatch,{style,color:''},false,false);
+          return swatch;
+        },
+      };
+    }) : [], true, anchor);
   const highlight = tools.menu(split?['文字高亮选项','Highlight options']:['文字高亮', 'Highlight color'], 'highlighter', canFormat
     ? highlightOptions.map(option=>pick(option,'highlightName')) : [], true, anchor);
   const color = wordColorPicker(tools, word, format.color,

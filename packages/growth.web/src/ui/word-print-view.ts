@@ -63,6 +63,7 @@ type WordPrintSource = {
   prepare?: (indices: readonly number[]) => Promise<void>;
 };
 type PrintOptions = {
+  directPrint?:boolean;
   exportPdf?: boolean;
   bookmarks?: readonly Fields[];
   name: string;
@@ -232,7 +233,7 @@ function isolatePrintLinks(papers: readonly WordPrintPaper[], bookmarks: readonl
 export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTMLDialogElement {
   const title = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const dialog = element('dialog', 'office-print-preview word-print-preview');
-  const caption = options.exportPdf ? title('导出 PDF','Export PDF') : app.tr('printPreview');
+  const caption = options.exportPdf ? title('导出 PDF','Export PDF') : options.directPrint ? title('打印','Print') : app.tr('printPreview');
   dialog.setAttribute('aria-label', caption);
   const toolbar = element('div', 'panel-toolbar');
   const settings = element('div', 'word-print-settings');
@@ -325,9 +326,9 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   settings.append(field(title('纸面布局', 'Paper layout'), layout), bindingField, field(title('缩略图', 'Thumbnail size'), thumbSize));
   const print = textButton(title('打印', 'Print'), () => app.act(() => produce('print')), 'printer');
   print.dataset.wordPrint = '';
-  const exportPdf = window.mokrew?.wordPrintPdf ? textButton(title('导出 PDF', 'Export PDF'), () =>
+  const exportPdf = !options.directPrint && window.mokrew?.wordPrintPdf ? textButton(title('导出 PDF', 'Export PDF'), () =>
     app.act(() => produce('pdf')), 'file-down') : undefined;
-  const exportImages = window.mokrew?.wordPrintPdf ? textButton(title('导出页面图片', 'Export page images'), () =>
+  const exportImages = !options.directPrint && window.mokrew?.wordPrintPdf ? textButton(title('导出页面图片', 'Export page images'), () =>
     app.act(() => produce('image')), 'image-down') : undefined;
   if (exportPdf) exportPdf.dataset.wordPrintExportPdf = '';
   if (exportPdf && options.exportPdf) exportPdf.classList.add('primary-button');
@@ -394,6 +395,11 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
   }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
+  if(options.directPrint){
+    dialog.dataset.wordDirectPrint='';
+    print.classList.add('primary-button');
+    if(desktop)copies.focus();
+  }
   render();
   return dialog;
 

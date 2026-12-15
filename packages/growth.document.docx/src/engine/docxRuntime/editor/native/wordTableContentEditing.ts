@@ -32,7 +32,8 @@ export function writeWordTableContentEdit(context, command) {
         paragraphs.forEach(assertPlainParagraph);
         if (command.kind === 'word.sortParagraphs') {
             if (paragraphs.length < 2) throw new Error('Select at least two paragraphs to sort');
-            const ordered = sortBy(paragraphs, wordVisibleTextValue, command);
+            const skip = command.headers === 'first' ? 1 : 0;
+            const ordered = [...paragraphs.slice(0,skip), ...sortBy(paragraphs.slice(skip), wordVisibleTextValue, command)];
             let next = 0;
             for (let index = start; index <= end; index++) {
                 if (context.body.children[index].kind === 'element') context.body.children[index] = ordered[next++];
@@ -213,18 +214,53 @@ function makeTable(context, rows) {
     return table;
 }
 
+// Only sort unambiguous calendar dates. Invalid dates keep their input order at the end.
+function dateKey(text) {
+    const match = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/u.exec(text);
+    if (!match) return NaN;
+    const [, year, month, day] = match.map(Number);
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day
+        ? date.getTime() : NaN;
+}
+
 function sortBy(values, key, command) {
-    if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
-    if (command.dataType !== 'text' && command.dataType !== 'number') throw new TypeError('Invalid DOCX sort data type');
-    const direction = command.order === 'ascending' ? 1 : -1;
-    const collator = new Intl.Collator(command.locale || 'en', { sensitivity: 'base' });
-    const numeric = command.dataType === 'number';
-    const decorated = values.map(value => {
-        const text = key(value).trim();
-        const number = text ? Number(text) : NaN;
-        return { value, text, number, empty: numeric ? !Number.isFinite(number) : !text };
+    // Decorate once. Equal records retain the paragraph's original order, including its pPr.
+    const fields = command.keys ?? [{ column: 0, order: command.order, dataType: command.dataType }];
+    if (!Array.isArray(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
+    const separator = requiredSeparator(command.separator ?? 'tab');
+    const keys = fields.map(field => {
+        if (!Number.isInteger(field.column) || field.column < 0 || field.column > 256) throw new TypeError('Invalid DOCX sort column');
+        return sortKey({ ...field, caseSensitive: command.caseSensitive, locale: command.locale });
     });
-    return decorated.sort((a, b) => Number(a.empty) - Number(b.empty)
-        || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))))
-        .map(item => item.value);
+    const decorated = values.map(value => {
+        const text = key(value);
+        const parts = text.split(separator);
+        return { value, keys: keys.map((k,i) => k.read(fields[i].column ? parts[fields[i].column - 1] ?? '' : text)) };
+    });
+    return decorated.sort((a,b) => {
+        for (let i=0; i<keys.length; i++) {
+            const order = keys[i].compare(a.keys[i],b.keys[i]);
+            if (order) return order;
+        }
+        return 0;
+    }).map(item=>item.value);
+}
+
+function sortKey(command) {
+    if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
+    if (!['text','number','date','pinyin','stroke'].includes(command.dataType)) throw new TypeError('Invalid DOCX sort data type');
+    const direction = command.order === 'ascending' ? 1 : -1;
+    const locale = command.dataType === 'stroke' ? 'zh-Hans-u-co-stroke'
+        : command.dataType === 'pinyin' ? 'zh-Hans-u-co-pinyin' : command.locale || 'en';
+    const collator = new Intl.Collator(locale, { sensitivity: command.caseSensitive === true ? 'variant' : 'base' });
+    const numeric = command.dataType === 'number' || command.dataType === 'date';
+    const read = raw => {
+        const text = raw.trim();
+        const number = command.dataType === 'date' ? dateKey(text) : text ? Number(text) : NaN;
+        return { text, number, empty: numeric ? !Number.isFinite(number) : !text };
+    };
+    return { read, compare: (a,b) => Number(a.empty) - Number(b.empty)
+        || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))) };
 }

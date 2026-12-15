@@ -171,7 +171,8 @@ export async function checkDocxEditing(context) {
     await waitFrame();
   };
   const edit = async () => {
-    await hit('enter DOCX editing', button('编辑'));
+    const mode='button.document-mode[aria-label="编辑"]';
+    if(await evaluate('Boolean('+ui(mode)+')'))await hit('enter DOCX editing',mode);
     await until(() => evaluate('Boolean(' + ui('.document-ribbon:not([hidden])') + ')'), 'DOCX shows the edit ribbon');
   };
   const form = async (name, values) => {
@@ -264,10 +265,12 @@ export async function checkDocxEditing(context) {
   await until(() => evaluate(`Boolean(${para('Canal east,9,New packing')}) && !${ui(table)}`), 'the source table now appears as separated paragraphs');
   await chooseTab('开始');
   await select('Archive this shift');
+  await context.call('Emulation.setFocusEmulationEnabled',{enabled:true});
   await evaluate(`navigator.clipboard.writeText('Reading\\tValve\\n13\\tNorth\\n18\\tSouth').then(() => true)`);
   await hit('paste native table from the clipboard', button('粘贴为表格'));
   const pasted = () => evaluate(`[...document.querySelectorAll('${body} table')].some(table => table.rows.length === 3 && table.rows[2]?.cells[1]?.innerText === 'South')`);
   await until(pasted, 'clipboard contents are rendered as a rectangular native table');
+  await context.call('Emulation.setFocusEmulationEnabled',{enabled:false});
   await saveDocument();
   await reopenSavedOffice(fixture, paper);
   await verifyConverted();

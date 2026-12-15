@@ -1,3 +1,5 @@
+import {defaultWordNoteFormat} from './word/render/word-footnote-numbering.js';
+import {wordFragmentStart,wordSourceOffset} from './word/render/word-paragraph-flow.js';
 import {object,records,stringValue,type OfficeTools,type Fields,type Caption} from './office-ribbon.js';
 import {changes,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
 
@@ -26,7 +28,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
           options:foot?opt(['pageBottom','页面底端','Bottom of page'],['beneathText','文字下方','Below text']):
             opt(['sectEnd','节的结尾','End of section'],['docEnd','文档结尾','End of document'])},
         {key:type+'Mark',title:['自定义标记','Custom mark'],value:''},
-        {key:type+'Format',disabled:d=>!!d[type+'Mark'],title:['编号格式','Number format'],value:props.format??'decimal',
+        {key:type+'Format',disabled:d=>!!d[type+'Mark'],title:['编号格式','Number format'],value:props.format??defaultWordNoteFormat(type),
           options:opt(['decimal','1, 2, 3','1, 2, 3'],['lowerRoman','i, ii, iii','i, ii, iii'],['upperRoman','I, II, III','I, II, III'],
             ['lowerLetter','a, b, c','a, b, c'],['upperLetter','A, B, C','A, B, C'],['decimalZero','01, 02, 03','01, 02, 03'])},
         {...unit(type+'Start',['起始编号','Start at'],props.start??1,1,32767),step:1,disabled:d=>!!d[type+'Mark']},
@@ -71,5 +73,53 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
     });
     dialog.querySelector<HTMLInputElement>('[name=footnoteMark]')?.focus();
   },!disabled&&!!current);
-  return [settings,...convert];
+  const separators=tools.action(['脚注和尾注分隔线','Footnote and endnote separators'],'separator-horizontal',anchor=>{
+    const kinds=['separator','continuation-separator','continuation-notice'];
+    const captions:Caption[]=[['普通分隔线','Separator'],['延续分隔线','Continuation separator'],['续页提示','Continuation notice']];
+    openWordSettings(tools,anchor,['脚注和尾注分隔线','Footnote and endnote separators'],types.map(type=>({
+      name:title(type==='footnote'),requireChanges:true,fields:kinds.map((kind,index)=>{
+        const story=records(word.noteSpecialStories).find(s=>s.noteType===type&&s.kind===kind);
+        return {key:type+kind,title:captions[index]!,value:records(story?.blocks).map(b=>stringValue(b.text)).join('')};
+      }),
+    })),(d,dirty)=>{
+      const commands=types.flatMap(type=>kinds.filter(kind=>dirty.has(type+kind))
+        .map(kind=>({kind:'word.updateNoteSpecialStory',noteType:type,storyKind:kind,text:d[type+kind]})));
+      return commands.length?changes(commands):undefined;
+    });
+  },{disabled});
+  return [settings,separators,...convert];
+}
+
+
+// Use the story order of references, never note IDs or the visual order of
+// note fragments. A continued note and a repeated table header count once.
+export function adjacentWordNote(pages:HTMLElement[],type:'footnote'|'endnote',direction:-1|1,
+  current:{paragraphId:string;offset:number},activeKey?:string) {
+  const seen=new Set<string>();
+  const references:{key:string;before:boolean;offset:number;paragraphId:string;marker:HTMLElement;page:number}[]=[];
+  let before=true;
+  for(const page of pages) for(const p of page.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
+    if(p.closest('[hidden],.word-page-story,.word-page-notes,.word-flow-notes,[data-word-repeated-header]'))continue;
+    const here=current.paragraphId===p.dataset.paragraph;
+    if(here && wordFragmentStart(p)<=current.offset)before=false;
+    for(const marker of p.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
+      const key=marker.dataset.wordNoteRef!;
+      if(seen.has(key))continue;
+      seen.add(key);
+      const parent=marker.parentNode!;
+      const offset=wordSourceOffset(p,{node:parent,offset:Array.from(parent.childNodes).indexOf(marker)});
+      const prior=here ? offset<current.offset : before;
+      if(key.startsWith(type+':'))references.push({key,before:prior,offset,paragraphId:p.dataset.paragraph!,marker,page:pages.indexOf(page)+1});
+    }
+    if(here && wordFragmentStart(p)<=current.offset)before=false;
+  }
+  const at=references.findIndex(r=>activeKey?r.key===activeKey:type==='footnote'&&r.paragraphId===current.paragraphId&&r.offset===current.offset);
+  const next=at>=0 ? references[at+direction] :
+    direction<0 ? references.findLast(r=>r.before) : references.find(r=>!r.before);
+  if(!next)return;
+  if(type==='footnote')return {back:next.marker,page:next.page,id:next.key.slice(type.length+1),reference:next};
+  for(const [index,page] of pages.entries()){
+    const back=page.querySelector<HTMLElement>('[data-word-note-back="'+CSS.escape(next.key)+'"]');
+    if(back)return {back,page:index+1,id:next.key.slice(type.length+1)};
+  }
 }

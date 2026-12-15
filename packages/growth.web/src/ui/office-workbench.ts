@@ -22,6 +22,11 @@ export type OfficeView = {
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
   previewWordWrap?: (drawingId: string, wrap?: string) => void;
   wordStyles?: ReturnType<typeof import('./word-style-pane.js').wordStylePane>;
+  wordFullScreen?:()=>void;
+  wordClip?:(target:Fields)=>void;
+  wordPen?:ReturnType<typeof import('./word-draw-tools.js').bindWordPen>;
+  wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout')=>void;
+  wordStepNote?: (type:'footnote'|'endnote',direction:-1|1)=>void;
   wordGoTo?: (anchor:HTMLElement)=>void;
   holdWordColorTarget?: () => (() => void) | undefined;
   sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;

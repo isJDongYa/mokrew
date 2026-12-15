@@ -402,6 +402,7 @@ function parseDiagramNode(element) {
     return {
         id: valueOf(element, 'modelId') ?? '',
         type: diagramNodeType(rawType),
+        ...stringProperty('geometry',valueOf(firstDescendant(firstChild(element,'spPr'),'prstGeom'),'prst')),
         text: descendants(firstChild(element, 't'), 't').map(textValue).join(''),
         ...stringProperty('presentationAssociationId', valueOf(properties, 'presAssocID')),
         ...stringProperty('styleLabel', valueOf(properties, 'styleLbl')),

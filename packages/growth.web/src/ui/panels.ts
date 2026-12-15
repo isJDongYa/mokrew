@@ -20,6 +20,7 @@ export interface Panel {
   headerAction?: HTMLButtonElement;
   update?: () => void;
   preserveDockLayout?: () => (() => void) | undefined;
+  preserveCloseSelection?: () => (() => void) | undefined;
   flushEdits?: () => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;

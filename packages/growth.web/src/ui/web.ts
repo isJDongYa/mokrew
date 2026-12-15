@@ -53,6 +53,8 @@ declare global {
     onLocalFiles?(handler: () => void): void;
     nextLocalFile?(): Promise<string | undefined>;
     completeLocalFile?(path: string): Promise<void>;
+    wordWindow?(action:'reserve'|'tile'|'stack'|'reset'|'cascade',frame?:string):Promise<string>;
+    wordClip?():Promise<string>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
@@ -1129,6 +1131,26 @@ export class Workbench {
     this.windows.get('editor')?.panel.update?.();
     for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
   }
+  private creatingWordDraft=false;
+  async newWordDraft(origin:Tab) {
+    if (this.creatingWordDraft) return;
+    this.creatingWordDraft=true;
+    try {
+      const owner=this.requireToolOwner(toolOwnerKey(origin)?origin:undefined);
+      const names=new Set(this.editorTabs(owner)?.files.map(f=>f.name));
+      const base=this.language==='en'?'Document':'文字文稿';
+      let index=1;
+      while(names.has(base+index+'.docx'))index++;
+      const name=base+index+'.docx';
+      const scope={workspace:origin.workspaceId,...toolOwnerArgs(owner)};
+      const value=await this.requestDocument(name,{...scope,editor:true,newWordDraft:name});
+      if (!value) return;
+      await this.api('document.mode',{...scope,id:value.id,edit:true});
+      await this.openEditorTab({type:'document',resource:value.id,name:value.name,workspaceId:origin.workspaceId,
+        sessionId:owner.sessionId,homeWorkspaceId:owner.homeWorkspaceId});
+    } finally { this.creatingWordDraft=false }
+  }
+
   private documentScope(tab: Tab) {
     return { id: tab.resource, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
   }
@@ -1549,7 +1571,9 @@ export class Workbench {
     if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { this.removeTabs(tabs, false); return }
     this.act(async () => {
       const panel = this.windows.get('editor')?.panel;
-      if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.();
+      const closing = panel && tabs.some(tab => tabKey(tab) === panel.key) ? panel : undefined;
+      const restore = closing?.preserveCloseSelection?.();
+      if (closing) await closing.flushEdits?.();
       const items = await Promise.all(tabs.map(async tab => {
         const scope = this.documentScope(tab);
         const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string; revision: number }>('document.status', scope) : undefined;
@@ -1565,7 +1589,11 @@ export class Workbench {
       const list = element('ul');
       for (const { tab } of dirty) list.append(element('li', '', tab.name));
       const buttons = element('div', 'actions');
-      const cancel = button(this.tr('cancel'), dismiss, undefined, 'flat-button');
+      const cancelClose = () => {
+        dismiss();
+        if (closing === this.windows.get('editor')?.panel) restore?.();
+      };
+      const cancel = button(this.tr('cancel'), cancelClose, undefined, 'flat-button');
       cancel.autofocus = true;
       const discard = button(this.tr('discard'), () => {
         dismiss();
@@ -1609,7 +1637,7 @@ export class Workbench {
       }, undefined, 'primary-button');
       buttons.append(cancel, discard, save);
       dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
-      dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
+      dialog.addEventListener('cancel', event => { event.preventDefault(); cancelClose() });
       document.body.append(dialog);
       dialog.showModal();
     });
@@ -1781,6 +1809,10 @@ export class Workbench {
       label.replaceChildren(resourceIcon(file.name), copy);
       if (active) label.setAttribute('aria-current', 'true');
       const close = button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
+      if (active && file.type === 'document') close.addEventListener('mousedown', event => {
+        const current = this.windows.get('editor')?.panel;
+        if (event.button === 0 && current?.key === key && current.preserveCloseSelection) event.preventDefault();
+      });
       const dirty = element('span', 'tab-dirty');
       dirty.title = this.tr('unsavedChanges');
       dirty.setAttribute('role', 'img');
@@ -1816,6 +1848,12 @@ export class Workbench {
         this.render();
       });
       tabs.append(tab);
+    }
+    const currentWord=editor.files.find(file=>tabKey(file)===editor.activeFile && file.type==='document' && /\.docx$/iu.test(file.name));
+    if(currentWord){
+      const plus=button(this.language==='en'?'New Word document':'新建文字文稿',()=>this.act(()=>this.newWordDraft(currentWord)),'plus','word-new-draft');
+      plus.dataset.wordNewDraft='';
+      tabs.append(plus);
     }
     if (!editor.files.length) tabs.append(element('h2', 'window-title', this.tr('editor')));
     const step = (direction: number) => tabs.scrollBy({ left: direction * Math.max(65, tabs.clientWidth * .75), behavior: 'instant' });

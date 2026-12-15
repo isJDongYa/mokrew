@@ -7,7 +7,7 @@ const svg = 'http://www.w3.org/2000/svg';
 const paper = { width: 480, height: 220 };
 
 export function wordDrawTool(tools: OfficeTools, afterParagraphId: string, editable: boolean): HTMLElement {
-  return tools.action(['画笔', 'Pen'], 'pencil', () => draw(tools, afterParagraphId), { disabled: !editable });
+  return tools.action(['插入墨迹', 'Insert ink'], 'pencil', () => draw(tools, afterParagraphId), { disabled: !editable });
 }
 
 function draw(tools: OfficeTools, afterParagraphId: string): void {
@@ -122,4 +122,80 @@ function draw(tools: OfficeTools, afterParagraphId: string): void {
   document.body.append(panel);
   panel.showModal();
   colors.focus();
+}
+
+// Work in the page's own point coordinates, independent of zoom and scroll.
+export function bindWordPen(root:HTMLElement,ribbon:HTMLElement,signal:AbortSignal,editable:()=>boolean,
+  exit:()=>void,submit:(command:Record<string,unknown>)=>void){
+  let active=false,color='#285686',size=2;
+  let stroke:{svg:SVGSVGElement;line:SVGPolylineElement;points:Point[];id:number;paragraph:string;width:number;height:number}|undefined;
+  function discard(){
+    if(!stroke)return;
+    const previous=stroke;stroke=undefined;previous.svg.remove();
+    if(root.hasPointerCapture(previous.id))root.releasePointerCapture(previous.id);
+  }
+  function toggle(on:boolean){
+    discard();active=on&&editable();
+    root.toggleAttribute('data-word-pen',active);
+    ribbon.querySelector('[data-word-pen-switch]')?.setAttribute('aria-pressed',String(active));
+  }
+  ribbon.addEventListener('word-tab-change',e=>toggle((e as CustomEvent).detail==='draw'),{signal});
+  window.addEventListener('keydown',e=>{
+    if(!active||e.key!=='Escape'||document.querySelector('dialog[open],.form-popover'))return;
+    e.stopImmediatePropagation();e.preventDefault();toggle(false);exit();
+  },{capture:true,signal});
+  signal.addEventListener('abort',discard,{once:true});
+  function add(e:PointerEvent){
+    if(!stroke||e.pointerId!==stroke.id)return;
+    e.stopImmediatePropagation();e.preventDefault();
+    const transform=stroke.svg.getScreenCTM()?.inverse();
+    if(!transform)return;
+    const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(transform);
+    const x=Math.min(stroke.width,Math.max(0,pt.x)),y=Math.min(stroke.height,Math.max(0,pt.y));
+    const prev=stroke.points.at(-1);
+    if(prev&&Math.hypot(prev.x-x,prev.y-y)<.4)return;
+    const sample=stroke.svg.createSVGPoint();sample.x=x;sample.y=y;
+    stroke.points.push({x,y});stroke.line.points.appendItem(sample);
+  }
+  window.addEventListener('pointerdown',e=>{
+    if(!active||!editable()||e.button||stroke||!(e.target instanceof Element))return;
+    const paper=e.target.closest<HTMLElement>('.office-page');
+    if(!paper||!root.contains(paper))return;
+    const candidates=[...paper.querySelectorAll<HTMLElement>('p[data-paragraph]')].filter(node=>
+      !node.closest('td,.word-page-story,.word-page-notes,.word-text-box,[data-word-repeated-header]'));
+    const distance=(p:HTMLElement)=>Math.abs(p.getBoundingClientRect().top-e.clientY);
+    const paragraph=candidates.sort((a,b)=>distance(a)-distance(b))[0]?.dataset.paragraph;
+    if(!paragraph)return;
+    const layer=document.createElementNS(svg,'svg'),line=document.createElementNS(svg,'polyline');
+    const width=paper.offsetWidth*.75,height=paper.offsetHeight*.75;
+    layer.setAttribute('viewBox','0 0 '+width+' '+height);
+    layer.setAttribute('preserveAspectRatio','none');layer.classList.add('word-live-ink');
+    line.setAttribute('stroke',color);line.setAttribute('stroke-width',String(size));
+    line.setAttribute('fill','none');line.setAttribute('stroke-linecap','round');line.setAttribute('stroke-linejoin','round');
+    layer.append(line);paper.append(layer);
+    stroke={svg:layer,line,points:[],id:e.pointerId,paragraph,width,height};
+    root.setPointerCapture(e.pointerId);add(e);
+  },{capture:true,signal});
+  window.addEventListener('pointermove',add,{capture:true,signal});
+  window.addEventListener('pointerup',e=>{
+    if(!stroke||stroke.id!==e.pointerId)return;
+    add(e);const {points,paragraph}=stroke;discard();
+    if(points.length<2||!editable())return;
+    const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+    const x=Math.min(...xs),y=Math.min(...ys),inset=Math.max(4,size*2);
+    submit({kind:'word.insertInk',afterParagraphId:paragraph,placement:'floating',
+      horizontalOffset:Math.max(0,x-inset),verticalOffset:Math.max(0,y-inset),
+      width:Math.max(...xs)-x+2*inset,height:Math.max(...ys)-y+2*inset,
+      brush:{color,width:size,height:size,tip:'ellipse'},traces:[{points:points.map(p=>({x:p.x-x,y:p.y-y}))}]});
+  },{capture:true,signal});
+  for(const name of ['pointercancel','lostpointercapture'])root.addEventListener(name,discard,{signal});
+  return {stop:()=>toggle(false),controls(tools:OfficeTools,locked:boolean){
+    const pen=tools.action(['画笔','Pen'],'pencil',()=>toggle(!active),{disabled:locked,pressed:active});
+    pen.dataset.wordPenSwitch='';
+    const tint=element('input');tint.type='color';tint.value=color;tint.disabled=locked;
+    tint.setAttribute('aria-label',tools.label(['画笔颜色','Pen color']));tint.oninput=()=>{color=tint.value;toggle(true)};
+    const width=tools.select(['笔宽','Pen width'],String(size),[1,2,3,4,6,8].map(n=>[String(n),[n+' 磅',n+' pt']]),
+      locked?undefined:value=>{size=Number(value);toggle(true)});
+    return [pen,tint,width];
+  }};
 }

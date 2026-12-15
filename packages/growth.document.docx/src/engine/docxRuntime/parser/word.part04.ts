@@ -97,6 +97,8 @@ function parseRunProperties(node, themeFonts) {
         ...(complexScriptFontSize !== undefined ? { complexScriptFontSize } : {}),
         ...(kerning !== undefined ? { kerning } : {}),
         ...(characterSpacing !== undefined ? { characterSpacing } : {}),
+        ...optional('fitGroup',wordAttribute(directWordChild(node,'fitText'),'id')),
+        ...optional('fitWidth', points(wordAttribute(directWordChild(node, 'fitText'), 'val'))),
         ...(scaling !== undefined ? { scaling } : {}),
         ...(position !== undefined ? { position } : {}),
         ...optional('color', color),
@@ -108,7 +110,11 @@ function parseRunProperties(node, themeFonts) {
         ...(shading ? { shading: { ...shading, ...wordFormattingAttributes(shadingElement, ['themeColor', 'themeTint', 'themeShade', 'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
         ...(border ? { border } : {}),
         ...optional('glyphFill', glyphFill),
-        ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { color: outlineColor, width } : outlineColor),
+        ...(word2010Child(node,'shadow')?{glyphShadow:true}:{}),
+        ...(word2010Child(node,'glow')?{glyphGlow:true}:{}),
+        ...(word2010Child(node,'reflection')?{glyphReflection:true}:{}),
+        ...(word2010Child(node,'props3d')?{glyphDepth:true}:{}),
+        ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { ...(typeof outlineColor==='object'?outlineColor:{color:outlineColor}), width } : outlineColor),
         ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign) ? { verticalAlign } : {}),
     };
 }
@@ -127,8 +133,14 @@ function word2010Child(parent, name) {
 
 function glyphEffectColor(effect) {
     if (word2010Child(effect, 'noFill')) return 'none';
-    const color = word2010Child(word2010Child(effect, 'solidFill'), 'srgbClr');
-    return color && hexColor(getOoxmlAttribute(color, OOXML_NAMESPACE.word2010, 'val'));
+    const list = word2010Child(word2010Child(effect,'gradFill'),'gsLst');
+    const stops = list ? childOoxmlElements(list) : [];
+    const first = word2010Child(stops[0]??word2010Child(effect,'solidFill'),'srgbClr');
+    const read = node=>node&&hexColor(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'val'));
+    const color=read(first),endColor=read(word2010Child(stops.at(-1),'srgbClr'));
+    const alpha=Number(getOoxmlAttribute(word2010Child(first,'alpha'),OOXML_NAMESPACE.word2010,'val'));
+    const transparency=Number.isFinite(alpha)?Math.min(100,Math.max(0,100-alpha/1000)):0;
+    return color && (endColor||transparency) ? {color,...(endColor?{endColor}:{}),transparency} : color;
 }
 
 function runCapitalization(node) {

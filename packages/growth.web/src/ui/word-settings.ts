@@ -23,7 +23,7 @@ export type Page = {
   insert?:{name:Caption; disabled?:boolean};
   submitDisabled?:(values:Values)=>boolean;
   sequence?: { current:number; count:number; previous:Caption; next:Caption; fields:(index:number)=>Field[] };
-  options?: { name:Caption; fields:Field[]; disabled?:(values:Values)=>boolean };
+  options?: { name:Caption; pages?:(fields:Field[])=>Page[]; title?:Caption; footer?:boolean; fields:Field[]; disabled?:(values:Values)=>boolean };
 };
 export const pts = (cm:number) => Math.round(cm*72/2.54*20)/20;
 export const cm = (pt:number) => Number((pt*2.54/72).toFixed(2));
@@ -181,7 +181,10 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
             if (!linked) continue;
             const field = linked.node;
             draft[other] = value;
-            if (field instanceof HTMLInputElement && field.type === 'checkbox') field.checked = value === 'true';
+            if (field instanceof HTMLInputElement && field.type === 'checkbox') {
+              field.checked = value === 'true';
+              field.indeterminate = false;
+            }
             else field.value = value;
             if (value !== stringValue(linked.spec.value)) changes.add(other); else changes.delete(other);
           }
@@ -229,7 +232,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
         const inputs = options.fields.map(spec => ({...spec,
           inheritedValue:spec.inheritFrom ? draft[spec.inheritFrom] : undefined,
           value:spec.type === 'check' ? draft[spec.key] === 'true' : draft[spec.key]}));
-        openWordSettings(tools, trigger, options.name, [{name:options.name, fields:inputs}], (values, dirty) => {
+        openWordSettings(tools, trigger, options.title??options.name, options.pages?.(inputs)??[{name:options.title??options.name, fields:inputs}], (values, dirty) => {
           for (const spec of options.fields) {
             const key = spec.key;
             if (spec.disabled?.(values)) {
@@ -247,7 +250,8 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
       });
       trigger.setAttribute('aria-haspopup','dialog');
       submenus.set(trigger,options);
-      panel.append(trigger);
+      if(options.footer)footer.prepend(trigger);
+      else panel.append(trigger);
     }
   }
   tabs.addEventListener('keydown',event => {

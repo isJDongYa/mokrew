@@ -148,6 +148,10 @@ export function editInlineParagraph(ast: any, command: any) {
   const { word, mainPart } = ast;
   if (typeof command.paragraphId !== 'string' || !localCommands.has(command.kind) || command.beforeInlinePictureId
     || word.trackChanges || word.settings?.documentProtection?.enforcement) return;
+  // w14 effects may add mc:Ignorable on the root. A paragraph-only draft cannot own that change.
+  const effects=['glyphFill','glyphOutline','glyphGlow','glyphDepth','glyphShadow','glyphReflection'];
+  if(command.defaultTabStop!==undefined||effects.some(key=>command.format?.[key]!==undefined||
+    Array.isArray(command.runs)&&command.runs.some((run:any)=>run?.[key]!==undefined)))return;
   const properties = command.paragraphFormat;
   if (properties && Object.keys(properties).some(key => !localProperties.has(key))) return;
   if (command.kind === 'word.setParagraphFormat' && !properties) return;

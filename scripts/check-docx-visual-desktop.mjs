@@ -1,3 +1,4 @@
+import { clickWordRibbon } from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -2100,7 +2101,8 @@ export async function checkDocxPaperFontCombo(context) {
   await sameSelection();
   await mouseClick(size);
   await observe(number);
-  await typing('401');
+  // 401 pt is valid. A quarter point cannot be stored in w:sz.
+  await typing('401.25');
   await press('Enter', 'Enter', 13);
   await observe(number + '[aria-invalid="true"]');
   await observe(pane + ' [role=status]:not([hidden])');
@@ -5741,7 +5743,7 @@ export async function checkDocxPaperShapeBox(context) {
   assert.deepEqual(picked.map(([id]) => id), group.ids);
   assert.equal((await status()).cursor, baseline);
   await shot('docx-object-multiple-outlines');
-  const transform = async (mode, change, cancel = false) => {
+  const transform = async (mode, change, cancel = false, targetName = 'object') => {
     const point = await mousePoint(outline + ' [data-word-group-transform=' + JSON.stringify(mode) + ']');
     const target = { x: point.x + change.x, y: point.y + change.y };
     const before = (await status()).cursor;
@@ -5750,7 +5752,7 @@ export async function checkDocxPaperShapeBox(context) {
     await observe('.word-group-transform-preview');
     assert.equal((await status()).cursor, before);
     if (cancel) await press('Escape', 'Escape', 27);
-    await shot('docx-selected-object-' + mode + (cancel ? '-cancelled' : '-preview'));
+    await shot('docx-selected-' + targetName + '-' + mode + (cancel ? '-cancelled' : '-preview'));
     await call('Input.dispatchMouseEvent', { type:'mouseReleased', ...target, button:'left', clickCount:1 });
     await until(async () => (await status()).cursor === before + (cancel ? 0 : 1), 'the multi-object transform uses one native write');
   };
@@ -5809,7 +5811,7 @@ export async function checkDocxPaperShapeBox(context) {
   await observe(groupSelector + '[data-word-group-selected]');
   await mouseClick('.office-properties button[aria-label="关闭窗格"]');
   const groupSize = await geometry([grouped]);
-  await transform('resize', { x:22, y:16 });
+  await transform('resize', { x:22, y:16 }, false, 'group');
   const groupScaled = await witness([grouped], measured => measured[0][3] > groupSize[0][3] && measured[0][4] > groupSize[0][4],
     'the newly formed group exposes its own resize frame');
   assert.deepEqual((await nativeGroup()).group.items[0].items, parts);
@@ -10368,7 +10370,7 @@ export async function checkDocxLocalPagePaint(context) {
   await mouseClick(layout);
   await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   await shot('docx-badge-controls');
-  await mouseClick(action('移除本节水印'));
+  await clickWordRibbon(context, 'button[aria-label="移除本节水印"]:enabled');
   await until(async()=>!marked(await word()),'remove watermark separately');
   await roundtrip(marked,w=>!marked(w));
   await saveDocument();
@@ -10881,7 +10883,14 @@ export async function checkDocxLocalNoteScope(context) {
       assert.equal(feet[1].text,'IV');
       const end=first.find(m=>m.key==='endnote:7');
       assert.equal(end.text,'B');
-      assert.ok(Number(end.notePage)>Number(end.page));
+      // This document has a single section. Both document and section
+      // endnotes fit between the last paragraph and the footnotes on page 1.
+      const source=await word();
+      assert.equal(source.sections.length,1);
+      assert.equal(props(source).endnote.position,'docEnd');
+      assert.equal(end.page,'1');
+      assert.equal(end.notePage,end.page);
+      assert.equal(end.body,'B');
       await command('脚注和尾注');
       await mouseClick(modal+' [role=tab]:nth-child(2)');
       await fill('endnotePosition','sectEnd');
@@ -10889,11 +10898,24 @@ export async function checkDocxLocalNoteScope(context) {
       await roundtrip(w=>props(w).endnote.position==='docEnd',w=>props(w).endnote.position==='sectEnd');
     }
     const final=await marks();
-    if(i===2)assert.ok(Number(final.find(m=>m.key==='endnote:7').notePage)<Number(first.find(m=>m.key==='endnote:7').notePage));
+    if(i===2) {
+      assert.equal(props(await word()).endnote.position,'sectEnd');
+      assert.deepEqual(final,first);
+      const placement=await evaluate(`(()=>{
+        const ref=document.querySelector('[data-word-note-ref="endnote:7"]');
+        const page=ref.closest('[data-document-page]');
+        const box=page.querySelector('[data-word-note-key="endnote:7"]').getBoundingClientRect();
+        const last=ref.closest('p').getBoundingClientRect();
+        const foot=page.querySelector('.word-page-notes').getBoundingClientRect();
+        return [box.top>=last.bottom-.5,box.bottom<=foot.top+.5,page.querySelectorAll('.word-page-notes [data-word-note-back^="footnote:"]').length];
+      })()`);
+      assert.deepEqual(placement,[true,true,2]);
+    }
     await saveDocument();
     await reopenSavedOffice(name,paper);
     assert.ok(valid(await word()));
     assert.deepEqual(await marks(),final);
+    if(i===2)assert.equal(props(await word()).endnote.position,'sectEnd');
     await shot('docx-numbered-notes-'+i);
     record('docx-numbered-notes-'+i,name,{first,final});
   }
@@ -11727,7 +11749,7 @@ export async function checkDocxLocalMixedFace(context) {
   await roundtrip(underlined,cleared);
   await select(p,p,0,5);
   await mouseClick(action('字体设置'));
-  for(const [key,v] of [['strikeMode','single'],['strikeMode','double'],['verticalAlign','superscript'],['verticalAlign','subscript'],['emphasis','dot'],['hidden',true]]) await fill(key,v);
+  for(const [key,v] of [['strike',true],['doubleStrike',true],['superscript',true],['subscript',true],['emphasis','dot'],['hidden',true]]) await fill(key,v);
   await shot('docx-mixed-face');
   await submit();
   const marked=w=>runs(w)[0].doubleStrike&&!runs(w)[0].strike&&runs(w)[0].hidden&&runs(w)[0].verticalAlign==='subscript'&&runs(w)[0].emphasis==='dot';
@@ -12393,6 +12415,7 @@ export async function checkDocxLocalUnits(context) {
   await clickGlyph(p,3);
   await mouseClick(action('段落设置'));
   await fill('special','firstLineIndent');await fill('indentUnit','chars');await fill('amount',2);
+  await fill('leftIndentUnit','pt');await fill('rightIndentUnit','pt');
   await fill('leftIndent',24);await fill('rightIndent',6);
   await submit();
   const first=w=>field(w).firstLineChars===2&&field(w).leftIndent===24&&field(w).rightIndent===6;
@@ -12405,11 +12428,28 @@ export async function checkDocxLocalUnits(context) {
   const hanging=w=>field(w).hangingChars===1.5 && !field(w).firstLineChars && field(w).bidi===true;
   assert.ok(hanging(await word()),JSON.stringify(field(await word())));
   await roundtrip(first,hanging);
+  await clickGlyph(p,3);await mouseClick(action('段落设置'));
+  const indentField=key=>evaluate('document.querySelector("dialog.word-settings [name='+key+']").value');
+  assert.equal(await indentField('leftIndent'),'6');
+  assert.equal(await indentField('rightIndent'),'24');
+  await fill('leftIndentUnit','chars');await fill('leftIndent',1.25);
+  await fill('rightIndentUnit','chars');await fill('rightIndent',-0.5);
+  await submit();
+  const relative=w=>hanging(w)&&field(w).rightChars===1.25&&field(w).leftChars===-.5&&
+    field(w).rightIndent===undefined&&field(w).leftIndent===undefined;
+  await roundtrip(w=>hanging(w)&&field(w).rightIndent===6&&field(w).leftIndent===24,relative);
+  await clickGlyph(p,3);await mouseClick(action('段落设置'));
+  assert.equal(await indentField('leftIndentUnit'),'chars');
+  assert.equal(await indentField('rightIndentUnit'),'chars');
+  await fill('leftIndentUnit','pt');await fill('leftIndent',8);
+  await submit();
+  const points=w=>hanging(w)&&field(w).rightChars===undefined&&field(w).rightIndent===8&&field(w).leftChars===-.5;
+  await roundtrip(relative,points);
   await saveDocument();
   const xml=n=>strFromU8(unzipSync(readFileSync(join(project,n)))['word/document.xml']);
   assert.match(xml(n17),/w:hangingChars="150"/u);
   await reopenSavedOffice(n17,paper);
-  assert.ok(hanging(await word()));
+  assert.ok(points(await word()));
   await toggleMax(false);
   await scenario(n15);
   const original=await word();
@@ -12718,7 +12758,7 @@ export async function checkDocxLocalFindSpecial(context) {
   await set('查找内容','[z-a]');
   assert.ok(await evaluate('document.querySelector("dialog.word-advanced-find").textContent.includes("错误，位置 1")'));
   const fixed=await set('查找内容','V?lve');
-  assert.ok(fixed[0]>=7);
+  assert.equal(fixed[0],3,'WPS wildcards are case-sensitive even with the case checkbox off');
   await set('使用通配符',false);
   await set('查找内容','');
   await mouseClick(dialog+' summary');
@@ -13352,7 +13392,7 @@ export async function checkDocxLocalSpacing(context) {
   await fill('position',-2.5);
   await mouseClick(modal+' [role=tab][aria-label="字体"]');
   assert.equal(await field('position'),'-2.5');
-  const preview=await evaluate('document.querySelector(".word-settings-preview").style.cssText');
+  const preview=await evaluate('document.querySelector(".word-font-sample > span").style.cssText');
   assert.match(preview,/letter-spacing: -0.75pt/);
   assert.ok(preview.includes('translateY(2.5pt)'));
   await shot('docx-spacing-preview');
@@ -13724,6 +13764,21 @@ export async function checkDocxLocalTableStyles(context) {
   const id=original.id;
   const tile='.word-table-gallery [data-word-table-style="LightShading-Accent1"]';
   await observe(tile);
+  await mouseClick(action('全部表格样式'));
+  const search='.word-style-gallery input[aria-label="筛选表格样式"]';
+  await observe(search);
+  const count=()=>evaluate('document.querySelectorAll(".word-style-gallery [data-word-table-style]").length');
+  const all=await count();
+  assert.ok(all>=6);
+  await mouseClick(search);await call('Input.insertText',{text:'XX-no-local-table-style-XX'});
+  await until(async()=>await count()===0,'no matching style');
+  await shot('t354-empty');
+  await evaluate('(()=>{const input=document.querySelector('+JSON.stringify(search)+');input.value="";input.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  await until(async()=>await count()===all,'clear filter restores styles');
+  await shot('t354-expanded');
+  await press('Escape','Escape',27);
+  await until(()=>evaluate('!document.querySelector(".word-style-gallery")'),'close table styles');
+  assert.equal(table(await word()).styleId,original.styleId);
   const hover=async selector=>call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(selector),button:'none',buttons:0});
   const cells='table[data-word-table="'+id+'"] [data-word-cell]';
   const painted=()=>evaluate('Array.from(document.querySelectorAll('+JSON.stringify(cells)+'),td=>td.style.backgroundColor)');
@@ -14400,7 +14455,7 @@ export async function checkDocxLocalCjkBreaks(context) {
     await clickGlyph(p,1);
     await mouseClick(action('段落设置'));await observe(modal);
     await mouseClick(modal+' [role=tab][aria-label="换行和分页"]');
-    if(enabled)await fill('rightIndent',Number(indent.toFixed(1)));
+    if(enabled){await fill('rightIndentUnit','pt');await fill('rightIndent',Number(indent.toFixed(1)))}
     for(const key of keys)await fill(key,enabled);
     if(enabled)await shot('docx-cjk-options');
     await submit();
@@ -14534,9 +14589,9 @@ export async function checkDocxLocalRibbonHome(context) {
   await paint();
   await clickGlyph(body,2);
   await mouseClick(action('增加缩进'));
-  const indent=w=>lines(w)&&w.blocks[4].paragraphFormat?.leftIndent===24;
+  const indent=w=>lines(w)&&w.blocks[4].paragraphFormat?.leftChars===1;
   await until(async()=>indent(await word()),'indent body');
-  await roundtrip(w=>lines(w)&&!w.blocks[4].paragraphFormat?.leftIndent,indent);
+  await roundtrip(w=>lines(w)&&!w.blocks[4].paragraphFormat?.leftChars&&!w.blocks[4].paragraphFormat?.leftIndent,indent);
   await saveDocument();
   await reopenSavedOffice(name,body);
   const final = await word();
@@ -18627,8 +18682,18 @@ export async function checkDocxPaperWhitespace(context) {
       await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
     }
   };
-  const expanded = await geometry();
+  // After opening the file the dock may still be finishing its first layout.
+  // Wait for the same visible edge on consecutive paints before double clicking.
+  let prior;
+  const expanded = await until(async () => {
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    const next = await geometry();
+    const ready = prior && prior.x===next.x && prior.y===next.y && next.visibleHeight>0;
+    prior = next;
+    return ready && next;
+  }, 'initial paper edge has settled');
   await double(expanded);
+  record('whitespace-measure',undefined,{expanded,after:await geometry()});
   const folded = await until(async () => {
     const layout = await geometry();
     return layout.compact && layout.visibleHeight < expanded.visibleHeight - 20 && layout;

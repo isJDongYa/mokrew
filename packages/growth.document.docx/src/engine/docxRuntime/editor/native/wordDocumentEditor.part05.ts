@@ -306,10 +306,10 @@ function patchParagraphFormat(context, paragraph, format) {
         patchValChild(context, properties, 'outlineLvl', String(format.outlineLevel));
     }
     patchValChild(context, properties, 'jc', format.alignment === 'justify' ? 'both' : format.alignment);
-    const relative=(value,reset)=>{
+    const relative=(value,reset,signed=false)=>{
         if (value===undefined) return reset?null:undefined;
         if (value===null) return null;
-        if (!Number.isFinite(value)||value<0||value>1584) throw new Error('Invalid relative paragraph measurement');
+        if (!Number.isFinite(value)||value<(signed?-1584:0)||value>1584) throw new Error('Invalid relative paragraph measurement');
         return String(Math.round(value*100));
     };
     const auto = (value, manual) => {
@@ -340,10 +340,10 @@ function patchParagraphFormat(context, paragraph, format) {
         right: pointUpdate(format.rightIndent),
         firstLine: pointUpdate(typeof format.hangingIndent === 'number' ? null : format.firstLineIndent),
         hanging: pointUpdate(typeof format.firstLineIndent === 'number' ? null : format.hangingIndent),
-        leftChars: relative(format.leftChars,format.leftIndent!==undefined),
-        rightChars: relative(format.rightChars,format.rightIndent!==undefined),
-        startChars: relative(format.startChars,format.startIndent!==undefined),
-        endChars: relative(format.endChars,format.endIndent!==undefined),
+        leftChars: relative(format.leftChars,format.leftIndent!==undefined,true),
+        rightChars: relative(format.rightChars,format.rightIndent!==undefined,true),
+        startChars: relative(format.startChars,format.startIndent!==undefined,true),
+        endChars: relative(format.endChars,format.endIndent!==undefined,true),
         firstLineChars: relative(format.firstLineChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
         hangingChars: relative(format.hangingChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
     });

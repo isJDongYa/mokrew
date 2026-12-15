@@ -5,7 +5,7 @@ import type { Workbench } from './web.js';
 export type Fields = Record<string, unknown>;
 export type Caption = readonly [chinese: string, english: string];
 export type OfficeOption = readonly [value: string, caption: Caption];
-export type OfficeField = { id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[] };
+export type OfficeField = { step?: string; id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[] };
 type OfficeGroup = { caption: string; controls: HTMLElement[] };
 export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
 
@@ -227,9 +227,14 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   overflow.setAttribute('aria-haspopup', 'menu');
   body.append(groups, overflow);
   let available: OfficeTab[] = [];
+  const temporary=new Set<string>();
+  const isTemporary=(id:string)=>wordRibbon&&(id==='mailings'||id==='draw');
+  const displayedTabs=()=>available.filter(tab=>!isTemporary(tab.id)||temporary.has(tab.id));
   let current = localStorage.getItem(storage + ':tab') ?? 'home';
   let wordReturnTab = current;
   let folded = localStorage.getItem(storage + ':fold') === 'true';
+  let peek = false;
+  const events = new AbortController();
   let groupViews: RibbonGroup[] = [];
   let groupPopup: { panel: HTMLElement; anchor: HTMLButtonElement; view: RibbonGroup } | undefined;
   const tabButtons = new Map<string, HTMLButtonElement>();
@@ -301,8 +306,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     }));
   }
   const allTabs = button(officeLabel(app, ['更多选项卡', 'More tabs']), event => {
-    app.popups.menu(event.currentTarget as HTMLElement, available.map(tab => ({
-      label: tab.caption, icon: tab.id === current ? 'check' : undefined, run: () => activate(tab.id, true),
+    app.popups.menu(event.currentTarget as HTMLElement, displayedTabs().map(tab => ({
+      label: tab.caption, icon: tab.id === current ? 'check' : undefined, run: () => activate(tab.id, true, true),
     })));
   }, 'chevron-down', 'office-tab-overflow');
   allTabs.setAttribute('aria-haspopup', 'menu');
@@ -313,13 +318,25 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const results = element('div', 'office-command-results');
     panel.append(query, results);
     let chosen = -1;
+    let lastResults: string | undefined;
     const searchControls = () => {
-      chosen = -1;
-      query.removeAttribute('aria-activedescendant');
       const phrase = query.value.trim().toLocaleLowerCase();
       const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group)
         .filter(candidate => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase))
         .map(candidate => ({ tab, candidate, group, index })))).slice(0, 30);
+      if (wordRibbon) {
+        // A page reflow between pointerdown and pointerup must not replace the
+        // pressed result or clear keyboard navigation. The click handler looks
+        // up the live command even when its label and availability are stable.
+        const key = JSON.stringify([phrase, matches.map(({ tab, candidate, group, index }) => [
+          tab.id, tab.caption, index, group.caption, candidate.dataset.officeCommand,
+          candidate.matches(':disabled'), candidate.dataset.hint ?? candidate.title,
+        ])]);
+        if (key === lastResults) return;
+        lastResults = key;
+      }
+      chosen = -1;
+      query.removeAttribute('aria-activedescendant');
       results.replaceChildren(...matches.map(({ tab, candidate, group, index }, itemIndex) => {
         const command = candidate.dataset.officeCommand!;
         const item = button(command, () => {
@@ -415,7 +432,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     tabTrack.style.translate = '-' + start + 'px 0';
     tabs.scrollLeft = 0;
 
-    if (folded || !body.clientWidth) return;
+    if (body.hidden || !body.clientWidth) return;
     const condensed = wordRibbon && body.clientWidth < 680 && current === 'home';
     ribbon.toggleAttribute('data-word-condensed',condensed);
     const widths = groupViews.map(view => {
@@ -470,36 +487,65 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   function setFolded(value: boolean): void {
     folded = value;
     localStorage.setItem(storage + ':fold', String(folded));
-    body.hidden = folded;
-    collapse.setAttribute('aria-expanded', String(!folded));
-    const label = officeLabel(app, folded ? ['展开功能区', 'Expand ribbon'] : ['折叠功能区', 'Collapse ribbon']);
+    displayFold(false);
+  }
+
+  function displayFold(transient: boolean): void {
+    peek = folded && transient && wordRibbon;
+    body.hidden = folded && !peek;
+    ribbon.toggleAttribute('data-word-peek', peek);
+    collapse.setAttribute('aria-expanded', String(!body.hidden));
+    const label = officeLabel(app, peek ? ['固定功能区', 'Pin ribbon'] :
+      folded ? ['展开功能区', 'Expand ribbon'] : ['折叠功能区', 'Collapse ribbon']);
     collapse.setAttribute('aria-label', label);
     collapse.dataset.hint = label;
-    collapse.replaceChildren(icon(folded ? 'chevron-down' : 'chevron-up'));
+    collapse.replaceChildren(icon(peek ? 'pin' : folded ? 'chevron-down' : 'chevron-up'));
     fit();
   }
 
-  function activate(id: string, focus = false): void {
+  // Peeking at a folded Word tab must neither resize the page nor change
+  // the stored preference. Menus and dialogs own their own Escape key.
+  function dismissPeek() {
+    if (peek) displayFold(false);
+  }
+  document.addEventListener('pointerdown', event => {
+    if (!peek || !(event.target instanceof Element)) return;
+    if (!ribbon.contains(event.target) && !event.target.closest('.overlay-layer,dialog[open]')) dismissPeek();
+  }, {capture:true, signal: events.signal});
+  document.addEventListener('keydown', event => {
+    if (!peek || event.isComposing || event.key !== 'Escape' || event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('dialog[open],.overlay-layer')) return;
+    event.preventDefault();
+    dismissPeek();
+    tabButtons.get(current)?.focus({preventScroll: true});
+  }, {signal: events.signal});
+
+  function activate(id: string, focus = false, fromTab = false): void {
     const changed = current !== id;
+    if(isTemporary(id))temporary.add(id);
+    if(wordRibbon&&current==='draw'&&id!=='draw')temporary.delete('draw');
     current = id;
     const selected = activeTab();
     if (!selected) return;
-    if (!selected.contextual) wordReturnTab = current;
-    localStorage.setItem(storage + ':tab', selected.contextual ? (pinFormat?.() === 'word' ? wordReturnTab : 'home') : current);
-    setFolded(false);
+    if (!selected.contextual && !isTemporary(id)) wordReturnTab = current;
+    if(wordRibbon)ribbon.dispatchEvent(new CustomEvent('word-tab-change',{detail:id}));
+    localStorage.setItem(storage + ':tab', selected.contextual || isTemporary(id) ? (pinFormat?.() === 'word' ? wordReturnTab : 'home') : current);
+    if (folded && wordRibbon && fromTab) displayFold(true);
+    else setFolded(false);
     if (changed) paint();
     if (focus) tabButtons.get(id)?.focus({ preventScroll: true });
   }
 
   tabs.addEventListener('keydown', event => {
     if (!(event.target instanceof HTMLButtonElement) || event.target.getAttribute('role') !== 'tab') return;
+    const available=displayedTabs();
     const index = available.findIndex(tab => tab.id === current);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? available.length - 1
       : event.key === 'ArrowLeft' ? (index + available.length - 1) % available.length
         : event.key === 'ArrowRight' ? (index + 1) % available.length : -1;
     if (!available[next]) return;
     event.preventDefault();
-    activate(available[next]!.id, true);
+    activate(available[next]!.id, true, true);
   });
 
   function paint(): void {
@@ -507,13 +553,13 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const selected = activeTab();
     const active = document.activeElement;
     const refocus = tabs.contains(active);
-    const entries = available.map(tab => {
+    const entries = displayedTabs().map(tab => {
       let label = tabButtons.get(tab.id);
       if (!label) {
-        label = button(tab.caption, () => activate(tab.id), undefined, 'document-ribbon-tab');
+        label = button(tab.caption, () => activate(tab.id, false, true), undefined, 'document-ribbon-tab');
         label.dataset.officeTab = tab.id;
         label.setAttribute('role', 'tab');
-        label.addEventListener('dblclick', () => setFolded(true));
+        label.addEventListener('dblclick', () => setFolded(wordRibbon ? !folded : true));
         tabButtons.set(tab.id, label);
       } else if (label.getAttribute('aria-label') !== tab.caption) {
         label.textContent = tab.caption;
@@ -605,6 +651,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       }
       if (wordRibbon !== isWord) {
         wordRibbon = isWord;
+        dismissPeek();
         ribbon.toggleAttribute('data-word-ribbon',isWord);
         if (isWord) {
           tabs.before(actions);
@@ -616,13 +663,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           fileGlyph.remove();
         }
       }
-      if (!next.some(tab => tab.id === current)) {
+      if(!isWord)temporary.clear();
+      if (!next.some(tab => tab.id === current) || isTemporary(current)&&!temporary.has(current)) {
         const previous = pinFormat?.() === 'word' && next.find(tab => tab.id === wordReturnTab && !tab.contextual);
         current = (previous || next[0])?.id ?? 'home';
       }
       paint();
     },
     activate,
+    closeTransient(id:string){temporary.delete(id)},
     snapshot:()=>({current,folded}),
     restore:(state:{current:string;folded:boolean})=>{
       activate(available.some(tab=>tab.id===state.current)?state.current:'home');
@@ -634,6 +683,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       if (control && !control.matches(':disabled')) officeFormOpeners.get(control)?.(anchor);
     },
     dispose: () => {
+      events.abort();
       observer.disconnect();
       if (groupPopup?.panel.isConnected) app.popups.close();
     },

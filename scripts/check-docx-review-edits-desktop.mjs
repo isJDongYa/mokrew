@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -124,6 +125,8 @@ export async function checkDocxRevisionColors({ openOffice, activeDocument, save
   assert.equal((await css(marker('412'))).color, 'rgb(112, 50, 161)');
   assert.equal((await css(marker('411'))).color, insertion.color);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   await until(() => evaluate('!document.querySelector(".office-word-review-authors")'), 'the author pane closes before switching revision display');
   await chooseMode('最终稿', 'final');
   await chooseMode('标记视图', 'markup');
@@ -151,7 +154,10 @@ export async function checkDocxRevisionColors({ openOffice, activeDocument, save
     && await evaluate(`Array.from(${ui(surface)}.querySelectorAll('[data-word-revision]')).some(mark => mark.textContent === ' daily')`);
   await until(inserted, 'paper typing paints a native tracked insertion');
   await hit('undo tracked paper typing', '.office-quick-actions button[aria-label="撤销"]');
-  await until(async () => !await inserted(), 'undo removes the new tracked insertion');
+  await until(async () => !(await state()).revisions.some(item => item.type === 'insert' && item.text === ' daily')
+    && await evaluate(`!Array.from(${ui(surface)}.querySelectorAll('[data-word-revision]')).some(mark => mark.textContent === ' daily')
+      && Boolean(document.querySelector('.office-quick-actions button[aria-label="重做"]:enabled'))`),
+  'undo removes the tracked insertion from both the document and paper and enables redo');
   await hit('redo tracked paper typing', '.office-quick-actions button[aria-label="重做"]');
   await until(inserted, 'redo restores the same native tracked insertion');
   passed('DOCX-E252');
@@ -190,7 +196,7 @@ export async function checkDocxRevisionColors({ openOffice, activeDocument, save
 }
 
 // DOCX-26 author batches, source selections and paired moves.
-export async function checkDocxRevisionBatches({ openOffice, activeDocument, saveDocument, evaluate, until, shot,
+export async function checkDocxRevisionBatches({ mouseClick, openOffice, activeDocument, saveDocument, evaluate, until, shot,
   passed, hit, toggleMax, resize, project, savedChecklistSamples, host, ui, workspace }) {
   const name = batchSource;
   const surface = '.document-body';
@@ -268,15 +274,10 @@ export async function checkDocxRevisionBatches({ openOffice, activeDocument, sav
   passed('DOCX-E256', 'DOCX-U011');
   await undo();
 
-  const chooseMove = (revision, label) => until(() => evaluate(`(() => {
-    const open = ${ui(action('成组处理移动'))};
-    if (!open) return false;
-    open.click();
-    const item = ${ui(group(revision) + ' ' + action(label))};
-    if (!item) return false;
-    item.click();
-    return true;
-  })()`), 'the tracked move action ' + label + ' is available for ' + revision);
+  const chooseMove = async (revision, label) => {
+    await clickWordRibbon({evaluate,mouseClick,until},action('成组处理移动'));
+    await hit('choose tracked move '+revision+' '+label,group(revision)+' '+action(label));
+  };
   async function navigate(side, page, revision) {
     await chooseMove('632', side === 'source' ? '定位移动来源' : '定位移动目标');
     const match = marker(revision) + '[data-word-revision-located]';

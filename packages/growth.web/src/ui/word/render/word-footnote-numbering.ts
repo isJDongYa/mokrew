@@ -9,6 +9,10 @@ function properties(owner: Fields, type='footnote'): Fields {
   return (owner.noteNumbering as Record<string, Fields> | undefined)?.[type] ?? {};
 }
 
+export function defaultWordNoteFormat(type: string): string {
+  return type === 'endnote' ? 'lowerRoman' : 'decimal';
+}
+
 export function wordFootnoteCounter(word: Fields, type='footnote') {
   const defaults = properties(word,type);
   let previous: { position: FootnotePosition; value: number } | undefined;
@@ -22,7 +26,7 @@ export function wordFootnoteCounter(word: Fields, type='footnote') {
       if (!newSection && !newPage) value = previous.value + 1;
     }
     previous = { position, value };
-    return { value, format: settings.format };
+    return { value, format: settings.format ?? defaultWordNoteFormat(type) };
   };
 }
 

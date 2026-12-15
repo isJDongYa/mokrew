@@ -467,9 +467,13 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
         id, label: label as Caption, type: 'number', value: String(numeric(margins[id])),
       })), cellId ? fields => cellCommand({ margins: Object.fromEntries(marginSides.map(([id]) => [id, Number(fields[id])])) }) : undefined),
       tools.form(['单元格底纹', 'Cell shading'], 'paint-bucket', [
+        { id: 'mode', label: ['填充方式', 'Fill'], value: 'solid', options: [
+          ['solid', ['纯色填充', 'Solid fill']], ['none', ['无填充', 'No fill']],
+        ] },
         { id: 'color', label: ['底纹颜色', 'Shading color'], type: 'color', value: fill },
       ], layout && cells.length ? fields => ({kind:'document.batch',commands:propertiesForCells({
-        shading:{pattern:'clear',fill:fields.color},
+        // Removing direct shading lets the table style paint banded rows again.
+        shading: fields.mode === 'none' ? null : { pattern: 'clear', fill: fields.color },
       })}) : undefined),
       tools.select(['单元格文字方向', 'Cell text direction'], direction,
         direction ? directions : [['',['混合','Mixed']],...directions], layout && cells.length ? value => {

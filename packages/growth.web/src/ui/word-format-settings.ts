@@ -1,7 +1,10 @@
+import { wordTextIndent } from './word/render/word-paragraph-width.js';
+import {button} from './dom.js';
 import { type Fields, type OfficeTools, type Caption, numeric, object, records, stringValue, solidColor } from './office-ribbon.js';
 import { type Field, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
 import { officeFontAvailable, paintWordEmphasis } from './word-typography.js';
 import { wordSizeValue } from './word-font-combo.js';
+import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
 import type { wordRunFormatting } from './word-format-controls.js';
 import type { OfficeView } from './office-workbench.js';
 
@@ -10,21 +13,53 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
   const {format,uniform,canFormat,patch} = selection;
   const read = (key:string, fallback?:unknown) => uniform(key) ? format[key] ?? fallback : undefined;
   const toggle = (key:string,title:Caption) => flag(key,title,read(key,false));
+  function exclusive(key:string, title:Caption, other:string, value:unknown):Field {
+    return { ...flag(key,title,value), link:d=>d[key]==='true' ? {[other]:'false'} : {} };
+  }
+  const state=(key:string, choice:string)=>uniform(key) ? format[key]===choice : undefined;
   const marks = opt(['none','无','None'],['dot','点','Dot'],['comma','逗号','Comma'],['circle','圆圈','Circle'],['underDot','下点','Under dot']);
-  const lines = opt(['none','无','None'],['single','单线','Single'],['double','双线','Double'],['thick','粗线','Thick'],
-    ['dotted','点线','Dotted'],['dash','虚线','Dashed'],['wave','波浪线','Wave']);
+  const lines = [...opt(['none','无','None']), ...quickUnderlines, ...opt(
+    ['words','只为单词加下划线','Words only'],['dashLong','长虚线','Long dash'],
+    ['dottedHeavy','粗点线','Heavy dotted'],['dashedHeavy','粗虚线','Heavy dashed'],
+    ['dashLongHeavy','粗长虚线','Heavy long dash'],['dashDotHeavy','粗点划线','Heavy dot dash'],
+    ['dashDotDotHeavy','粗双点划线','Heavy dot dot dash'],['wavyHeavy','粗波浪线','Heavy wave'],
+    ['wavyDouble','双波浪线','Double wave'])];
   const title:Caption = ['字体设置','Font settings'];
   const initialSpacing = read('characterSpacing',0);
   const spacing = (d:Record<string,string>) => d.spacingMode === 'standard' ? 0 :
     Number(d.characterSpacing || 0) * (d.spacingMode === 'condensed' ? -1 : 1);
-  return wordLauncher(tools,title,anchor => {
+  function open(anchor:HTMLElement, showSpacing=false, effectsOnly=false) {
     const restore = view.holdWordColorTarget?.();
     const typography=view.wordTypography;
     const availability=typography?.availability ?? new Map<string,boolean>();
     const typefaces=opt(['normal','常规','Regular'],['italic','倾斜','Italic'],['bold','加粗','Bold'],['both','加粗 倾斜','Bold italic']);
     const face=(bold:string,italic:string)=>uniform(bold)&&uniform(italic)
       ? format[bold] ? (format[italic]?'both':'bold') : (format[italic]?'italic':'normal') : undefined;
-    openWordSettings(tools,anchor,title,[
+    const outline = object(read('glyphOutline'));
+    const fillPaint=object(read('glyphFill'));
+    const fillColor = solidColor(fillPaint.color??read('glyphFill'));
+    const outlineColor = solidColor(outline.color);
+    const effects:Field[]=[
+      {key:'fillMode',title:['文本填充','Text fill'], value:!uniform('glyphFill')?'':fillPaint.endColor?'gradient':read('glyphFill')==='none'?'none':fillColor?'solid':'auto',
+        options:opt(['auto','跟随文字颜色','Use font color'],['none','无填充','No fill'],['solid','纯色填充','Solid fill'],['gradient','渐变填充','Gradient fill'])},
+      {key:'fillColor',title:['填充颜色','Fill color'],type:'color',value:fillColor||solidColor(read('color'))||'#000000',disabled:d=>!['solid','gradient'].includes(d.fillMode!)},
+      {key:'fillEnd',title:['填充终止色','End color'],type:'color',value:solidColor(fillPaint.endColor)||'#459BD6',visible:d=>d.fillMode==='gradient'},
+      {...unit('fillAlpha',['填充透明度（%）','Fill transparency (%)'],fillPaint.transparency??0,0,100),disabled:d=>!['solid','gradient'].includes(d.fillMode!)},
+      {key:'outlineMode',title:['文本轮廓','Text outline'],value:!uniform('glyphOutline')?'':outline.endColor?'gradient':outlineColor?'solid':'none',
+        options:opt(['none','无线条','No line'],['solid','实线','Solid line'],['gradient','渐变线','Gradient line'])},
+      {key:'outlineColor',title:['轮廓颜色','Outline color'],type:'color',value:outlineColor||'#000000',disabled:d=>d.outlineMode==='none'},
+      {key:'outlineEnd',title:['轮廓终止色','Outline end color'],type:'color',value:solidColor(outline.endColor)||'#235387',visible:d=>d.outlineMode==='gradient'},
+      {...unit('outlineAlpha',['轮廓透明度（%）','Line transparency (%)'],outline.transparency??0,0,100),disabled:d=>d.outlineMode==='none'},
+      toggle('glyphShadow',['阴影','Shadow']),toggle('glyphReflection',['倒影','Reflection']),
+      toggle('glyphGlow',['发光','Glow']),toggle('glyphDepth',['三维格式','3D format']),
+      {...unit('outlineWidth',['轮廓宽度（磅）','Outline width (pt)'],outline.width??0.75,0.05,1584),disabled:d=>d.outlineMode==='none'},
+    ];
+    const effectTitle:Caption=['设置文本效果格式','Format text effects'];
+    const effectPages=(fields:Field[])=>[
+      {name:['填充与轮廓','Fill and outline'] as Caption,fields:fields.filter(f=>!f.key.startsWith('glyph'))},
+      {name:['效果','Effects'] as Caption,fields:fields.filter(f=>f.key.startsWith('glyph'))},
+    ];
+    const dialog=openWordSettings(tools,anchor,effectsOnly?effectTitle:title,effectsOnly?effectPages(effects):[
       {name:['字体','Font'],fields:[
         {key:'eastAsiaFont',title:['中文字体','East Asian'],value:read('eastAsiaFont',read('fontFamily'))},
         {key:'asciiFont',title:['西文字体','Latin'],value:read('asciiFont',read('fontFamily'))},
@@ -34,19 +69,19 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         {key:'complexFace',title:['复杂文种字形','Complex script style'],value:face('complexBold','complexItalic'),options:typefaces},
         {key:'complexScriptFontSize',title:['复杂文种字号','Complex script size'],value:read('complexScriptFontSize',read('fontSize'))},
         {key:'color',title:['文字颜色','Font color'],type:'color',value:solidColor(read('color')) || '#000000'},
-        {key:'verticalAlign',title:['位置','Position'],value:read('verticalAlign','baseline'),
-          options:opt(['baseline','正常','Normal'],['superscript','上标','Superscript'],['subscript','下标','Subscript'])},
-        {key:'capitalization',title:['大小写效果','Capitalization'],value:read('capitalization','none'),
-          options:opt(['none','常规','Normal'],['uppercase','全部大写字母','All caps'],['small-caps','小型大写字母','Small caps'])},
         {key:'underlineStyle',title:['下划线线型','Underline'],value:read('underlineStyle','none'),options:lines},
         {key:'underlineColor',title:['下划线颜色','Underline color'],type:'color',value:solidColor(read('underlineColor')) || '#000000',
           disabled:d=>!d.underlineStyle || d.underlineStyle==='none'},
-        {key:'strikeMode',title:['删除线','Strikethrough'],value:uniform('strike') && uniform('doubleStrike')
-          ? format.doubleStrike ? 'double' : format.strike ? 'single' : 'none' : undefined,
-          options:opt(['none','无','None'],['single','单删除线','Single'],['double','双删除线','Double'])},
-        {key:'emphasis',title:['着重号','Emphasis'],value:read('emphasis','none'),options:marks},toggle('hidden',['隐藏文字','Hidden']),
-      ]},
-      {name:['字符间距','Character spacing'],fields:[
+        {key:'emphasis',title:['着重号','Emphasis'],value:read('emphasis','none'),options:marks},
+        exclusive('allCaps',['全部大写字母','All caps'],'smallCaps',state('capitalization','uppercase')),
+        exclusive('strike',['删除线','Strikethrough'],'doubleStrike',uniform('strike')&&uniform('doubleStrike')?!!format.strike&&!format.doubleStrike:undefined),
+        exclusive('smallCaps',['小型大写字母','Small caps'],'allCaps',state('capitalization','small-caps')),
+        exclusive('doubleStrike',['双删除线','Double strikethrough'],'strike',read('doubleStrike',false)),
+        exclusive('superscript',['上标','Superscript'],'subscript',state('verticalAlign','superscript')),
+        toggle('hidden',['隐藏文字','Hidden']),
+        exclusive('subscript',['下标','Subscript'],'superscript',state('verticalAlign','subscript')),
+      ],options:{name:['文本效果…','Text effects…'],title:effectTitle,fields:effects,pages:effectPages,footer:true}},
+      {name:['字符间距','Character spacing'],initial:showSpacing,fields:[
         unit('scaling',['缩放（%）','Scale (%)'],read('scaling',100),1,600),
         {key:'spacingMode',title:['间距','Spacing'],value:initialSpacing === undefined ? undefined :
           Number(initialSpacing) < 0 ? 'condensed' : Number(initialSpacing) > 0 ? 'expanded' : 'standard',
@@ -64,16 +99,29 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         const v = d[key]!;
         if (key === 'fontSize' || key === 'complexScriptFontSize') {
           const size = wordSizeValue(v);
-          if (!size) throw new Error(tools.label(['请输入中文字号或 1–400 磅。','Use a Chinese size name or 1–400 pt.']));
+          if (!size) throw new Error(tools.label(['请输入中文字号或 1–1638 磅。','Use a Chinese size name or 1–1638 pt.']));
           updates[key] = size;
         } else if(key==='face'||key==='complexFace') {
           updates[key==='face'?'bold':'complexBold']=v==='bold'||v==='both';
           updates[key==='face'?'italic':'complexItalic']=v==='italic'||v==='both';
         } else if(key==='kernEnabled'||key==='kerning') {
           updates.kerning=d.kernEnabled==='true'?Number(d.kerning):0;
-        } else if (key === 'strikeMode') {
-          updates.strike = v === 'single';
-          updates.doubleStrike = v === 'double';
+        } else if (key==='allCaps' || key==='smallCaps') {
+          updates.capitalization=d.allCaps==='true'?'uppercase':d.smallCaps==='true'?'small-caps':'none';
+        } else if(key==='superscript'||key==='subscript') {
+          updates.verticalAlign=d.superscript==='true'?'superscript':d.subscript==='true'?'subscript':'baseline';
+        } else if(key==='strike'||key==='doubleStrike') {
+          updates.strike=d.strike==='true';
+          updates.doubleStrike=d.doubleStrike==='true';
+        } else if(key.startsWith('fill')) {
+          updates.glyphFill=d.fillMode==='gradient'||d.fillMode==='solid'&&Number(d.fillAlpha)
+            ?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)}
+            :d.fillMode==='solid'?d.fillColor:d.fillMode==='none'?'none':null;
+        } else if(key.startsWith('outline')) {
+          updates.glyphOutline=d.outlineMode==='none'?'none':{color:d.outlineColor,width:Number(d.outlineWidth),
+            ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{}),...(Number(d.outlineAlpha)?{transparency:Number(d.outlineAlpha)}:{})};
+        } else if(key.startsWith('glyph')) {
+          updates[key]=v==='true';
         } else if (['snapToGrid','hidden'].includes(key)) updates[key] = v === 'true';
         else if (key === 'characterSpacing' || key === 'spacingMode') updates.characterSpacing = spacing(d);
         else if (key === 'scaling' || key === 'position') updates[key] = Number(v);
@@ -88,37 +136,53 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         updates.complexItalic=d.complexFace==='italic'||d.complexFace==='both';
       }
       return Object.keys(updates).length ? patch(updates) : undefined;
-    },(node,d)=>{
+    },(preview,d)=>{
+      preview.classList.add('word-font-sample');
+      const node = document.createElement('span');
+      preview.replaceChildren(node);
       node.textContent = sample.trim().slice(0,90) || '字体预览  AaBb  123';
       const line = d.underlineStyle && d.underlineStyle !== 'none';
-      const baseline = d.verticalAlign==='subscript' ? 4 : d.verticalAlign==='superscript' ? -6 : 0;
+      const baseline = d.subscript==='true' ? 4 : d.superscript==='true' ? -6 : 0;
       const size = Math.min(34,wordSizeValue(d.fontSize ?? '') ?? 12);
       paintWordEmphasis(node,d.emphasis);
       Object.assign(node.style,{
         fontWeight:d.face==='bold'||d.face==='both' ? '700':'400', fontStyle:d.face==='italic'||d.face==='both'?'italic':'normal',
-        textTransform:d.capitalization==='uppercase'?'uppercase':'none',fontVariantCaps:d.capitalization==='small-caps'?'small-caps':'normal',
+        textTransform:d.allCaps==='true'?'uppercase':'none',fontVariantCaps:d.smallCaps==='true'?'small-caps':'normal',
+        webkitTextFillColor:d.fillMode==='solid'?d.fillColor:d.fillMode==='none'?'transparent':'currentColor',
+        webkitTextStroke:d.outlineMode==='solid'?d.outlineWidth+'pt '+d.outlineColor:'0 transparent',
         fontFamily:[d.asciiFont,d.eastAsiaFont,d.complexScriptFont].filter(Boolean).join(', '),
         color:d.color, fontSize:size * (baseline ? .75 : 1)+'pt',
         letterSpacing:spacing(d)+'pt', opacity:d.hidden==='true'?'.45':'1',
-        textDecorationLine:[line ? 'underline':'',d.strikeMode && d.strikeMode !== 'none' ? 'line-through':''].join(' ').trim() || 'none',
-        textDecorationColor:line?d.underlineColor:'currentColor',
-        textDecorationStyle:d.strikeMode === 'double' || d.underlineStyle === 'double'?'double':
-          d.underlineStyle==='wave'?'wavy':d.underlineStyle==='dash'?'dashed':d.underlineStyle==='dotted'?'dotted':'solid',
         transform:'translateY('+Math.max(-15,Math.min(15,baseline-Number(d.position || 0)))+'pt) scaleX('+Math.max(.01,Math.min(6,Number(d.scaling)/100||1))+')',
       });
+      decorateWordRun(node,line?{style:d.underlineStyle!,color:d.underlineColor||''}:undefined,
+        d.strike==='true',d.doubleStrike==='true');
+      paintGlyphEffects(node,{
+        glyphFill:{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)},
+        glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha)},
+        glyphShadow:d.glyphShadow==='true',glyphReflection:d.glyphReflection==='true',glyphGlow:d.glyphGlow==='true',glyphDepth:d.glyphDepth==='true',
+      },true);
       const missing=[...new Set([d.eastAsiaFont,d.asciiFont,d.complexScriptFont].map(v=>v?.trim()).filter(name=>
         name && !typography?.embedded.has(name.toLowerCase()) && !officeFontAvailable(name,availability)))];
-      let hint=node.nextElementSibling;
+      let hint=preview.nextElementSibling;
       if(!hint?.matches('.word-font-availability')) {
         hint=document.createElement('small');
         hint.className='word-font-availability';
         hint.setAttribute('role','status');
-        node.after(hint);
+        preview.after(hint);
       }
       hint.textContent=missing.length?tools.label(['尚未安装字体，将采用替代字体。','Missing fonts will use a substitute. '])+missing.join('、'):'';
       (hint as HTMLElement).hidden=!missing.length;
     },restore);
-  },canFormat);
+    if(effectsOnly)return;
+    const reset = button(tools.label(['默认…','Default…']),()=>{});
+    reset.disabled=true;
+    reset.title=tools.label(['仅修改当前文档，不更改默认模板','Only the current document is editable']);
+    dialog.querySelector('.word-settings-footer')!.prepend(reset);
+  }
+  const launcher=wordLauncher(tools,title,anchor=>open(anchor),canFormat);
+  return {launcher,spacing:()=>open(launcher,true),effects:(anchor:HTMLElement)=>open(anchor,false,true)};
+
 }
 
 export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], apply:(patch:Fields)=>Fields | undefined) {
@@ -146,12 +210,24 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
   const amount=read(special==='firstLineIndent'?'firstLineChars':'hangingChars');
   const lineHeight=(rule?:string,spacing=1)=>rule==='exact'?spacing:rule==='atLeast'?Math.max(spacing,size*1.2):size*1.2*spacing;
   const num = (key:string,title:Caption, def=0,min=0) => unit(key,title,read(key,def),min);
+  const sideFields = (side:'left'|'right', title:Caption, unitTitle:Caption):Field[] => {
+    const measures=props.map(p=>wordTextIndent(p,side==='left'));
+    const first=measures[0];
+    const commonUnit=first && measures.every(m=>m.relative===first.relative);
+    const commonValue=commonUnit && measures.every(m=>m.value===first.value);
+    return [
+      unit(side+'Indent',title,commonValue?first.value:undefined,-1584),
+      {key:side+'IndentUnit',title:unitTitle,value:commonUnit?(first.relative?'chars':'pt'):undefined,
+        options:opt(['chars','字符','Characters'],['pt','磅','Points'])},
+    ];
+  };
   return wordLauncher(tools,title,anchor=>{
     const fields:Field[] = [
       {key:'alignment',title:['对齐方式','Alignment'],value:read('alignment','left'),
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'],['justify','两端对齐','Justify'],['distribute','分散对齐','Distributed'])},
       {key:'outlineLevel',title:['大纲级别','Outline level'],value:paragraphs.every(p=>p.outlineLevel===first?.outlineLevel)?first?.outlineLevel ?? 9:undefined,options:[['9',['正文文本','Body text']],...levels]},
-      num('leftIndent',['文本之前（磅）','Before text (pt)'],0,-1584),num('rightIndent',['文本之后（磅）','After text (pt)'],0,-1584),
+      ...sideFields('left',['文本之前','Before text'],['文本之前单位','Before text unit']),
+      ...sideFields('right',['文本之后','After text'],['文本之后单位','After text unit']),
       {key:'special',title:['特殊缩进','Special indent'],value:special,options:opt(['none','无','None'],['firstLineIndent','首行','First line'],['hangingIndent','悬挂','Hanging'])},
       {...unit('amount',['缩进量','Amount'],special==='none' ? 2 : amount??read(special)),disabled:d=>d.special==='none'},
       {key:'indentUnit',title:['缩进单位','Indent unit'],value:special==='none'||typeof amount==='number'?'chars':'pt',options:opt(['chars','字符','Characters'],['pt','磅','Points'])},
@@ -186,7 +262,15 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
     ],(d,dirty)=>{
       const result:Fields = {};
       for (const key of ['alignment','lineRule','textAlignment']) if (dirty.has(key)) result[key] = d[key];
-      for (const key of ['leftIndent','rightIndent','outlineLevel']) if (dirty.has(key)) result[key] = Number(d[key]);
+      if (dirty.has('outlineLevel')) result.outlineLevel=Number(d.outlineLevel);
+      for (const side of ['left','right']) {
+        const key=side+'Indent';
+        if (!dirty.has(key) && !dirty.has(key+'Unit')) continue;
+        if (!d[key] || !d[key+'Unit']) throw new Error(tools.label(['请指定缩进值和单位','Specify an indent and unit']));
+        const chars=d[key+'Unit']==='chars';
+        result[key]=chars?null:Number(d[key]);
+        result[side+'Chars']=chars?Number(d[key]):null;
+      }
       for (const key of [...checks.map(item=>item[0]),'bidi','adjustRightIndent']) if (dirty.has(key)) result[key] = d[key]==='true';
       if (dirty.has('lineSpacing') || dirty.has('lineRule')) {
         result.lineRule = multiples[d.lineRule!]?'auto':d.lineRule || 'auto';
@@ -215,9 +299,10 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
       if (Object.keys(result).length) return apply(result);
     },(node,d)=>{
       node.textContent = stringValue(first?.text).slice(0,120) || tools.label(['示例段落','Sample paragraph']);
-      node.style.paddingLeft = Math.min(100,12+numeric(Number(d.leftIndent)))+'px';
+      const inset=(side:string)=>Math.max(0,Math.min(100,12+numeric(Number(d[side]))*(d[side+'Unit']==='chars'?size:1)*4/3))+'px';
+      node.style.paddingInlineStart = inset('leftIndent');
       node.style.textIndent = d.special==='none'?'0':Number(d.amount)*(d.special==='hangingIndent'?-1:1)+(d.indentUnit==='chars'?'em':'pt');
-      node.style.paddingRight = Math.min(100,12+numeric(Number(d.rightIndent)))+'px';
+      node.style.paddingInlineEnd = inset('rightIndent');
       node.style.textAlign = d.alignment ?? '';
       node.style.direction = d.bidi==='true'?'rtl':'ltr';
       const multiple = d.lineRule==='auto'||!!multiples[d.lineRule!];
@@ -244,4 +329,19 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
       }
     },view.holdWordColorTarget?.());
   },paragraphs.length>0);
+}
+
+export function paintGlyphEffects(span:HTMLElement,run:Fields,preview=false){
+  const fill=object(run.glyphFill),outline=object(run.glyphOutline);
+  const tint=(color:unknown,alpha:unknown)=>solidColor(color)+Math.round(255*(1-numeric(alpha)/100)).toString(16).padStart(2,'0');
+  if(preview){span.style.backgroundImage='';span.style.backgroundClip='';span.style.textShadow='';span.style.removeProperty('-webkit-box-reflect')}
+  if(fill.endColor){
+    span.style.backgroundImage='linear-gradient('+tint(fill.color,fill.transparency)+','+tint(fill.endColor,fill.transparency)+')';
+    span.style.backgroundClip='text';span.style.webkitTextFillColor='transparent';
+  }else if(fill.transparency)span.style.webkitTextFillColor=tint(fill.color,fill.transparency);
+  if(outline.width&&solidColor(outline.color))span.style.webkitTextStroke=outline.width+'pt '+tint(outline.color,outline.transparency);
+  const shadows=[run.glyphShadow&&'1.5pt 1.5pt 3pt #0007',run.glyphGlow&&'0 0 5pt #5385D4',
+    run.glyphDepth&&'1px 1px #999,2px 2px #777,3px 3px #555'].filter(Boolean);
+  if(shadows.length)span.style.textShadow=shadows.join(',');
+  if(run.glyphReflection)span.style.setProperty('-webkit-box-reflect','below 1px linear-gradient(transparent 20%,#0007)');
 }

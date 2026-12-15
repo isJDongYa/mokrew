@@ -1,6 +1,6 @@
 import { wordRevisionAuthors, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/document/docx/revision-selection';
 import { button, element } from './dom.js';
-import { officeLabel, stringValue } from './office-ribbon.js';
+import { officeLabel, stringValue, records, object } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
@@ -34,14 +34,40 @@ const kinds: Record<string, Caption> = {
 
 const isColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/iu.test(value);
 
+// Resolve on AST offsets before the edit. Rejecting a deletion, accepting
+// inserted text or retaining a formatting change leaves its range selected.
+export function resolvedWordRange(paragraph: Fields | undefined, id: string, resolution: string) {
+  if (!paragraph || !id) return;
+  let offset = 0;
+  let start: number | undefined;
+  let end = 0;
+  let kind: string | undefined;
+  for (const run of records(paragraph.runs)) {
+    const revision = object(run.revision);
+    const mark = revision.id === id ? revision : records(run.reviewMarkers).find(item => item.id === id);
+    const length = stringValue(run.text).length;
+    if (mark) {
+      if (kind && (mark.type !== kind || end !== offset)) return;
+      kind = stringValue(mark.type);
+      start ??= offset;
+      end = offset + length;
+    }
+    offset += length;
+  }
+  if (start === undefined || !kind || !['insert', 'delete', 'run-format'].includes(kind)) return;
+  const removed = kind === 'insert' && resolution === 'reject' || kind === 'delete' && resolution === 'accept';
+  return { paragraphId: stringValue(paragraph.id), start, end, after: removed ? start : end };
+}
+
 export function createWordReview(app: Workbench, key: string, doc: HTMLElement, openMode: (mode: WordReviewMode) => void,
-  changeVisibility: () => void) {
+  changeVisibility: () => void, resolveCurrent: (id: string, resolution: 'accept' | 'reject') => void) {
   const label = (value: Caption) => officeLabel(app, value);
   const unknownAuthor = label(['未知作者', 'Unknown author']);
   let preferred: { mode?: unknown; hidden?: unknown; colors?: unknown; hiddenKinds?:unknown } = {};
   try { preferred = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {} } catch { /* Use defaults. */ }
   let mode: WordReviewMode = wordReviewModes.find(([value]) => value === preferred.mode)?.[0] ?? 'markup';
   let activeId: string | undefined;
+  let resolvedIndex: number | undefined;
   const hidden = new Set(Array.isArray(preferred.hidden) ? preferred.hidden.filter((author): author is string => typeof author === 'string') : []);
   const hiddenKinds=new Set(Array.isArray(preferred.hiddenKinds)?preferred.hiddenKinds.filter((v):v is string=>typeof v==='string'):[]);
   const colors = new Map<string, string>(preferred.colors && typeof preferred.colors === 'object' && !Array.isArray(preferred.colors)
@@ -268,8 +294,10 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   return {
     get mode() { return mode },
     get activeId() { return activeId },
-    setMode(value: WordReviewMode) { mode = value; save() },
-    select(id?: string) { activeId = id },
+    setMode(value: WordReviewMode) { mode = value; resolvedIndex = undefined; save() },
+    resolveCurrent,
+    get resolvedIndex() { return resolvedIndex },
+    select(id?: string, index?: number) { activeId = id; resolvedIndex = index },
     visible,showKinds,renderPane,hidePane,setOrientation,get orientation(){return orientation},
     mark, badge, showAuthors, showModes, showMoves, modeButton, caption,
   };

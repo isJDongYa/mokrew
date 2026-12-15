@@ -26,7 +26,7 @@ import { planSourceChange } from './native/wordBibliographyEditing.js';
 import { isWordBibliographyStyle } from '../wordBibliography.js';
 import { evaluateWordBibliography, wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { wordHeadingContentsOptions, wordContentsLevel } from '../wordContentsGroups.js';
-import { nativeIndexEntryInstruction } from '../wordReferenceEntries.js';
+import { readWordReferenceEntry,nativeIndexEntryInstruction } from '../wordReferenceEntries.js';
 import { readWordInteractiveField, validatedWordFieldAnswer, wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 import { readWordMergeInput, wordMailMergeMappings } from '../wordMailMergeSource.js';
@@ -85,6 +85,16 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (['word.updateDiagram', 'word.refreshDiagramDrawing', 'word.insertDiagramNode', 'word.changeDiagramLevel'].includes(command.kind)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX SmartArt');
     return reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
+  }
+  if (command.kind==='word.insertDiagram'||command.kind==='word.editLocalDiagram') {
+    if (ast.word.trackChanges||ast.word.settings?.documentProtection?.enforcement) throw new Error('当前文档禁止图示编辑');
+    if (command.kind==='word.insertDiagram') {
+      assertBodyTableInsertion(ast,command.afterParagraphId);
+      return reparseWordChange(ast,command,ast.meta.nodeId,'insert');
+    }
+    const existing=ast.word.blocks.find(b=>b.diagram&&b.drawingId===command.drawingId);
+    if (!existing||existing.name!=='Mokrew '+command.layout)throw new Error('图示已变更');
+    return reparseWordChange(ast,command,'docx:drawing:'+command.drawingId,'replace');
   }
   if (command.kind === 'word.insertInk' || command.kind === 'word.updateInk') {
     if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) throw new Error('This DOCX does not allow editing ink');
@@ -570,7 +580,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (command.kind === 'word.applyFieldEdits') throw new Error('Use a DOCX field edit or refresh command');
   if (command.kind === 'word.setSectionLayout') {
-    if (command.mirrorMargins !== undefined || command.gutterAtTop !== undefined || command.noteNumbering !== undefined) {
+    if (command.mirrorMargins !== undefined || command.gutterAtTop !== undefined || command.textDirection !== undefined || command.noteNumbering !== undefined) {
       setSectionLayout(ast,command);
       return reparseWordChange(ast,command,ast.meta.nodeId,'replace');
     }
@@ -717,6 +727,13 @@ function editWordHeadingContents(ast, command) {
     if (optionsDraft.caption && !/^[\p{L}_][\p{L}\p{M}\p{N}_-]{0,39}$/u.test(optionsDraft.caption)) throw new Error('Invalid caption label');
     instruction = optionsDraft.caption ? 'TOC \\c "' + optionsDraft.caption + '"' : 'TOC \\o "1-' + maxDepth + '" \\u'
       + (mapping.length ? ' \\t "' + mapping.join(',') + '"' : '');
+    if(optionsDraft.entryId){
+      if(!/^[A-Z]$/u.test(optionsDraft.entryId))throw new Error('Invalid contents entry identifier');
+      instruction='TOC \\f '+optionsDraft.entryId;
+    }else if(optionsDraft.styleOnly){
+      if(!mapping.length)throw new Error('请选择题注样式');
+      instruction='TOC \\t "'+mapping.join(',')+'"';
+    }
     instruction += (optionsDraft.hyperlinks ? ' \\h' : '') + (optionsDraft.pages === false ? ' \\n' : '') + ' \\z';
   }
   const options = wordHeadingContentsOptions(instruction);
@@ -744,8 +761,25 @@ function editWordHeadingContents(ast, command) {
   const refreshed = new Map(sequenceWrites.map(write => [write.paragraphId + ':' + write.ordinal, write.result]));
   const results = new Map(sequence.map(field => [field.id, refreshed.get(field.paragraphId + ':' + field.ordinal)]));
   const rows = [];
+  const entries = new Map();
+  if(options.entryId)for(const field of ast.word.fields){
+    if(field.sourcePartPath!==ast.container.documentPart)continue;
+    const entry=readWordReferenceEntry(field.instruction);
+    if(entry?.kind!=='contents'||entry.identifier?.toUpperCase()!==options.entryId.toUpperCase())continue;
+    if(!entries.has(field.paragraphId))entries.set(field.paragraphId,[]);
+    entries.get(field.paragraphId).push(entry);
+  }
   for (const block of ast.word.blocks) {
     if (block.type !== 'paragraph' || excluded.has(block.id)) continue;
+    if(options.entryId){
+      for(const entry of entries.get(block.id)??[]){
+        const omit=entry.omitPage||options.omit&&entry.level>=options.omit[0]&&entry.level<=options.omit[1];
+        const page=omit?undefined:command.pagination?.paragraphs?.[block.id]?.label;
+        if(!omit&&(!page||typeof page!=='string'||page.length>30))throw new Error('请先完成全文分页');
+        rows.push({paragraphId:block.id,level:entry.level,text:entry.text,page});
+      }
+      continue;
+    }
     const level = wordContentsLevel(block,ast.word.styles,options);
     if (!level) continue;
     const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => {
@@ -762,6 +796,7 @@ function editWordHeadingContents(ast, command) {
   if (!rows.length || rows.length > 1000) throw new Error('A DOCX table of contents requires between 1 and 1,000 matching headings');
   return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, inserting ? 'insert' : 'replace'),
     writeCommand: { kind: 'word.writeHeadingContents', instruction, previousInstruction:table?.instruction, rows, tabStop, afterParagraphId,
+      contentsPage:inserting && ['classic','simple'].includes(command.contentsPage) ? command.contentsPage : undefined,
       sequenceEdits: nativeWordFieldEdits(sequenceWrites),
       leader:optionsDraft?.leader ?? table?.leader, alignRight:optionsDraft?.alignRight ?? table?.alignRight,
       startParagraphId: table?.startParagraphId, hyperlinks: options.hyperlinks },
@@ -1250,7 +1285,7 @@ const DIRECT_RUN_FORMAT_KEYS = Object.freeze([
   'fontFamily', 'eastAsiaFont', 'complexScriptFont', 'language',
   'eastAsiaLanguage', 'bidiLanguage', 'rightToLeft', 'complexScript',
   'eastAsianLayout', 'fontSize', 'complexScriptFontSize', 'kerning',
-  'characterSpacing', 'scaling', 'position', 'color', 'highlight', 'highlightName', 'verticalAlign', 'glyphFill', 'glyphOutline',
+  'characterSpacing', 'fitWidth','scaling', 'position', 'color', 'highlight', 'highlightName', 'shading', 'border', 'verticalAlign', 'glyphFill', 'glyphOutline', 'glyphShadow','glyphGlow','glyphReflection','glyphDepth',
 ]);
 
 function canonicalRun(run) {

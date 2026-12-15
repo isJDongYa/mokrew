@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +8,7 @@ import { fieldProfile, fieldProfileFixtures, previousProfile, profileFields } fr
 export { fieldProfileFixtures };
 
 export async function checkDocxFieldProfile({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit,
-  toggleMax, resize, project, savedChecklistSamples, waitForForm, ui, call }) {
+  toggleMax, resize, mouseClick, project, savedChecklistSamples, waitForForm, ui, call }) {
   const [name] = fieldProfileFixtures;
   const surface = '.office-page[data-document-page="1"]';
   const selector = '.document-body ' + surface + ' p[data-paragraph]';
@@ -24,9 +25,10 @@ export async function checkDocxFieldProfile({ openOffice, reopenSavedOffice, sav
     'the current native user fields render on the Word page');
   }
   async function openFields() {
-    await hit('enter the native DOCX editor', 'button.document-mode[aria-label="编辑"]');
+    const edit='button.document-mode[aria-label="编辑"]';
+    if(await evaluate('Boolean('+ui(edit)+')'))await hit('enter the native DOCX editor',edit);
     await hit('open field options from the references ribbon', '[role=tab][aria-label="引用"]');
-    await hit('open the Office field user information form', command('字段用户信息'));
+    await clickWordRibbon({evaluate,mouseClick,until},command('字段用户信息'));
     await until(() => evaluate('Boolean(' + form + ')'), 'show Word field user information form');
   }
 

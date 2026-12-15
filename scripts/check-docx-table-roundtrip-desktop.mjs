@@ -224,7 +224,8 @@ export async function checkDocxSparseTable({
   };
   await target('Insert a follow-up');
   await hit('open Insert', '[role=tab][aria-label="插入"]');
-  await submit('表格', { '行数': '2', '列数': '4' });
+  await hitButton('表格');
+  await hit('insert two rows by four columns', '.word-table-picker [aria-label="2 行 × 4 列"]');
   const newTable = `${p('Insert a follow-up')}?.nextElementSibling`;
   await countTracks(newTable, 4);
   await countRows(newTable, 2);

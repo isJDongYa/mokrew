@@ -61,7 +61,7 @@ function pageLabel(pane:Element|null,id:string) {
 }
 
 export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,table:Fields|undefined,
-  settle:(command:Fields)=>Promise<Fields>) {
+  settle:(command:Fields)=>Promise<Fields>,figures=false) {
   const pane=anchor.closest('.document-pane');
   const options = object(table?.headingOptions);
   const ignored = new Set(records(word.contentsTables).flatMap(tab=>Array.isArray(tab.paragraphIds)?tab.paragraphIds:[]));
@@ -71,23 +71,37 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
   const styles = records(word.styles).filter(style=>style.type==='paragraph' && (used.has(style.id)||mappings.some(m=>m.name===style.name)));
   const styleLevels:OfficeOption[]=[['',['不映射','None']],...levels];
   const captions = [...new Set(blocks.map(captionLabel).filter((s):s is string=>!!s))];
+  const useFigureOptions=figures||!!options.entryId||!!options.styleOnly;
+  const figureLabels=[...new Set([...captions,...['表','图','图表','公式']])];
   const settings = (values:Values)=>({
     pages:values.pages==='true',alignRight:values.right==='true',leader:values.leader,hyperlinks:values.links==='true',
-    caption:values.caption,styles:styles.flatMap(style=>values['style-'+style.id] ? [{styleId:style.id,level:Number(values['style-'+style.id])}]:[]),
+    entryId:values.fromEntry==='true'?values.entryId:undefined,
+    styleOnly:values.fromStyle==='true',
+    caption:values.fromEntry==='true'||values.fromStyle==='true'?'':values.caption,
+    styles:values.fromStyle==='true'?[{styleId:values.figureStyle,level:1}]:
+      styles.flatMap(style=>values['style-'+style.id] ? [{styleId:style.id,level:Number(values['style-'+style.id])}]:[]),
   });
-  openWordSettings(tools,anchor,['目录设置','Table of contents settings'],[
-    {name:['目录','Contents'],fields:[
-      {key:'caption',title:['收录内容','Entries'],value:options.caption??'',options:[['',['标题和样式','Headings and styles']],...captions.map((s):OfficeOption=>[s,labelOf(s)])]},
-      {key:'depth',title:['显示级数','Show levels'],value:Array.isArray(options.levels)?options.levels[1]:3,options:levels,disabled:v=>!!v.caption},
+  openWordSettings(tools,anchor,figures?['图表目录','Table of figures']:['目录设置','Table of contents settings'],[
+    {name:figures?['图表目录','Table of figures']:['目录','Contents'],fields:[
+      {key:'caption',disabled:d=>d.fromEntry==='true'||d.fromStyle==='true',title:figures?['题注标签','Caption label']:['收录内容','Entries'],value:options.caption??(figures?figureLabels[0]:''),
+        options:[['',figures?['无','None']:['标题和样式','Headings and styles']],...(figures?figureLabels:captions).map((s):OfficeOption=>[s,labelOf(s)])]},
+      {key:'depth',visible:()=>!figures,title:['显示级数','Show levels'],value:Array.isArray(options.levels)?options.levels[1]:3,options:levels,disabled:v=>!!v.caption},
       flag('pages',['显示页码','Show page numbers'],!options.omit),
       flag('right',['页码右对齐','Right align page numbers'],table?.alignRight!==false,v=>v.pages!=='true'),
       {key:'leader',title:['制表符前导符','Tab leader'],value:table?.leader??'dot',
         options:opt(['dot','……','……'],['hyphen','----','----'],['underscore','____','____'],['none','无','None']),
         disabled:v=>v.pages!=='true'||v.right!=='true'},
       flag('links',['使用超链接','Use hyperlinks'],options.hyperlinks!==false),
-    ]},
-    {name:['样式映射','Style mapping'],fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
-      value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:v=>!!v.caption}))},
+    ],options:useFigureOptions?{name:['选项…','Options…'],title:['图表目录选项','Table of figures options'],footer:true,fields:[
+      {...flag('fromStyle',['样式','Style'],!!options.styleOnly),link:d=>d.fromStyle==='true'?{fromEntry:'false'}:{} as Values},
+      {key:'figureStyle',title:['题注样式','Caption style'],options:styles.map(s=>[stringValue(s.id),labelOf(stringValue(s.name??s.id))] as OfficeOption),
+        value:styles.find(s=>mappings.some(m=>m.name===s.name)||s.id==='Caption')?.id??styles[0]?.id,disabled:d=>d.fromStyle!=='true'},
+      {...flag('fromEntry',['目录项域','Table entry fields'],!!options.entryId),link:d=>d.fromEntry==='true'?{fromStyle:'false'}:{} as Values},
+      {key:'entryId',title:['标识符','Identifier'],value:options.entryId??'A',disabled:d=>d.fromEntry!=='true',
+        options:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(v=>[v,labelOf(v)] as OfficeOption)},
+    ]}:undefined},
+    ...useFigureOptions?[]:[{name:['样式映射','Style mapping'] as Caption,fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
+      value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:(v:Values)=>!!v.caption}))}],
   ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:table.id,scope:'all'}:
     {kind:'word.insertHeadingContents',afterParagraphId:paragraphId}),depth:Number(values.depth),contentsOptions:settings(values)}),(preview,values)=>{
     const draft=settings(values);
@@ -95,12 +109,15 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
     preview.replaceChildren();
     for (const block of blocks) {
       const mapped=draft.styles.find(style=>style.styleId===block.styleId);
-      const level = draft.caption ? captionLabel(block)===draft.caption?1:0
+      const entry=draft.entryId&&records(word.fields).find(f=>f.paragraphId===block.id&&/^TC\s/iu.test(stringValue(f.instruction))&&
+        /\\f\s+"?([a-z])/iu.exec(stringValue(f.instruction))?.[1]?.toUpperCase()===draft.entryId);
+      const text=entry?/^TC\s+"([^"]+)"/iu.exec(stringValue(entry.instruction))?.[1]??'':stringValue(block.text).trim();
+      const level = draft.entryId?entry?1:0:draft.styleOnly?mapped?.level??0:draft.caption ? captionLabel(block)===draft.caption?1:0
         : mapped?.level ?? (typeof block.outlineLevel==='number' && block.outlineLevel<Number(values.depth) ? block.outlineLevel+1 : 0);
-      if (!level || !stringValue(block.text).trim()) continue;
+      if (!level || !text) continue;
       const row=element('div');
       row.style.paddingInlineStart=(level-1)*14+'pt';
-      const title=element('span','',stringValue(block.text).trim());
+      const title=element('span','',text);
       if (draft.hyperlinks) title.style.textDecoration='underline';
       row.append(title);
       if (draft.pages) {

@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,7 +26,8 @@ export async function checkDocxMailMerge(context) {
   const chooseMailings = async () => {
     if (!await evaluate('Boolean(' + ui(ribbon) + ')')) await hit('Edit the native DOCX', 'button.document-mode[aria-label="编辑"]');
     await ready(ribbon, 'Word editing ribbon');
-    await hit('Mailings tab', mailings);
+    await hit('Open command tab','[data-office-tab="reference"]');
+    await clickWordRibbon(context,'button[aria-label="打开邮件合并"]');
   };
   const submit = async (name, values) => {
     await hit('Open ' + name, enabled(name));
@@ -82,8 +84,11 @@ export async function checkDocxMailMerge(context) {
   const address = picker + ' .path-picker-toolbar input';
   await ready(address, 'Open real recipient file picker');
   await evaluate(`(() => { const address = ${ui(address)}; address.value = ${q(project)}; address.form.requestSubmit(); })()`);
-  await hit('Choose real CSV source', picker + ' .path-picker-row[data-path=' + q(join(project, source)) + ']');
-  await hit('Import recipient file', picker + ' .path-picker-accept');
+  await ready(picker+' .path-picker-list[aria-busy="false"]','Local directory has finished loading');
+  const csvRow=picker+' .path-picker-row[data-path='+q(join(project,source))+']';
+  await hit('Choose real CSV source',csvRow);
+  await ready(csvRow+'[aria-selected=true]','Selected the intended local CSV');
+  await hit('Import recipient file', picker + ' .path-picker-accept:enabled');
   await until(() => evaluate('!' + ui(picker) + ' && Boolean(' + ui(enabled('收件人表')) + ')'), 'CSV imported into native Word draft');
 
   await hit('Inspect imported recipients', enabled('收件人表'));
@@ -114,6 +119,20 @@ export async function checkDocxMailMerge(context) {
   await waitFrame();
   let template = await context.activeDocument();
   const inspect = async () => (await context.host.runtime.dispatch('document.preview',{id:template})).content.word;
+  // Exercise each local field at the same caret without changing the
+  // expected NEXT template used by the subsequent merge assertions.
+  for(const [label,code] of [['插入合并域','MERGEFIELD "Given"'],['地址块','ADDRESSBLOCK'],['问候语','GREETINGLINE']]){
+    const count=async()=>(await inspect()).fields.filter(f=>f.instruction.trim()===code).length;
+    const before=await count();
+    if(label==='插入合并域')await submit(label,{'合并列':'Given'});
+    else await hit('Insert '+code,enabled(label));
+    await until(async()=>await count()===before+1,code+' inserted');await waitFrame();
+    await shot('t315-'+code.split(' ')[0]);
+    for(const [action,expected] of [['撤销',before],['重做',before+1],['撤销',before]]){
+      await hit(action+' '+code,'.office-quick-actions button[aria-label="'+action+'"]:enabled');
+      await until(async()=>await count()===expected,action+' '+code);await waitFrame();
+    }
+  }
   const fieldCount = async () => (await inspect()).fields.filter(f=>f.instruction.trim()==='NEXT').length;
   const previous = await fieldCount();
   await hit('Insert Next Record field', enabled('下一条记录域'));
@@ -150,6 +169,13 @@ export async function checkDocxMailMerge(context) {
   await assertParagraphs(aLetter);
   assert.equal(await evaluate(`${ui('[data-word-merge-position]')}.textContent`), '1 / 3');
   await shot('docx-65-preview-first-letter');
+  for(const label of ['首记录','上一收件人'])await ready(control(label)+':disabled','first filtered record disables '+label);
+  await hit('Jump to the last filtered recipient',enabled('尾记录'));
+  await assertParagraphs({Recipient:'Denu Ali','Merge ordinal':'3'});
+  for(const label of ['尾记录','下一收件人'])await ready(control(label)+':disabled','last filtered record disables '+label);
+  await shot('docx-65-preview-last-letter');
+  await hit('Return to the first filtered recipient',enabled('首记录'));
+  await assertParagraphs(aLetter);
   await hit('Preview the next selected recipient', enabled('下一收件人'));
   await assertParagraphs({ Recipient: 'Cleo Ford', 'Source ordinal': '3', 'Merge ordinal': '2' });
   assert.equal(await evaluate(`${ui('[data-word-merge-position]')}.textContent`), '2 / 3');

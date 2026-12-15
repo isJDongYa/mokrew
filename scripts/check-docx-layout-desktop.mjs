@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -274,7 +275,7 @@ export async function checkDocxEmbeddedFlow(context) {
   const lastPage = '.office-page[data-document-page="3"]';
   await openOffice(name, lastPage);
   await hit('measure the original Word paper', '.word-zoom-controls button[aria-label="原始大小"]');
-  await until(() => evaluate(ui('.office-page') + '?.style.zoom === "1"'), 'Word uses the physical paper width');
+  await until(() => evaluate('parseInt('+ui('.word-zoom-controls input[data-zoom]')+'?.value,10)===100'), 'Word uses the physical paper width');
   const fontMetrics = () => evaluate(`(() => {
     const paper = ${ui('.office-page')};
     const runs = Array.from(paper.querySelectorAll('.word-run')).filter(run => run.textContent.startsWith('iiiiiiii'));
@@ -431,11 +432,15 @@ export async function checkDocxCharacterFormat(context) {
       return runs.length === 5 && runs.slice(1,4).every(run => getComputedStyle(run)[${JSON.stringify(property)}].includes(${JSON.stringify(value)}));
     })()`), 'all three chosen segments render ' + label);
   };
+  // The first selected word ('alpha') is bold. WPS first clears the
+  // mixed range, then applies bold to all three runs on the next click.
+  await toggle('加粗', 'fontWeight', '400');
   await toggle('加粗', 'fontWeight', '700');
   passed('DOCX-E069');
   await toggle('斜体', 'fontStyle', 'italic');
   passed('DOCX-E070');
-  await menu('下划线样式', '双线');
+  await hit('open underline styles','button[aria-label="下划线样式"]:not(:disabled)');
+  await hit('choose double underline','[role=menuitemradio][aria-label="双线"]:enabled');
   await expectRunStyle('textDecorationStyle', 'value === "double"');
   passed('DOCX-E071');
   await toggle('删除线', 'textDecorationLine', 'line-through');
@@ -529,7 +534,7 @@ export async function checkDocxParagraphSurfaces(context) {
   const lastPage = '.office-page[data-document-page="2"]';
   await openOffice(name, lastPage);
   await hit('use the physical ruler scale', '.word-zoom-controls button[aria-label="原始大小"]');
-  await until(() => evaluate(ui('.office-page') + '?.style.zoom === "1"'), 'the original paper is unscaled');
+  await until(() => evaluate('parseInt('+ui('.word-zoom-controls input[data-zoom]')+'?.value,10)===100'), 'the original paper is unscaled');
   const p = prefix => `(Array.from(document.querySelectorAll('.office-page p[data-paragraph]')).find(node => node.textContent.startsWith(${JSON.stringify(prefix)})))`;
   const decimal = (prefix, position) => evaluate(`(() => {
     const paragraph = ${p(prefix)};
@@ -704,7 +709,7 @@ export async function checkDocxParagraphPagination(context) {
   const pageNine = '.office-page[data-document-page="9"]';
   await openOffice(name, pageNine);
   await hit('show original Word paper dimensions', '.word-zoom-controls button[aria-label="原始大小"]');
-  await until(() => evaluate(ui('.office-page') + '?.style.zoom === "1"'), 'paragraph pagination uses original paper dimensions');
+  await until(() => evaluate('parseInt('+ui('.word-zoom-controls input[data-zoom]')+'?.value,10)===100'), 'paragraph pagination uses original paper dimensions');
   const paragraphs = label => `Array.from(document.querySelectorAll('.office-page p')).filter(p => p.textContent.includes(${JSON.stringify(label)}))`;
   const groups = label => evaluate(`${paragraphs(label)}.map(p => [Number(p.closest('.office-page').dataset.documentPage),
     Array.from(p.textContent.matchAll(new RegExp(${JSON.stringify(label + ' (?:LINE )?([0-9]+)')}, 'gu')), match => Number(match[1]))])`);
@@ -813,7 +818,7 @@ export async function checkDocxSectionPaper(context) {
   await valueOf('.document-reading-controls input[type=number]', '2');
   await click('button.document-mode[aria-label="编辑"]');
   await hit('Word paper layout tab', '[role=tab][data-office-tab=layout]');
-  await hit('native Word binding gutter', 'button[aria-label="装订线"]');
+  await clickWordRibbon(context, 'button[aria-label="装订线"]');
   const wordGutter = '.form-popover input[aria-label="装订线宽度（pt）"]';
   assert.equal(await evaluate(ui(wordGutter) + '.value'), '24');
   await evaluate(`(() => { const input = ${ui(wordGutter)}; input.value = '36'; input.form.requestSubmit(); })()`);
@@ -824,11 +829,9 @@ export async function checkDocxSectionPaper(context) {
     return [parseFloat(style.inlineSize), parseFloat(style.minBlockSize)];
   })()`);
   await until(async () => { const [width,height] = await geometry(); return width < height }, 'the selected native section changes its physical orientation');
-  await evaluate(`(() => {
-    const paragraph = ${ui(secondPaper)}.querySelector('p[data-paragraph]');
-    paragraph.scrollIntoView({ block:'center' });
-    paragraph.dispatchEvent(new PointerEvent('pointerup',{bubbles:true}));
-  })()`);
+  const line=secondPaper+' p[data-paragraph] .word-run';
+  await evaluate(ui(line)+'.scrollIntoView({block:"center"})');
+  await context.mouseClick(line);
   await hit('edit margins only in the selected native section', 'button[aria-label="页边距"]:not(:disabled)');
   await evaluate(`(() => {
     const edit = ${ui('.form-popover form')};

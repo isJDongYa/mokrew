@@ -135,6 +135,8 @@ export async function checkDocxNativePictures({
   await hit('redo the visual crop', '.office-quick-actions button[aria-label="重做"]');
   await until(async () => await leftCrop() === croppedLeft, 'one redo restores the visual crop');
 
+  // Redo remounts the drawing before the media request has finished.
+  await contentReady('1');
   const originalData = await evaluate(`${ui(image('1'))}.src`);
   await select(anchored);
   await hit('replace a floating picture from the fixture media', 'button[aria-label="替换图片"]');
@@ -145,6 +147,7 @@ export async function checkDocxNativePictures({
       && (image.currentSrc.startsWith('blob:') || image.currentSrc.startsWith('data:image/jpeg'));
   })()`);
   await until(replacementReady, 'only the selected drawing loads the replacement JPEG');
+  await contentReady('1');
   assert.equal(await evaluate(`${ui(image('1'))}.src`), originalData);
 
   const gate = '(Array.from(document.querySelectorAll("p[data-paragraph]")).find(node => node.textContent === "Gate mark: north inlet approved"))';

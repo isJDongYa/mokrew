@@ -61,7 +61,8 @@ function comparable(value: string, options: WordFindOptions, pattern = false) {
 }
 
 function findExpression(needle: string, options: WordFindOptions) {
-  const flags = options.matchCase ? 'gu' : 'giu';
+  // WPS disables the case checkbox in wildcard mode but matches the pattern literally.
+  const flags = options.wildcard || options.matchCase ? 'gu' : 'giu';
   if (!options.wildcard) return new RegExp(selectorEscape(needle), flags);
   let pattern = '', star = false;
   for (let i = 0; i < needle.length; i++) {
@@ -134,7 +135,8 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   state?: WordFindState;
   revision?: () => number;
   compact?: boolean;
-  locate?: () => void;
+  locate?: () => {form: HTMLFormElement; load: () => void};
+  startAtLocation?: boolean;
   hasSelection?: boolean;
   format?: Fields;
   search: (query: string, currentStory: boolean, options: WordFindOptions) => { revision: number; matches: WordFindHit[]; wrapAt?: number };
@@ -166,8 +168,9 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   scope.value = state.scope === 'selection' && !source.hasSelection ? 'main' : state.scope;
   const direction = element('select');
   direction.setAttribute('aria-label',label(['查找方向','Direction']));
-  direction.append(new Option(label(['全部','All']), 'all'),new Option(label(['向上','Up']), 'up'),new Option(label(['向下','Down']), 'down'));
-  direction.value = state.direction;
+  direction.append(new Option(label(['向下','Down']), 'down'),new Option(label(['向上','Up']), 'up'),new Option(label(['全部','All']), 'all'));
+  direction.value = source.compact && replace && state.direction === 'all' ? 'down' : state.direction;
+  state.direction = direction.value;
   const flags = element('div','word-find-flags');
   const flag = (title: Caption) => {
     const checkbox = input(label(title),'','checkbox');
@@ -202,12 +205,19 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   matchFormat.checked = !!state.options?.format && !matchFormat.disabled;
   if (source.compact && !state.options) exactWidth.checked=true;
   const dependencies = () => {
-    const eastAsian = source.compact && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(query.value);
-    wholeWord.disabled = !!eastAsian;
-
-    syntax.hidden = !wildcard.checked;
-    prefix.disabled = suffix.disabled = wholeWord.checked || !!eastAsian;
-    prefix.title = suffix.title = wholeWord.checked ? label(['全字已包含词首和词尾','Whole words includes both boundaries']) : '';
+    const pattern = wildcard.checked;
+    const noBoundary = pattern || !!source.compact && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}?*]/u.test(query.value);
+    // Turning wildcards off leaves the incompatible filters off as well.
+    for (const control of [matchCase,exactWidth]) {
+      control.disabled = pattern;
+      if (pattern) control.checked = false;
+    }
+    wholeWord.disabled = noBoundary;
+    if (noBoundary) wholeWord.checked = prefix.checked = suffix.checked = false;
+    syntax.hidden = !pattern;
+    const implied = !source.compact && wholeWord.checked;
+    prefix.disabled = suffix.disabled = noBoundary || implied;
+    prefix.title = suffix.title = implied ? label(['全字已包含词首和词尾','Whole words includes both boundaries']) : '';
   };
   dependencies();
   const advanced = element('details','word-find-more');
@@ -231,17 +241,40 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
   const switchMode = button('', () => { replace = !replace; mode(); refresh() });
   const replacementRow = formItem(['替换为','Replace with'],replacement);
   const modes=element('div','word-settings-tabs');
+  let locator: ReturnType<NonNullable<typeof source.locate>> | undefined;
   const showMode=(next:boolean)=>{
-    if (replace!==next) {replace=next;mode();refresh()}
+    if (replace!==next || dialog.hasAttribute('data-locating')) {
+      dialog.removeAttribute('data-locating');
+      if (locator) locator.form.hidden = true;
+      locateTab.setAttribute('aria-pressed','false');
+      replace=next;
+      if (replace && direction.value === 'all') direction.value = 'down';
+      mode();
+      refresh();
+    }
     (replace?replacement:query).focus();
   };
   const findTab=button(label(['查找','Find']),()=>showMode(false));
   const replaceTab=button(label(['替换','Replace']),()=>showMode(true));
   modes.append(findTab,replaceTab);
-  if(source.locate) modes.append(button(label(['定位','Go to']),()=>{
-    dialog.close();
-    source.locate?.();
-  }));
+  const locateTab=button(label(['定位','Go to']),showLocation);
+  locateTab.setAttribute('aria-pressed','false');
+  if(source.locate) modes.append(locateTab);
+  function showLocation() {
+    if (!source.locate) return;
+    clear();
+    state.index=-1;
+    dialog.setAttribute('data-locating','');
+    findTab.setAttribute('aria-pressed','false');
+    replaceTab.setAttribute('aria-pressed','false');
+    locateTab.setAttribute('aria-pressed','true');
+    if (!locator) {
+      locator=source.locate();
+      dialog.append(locator.form);
+    }
+    locator.form.hidden=false;
+    locator.load();
+  }
   function mode() {
     findTab.setAttribute('aria-pressed',String(!replace));
     replaceTab.setAttribute('aria-pressed',String(replace));
@@ -419,10 +452,16 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     refresh();
   });
   dialog.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.isComposing) { event.stopPropagation(); dialog.close() }
+    if (event.key === 'Escape' && !event.isComposing) {
+      // Closing a focused search field must not also clear the persisted query.
+      event.preventDefault();
+      event.stopPropagation();
+      dialog.close();
+    }
   });
   dialog.addEventListener('close', () => dialog.remove(), { once:true });
   dialog.show();
+  if (source.startAtLocation && source.locate) { showLocation(); return dialog }
   if (query.value) refresh();
   query.focus();
   if(source.compact)query.select();

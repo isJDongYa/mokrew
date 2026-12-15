@@ -86,6 +86,54 @@ async function launch(): Promise<void> {
     }
     return owner;
   };
+  const wordWindows=new Map<string,{owner:BrowserWindow;expires:number;child?:BrowserWindow;original?:Electron.Rectangle}>();
+  ipcMain.handle('mokrew/word-window',(event,action:unknown,frame:unknown)=>{
+    const owner=authorize(event);
+    for(const [id,value] of wordWindows)if(!value.child&&value.expires<Date.now())wordWindows.delete(id);
+    if(action==='reserve'){
+      const id='mokrew-word-'+randomUUID();
+      wordWindows.set(id,{owner,expires:Date.now()+5000});
+      return id;
+    }
+    const view=typeof frame==='string'&&wordWindows.get(frame);
+    if(!view||view.owner!==owner||!view.child||view.child.isDestroyed())throw new Error('未打开第二文档窗口');
+    const child=view.child;
+    const area=screen.getDisplayMatching(owner.getBounds()).workArea;
+    const {x,y,width,height}=area;
+    if(action==='reset'){
+      if(view.original)owner.setBounds(view.original);
+      view.original=undefined;
+      child.setBounds({x:x+Math.round(width*.22),y:y+45,width:Math.round(width*.66),height:Math.max(340,height-100)});
+    }else if(action==='tile'||action==='stack'||action==='cascade'){
+      view.original??=owner.getBounds();
+      const [minWidth, minHeight] = owner.getMinimumSize();
+      const dx = action === 'tile' ? Math.max(minWidth!, Math.floor(width / 2)) : action === 'stack' ? 0 : 42;
+      const dy = action === 'stack' ? Math.max(minHeight!, Math.floor(height / 2)) : action === 'tile' ? 0 : 42;
+      owner.setBounds({ x, y, width: action === 'tile' ? dx : width - dx, height: action === 'stack' ? dy : height - dy });
+      child.setBounds({ x: x + dx, y: y + dy, width: width - dx, height: height - dy });
+    }else throw new Error('无效的窗口操作');
+    return frame;
+  });
+  // The renderer can only request the visible selection inside a DOCX sheet.
+  // Never enumerate displays, read another window, or accept caller-supplied desktop coordinates.
+  ipcMain.handle('mokrew/word-clip',async event=>{
+    authorize(event);
+    const rect=await event.sender.executeJavaScript(`(()=>{
+      const page=document.querySelector('.document-pane .document-body .office-page[data-word-section][data-word-clip]');
+      if(!page)return null;
+      const body=page.closest('.document-body').getBoundingClientRect(),paper=page.getBoundingClientRect();
+      const [l,t,r,b]=JSON.parse(page.dataset.wordClip);
+      const x=Math.ceil(Math.max(l,body.left,paper.left,0)),y=Math.ceil(Math.max(t,body.top,paper.top,0));
+      return {x,y,width:Math.floor(Math.min(r,body.right,paper.right,innerWidth)-x),
+        height:Math.floor(Math.min(b,body.bottom,paper.bottom,innerHeight)-y)};
+    })()`) as Electron.Rectangle|null;
+    if(!rect||!Object.values(rect).every(Number.isSafeInteger)||rect.width<3||rect.height<3||rect.width*rect.height>16000000)
+      throw new Error('请在文档纸面内重新选择取景范围');
+    authorize(event);
+    const image=await event.sender.capturePage(rect);
+    if(image.isEmpty())throw new Error('无法读取当前文档画面');
+    return image.toPNG().toString('base64');
+  });
   let presentationWindow: { owner: BrowserWindow; frameName: string; displayId: number; expires: number } | undefined;
   const terminalWindows = new Map<string, { child: BrowserWindow; owner: BrowserWindow }>();
   const fileReady = new Map<BrowserWindow, boolean>();
@@ -248,6 +296,14 @@ async function launch(): Promise<void> {
       if (new URL(destination).origin !== origin) event.preventDefault();
     });
     contents.on('did-create-window', (child, details) => {
+      const view=wordWindows.get(details.frameName);
+      if(view&&view.owner===owner&&!view.child&&details.url==='about:blank'){
+        view.child=child;
+        child.once('closed',()=>{
+          wordWindows.delete(details.frameName);
+          if(view.original&&!owner.isDestroyed())owner.setBounds(view.original);
+        });
+      }
       child.webContents.on('will-navigate', (event, url) => { if (url !== 'about:blank') event.preventDefault() });
       child.webContents.setWindowOpenHandler(({ url }) => {
         openExternalLink(url);
@@ -257,6 +313,14 @@ async function launch(): Promise<void> {
         && details.frameName.startsWith('mokrew-presentation-')) child.setSimpleFullScreen(true);
     });
     contents.setWindowOpenHandler(({ url, frameName }) => {
+      const view=wordWindows.get(frameName);
+      if(url==='about:blank'&&view?.owner===owner&&!view.child&&view.expires>=Date.now()){
+        view.expires=0;
+        return {action:'allow',overrideBrowserWindowOptions:{
+          width:840,height:780,minWidth:320,minHeight:240,show:!headless,
+          webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true},
+        }};
+      }
       if (url === 'about:blank' && presentationWindow?.owner === owner && presentationWindow.frameName === frameName) {
         const reservation = presentationWindow;
         presentationWindow = undefined;
@@ -273,6 +337,10 @@ async function launch(): Promise<void> {
     if (!headless) owner.once('ready-to-show', () => owner.show());
     owner.on('closed', () => {
       fileReady.delete(owner);
+      for(const [id,view] of wordWindows)if(view.owner===owner){
+        wordWindows.delete(id);
+        if(view.child&&!view.child.isDestroyed())view.child.destroy();
+      }
       if (presentationWindow?.owner === owner) presentationWindow = undefined;
       for (const terminal of terminalWindows.values()) {
         if (terminal.owner === owner && !terminal.child.isDestroyed()) terminal.child.destroy();

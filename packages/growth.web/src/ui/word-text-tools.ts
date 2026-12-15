@@ -15,9 +15,10 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const caption:Caption = ['中文版式','Chinese typography'];
   const transform = (p:Part,action:string) => ({kind:'word.transformText',action,paragraphId:p.paragraph?.id,
     expected:stringValue(p.paragraph?.text),startOffset:p.start,endOffset:p.end});
-  const typography = tools.action(caption,'circle',anchor=>{
-    openWordSettings(tools,anchor,caption,[{name:['字符','Characters'],fields:[
-      {key:'action',title:['版式','Layout'],value:'enclose',options:opt(['enclose','带圈字符','Enclose characters'],
+  const disabledTypography=!enabled || !first?.paragraph || parts.length!==1;
+  const openTypography = (anchor:HTMLElement,mode='enclose',title=caption)=>{
+    openWordSettings(tools,anchor,title,[{name:['字符','Characters'],fields:[
+      {key:'action',title:['版式','Layout'],value:mode,options:opt(['enclose','带圈字符','Enclose characters'],
         ['combine','合并字符','Combine characters'],['uncover','还原带圈字符','Remove enclosure'],['restore','取消合并字符','Separate characters'])},
       {key:'symbol',title:['外圈','Enclosure'],value:'○',options:['○','□','△','◇'].map(c=>[c,[c,c]] as const),disabled:d=>d.action!=='enclose'},
     ]}],d=>{
@@ -37,25 +38,38 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       if (d.action === 'combine') span.style.cssText = 'display:inline-block;font-size:.65em;max-width:3em;word-break:break-all;line-height:1.1';
       node.replaceChildren(span);
     });
-  },{disabled:!enabled || !first?.paragraph || parts.length!==1});
+  };
+  const typography = tools.action(caption,'circle',anchor=>openTypography(anchor),{disabled:disabledTypography});
   const convert:Caption = ['文字转换','Convert text'];
-  const conversions = tools.action(convert,'case-upper',anchor=>{
+  function conversion(source:Part[],action:string,unit?:string){
+    const commands = source.filter(p=>p.end>p.start && !records(p.paragraph?.runs).some(r=>r.revision || r.contentControl || r.math || r.drawing))
+      .map(p=>({...transform(p,action),...(unit?{unit}:{})}));
+    if (commands.length) return changes(commands);
+  }
+  const quick=(target:'traditional'|'simplified')=>tools.command(
+    target==='traditional'?['简转繁','To traditional']:['繁转简','To simplified'],'languages',
+    enabled && selected.length ? conversion(selected,target,'word') : undefined);
+  const openConversion = (anchor:HTMLElement,chinese=false)=>{
     const all = (blocks:Fields[]):Part[] => blocks.flatMap(block => block.type==='paragraph' ? [full(block)] :
       records(block.rows).flatMap(r=>records(r.cells).flatMap(c=>all(records(c.blocks)))));
-    openWordSettings(tools,anchor,convert,[{name:convert,fields:[
-      {key:'action',title:['转换方式','Conversion'],value:'traditional',options:opt(['traditional','简体转繁体','Traditional Chinese'],
-        ['simplified','繁体转简体','Simplified Chinese'],['upper','全部大写','Uppercase'],['lower','全部小写','Lowercase'],
-        ['fullWidth','半角转全角','Full width'],['halfWidth','全角转半角','Half width'])},
+    const title:Caption=chinese ? ['中文简繁转换','Chinese conversion'] : convert;
+    const choices=opt(['traditional','简体转繁体','Traditional Chinese'],['simplified','繁体转简体','Simplified Chinese']);
+    openWordSettings(tools,anchor,title,[{name:title,fields:[
+      {key:'action',title:chinese?['转换方向','Direction']:['转换方式','Conversion'],value:'traditional',options:chinese ? choices :
+        [...choices,...opt(['upper','全部大写','Uppercase'],['lower','全部小写','Lowercase'],['sentence','句首大写','Sentence case'],
+          ['fullWidth','半角转全角','Full width'],['halfWidth','全角转半角','Half width'])]},
+      {key:'unit',title:['转换单位','Conversion unit'],value:chinese?'word':'default',
+        visible:d=>d.action==='traditional'||d.action==='simplified',options:[
+          ...(!chinese?opt(['default','标准转换','Standard']):[]),...opt(['character','按字转换','Characters'],['word','按词转换','Words'])]},
       {key:'scope',title:['范围','Scope'],value:selected.length?'selection':'paragraph',options:[
         ...(selected.length?opt(['selection','所选文字','Selection']):[]),...opt(['paragraph','当前段落','Paragraph'],['body','全文（正文及表格）','Body and tables'])]},
     ]}],d=>{
       const source = d.scope==='body'?all(body):d.scope==='selection'?selected:aligned.map(full);
-      const commands = source.filter(p=>p.end>p.start && !records(p.paragraph?.runs).some(r=>r.revision || r.contentControl || r.math || r.drawing))
-        .map(p=>transform(p,d.action!));
-      if (commands.length) return changes(commands);
+      return conversion(source,d.action!,['traditional','simplified'].includes(d.action!) && d.unit!=='default'?d.unit:undefined);
     },(node,d)=>{node.textContent = tools.label(['保留格式与超链接，跳过对象、域和修订内容。','Keep formatting and links. Skip objects, fields and revisions.']) +
       (d.scope==='body' ? '' : ' ' + (d.scope==='paragraph'?stringValue(first?.paragraph?.text):value).slice(0,65))});
-  },{disabled:!enabled || !first?.paragraph});
+  };
+  const conversions=tools.action(convert,'case-upper',anchor=>openConversion(anchor),{disabled:!enabled || !first?.paragraph});
 
   const clean:Caption = ['段落整理','Clean up paragraphs'];
   const cleanup = tools.action(clean,'list-restart',anchor=>{
@@ -125,5 +139,6 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         tools.label(['indent','hang'].includes(d.action!)?['更改段落属性','Paragraph formatting']:['更改文字或段落结构','Changes text or paragraph structure']);
     });
   },{disabled:!enabled || !aligned.length || selectedBody.length!==aligned.length});
-  return tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup]));
+  return {group:tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup])),
+    cleanup,openTypography,disabledTypography,quick,openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
 }

@@ -1,5 +1,6 @@
 import { button, element } from './dom.js';
 import { object, records, stringValue, type Fields, type OfficeField, type OfficeOption } from './office-ribbon.js';
+import { openWordSettings } from './word-settings.js';
 import type { OfficeView } from './office-workbench.js';
 
 type MergeSource = { kind: string; sourceName: string; partPath: string; columns: string[]; rows: string[][]; mappings: Fields; excluded: Set<number> };
@@ -199,8 +200,19 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
     }) : undefined);
     const insert = (instruction: string, result = '') => insertion && !protectedFile && !active
       ? { ...insertion, kind: 'word.insertField', representation: 'simple', instruction, result } : undefined;
-    const mergeField = tools.form(['插入合并域', 'Insert merge field'], 'braces', [{ id: 'name', label: ['合并列', 'Merge column'], options: choices(source) }],
-      table && insertion && !active && !protectedFile ? values => insert('MERGEFIELD ' + JSON.stringify(values.name), '«' + values.name + '»')! : undefined);
+    const mergeField = table ? tools.form(['插入合并域', 'Insert merge field'], 'braces', [{ id: 'name', label: ['合并列', 'Merge column'], options: choices(source) }],
+      insertion && !active && !protectedFile ? values => insert('MERGEFIELD ' + JSON.stringify(values.name), '«' + values.name + '»')! : undefined)
+      : tools.action(['插入合并域', 'Insert merge field'], 'braces', anchor => {
+          openWordSettings(tools, anchor, ['插入域', 'Insert field'], [{
+            name: ['地址域', 'Address fields'], submitName: ['插入', 'Insert'], fields: [
+              { key: 'role', title: ['地址域', 'Address field'], value: 'Unique Identifier',
+                options: ['Unique Identifier', ...roles].map((id): OfficeOption =>
+                  [id, [id === 'Unique Identifier' ? '唯一标识符' : roleLabels[id] ?? id, id]]) },
+              { key: 'database', title: ['数据库域', 'Database fields'], value: local(['尚未选择数据源', 'No source selected']), disabled: () => true },
+              { key: 'match', title: ['匹配域', 'Match fields'], type: 'check', disabled: () => true },
+            ],
+          }], values => insert('MERGEFIELD ' + JSON.stringify(values.role), '«' + values.role + '»'));
+        }, { disabled: !insertion || protectedFile || active });
     const preview = tools.action(['预览合并结果', 'Preview merge results'], 'eye', () => tools.app.act(async () => {
       active = !active;
       await paint();
@@ -209,6 +221,14 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
       { disabled: !active || index + 1 >= rows.length });
     const back = tools.action(['上一收件人', 'Previous recipient'], 'chevron-left', () => tools.app.act(() => paint(index - 1)),
       { disabled: !active || !index });
+    const first=tools.action(['首记录','First record'],'chevrons-left',()=>tools.app.act(()=>paint(0)),
+      {disabled:!active || !index,compact:true});
+    const last=tools.action(['尾记录','Last record'],'chevrons-right',()=>tools.app.act(()=>paint(rows.length-1)),
+      {disabled:!active || index+1>=rows.length,compact:true});
+    const close=tools.action(['关闭邮件合并','Close mail merge'],'x',()=>tools.app.act(async()=>{
+      if(active){active=false;await paint()}
+      view.wordSwitchTab?.('reference');
+    }));
     const status = active && rows.length ? element('span', 'word-merge-record', String(index + 1) + ' / ' + rows.length) : undefined;
     if (status) status.dataset.wordMergePosition = '';
     const finish = (label: readonly [string, string], icon: string, destination: string) => tools.action(label, icon, () => tools.app.act(async () => {
@@ -228,13 +248,13 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
     return tools.tab('mailings', ['邮件合并', 'Mailings'],
       tools.group(['收件人', 'Recipients'], imported, recipients, filter, mappings, sourceNotice),
       tools.group(['合并域', 'Merge fields'], mergeField,
-        tools.command(['下一条记录域', 'Next Record field'], 'arrow-right-to-line', table ? insert('NEXT') : undefined),
+        tools.command(['下一条记录域', 'Next Record field'], 'arrow-right-to-line', insert('NEXT')),
         tools.command(['地址块', 'Address block'], 'map-pin', table ? insert('ADDRESSBLOCK', '«AddressBlock»') : undefined),
         tools.command(['问候语', 'Greeting line'], 'quote', table ? insert('GREETINGLINE', '«GreetingLine»') : undefined)),
-      tools.group(['预览', 'Preview'], preview, back, record, status),
+      tools.group(['预览', 'Preview'], preview,first,back,status,record,last),
       tools.group(['完成合并', 'Finish merge'], finish(['生成一个文档', 'Generate one document'], 'file-output', 'combined'),
         finish(['生成独立文档', 'Generate separate documents'], 'files', 'separate'), finish(['打印所选收件人', 'Print selected recipients'], 'printer', 'print'),
-        emails, envelope));
+        emails, envelope),tools.group(['关闭','Close'],close));
   }
 
   return { tab, request, get previewing() { return active } };

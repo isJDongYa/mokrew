@@ -5,11 +5,14 @@ import {unzipSync} from 'fflate';
 import {localDocxDriver,localWordFixtures,paperReviewNavigationFixtures,paperTableHandleFixtures} from './check-docx-visual-desktop.mjs';
 export {localWordFixtures,paperReviewNavigationFixtures,paperTableHandleFixtures};
 
+export const topFindFixtures=['docx-50-cedar-well-find-replace.docx'];
+export const topSizeFixtures=['docx-16-character-formatting.docx'];
 export const topImageFixtures=[localWordFixtures[0],'docx-23-valve-marker-pictures.docx'];
 const ribbon='.document-ribbon:not([hidden])';
 const action=name=>ribbon+' button[aria-label="'+name+'"]';
 const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
 const button=name=>'button[aria-label="'+name+'"]';
+export { setup as setupWordRibbon };
 async function setup(context, name=localWordFixtures[0]) {
   const driver=localDocxDriver(context);
   const {resize,evaluate,mouseClick,until,call}=context;
@@ -127,9 +130,40 @@ export async function checkDocxTopPanels(context) {
   const total=await read(find+' [data-word-find-count]','dataset.wordFindCount');
   assert.equal(total,'7');
   await shot('top-108-advanced');
+  await click(find+' [aria-label="使用通配符"]');
+  for (const label of ['区分大小写','区分全半角','全字匹配','词首','词尾']) {
+    const field=find+' [aria-label="'+label+'"]';
+    assert.equal(await read(field,'disabled'),true);
+    assert.equal(await read(field,'checked'),false);
+  }
+  assert.equal(await read(find+' [data-word-find-count]','dataset.wordFindCount'),'7');
+  await click(find+' '+button('下一处匹配'));
+  await shot('top-110-zh-wildcard');
+  await click(find+' [aria-label="使用通配符"]');
+  assert.equal(await read(find+' [aria-label="区分全半角"]','checked'),false);
+  await click(find+' [aria-label="区分全半角"]');
   await click(find+' '+button('替换'));
   assert.equal(await read(query,'value'),'设备交接');
   await exit(find);
+  const search='.office-command-search';
+  await click(action('查找命令'));
+  assert.ok(await context.evaluate('document.activeElement.matches(".office-command-search input")'));
+  await context.call('Input.insertText',{text:'表格属性'});
+  assert.equal(await read(search+' input','value'),'表格属性');
+  assert.equal((await status()).cursor,before);
+  await until(async()=>await read(search+' '+button('表格属性'),'disabled')===true,'table requires a cell');
+  assert.match(await read(search,'innerText'),/单元格/);
+  await shot('top-018-disabled');
+  await exit(search);
+  await click(action('查找命令'));
+  await context.call('Input.insertText',{text:'段落设置'});
+  const command=search+' '+button('段落设置');
+  await until(async()=>await read(command,'innerText'),'paragraph search result');
+  assert.match(await read(command,'innerText'),/开始.*段落/s);
+  await click(command);
+  assert.equal(await read('dialog.word-settings[open]','ariaLabel'),'段落设置');
+  await exit('dialog.word-settings');
+  assert.equal((await status()).cursor,before);
   await click(action('查找替换选项'));
   await shot('top-109-find-menu');
   await click('[role=menuitem][aria-label="替换"]');
@@ -171,8 +205,8 @@ export async function checkDocxTopPanels(context) {
 }
 
 export async function checkDocxTopCount(context) {
-  const {shot,evaluate,passed}=context;
-  const {click,status,exit,select,p,name,record}=await setup(context);
+  const {shot,evaluate,passed,until}=context;
+  const {click,status,exit,select,p,name,record,clickGlyph,word}=await setup(context);
   const before=(await status()).cursor;
   const form='dialog.word-count-panel[open]';
   const values=()=>evaluate('Array.from(document.querySelectorAll("[data-word-count]"),el=>Number(el.textContent.replace(/,/g,"")))');
@@ -202,7 +236,26 @@ export async function checkDocxTopCount(context) {
   await click(action('字数统计'));
   const paragraph=await values();
   await exit(form);
-  record('top-count',name,{initial,full,body,excerpt,paragraph});
+  const ranges=[];
+  const second='.document-body p[data-paragraph="word:para:E0000005"]';
+  const end=(await word()).blocks[5].text.length;
+  for(const [last,offset,expected] of [[p,16,[1,14,14,16,0,0,14]],[second,end,[1,93,93,97,2,0,93]]]){
+    for(const backward of [true,false]){
+      await select(p,last,0,offset,backward);
+      const statusText=await bar();
+      assert.equal(statusText,'字数 '+expected[1]+'/1079');
+      await click(action('字数统计'));
+      const actual=await values();
+      assert.deepEqual(actual,expected);
+      if(backward)await shot('top-238-handbook-'+expected[1]);
+      await exit(form);
+      assert.equal(await evaluate('getSelection().direction'),backward?'backward':'forward');
+      ranges.push({backward,statusText,actual});
+    }
+  }
+  await clickGlyph(p,2);
+  await until(()=>evaluate('document.querySelector(".word-count-status").textContent==='+JSON.stringify(initial)),'restore handbook denominator');
+  record('top-count',name,{initial,full,body,excerpt,paragraph,ranges});
   assert.deepEqual(paragraph,[1,48,48,50,1,0,48]);
   assert.deepEqual(full,[6,1082,1203,1258,75,30,1052]);
   assert.deepEqual(body,[6,1074,1155,1202,74,22,1052]);
@@ -210,6 +263,125 @@ export async function checkDocxTopCount(context) {
   assert.match(initial,/1079/);
   assert.equal((await status()).cursor,before);
   passed('DOCX-T-236-237 seven WPS statistics, body only, selection and status');
+}
+
+export async function checkDocxTopCountSelection(context) {
+  const {shot,evaluate,passed}=context;
+  const {click,status,exit,select,line,clickGlyph,word,name,record}=await setup(context,topSizeFixtures[0]);
+  const original=await word();
+  const before=(await status()).cursor;
+  const form='dialog.word-count-panel[open]';
+  const bar=()=>evaluate('document.querySelector(".word-count-status").textContent');
+  const cases=[];
+  await click(tab('review'));
+  const inspect=async(label,expected)=>{
+    const denominator=expected[1]===91 ? '91' : expected[1]+'/91';
+    const current=await bar();
+    assert.equal(current.slice(current.lastIndexOf(' ')+1),denominator,label+' status bar');
+    await click(action('字数统计'));
+    const values=await evaluate('Array.from(document.querySelectorAll("[data-word-count]"),el=>Number(el.textContent.replace(/,/g,"")))');
+    assert.deepEqual(values,expected,label+' dialog');
+    await shot('top-238-'+label);
+    await exit(form);
+    assert.equal(await bar(),current,label+' closing the dialog keeps the original selection');
+    assert.equal((await status()).cursor,before);
+    cases.push({label,current,values});
+  };
+  const station=line('E0000001'),body=line('E0000002'),time=line('E000000A');
+  await inspect('english',[1,91,541,614,20,91,0]);
+  assert.equal(await select(station,station,0,14,true),'Station 17 • E');
+  await inspect('backward',[1,4,11,14,0,4,0]);
+  assert.equal(await evaluate('getSelection().direction'),'backward');
+  assert.equal(await select(station,station,0,31),original.blocks[1].text);
+  await inspect('bullet',[1,5,27,31,1,5,0]);
+  const span=await select(station,body,0,62);
+  assert.equal(span.replace(/[\r\n]/g,''),original.blocks[1].text+original.blocks[2].text.slice(0,62));
+  await inspect('two-paragraphs',[1,15,80,93,1,15,0]);
+  assert.equal(await select(time,time,0,5),'18:15');
+  await inspect('time',[1,1,5,5,1,1,0]);
+  await clickGlyph(body,2);
+  await inspect('collapsed',[1,91,541,614,20,91,0]);
+  assert.deepEqual((await word()).blocks,original.blocks);
+  record('top-count-selection',name,{cases});
+  passed('DOCX-T-236-238 WPS counts for standalone bullet, time in table, 14 and 93 characters, reset');
+}
+
+export const topCountLanguages=['docx-04-multilingual-formatting.docx'];
+export async function checkDocxTopCountMultilingual(context) {
+  const {evaluate,shot,passed}=context;
+  const {click,exit,select,line,word,name,status,record,clickGlyph}=await setup(context,topCountLanguages[0]);
+  const source=await word();
+  const before=(await status()).cursor;
+  const form='dialog.word-count-panel[open]';
+  const bar=()=>evaluate('document.querySelector(".word-count-status").textContent');
+  const cases=[];
+  await click(tab('review'));
+  for (const [index,expected] of [[0,[3,237,450,522,28,48,189]],[4,[1,24,43,49,1,4,20]],[6,[1,3,18,20,1,3,0]]]) {
+    if(index){
+      const p=line('E000000'+index);
+      const text=source.blocks[index].text;
+      await select(p,p,0,text.length,true);
+      // Selection.toString() is layout-dependent and omits inline tab stops.
+      // Compare the complete DOM range to the AST, including both tabs.
+      assert.equal(await evaluate('getSelection().getRangeAt(0).toString()'),text);
+    }
+    const current=await bar();
+    assert.equal(current,index?'字数 '+expected[1]+'/237':'正文词数 237');
+    await click(action('字数统计'));
+    const values=await evaluate('Array.from(document.querySelectorAll("[data-word-count]"),el=>Number(el.textContent.replace(/,/g,"")))');
+    assert.deepEqual(values,expected);
+    await shot('top-238-multilingual-'+index);
+    await exit(form);
+    assert.equal(await bar(),current);
+    if(index)assert.equal(await evaluate('getSelection().direction'),'backward');
+    cases.push({index,current,values});
+  }
+  await clickGlyph(line('E0000004'),2);
+  assert.equal(await bar(),'正文词数 237');
+  assert.equal((await status()).cursor,before);
+  assert.deepEqual((await word()).blocks,source.blocks);
+  record('top-count-languages',name,{cases});
+  passed('DOCX-T-236-238 multilingual selection, decomposed accent, tabs and list labels');
+}
+
+export const countRevisionFixtures=['docx-25-relief-valve-review.docx'];
+export async function checkDocxTopCountRevision(context) {
+  const {shot,evaluate,passed}=context;
+  const {click,status,exit,select,clickGlyph,word,name,record,p}=await setup(context,countRevisionFixtures[0]);
+  const before=(await status()).cursor, original=await word(), paragraph=original.blocks[4];
+  const runs=paragraph.runs;
+  const insertion=runs.find(r=>r.revision?.type==='insert').text;
+  assert.equal(insertion,'Midday window 11:45');
+  assert.ok(runs.some(r=>r.revision?.type==='delete' && r.text==='Dawn window 06:10'));
+  const bar=()=>evaluate('document.querySelector(".word-count-status").textContent');
+  const cases=[];
+  await click(tab('review'));
+  const inspect=async(label,expected,expectedBar)=>{
+    const current=await bar();
+    await click(action('字数统计'));
+    const values=await evaluate('Array.from(document.querySelectorAll("[data-word-count]"),el=>Number(el.textContent.replace(/,/g,"")))');
+    await shot('top-238-revision-'+label);
+    assert.deepEqual({current,values},{current:expectedBar,values:expected},label+' revision statistics');
+    await exit('dialog.word-count-panel[open]');
+    assert.equal(await bar(),current);
+    assert.equal((await status()).cursor,before);
+    cases.push({label,current,values});
+  };
+  const full=[2,204,1152,1334,27,204,0];
+  await inspect('all',full,'正文词数 207');
+  assert.equal(await select(p,p,0,paragraph.text.length,true),paragraph.text);
+  await inspect('both',[1,12,64,75,1,12,0],'字数 12/207');
+  assert.equal(await evaluate('getSelection().direction'),'backward');
+  const start=paragraph.text.indexOf(insertion);
+  assert.equal(await select(p,p,start,start+insertion.length),insertion);
+  await inspect('insert',[1,3,17,19,0,3,0],'字数 3/207');
+  await clickGlyph(p,2);
+  await inspect('reset',full,'正文词数 207');
+  const after=await word();
+  assert.deepEqual(after.revisions,original.revisions);
+  assert.deepEqual(after.blocks,original.blocks);
+  record('top-count-revision',name,{cases});
+  passed('DOCX-T-238 final text only, deleted paragraph mark, insertion, reverse selection, restored totals and untouched revisions');
 }
 
 export async function checkDocxTopStyles(context) {
@@ -329,7 +501,7 @@ export async function checkDocxTopSplit(context) {
   }
   await click(tab('home'));
   const double=r=>r.underlineStyle==='double',clear=r=>!r.underlineStyle||r.underlineStyle==='none';
-  await apply(4,'下划线样式',menu('双线'),double,clear,'top-040-underlines');
+  await apply(4,'下划线样式','[role=menuitemradio][aria-label="双线"]',double,clear,'top-040-underlines');
   await apply(4,'下划线',null,clear,double);
   await apply(4,'下划线',null,double,clear);
   const sup=r=>r.verticalAlign==='superscript'&&r.fontSize===11;
@@ -709,7 +881,7 @@ export async function checkDocxTopAgent(context) {
 
 export async function checkDocxTopHistory(context) {
   const {until,passed,shot,saveDocument,reopenSavedOffice}=context;
-  const {p,word,record,name,click,fill,submit,select,exit,status,history,observe,typing,clickGlyph}=await setup(context);
+  const {p,word,record,name,click,fill,submit,select,exit,status,history,observe,typing,clickGlyph,idle,cursor:caret}=await setup(context);
   await click(tab('home'));
   const form='dialog.word-settings';
   const first=w=>w.blocks[4].runs[0].fontSize;
@@ -727,6 +899,9 @@ export async function checkDocxTopHistory(context) {
   await select(p,p,0,4,true);
   await click(action('增大字号'));
   await state(1,12,7);
+  await until(()=>context.evaluate('getComputedStyle(document.querySelector('+JSON.stringify(p+' .word-run')+')).fontSize === "16px"'),
+    'the first run is painted at 12 pt before opening paragraph settings');
+  await idle();
   await click(action('段落设置'));
   await fill('spaceAfter','15');
   await exit(form);
@@ -754,11 +929,23 @@ export async function checkDocxTopHistory(context) {
   await history('撤销');await state(3,14,15);
   await history('重做');await state(4,12,15);
   await history('撤销');await state(3,14,15);
-  await clickGlyph(p,2);await select(p,p,2,2);
+  // Wait for the paper to show the restored run before aiming at its glyph.
+  await idle();
+  await clickGlyph(p,2);
+  await idle();
+  const beforeTyping=await caret();
+  assert.equal(beforeTyping?.id,base.blocks[4].id);
+  assert.equal(beforeTyping.offset,2);
+  assert.ok(beforeTyping.visible);
   await typing('新');
   const target=base.blocks[4].text.slice(0,2)+'新'+base.blocks[4].text.slice(2);
   await until(async()=>(await word()).blocks[4].text===target,'typing after undo');
   await observe(action('重做')+':disabled');
+  const afterTyping=await until(async()=>{
+    const c=await caret();
+    return c?.offset===3&&c.id===beforeTyping.id&&c.visible&&c;
+  },'caret at typed character');
+  assert.equal(afterTyping.page,beforeTyping.page);
   await shot('top-012-branched');
   await saveDocument();await reopenSavedOffice(name,p);
   const final=await word();
@@ -766,7 +953,7 @@ export async function checkDocxTopHistory(context) {
   assert.equal(first(final),14);
   assert.equal(gap(final),15);
   await shot('top-033-034-reopen');
-  record('top-history',name,{log,target,mixed:mixed(final)});
+  record('top-history',name,{log,target,mixed:mixed(final),beforeTyping,afterTyping});
   passed('DOCX-T-011-012-033-034 single-step history, cancel, mixed font steps, invalidated redo');
 }
 
@@ -850,6 +1037,9 @@ export async function checkDocxTopParagraph(context) {
   await click(action('行距'));
   const item=s=>'[role=menuitemradio][aria-label="'+s+'"]';
   assert.equal(await read(item('1.18'),'ariaChecked'),'true');
+  const presets=await evaluate('Array.from(document.querySelectorAll(\'[role=menuitemradio]\'),e=>e.getAttribute("aria-label"))');
+  assert.deepEqual(presets.slice(0,3),['1','1.5','2']);
+  assert.ok(await read(item('1.18')+' .icon','getBoundingClientRect().width')>0,'visible current spacing mark');
   await shot('top-080-spacing');
   await click('[role=menuitem][aria-label="其他行距…"]');
   assert.equal(await read(modalKey('lineSpacing'),'value'),'1.18');
@@ -857,16 +1047,65 @@ export async function checkDocxTopParagraph(context) {
   assert.equal((await status()).cursor,prior);
   const q='.document-body p[data-paragraph="'+original.blocks[5].id+'"]';
   const lineHeight=()=>evaluate('document.querySelector('+JSON.stringify(q)+').getBoundingClientRect().top-document.querySelector('+JSON.stringify(p)+').getBoundingClientRect().top');
-  const height=await lineHeight();
+  const measureRows=()=>evaluate(`(()=>{
+    const para=document.querySelector(${JSON.stringify(p)});
+    const walk=document.createTreeWalker(para,NodeFilter.SHOW_TEXT),range=document.createRange();
+    let last;const lines=[];
+    while(walk.nextNode()){
+      const n=walk.currentNode;
+      if(n.parentElement.closest('button,[aria-hidden=true],[hidden],rt'))continue;
+      for(let i=0;i<n.length;i++){
+        range.setStart(n,i);range.setEnd(n,i+1);
+        const rect=range.getBoundingClientRect();
+        if(!rect.width||!rect.height)continue;
+        if(!last||rect.top>last.bottom-2)lines.push({text:'',top:rect.top});
+        lines.at(-1).text+=n.data[i];last=rect;
+      }
+    }
+    return lines;
+  })()`);
+  const height=await lineHeight(),initialRows=await measureRows();
   await click(action('行距'));await click(item('1.5'));
   await until(async()=>spacing(await word())===1.5,'1.5 lines');
   await roundtrip(w=>spacing(w)===spacing(original),w=>spacing(w)===1.5);
   const changed=await lineHeight();
   assert.ok(changed>height,JSON.stringify({height,changed}));
+  const finalRows=await measureRows();
+  assert.ok(initialRows.length>0);
+  assert.deepEqual(finalRows.map(r=>r.text),initialRows.map(r=>r.text),'only vertical leading changes');
+  await click(action('行距'));
+  assert.equal(await read(item('1.5'),'ariaChecked'),'true');
+  assert.ok(await read(item('1.5')+' .icon','getBoundingClientRect().width')>0,'visible applied spacing mark');
+  await shot('top-080-applied');await exit('[role=menu]');
+  await saveDocument();await reopenSavedOffice(name,p);
+  const reopenedSpacing=await word();
+  assert.equal(spacing(reopenedSpacing),1.5);
+  assert.equal(fmt(reopenedSpacing).spaceAfter,7);
+  assert.equal(reopenedSpacing.blocks[4].text,original.blocks[4].text);
+  await shot('top-080-reopened');
+  await click('button.document-mode[aria-label="编辑"]');
+  await click(tab('home'));
+  const {cursor}=localDocxDriver(context);
+  await clickGlyph(p,2);
+  await context.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  const indentTarget=await cursor();
+  assert.equal(indentTarget?.id,original.blocks[4].id,JSON.stringify(indentTarget));
+  assert.equal(indentTarget?.offset,2);
+  await shot('top-080-before-indent');
   await click(action('增加缩进'));
-  const indented=w=>fmt(w).leftIndent===22;
-  await until(async()=>indented(await word()),'indent two characters');
-  await roundtrip(w=>!fmt(w).leftIndent,indented);
+  const indented=w=>fmt(w).leftChars===1 && !fmt(w).leftIndent;
+  await until(async()=>indented(await word()),'indent one character');
+  await roundtrip(w=>!fmt(w).leftIndent&&!fmt(w).leftChars,indented);
+  await click(action('增加缩进'));
+  await until(async()=>fmt(await word()).leftChars===2,'indent second character');
+  await click(action('减少缩进'));
+  await until(async()=>indented(await word()),'decrease by one character');
+  await roundtrip(w=>fmt(w).leftChars===2,indented);
+  await para();
+  assert.equal(await read(modalKey('leftIndentUnit'),'value'),'chars');
+  assert.equal(await read(modalKey('leftIndent'),'value'),'1');
+  await shot('top-068-069-indent');
+  await exit('dialog.word-settings');
   const after=[];
   for(const [label,key] of [['居中','center'],['左对齐','left'],['右对齐','right'],['两端对齐','justify'],['分散对齐','distribute']]){
     await clickGlyph(p,2);
@@ -876,6 +1115,18 @@ export async function checkDocxTopParagraph(context) {
     await roundtrip(w=>align(w)===was,w=>align(w)===key);
     assert.equal(await read(action(label),'ariaPressed'),'true');
     assert.ok(indented(await word()));
+    if(key==='left'){
+      assert.equal(await read(action('居中'),'ariaPressed'),'false');
+      await saveDocument();await reopenSavedOffice(name,p);
+      const confirmed=await word();
+      assert.equal(align(confirmed),'left');
+      assert.ok(indented(confirmed));
+      assert.equal(confirmed.blocks[4].text,original.blocks[4].text);
+      await click('button.document-mode[aria-label="编辑"]');
+      await clickGlyph(p,2);
+      await click(tab('home'));
+      await shot('top-075-left-reopen');
+    }
     after.push({label,key});
   }
   await shot('top-075-079-distribute');
@@ -899,7 +1150,7 @@ export async function checkDocxTopParagraph(context) {
   assert.equal(final.blocks[4].text,original.blocks[4].text);
   assert.deepEqual(final.blocks[4].runs.map(r=>[r.text,r.characterSpacing]),original.blocks[4].runs.map(r=>[r.text,r.characterSpacing]));
   await shot('top-paragraph-reopen');
-  record('top-paragraph',name,{initial,flags,height,changed,after,final:fmt(final)});
+  record('top-paragraph',name,{initial,flags,presets,height,changed,initialRows,finalRows,after,final:fmt(final)});
   passed('DOCX-T-069-075-080-085-091-210 paragraph defaults, menu feedback, spacing, alignment and contents levels');
 }
 
@@ -1082,6 +1333,76 @@ export async function checkDocxTopBreaks(context) {
   passed('DOCX-T-118-122 page breaks, blank page, caret, run properties, undo and reopen');
 }
 
+export async function checkDocxTopAccept(context) {
+  const {saveDocument,reopenSavedOffice,until,shot,passed,evaluate}=context;
+  const {word,name,click,history,roundtrip,observe,record,idle}=await setup(context,countRevisionFixtures[0]);
+  const initial=await word();
+  const ids=w=>w.revisions.map(r=>r.id);
+  const without=(...done)=>ids(initial).filter(id=>!done.includes(id));
+  const first=w=>w.blocks[4].text;
+  const expected=first(initial).replace('Dawn window 06:10','');
+  const format=w=>w.blocks.find(p=>p.id==='word:para:E000001A');
+  const pane='.word-local-review';
+  const locate=async id=>{
+    await click(pane+' [data-change="'+id+'"]');
+    await observe('[data-word-revision-located][data-word-revision="'+id+'"]');
+  };
+  const settled=async text=>{
+    await until(()=>evaluate('!document.querySelector("[data-word-revision-located]") && getSelection().toString()==='+JSON.stringify(text)),'resolved range '+text);
+    await idle();
+    assert.equal(await evaluate('getSelection().toString()'),text);
+    assert.equal(await evaluate('document.querySelector(".word-local-review [data-change][aria-pressed=true]")?.dataset.change ?? null'),null);
+  };
+  const sameIds=(w,idsWanted)=>JSON.stringify(ids(w))===JSON.stringify(idsWanted);
+  const deleted=w=>first(w)===expected && sameIds(w,without('410'));
+  await click(tab('review'));
+  await until(()=>evaluate(`(()=>{
+    const el=document.querySelector('${action('审阅窗格')}');
+    if(!el)return false;
+    const r=el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  })()`),'review pane reachable after tab layout');
+  await click(action('审阅窗格'));
+  await locate('410');
+  await click(action('接受'));
+  await until(async()=>deleted(await word()),'only accept the deletion');
+  await settled('');
+  await roundtrip(w=>sameIds(w,ids(initial))&&first(w)===first(initial),deleted);
+  await settled('');
+  const removed=await word();
+  assert.equal(await evaluate('getSelection().isCollapsed'),true);
+  assert.equal(await evaluate('document.querySelector(".word-count-status").textContent'),'正文词数 204');
+  await shot('top-252-deletion');
+  const checkFormat=async (caption,bold)=>{
+    await locate('417');
+    assert.equal(await evaluate('getSelection().toString()'),'signal plate');
+    const after=w=>sameIds(w,without('410','417')) && first(w)===expected &&
+      format(w).text===format(initial).text && format(w).runs.some(r=>r.text.includes('signal plate')&&Boolean(r.bold)===bold);
+    await click(action(caption));
+    await until(async()=>after(await word()),caption+' format without disturbing surrounding text');
+    await settled('signal plate');
+    await roundtrip(deleted,after);
+    await settled('signal plate');
+    await shot(bold?'top-252-format':'top-254-format');
+    return await word();
+  };
+  const rejected=await checkFormat('拒绝',false);
+  await history('撤销');
+  await until(async()=>deleted(await word()),'restore formatting revision');
+  const accepted=await checkFormat('接受',true);
+  await saveDocument();await reopenSavedOffice(name,'.office-page');
+  const final=await word();
+  assert.deepEqual(ids(final),without('410','417'));
+  assert.equal(first(final),expected);
+  assert.ok(format(final).runs.some(r=>r.text==='signal plate' && r.bold));
+  assert.deepEqual(final.comments.map(c=>c.text),initial.comments.map(c=>c.text));
+  assert.equal(await evaluate('document.querySelector(".word-count-status").textContent'),'正文词数 204');
+  await shot('top-252-accepted-reopen');
+  const summary=w=>({ids:ids(w),first:first(w),signal:format(w).runs.map(r=>[r.text,!!r.bold])});
+  record('top-accept',name,{initial:summary(initial),removed:summary(removed),rejected:summary(rejected),accepted:summary(accepted),reopened:summary(final)});
+  passed('DOCX-T-252-254 accept deletion, reject and accept run formatting, retain result, undo, redo and reopen');
+}
+
 export async function checkDocxTopReview(context){
   const {saveDocument,reopenSavedOffice,resize,until,shot,passed,toggleMax,evaluate,mouseClick}=context;
   const {word,scenario,roundtrip,observe,press,record}=localDocxDriver(context);
@@ -1098,22 +1419,35 @@ export async function checkDocxTopReview(context){
   assert.equal(initial.comments.length,1);
   await click(action('下一条修订'));
   await observe(located('410'));
+  const retained=async value=>{
+    await until(()=>evaluate('!document.querySelector("[data-word-revision-located]") && getSelection().toString()==='+JSON.stringify(value)), 'kept revision text '+value);
+    assert.equal(await evaluate('document.querySelector("[data-word-revision-located]")?.dataset.wordRevision ?? null'),null);
+  };
   await click(action('拒绝'));
-  await observe(located('411'));
-  assert.ok(restored(await word()));
+  await until(async()=>restored(await word()),'restore only 410');
+  await retained(expected.text);
   await roundtrip(w=>w.revisions.some(r=>r.id==='410'),restored);
-  await observe(located('411'));
+  await retained(expected.text);
+  assert.equal(await evaluate('document.querySelector(".word-count-status").textContent'),'字数 3/206');
   await shot('top-254-reject');
+  await click(action('下一条修订'));
+  await observe(located('411'));
+  assert.equal(await evaluate('getSelection().toString()'),'Midday window 11:45');
   await click(action('接受'));
   const both=w=>restored(w)&&w.revisions.every(r=>r.id!=='411');
   await until(async()=>both(await word()),'accept only 411');
+  await retained('Midday window 11:45');
   await roundtrip(w=>restored(w)&&!both(w),both);
+  await retained('Midday window 11:45');
+  await shot('top-252-accept-insertion');
   await saveDocument();await reopenSavedOffice(name,'.office-page');
   const final=await word();
   assert.ok(both(final));
   const accepted=paragraph(final).runs.find(r=>r.text==='Dawn window 06:10');
   for(const key of ['bold','italic','color','fontSize','fontFamily','underlineStyle'])assert.equal(accepted[key],expected[key]);
   await shot('top-252-254-reopened');
+  record('top-review-resolved',name,{restored:expected.text,accepted:'Midday window 11:45',
+    originalIds:initial.revisions.map(r=>r.id),remainingIds:final.revisions.map(r=>r.id)});
   await toggleMax(false);await scenario(threads);
   await click(tab('review'));
   await click(action('批注窗格'));await click('.word-comments button[aria-label=全部]');
@@ -1142,7 +1476,7 @@ export async function checkDocxTopReview(context){
   assert.ok(remaining(await word()));
   await shot('top-242-reopen');
   record('top-review',threads,{name,deleted:[43,42,44],restored:expected.text,accepted:'411'});
-  passed('DOCX-T-242-252-254 delete reply, cancel thread, reject and advance, accept and reopen');
+  passed('DOCX-T-242-252-254 delete reply, cancel thread, reject and retain, explicit next change, accept and reopen');
 }
 
 export async function checkDocxTopComments(context){
@@ -1468,6 +1802,221 @@ export async function checkDocxTopCross(context){
 }
 
 export const mixedFontFixtures=['docx-04-multilingual-formatting.docx'];
+export async function checkDocxTopCrossEmphasis(context) {
+  const {shot,until,evaluate,saveDocument,reopenSavedOffice,passed}=context;
+  const {name,word,p,line,select,history,click,status,record,observe,idle}=await setup(context);
+  const q=line('E0000005'), initial=await word();
+  const stop=initial.blocks[5].text.length;
+  assert.ok(initial.blocks[6].text.startsWith('巡检路线'));
+  const shape=w=>w.blocks.slice(4,7).map(block=>block.runs.flatMap(r=>[...r.text].map(c=>[c,!!r.bold,!!r.italic,r.fontSize])));
+  const before=shape(initial), cursor=(await status()).cursor;
+  const expected=(from,step)=>before.map((block,i)=>block.map((char,j)=>{
+    if(step===0||i===2||(i===0&&j<from))return char;
+    return [char[0],step===1?char[1]:!before[0][from][1],true,char[3]];
+  }));
+  const samples=[];
+  await click(tab('home'));
+  for(const from of [8,2]){
+    const selected=await select(p,q,from,stop,true);
+    const inside=initial.blocks[4].text.slice(from)+initial.blocks[5].text;
+    assert.equal(selected.replace(/[\r\n]/g,''),inside);
+    const verify=async step=>{
+      await until(async()=> (await status()).cursor===cursor+step,'one history entry per cross-paragraph command');
+      await idle();
+      assert.deepEqual(shape(await word()),expected(from,step),'run-by-run emphasis beginning at '+from+' step '+step);
+      const range=await evaluate(`(()=>{
+        const s=getSelection();
+        const point=(node,n)=>{
+          const owner=node.parentElement.closest('[data-paragraph]');
+          const prefix=document.createRange();
+          prefix.setStart(owner,0);
+          prefix.setEnd(node,n);
+          return [owner.dataset.paragraph,prefix.toString().length];
+        };
+        return [s.direction,point(s.anchorNode,s.anchorOffset),point(s.focusNode,s.focusOffset),s.toString()];
+      })()`);
+      assert.deepEqual(range,['backward',[initial.blocks[5].id,stop],[initial.blocks[4].id,from],selected]);
+      await observe(action('斜体')+'[aria-pressed="'+String(step>0)+'"]');
+      await observe(action('加粗')+'[aria-pressed="'+(step===2?String(!before[0][from][1]):'mixed')+'"]');
+    };
+    await verify(0);
+    await click(action('斜体'));await verify(1);
+    await shot('top-038-italic-'+from);
+    await click(action('加粗'));await verify(2);
+    samples.push({from,stop,after:shape(await word())});
+    await shot('top-038-bold-'+from);
+    for(const step of [1,0]){await history('撤销');await verify(step)}
+    for(const step of [1,2]){await history('重做');await verify(step)}
+    if(from===8)for(const step of [1,0]){await history('撤销');await verify(step)}
+  }
+  await saveDocument();await reopenSavedOffice(name,p);
+  const reopened=shape(await word());
+  assert.deepEqual(reopened,expected(2,2));
+  await shot('top-038-reopened');
+  record('top-cross-emphasis',name,{before,samples,reopened});
+  passed('DOCX-T-038 backward cross-paragraph italic and bold, two start weights, untouched boundaries, history and reopen');
+}
+
+export async function checkDocxTopUnderline(context) {
+  const {shot,until,saveDocument,reopenSavedOffice,evaluate,passed,call}=context;
+  const {name,word,p,select,click,observe,exit,roundtrip,press,status,record,idle}=await setup(context,topSizeFixtures[0]);
+  const styles=['single','double','thick','dotted','dash','dotDash','dotDotDash','wave'];
+  const labels=['单线','双线','粗线','点线','虚线','点划线','双点划线','波浪线'];
+  const chars=w=>w.blocks[4].runs.flatMap(r=>[...r.text].map(c=>[c,r.underlineStyle||'none',r.underlineColor||'',r.fontSize,!!r.bold,!!r.italic,r.color||'',r.href||'']));
+  const original=chars(await word());
+  const expected=style=>original.map((row,i)=>i>=7&&i<24?[row[0],style,...row.slice(2)]:row);
+  const matches=style=>w=>JSON.stringify(chars(w))===JSON.stringify(expected(style));
+  const arrow=action('下划线样式'),main=action('下划线');
+  await click(tab('home'));
+  const selection=await select(p,p,7,24);
+  assert.equal(selection,'alpha gauge omega');
+  const menu='[role=menu]:has(.word-underline-sample)';
+  const inspect=async style=>{
+    const cursor=(await status()).cursor;
+    await click(arrow);
+    await observe(menu);
+    const items=await evaluate(`Array.from(document.querySelector('${menu}').querySelectorAll('button'),b=>{
+      const swatch=b.querySelector('.word-underline-sample');
+      return [b.ariaLabel,b.ariaChecked,swatch?.dataset.underline,swatch?.getBoundingClientRect().width>30]
+    })`);
+    assert.deepEqual(items,styles.map((s,i)=>[labels[i],String(s===style),s,true]));
+    assert.equal((await status()).cursor,cursor);
+  };
+  const readings=[];
+  const measure=async style=>{
+    const link=await evaluate(`(()=>{
+      const p=document.querySelector('${p}'),a=p.querySelector('a.office-word-link'),r=a.querySelector('.word-run');
+      return [a.getAttribute('href'),getComputedStyle(a).textDecorationLine,
+        getComputedStyle(r).color===getComputedStyle(p.querySelector('.word-run')).color];
+    })()`);
+    assert.deepEqual(link,['#CalibrationProcedure','none',true],'a bookmark target adds no extra styling over the source run');
+    const out=await evaluate(`Array.from(document.querySelector('${p}').querySelectorAll('.word-run'),run=>{
+      const css=getComputedStyle(run), nested=run.querySelector('span[style*="gradient"]');
+      return [run.textContent,css.textDecorationLine,css.textDecorationStyle,css.textDecorationThickness,css.color,nested?.style.backgroundImage||'']
+    })`);
+    assert.equal(out.map(r=>r[0]).join(''),'START  alpha gauge omega  END');
+    assert.equal(out[0][1],'none');assert.equal(out.at(-1)[1],'none');
+    assert.equal(out.slice(1,-1).map(r=>r[0]).join(''),selection);
+    for(const row of out.slice(1,-1)){
+      if(style==='none'){
+        assert.equal(row[1],'none');assert.equal(row[5],'');
+      }else if(style==='dotDash'||style==='dotDotDash'){
+        assert.ok(row[5].includes('repeating-linear-gradient'));
+        assert.equal(row[5].includes('14px'),style==='dotDotDash');
+      }else{
+        assert.ok(row[1].includes('underline'),style+' '+row[0]);
+        assert.equal(row[2],({single:'solid',double:'double',thick:'solid',wave:'wavy',dash:'dashed',dotted:'dotted'})[style]);
+        if(style==='thick')assert.ok(parseFloat(row[3])>1);
+      }
+    }
+    return out;
+  };
+  await inspect('none');
+  await press('End','End',35);
+  assert.equal(await evaluate('document.activeElement.ariaLabel'),'波浪线');
+  await exit(menu);
+  await idle();
+  assert.equal(await evaluate('getSelection().toString()'),selection);
+  let current='none';
+  const apply=async(style,primary=false)=>{
+    const pos=(await status()).cursor;
+    if(primary)await click(main);
+    else{
+      await inspect(current);
+      if(style==='wave'||style==='single'){
+        const home=style==='single';
+        await press(home?'Home':'End',home?'Home':'End',home?36:35);
+        assert.equal(await evaluate('document.activeElement.ariaLabel'),labels[styles.indexOf(style)]);
+        const enter={key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+        await call('Input.dispatchKeyEvent',{...enter,type:'keyDown',text:'\r',unmodifiedText:'\r'});
+        await call('Input.dispatchKeyEvent',{...enter,type:'keyUp'});
+      }else await click(menu+' [aria-label="'+labels[styles.indexOf(style)]+'"]');
+    }
+    await until(async()=> (await status()).cursor===pos+1 && matches(style)(await word()),'one change to '+style);
+    await idle();
+    assert.equal(await evaluate('!!document.querySelector("'+menu+'")'),false);
+    assert.equal(await evaluate('getSelection().toString()'),selection);
+    const paint=await measure(style);
+    await shot('top-0'+(primary?'39':'40')+'-'+style);
+    readings.push({style,primary,paint,chars:chars(await word())});
+    await roundtrip(matches(current),matches(style));
+    current=style;
+  };
+  for(const style of ['wave','single','thick','dotted','dash','dotDash','dotDotDash','double'])await apply(style);
+  await inspect('double');await shot('top-040-menu');await exit(menu);await idle();
+  await apply('none',true);await apply('double',true);
+  await click(action('字体设置'));
+  const dialog='dialog.word-settings[open]';
+  await observe(dialog);
+  const values=await evaluate(`Array.from(document.querySelector('${dialog} [name=underlineStyle]').options,o=>o.value)`);
+  for(const item of [...styles,'none','words','wavyDouble','dashLong'])assert.ok(values.includes(item),item);
+  assert.equal(await evaluate(`document.querySelector('${dialog} [name=underlineStyle]').value`),'double');
+  await shot('top-040-font-settings');
+  await exit(dialog);
+  await saveDocument();await reopenSavedOffice(name,p);
+  const reopened=chars(await word());
+  assert.deepEqual(reopened,expected('double'));
+  await measure('double');
+  await shot('top-039-reopened');
+  record('top-underline',name,{original,readings,reopened});
+  passed('DOCX-T-039-040 native eight underline styles, swatches, current item, toggle twice, history, link, reopen');
+}
+
+export async function checkDocxTopBoldMixed(context) {
+  const {shot,until,passed,saveDocument,reopenSavedOffice,call,evaluate}=context;
+  const {name,word,line,click,select,history,roundtrip,status,record,observe,idle}=await setup(context,mixedFontFixtures[0]);
+  const p=line('E0000003'), initial=await word(), src=initial.blocks[3].text;
+  const selected='普通文字 Normal  加粗';
+  assert.equal(src.slice(0,selected.length),selected);
+  const shape=w=>w.blocks[3].runs.flatMap(r=>[...r.text].map(c=>[c,!!r.bold,!!r.italic,r.underlineStyle||'none',r.fontSize]));
+  const original=shape(initial);
+  const paint=value=>original.map((row,i)=>i<selected.length?[row[0],value,...row.slice(2)]:row);
+  const on=paint(true),off=paint(false);
+  const typed=[...off.slice(0,2),['你',true,false,'none',11],...off.slice(2)];
+  const matches=rows=>w=>JSON.stringify(shape(w))===JSON.stringify(rows);
+  const button=action('加粗');
+  const checkState=async value=>{
+    await observe(button+'[aria-pressed="'+value+'"]');
+    assert.equal(await evaluate('getSelection().toString()'),selected);
+    assert.equal(await evaluate('getSelection().direction'),'backward');
+  };
+  await click(tab('home'));
+  assert.equal(await select(p,p,0,selected.length,true),selected);
+  const start=(await status()).cursor;
+  await checkState('mixed');
+  await shot('top-037-mixed');
+  const change=async (fn,rows,delta,pressed)=>{
+    await fn();
+    await until(async()=> (await status()).cursor===start+delta && matches(rows)(await word()),'bold coverage at history step '+delta);
+    await checkState(pressed);
+  };
+  await change(()=>click(button),on,1,true);
+  await shot('top-037-on');
+  await change(()=>click(button),off,2,false);
+  await shot('top-037-off');
+  await change(()=>history('撤销'),on,1,true);
+  await change(()=>history('撤销'),original,0,'mixed');
+  await change(()=>history('重做'),on,1,true);
+  await change(()=>history('重做'),off,2,false);
+  await select(p,p,2,2);
+  await click(button);
+  await observe(button+'[aria-pressed=true]');
+  assert.equal((await status()).cursor,start+2);
+  await call('Input.imeSetComposition',{text:'ni',selectionStart:2,selectionEnd:2});
+  await idle();
+  assert.ok(matches(off)(await word()),'preedit never writes the AST');
+  await call('Input.insertText',{text:'你'});
+  await until(async()=> (await status()).cursor===start+3 && matches(typed)(await word()),'only the IME commit is bold');
+  await roundtrip(matches(off),matches(typed));
+  await saveDocument();
+  await reopenSavedOffice(name,p);
+  const reopened=shape(await word());
+  assert.deepEqual(reopened,typed);
+  await shot('top-037-reopened');
+  record('top-bold-mixed',name,{original,on,off,reopened});
+  passed('DOCX-T-037 mixed bold selection, repeated undo and redo, IME preedit and one-character commit, save and reopen');
+}
+
 export async function checkDocxTopMixed(context) {
   const {shot,passed,saveDocument,reopenSavedOffice}=context;
   const {name,word,line,click,select,fill,submit,roundtrip,read,record}=await setup(context,mixedFontFixtures[0]);
@@ -1671,7 +2220,7 @@ export async function checkDocxTopScript(context){await verifyScript(context,loc
 export async function checkDocxTopScriptMixed(context){await verifyScript(context,mixedFontFixtures[0])}
 async function verifyScript(context,file){
   const {passed,shot,until,call,saveDocument,reopenSavedOffice,evaluate}=context;
-  const {name,p,click,select,word,roundtrip,record,idle}=await setup(context,file);
+  const {name,p,click,select,word,roundtrip,record,idle,press}=await setup(context,file);
   const original=(await word()).blocks[4], offset=10;
   const prefix=original.text.slice(0,offset),suffix=original.text.slice(offset);
   const text=w=>w.blocks[4].text;
@@ -1682,18 +2231,38 @@ async function verifyScript(context,file){
   await click(tab('home'));await select(p,p,offset,offset);
   await call('Input.insertText',{text:'H2'});
   await until(async()=>baseline(await word()),'type two plain characters');
+  await until(async()=> (await evaluate('document.querySelector('+JSON.stringify(p)+').textContent')).includes(prefix+'H2'),'typed text painted before selecting the digit');
   const apply=async(main,option,was,now)=>{
     assert.equal(await select(p,p,offset+1,offset+2),'2');
     await click(action(main)+':enabled');
     if(option){
-      await shot('top-044-position');
-      await click('[role=menuitem][aria-label="'+option+'"]');
+      const menuItems=()=>evaluate(`Array.from(document.querySelector('[role=menuitem][aria-label="下标"]').closest('[role=menu]').querySelectorAll('[role^=menuitem]'),item=>item.ariaLabel)`);
+      assert.deepEqual(await menuItems(),['上标','下标']);
+      if(file===mixedFontFixtures[0]){
+        const checkKey=async (key,code,expected)=>{
+          await press(key,key,code);
+          assert.equal(await evaluate('document.activeElement.ariaLabel'),expected);
+        };
+        await checkKey('Home',36,'上标');
+        await checkKey('ArrowDown',40,'下标');
+        await checkKey('End',35,'下标');
+        await shot('top-044-position');
+        // Native button activation uses the Enter keypress following keydown.
+        const enter={key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+        await call('Input.dispatchKeyEvent',{...enter,type:'keyDown',text:'\r',unmodifiedText:'\r'});
+        await call('Input.dispatchKeyEvent',{...enter,type:'keyUp'});
+      }else{
+        await shot('top-044-position');
+        await click('[role=menuitem][aria-label="'+option+'"]');
+      }
     }
     await until(async()=>now(await word()),'only the digit changes position');
     await roundtrip(was,now);
   };
   await apply('上标',null,baseline,sup);
+  await shot('top-043-superscript');
   await apply('上下标选项','下标',sup,sub);
+  await shot('top-044-subscript');
   assert.equal(await evaluate('document.querySelector(".word-command-split [aria-label=上下标选项]").previousElementSibling.ariaLabel'),'下标');
   await apply('下标',null,sub,baseline);
   await apply('下标',null,baseline,sub);
@@ -1794,7 +2363,7 @@ async function checkNoteFlow(context,foot){
   };
   const longNote=await continuation();
   assert.equal(pos.align,'super');
-  assert.equal(pos.marker,'1');
+  assert.equal(pos.marker,foot?'1':'i');
   assert.ok(pos.marker&&pos.marker===pos.number);
   assert.equal(pos.notePage,foot?pos.page:pos.last);
   await shot('top-'+kind+'-focus');
@@ -1851,6 +2420,7 @@ export async function checkDocxTopCountExtras(context){
     await mouseClick(tab('review'));await observe(action('字数统计'));
     const initial=await bar();
     await mouseClick(action('字数统计'));await observe(form);
+    if(i===1)assert.equal(initial,'正文词数 72');
     const extra=i?[...source.footnotes,...source.endnotes].map(n=>n.text):
       source.blocks.flatMap(b=>b.runs?.flatMap(r=>r.image?.box?.paragraphs?.map(p=>p.text)||[])||[]);
     assert.equal(extra.length,[6,3,0,0][i]);
@@ -1859,6 +2429,21 @@ export async function checkDocxTopCountExtras(context){
     const marks=i?extra.length:0;
     const expected=[0,expectedWords,extra.join('').replaceAll(' ','').length+marks,extra.join('').length+marks,extra.length,expectedWords,0];
     const full=await values();
+    if (i===1) {
+      assert.deepEqual(full,[1,72,420,478,17,72,0]);
+      const placement=await evaluate(`(()=>{
+        const ref=document.querySelector('[data-word-note-ref="endnote:7"]');
+        const back=document.querySelector('[data-word-note-back="endnote:7"]');
+        const end=back.closest('[data-word-note-key]');
+        const sheet=ref.closest('[data-document-page]');
+        const last=ref.closest('p').getBoundingClientRect();
+        const foot=sheet.querySelector('.word-page-notes').getBoundingClientRect();
+        const box=end.getBoundingClientRect();
+        return [ref.textContent,back.textContent,sheet.contains(end),
+          box.top>=last.bottom-.5,box.bottom<=foot.top+.5,!!end.previousElementSibling?.matches('[data-word-note-separator]')];
+      })()`);
+      assert.deepEqual(placement,['i','i',true,true,true,true]);
+    }
     await mouseClick(toggle);
     const body=await values();
     const delta=full.map((n,j)=>n-body[j]);
@@ -1889,6 +2474,12 @@ export async function checkDocxTopRibbon(context){
   const selection=await select(p,p,0,14,true);
   const all=['home','insert','layout','reference','review','view','tools'];
   const measurements=[];
+  const inBounds=async selector=>{
+    const bounds=await evaluate('(()=>{const b=document.querySelector('+JSON.stringify(selector)+')?.getBoundingClientRect();'+
+      'return b&&[b.x,b.y,b.width,b.height,innerWidth-b.right,innerHeight-b.bottom]})()');
+    assert.ok(bounds&&bounds[2]>0&&bounds[3]>0&&bounds.every(v=>v>=-1),selector+' bounds '+bounds);
+  };
+  const popup='.office-group-popup';
   const snapshot=()=>evaluate(`(()=>{
     const ribbon=document.querySelector('.document-ribbon:not([hidden])');
     const dock=ribbon.closest('.dock').getBoundingClientRect();
@@ -1919,6 +2510,11 @@ export async function checkDocxTopRibbon(context){
       assert.deepEqual(last.active,['developer']);
       assert.ok(last.visible.includes('developer'));
       await shot('top-016-developer');
+      await click(ribbon+' .office-group-trigger[aria-label="内容控件"]');
+      await inBounds(popup);
+      await shot('top-017-compact');
+      await press('Escape','Escape',27);
+      await until(()=>evaluate('!document.querySelector(".office-group-popup")'),'compact menu dismissed');
       measurements.push({width,...last});
       await click(action('更多选项卡'));await click('[role=menuitem][aria-label="开始"]');
     }
@@ -1938,22 +2534,348 @@ export async function checkDocxTopRibbon(context){
     }
     if(width===464){
       await click(action('更多功能组'));await observe('[role=menuitem]');
-      await shot('top-017-overflow');await press('Escape','Escape',27);
+      await shot('top-017-overflow');
+      await click('[role=menuitem][aria-label="编辑"]');
+      await inBounds(popup);
+      await click(popup+' '+button('查找替换选项'));
+      await observe('[role=menuitem]');
+      await inBounds('[role=menu]');
+      await shot('top-017-submenu');
+      await press('Escape','Escape',27);
+      if(await evaluate('!!document.querySelector(".office-group-popup")'))await press('Escape','Escape',27);
+      await click(action('更多功能组'));
+      await click('[role=menuitem][aria-label="编辑"]');
+      await inBounds(popup);
     }
   }
   await resize(1760,980);await idle();
+  await until(()=>evaluate('!document.querySelector(".office-group-popup")'),'resizing restores inline controls');
+  await mousePoint(action('查找替换选项'));
+  assert.equal(await evaluate('document.querySelectorAll(".document-ribbon:not([hidden]) button[aria-label=查找替换选项]").length'),1);
   const pos=await mousePoint(tab('home'));
   for(const clickCount of [1,2])for(const type of ['mousePressed','mouseReleased']){
     await call('Input.dispatchMouseEvent',{type,...pos,button:'left',buttons:type==='mousePressed'?1:0,clickCount});
   }
   await observe(action('展开功能区')+'[aria-expanded=false]');
   await shot('top-015-collapsed');
+  const paperPosition=()=>evaluate('(()=>{const page=document.querySelector(".document-body");return [page.getBoundingClientRect().top,page.scrollTop]})()');
+  const folded=await paperPosition();
   await click(tab('home'));
+  await observe(action('固定功能区')+'[aria-expanded=true]');
+  assert.deepEqual(await paperPosition(),folded);
+  await shot('top-015-peek');
+  await click(action('字体设置'));
+  await observe('dialog.word-settings[open]');
+  await press('Escape','Escape',27);
+  await until(()=>evaluate('!document.querySelector("dialog.word-settings")'),'font dialog cancelled');
+  assert.equal(await evaluate('getSelection().toString()'),selection);
+  await press('Escape','Escape',27);
+  await observe(action('展开功能区')+'[aria-expanded=false]');
+  await click(tab('insert'));
+  await observe(action('固定功能区')+'[aria-expanded=true]');
+  await context.mouseClick(p);
+  await observe(action('展开功能区')+'[aria-expanded=false]');
+  await click(tab('home'));await click(action('固定功能区'));
   await observe(action('折叠功能区')+'[aria-expanded=true]');
+  await select(p,p,0,14,true);
   assert.equal(await evaluate('getSelection().toString()'),selection);
   assert.equal(await evaluate('getSelection().direction'),'backward');
   assert.equal((await status()).cursor,cursor);
   assert.deepEqual((await word()).blocks,source.blocks);
   record('top-ribbon',name,{selection,measurements});
   passed('DOCX-T-014-017-404-405 tab clicks at three widths, 416 Dock, real double click and reverse selection');
+}
+
+export async function checkDocxTopSizeSteps(context) {
+  const {until,passed,shot,saveDocument,reopenSavedOffice,resize}=context;
+  const {word,line,history,clickGlyph,typing,select,record,scenario,observe,status,press}=localDocxDriver(context);
+  const [name]=topSizeFixtures;
+  await resize(1760,980);
+  await scenario(name);
+  const p=line('E0000002');
+  await clickGlyph(p,13);
+  const initial=(await word()).blocks[2],offset=initial.text.indexOf('transferred')+2;
+  assert.equal(initial.text[offset],'a');
+  const sizes=w=>w.blocks[2].runs.flatMap(r=>Array.from(r.text,()=>r.fontSize));
+  const steps=[];
+  const at=async size=>{
+    await until(async()=>sizes(await word())[offset]===size,'size '+size);
+    const rendered=await context.evaluate('(()=>{const b=document.querySelector('+JSON.stringify(p)+');return b&&{height:b.getBoundingClientRect().height,page:b.closest("[data-document-page]")?.dataset.documentPage}})()');
+    steps.push({size,cursor:(await status()).cursor,rendered});
+  };
+  const click=async selector=>{
+    await observe(selector);await context.mouseClick(selector);
+    await context.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  };
+  const combo=ribbon+' input[aria-label="字号"]',query='.word-font-combo-menu input';
+  const choose=async (value,end='Enter')=>{
+    await select(p,p,offset,offset+1,true);
+    await click(combo+':enabled');await observe(query);
+    await typing(value);await press(end,end,{Enter:13,Escape:27,Tab:9}[end]);
+  };
+  const step=async (up,size)=>{
+    await select(p,p,offset,offset+1,true);
+    await click(action(up?'增大字号':'减小字号')+':enabled');
+    await at(size);
+  };
+  await click(tab('home'));
+  const start=(await status()).cursor;
+  const limit='dialog.word-size-limit[open]';
+  const dismissLimit=async (id,escape=false)=>{
+    await observe(limit);
+    assert.match(await context.evaluate('document.querySelector("dialog.word-size-limit").textContent'),/1638/);
+    await shot(id);
+    if (escape) await press('Escape','Escape',27);
+    else await click(limit+' button[aria-label="确定"]');
+    await until(()=>context.evaluate('!document.querySelector("dialog.word-size-limit")'),'dismiss size limit');
+    assert.equal(await context.evaluate('getSelection().toString()'),'a');
+    assert.equal(await context.evaluate('getSelection().direction'),'backward');
+  };
+  for (const invalid of ['0','1639']) {
+    await choose(invalid);
+    await dismissLimit('top-031-invalid-'+invalid,invalid==='1639');
+    assert.equal((await status()).cursor,start);
+  }
+  await choose('一号','Escape');await at(11);
+  await choose('10.5','Tab');await at(11);
+  assert.equal((await status()).cursor,start);
+  await choose('一号');await at(26);
+  await step(false,24);await step(true,26);
+  await choose('10.5');await at(10.5);
+  await step(false,10);await step(true,10.5);await step(true,11);
+  await choose('1');await at(1);
+  for (const upper of [false,true]){
+    if (upper) {await choose('1638');await at(1638)}
+    const cursor=(await status()).cursor;
+    await step(upper,upper?1638:1);
+    assert.equal((await status()).cursor,cursor);
+    await dismissLimit(upper?'top-033-upper':'top-034-lower');
+    if (!upper) await step(true,2);
+  }
+  await step(false,1630);await step(true,1638);
+  await history('撤销');await at(1630);
+  await history('重做');await at(1638);
+  await choose('401');await at(401);
+  await choose('14');await at(14);
+  for(const size of [16,18,20,22,24,26,28,30,36,48,56,72,96,100,110])await step(true,size);
+  await choose('11');await at(11);await step(false,10.5);
+  await history('撤销');await at(11);await history('重做');await at(10.5);
+  await saveDocument();await reopenSavedOffice(name,p);
+  const w=await word();
+  assert.equal(w.blocks[2].text,initial.text);
+  assert.deepEqual(sizes(w),Array.from(initial.text,(_,i)=>i===offset?10.5:11));
+  await shot('top-031-034-reopened');
+  record('top-size-steps',name,{offset,steps});
+  passed('DOCX-T-031-033-034 point size, limits, cancel, tab, undo, redo and reopen');
+}
+
+export async function checkDocxTopFindOptions(context) {
+  const {mouseClick,resize,shot,evaluate,passed,until,saveDocument,reopenSavedOffice}=context;
+  const {scenario,word,line,clickGlyph,typing,press,status,roundtrip,observe,record,select}=localDocxDriver(context);
+  const [name]=topFindFixtures;
+  await resize(1760,980);
+  await scenario(name);
+  const p=line('00005003'),title=line('00005001');
+  const start=(await status()).cursor;
+  const text='Cross left: valve // valve // valve.';
+  const changedText=text.replace('valve','pump');
+  const original=await word();
+  assert.equal(original.blocks[2].text,text);
+  const d='dialog.word-advanced-find[open] ';
+  const field=label=>d+'[aria-label="'+label+'"]';
+  const dialog=d.trim(),go=d+'.word-find-goto:not([hidden])';
+  const click=async selector=>{await observe(selector);await mouseClick(selector)};
+  const read=(s,prop)=>evaluate('document.querySelector('+JSON.stringify(s)+')?.'+prop);
+  const quit=async s=>{
+    await press('Escape','Escape',27);
+    await until(()=>evaluate('!document.querySelector('+JSON.stringify(s)+')'),'close '+s);
+  };
+  const mac=await evaluate('navigator.platform.startsWith("Mac")');
+  const mod=mac?4:2;
+  const enter=async (label,value)=>{
+    await click(field(label));
+    await context.call('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:mod,commands:['selectAll']});
+    await context.call('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:mod});
+    await typing(value);
+    assert.equal(await read(field(label),'value'),value);
+  };
+  const counts=[];
+  const expectCount=async n=>{
+    const count=await read(d+'[data-word-find-count]','dataset.wordFindCount');
+    assert.equal(count,String(n));
+    counts.push(n);
+  };
+  const menu=async label=>{
+    await click(action('查找替换选项'));
+    await observe('[role="menuitem"][aria-label="查找"]');
+    const items=await evaluate('Array.from(document.querySelectorAll(\'[role="menuitem"][aria-label="查找"]\')[0].closest(\'[role="menu"]\').querySelectorAll(\'[role="menuitem"]\'),n=>[n.getAttribute("aria-label"),n.querySelector("kbd")?.textContent])');
+    assert.deepEqual(items,[['查找',mac?'⌘F':'Ctrl+F'],['替换','Ctrl+H'],['定位',mac?'⌘G':'Ctrl+G']]);
+    await click('[role=menuitem][aria-label="'+label+'"]');
+  };
+  await clickGlyph(title,1);
+  await click(tab('home'));
+  await menu('查找');
+  await observe(dialog);
+  await enter('查找内容','valve');
+  await click(d+'details:first-of-type summary');
+  assert.equal(await read(field('查找方向'),'value'),'all');
+  assert.equal(await read(field('区分全半角'),'checked'),true);
+  await expectCount(7);
+  await click(field('全字匹配'));await expectCount(6);
+  await click(field('词首'));await click(field('词尾'));await expectCount(6);
+  for(const label of ['词首','词尾','全字匹配'])assert.equal(await read(field(label),'checked'),true);
+  await click(field('全字匹配'));await click(field('词尾'));await expectCount(7);
+  await click(field('区分大小写'));await expectCount(4);
+  await click(field('使用通配符'));await expectCount(4);
+  for (const label of ['区分大小写','区分全半角','全字匹配','词首','词尾']) {
+    assert.equal(await read(field(label),'disabled'),true);
+    assert.equal(await read(field(label),'checked'),false);
+  }
+  for(const label of ['忽略标点','忽略空格'])assert.equal(await read(field(label),'disabled'),false);
+  await enter('查找内容','V?lve');await expectCount(3);
+  await shot('top-110-wildcard');
+  await click(field('使用通配符'));
+  for(const label of ['区分大小写','区分全半角'])assert.equal(await read(field(label),'checked'),false);
+  await click(field('区分全半角'));
+  await enter('查找内容','valve');await expectCount(7);
+  await quit(dialog);
+  await menu('定位');await observe(go);
+  assert.equal(await read(go+' [name=kind]','value'),'page');
+  const number=go+' [name=value]';
+  assert.equal(await evaluate('document.activeElement.name'),'value');
+  await typing('1');
+  assert.equal(await read(number,'value'),'1');
+  await press('Enter','Enter',13);
+  await shot('top-109-enter');
+  assert.match(await read(go+' output','textContent'),/^P1 · /u,'go to page 1 without dismissing the window');
+  await shot('top-109-locate');
+  await click(d+'.word-settings-tabs '+button('查找'));
+  assert.equal(await read(field('查找内容'),'value'),'valve');
+  await click(d+'.word-settings-tabs '+button('定位'));
+  assert.equal(await read(number,'value'),'1');
+  await typing('5555');
+  assert.equal(await read(number,'value'),'5555');
+  await quit(dialog);
+  for(const [key,mode] of [['f','查找'],['h','替换'],['g','定位']]) {
+    await clickGlyph(p,1);
+    await press(key,'Key'+key.toUpperCase(),key.toUpperCase().charCodeAt(0),key==='h'?2:mod);
+    if(mode==='定位') {
+      await observe(go);
+      assert.equal(await read(number,'value'),'1','a cancelled page number is not remembered');
+      await quit(dialog);
+      continue;
+    }
+    await observe(d+'.word-settings-tabs '+button(mode)+'[aria-pressed=true]');
+    assert.equal(await read(field('查找内容'),'value'),'valve','shortcut '+key+' recalls the previous query');
+    await quit(dialog);
+  }
+  const first=line('00005002');
+  assert.equal(await select(first,first,0,5,true),'Valve');
+  assert.equal(await evaluate('getSelection().toString()'),'Valve','the new paper selection survives closing Locate');
+  await menu('替换');await observe(dialog);
+  assert.equal(await read(field('查找方向'),'value'),'down');
+  assert.equal(await read(field('查找内容'),'value'),'Valve');
+  assert.equal(await read(field('查找内容'),'selectionStart'),0);
+  assert.equal(await read(field('查找内容'),'selectionEnd'),5);
+  await shot('top-109-prefill');
+  await enter('查找内容','valve');
+  await quit(dialog);
+  await clickGlyph(title,1);
+  await menu('替换');await observe(dialog);
+  assert.equal(await read(field('查找内容'),'value'),'valve');
+  await enter('替换为','pump');
+  await expectCount(7);
+  for(let i=0;i<4;i++)await click(field('下一处匹配'));
+  const active=d+'.word-find-hit[aria-selected=true]';
+  assert.ok(await read(active,'matches(":nth-child(4)")'));
+  await shot('top-112-fourth');
+  assert.equal((await status()).cursor,start);
+  await click(field('替换所选'));
+  await until(async()=> (await word()).blocks[2].text===changedText,'replace fourth match');
+  await observe(d+'[data-word-find-count="6"]');
+  await observe(active);
+  await expectCount(6);
+  assert.equal(await read(active,'matches(":nth-child(4)")'),true);
+  assert.equal((await status()).cursor,start+1);
+  const selected=()=>evaluate('(()=>{const s=getSelection(),n=s.anchorNode?.parentElement?.closest("p[data-paragraph]");if(!n||!s.rangeCount)return [];const r=s.getRangeAt(0).cloneRange();r.setStart(n,0);return [n.dataset.paragraph,r.toString().length-s.toString().length,s.toString()]})()');
+  const next=['word:para:00005003',changedText.indexOf('valve'),'valve'];
+  assert.deepEqual(await selected(),next);
+  await click(d+'.word-settings-tabs '+button('查找'));
+  assert.equal(await read(field('查找内容'),'value'),'valve');
+  await expectCount(6);
+  await shot('top-112-return');
+  await quit(dialog);
+  await until(()=>evaluate('!CSS.highlights.has("echo-word-find")&&!CSS.highlights.has("echo-word-find-all")'),'search highlights removed');
+  assert.deepEqual(await selected(),next);
+  const changed=w=>w.blocks[2].text===changedText && w.blocks[2].runs.every(r=>r.fontSize===11&&(r.asciiFont??r.fontFamily)==='Cambria')
+    && w.blocks.every((b,i)=>i===2||b.text===original.blocks[i].text);
+  assert.ok(changed(await word()));
+  await roundtrip(w=>w.blocks[2].text===text,changed);
+  await saveDocument();await reopenSavedOffice(name,p);
+  assert.ok(changed(await word()));
+  await shot('top-112-50-reopened');
+  record('top-find-options',name,{counts,text,changedText,next});
+  passed('DOCX-T-109/110/112 menu, shortcuts, option dependencies and single replacement on sample 50');
+}
+
+export async function checkDocxTopSizeMenu(context) {
+  const {mouseClick,resize,shot,evaluate,passed,until,saveDocument,reopenSavedOffice}=context;
+  const {scenario,word,line,clickGlyph,press,status,roundtrip,observe,record,select}=localDocxDriver(context);
+  const [name]=topSizeFixtures;
+  await resize(1760,980);
+  await scenario(name);
+  const p=line('E0000002'),other=line('E0000001'),combo=ribbon+' input[aria-label="字号"]';
+  const size=()=>evaluate('document.querySelector('+JSON.stringify(combo)+').value');
+  const menu='.word-font-combo-menu',q=menu+' input';
+  const open=async()=>{
+    await select(p,p,13,14,true);
+    await until(()=>evaluate('getSelection().toString()==="a"'),'one selected glyph');
+    await mouseClick(combo);
+    await observe(q);
+  };
+  const sample=await word();
+  const sizes=w=>w.blocks[2].runs.flatMap(r=>Array.from(r.text,()=>r.fontSize));
+  const single=(w,n)=>w.blocks[2].text===sample.blocks[2].text&&sizes(w).every((v,i)=>v===(i===13?n:11));
+  const choose=async(which)=>{
+    const old=(await status()).cursor;
+    await press('Enter','Enter',13);
+    await until(async()=>single(await word(),which)&&(await status()).cursor===old+1,'one size from the list, '+which);
+    await until(()=>evaluate('!document.querySelector(".word-font-combo-menu")'),'dismiss sizes');
+  };
+  await clickGlyph(p,13);
+  await mouseClick(tab('home'));
+  await open();
+  const options=await evaluate('Array.from(document.querySelectorAll(".word-font-combo-menu [role=option]"),o=>o.textContent.trim())');
+  const named=['初号','小初','一号','小一','二号','小二','三号','小三','四号','小四','五号','小五','六号','小六','七号','八号'];
+  assert.deepEqual(options.slice(0,16).map(x=>x.split('·')[0].trim()),named);
+  assert.deepEqual(options.slice(16),[5,5.5,6.5,7.5,8,9,10,10.5,11,12,14,16,18,20,22,26,28,36,48,56,72].map(String));
+  const pointed=()=>evaluate('document.querySelector("[data-word-font-option-current]")?.textContent.trim()');
+  const key=async(k,c,text)=>{await press(k,k,c);assert.equal((await pointed()).split('·')[0].trim(),text)};
+  const cursor=(await status()).cursor;
+  await key('End',35,'72');
+  await key('ArrowUp',38,'56');
+  await shot('top-032-end');
+  await press('Escape','Escape',27);
+  assert.equal((await status()).cursor,cursor);
+  assert.ok(single(await word(),11));
+  await open();
+  await key('ArrowDown',40,'12');
+  await choose(12);
+  await open();
+  assert.equal(await evaluate('document.querySelectorAll(".word-font-combo-menu [aria-selected=true]").length'),1);
+  await key('Home',36,'初号');
+  for (const name of named.slice(1,4)) await key('ArrowDown',40,name);
+  await key('ArrowUp',38,'一号');
+  await shot('top-032-named');
+  await choose(26);
+  await roundtrip(w=>single(w,12),w=>single(w,26));
+  await clickGlyph(other,2);
+  await until(async()=>await size()==='11','other paragraph is 11 pt');
+  await select(p,p,13,14,true);
+  await until(async()=>await size()==='一号','selection shows the named size');
+  await saveDocument();await reopenSavedOffice(name,p);
+  assert.ok(single(await word(),26));
+  await shot('top-032-reopened');
+  record('top-size-menu',name,{options,offset:13});
+  passed('DOCX-T-032 size menu order, named and numeric options, keyboard, selection, undo/redo and reopen');
 }

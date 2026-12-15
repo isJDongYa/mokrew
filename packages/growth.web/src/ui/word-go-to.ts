@@ -1,13 +1,14 @@
 import { type Caption, type Fields, type OfficeTools, numeric, records, stringValue } from './office-ribbon.js';
+import { button, element, input } from './dom.js';
 import { openWordSettings, opt } from './word-settings.js';
 import { wordFragmentStart, wordSourceOffset } from './word/render/word-paragraph-flow.js';
 import { visibleLines } from './word/render/word-page-margins.js';
 
 type Point = { id:string; offset:number; page:number };
-type Location = Point & {name:string;comment?:string};
-export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:HTMLElement[],current:Point,go:(to:Location)=>void,cancel:()=>void) {
-  const items:Record<string,Location[]>={page:[],section:[],bookmark:[],comment:[],footnote:[],endnote:[]};
-  const positions=new Map<string,Location[]>();
+export type WordLocation = Point & {name:string;comment?:string};
+function destinations(word:Fields,pages:HTMLElement[],current:Point) {
+  const items:Record<string,WordLocation[]>={page:[],section:[],bookmark:[],comment:[],footnote:[],endnote:[]};
+  const positions=new Map<string,WordLocation[]>();
   const position=(id:string,offset:number)=>positions.get(id)?.findLast(point=>point.offset<=offset);
   const paragraphs:HTMLElement[]=[];
   const add=(kind:string,id:string,offset=0,name='',comment?:string)=>{
@@ -105,7 +106,12 @@ export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:
     const anchor=['bookmark','comment','footnote','endnote'].includes(kind);
     return targets[index+n+(anchor && between && n<0 ? 1 : 0)];
   }
-  let destination:Location|undefined;
+  return {kinds,locations,resolve};
+}
+
+export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:HTMLElement[],current:Point,go:(to:WordLocation)=>void,cancel:()=>void) {
+  const {kinds,locations,resolve}=destinations(word,pages,current);
+  let destination:WordLocation|undefined;
   const title:Caption=['定位','Go to'];
   openWordSettings(tools,anchor,title,[{name:title,fields:[
     {key:'kind',title:['定位目标','Target'],value:'page',options:kinds,link:()=>({value:'',choice:''})},
@@ -125,4 +131,50 @@ export function wordGoTo(tools:OfficeTools,anchor:HTMLElement,word:Fields,pages:
     const found=resolve(d);
     node.textContent = (found?'P'+found.page+' · '+found.name:tools.label(['可用位置','Locations'])+' · '+locations(d.kind!).length)+'    +2 / −1';
   },()=>{ if(destination) go(destination); else cancel() });
+}
+
+// Non-modal Go To tab in the ribbon finder. Rebuild positions on submit so
+// relative navigation uses the last destination, even after a page reflow.
+export function wordGoToPanel(tools:OfficeTools, source:()=>{word:Fields;pages:HTMLElement[];current:Point},
+  go:(to:WordLocation)=>void, remembered:Map<string,string>) {
+  const form=element('form','word-advanced-form word-find-goto');
+  const kind=element('select');
+  const value=input(tools.label(['编号、名称或相对偏移','Number, name or relative offset']));
+  const message=element('output');
+  message.setAttribute('role','status');
+  const setup=()=>{
+    const {word,pages,current}=source();
+    return destinations(word,pages,current);
+  };
+  kind.name='kind';
+  value.name='value';
+  kind.setAttribute('aria-label',tools.label(['定位目标','Target']));
+  for(const [key,title] of setup().kinds) kind.add(new Option(tools.label(title),key));
+  const focus=()=>{value.focus();value.select()};
+  const load=()=>{
+    value.value=remembered.get(kind.value)??'';
+    value.placeholder=tools.label(kind.value==='page'?['输入页号','Enter page number']:['编号或名称','Number or name']);
+    message.textContent=tools.label(['使用 +1 或 −1 相对定位','Use +1 or −1 for relative movement']);
+    focus();
+  };
+  kind.onchange=load;
+  const apply=button(tools.label(['定位','Go to']),()=>{},undefined,'primary-button');
+  apply.type='submit';
+  form.append(kind,value,message,apply);
+  value.addEventListener('keydown', event=>{
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const target=setup().resolve({kind:kind.value,value:value.value.trim(),choice:''});
+    if(target) {
+      remembered.set(kind.value,value.value.trim());
+      go(target);
+      message.textContent='P'+target.page+' · '+target.name;
+    } else message.textContent=tools.label(['找不到该位置，请检查范围或名称。','No such location. Check the range or name.']);
+    focus();
+  };
+  return {form,load};
 }

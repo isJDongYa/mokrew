@@ -61,8 +61,8 @@ export function collectWordContentsGroups(body: WordFieldElement, active?: WeakS
 }
 
 export function wordHeadingContentsOptions(instruction: string) {
-  const field = parseWordFieldInstruction(instruction, ['o','t','c'], ['n']);
-  const flags = new Set(['o', 'h', 'u', 'z', 'n', 't', 'c']);
+  const field = parseWordFieldInstruction(instruction, ['o','t','c','f'], ['n']);
+  const flags = new Set(['o', 'h', 'u', 'z', 'n', 't', 'c','f']);
   if (field?.command !== 'TOC' || field.args.length || [...field.switches.keys()].some(key => !flags.has(key))) return undefined;
   const range = (input: string | true | undefined, fallback: [number, number]): [number, number] | undefined => {
     if (input === undefined || input === true) return fallback;
@@ -76,6 +76,8 @@ export function wordHeadingContentsOptions(instruction: string) {
   if (!levels || field.switches.has('n') && !omit) return undefined;
   const raw = field.switches.get('t')?.at(-1);
   const caption = field.switches.get('c')?.at(-1);
+  const entryId=field.switches.get('f')?.at(-1);
+  if(entryId!==undefined&&(typeof entryId!=='string'||!/^[a-z]$/iu.test(entryId)||caption||raw))return undefined;
   if (caption && (typeof caption !== 'string' || raw)) return undefined;
   const styles: Array<{name:string; level:number}> = [];
   if (raw) {
@@ -86,7 +88,8 @@ export function wordHeadingContentsOptions(instruction: string) {
       styles.push({name:entries[i]!, level:Number(entries[i+1])});
     }
   }
-  return { levels, omit, hyperlinks: field.switches.has('h'), ...(styles.length ? {styles}:{}), ...(caption ? {caption}:{}) };
+  return { levels, omit, ...(entryId?{entryId}:{}),
+    ...(raw&&!field.switches.has('o')&&!field.switches.has('u')?{styleOnly:true}:{}),hyperlinks: field.switches.has('h'), ...(styles.length ? {styles}:{}), ...(caption ? {caption}:{}) };
 }
 
 export function wordContentsLevel(block:{styleId?:string; outlineLevel?:number; runs?:Array<{field?:string}>},
@@ -99,6 +102,7 @@ export function wordContentsLevel(block:{styleId?:string; outlineLevel?:number; 
   const name = styles.find(style=>style.id===block.styleId)?.name ?? block.styleId;
   const mapped = options.styles?.find(item=>item.name===name)?.level;
   if (mapped) return mapped;
+  if(options.styleOnly||options.entryId)return undefined;
   const level = (block.outlineLevel ?? 9)+1;
   return level>=options.levels[0] && level<=options.levels[1] ? level : undefined;
 

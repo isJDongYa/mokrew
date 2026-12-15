@@ -83,6 +83,7 @@ export interface MenuAction {
   label: string;
   icon?: string;
   shortcut?: string;
+  sample?: () => HTMLElement;
   danger?: boolean;
   disabled?: boolean;
   disabledReason?: string;
@@ -188,7 +189,8 @@ export class Popups {
     }
     body.style.visibility = 'hidden';
     layer.append(body);
-    this.host.append(layer);
+    const wordLayers = document.fullscreenElement?.querySelector<HTMLElement>(':scope > [data-word-full-overlays]');
+    (wordLayers ?? this.host).append(layer);
     const restore = !passive && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const update = () => {
       if (anchor instanceof HTMLElement && (!anchor.isConnected || !anchor.getClientRects().length)) {
@@ -269,6 +271,7 @@ export class Popups {
         else { this.closeAll(); item.run?.() }
       }, undefined, item.danger ? 'danger' : '');
       if (item.icon) entry.prepend(icon(item.icon));
+      if (item.sample) entry.append(item.sample());
       entry.disabled = item.disabled === true;
       if (entry.disabled && item.disabledReason) {
         entry.title = item.disabledReason;

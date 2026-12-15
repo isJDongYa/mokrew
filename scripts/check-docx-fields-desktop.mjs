@@ -127,7 +127,7 @@ export async function checkDocxFields(context) {
 }
 
 async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, toggleMax,
-  project, savedChecklistSamples, waitForForm, ui }, surface) {
+  project, savedChecklistSamples, waitForForm, ui, call }, surface) {
   const command = (label, selector = 'button') => selector + '[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const nameWithBookmark = fieldsFixtures[1];
   const internalLink = 'a[data-word-bookmark-ref="CalibrationProcedure"]';
@@ -161,6 +161,16 @@ async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocum
       await hit('open the compact illustrations and links group', '.office-group-trigger[aria-label="插图与链接"]:not([inert])');
     }
     await hit('open ' + label, (group === 'inline' ? '' : '.office-group-popup ') + selector);
+    if (label === '链接') {
+      const dialog = 'dialog.word-link-dialog[open]';
+      const address = dialog + ' input[aria-label=' + JSON.stringify(field) + ']';
+      await until(() => evaluate('Boolean(' + ui(address) + ')'), 'hyperlink address');
+      await hit('enter the external link address', address);
+      await call('Input.insertText', { text: value });
+      await hit('apply the hyperlink', dialog + ' button[type=submit]:enabled');
+      await until(() => evaluate('!' + ui(dialog)), 'hyperlink dialog closes');
+      return;
+    }
     const form = ui('.form-popover form');
     await until(() => evaluate('Boolean(' + form + ')'), label + ' form');
     await evaluate(`(() => {

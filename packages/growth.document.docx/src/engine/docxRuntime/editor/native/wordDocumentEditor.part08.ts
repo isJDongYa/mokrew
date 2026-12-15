@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { localDiagramParts } from './wordLocalDiagram.js';
+import { wordDrawingFrame } from './wordDrawingFrame.js';
+import { wordNodes } from './wordNodes.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part08.mjs
 import { nextDocumentGuid, nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { appendWordProcessNode } from './wordProcessDiagram.js';
@@ -115,6 +118,49 @@ function resolveWordDiagramPart(entries, partChanges, source, id, kind) {
     if (!relation?.type.endsWith('/' + kind)) return undefined;
     const target = resolveOoxmlInternalRelationshipTarget(source, relation.target);
     return createOoxmlPartLookup(partChanges)(target);
+}
+
+export function writeLocalWordDiagram(entries,partPath,context,command){
+    const changes=context.partChanges;
+    const strict=context.wordNamespace===OOXML_NAMESPACE.strictWordprocessingml;
+    const a=strict?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
+    const wp=strict?OOXML_NAMESPACE.strictWordprocessingDrawing:OOXML_NAMESPACE.wordprocessingDrawing;
+    const r=strict?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
+    const dgm=a.replace(/\/main$/u,'/diagram');
+    const {node,declarations}=wordNodes({a,wp,r,dgm});
+    if(command.kind==='word.editLocalDiagram'){
+        const existing=openWordDiagram(entries,partPath,context,command.drawingId);
+        const cache=openWordDiagramCache(entries,changes,partPath,existing.dataPartPath,existing.root);
+        if(!cache||!existing.dataPartPath.includes('/diagrams/mokrew-')||!cache.drawingPart.includes('/diagrams/mokrew-'))
+            throw new Error('不能替换外部图示的布局');
+        const id=getOoxmlAttribute(descendantElementsByLocalName(existing.root,'dataModelExt')[0],undefined,'relId');
+        const parts=localDiagramParts(command.layout,command.items,id,a,existing.size.width,existing.size.height);
+        changes.write(existing.dataPartPath,{kind:'document',children:[parts.data]});
+        changes.write(cache.drawingPart,{kind:'document',children:[parts.drawing]});
+        return;
+    }
+    const cx=pointsToEmu(384),cy=pointsToEmu(command.layout==='mind'?204:94);
+    const ids={},paths={};
+    for(const [key,slot,name] of [['data','dm','Data'],['layout','lo','Layout'],['quickStyle','qs','QuickStyle'],['colors','cs','Colors'],['drawing','drawing','Drawing']]){
+        const directory=path.posix.join(path.posix.dirname(partPath),'diagrams');
+        const target=uniquePartPath(changes,directory,'mokrew-'+key+'1.xml');
+        paths[key]=target;
+        const rel=(key==='drawing'?'http://schemas.microsoft.com/office/2007/relationships':r)+'/diagram'+name;
+        const mime=key==='drawing'?'application/vnd.ms-office.drawingml.diagramDrawing+xml':
+            'application/vnd.openxmlformats-officedocument.drawingml.diagram'+(key==='quickStyle'?'Style':name)+'+xml';
+        ensureContentTypeOverride(entries,'/'+target,mime,changes);
+        ids[slot]=ensurePartRelationship(entries,partPath,rel,path.posix.relative(path.posix.dirname(partPath),target),undefined,changes);
+    }
+    const parts=localDiagramParts(command.layout,command.items,ids.drawing,a,cx,cy);
+    for(const [key,part] of Object.entries(parts))changes.write(paths[key],{kind:'document',children:[part]});
+    const occupied=new Set(descendantElementsByLocalName(context.root,'docPr').map(n=>getOoxmlAttribute(n,undefined,'id')));
+    const id=nextNumericId(occupied,1);
+    const frame=wordDrawingFrame(node,{},cx,cy,[node('wp:docPr',{id,name:'Mokrew '+command.layout}),
+        node('a:graphic',{},[node('a:graphicData',{uri:dgm},[node('dgm:relIds',{'r:dm':ids.dm,'r:lo':ids.lo,'r:qs':ids.qs,'r:cs':ids.cs})])])]);
+    const drawing=wordElement(context,'drawing',node('wp:inline',declarations).attributes,[frame]);
+    const paragraph=createParagraph(context,[]);
+    paragraph.children.push(wordElement(context,'r',[],[drawing]));
+    insertBodyBlock(context,command.afterParagraphId,paragraph);
 }
 
 function openWordDiagram(entries, documentPartPath, context, drawingId, readOnly = false) {
@@ -339,9 +385,16 @@ function insertWordInk(entries, documentPartPath, context, command) {
             ]),
         ]),
     ]);
-    const paragraph = createParagraph(context, []);
-    paragraph.children.push(wordElement(context, 'r', [], [drawing]));
-    insertBodyBlock(context, command.afterParagraphId, paragraph);
+    if (command.placement==='floating') {
+        const {node}=wordNodes({wp:wordDrawingNamespace});
+        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,drawing.children[0].children.slice(1));
+        const anchor=requireParagraph(context,command.afterParagraphId);
+        anchor.children.push(wordElement(context,'r',[],[drawing]));
+    } else {
+        const paragraph = createParagraph(context, []);
+        paragraph.children.push(wordElement(context, 'r', [], [drawing]));
+        insertBodyBlock(context, command.afterParagraphId, paragraph);
+    }
 }
 
 function updateWordInk(entries, documentPartPath, context, command) {

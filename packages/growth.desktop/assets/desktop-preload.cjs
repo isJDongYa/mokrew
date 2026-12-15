@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('mokrew', {
   ...(process.platform === 'darwin' ? { checkWordGrammar: (texts, language) => ipcRenderer.invoke('mokrew/check-word-grammar', texts, language) } : {}),
   wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
   wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),
+  wordWindow: (action,frame) => ipcRenderer.invoke('mokrew/word-window',action,frame),
+  wordClip: () => ipcRenderer.invoke('mokrew/word-clip'),
   wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),
   presentationDisplays: () => ipcRenderer.invoke('mokrew/presentation-displays'),
   presentationWindow: displayId => ipcRenderer.invoke('mokrew/presentation-window', displayId),

@@ -508,7 +508,15 @@ export class Documents {
 
   async open(args: unknown, context: ToolContext, editor = false): Promise<ReturnType<Documents['view']>> {
     const data = record(args);
-    const resourceId = optionalString(data.resource, '资源 ID');
+    let resourceId = optionalString(data.resource, '资源 ID');
+    if (editor && data.newWordDraft !== undefined) {
+      if (data.path !== undefined || resourceId || typeof data.newWordDraft !== 'string'
+        || !/^(?:文字文稿|Document)[1-9]\d{0,5}\.docx$/u.test(data.newWordDraft)) throw new Error('无效的空白稿名称');
+      const blank = this.createDocx?.()?.createBlankDocx();
+      if (!blank) throw new Error('Word 文档引擎不可用。');
+      resourceId = this.resources.create(data.newWordDraft,blank,this.tools.scope(context),
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document').id;
+    }
     const path = data.path === undefined ? undefined : this.tools.path(context, data.path, { mode: 'read' });
     const asset = resourceId ? this.resources.get(resourceId, this.tools.scope(context)) : undefined;
     const name = path ? basename(path) : asset?.name ?? '';

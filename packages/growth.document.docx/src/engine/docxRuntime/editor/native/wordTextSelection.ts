@@ -324,7 +324,20 @@ function replaceTextAsRevision(context, paragraph, properties, range, command) {
 }
 
 // Work on the text nodes in place so hyperlink wrappers, run styles and relationships survive.
-let simplified, traditional;
+let simplified, traditional, simplifiedWords, traditionalWords;
+function chineseConverter(direction,unit) {
+  const toTraditional=direction==='traditional';
+  if(unit==='word') {
+    const words=toTraditional ? (traditionalWords ??= Converter({from:'cn',to:'twp'}))
+      : (simplifiedWords ??= Converter({from:'twp',to:'cn'}));
+    return value=>words(value);
+  }
+  if(unit!==undefined && unit!=='character')throw new TypeError('Invalid Chinese conversion unit');
+  const basic=toTraditional ? (traditional ??= Converter({from:'cn',to:'t'}))
+    : (simplified ??= Converter({from:'t',to:'cn'}));
+  return unit==='character' ? value=>Array.from(value,c=>basic(c)).join('') : basic;
+}
+
 function transformText(context, source, props, command) {
   const { action, startOffset, endOffset, expected } = command;
   const text = wordVisibleTextValue(source);
@@ -372,8 +385,9 @@ function transformText(context, source, props, command) {
     });
     return;
   }
-  const convert = action === 'traditional' ? (traditional ??= Converter({from:'cn',to:'t'}))
-    : action === 'simplified' ? (simplified ??= Converter({from:'t',to:'cn'}))
+  const convert = action === 'traditional' || action === 'simplified' ? chineseConverter(action,command.unit)
+    : action === 'sentence' ? value=>value.toLowerCase().replace(/(^|[.!?。！？]\s*)(["'“‘(（\s]*)(\p{L})/gu,
+        (_,separator,space,letter)=>separator+space+letter.toUpperCase())
     : action === 'upper' ? value => value.toUpperCase()
     : action === 'lower' ? value => value.toLowerCase()
     : action === 'fullWidth' ? value => value.replace(/[ -~]/gu, c => c === ' ' ? '\u3000' : String.fromCharCode(c.charCodeAt(0)+0xfee0))

@@ -171,8 +171,8 @@ function createRun(context, edit) {
         ]));
     }
     if (edit.fontSize !== undefined) {
-        if (!Number.isFinite(edit.fontSize) || edit.fontSize < 1 || edit.fontSize > 400) {
-            throw new TypeError('DOCX font size must be between 1 and 400 points');
+        if (!Number.isFinite(edit.fontSize) || edit.fontSize < 1 || edit.fontSize > 1638) {
+            throw new TypeError('DOCX font size must be between 1 and 1638 points');
         }
         const size = String(Math.round(edit.fontSize * 2));
         properties.children.push(wordValElement(context, 'sz', size), wordValElement(context, 'szCs', size));
@@ -230,8 +230,8 @@ function createRun(context, edit) {
     if (!symbol) {
         const values = {};
         for (const key of ['asciiFont','eastAsiaFont','complexScriptFont','complexScriptFontSize','complexBold','complexItalic',
-            'capitalization','hidden','kerning','characterSpacing','scaling','position','snapToGrid','emphasis','highlightName',
-            'underlineStyle','underlineColor','doubleStrike']) {
+            'capitalization','hidden','kerning','characterSpacing','fitWidth','scaling','position','snapToGrid','emphasis','highlightName',
+            'underlineStyle','underlineColor','doubleStrike','glyphFill','glyphOutline','glyphDepth','glyphGlow','glyphShadow','glyphReflection']) {
             if (edit[key] !== undefined) values[key] = edit[key];
         }
         if (Object.keys(values).length) {

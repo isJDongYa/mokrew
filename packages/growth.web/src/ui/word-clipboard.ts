@@ -46,7 +46,7 @@ function allowedFormat(format: Fields): Fields {
     } else if (key === 'fontFamily') {
       if (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\u0000-\u001f]/u.test(value)) clean[key] = value.trim();
     } else if (key === 'fontSize' || key === 'characterSpacing') {
-      const bounds = key === 'fontSize' ? [1,400] : [-1584,1584];
+      const bounds = key === 'fontSize' ? [1,1638] : [-1584,1584];
       if (typeof value === 'number' && value >= bounds[0]! && value <= bounds[1]!) clean[key] = value;
     } else if (key === 'color') {
       if (typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value)) clean[key] = value.replace(/^#/u,'').toUpperCase();

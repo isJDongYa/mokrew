@@ -3,7 +3,7 @@ import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOo
 import { collectWordContentsGroups } from '../../wordContentsGroups.js';
 import { createRun } from './wordDocumentEditor.part06.js';
 import { activeWordElements, requireParagraph } from './wordDocumentEditor.part04.js';
-import { nextNumericId } from './wordDocumentEditor.part05.js';
+import { nextNumericId, createParagraph } from './wordDocumentEditor.part05.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { fieldControlRun, fieldTextRun } from './wordDocumentEditor.part03.js';
 import { ensureIgnorableNamespace, isWord, wordAttribute, wordElement, wordValElement, directWordChild,
@@ -109,6 +109,18 @@ export function writeWordHeadingContents(context, command) {
             if (findParent(context.root, insertion) !== context.body) throw new Error('Place the table of contents directly in the DOCX document body');
         }
         insertBodyBlock(context, command.afterParagraphId, content);
+        if (command.contentsPage) {
+            // Keep the title and page boundaries outside the field. A refresh only replaces the result.
+            const index=context.body.children.indexOf(content);
+            const following=context.body.children.slice(index+1).find(n=>n.kind==='element'&&!isWord(n,'sectPr'));
+            const classic=command.contentsPage==='classic';
+            const title=createParagraph(context,[{text:'目录',bold:true,fontSize:classic?22:18}],
+                {pageBreakBefore:true,alignment:classic?'center':'left',spaceAfter:18,keepNext:true});
+            context.body.children.splice(index,0,title);
+            if (!following || !isWord(following,'p') || !directWordChild(directWordChild(following,'pPr')??following,'pageBreakBefore')) {
+                context.body.children.splice(index+2,0,createParagraph(context,[],{pageBreakBefore:true}));
+            }
+        }
     }
 }
 

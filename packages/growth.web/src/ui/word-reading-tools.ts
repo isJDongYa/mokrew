@@ -9,22 +9,78 @@ type PageRoot = HTMLElement | DocumentFragment;
 const auxiliary = '[data-word-story], .word-page-story, .word-page-notes';
 const decoration = 'button, select, textarea, rt, [hidden], [aria-hidden="true"], [data-word-repeated-header]';
 
-let words: Intl.Segmenter | undefined;
-let characters: Intl.Segmenter | undefined;
-
+// Count Western tokens between spaces or CJK characters. Punctuation inside
+// a token (18:15 and NB-001) does not split it. The status bar is updated on
+// every selection change, so it does not need full grapheme segmentation.
 export function countWordText(text: string): number {
-  words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
-  let count = 0;
-  for (const { segment, isWordLike } of words.segment(text)) {
-    // CJK punctuation and inline objects each occupy one position. Do not count
-    // spaces, paragraph separators or the punctuation inside a Latin number twice.
-    if (!isWordLike) {
-      count += segment.match(/[\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\ufffc]/gu)?.length ?? 0;
-    } else {
-      count += segment.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length || 1;
+  let count = 0, western = false;
+  for (const char of text) {
+    if (/\p{White_Space}/u.test(char)) western = false;
+    else if (char === '\ufffc' || asianCharacter.test(char)) {
+      count++;
+      western = false;
+    } else if (!western && !/\p{Mark}/u.test(char)) {
+      count++;
+      western = true;
     }
   }
   return count;
+}
+
+// The status bar includes pending deletions as separate words. Join adjacent
+// runs of like kind so style boundaries never split a word.
+export function countWordParagraph(block: Fields): number {
+  const runs = records(block.runs);
+  if (!runs.some(run => run.math || omittedFromWordCount(run))) return countWordText(stringValue(block.text));
+  let total = 0, text = '', deleted = false;
+  for (const run of runs) {
+    const removed = omittedFromWordCount(run);
+    if (removed !== deleted || run.math) {
+      total += countWordText(text);
+      text = '';
+      deleted = removed;
+    }
+    // The bar uses the visible equation symbols. The dialog additionally
+    // counts equation structure such as numerator and denominator slots.
+    if (run.math) total += Array.from(stringValue(run.text).replace(/\s/gu, '')).length;
+    else text += stringValue(run.text);
+  }
+  return total + countWordText(text);
+}
+
+export function countWordBody(word: Fields): number {
+  const notes = new Set<string>();
+  let total = 0;
+  function visit(blocks: Fields[]) {
+    for (const block of blocks) {
+      if (block.type === 'paragraph') {
+        total += countWordParagraph(block);
+        for (const run of records(block.runs)) {
+          if (run.noteReference) {
+            const ref = object(run.noteReference);
+            notes.add(ref.noteType + ':' + ref.noteId);
+          }
+          if (run.image) visit(records(object(object(run.image).box).paragraphs));
+        }
+      } else if (block.type === 'table') {
+        for (const row of records(block.rows)) for (const cell of records(row.cells)) {
+          if (cell.verticalMerge !== 'continue') visit(records(cell.blocks));
+        }
+      } else if (block.type === 'alt-chunk') visit(records(block.blocks));
+    }
+  }
+  visit(records(word.blocks));
+  for (const kind of ['footnote', 'endnote']) for (const note of records(word[kind + 's'])) {
+    if (notes.has(kind + ':' + note.id)) visit(records(note.blocks));
+  }
+  return total;
+}
+
+// The markup view keeps deletions in the AST for review and undo. Counts
+// describe the resulting text, with positions still relative to the source.
+function omittedFromWordCount(run: Fields): boolean {
+  const type = object(run.revision).type;
+  return type === 'delete' || type === 'move-from';
 }
 
 type CountPart = { paragraph?:Fields; start:number; end:number };
@@ -33,19 +89,20 @@ const asianCharacter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{
 // Count model paragraphs once, independently of repeated table headings, page
 // fragments, generated list markers and decorations on the editing surface.
 export function wordStatistics(word: Fields, selected: string, ranges: CountPart[] | undefined, extras: boolean) {
-  characters ??= new Intl.Segmenter(undefined, {granularity:'grapheme'});
   let asian=0, western=0, spaces=0, chars=0, paragraphs=0;
   const notes = new Set<string>();
   const boxes:Fields[]=[];
   function text(value:string, math=false) {
     let inWord=false;
-    for (const {segment} of characters!.segment(value)) {
+    // WPS counts combining marks separately but keeps them in their word.
+    for (const segment of value) {
       if (/^\p{White_Space}+$/u.test(segment)) {
-        if (/^\p{Zs}+$/u.test(segment)) spaces++;
+        if (segment === '\t' || /\p{Zs}/u.test(segment)) spaces++;
         inWord=false;
         continue;
       }
       chars++;
+      if (/\p{Mark}/u.test(segment)) continue;
       if (asianCharacter.test(segment)) {
         asian++;
         inWord=false;
@@ -71,9 +128,9 @@ export function wordStatistics(word: Fields, selected: string, ranges: CountPart
     for(const child of records(node.children))equation(child);
   }
   function paragraph(p:Fields, start=0, end=stringValue(p.text).length) {
-    if (end===stringValue(p.text).length) paragraphs++;
+    if (end===stringValue(p.text).length && !records(p.reviewMarkers).some(mark=>mark.type==='paragraph-delete')) paragraphs++;
     const runs=records(p.runs);
-    if (!runs.some(r=>r.math||r.noteReference||r.storyReferenceMark||r.image)) {
+    if (!runs.some(r=>r.math||r.noteReference||r.storyReferenceMark||r.image||omittedFromWordCount(r))) {
       text(stringValue(p.text).slice(start,end));
       return;
     }
@@ -82,7 +139,7 @@ export function wordStatistics(word: Fields, selected: string, ranges: CountPart
       const raw=stringValue(run.text);
       const from=pos;
       pos+=raw.length;
-      if (pos<start||from>end)continue;
+      if (pos<start||from>end||omittedFromWordCount(run))continue;
       if(run.noteReference||run.storyReferenceMark) {
         if(!raw)chars++;
         if(run.noteReference) {
@@ -214,12 +271,12 @@ export function findWordText(roots: readonly PageRoot[], query: string, previous
   }
 }
 
-export function plainWordSelection(root: HTMLElement, selection: Selection | null): string {
+export function plainWordSelection(root: HTMLElement, selection: Selection | null, purpose?: 'count'): string {
   if (!selection?.rangeCount || selection.isCollapsed || !root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return '';
-  return plainWordRange(root, selection.getRangeAt(0));
+  return plainWordRange(root, selection.getRangeAt(0), purpose);
 }
 
-export function plainWordRange(root: HTMLElement, range: Range): string {
+export function plainWordRange(root: HTMLElement, range: Range, purpose?: 'count'): string {
   const owner = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest(auxiliary);
   const bodyOnly = !owner(range.startContainer) && !owner(range.endContainer);
   const insideBox=(range.startContainer instanceof Element?range.startContainer:range.startContainer.parentElement)?.closest('.word-text-box-paragraph');
@@ -227,7 +284,8 @@ export function plainWordRange(root: HTMLElement, range: Range): string {
   for (const paragraph of root.querySelectorAll<HTMLElement>(insideBox?'.word-text-box-paragraph':'p')) {
     if (!range.intersectsNode(paragraph) || paragraph.closest('[hidden], [data-word-repeated-header]')
       || bodyOnly && paragraph.closest(auxiliary)) continue;
-    const parts = sourceText(paragraph).filter(node => range.intersectsNode(node));
+    const parts = sourceText(paragraph).filter(node => range.intersectsNode(node)
+      && (purpose !== 'count' || !node.parentElement?.closest('[data-word-revision-type="delete"],[data-word-revision-type="move-from"]')));
     const value = parts.map(node => node.data.slice(
       node === range.startContainer ? range.startOffset : 0,
       node === range.endContainer ? range.endOffset : undefined,

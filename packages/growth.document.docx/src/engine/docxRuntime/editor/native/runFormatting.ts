@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE, childOoxmlElements, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import {nextDocumentIdentifierBytes} from './wordIdentifiers.js';
+import { patchWordShading } from './wordDocumentEditor.part06.js';
 import { splitWordNodeAtOffset } from './wordDocumentEditor.part02.js';
 import { cloneOoxmlNode, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { nextNumericId, usedWordRevisionIds, validatedRevisionMetadata } from './wordDocumentEditor.part05.js';
@@ -13,7 +15,7 @@ const highlightNames = new Set(['none', 'black', 'blue', 'cyan', 'green', 'magen
 const verticalPositions = new Set(['baseline', 'superscript', 'subscript']);
 const toggles = new Map([['bold', ['b', 'bCs']], ['italic', ['i', 'iCs']], ['strike', ['strike']], ['doubleStrike', ['dstrike']], ['hidden', ['vanish']], ['complexBold',['bCs']], ['complexItalic',['iCs']], ['snapToGrid',['snapToGrid']]]);
 const tokens = new Map([['underlineStyle', underlineStyles], ['highlightName', highlightNames], ['verticalAlign', verticalPositions], ['capitalization',new Set(['none','uppercase','small-caps'])]]);
-const pointRanges = new Map([['fontSize', [1, 400]], ['complexScriptFontSize',[1,400]], ['kerning',[0,400]], ['characterSpacing', [-1584, 1584]], ['position', [-1584, 1584]], ['scaling', [1,600]]]);
+const pointRanges = new Map([['fontSize', [1, 1638]], ['complexScriptFontSize',[1,1638]], ['kerning',[0,400]], ['characterSpacing', [-1584, 1584]], ['position', [-1584, 1584]], ['scaling', [1,600]]]);
 const eastAsianBrackets = new Set(['none', 'round', 'square', 'angle', 'curly']);
 const eastAsianToggles = { combine: 'combine', vertical: 'vert', verticalCompress: 'vertCompress' };
 const themeColors = /^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u;
@@ -33,14 +35,22 @@ export function validateWordRunFormat(format) {
         const bounds = pointRanges.get(key);
         if (bounds && Number.isFinite(value) && value >= bounds[0] && value <= bounds[1]) continue;
         if (key === 'underlineColor' && (value === 'auto' || validColor(value))) continue;
+        if (key === 'fitWidth' && (value === null || Number.isFinite(value) && value > 0 && value <= 1584)) continue;
         if (key === 'emphasis' && ['none','dot','comma','circle','underDot'].includes(value)) continue;
         if (['fontFamily','asciiFont','complexScriptFont','eastAsiaFont'].includes(key) && typeof value === 'string' && value.trim() && value.length <= 255) continue;
         if (key === 'eastAsianLayout' && validEastAsianLayout(value)) continue;
         if (key === 'language' && typeof value === 'string' && value.length <= 63 && validLanguage(value)) continue;
         if (key === 'color' && (value === null || value === 'auto' || validColor(value))) continue;
         if (key === 'themeColor' && (value === null || typeof value === 'string' && themeColors.test(value) && validColor(format.color))) continue;
-        if (key === 'glyphFill' && (value === null || value === 'none' || validColor(value))) continue;
-        if (key === 'glyphOutline' && (value === null || value === 'none' || validColor(value?.color)
+        if (key === 'border' && (value === null || value?.style === 'single' && value.width === 0.5 && value.space === 0
+            && Object.keys(value).every(k => ['style', 'width', 'space'].includes(k)))) continue;
+        if (key === 'shading' && (value === null || value?.pattern === 'clear' && validColor(value.fill)
+            && (value.color === undefined || validColor(value.color)) && Object.keys(value).every(k => ['pattern', 'fill', 'color'].includes(k)))) continue;
+        if (['glyphShadow','glyphGlow','glyphReflection','glyphDepth'].includes(key) && typeof value==='boolean') continue;
+        const paint = validColor(value?.color) && (value.endColor===undefined || validColor(value.endColor))
+            && (value.transparency===undefined || Number.isFinite(value.transparency) && value.transparency>=0 && value.transparency<=100);
+        if (key === 'glyphFill' && (value === null || value === 'none' || validColor(value) || paint)) continue;
+        if (key === 'glyphOutline' && (value === null || value === 'none' || paint
             && Number.isFinite(value.width) && value.width >= 0 && value.width <= 1584)) continue;
         throw new TypeError(`Invalid DOCX character format property: ${key}`);
     }
@@ -60,6 +70,7 @@ function validLanguage(value) {
 
 export function formatWordRunRange(context, paragraph, command, trackChanges) {
     const { startOffset, endOffset, format } = command;
+    const fitId = format?.fitWidth>0 ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
     validateWordRunFormat(format);
     if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0
         || endOffset <= startOffset || endOffset > wordVisibleTextLength(paragraph)) {
@@ -87,6 +98,7 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
             const updated = direct ? cloneOoxmlNode(direct) : wordElement(context, 'rPr');
             if (directWordChild(updated, 'rPrChange')) throw new Error('Resolve the existing DOCX format revision before editing this text');
             patchRunProperties(context, updated, format);
+            if(fitId)setOoxmlAttribute(directWordChild(updated,'fitText'),wordName(context,'id'),fitId);
             if (JSON.stringify(direct?.children ?? []) === JSON.stringify(updated.children)) return [child];
             const { before, after: tail } = splitWordNodeAtOffset(context, child, from);
             const { before: selected, after } = splitWordNodeAtOffset(context, tail, to - from);
@@ -140,6 +152,11 @@ export function patchRunProperties(context, properties, format) {
         }
     }
     if (format.position !== undefined) patchValChild(context, properties, 'position', String(Math.round(format.position*2)));
+    if (format.fitWidth !== undefined) {
+        patchValChild(context, properties, 'fitText', format.fitWidth === null ? null : String(Math.round(format.fitWidth * 20)));
+        const fit = directWordChild(properties,'fitText');
+        if (fit) setOoxmlAttribute(fit,wordName(context,'id'),undefined);
+    }
     if (format.scaling !== undefined) patchValChild(context, properties, 'w', String(Math.round(format.scaling)));
     patchValChild(context, properties, 'em', format.emphasis);
     if (format.fontSize !== undefined) {
@@ -156,6 +173,17 @@ export function patchRunProperties(context, properties, format) {
     }
     patchValChild(context, properties, 'vertAlign', format.verticalAlign);
     patchValChild(context, properties, 'highlight', format.highlightName);
+    if (format.border !== undefined) {
+        const existing = directWordChild(properties, 'bdr');
+        if (existing) removeNode(properties, existing);
+        if (format.border) {
+            const edge = ensureWordChild(context, properties, 'bdr');
+            setOoxmlAttribute(edge, wordName(context,'val'), format.border.style);
+            setOoxmlAttribute(edge, wordName(context,'sz'), String(format.border.width * 8));
+            setOoxmlAttribute(edge, wordName(context,'space'), String(format.border.space));
+        }
+    }
+    patchWordShading(context, properties, format.shading);
     if (format.characterSpacing !== undefined) patchValChild(context, properties, 'spacing', String(Math.round(format.characterSpacing * 20)));
     if (format.eastAsianLayout !== undefined) {
         const layout = ensureWordChild(context, properties, 'eastAsianLayout');
@@ -179,6 +207,9 @@ export function patchRunProperties(context, properties, format) {
     }
     patchGlyphEffect(context, properties, 'textFill', format.glyphFill === undefined && format.color !== undefined ? null : format.glyphFill);
     patchGlyphEffect(context, properties, 'textOutline', format.glyphOutline);
+    for (const [key,name] of [['glyphShadow','shadow'],['glyphGlow','glow'],['glyphReflection','reflection'],['glyphDepth','props3d']]) {
+        if (format[key]!==undefined) patchGlyphEffect(context,properties,name,format[key]||null);
+    }
 }
 
 function patchGlyphEffect(context, properties, name, effect) {
@@ -190,12 +221,23 @@ function patchGlyphEffect(context, properties, name, effect) {
     }
     ensureIgnorableNamespace(context.root, 'w14', word14);
     const w14 = local => ooxmlName('w14', local, word14);
-    const color = typeof effect === 'object' ? effect.color : effect;
-    const fill = color === 'none' ? ooxmlElement(w14('noFill')) : ooxmlElement(w14('solidFill'), [], [
-        ooxmlElement(w14('srgbClr'), [{ name: w14('val'), value: normalizeColor(color) }]),
-    ]);
-    const attributes = typeof effect === 'object' ? [{ name: w14('w'), value: String(Math.round(effect.width * 12700)) }] : [];
-    const child = ooxmlElement(w14(name), attributes, [fill]);
+    const make = (tag, attrs={}, children=[]) => ooxmlElement(w14(tag),
+        Object.entries(attrs).map(([key,value])=>({name:w14(key),value:String(value)})),children);
+    const rgb = (color,transparency=0) => make('srgbClr',{val:normalizeColor(color)},
+        transparency?[make('alpha',{val:Math.round((100-transparency)*1000)})]:[]);
+    let child;
+    if (name==='shadow') child=make(name,{blurRad:38100,dist:25400,dir:2700000,algn:'ctr'},[rgb('000000',55)]);
+    else if (name==='glow') child=make(name,{rad:63500},[rgb('5385D4',35)]);
+    else if (name==='reflection') child=make(name,{blurRad:6350,stA:50000,stPos:0,endA:0,endPos:90000,dist:12700,dir:5400000,sy:-100000,algn:'b'});
+    else if (name==='props3d') child=make(name,{extrusionH:38100,prstMaterial:'plastic'},[make('bevelT',{w:12700,h:12700,prst:'circle'})]);
+    else {
+        const color=typeof effect==='object'?effect.color:effect;
+        const fill=color==='none'?make('noFill'):effect.endColor?make('gradFill',{},[
+            make('gsLst',{},[make('gs',{pos:0},[rgb(color,effect.transparency)]),make('gs',{pos:100000},[rgb(effect.endColor,effect.transparency)])]),
+            make('lin',{ang:5400000,scaled:1}),
+        ]):make('solidFill',{},[rgb(color,effect.transparency)]);
+        child=make(name,name==='textOutline'&&effect.width!==undefined?{w:Math.round(effect.width*12700)}:{},[fill]);
+    }
     if (existing) properties.children.splice(properties.children.indexOf(existing), 1, child);
     else {
         const following = properties.children.findIndex(node => node.kind === 'element' && node.name.namespaceUri === word14

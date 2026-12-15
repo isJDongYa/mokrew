@@ -1,10 +1,10 @@
-import { element } from './dom.js';
+import { element,button } from './dom.js';
 import { renderWordChart } from './word-chart.js';
 import { renderWordInk } from './word-ink.js';
 import { wordShapeOutline } from './word-shape-geometry.js';
 import { renderWordPicture } from './word-picture.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
-import type { Fields, OfficeTab } from './office-ribbon.js';
+import type { Fields, OfficeTab,Caption } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 const percentage = (ratio: number) => (ratio * 100) + '%';
@@ -208,6 +208,9 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
   };
   return { ...tools.tab('word-diagram', ['SmartArt 设计', 'SmartArt Design'],
     tools.group(['图形', 'Diagram'],
+      ...(['process','flow','mind'] as const).filter(layout=>drawing.name==='Mokrew '+layout&&
+        stringValue(object(diagram.parts).data).includes('/diagrams/mokrew-')).map(layout=>
+          wordDiagramEditor(view,layout,'',readOnly,drawing)),
       tools.form(['编辑节点文字', 'Edit node text'], 'pencil', [{ id: 'text', label: ['节点文字', 'Node text'], value: stringValue(active?.text) }],
         editable && active ? values => ({ kind: 'word.updateDiagram', drawingId, nodes: [{ id: active.id, text: values.text }] }) : undefined),
       tools.form(['添加节点', 'Add node'], 'plus', [{ id: 'text', label: ['节点文字', 'Node text'] }],
@@ -216,4 +219,105 @@ export function wordDiagramRibbon(view: OfficeView, drawing: Fields, readOnly: b
         ? { kind: 'word.refreshDiagramDrawing', drawingId } : undefined)),
     ...(hierarchy.length ? [tools.group(['层级', 'Hierarchy'], level('promote'), level('demote'))] : [])),
   contextual: true };
+}
+
+type DiagramLayout='process'|'flow'|'mind';
+const diagramLabels:Record<DiagramLayout,Caption>={process:['SmartArt','SmartArt'],flow:['流程图','Flowchart'],mind:['思维导图','Mind map']};
+type DiagramEntry={text:string;depth:number;shape:string};
+
+function editableEntries(drawing:Fields):DiagramEntry[]{
+  const data=object(drawing.diagram);
+  const nodes=records(data.nodes),links=records(data.connections).filter(link=>link.type==='parent-of');
+  const result:DiagramEntry[]=[];
+  const seen=new Set<unknown>();
+  const walk=(id:unknown,depth:number)=>{
+    if(!id||seen.has(id)||depth>4)return;
+    seen.add(id);
+    for(const link of links.filter(edge=>edge.sourceId===id).sort((a,b)=>numeric(a.sourceOrder)-numeric(b.sourceOrder))){
+      const node=nodes.find(n=>n.id===link.destinationId);
+      if(!node||seen.has(node.id))continue;
+      result.push({text:stringValue(node.text),depth,shape:stringValue(node.geometry)||'roundRect'});
+      walk(node.id,depth+1);
+    }
+  };
+  walk(nodes.find(node=>node.type==='document')?.id,0);
+  return result;
+}
+
+export function wordDiagramEditor(view:OfficeView,layout:DiagramLayout,afterParagraphId:string,disabled:boolean,drawing?:Fields){
+  const {tools}=view;
+  const name=diagramLabels[layout];
+  const L=(zh:string,en:string)=>tools.label([zh,en]);
+  return tools.action(drawing?['文本窗格','Text pane']:name,layout==='mind'?'network':layout==='flow'?'workflow':'list-tree',anchor=>{
+    tools.app.popups.closeAll();
+    const dialog=element('dialog','word-settings word-diagram-editor');
+    const form=element('form');
+    dialog.setAttribute('aria-label',tools.label(name));
+    const mind=layout==='mind',flow=layout==='flow';
+    const defaults=mind?[L('中心主题','Main topic'),L('分支一','Topic 1'),L('分支二','Topic 2')]:
+      [L('开始','Start'),flow?L('确认','Decision'):L('处理','Process'),L('结束','End')];
+    const items:DiagramEntry[]=drawing?editableEntries(drawing):defaults.map((text,i)=>({text,depth:mind&&i?1:0,
+      shape:flow?i===1?'diamond':'ellipse':'roundRect'}));
+    const preview=element('div','word-diagram-preview'),list=element('div','word-diagram-inputs');
+    const status=element('div','word-settings-error');status.setAttribute('role','alert');
+    const actions=element('div','word-settings-footer');
+    const accept=element('button','primary-button',drawing?L('更新','Update'):L('插入','Insert'));accept.type='submit';
+    const btn=(label:string,fn:()=>void,locked=false)=>{
+      const b=button(label,fn);b.disabled=locked;b.type='button';return b;
+    };
+    function refresh(){
+      const valid=items.length>=2&&items.every((item,i)=>item.text.trim()&&(!mind||
+        (i===0?item.depth===0:item.depth>=1&&item.depth<=Math.min(4,items[i-1]!.depth+1))));
+      status.textContent=valid?'':L('至少填写两个节点，请检查层级和空白文字。','Enter at least two nodes and check levels and text.');
+      accept.disabled=!valid;
+      preview.classList.toggle('tree',mind);
+      preview.replaceChildren(...items.map((item,i)=>{
+        const card=element('span','',item.text);card.dataset.shape=item.shape;
+        if(mind)card.style.marginInlineStart=item.depth*28+'px';
+        if(i)card.dataset.connector=mind?'↳':'→';return card;
+      }));
+    }
+    function paint(index=0){
+      list.replaceChildren(...items.map((item,i)=>{
+        const row=element('div');
+        row.style.paddingInlineStart=item.depth*12+'px';
+        const text=element('input');text.value=item.text;text.maxLength=120;
+        text.setAttribute('aria-label',L('节点文字 ','Node text ')+(i+1));text.onchange=text.oninput=()=>{item.text=text.value;refresh()};
+        row.append(text);
+        if(flow){
+          const shape=element('select');shape.setAttribute('aria-label',L('形状 ','Shape ')+(i+1));
+          for(const [value,label] of [['rect',L('处理','Process')],['diamond',L('判断','Decision')],['ellipse',L('起止','Terminator')],['roundRect',L('圆角矩形','Rounded rectangle')]] as const)
+            shape.add(new Option(label,value));
+          shape.value=item.shape;shape.onchange=()=>{item.shape=shape.value;refresh()};row.append(shape);
+        }
+        const reorder=(delta:number)=>{items.splice(i,1);items.splice(i+delta,0,item);paint(i+delta)};
+        if(mind)row.append(btn(L('提升','Promote'),()=>{item.depth--;paint(i)},item.depth<2),
+          btn(L('降低','Demote'),()=>{item.depth++;paint(i)},!i||item.depth>=Math.min(4,items[i-1]!.depth+1)));
+        row.append(btn('↑',()=>reorder(-1),i<=(mind?1:0)),btn('↓',()=>reorder(1),i===items.length-1||mind&&!i),
+          btn(L('删除','Remove'),()=>{items.splice(i,1);paint(Math.max(0,i-1))},mind&&!i||items.length<=2));
+        return row;
+      }));
+      refresh();
+      list.querySelectorAll('input')[index]?.focus();
+    }
+    const add=btn(L('添加节点','Add node'),()=>{
+      if(items.length>=18)return;
+      items.push({text:'',depth:mind?1:0,shape:flow?'rect':'roundRect'});paint(items.length-1);
+    });
+    actions.append(add,btn(L('取消','Cancel'),()=>dialog.close()),accept);
+    form.append(element('h2','',tools.label(name)),preview,list,status,actions);dialog.append(form);
+    form.onsubmit=event=>{
+      event.preventDefault();if(accept.disabled)return;
+      accept.disabled=true;
+      tools.app.act(async()=>{
+        try{
+          await tools.dispatch({...drawing?{kind:'word.editLocalDiagram',drawingId:drawing.drawingId}:
+            {kind:'word.insertDiagram',afterParagraphId},layout,items:structuredClone(items)});
+          dialog.close();
+        }finally{accept.disabled=false}
+      });
+    };
+    dialog.onclose=()=>{dialog.remove();if(anchor.isConnected)anchor.focus({preventScroll:true})};
+    document.body.append(dialog);dialog.showModal();paint();
+  },{disabled});
 }

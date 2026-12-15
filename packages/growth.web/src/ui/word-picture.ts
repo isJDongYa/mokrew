@@ -735,3 +735,57 @@ export function mountWordDrawingControls(frame: HTMLElement, surface: HTMLElemen
     }, clearTarget);
   }
 }
+
+export function clipWordPaper(root:HTMLElement,life:AbortSignal,tools:import('./office-ribbon.js').OfficeTools,target:Fields) {
+  const controller=new AbortController(),{signal}=controller;
+  const cancel=()=>controller.abort();
+  const box=document.createElement('div');box.className='word-clip-box';
+  let selected:{paper:HTMLElement;x:number;y:number}|undefined;
+  root.dataset.wordClipping='';
+  life.addEventListener('abort',cancel,{once:true});
+  signal.addEventListener('abort',()=>{
+    delete root.dataset.wordClipping;box.remove();life.removeEventListener('abort',cancel);
+  });
+  window.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){e.stopImmediatePropagation();e.preventDefault();cancel()}
+  },{capture:true,signal});
+  window.addEventListener('pointerdown',e=>{
+    const paper=e.target instanceof Element&&e.target.closest<HTMLElement>('.office-page[data-word-section]');
+    if(!paper||!root.contains(paper)||e.button){cancel();return}
+    e.stopImmediatePropagation();e.preventDefault();
+    selected={paper,x:e.clientX,y:e.clientY};
+    document.body.append(box);
+  },{capture:true,signal});
+  function move(e:PointerEvent){
+    if(!selected)return;
+    e.stopImmediatePropagation();e.preventDefault();
+    const {paper,x,y}=selected;
+    const r=paper.getBoundingClientRect(),body=root.getBoundingClientRect();
+    const left=Math.max(body.left,r.left,Math.min(x,e.clientX)),top=Math.max(body.top,r.top,Math.min(y,e.clientY));
+    const right=Math.min(body.right,r.right,Math.max(x,e.clientX)),bottom=Math.min(body.bottom,r.bottom,Math.max(y,e.clientY));
+    Object.assign(box.style,{left:left+'px',top:top+'px',width:right-left+'px',height:bottom-top+'px'});
+    return [left,top,right,bottom] as const;
+  }
+  window.addEventListener('pointermove',move,{capture:true,signal});
+  window.addEventListener('pointercancel',cancel,{signal});
+  window.addEventListener('blur',cancel,{signal});
+  window.addEventListener('pointerup',e=>{
+    const rect=move(e);
+    if(!rect||!selected)return;
+    const {paper}=selected;
+    cancel();
+    const width=rect[2]-rect[0],height=rect[3]-rect[1];
+    if(width<4||height<4)return;
+    tools.app.act(async()=>{
+      paper.dataset.wordClip=JSON.stringify(rect);
+      try{
+        await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())));
+        if(life.aborted||!paper.isConnected)return;
+        const base64=await window.mokrew!.wordClip!();
+        const scale=Math.min(.75,380/width,480/height);
+        if(!life.aborted&&paper.isConnected)await tools.dispatch({kind:'word.insertImage',...target,fileName:'Screenshot.png',
+          mimeType:'image/png',base64,width:width*scale,height:height*scale});
+      }finally{delete paper.dataset.wordClip}
+    });
+  },{capture:true,signal});
+}

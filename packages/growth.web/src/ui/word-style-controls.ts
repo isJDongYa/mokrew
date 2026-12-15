@@ -1,3 +1,4 @@
+import {button,element} from './dom.js';
 import { object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTools } from './office-ribbon.js';
 import { alignments } from './office-workbench.js';
@@ -132,4 +133,67 @@ function styleUpdate(style: Fields, fields: readonly OfficeField[], values: Reco
   if (Object.keys(runFormat).length) command.runFormat = runFormat;
   if (Object.keys(paragraphFormat).length) command.paragraphFormat = paragraphFormat;
   return command;
+}
+
+// Templates change paragraph style definitions. Direct formatting is never flattened.
+export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
+  const styles=records(object(word.styleSheet).styles??word.styles).filter(style=>style.type==='paragraph');
+  const ids=['Normal','Title','Heading1','Heading2'];
+  const aliases=[['normal','正文'],['title','标题','文档标题'],['heading1','标题1','一级标题'],['heading2','标题2','二级标题']];
+  const normalized=(value:unknown)=>stringValue(value).toLowerCase().replace(/\s+/gu,'');
+  const targets=aliases.map(names=>styles.find(style=>names.includes(normalized(style.id))||names.includes(normalized(style.name))));
+  const key=tools.app.storage(':word:style-set');
+  const presets:[Caption,string,number[],string[]][]=[
+    [['简洁','Simple'],'#23538c',[11,24,18,15],['一级标题','二级标题']],
+    [['中文标题','Chinese headings'],'#374357',[12,22,16,14],['一、标题','（一）标题']],
+    [['分级标题','Numbered headings'],'#008078',[11,22,17,14],['1. 标题','1.1. 标题']],
+    [['通用办公','Office'],'#305496',[12,22,16,14],['一级标题','二级标题']],
+    [['行政公文','Official document'],'#222222',[16,22,16,16],['一、标题','（一）标题']],
+    [['论文','Thesis'],'#141414',[12,18,15,14],['1. 标题','1.1. 标题']],
+  ];
+  const keys=['fontSize','fontFamily','color','bold','italic'];
+  const clean=(value:unknown)=>Object.fromEntries(Object.entries(object(value)).filter(([k,v])=>
+    keys.includes(k) && (typeof v==='string'||typeof v==='number'||typeof v==='boolean')));
+  const open=(anchor:HTMLElement)=>{
+    const panel=element('div','menu word-style-sets');
+    panel.setAttribute('aria-label',tools.label(['样式集','Style sets']));
+    const grid=element('div','word-set-grid');
+    panel.append(grid);
+    const apply=(formats:Fields[])=>tools.app.act(async()=>{
+      const commands=formats.flatMap((runFormat,i)=>{
+        if(!Object.keys(runFormat).length)return [];
+        const existing=targets[i];
+        return [{kind:existing?'word.updateStyle':'word.createStyle',styleId:existing?.id??ids[i],
+          ...(existing?{}:{name:ids[i],styleType:'paragraph',quickFormat:true}),runFormat}];
+      });
+      if(!commands.length)return;
+      tools.app.popups.close();
+      await tools.dispatch({kind:'document.batch',commands});
+    });
+    for(const [name,color,sizes,examples] of presets){
+      const formats=sizes.map((fontSize,i)=>({fontSize,...(i?{bold:true,color}:{}),
+        ...(name[0]==='行政公文'?{fontFamily:i?'黑体':'仿宋'}:name[0]==='论文'?{fontFamily:'宋体'}:{})}));
+      const tile=button(tools.label(name),()=>apply(formats));
+      tile.replaceChildren();
+      [tools.label(['文档标题','Document title']),...examples].forEach((value,i)=>{
+        const span=element('span','',value);
+        span.style.fontSize=Math.min(19,sizes[i+1]!*.85)+'px';span.style.color=color;tile.append(span);
+      });
+      tile.append(element('small','',tools.label(name)));
+      grid.append(tile);
+    }
+    const mine=button(tools.label(['我的样式集','My style set']),()=>{
+      const stored=JSON.parse(localStorage.getItem(key)??'[]');
+      if(Array.isArray(stored))apply(stored.slice(0,4).map(clean));
+    });
+    mine.disabled=!localStorage.getItem(key);
+    const save=button(tools.label(['保存此文档为我的样式集','Save this document as my style set']),()=>{
+      localStorage.setItem(key,JSON.stringify(targets.map(style=>clean(style?.runFormat))));
+      mine.disabled=false;mine.focus();
+    });
+    save.disabled=!targets.some(style=>Object.keys(clean(style?.runFormat)).length);
+    panel.append(mine,save);
+    tools.app.popups.open(anchor,panel,true,false,'bottom');
+  };
+  return tools.action(['样式集','Style sets'],'layout-grid',open,{disabled});
 }

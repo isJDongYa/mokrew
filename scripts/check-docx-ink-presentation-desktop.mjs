@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,8 +62,9 @@ export async function checkDocxInkPresentation(context) {
   }
   await openRibbon('视图');
   await verifyOrder();
-  await hit('open Draw tab', '[role=tab][aria-label="绘图"]');
-  await hit('show real pen surface', '.document-ribbon button[aria-label="画笔"]');
+    await hit('Open command tab','[data-office-tab="review"]');
+    await clickWordRibbon(context,'button[aria-label="画笔"]');
+  await hit('show real pen surface', '.document-ribbon button[aria-label="插入墨迹"]');
   await until(() => evaluate(`Boolean(${ui(pen + ' svg')} && !${ui(pen)}.getAnimations().some(animation => animation.playState === 'running'))`), 'the drawable surface has finished opening');
   const origin = await evaluate(`(() => {
     const canvas = ${ui(pen + ' svg')};

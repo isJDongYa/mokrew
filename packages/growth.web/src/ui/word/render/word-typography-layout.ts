@@ -31,13 +31,36 @@ export function scaleWordText(span:HTMLElement,percent:number) {
   }
 }
 
+export function fitWordText(span:HTMLElement,width:number,group:string) {
+  if(!(width>0)||!span.textContent||/[\t\r\n]/u.test(span.textContent))return;
+  const part=element('span','word-scaled-text');
+  part.dataset.wordScale='100';
+  part.dataset.fitWidth=String(width);
+  if(group)part.dataset.fitGroup=group;
+  Object.assign(part.style,{display:'inline-block',whiteSpace:'pre',textIndent:'0',textDecoration:'inherit'});
+  part.append(...Array.from(span.childNodes));
+  span.append(part);
+}
+
 export function measureScaledWordText(nodes:HTMLElement[]){
+  // A fitText id spans adjacent differently formatted runs in the same paragraph.
+  // Measure the untransformed advances once and give every member the same scale.
+  let group:{id:string;parent:Element|null;width:number;target:number}|undefined;
   const chunks=nodes.map(node=>{
-    const style=getComputedStyle(node);
-    return {node,rtl:style.direction==='rtl',advance:parseFloat(style.width)*(Number(node.dataset.wordScale)/100-1)};
+    const style=getComputedStyle(node),width=parseFloat(style.width);
+    const id=node.dataset.fitGroup??'',target=Number(node.dataset.fitWidth)*4/3;
+    if(target>0){
+      const parent=node.closest('p');
+      if(!id||group?.id!==id||group.parent!==parent||group.target!==target)group={id,parent,width:0,target};
+      group.width+=width;
+    }else group=undefined;
+    return {node,rtl:style.direction==='rtl',width,group};
   });
-  for(const {node,rtl,advance} of chunks){
+  for(const {node,rtl,width,group} of chunks){
+    const ratio=group&&group.width>0?group.target/group.width:Number(node.dataset.wordScale)/100;
+    const advance=width*(ratio-1);
     if(!Number.isFinite(advance))continue;
+    if(group)node.style.transform='scaleX('+ratio+')';
     node.style.transformOrigin=rtl?'right center':'left center';
     node.style.marginInlineEnd=advance+'px';
   }

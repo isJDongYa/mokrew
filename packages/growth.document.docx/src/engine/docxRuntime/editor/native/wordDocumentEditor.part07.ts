@@ -272,6 +272,15 @@ function patchSectionLayout(context, command) {
         section = wordElement(context, 'sectPr');
         context.body.children.push(section);
     }
+    if (command.textDirection !== undefined) {
+        if (!['lrTb','tbRl','tbRlV','btLr','tbLrV'].includes(command.textDirection)) throw new Error('Invalid DOCX section text direction');
+        let flow = directWordChild(section,'textDirection');
+        if (!flow) {
+            flow = wordElement(context,'textDirection');
+            insertWordPropertyChild(context,section,flow);
+        }
+        setOoxmlAttribute(flow,wordName(context,'val'),command.textDirection);
+    }
     if (command.noteNumbering !== undefined) {
         const {noteType,position,format,start,restart} = command.noteNumbering;
         const foot = noteType === 'footnote';

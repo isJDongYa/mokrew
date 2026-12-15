@@ -105,6 +105,7 @@ const nativeCommands = new Set([
   'word.refreshDiagramDrawing',
   'word.changeDiagramLevel',
   'word.insertDiagramNode',
+  'word.insertDiagram','word.editLocalDiagram',
   'word.setImageProperties',
   'word.insertInk',
   'word.updateInk',

@@ -341,6 +341,36 @@ test('DOCX column-relative and line-relative units round trip and clear when swi
   assert.equal(f.lineSpacing,20);
 });
 
+test('DOCX toolbar font sizes retain half points up to 1638 without widening the range',()=>{
+  const s=documentSession();
+  const change=fontSize=>s.apply({kind:'word.setRunFormat',paragraphId:move.startParagraphId,startOffset:1,endOffset:2,format:{fontSize}});
+  for(const size of [1,5.5,10.5,96,400.5,1630,1638]){
+    change(size);
+    const chars=reload(s).blocks[0].runs.flatMap(r=>Array.from(r.text,()=>r.fontSize));
+    assert.equal(chars[1],size);
+    assert.notEqual(chars[0],size);
+    assert.notEqual(chars[2],size);
+  }
+  for(const size of [0,1638.5])assert.throws(()=>change(size));
+});
+
+test('DOCX character indents retain signed and logical sides and clear stale point values',()=>{
+  const s=documentSession();
+  const set=paragraphFormat=>s.apply({kind:'word.setParagraphFormat',paragraphId:move.startParagraphId,paragraphFormat});
+  set({leftIndent:22,rightIndent:10});
+  set({leftIndent:null,leftChars:1,rightIndent:null,rightChars:-0.5});
+  let f=reload(s).blocks[0].paragraphFormat;
+  assert.deepEqual([f.leftChars,f.leftIndent,f.rightChars,f.rightIndent],[1,undefined,-0.5,undefined]);
+  set({bidi:true,startChars:1.25,endChars:-0.75});
+  f=reload(s).blocks[0].paragraphFormat;
+  assert.deepEqual([f.startChars,f.endChars,f.rightChars],[1.25,-0.75,-0.5]);
+  set({startIndent:18,leftIndent:6});
+  f=reload(s).blocks[0].paragraphFormat;
+  assert.deepEqual([f.startIndent,f.startChars,f.endChars,f.leftIndent,f.leftChars],[18,undefined,-0.75,6,undefined]);
+  for (const invalid of [{firstLineChars:-1},{spaceBeforeLines:-1},{leftChars:-1600}])
+    assert.throws(()=>set(invalid),/relative paragraph measurement/);
+});
+
 test('DOCX stale replacement aborts the complete edit and keeps the original text',()=>{
   const s=documentSession(),before=textOf(s.ast().word);
   const ranges=[{paragraphId:move.startParagraphId,startOffset:1,endOffset:3,expected:'中国'},
@@ -379,4 +409,168 @@ test('DOCX shape edits preserve sibling transforms and positions in native group
   assert.throws(()=>op('distributeX',drawingIds.slice(0,2)));
   assert.throws(()=>op('clockwise',['foreign']));
   assert.match(strFromU8(unzipSync(s.serialize())['word/document.xml']),/rot="5400000"/u);
+});
+
+test('DOCX paragraph sorting preserves the first row, stable date ties, invalid dates and formatting',()=>{
+  const values=['Date','2026-02-29','2024/02/29','2025年3月1日','2024-2-29','2026-14-01'];
+  const body=values.map((value,i)=>'<w:p w14:paraId="3000000'+i+'"><w:r>'+
+    (i===2?'<w:rPr><w:i/></w:rPr>':'')+'<w:t>'+value+'</w:t></w:r></w:p>').join('');
+  const s=open('dates.docx',documentBytes(body));
+  const rows=()=>s.ast().word.blocks.slice(4);
+  const [first]=rows();
+  const ids=rows().map(p=>p.id);
+  s.apply({kind:'word.sortParagraphs',startParagraphId:first.id,endParagraphId:ids.at(-1),
+    headers:'first',order:'descending',dataType:'date'});
+  const sorted=[0,3,2,4,1,5];
+  assert.deepEqual(rows().map(p=>p.id),sorted.map(i=>ids[i]));
+  s.undo();
+  assert.deepEqual(rows().map(p=>p.id),ids);
+  s.redo();
+  const after=reload(s).blocks.slice(4);
+  assert.deepEqual(after.map(p=>p.text),sorted.map(i=>values[i]));
+  assert.equal(after[2].runs[0].italic,true);
+});
+
+test('DOCX pinyin and stroke sorting use different Chinese collation orders',()=>{
+  const body=['山','一','阿'].map((v,i)=>'<w:p w14:paraId="4000000'+i+'"><w:r><w:t>'+v+'</w:t></w:r></w:p>').join('');
+  for(const [dataType,expected] of [['pinyin',['阿','山','一']],['stroke',['一','山','阿']]]){
+    const s=open('collation.docx',documentBytes(body));
+    const blocks=s.ast().word.blocks;
+    s.apply({kind:'word.sortParagraphs',startParagraphId:blocks[4].id,endParagraphId:blocks.at(-1).id,
+      order:'ascending',dataType});
+    assert.deepEqual(textOf(reload(s)).slice(4),expected);
+  }
+});
+
+test('DOCX Chinese conversion spans adjacent formatted runs without widening the range',()=>{
+  const body='<w:p w14:paraId="50000001"><w:r><w:t>ABC鼠</w:t></w:r>'+
+    '<w:r><w:rPr><w:b/></w:rPr><w:t>标软件</w:t></w:r><w:r><w:t>变</w:t></w:r></w:p>';
+  for(const [unit,expected] of [['character','ABC鼠標軟件变'],['word','ABC滑鼠軟體变']]){
+    const s=open('conversion.docx',documentBytes(body));
+    const p=s.ast().word.blocks.at(-1);
+    s.apply({kind:'word.transformText',paragraphId:p.id,expected:p.text,action:'traditional',unit,startOffset:3,endOffset:7});
+    assert.equal(s.ast().word.blocks.at(-1).text,expected);
+    s.undo();
+    assert.equal(s.ast().word.blocks.at(-1).text,'ABC鼠标软件变');
+    s.redo();
+    const saved=reload(s).blocks.at(-1);
+    assert.equal(saved.text,expected);
+    assert.equal(saved.runs[1].bold,true);
+    assert.equal(saved.runs[1].text,expected.slice(4,7));
+  }
+});
+
+test('DOCX clears character shading independently of the run border and highlight',()=>{
+  const s=documentSession();
+  const paragraphId=s.ast().word.blocks[0].id;
+  const update=format=>s.apply({kind:'word.setRunFormat',paragraphId,startOffset:1,endOffset:3,format});
+  update({highlightName:'yellow',shading:{pattern:'clear',color:'#FFFFFF',fill:'#D9D9D9'},border:{style:'single',width:.5,space:0}});
+  update({shading:null});
+  s.undo();
+  assert.equal(s.ast().word.blocks[0].runs[1].shading.fill.toUpperCase(),'#D9D9D9');
+  s.redo();
+  const runs=reload(s).blocks[0].runs;
+  assert.equal(runs[1].text,'中国');
+  assert.equal(runs[1].bold,true);
+  assert.equal(runs[1].border.width,.5);
+  assert.equal(runs[1].highlightName,'yellow');
+  assert.equal(runs[1].shading,undefined);
+  assert.equal(runs[0].border,undefined);
+  assert.equal(runs[2].highlightName,undefined);
+});
+
+
+test('DOCX field sort uses all three keys without moving a header or reversing equal records',()=>{
+  const values=['Key|Count|Date','乙|10|2024-05-02','甲|3|2026-01-02','乙|10|2024-03-01','乙|10|2024-03-01','乙|3|2024-03-01'];
+  const extra=values.map((value,i)=>'<w:p w14:paraId="4210000'+i+'"><w:r>'+(i===4?'<w:rPr><w:i/></w:rPr>':'')+
+    '<w:t>'+value+'</w:t></w:r></w:p>').join('');
+  const session=open('three.docx',documentBytes(extra));
+  const source=session.ast().word.blocks.slice(4);
+  const command={kind:'word.sortParagraphs',startParagraphId:source[0].id,endParagraphId:source.at(-1).id,headers:'first',separator:'|',
+    keys:[{column:1,dataType:'pinyin',order:'ascending'},{column:2,dataType:'number',order:'descending'},
+      {column:3,dataType:'date',order:'ascending'}]};
+  assert.throws(()=>session.apply({...command,keys:[...command.keys,command.keys[0]]}));
+  session.apply(command);
+  const order=[0,2,3,4,1,5].map(i=>source[i].id);
+  assert.deepEqual(session.ast().word.blocks.slice(4).map(p=>p.id),order);
+  session.undo();assert.deepEqual(textOf(session.ast().word).slice(4),values);
+  session.redo();const saved=reload(session).blocks.slice(4);
+  assert.deepEqual(saved.map(p=>p.id),order);assert.equal(saved[3].runs[0].italic,true);
+});
+
+test('DOCX fitted widths share one group across different runs and survive effect edits',()=>{
+  const s=open('fit.docx',documentBytes('<w:p w14:paraId="42130000"><w:r><w:t>北站</w:t></w:r><w:r><w:rPr><w:i/></w:rPr><w:t>AB</w:t></w:r></w:p>'));
+  const paragraphId=s.ast().word.blocks.at(-1).id;
+  const patch=format=>s.apply({kind:'word.setRunFormat',paragraphId,startOffset:0,endOffset:4,format});
+  patch({fitWidth:44});
+  const effects={glyphGlow:true,glyphDepth:true,glyphShadow:true,glyphReflection:true,
+    glyphFill:{color:'#1266AA',endColor:'#332288',transparency:20},glyphOutline:{color:'#112233',width:.5,endColor:'#445566',transparency:30}};
+  patch(effects);
+  const xml=strFromU8(unzipSync(s.serialize())['word/document.xml']);
+  assert.equal([...xml.matchAll(/<w:fitText\b/gu)].length,2);
+  assert.match(xml,/<w14:gradFill>/u);assert.match(xml,/<w14:alpha w14:val="80000"/u);
+  const runs=reload(s).blocks.at(-1).runs;
+  assert.equal(runs[1].italic,true);assert.equal(runs[1].fitWidth,44);
+  assert.ok(runs[0].fitGroup);assert.equal(runs[0].fitGroup,runs[1].fitGroup);
+  assert.equal(runs[0].glyphOutline.transparency,30);assert.equal(runs[0].glyphFill.transparency,20);
+  for(const k of ['glyphShadow','glyphGlow','glyphDepth','glyphReflection'])assert.equal(runs[1][k],true,k);
+  assert.throws(()=>patch({glyphFill:{color:'#112233',transparency:101}}));
+  patch({fitWidth:null});assert.ok(reload(s).blocks.at(-1).runs.every(run=>run.fitWidth===undefined));
+  s.undo();assert.equal(reload(s).blocks.at(-1).runs[0].fitWidth,44);
+});
+
+test('DOCX tab stops and section writing direction keep paragraph, document and cell settings separate',()=>{
+  const s=documentSession(),word=s.ast().word,paragraphId=word.blocks[0].id;
+  const edit=defaultTabStop=>s.apply({kind:'word.setParagraphFormat',paragraphId,defaultTabStop,
+    paragraphFormat:{tabStops:[{position:105,alignment:'decimal',leader:'dot'}]}});
+  assert.throws(()=>edit(0));edit(44);assert.equal(s.ast().word.defaultTabStop,44);
+  s.undo();assert.equal(s.ast().word.defaultTabStop,36);s.redo();
+  s.apply({kind:'word.setSectionLayout',sectionId:word.sections[0].id,textDirection:'tbRl'});
+  let saved=reload(s);
+  assert.equal(saved.sections[0].pageLayout.textDirection,'tbRl');assert.equal(saved.defaultTabStop,44);
+  assert.equal(saved.blocks[0].paragraphFormat.tabStops[0].position,105);
+  assert.equal(saved.blocks[1].paragraphFormat.tabStops[0].position,36);
+  assert.ok(!saved.blocks[0].paragraphFormat.textDirection);
+  s.undo();saved=reload(s);assert.equal(saved.sections[0].pageLayout.textDirection,undefined);
+});
+
+test('DOCX locally authored diagrams retain semantic nodes, diagram relations and editable caches',()=>{
+  const session=documentSession(),afterParagraphId=session.ast().word.blocks[0].id;
+  const diagrams=word=>word.blocks.filter(block=>block.diagram);
+  const commands=['process','mind','flow'].map(layout=>({kind:'word.insertDiagram',layout,afterParagraphId,
+    items:['A','B','C'].map((text,i)=>({text,shape:layout==='flow'&&i===1?'diamond':'roundRect',depth:layout==='mind'&&i?1:0}))}));
+  session.apply({kind:'document.batch',commands});
+  session.undo();assert.equal(diagrams(session.ast().word).length,0);
+  session.redo();
+  const original=diagrams(reload(session));
+  assert.equal(original.length,3);
+  assert.equal(new Set(original.flatMap(block=>Object.values(block.diagram.parts))).size,15);
+  const flow=original.find(b=>b.name==='Mokrew flow');
+  assert.equal(flow.diagram.nodes.filter(node=>node.type==='node')[1].geometry,'diamond');
+  assert.ok(original.every(b=>b.diagram.cachedDrawing?.length>=3));
+  const reopened=open('edited.docx',session.serialize());
+  const edit={kind:'word.editLocalDiagram',layout:'flow',drawingId:flow.drawingId,items:commands[2].items.slice(0,2)};
+  assert.throws(()=>reopened.apply({...edit,layout:'mind'}));
+  reopened.apply(edit);
+  const result=diagrams(reload(reopened));
+  for(const d of result){
+    assert.equal(d.diagram.nodes.filter(n=>n.type==='node').length,d.name==='Mokrew flow'?2:3);
+    assert.deepEqual(d.diagram.parts,original.find(b=>b.name===d.name).diagram.parts);
+  }
+});
+
+test('DOCX table of figures can use a TC identifier and retain the filter on refresh',()=>{
+  const entries=['A','B'].map((letter,i)=>'<w:p w14:paraId="4214000'+i+'"><w:r><w:t>段落</w:t></w:r>'+
+    '<w:fldSimple w:instr="TC &quot;条目'+letter+'&quot; \\f '+letter+'"><w:r><w:t></w:t></w:r></w:fldSimple></w:p>').join('');
+  const s=open('entries.docx',documentBytes(entries)),blocks=s.ast().word.blocks;
+  const pagination={paragraphs:Object.fromEntries(blocks.map((b,i)=>[b.id,{label:String(i+1)}]))};
+  s.apply({kind:'word.insertHeadingContents',afterParagraphId:blocks[0].id,contentsOptions:{entryId:'B',hyperlinks:true},pagination});
+  const check=word=>{
+    const table=word.contentsTables[0];
+    assert.equal(table.headingOptions.entryId,'B');
+    const text=word.blocks.filter(b=>table.paragraphIds.includes(b.id)).map(b=>b.text).join('');
+    assert.match(text,/条目B/u);assert.doesNotMatch(text,/条目A/u);
+  };
+  check(reload(s));const tableId=s.ast().word.contentsTables[0].id;
+  s.apply({kind:'word.updateHeadingContents',tableId,scope:'all',pagination});check(reload(s));
 });
