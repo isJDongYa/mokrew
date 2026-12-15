@@ -1,7 +1,7 @@
 import { markdownPalette, palettes } from '@mokrew/workbench/theme/theme';
 import type { Theme } from '@mokrew/workbench/theme/theme';
 import { codeLanguageName } from './code-languages.js';
-import { element, icon, textButton } from './dom.js';
+import { button, element, icon, updateIconButton } from './dom.js';
 import { bindMarkdownAssets } from './markdown-assets.js';
 import type { MarkdownFile } from './markdown-assets.js';
 import { highlightMarkdownCode, markdownHtml } from './markdown-engine.js';
@@ -302,27 +302,22 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
       const name = language === 'text' ? app.tr('text') : codeLanguageName(language);
       label.append(icon(diagram ? 'workflow' : 'code-xml'), element('span', '', name));
       let copyTimer: number | undefined;
-      const copy = textButton(app.tr('copy'), () => app.act(async () => {
+      const copy = button(app.tr('copy'), () => app.act(async () => {
         await navigator.clipboard.writeText(source);
         if (disposed) return;
         if (copyTimer !== undefined) {
           window.clearTimeout(copyTimer);
           copyTimers.delete(copyTimer);
         }
-        setCopied(true);
+        updateIconButton(copy, app.tr('copied'), 'check');
         const timer = window.setTimeout(() => {
           copyTimers.delete(timer);
           copyTimer = undefined;
-          setCopied(false);
+          updateIconButton(copy, app.tr('copy'), 'copy');
         }, 1800);
         copyTimer = timer;
         copyTimers.add(timer);
       }), 'copy', 'markdown-code-copy');
-      function setCopied(copied: boolean) {
-        const caption = app.tr(copied ? 'copied' : 'copy');
-        copy.setAttribute('aria-label', caption);
-        copy.replaceChildren(icon(copied ? 'check' : 'copy'), caption);
-      }
       meta.append(label, copy);
       pre.replaceWith(block);
       block.append(meta, pre);

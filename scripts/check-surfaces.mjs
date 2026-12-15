@@ -912,14 +912,16 @@ try {
     return [block.querySelector('.markdown-code-label').textContent, keyword.textContent, getComputedStyle(keyword).color, getComputedStyle(literal).color,
       copy.textContent, copy.getAttribute('aria-label'), getComputedStyle(copy.querySelector('.icon')).maskImage.includes('/copy.svg'),
       meta.top >= block.getBoundingClientRect().top && meta.bottom <= pre.top];
-  })()`), ['TypeScript', 'const', 'rgb(242, 165, 62)', 'rgb(141, 179, 127)', '复制', '复制', true, true]);
+  })()`), ['TypeScript', 'const', 'rgb(242, 165, 62)', 'rgb(141, 179, 127)', '', '复制', true, true]);
   const codeCopy = `${article}.querySelector('.markdown-code-block:has(.language-ts) .markdown-code-copy')`;
   await evaluate(codeCopy + '.click()');
   assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);
-  assert.equal(await evaluate(codeCopy + '.textContent'), '已复制');
+  assert.equal(await evaluate(codeCopy + '.textContent'), '');
+  assert.equal(await evaluate(`${codeCopy}.getAttribute('aria-label')`), '已复制');
   assert.equal(await evaluate(`getComputedStyle(${codeCopy}.querySelector('.icon')).maskImage.includes('/check.svg')`), true);
   await until(() => evaluate(`${codeCopy}.getAttribute('aria-label') === '复制'`), 'code copy icon returns after feedback');
-  assert.equal(await evaluate(codeCopy + '.textContent'), '复制');
+  assert.equal(await evaluate(codeCopy + '.textContent'), '');
+  assert.equal(await evaluate(`getComputedStyle(${codeCopy}.querySelector('.icon')).maskImage.includes('/copy.svg')`), true);
   await evaluate(`${article}.querySelector('.markdown-math-block').dispatchEvent(new MouseEvent('dblclick'))`);
   assert.equal(await evaluate('navigator.clipboard.readText()'), 'E = mc^2');
   await until(() => evaluate(`(() => {
@@ -2014,6 +2016,9 @@ try {
       paper.querySelectorAll('input[type=checkbox]:checked:disabled').length, paper.querySelectorAll('blockquote').length];
   })()`), ['"Sarasa UI SC"', 'flow-root', 'rgb(113, 67, 21)', '$price$', 1, 1, 1, 1]);
   await checkMarkdownContrast(reply);
+  assert.deepEqual(await evaluate(`[...${reply}.querySelectorAll('.markdown-code-copy')].map(control => [
+    control.textContent, control.getAttribute('aria-label'), Boolean(control.querySelector('.icon')),
+  ])`), [['', 'Copy', true], ['', 'Copy', true]], 'code and Mermaid blocks use icon-only copy buttons');
   await mockClipboard();
   await evaluate(`${reply}.querySelector('.markdown-code-block .markdown-code-copy').click()`);
   assert.equal(await evaluate('navigator.clipboard.readText()'), previewCode);

@@ -192,9 +192,6 @@
 .markdown-code-copy {
   --control-size: 28px;
   transition-property: background-color;
-  flex: none;
-  gap: 5px;
-  padding: 0 7px;
   border-radius: 4px;
   color: inherit;
 }
