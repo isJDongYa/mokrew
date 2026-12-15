@@ -37,11 +37,12 @@
 .markdown-content h4 { font-size: 1.05em }
 .markdown-content h5 { font-size: 1em; color: var(--markdown-secondary) }
 .markdown-content h6 { font-size: .94em; color: var(--markdown-secondary) }
-.markdown-renderer > h2:first-child { font-size: 1.455em }
-.markdown-renderer > h3:first-child { font-size: 1.34em }
+.markdown-content:not(.response) > .markdown-renderer > h2:first-child { font-size: 1.455em }
+.markdown-content:not(.response) > .markdown-renderer > h3:first-child { font-size: 1.34em }
 .markdown-heading { display: flex; align-items: baseline; gap: .5em }
 .markdown-heading-content { min-inline-size: 0 }
-.markdown-renderer > * + :is(h2, h3, h4)::before {
+.markdown-content:not(.response) > .markdown-renderer > * + :is(h2, h3, h4)::before,
+.response > .markdown-renderer > h2::before {
   content: "";
   flex: none;
   inline-size: 3px;
@@ -59,6 +60,28 @@
 .markdown-heading:hover > .markdown-heading-link,
 .markdown-content .markdown-heading-link:focus-visible { opacity: 1 }
 .markdown-heading:focus { outline: none }
+
+/* Replies keep the same heading scale whether they start with a title or a paragraph. */
+.markdown-content.response {
+  font-size: calc(var(--reading-font-size) + 1px);
+  line-height: 1.7;
+}
+.response :is(.markdown-table, .markdown-math-surface) { font-size: var(--reading-font-size) }
+.response .markdown-renderer > * + .markdown-heading { margin-block-start: var(--heading-gap) }
+.response h1.markdown-heading {
+  --heading-gap: 1.35em;
+  font-size: calc(20em / 14);
+  letter-spacing: 0;
+  padding-block-end: .3em;
+  border-block-end: 1px solid var(--markdown-border);
+}
+.response h2.markdown-heading { --heading-gap: 1.3em; font-size: calc(17em / 14) }
+.response h3.markdown-heading { --heading-gap: 1.2em; font-size: calc(15em / 14); font-weight: 650 }
+.response h4.markdown-heading { --heading-gap: 1.05em; font-size: 1em; font-weight: 600 }
+.response h5.markdown-heading { --heading-gap: .95em; font-size: 1em; font-weight: 500 }
+.response h6.markdown-heading { --heading-gap: .85em; font-size: 1em; font-weight: 500; color: var(--markdown-muted) }
+.response .markdown-heading strong { color: inherit; font-weight: inherit }
+
 .markdown-content p { text-wrap: pretty }
 .markdown-preview-content .markdown-subtitle {
   margin-block: .4em 1.48em;
@@ -270,6 +293,11 @@
 .markdown-content .task-list-item:has(> input:checked) { color: var(--markdown-secondary) }
 @container markdown (max-width: 475px) {
   .markdown-renderer > :is(h2, h3):first-child + p { text-wrap: balance }
+  .response .markdown-renderer > p:has(.markdown-math-inline),
+  .response .task-list-item { text-wrap: balance }
+  .response .task-list-item:has(> input[type=checkbox]:first-child) { padding-inline-start: 1.7em }
+  .response .task-list-item > input[type=checkbox]:first-child { margin-inline-start: -1.7em }
+  .response .task-list-item > code { word-break: keep-all }
   .markdown-table :is(th, td) { padding-inline: .42em }
   .markdown-table table { font-size: max(12px, .94em) }
   .markdown-diagram-frame { padding-inline: 3px }

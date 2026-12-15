@@ -64,8 +64,8 @@ try {
   const liveReply = ['**Visible while streaming**', '', '```ts', previewCode, '```'].join('\n');
   const conversationReply = [
     '### Review complete', '', '[TOC]', '', '> The workspace changes are ready to record.', '',
-    '| Area | Result |', '| --- | --- |', '| Documents | Checked |', '',
-    '- [x] Checked the workbench', '', 'Inline $a^2$ and literal `$price$`.', '',
+    '## Results', '', '| Area | Result |', '| --- | --- |', '| Documents | Checked |', '',
+    '### Verification', '', '- [x] Checked the workbench', '', 'Inline $a^2$ and literal `$price$`.', '',
     ...inlineExtensions,
     '```ts', previewCode, '```', '', '```mermaid', 'flowchart LR', '  draft_text[Draft] --> review_text[Review]', '```', '',
     '#### Next step', '', 'Verify the saved changes.',
@@ -1990,10 +1990,15 @@ try {
     const reading = reply.getBoundingClientRect();
     return messages.width <= 1000 && Math.abs((messages.left + messages.right) - (composer.left + composer.right)) < 2
       && Math.abs(reading.left - messages.left) < 1 && Math.abs(reading.right - messages.right) < 1
-      && getComputedStyle(reply).fontSize === '13px'
+      && getComputedStyle(reply).fontSize === '14px'
       && Boolean(reply.querySelector('table'));
   })()`), 'Markdown spans the conversation column');
   const reply = `document.querySelector('.messages .chat-markdown-body.response')`;
+  assert.deepEqual(await evaluate(`[...${reply}.querySelectorAll('.markdown-renderer > .markdown-heading')].map(heading => [
+    heading.tagName, getComputedStyle(heading).fontSize, getComputedStyle(heading, '::before').content !== 'none',
+  ])`), [
+    ['H3', '15px', false], ['H2', '17px', true], ['H3', '15px', false], ['H4', '14px', false],
+  ], 'reply headings keep their size at the start and only level two has a marker');
   assert.ok(await rendersInlineExtensions(reply), 'the Agent reply renders HTML, superscripts, and subscripts');
   await until(() => evaluate(`(() => {
     const diagram = ${reply}?.querySelector('.markdown-diagram');
