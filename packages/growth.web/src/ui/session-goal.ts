@@ -1,7 +1,7 @@
 import type { GoalCheck, Session } from '@mokrew/contracts/schema';
 import { goalCheckLabel, goalStateLabel } from '@mokrew/workbench/session-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { describeTool } from './conversation-tools.js';
+import { goalCheckLog } from '@mokrew/workbench/tool-ui';
 import { button, element, icon } from './dom.js';
 import type { Workbench } from './web.js';
 
@@ -194,31 +194,16 @@ export function createGoalBar(app: Workbench, id: string | undefined, focusMessa
 
 function checkLog(app: Workbench, session: Session, check: GoalCheck) {
   const log = element('div', 'conversation-goal-log');
-  for (const { item, evidence } of check.result?.skipped ?? []) {
+  for (const { glyph, text, statusText } of goalCheckLog(app.state, session, check, (key, values) => app.tr(key, values), app.language)) {
+    if (!glyph) {
+      log.append(element('span', 'muted', text));
+      continue;
+    }
     const entry = element('div', 'conversation-goal-entry');
-    entry.append(icon('file-search'), element('span', '', item + ' · ' + evidence));
+    entry.append(icon(glyph), element('span', '', text));
+    if (statusText) entry.append(element('span', 'muted', statusText));
     log.append(entry);
   }
-  const seen = new Set<string>();
-  for (const step of check.steps ?? []) {
-    if (step.kind !== 'assistant') continue;
-    for (const call of step.tools) {
-      if (call.name === 'goal_check_result') continue;
-      const parent = call.name === 'goal_read_parent_turns';
-      const { title, target, statusText } = describeTool(app, session, call);
-      const name = parent ? app.tr('goalReadTurn') : target && call.name !== 'terminal_run' ? title + ' · ' + target : title;
-      const key = name + ' ' + statusText;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const entry = element('div', 'conversation-goal-entry');
-      entry.append(icon(parent ? 'messages-square' : call.name === 'terminal_run' ? 'terminal' : 'file-text'),
-        element('span', '', name), element('span', 'muted', statusText));
-      log.append(entry);
-    }
-  }
-  if (check.usage?.total !== undefined) log.append(element('span', 'muted', app.tr('goalUsage') + ' · ' + check.usage.total.toLocaleString(app.language)));
-  const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
-  if (missing) log.append(element('span', 'muted', app.tr('providerUnreported') + ' · ' + missing));
   return log;
 }
 

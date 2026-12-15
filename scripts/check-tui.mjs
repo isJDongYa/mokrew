@@ -50,7 +50,7 @@ provider.listen(0, '127.0.0.1');
 await once(provider, 'listening');
 
 const env = { ...process.env, MOKREW_DATA_DIR: data, MOKREW_SURFACE_DIR: join(root, 'surface'),
-  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', TERM_PROGRAM: '' };
+  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', TERM_PROGRAM: '', COLORTERM: 'truecolor' };
 let terminal;
 let screen;
 let exit;
@@ -183,6 +183,8 @@ try {
   await wait('同意并记住', 'F5 reopens the pending approval');
   click('同意并记住');
   await wait('Complete answer', 'The reply is visible before the final event');
+  const streamed = screen.lines().findIndex(line => line.includes('Complete answer'));
+  const streamCell = screen.cell(screen.lines()[streamed].indexOf('Complete answer'), streamed);
   assert.ok(!screen.text().includes(answer));
   const queued = await runtime.dispatch('message.send', { session: created.id, text: 'Queued follow-up' });
   assert.equal(queued.state, 'queued');
@@ -194,13 +196,42 @@ try {
   assert.ok(!screen.text().includes('排队消息 1'));
   assert.equal(readFileSync(join(workspace, 'ok.txt'), 'utf8'), 'Approved');
   assert.match(screen.lines()[1], /─{8,}/u);
+  const startColumn = text => {
+    const line = screen.lines().find(line => line.includes(text));
+    assert.ok(line, 'Missing transcript text: ' + text);
+    return line.indexOf(text);
+  };
+  const left = startColumn('─'.repeat(8));
+  const right = left + screen.lines()[1].trim().length;
   assert.ok(screen.lines()[2].includes('Write a fixture +-'), 'The transcript starts immediately below its separator');
+  for (const message of ['Write a fixture +-', 'Queued follow-up']) {
+    assert.equal(startColumn(message) + message.length, right - 1, 'User messages share a right edge with one cell of padding');
+  }
+  const replyColumn = left + 2;
+  assert.equal(startColumn('Intermediate narration'), replyColumn, 'Assistant messages have their own inset');
+  assert.equal(startColumn('Queue drained.'), replyColumn);
+  const cell = (text, column) => screen.cell(column, screen.lines().findIndex(line => line.includes(text)));
+  const bubble = cell('Intermediate narration', replyColumn).getBgColor();
+  assert.equal(streamCell.getBgColor(), bubble, 'Streaming and settled replies share their bubble style');
+  const background = cell('Queue drained.', left - 1).getBgColor();
+  if (!cell('Queue drained.', replyColumn).isBgDefault()) {
+    assert.notEqual(bubble, background, 'The assistant bubble stands out from the timeline');
+    assert.equal(cell('Queue drained.', left).getBgColor(), bubble, 'Bubble padding has the same fill as its text');
+    assert.notEqual(cell('Write a fixture +-', right - 2).getBgColor(), bubble, 'User and assistant fills differ');
+  }
   assert.ok(!screen.text().split('\n').some(line => line.trim() === '对话'));
   assert.ok(!screen.text().includes('正在生成回复'));
   assert.ok(screen.text().includes('Intermediate narration'));
   await screen.wait(frame => frame.split('\n').some(line => line.includes('▸') && line.includes('ok.txt')), 'Tool details are collapsed');
+  const checkmark = cell('▸ ✓', left + 2).getFgColor();
   click('ok.txt');
   await screen.wait(frame => frame.split('\n').some(line => line.includes('▾') && line.includes('ok.txt')), 'Tool details open in the same timeline');
+  assert.equal(startColumn('▾ ✓'), left, 'Expanded tools show their outcome on the reply side');
+  assert.equal(cell('▾ ✓', left + 2).getFgColor(), checkmark, 'Focusing a disclosure preserves the tool status color');
+  assert.ok(screen.lines().some(line => line.startsWith(' '.repeat(left + 2) + '│ ')), 'Tool output has a rail');
+  if (!cell('Queue drained.', replyColumn).isBgDefault()) {
+    assert.notEqual(cell('│ ', left + 4).getBgColor(), bubble, 'Tool output does not look like a reply');
+  }
 
   terminal.write('\x1bOQ');
   await wait('✓ 会话');
@@ -216,6 +247,13 @@ try {
   assert.match(heading(), pager);
   assert.ok(!heading().includes('回到最新'));
   terminal.write('\x1b[6;2~');
+  await wait('↔ 2/3');
+  const codePage = () => screen.lines().find(line => /^\s*\d{60,}\s*$/u.test(line))?.trim();
+  assert.equal(codePage(), '0123456789'.repeat(10), 'The second code page starts after the bubble inset');
+  terminal.write('\x1b[6;2~');
+  await wait('↔ 3/3');
+  assert.equal(codePage(), '0123456789'.repeat(7), 'The last page includes all remaining columns');
+  terminal.write('\x1b[5;2~');
   await wait('↔ 2/3');
   terminal.write('\x1b[5;2~');
   await wait('↔ 1/3');
@@ -270,13 +308,48 @@ try {
   runtime.store.write(next => {
     const session = next.sessions.find(item => item.id === history.id);
     session.goal = { id: 'history-goal', objective: 'Review historic output', status: 'complete' };
+    const last = session.turns.at(-1);
+    last.steps.unshift({ kind: 'supplement', input: { ...last.input, requestId: 'extra', text: 'Added detail' } });
+    last.input = { ...last.input, directive: 'goal', text: last.input.text + '\n**原文**',
+      references: [{ kind: 'resource', id: 'brief', name: 'brief.md' }] };
+    const tool = (id, name) => ({ id, name, input: {}, state: 'done', result: { ok: true } });
     session.turns.at(-1).goalCheck = { status: 'complete', sessionId: 'history-check', turnId: 'check',
-      result: { outcome: 'complete', evidence: ['Verified historic reply.'], gaps: [] } };
+      result: { outcome: 'complete', evidence: ['Verified historic reply.'], gaps: [] }, usage: { total: 264 },
+      steps: [
+        { kind: 'assistant', text: 'Internal checker narration', tools: [tool('read', 'goal_read_parent_turns')] },
+        { kind: 'assistant', text: '', tools: [tool('again', 'goal_read_parent_turns'), tool('verdict', 'goal_check_result')] },
+      ] };
   });
   await wait('Review historic output');
+  assert.equal(startColumn('**原文**'), startColumn('Archived prompt 39'), 'Multiline prompts keep a common left edge and literal formatting');
+  assert.equal(startColumn('Added detail') + 'Added detail'.length, right - 1, 'Supplemental messages are right aligned');
+  assert.equal(startColumn('↳ brief.md') + '↳ brief.md'.length, right, 'Attachments sit above the user message on the right');
+  assert.equal(screen.lines().find(line => line.trim() === '目标')?.indexOf('目标'), right - 4);
   click('目标检查');
   await wait('Verified historic reply.');
   assert.ok(screen.text().includes('Historic reply 39'), 'Expanded checks keep the associated reply on screen');
+  assert.ok(screen.text().includes('▾ ◎ 目标检查 · 已完成'));
+  assert.ok(screen.text().includes('│ • Verified historic reply.'), 'Evidence stays within the check');
+  const detailsOnly = () => {
+    assert.match(screen.text(), /检查记录/u);
+    assert.doesNotMatch(screen.text(), /Internal checker|goal_read_parent_turns|goal_check_result|读取会话轮次|目标检查用量/u);
+  };
+  detailsOnly();
+  click('检查记录');
+  await wait('返回详情');
+  assert.doesNotMatch(screen.text(), /Verified historic reply|Internal checker|goal_read_parent_turns|goal_check_result/u);
+  assert.equal(screen.text().match(/读取会话轮次 · 已完成/gu)?.length, 1, 'Repeated checks are summarized once');
+  assert.match(screen.text(), /目标检查用量 · 264/u);
+  click('返回详情');
+  await wait('Verified historic reply.');
+  detailsOnly();
+  click('检查记录');
+  await wait('返回详情');
+  click('目标检查 · 已完成');
+  await screen.wait(frame => !frame.includes('返回详情'), 'Collapse the check from its log');
+  click('目标检查 · 已完成');
+  await wait('Verified historic reply.');
+  detailsOnly();
   const seen = new Set();
   for (;;) {
     for (const [row] of screen.text().matchAll(/(?:Archived prompt|Historic reply) \d+/gu)) seen.add(row);
@@ -289,10 +362,54 @@ try {
   assert.equal(seen.size, 80, 'Paging after expansion must not skip a prompt or reply');
   click('回到最新');
   await wait('Verified historic reply.');
+  detailsOnly();
+
+  const updateCheck = (status, check) => runtime.store.write(next => {
+    const session = next.sessions.find(item => item.id === history.id);
+    session.goal.status = status;
+    session.turns.at(-1).goalCheck = { sessionId: 'history-check', ...check };
+  });
+  updateCheck('active', { turnId: 'retry', status: 'running' });
+  await wait('目标检查 · 检查中');
+  click('目标检查 · 检查中');
+  await wait('正在核对本轮结果和目标要求。');
+  assert.doesNotMatch(screen.text(), /Verified historic reply|检查记录/u);
+  updateCheck('blocked', { turnId: 'retry', status: 'failed' });
+  await wait('本轮检查未能得出结论，可以重新检查。');
+  assert.doesNotMatch(screen.text(), /正在核对|检查记录/u);
+  updateCheck('partial', { turnId: 'partial', status: 'complete',
+    result: { outcome: 'partial', evidence: ['Verified local copy.'], gaps: [],
+      skipped: [{ item: 'Remote copy', reason: 'Drive missing', evidence: 'Mount unavailable' }] } });
+  await wait('目标检查 · 部分完成 · 已跳过 1 项');
+  click('目标检查 · 部分完成');
+  await wait('Remote copy · Drive missing');
+  assert.doesNotMatch(screen.text(), /Mount unavailable/u);
+  click('检查记录');
+  await wait('Remote copy · Mount unavailable');
+  assert.doesNotMatch(screen.text(), /Drive missing|Verified local copy/u);
+  click('返回详情');
+  await wait('Verified local copy.');
   click('Review historic output');
   await wait('编辑目标');
   terminal.write('\x1b');
   await screen.wait(frame => !frame.includes('编辑目标'), 'Close goal menu');
+
+  runtime.store.write(next => {
+    const last = next.sessions.find(item => item.id === history.id).turns.at(-1);
+    last.input = { ...last.input, source: { kind: 'goal' }, directive: undefined, references: [], text: 'Internal continuation prompt' };
+    last.steps = [{ kind: 'assistant', reasoning: 'Collapsed explanation', text: 'Reviewing files', tools: [
+      { id: 'read', name: 'file_read', input: { path: 'missing.txt' }, state: 'done', result: { ok: false, text: 'File not found' } },
+      { id: 'exit', name: 'terminal_run', input: { command: 'test -f missing.txt' }, state: 'done', result: { ok: true, value: { code: 1 } } },
+    ] }];
+  });
+  await wait('自动续跑');
+  assert.match(screen.text(), /── ↳ 自动续跑 ──/u, 'Automatic continuation is a divider, not a user message');
+  assert.doesNotMatch(screen.text(), /Internal continuation prompt|Collapsed explanation/u);
+  assert.match(screen.text(), /▸ × .*missing\.txt · 未完成\s*\n\s*▸ × .*退出 1/u, 'Failed calls stay grouped, including non-zero command exits');
+  click('思考过程');
+  await wait('│ Collapsed explanation');
+  click('思考过程');
+  await screen.wait(frame => !frame.includes('Collapsed explanation'), 'Reasoning collapses again');
 
   const candidate = await runtime.dispatch('session.new', { name: 'Archive candidate', workspace: project.id });
   const removable = await runtime.dispatch('session.new', { name: 'Archive removal' });
@@ -395,7 +512,7 @@ try {
   click('保存');
   await screen.wait(() => runtime.snapshot().providers.some(entry => entry.name === 'PTY provider' && entry.url === url), 'Provider saved by TUI');
   await stop();
-  console.log('TUI verified grouped archives with timestamps, language settings, paging, anchored controls, streamed replies, tool disclosure, approval, and provider editing.');
+  console.log('TUI verified grouped archives with timestamps, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
 } finally {
   release.resolve();
   if (terminal) try { terminal.kill() } catch {}

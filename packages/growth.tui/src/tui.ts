@@ -29,7 +29,7 @@ import { approvalCapability, describeTool } from '@mokrew/workbench/tool-ui';
 import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
-import { ConversationBody, clean } from './conversation.js';
+import { ConversationBody, clean, goalTone } from './conversation.js';
 import type { OutputSource } from './conversation.js';
 import { SettingsPage } from './settings.js';
 import type { Form, MenuSearch } from './settings.js';
@@ -93,23 +93,12 @@ class Tui {
   private exit?: () => void;
   private pending?: 'sending' | 'stopping';
   private checkingReferences = 0;
-  private statusText = '';
+  private status = '';
+  private statusTone: 'danger' | 'warning' | 'muted' = 'muted';
   private statusTimer?: ReturnType<typeof setTimeout>;
   private readonly diagnostics = new SessionDiagnosticView();
   private localAccount?: AccountStatus;
   private retryAttempt?: { session: string; turnId: string; requestId: string };
-  private get status() { return this.statusText }
-  private set status(message: string) {
-    clearTimeout(this.statusTimer);
-    this.statusText = diagnosticMessage(message);
-    if (this.statusText) {
-      this.statusTimer = setTimeout(() => {
-        this.statusText = '';
-        if (!this.stopped) this.surface.repaint();
-      }, diagnosticLifetimeMs);
-      this.statusTimer.unref();
-    }
-  }
   private approvalShown?: string;
   private mcpInputShown?: string;
   private nextLayer = 0;
@@ -152,7 +141,17 @@ class Tui {
       language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme });
   }
   language(): string { return this.appearance().language }
-  notify = (text: string): void => { this.status = text };
+  notify = (message: string, tone: 'danger' | 'warning' | 'muted' = 'muted'): void => {
+    clearTimeout(this.statusTimer);
+    this.status = diagnosticMessage(message);
+    this.statusTone = tone;
+    if (!this.status) return;
+    this.statusTimer = setTimeout(() => {
+      this.status = '';
+      if (!this.stopped) this.surface.repaint();
+    }, diagnosticLifetimeMs);
+    this.statusTimer.unref();
+  };
   call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
     this.client.call<T>(action, args, signal ?? this.lifetime.signal);
   async setLanguage(language: string): Promise<void> {
@@ -171,7 +170,7 @@ class Tui {
     try {
       const { page, session, workspace, folds, archiveFolds, positions, lang, theme } = this.preference;
       atomicWrite(this.path, JSON.stringify({ page, session, workspace, folds, archiveFolds, positions, lang, theme }));
-    } catch (error) { this.status = errorText(error); this.surface.repaint() }
+    } catch (error) { this.notify(errorText(error), 'danger'); this.surface.repaint() }
   }
   private pageState(id: string, follow = false): Pages {
     let pages = this.pages.get(id);
@@ -222,14 +221,14 @@ class Tui {
         this.dirtyDrafts.set(write.slot, write);
         this.drafts.set(write.slot, write.value);
       }
-    } catch { this.status = this.tr('draftRecoveryFailed') }
+    } catch { this.notify(this.tr('draftRecoveryFailed'), 'danger') }
   }
   private storeDrafts(): void {
     try {
       const file = this.path + '.drafts';
       if (this.unsynced.size) atomicWrite(file, JSON.stringify([...this.unsynced.values()]));
       else rmSync(file, { force: true });
-    } catch { this.status = this.tr('draftRecoveryFailed') }
+    } catch { this.notify(this.tr('draftRecoveryFailed'), 'danger') }
   }
   private retainDraft(write: DraftWrite): void {
     if (this.dirtyDrafts.get(write.slot)?.value !== write.value) return;
@@ -244,7 +243,7 @@ class Tui {
     }
   }
   private draftError(error: unknown): void {
-    this.status = connectionInterrupted(error) ? this.tr('disconnected') : errorText(error);
+    this.notify(connectionInterrupted(error) ? this.tr('disconnected') : errorText(error), 'danger');
     this.surface.repaint();
   }
   private setDraft(value: DraftInput, trackSubmission = true): void {
@@ -325,7 +324,7 @@ class Tui {
         { requestId: submission.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       if (value.pendingRequestId && result.submissionId !== submission.submissionId) {
         this.setDraft({ ...value, submission: undefined, pendingRequestId: undefined }, false);
-        this.status = this.tr('previousDraftAccepted');
+        this.notify(this.tr('previousDraftAccepted'));
         return;
       }
       this.drafts.delete(write.slot);
@@ -880,7 +879,7 @@ class Tui {
           state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, this.lifetime.signal);
         }
       } catch (error) {
-        if (stillOpen()) { this.closeLayers(); this.status = errorText(error); this.surface.repaint() }
+        if (stillOpen()) { this.closeLayers(); this.notify(errorText(error), 'danger'); this.surface.repaint() }
       } finally {
         if (id && !ready) await client.call('runtime.ssh.cancel', { id }, AbortSignal.timeout(1000)).catch(() => {});
       }
@@ -1260,10 +1259,11 @@ class Tui {
         use: () => this.textDialog(label, entries) }, label + ' ▾  ' + entries[0]);
     }
     if (goalVisible && session && goal) {
-      const label = this.tr(goalStateLabel(session)) + ' · ' + goal.objective.replace(/\s+/gu, ' ');
+      const state = goalStateLabel(session);
+      const label = this.tr(state) + ' · ' + goal.objective.replace(/\s+/gu, ' ');
       view.control(area.x, editorY - Number(chips) - 1, area.width, {
-        id: 'goal-controls', label, use: () => this.goalMenu(session), tone: 'accent',
-      }, '◎ ' + label + ' ▾');
+        id: 'goal-controls', label, use: () => this.goalMenu(session), marker: { text: '◎', tone: goalTone(state) },
+      }, view.fit(label, area.width - 4) + ' ▾');
     }
     const directiveLabel = '^goal · ' + this.tr('goal');
     const directiveWidth = directive ? Math.min(area.width, this.surface.textWidth(directiveLabel) + 4) : 0;
@@ -1327,7 +1327,8 @@ class Tui {
     const leading = (pages.leading ?? 0) % area.height;
     if (anchor !== undefined) pages.v = Math.floor((anchor + leading) / area.height);
     const regionId = 'timeline:' + session.id;
-    const range = view.page(regionId, area, viewport.length + leading, viewport.columns, pages, '', region => this.horizontal(region), 0);
+    const horizontal = this.surface.page(viewport.columns, viewport.textWidth, pages.h);
+    const range = view.page(regionId, area, viewport.length + leading, horizontal, pages, '', region => this.horizontal(region), 0);
     range.start = Math.max(0, Math.min(range.start - leading, viewport.length - area.height));
     range.end = Math.min(viewport.length, range.start + area.height);
     if (!pages.follow && !pages.anchor) pages.anchor = viewport.locate(range.start);
@@ -1348,10 +1349,23 @@ class Tui {
     const visible = viewport.slice(range.start, range.end);
     for (const [i, row] of visible.entries()) {
       const y = area.y + i;
-      const content = row.wide ? this.surface.columns(row.text, range.left, area.width) : row.text;
+      const { panel } = row;
+      const inset = !panel ? 0 : panel.kind === 'assistant' ? 2 : 4;
+      const x = area.x + inset;
+      const width = panel ? viewport.textWidth : area.width;
+      const tone = row.tone ?? (panel?.kind === 'detail' ? 'detail' : undefined);
+      if (panel?.kind === 'assistant') {
+        view.text(area.x, y, ' '.repeat(panel.width + 4), panel.width + 4, 'assistant');
+      } else if (panel) {
+        view.text(area.x, y, '  │', 3, 'muted');
+        if (panel.kind === 'detail') {
+          const fill = Math.min(width + 1, panel.width + 2);
+          view.text(x - 1, y, ' '.repeat(fill), fill, 'detail');
+        }
+      }
       if (row.disclosure || row.output) {
         const id = row.disclosure ?? row.output!.resource;
-        view.control(area.x, y, area.width, { id, label: content, tone: row.tone,
+        view.control(x, y, width, { id, label: row.text, tone, marker: row.marker,
           use: () => {
             if (row.output) return this.openOutput(session, row.output);
             pages.follow = false;
@@ -1359,8 +1373,11 @@ class Tui {
             this.body.toggle(session.id, id);
             this.remember();
           } });
-      } else if (row.markdown) view.markdown({ ...area, y, height: 1 }, row.markdown, row.wide ? range.left : 0, row.tone);
-      else view.text(area.x, y, content, area.width, row.tone);
+      } else if (row.rightWidth !== undefined) {
+        const text = tone === 'user' ? ' ' + row.text + ' '.repeat(row.rightWidth - this.surface.textWidth(row.text) - 1) : row.text;
+        view.text(area.x + area.width - row.rightWidth, y, text, row.rightWidth, tone);
+      } else if (row.markdown) view.markdown({ x, y, width, height: 1 }, row.markdown, row.wide ? range.left : 0, tone);
+      else view.text(x, y, row.wide ? this.surface.columns(row.text, range.left, width) : row.text, width, tone);
     }
   }
 
@@ -1416,12 +1433,19 @@ class Tui {
 
   private paint(frame: TuiFrame): void {
     const { columns, rows } = frame;
-    const theme = palettes[this.appearance().theme];
+    const mode = this.appearance().theme;
+    const theme = palettes[mode];
     const styles: ViewStyles = {
       normal: { fg: theme.text, bg: theme.background }, muted: { fg: theme.muted, bg: theme.background },
       accent: { fg: theme.accent, bg: theme.background }, danger: { fg: theme.danger, bg: theme.background },
       focus: { fg: theme.background, bg: theme.accent },
       input: { fg: theme.text, bg: theme.subtle },
+      user: { fg: '#ffffff', bg: '#000000' },
+      assistant: { fg: theme.text, bg: mode === 'dark' ? '#414141' : '#f6f8fa' },
+      secondary: { fg: mode === 'dark' ? '#b4b7bb' : '#50555d', bg: theme.background },
+      detail: { fg: theme.text, bg: mode === 'dark' ? theme.subtle : theme.surface },
+      success: { fg: theme.success, bg: theme.background }, warning: { fg: theme.warning, bg: theme.background },
+      info: { fg: theme.info, bg: theme.background },
     };
     frame.fill(styles.normal);
     if (columns < 12 || rows < 5) {
@@ -1473,7 +1497,14 @@ class Tui {
     });
     const diagnostic = this.diagnostics.recent(session?.id, this.data);
     const notice = this.remoteOffline ? this.tr('reconnecting') : this.status || diagnostic?.message || '';
-    const left = pageWidth + 2;
+    const tone = this.remoteOffline ? 'warning' : this.status ? this.statusTone
+      : diagnostic?.level === 'error' ? 'danger' : diagnostic?.level === 'warning' ? 'warning' : 'muted';
+    let left = pageWidth + 2;
+    if (notice) {
+      const text = (tone === 'danger' ? '× ' : tone === 'warning' ? '! ' : '') + notice;
+      view.text(content.x + left, rows - 1, text, content.width - left, tone);
+      left += this.surface.textWidth(text) + 2;
+    }
     const target = this.ssh?.state.target;
     const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
       : this.ssh ? this.tr('runtimeLocal') : '';
@@ -1483,16 +1514,17 @@ class Tui {
       : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
     const navigation = this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
-    view.text(content.x + left, rows - 1, [notice, runtime, notice ? '' : navigation, accountLine].filter(Boolean).join('  ·  '),
-      content.width - left, this.status || diagnostic?.level === 'error' ? 'danger' : diagnostic?.level === 'warning' ? 'accent' : 'muted');
+    view.text(content.x + left, rows - 1, [runtime, notice ? '' : navigation, accountLine].filter(Boolean).join('  ·  '),
+      content.width - left, 'muted');
     const layer = this.activeLayer();
     view.finish(layer ? undefined : this.openingField, !layer, layer ? undefined : this.pageFocus);
     this.openingField = undefined;
     this.referenceView = undefined;
     const overlayStyles: ViewStyles = {
+      ...styles,
       normal: { ...styles.normal, bg: theme.subtle }, muted: { ...styles.muted, bg: theme.subtle },
       accent: { ...styles.accent, bg: theme.subtle }, danger: { ...styles.danger, bg: theme.subtle },
-      focus: styles.focus, input: { fg: theme.text, bg: theme.surface },
+      input: { fg: theme.text, bg: theme.surface },
     };
     if (!layer) {
       this.pageFocus = undefined;
@@ -1715,7 +1747,7 @@ class Tui {
       current: () => this.data.cursor,
       refresh: async () => {
         await this.refresh();
-        if (this.status === this.tr('disconnected')) this.status = '';
+        if (this.status === this.tr('disconnected')) this.notify('');
         if (initial || this.remoteOffline) this.syncDrafts();
         initial = false;
         this.remoteOffline = false;
@@ -1731,10 +1763,10 @@ class Tui {
       }
       this.serial = this.serial.then(async () => {
         if (this.stopped) return;
-        try { this.status = ''; await this.input(event) }
+        try { this.notify(''); await this.input(event) }
         catch (error) {
-          if (connectionInterrupted(error)) this.status = this.tr(this.draft().submission ? 'sendFailed' : 'disconnected');
-          else this.status = errorText(error);
+          if (connectionInterrupted(error)) this.notify(this.tr(this.draft().submission ? 'sendFailed' : 'disconnected'), 'danger');
+          else this.notify(errorText(error), 'danger');
         }
         this.surface.repaint('input');
       });
@@ -1780,7 +1812,7 @@ export async function runTui(): Promise<void> {
         const drafts = await client.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs));
         const tui = new Tui(client, snap, file, drafts, framework.createSurface(), runtime.exitAffectsOthers,
           state && { client: control, state });
-        if (notice) { tui.notify(notice); notice = '' }
+        if (notice) { tui.notify(notice, 'danger'); notice = '' }
         const next = await tui.run();
         if (!next) break;
         try { state = await control.call<RuntimeConnection>('runtime.ssh.' + next.action, next.action === 'use' ? { id: next.id } : {}) }

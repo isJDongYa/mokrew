@@ -1,5 +1,5 @@
 import { integer, obj, str } from '@mokrew/contracts/json-values';
-import type { ApprovalTarget, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
 import type { Label, Snapshot } from './workbench-ui.js';
 
 type Translate = (label: Label, params?: Record<string, string | number>) => string;
@@ -164,4 +164,29 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
       : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
   return { title, target, status, statusText };
+}
+
+export function goalCheckLog(state: Snapshot | undefined, session: Session, check: GoalCheck, tr: Translate, language: string) {
+  const entries: { glyph?: string; text: string; statusText?: string }[] = [];
+  for (const { item, evidence } of check.result?.skipped ?? []) {
+    entries.push({ glyph: 'file-search', text: item + ' · ' + evidence });
+  }
+  const seen = new Set<string>();
+  for (const step of check.steps ?? []) {
+    if (step.kind !== 'assistant') continue;
+    for (const call of step.tools) {
+      if (call.name === 'goal_check_result') continue;
+      const parent = call.name === 'goal_read_parent_turns';
+      const { title, target, statusText } = describeTool(state, session, call, tr);
+      const text = parent ? tr('goalReadTurn') : target && call.name !== 'terminal_run' ? title + ' · ' + target : title;
+      const key = text + ' ' + statusText;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ glyph: parent ? 'messages-square' : call.name === 'terminal_run' ? 'terminal' : 'file-text', text, statusText });
+    }
+  }
+  if (check.usage?.total !== undefined) entries.push({ text: tr('goalUsage') + ' · ' + check.usage.total.toLocaleString(language) });
+  const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
+  if (missing) entries.push({ text: tr('providerUnreported') + ' · ' + missing });
+  return entries;
 }

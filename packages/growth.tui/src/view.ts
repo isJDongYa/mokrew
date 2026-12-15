@@ -1,4 +1,6 @@
-import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
+import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiPage, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
+
+export interface Marker { text: string; tone: Tone; open?: boolean }
 
 export interface Choice {
   id: string;
@@ -8,6 +10,7 @@ export interface Choice {
   disabled?: boolean;
   close?: boolean;
   tone?: Tone;
+  marker?: Marker;
 }
 export interface Pages { v: number; h: number; follow?: boolean }
 export interface PageRegion {
@@ -20,7 +23,7 @@ export interface PageRegion {
   field?: boolean;
 }
 
-export type Tone = 'normal' | 'muted' | 'accent' | 'danger';
+export type Tone = 'normal' | 'muted' | 'accent' | 'danger' | 'user' | 'assistant' | 'detail' | 'secondary' | 'success' | 'warning' | 'info';
 export type ViewStyles = Record<Tone | 'focus' | 'input', TuiStyle>;
 
 export class View {
@@ -86,7 +89,7 @@ export class View {
       const start = Math.max(column, left);
       const width = Math.min(end, left + area.width) - start;
       if (width > 0) this.frame.put(area.x + start - left, area.y, this.surface.columns(text, start - column, width), width,
-        { ...this.styles[tone ?? (code || style.bold ? 'accent' : 'normal')], ...style });
+        { ...this.styles[tone ?? 'normal'], ...(code && tone !== 'muted' ? { fg: this.styles.info.fg } : {}), ...style });
       column = end;
       if (column >= left + area.width) break;
     }
@@ -187,10 +190,10 @@ export class View {
     return y + (choices.length ? 1 : 0);
   }
 
-  page(id: string, area: TuiRect, rows: number, columns: number, pages: Pages, title: string,
+  page(id: string, area: TuiRect, rows: number, columns: number | TuiPage, pages: Pages, title: string,
     openHorizontal: ((region: PageRegion) => void) | undefined, headerY = area.y - 1, showKeys = true) {
     const vertical = this.surface.page(rows, area.height, pages.follow ? Number.MAX_SAFE_INTEGER : pages.v);
-    const horizontal = this.surface.page(columns, area.width, pages.h);
+    const horizontal = typeof columns === 'number' ? this.surface.page(columns, area.width, pages.h) : columns;
     pages.v = vertical.index;
     pages.h = horizontal.index;
     const region = { id, area, pages, vertical: vertical.count, horizontal: horizontal.count, headerY };
@@ -246,7 +249,7 @@ export class View {
     }
   }
 
-  private fit(text: string, width: number): string {
+  fit(text: string, width: number): string {
     if (width <= 0) return '';
     return this.surface.textWidth(text) <= width ? text : this.surface.columns(text, 0, width - 1) + '…';
   }
@@ -269,6 +272,19 @@ export class View {
       const focused = active && this.focusId === target.id;
       if (draw) { draw(focused); continue }
       if (text === undefined) continue;
+      if (choice.marker) {
+        const { text: marker, tone, open } = choice.marker;
+        const arrow = open !== undefined;
+        const offset = arrow ? 2 : 0;
+        const width = this.surface.textWidth(marker);
+        const focus = { ...this.styles.focus, underline: true };
+        if (arrow) this.put(target.x, target.y, open ? '▾' : '▸', 1, focused ? focus : this.styles.muted);
+        this.put(target.x + offset, target.y, marker, Math.min(target.width - offset, width),
+          focused && !arrow ? focus : this.styles[tone]);
+        const room = target.width - offset - width - 1;
+        this.put(target.x + target.width - room, target.y, this.fit(text, room), room, this.styles[choice.tone ?? 'normal']);
+        continue;
+      }
       const value = focused && text.startsWith('  ') ? '› ' + text.slice(2) : text;
       this.frame.put(target.x, target.y, value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' '), target.width,
         this.styles[focused ? 'focus' : choice.tone ?? (target.disabled ? 'muted' : 'normal')]);
