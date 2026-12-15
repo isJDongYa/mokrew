@@ -1,3 +1,4 @@
+import type { PptxDeliveryFormat } from '../ast/deliveryFormat.js';
 import { selectPptxPage } from '../ast/agentView.js';
 import { inspectPptxQuality, qualityCodes } from '../ast/quality.js';
 import { pptxPageRectangle } from '../ast/region.js';
@@ -7,11 +8,11 @@ import type { Source } from './pageRaster.js';
 import type { Props } from './textLayout.js';
 
 export const deliveryCodes = [...qualityCodes, 'font-fallback', 'text-overflow', 'render-limitation', 'external-dependency',
-  'unmeasured', 'unavailable-image', 'accessibility', 'unsupported-font', 'visual-change', 'text-obscured'] as const;
+  'unmeasured', 'unavailable-image', 'accessibility', 'unsupported-font', 'visual-change', 'text-obscured', 'package-format'] as const;
 
 // This report is a local projection. External declarations are never followed
 // and glyph presence cannot be certified from a successful font lookup alone.
-export function deliveryReport(source: Source, saved: Source, options: Props, signal?: AbortSignal) {
+export function deliveryReport(source: Source, saved: Source, options: Props, signal?: AbortSignal, format?: PptxDeliveryFormat) {
   const { ast } = source;
   const { offset = 0, limit = 24, issueKind, page, slideId } = options;
   if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit < 1 || limit > 100) throw new RangeError('交付报告分页无效。');
@@ -44,6 +45,10 @@ export function deliveryReport(source: Source, saved: Source, options: Props, si
     if (total++ >= offset && items.length < limit) items.push(issue);
   }
   signal?.throwIfAborted();
+  for (const issue of format?.diagnostics ?? []) {
+    if (selected === undefined || issue.page === undefined || issue.page === selected + 1) add(issue);
+  }
+  if (format?.summary.omittedDiagnostics) add({ code: 'incomplete', severity: 'error', reason: 'package-format-limit' });
   const geometry = inspectPptxQuality(ast.presentation, ast.resourcePaths, selected, 0, 10000);
   for (const item of geometry.issues.items) add(item);
   if (geometry.issues.nextOffset) add({ code: 'incomplete', reason: 'geometry-limit', severity: 'warning' });
@@ -128,7 +133,8 @@ export function deliveryReport(source: Source, saved: Source, options: Props, si
     add({ slideId, code: 'visual-change', reason: 'slide-removed', severity: 'warning' });
   }
   return { scope: 'delivery', ...(visual ? { baselineSnapshot: saved.snapshot, visualChanges } : {}), status: errors ? 'blocked' : 'review-required', errors, totals, measured, unmeasured, external,
+    format: format?.summary ?? { verdict: 'not-validated' },
     geometryComplete: geometry.complete && !geometry.issues.nextOffset, units: 'EMU',
-    unchecked: ['glyph-coverage', 'external-file-availability', 'playback', 'office-roundtrip'],
+    unchecked: ['glyph-coverage', 'external-file-availability', 'playback', 'office-roundtrip', ...(format?.summary.scope === 'package' ? [] : ['package-schema'])],
     issues: { total, offset, items, ...(offset + items.length < total ? { nextOffset: offset + items.length } : {}) } };
 }

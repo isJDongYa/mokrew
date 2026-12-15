@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/packageModel.mjs
+import { packItemKey, packPartKey, resolvePackTarget, parsePackIri } from '../opc/packIri.js';
 import * as path from 'node:path';
 import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
@@ -22,9 +23,10 @@ const DEFAULT_PACKAGE_MODEL_LIMITS = Object.freeze({
 });
 export function parseOoxmlPackageModel(entries, limits = {}) {
     const budget = packageModelBudget(limits);
-    const resolvePart = createOoxmlPartLookup(entries);
+    const packIri = limits.packIri === true;
+    const resolvePart = createOoxmlPartLookup(entries, packIri ? packItemKey : opcPartComparisonKey);
     const readXmlPart = limits.readXmlPart ?? (path => parseOoxmlXml(readArchiveText(entries, path), path));
-    const contentTypes = parseContentTypes(readXmlPart('[Content_Types].xml'), limits.allowEquivalentDefaults === true);
+    const contentTypes = parseContentTypes(readXmlPart('[Content_Types].xml'), limits.allowEquivalentDefaults === true, packIri);
     if (Object.keys(contentTypes.defaults).length > budget.maxContentTypeDefaults) {
         throw new Error(`OPC content type Default count limit exceeded: ${Object.keys(contentTypes.defaults).length} > ${budget.maxContentTypeDefaults}`);
     }
@@ -39,7 +41,7 @@ export function parseOoxmlPackageModel(entries, limits = {}) {
     }
     let totalRelationships = 0;
     const relationshipSets = relationshipParts.map((relationshipPart) => {
-        const relationshipSet = parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPart);
+        const relationshipSet = parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPart, packIri);
         if (relationshipSet.relationships.length > budget.maxRelationshipsPerPart) {
             throw new Error(`OPC relationships per part limit exceeded in ${relationshipPart}: ${relationshipSet.relationships.length} > ${budget.maxRelationshipsPerPart}`);
         }
@@ -71,7 +73,7 @@ export function parseOoxmlPackageModel(entries, limits = {}) {
         properties: Object.freeze({
             core: Object.freeze(parseSimpleProperties(entries, propertyParts.core, readXmlPart)),
             extended: Object.freeze(parseSimpleProperties(entries, propertyParts.extended, readXmlPart, true)),
-            custom: Object.freeze(parseCustomProperties(entries, propertyParts.custom, readXmlPart)),
+            custom: Object.freeze(parseCustomProperties(entries, propertyParts.custom, readXmlPart, limits.allowUnnamedCustomProperties === true)),
         }),
         specialParts: Object.freeze({
             macros: relatedParts(entries, relationshipSets, ({ type }) => type.endsWith('/vbaProject')),
@@ -129,11 +131,11 @@ export function ooxmlContentTypeForPart(contentTypes, partPath) {
     const normalized = normalizePartPath(partPath);
     if (!normalized)
         return undefined;
-    const extension = normalized.endsWith('.rels')
+    const extension = (contentTypes.packIri ? normalized.toLowerCase() : normalized).endsWith('.rels')
         ? 'rels'
         : path.posix.extname(normalized).slice(1).toLowerCase();
     return contentTypes.overrides[`/${normalized}`]
-        ?? contentTypes.overrideKeys.get(opcPartComparisonKey(normalized))
+        ?? contentTypes.overrideKeys.get(contentTypes.packIri ? packItemKey(normalized) : opcPartComparisonKey(normalized))
         ?? (Object.hasOwn(contentTypes.defaults, extension) ? contentTypes.defaults[extension] : undefined);
 }
 export function resolveOoxmlOfficeDocumentPart(entries, expectation, packageModel = parseOoxmlPackageModel(entries)) {
@@ -159,7 +161,7 @@ export function resolveOoxmlOfficeDocumentPart(entries, expectation, packageMode
     }
     return relationship.resolvedTarget;
 }
-function parseContentTypes(document, allowEquivalentDefaults) {
+function parseContentTypes(document, allowEquivalentDefaults, packIri) {
     const root = document.children.find((node) => node.kind === 'element'
         && node.name.namespaceUri === OOXML_NAMESPACE.contentTypes
         && node.name.localName === 'Types');
@@ -194,18 +196,18 @@ function parseContentTypes(document, allowEquivalentDefaults) {
             if (!raw.startsWith('/') || !normalized)
                 throw new Error(`OPC Override PartName is invalid: ${raw}`);
             const partName = `/${normalized}`;
-            const key = opcPartComparisonKey(normalized);
+            const key = packIri ? packPartKey(raw.slice(1)) : opcPartComparisonKey(normalized);
             if (overrideKeys.has(key))
                 throw new Error(`Duplicate OPC Override content type: ${partName}`);
             overrides[partName] = contentType;
             overrideKeys.set(key, contentType);
         }
     }
-    return Object.freeze({ defaults: Object.freeze(defaults), overrides: Object.freeze(overrides), overrideKeys,
+    return Object.freeze({ defaults: Object.freeze(defaults), overrides: Object.freeze(overrides), overrideKeys, ...(packIri ? {packIri} : {}),
         ...(diagnostics.length ? { diagnostics: Object.freeze(diagnostics) } : {}) });
 }
 function isRelationshipPart(partPath) { return partPath.toLowerCase().endsWith('.rels'); }
-function parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPart) {
+function parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPart, packIri = false) {
     const logicalSource = sourcePartForRelationships(relationshipPart);
     const sourcePart = logicalSource && (resolvePart(logicalSource) ?? logicalSource);
     const document = readXmlPart ? readXmlPart(relationshipPart) : parseOoxmlXml(readArchiveText(entries, relationshipPart), relationshipPart);
@@ -230,7 +232,7 @@ function parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPar
         const fragmentIndex = target.indexOf('#');
             let resolvedTarget = target;
             if (targetMode === 'Internal') {
-                resolvedTarget = resolveOoxmlInternalRelationshipTarget(sourcePart, target);
+                resolvedTarget = packIri ? resolvePackTarget(sourcePart, target) : resolveOoxmlInternalRelationshipTarget(sourcePart, target);
                 const [name] = resolvedTarget.split(/[?#]/u, 1);
                 resolvedTarget = (resolvePart(name) ?? name) + resolvedTarget.slice(name.length);
             }
@@ -240,7 +242,7 @@ function parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPar
             target,
             targetMode,
                 ...(fragmentIndex >= 0 ? { fragment: target.slice(fragmentIndex + 1) } : {}),
-                ...(targetMode === 'External' && !validExternalRelationshipTarget(target) ? { diagnostic: 'invalid-external-uri' } : {}),
+                ...(targetMode === 'External' && !validExternalRelationshipTarget(target, packIri) ? { diagnostic: 'invalid-external-uri' } : {}),
                 resolvedTarget,
         });
     });
@@ -258,7 +260,10 @@ function sourcePartForRelationships(relationshipPart) {
         throw new Error(`Invalid OPC relationship part name: ${relationshipPart}`);
     return `${match[1] ?? ''}${match[2]}`;
 }
-function validExternalRelationshipTarget(target) {
+function validExternalRelationshipTarget(target, packIri) {
+    if (packIri && /^pack:/iu.test(target)) {
+        try { parsePackIri(target); return true; } catch { return false; }
+    }
     if (!target || /[^A-Za-z0-9:/?#\[\]@!$&'()*+,;=._~%-]|%(?![\dA-Fa-f]{2})/u.test(target)
         || target.indexOf('#') !== target.lastIndexOf('#')) return false;
     const first = target.split(/[/?#]/u, 1)[0];
@@ -304,7 +309,7 @@ function parseSimpleProperties(entries, partPath, readXmlPart, coerce) {
 const corePropertiesNamespace = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
 const corePropertyNamespaces = new Set([corePropertiesNamespace, 'http://purl.org/dc/elements/1.1/', 'http://purl.org/dc/terms/']);
 const extendedPropertyNamespaces = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/extended-properties', 'http://purl.oclc.org/ooxml/officeDocument/extendedProperties']);
-function parseCustomProperties(entries, partPath, readXmlPart) {
+function parseCustomProperties(entries, partPath, readXmlPart, allowUnnamed) {
     if (!partPath || !entries.has(partPath))
         return [];
     const document = readXmlPart(partPath);
@@ -318,7 +323,7 @@ function parseCustomProperties(entries, partPath, readXmlPart) {
         const formatId = getOoxmlAttribute(property, undefined, 'fmtid') ?? '';
         const propertyId = Number(getOoxmlAttribute(property, undefined, 'pid'));
         const valueElement = childOoxmlElements(property)[0];
-        if (!name || !formatId || !Number.isSafeInteger(propertyId) || !valueElement) {
+        if ((!name && !allowUnnamed) || !formatId || !Number.isSafeInteger(propertyId) || !valueElement) {
             throw new Error(`Invalid OPC custom property: ${name || '<unnamed>'}`);
         }
         return Object.freeze({

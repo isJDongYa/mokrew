@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const drawingFile = 'pptx-18-canvas-geometry-and-groups.pptx';
 const tableFile = 'pptx-13-native-text-replacement.pptx';
@@ -270,7 +270,7 @@ export async function checkPptxEditRecoveryDesktop(context) {
     assert.equal(await evaluate(ui(editNeighbor) + '.textContent'), neighborBefore + 'ζ');
     assert.equal(await evaluate(ui(page(1)) + '.dataset.documentRevision'), oldPaint);
     await shot('pptx-ui-029-late-command-same-document');
-    await key('Enter', 13);
+    await commitSlideText(context);
     await until(async () => (await adjacent(id)).text === neighborBefore + 'ζ', 'submit the intact text against the newly accepted model');
     assert.equal((await status(id)).revision, changed.revision + 1);
     sameDocument = { oldPaint, accepted: changed.revision, newText: neighborBefore + 'ζ', angle: finalAngle };
@@ -330,7 +330,7 @@ export async function checkPptxEditRecoveryDesktop(context) {
     await evaluate('window.pptxEditProbe.release()');
     await wait('.document-body[data-current-document-revision=' + quote(String(changed.revision)) + ']',
       'observe the changed original text revision without interrupting the draft');
-    await key('Enter', 13);
+    await commitSlideText(context);
     await wait(draftButton, 'retain the stale draft when the authored runs were changed');
     assert.equal((await adjacent(coldId)).text, newSource);
     assert.equal((await status(coldId)).cursor, changed.cursor);

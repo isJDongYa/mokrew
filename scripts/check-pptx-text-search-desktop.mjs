@@ -301,6 +301,18 @@ export async function checkPptxTextSearchDesktop({ activeDocument, call, click, 
   await until(async () => (await replacedContent())[2].elements.find(shape => shape.type === 'table').rows[1].cells[1].text === 'Verification accepted',
     'the edit covers both slides and table content');
   const editedSlides = await replacedContent();
+  const textSummary=slides=>slides.flatMap(slide=>slide.elements.map(e=>e.text??e.children?.map(c=>c.text)
+    ??e.rows?.flatMap(row=>row.cells.map(cell=>cell.text))));
+  await hit('undo the single deck-wide replacement','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async()=>{
+    const restored=await replacedContent();
+    return restored[1].elements.find(s=>s.type==='group').children[0].text==='CALIBRATION worksheet'&&
+      restored[2].elements.find(s=>s.type==='table').rows[1].cells[1].text.toLowerCase()==='calibration accepted';
+  },'restore grouped text and table together');
+  await hit('redo across text and tables','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await until(async()=>JSON.stringify(textSummary(await replacedContent()))===JSON.stringify(textSummary(editedSlides)),
+    'restore all replacement text in one step');
+
   assert.equal(editedSlides[1].elements.find(shape => shape.type === 'group').children[0].text, 'Verification worksheet');
   assert.equal(editedSlides[0].elements.find(shape => shape.name === 'Reference label with text lock').text, 'Calibration controlled label');
   await saveDocument();

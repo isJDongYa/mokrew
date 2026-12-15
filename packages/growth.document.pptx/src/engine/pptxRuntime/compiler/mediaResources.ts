@@ -5,7 +5,7 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/documen
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
+import { MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_EXTENSION, PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
 import { relationshipAttributeValue } from '../presentation/editorSlideLifecycle.js';
 import { removeUnusedPptxResourceRelationship } from '../presentation/editorShapesMedia.js';
 import {
@@ -69,12 +69,15 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
     if (!shapeTree) throw new Error('PPTX slide has no native shape tree');
     picture = createPptxMediaPicture(profile, element);
     writePptxContentDrawing(shapeTree, picture, edit.placeholder);
-    upsert.push(relationship(context, element.relationshipId, profile.documentRelationships + '/' + element.type, element.resourceId));
+    const type = profile.documentRelationships + '/' + element.type;
+    upsert.push(edit.source?.externalSource
+      ? { id:element.relationshipId,type,target:edit.source.externalSource,targetMode:'External' }
+      : relationship(context,element.relationshipId,type,element.resourceId));
   } else {
     picture = requiredShape(context.slideRoot, element.id);
   }
 
-  if (edit.source) {
+  if (edit.source && !edit.source.externalSource) {
     writeAsset(context, assets, edit.source.resourceId);
     if (edit.inserted === undefined) {
       replaceMediaLinks(context, picture, element, edit.source, upsert, retire, displaced);
@@ -102,12 +105,47 @@ function writeMediaShape(entries, slideId, element, edit, assets) {
       upsert.push(relationship(context, caption.relationshipId, PPTX_MEDIA_TRACK_RELATIONSHIP, caption.resourceId));
     }
   }
+  if (edit.captionOrder) writeCaptionOrder(context, picture, edit.captionOrder, displaced, retire);
   const references = referencedPptxRelationshipIds(context.slideRoot);
   const removeIds = [...displaced].filter(id => !references.has(id));
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert, removeIds });
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   removeUnusedPptxResourceRelationship(context, previousPoster);
   discardUnreferencedPptxAssets(entries, retire, { cleanupUnusedDefaults: true });
+}
+
+// Reorder complete authored nodes, including any unrecognised attributes and
+// alternate blob relationships. Never reconstruct a track from the active URL.
+function writeCaptionOrder(context, picture, order, displaced, retire) {
+  const { profile } = context.inspection;
+  const ns = OOXML_NAMESPACE.powerpoint2017MediaTracks;
+  const media = powerpoint2010Media(picture);
+  const extList = firstChildInNamespace(media, 'extLst', OOXML_NAMESPACE.powerpoint2010);
+  const holder = elementChildrenInNamespace(extList, 'ext', profile.presentationml)
+    .find(node => attribute(node, 'uri')?.toUpperCase() === PPTX_MEDIA_TRACK_EXTENSION);
+  const tracks = firstChildInNamespace(holder, 'tracksInfo', ns);
+  const list = firstChildInNamespace(tracks, 'trackLst', ns);
+  if (!list && !order.length) return; // A staged track was dropped before first save.
+  const nodes = elementChildrenInNamespace(list, 'track', ns);
+  const byId = new Map(nodes.map(node => [attribute(node, 'id'), node]));
+  if (!list || byId.size !== nodes.length || new Set(order).size !== order.length || order.some(id => !byId.has(id))) {
+    throw new Error('PPTX media caption identity changed before compilation');
+  }
+  const selected = new Set(order);
+  for (const [id, node] of byId) {
+    if (selected.has(id)) continue;
+    for (const { name, value } of node.attributes) {
+      if (name.namespaceUri !== profile.relationshipAttributes || !['embed', 'link'].includes(name.localName)) continue;
+      const link = context.slide.relationships.find(item => item.id === value && item.type === PPTX_MEDIA_TRACK_RELATIONSHIP);
+      if (!link) continue;
+      displaced.add(link.id);
+      if (link.targetMode === 'Internal' && link.resolvedTarget) retire.add(link.resolvedTarget.replace(/[?#].*$/u, ''));
+    }
+  }
+  const trackNodes = new Set(nodes);
+  let cursor = 0;
+  list.children = list.children.flatMap(node => !trackNodes.has(node) ? [node]
+    : cursor < order.length ? [byId.get(order[cursor++])] : []);
 }
 
 function installCaptionMedia(context, picture, element, edit, upsert) {
@@ -190,7 +228,7 @@ function writeAsset(context, assets, part) {
 export function discardUnreferencedPptxAssets(entries, candidates, { cleanupUnusedDefaults = false } = {}) {
   if (!candidates.size) return;
   const referenced = new Set();
-  for (const set of parseOoxmlPackageModel(entries).relationshipSets) {
+  for (const set of parseOoxmlPackageModel(entries, { allowUnnamedCustomProperties: true, packIri: true }).relationshipSets) {
     for (const link of set.relationships) {
       if (link.targetMode === 'Internal' && link.resolvedTarget) {
         referenced.add(link.resolvedTarget.replace(/[?#].*$/u, ''));

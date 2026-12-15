@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { unzipSync } from 'fflate';
-import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
+import { unzipSync, zipSync } from 'fflate';
+import { commitSlideText, selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 export async function checkPptxSlideCoordinatesDesktop(context) {
   const { call, evaluate, hit, mousePoint, passed, savedChecklistSamples, shot, toggleMax, ui, until } = context;
@@ -92,7 +92,7 @@ export async function checkPptxSlideCoordinatesDesktop(context) {
       const imageWidth = Buffer.from(capture.data, 'base64').readUInt32BE(16);
       assert.equal(imageWidth, Math.round(view.viewportWidth * dpr));
       samples.push({ label, local, ...view, physical, error, hit, context, menu, anchorError, imageWidth });
-      writeFileSync(join(savedChecklistSamples, 'slide-coordinate-proof.json'), JSON.stringify(samples, null, 2) + '\n');
+      if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'slide-coordinate-proof.json'), JSON.stringify(samples, null, 2) + '\n');
       await shot('pptx-ui-001-context-' + label);
       await key('Escape', 27);
       await until(() => evaluate(`!${ui(popup)}`), 'dismiss only the anchored menu');
@@ -296,7 +296,7 @@ export async function checkPptxGroupedTextDesktop(context, afterCaret, nativeVie
   await until(() => evaluate(`document.activeElement === ${ui(editor)}`), 'reopen the same nested text editor');
   await evaluate(selectSlideText(ui(editor), 10, 16));
   await call('Input.insertText', { text: 'review' });
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await models()).child.text === 'Blueprint review', 'confirm an edit on the nested child only');
   await ready();
 
@@ -467,7 +467,7 @@ export async function checkPptxCanvasKeyboardDesktop(context) {
   assert.equal(await evaluate(`${ui(editable)}.textContent`), wording);
   assert.equal((await status()).cursor, base.cursor + 1);
   await shot('pptx-025-tab-stays-in-inline-text');
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await nativeText()).text === wording, 'confirm the real tab character in the native shape text');
   await ready();
   await key('F2', 113);
@@ -507,4 +507,98 @@ export async function checkPptxCanvasKeyboardDesktop(context) {
     }, null, 2) + '\n');
   }
   passed('PPTX-025 native object tab order, nested focus, nudge, inline tab, Escape, history and playback');
+}
+const pictureDeck='pptx-34-native-picture-batch-and-export.pptx';
+export const pptxLayeredHitFixtures=[fixture,pictureDeck];
+
+export async function checkPptxLayeredHitDesktop(context) {
+  const { call,evaluate,ui,until,activeDocument,host,passed,savedChecklistSamples,shot,project,saveDocument,reopenSavedOffice,hit }=context;
+  const path=join(project,fixture);
+  const parts=unzipSync(readFileSync(path));
+  const slide='ppt/slides/slide3.xml';
+  const resource='ppt/media/overlap.png';
+  const rels='ppt/slides/_rels/slide3.xml.rels';
+  const edit=(name,operation)=>{parts[name]=Buffer.from(operation(Buffer.from(parts[name]).toString()))};
+  parts[resource]=unzipSync(readFileSync(join(project,pictureDeck)))['ppt/media/image1.png'];
+  edit('[Content_Types].xml',s=>s.replace('</Types>','<Override PartName="/'+resource+'" ContentType="image/png"/></Types>'));
+  edit(rels,s=>s.replace('</Relationships>','<Relationship Id="rOverlap" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/overlap.png"/></Relationships>'));
+  const picture='<p:pic><p:nvPicPr><p:cNvPr id="870" name="Turned crop"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr>'+
+    '<p:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rOverlap"/>'+
+    '<a:srcRect l="18000" t="12000" r="31000" b="5000"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'+
+    '<p:spPr><a:xfrm rot="2220000"><a:off x="1900000" y="1934000"/><a:ext cx="560000" cy="500000"/></a:xfrm>'+
+    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
+  // This fixture's two live connectors cross the centre of the crop after reflection.
+  // Keep their geometry in the file as hidden layers above the picture.
+  const visibleWires=context.retainWires===true;
+  if(!visibleWires)edit(slide,s=>s.replace(/<p:cNvPr id="(73|77)"/gu,'<p:cNvPr id="$1" hidden="1"'));
+  edit(slide,s=>s.replace(/(id="71".*?<\/p:sp>)/su,'$1'+picture+picture.replace('id="870"','id="871" hidden="1"')));
+  writeFileSync(path,zipSync(parts));
+  const read=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.presentation.slides[2]
+    .elements.find(e=>e.id==='79').children.find(e=>e.id==='78').children;
+  const records=[];
+  const click=async p=>{
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{
+      type,x:p.x,y:p.y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+  };
+  const selected=id=>until(()=>evaluate(`[...${ui(paper(3))}.querySelectorAll('.office-active-object[data-slide-shape]')]
+    .map(node=>node.dataset.slideShape).join(',')===${eq(id)}`),'select through overlapping group '+id);
+  const check=async stage=>{
+    const models=await read();
+    const target=models.find(e=>e.id==='870');
+    assert.deepEqual(target.crop,{left:18,top:12,right:31,bottom:5});
+    assert.equal(target.rotation,37);
+    assert.ok(models.find(e=>e.id==='871').hidden);
+    const corner=await evaluate(`(()=>{const r=${ui(paper(3))}.getBoundingClientRect();return {x:r.right-20,y:r.bottom-18}})()`);
+    for(const [dx,dy,expected] of [[0,0,'870'],[-300000,270000,'71'],[210000,95000,'870'],[-390000,-260000,'71']]){
+      await click(corner);await selected('');
+      const point=await evaluate(`(()=>{
+        const matrix=${ui(shape('71')+' > svg.office-slide-geometry')}.getScreenCTM();
+        const {x,y}=new DOMPoint(${1340000+dx},${484000+dy}).matrixTransform(matrix);
+        const el=document.elementFromPoint(x,y);
+        return {x,y,closest:el.closest('[data-slide-shape]')?.dataset.slideShape,
+          covered:document.elementsFromPoint(x,y).map(n=>n.closest('[data-slide-shape]')?.dataset.slideShape).filter(Boolean),
+          determinant:matrix.a*matrix.d-matrix.b*matrix.c,hidden:!!${ui(shape('871'))}};
+      })()`);
+      const angle=37*Math.PI/180;
+      const local=[Math.cos(angle)*dx+Math.sin(angle)*dy, -Math.sin(angle)*dx+Math.cos(angle)*dy];
+      assert.equal(Math.abs(local[0])<280000&&Math.abs(local[1])<250000,expected==='870');
+      assert.ok(point.determinant<0&&!point.hidden);
+      if(visibleWires) {
+        assert.equal(point.closest,'77');
+        assert.ok(point.covered.indexOf('870')>point.covered.indexOf('77'));
+        const stroke=await evaluate(`(()=>{
+          const path=document.elementFromPoint(${point.x},${point.y});
+          const p=new DOMPoint(${point.x},${point.y}).matrixTransform(path.getScreenCTM().inverse());
+          return path.isPointInStroke(p);
+        })()`);
+        assert.equal(stroke,true);
+        for(const step of ['79','77']) {await click(point);await selected(step)}
+        records.push({stage,local,point,stroke});
+        break;
+      }
+      assert.equal(point.closest,expected,JSON.stringify({dx,dy,point}));
+      for(const step of ['79','78',expected]) {await click(point);await selected(step)}
+      records.push({stage,local,point,expected,crop:target.crop});
+    }
+  };
+  await checkPptxGroupedTextDesktop(context,async({placed})=>{
+    records.push({glyph:placed});
+    await check('edited');
+  });
+  await saveDocument();
+  await reopenSavedOffice(fixture,paper(1));
+  await hit('edit saved overlap','.document-mode[aria-label="编辑"]');
+  await hit('open saved group',nav);
+  await hit('fit group','.slide-status-tools button[aria-label="适应整页"]');
+  await until(()=>evaluate('Boolean('+ui(shape('870'))+')'),'load cropped image');
+  await check('reopened');
+  await shot('cropped-overlap-reflected-rotated');
+  if(savedChecklistSamples){
+    copyFileSync(path,join(savedChecklistSamples,'nested-hit.pptx'));
+    writeFileSync(join(savedChecklistSamples,'nested-hit.json'),JSON.stringify(records,null,2)+'\n');
+  }
+  passed('PL-33 crop, hidden cover, overlapping glyph, rotated outer group and mirrored inner group');
+}
+export async function checkPptxWireOverlapDesktop(context) {
+  await checkPptxLayeredHitDesktop({...context,retainWires:true});
 }

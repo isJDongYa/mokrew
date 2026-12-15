@@ -53,21 +53,40 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
     const structure=presentation(await target.project(editId,{},signal));
     if(structure.slides.length!==pages.length) throw new Error('Native PDF conversion slide creation failed');
     let total=0;
+    const counts:number[]=[];
     for(const [i,page] of pages.entries()) {
       signal.throwIfAborted();
-      const image=await source.render(id,page,signal);
-      total+=image.bytes.byteLength;
-      if(total>imageLimit || image.mimeType!=='image/png') throw new RangeError('转换后的页面图像总量超过 48 MiB，请缩小转换范围。');
-      const slideId=structure.slides[i]?.id;
+      const sourceSize=size(pageSizes[page-1]);
+      const bounds=contain(dimensions,sourceSize);
+      const scale=bounds.height/sourceSize.height, sx=bounds.width/sourceSize.width;
+      const result=fields(await source.project(id,{view:'pdf-pptx-layers',page,scale:scale/emfPerPoint},signal));
+      if(!(result.bytes instanceof Uint8Array)) throw new Error('缺少 PDF 页面背景。');
+      total+=result.bytes.byteLength;
+      if(total>imageLimit) throw new RangeError('转换后的页面图像总量超过 48 MiB，请缩小转换范围。');
+      const slide=structure.slides[i]!,slideId=slide.id;
       if(typeof slideId!=='string') throw new Error('Missing native conversion slide');
-      target.apply(editId,{kind:'presentation.addImage',slideId,name:'PDF · '+page+'.png',mimeType:image.mimeType,
-        dataBase64:Buffer.from(image.bytes).toString('base64'),bounds:contain(dimensions,size(pageSizes[page-1]))});
+      target.apply(editId,{kind:'presentation.addImage',slideId,name:'PDF · '+page+'.png',mimeType:'image/png',
+        dataBase64:Buffer.from(result.bytes).toString('base64'),bounds});
+      const labels=list(result.labels);
+      counts.push(labels.length);
+      let nextId=Math.max(1,...list(slide.elements).map(shape=>Number(shape.id)||0))+2;
+      for(const label of labels) {
+        signal.throwIfAborted();
+        const {text,color,fontFamily,bold,italic}=label;
+        const shapeId=String(nextId++),fontSize=Math.round(100*scale*Number(label.fontSize)/emfPerPoint)/100;
+        target.apply(editId,{kind:'presentation.addTextShape',slideId,shapeId,name:'PDF · '+page+' · '+shapeId,
+          bounds:{x:bounds.x+Math.round(sx*Number(label.x)),y:bounds.y+Math.round(scale*Number(label.y)),
+            width:Math.max(1,Math.round(sx*Number(label.width))),height:Math.max(1,Math.round(scale*Number(label.height)))},
+          paragraphs:[{alignment:'left',runs:[{text,color,fontFamily,fontSize,bold,italic}]}]});
+        target.apply(editId,{kind:'presentation.setTextBoxProperties',slideId,shapeId,
+          properties:{anchor:'top',wrap:'none',leftInset:0,topInset:0,rightInset:0,bottomInset:0}});
+      }
     }
     const bytes=await target.serialize(editId,false);
     await target.open(open(reopenedId,filename,bytes));
     try {
       const final=presentation(await target.project(reopenedId,{},signal));
-      const slides:{page:number; bounds:Bounds; image:DocumentAsset}[]=[];
+      const slides:{page:number; bounds:Bounds; image:DocumentAsset; preview?:DocumentAsset; editableLabels:number}[]=[];
       for(const [i,slide] of final.slides.entries()) {
         signal.throwIfAborted();
         const shape=list(slide.elements).find(item=>item.type==='image');
@@ -76,7 +95,14 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
         const extent=fields(shape?.bounds);
         const x=extent.x,y=extent.y;
         if(typeof x!=='number' || typeof y!=='number') throw new Error('Missing slide picture origin');
-        slides.push({page:pages[i]!,bounds:{x,y,...size(extent)},image});
+        const editableLabels=counts[i]!;
+        let preview:DocumentAsset|undefined;
+        if(editableLabels) {
+          const rendered=fields(await target.project(reopenedId,{view:'pptx-agent-page',selector:{page:i+1,width:1024}},signal));
+          if(!(rendered.bytes instanceof Uint8Array))throw new Error('无法读取转换后的幻灯片预览。');
+          preview={bytes:rendered.bytes,mimeType:'image/png'};
+        }
+        slides.push({page:pages[i]!,bounds:{x,y,...size(extent)},image,preview,editableLabels});
       }
       return {filename,dimensions:final.dimensions,slides,bytes};
     } finally { target.close(reopenedId); }

@@ -1,11 +1,20 @@
 // @ts-nocheck
+import { readPptxNegativeFill } from '../parser/chartLabelExtensions.js';
 import { allDescendants, attribute, elementChildren, elementText, firstChild } from './editorXmlSupport.js';
 
 import { pptxSeriesCategories } from './chartTypes.js';
-import { canFilterPptxChartSeries, pptxChartSeriesNodes, pptxFilteredSeriesIndices } from './chartSeriesFilter.js';
+import { pptxChartStyleChoice } from './chartStyleChoice.js';
+import { canFilterPptxChartSeries, pptxChartSeriesNodes, pptxFilteredSeriesIndices, pptxChartFilterIssue } from './chartSeriesFilter.js';
 
 export const CHART_DATA_LABEL_XML_FIELDS = { showValue:'showVal',showCategory:'showCatName',showSeries:'showSerName',showLegend:'showLegendKey',
   showPercent:'showPercent',showBubble:'showBubbleSize' };
+export const chartTableExtension = 'urn:mokrew:drawingml:chart/hidden-table/1';
+export function retainedChartTable(area) {
+  const ext = elementChildren(firstChild(area,'extLst'),'ext').find(node => attribute(node,'uri') === chartTableExtension);
+  const table = firstChild(ext,'hiddenTable');
+  return table?.name.namespaceUri === chartTableExtension ? { ext, table } : undefined;
+}
+
 const DATA_TABLE_FLAGS = { horizontal:'showHorzBorder', vertical:'showVertBorder', outline:'showOutline', keys:'showKeys' };
 const valueOf = (node, child) => attribute(firstChild(node, child), 'val');
 function fillColor(node) {
@@ -45,7 +54,9 @@ export function readChartTitle(node) {
 
 export function editableChartText(node) {
   const text = firstChild(node, 'tx');
-  return !text || allDescendants(firstChild(text, 'rich')).filter(item => item.name.localName === 't').length === 1;
+  if (!text) return true;
+  const runs = allDescendants(firstChild(text, 'rich'));
+  return !runs.some(item => item.name.localName === 'fld') && runs.filter(item => item.name.localName === 't').length === 1;
 }
 
 function readManualLayout(owner) {
@@ -89,12 +100,40 @@ export function readPptxChartAppearance(root, area, parsePaint) {
   };
   const plot = supportedPlot(area), chart = firstChild(root,'chart');
   if (!plot || !chart) return undefined;
+  const styleChoice = pptxChartStyleChoice(root);
+  const filterIssue = pptxChartFilterIssue(plot);
   const layout = readManualLayout(area), axes = chartAxes(area,plot);
   const title = firstChild(chart,'title');
+  const titleSize = styleChoice?.alternateStyle.source === 'office-2010'
+    ? number(attribute(allDescendants(firstChild(title,'tx')).find(node =>
+      ['rPr','defRPr'].includes(node.name.localName) && attribute(node,'sz') !== undefined),'sz')) : undefined;
   const legend = firstChild(chart,'legend');
   const series = pptxChartSeriesNodes(plot).map((element,index) => {
     const labels = firstChild(element,'dLbls');
+    const negative = readPptxNegativeFill(element,plot);
+    const negativePaint = negative && parsePaint?.(negative);
+    const trends = elementChildren(element,'trendline');
+    const trend = trends[0], type = valueOf(trend,'trendlineType');
+    const errors = firstChild(element,'errBars'), errorType = valueOf(errors,'errValType');
+    const annotations = {};
+    if (trend) {
+      if (trends.length > 1 || !['linear','exp','movingAvg'].includes(type) || firstChild(trend,'intercept')
+        || number(valueOf(trend,'backward'))) annotations.complexTrend = true;
+      else annotations.trend = Object.freeze({ type, forward:number(valueOf(trend,'forward')) ?? 0,
+        period:number(valueOf(trend,'period')) ?? 2, equation:!!boolean(valueOf(trend,'dispEq')) });
+    }
+    if (errors) {
+      if (!['stdErr','stdDev','percentage','fixedVal'].includes(errorType) || valueOf(errors,'errDir') === 'x') annotations.complexErrors = true;
+      else annotations.errors = Object.freeze({type:errorType, direction:valueOf(errors,'errBarType') ?? 'both',
+        value:number(valueOf(errors,'val')) ?? 1 });
+    }
     const marker = firstChild(element,'marker');
+    const markers = elementChildren(element,'dPt').flatMap(point => {
+      const index = number(valueOf(point,'idx')), override = firstChild(point,'marker');
+      return override && Number.isInteger(index) ? [[index, compact({
+        symbol:valueOf(override,'symbol'), size:number(valueOf(override,'size')),
+      })]] : [];
+    });
     const paints = elementChildren(element,'dPt').flatMap(point => {
       const index = number(valueOf(point,'idx')), paint = schemePaint(point);
       return paint && Number.isInteger(index) ? [[index, paint]] : [];
@@ -104,12 +143,15 @@ export function readPptxChartAppearance(root, area, parsePaint) {
       return color && Number.isInteger(index) ? [[index, color]] : [];
     });
     return compact({
+      ...annotations,
+      negativePaint:negativePaint?.color ? Object.freeze(negativePaint) : undefined,
       fillPaint: schemePaint(element), pointPaints: paints.length ? Object.fromEntries(paints) : undefined,
       fillColor: fillColor(element), pointColors: overrides.length ? Object.fromEntries(overrides) : undefined,
       index: number(valueOf(element,'idx')) ?? index,
       indices: elementChildren(pointCache(element),'pt').map(node => number(attribute(node,'idx')))
         .filter(value => Number.isSafeInteger(value) && value >= 0).sort((a,b) => a-b),
       labels: readLabels(labels),
+      pointMarkers: markers.length ? Object.fromEntries(markers) : undefined,
       marker: marker && compact({ symbol:valueOf(marker,'symbol'), size:number(valueOf(marker,'size')) }),
       points: elementChildren(labels,'dLbl').map(point => compact({
         index:number(valueOf(point,'idx')), ...readLabels(point), text:firstChild(point,'tx') && readChartTitle(point),
@@ -122,16 +164,36 @@ export function readPptxChartAppearance(root, area, parsePaint) {
   const line = firstChild(firstChild(gridlines,'spPr'),'ln');
   const lineColor = attribute(firstChild(firstChild(line,'solidFill'),'srgbClr'),'val');
   const table = firstChild(area,'dTable');
+  const hiddenTable = !table && retainedChartTable(area)?.table;
+  const tableFlags = owner => Object.fromEntries(Object.entries(DATA_TABLE_FLAGS).map(([field,local]) =>
+    [field,Boolean(firstChild(owner,local) && (boolean(valueOf(owner,local)) ?? true))]));
   const hiddenSeries = pptxFilteredSeriesIndices(plot);
+  const activeGrid = (axis,local) => {
+    const node = firstChild(axis,local);
+    return node && !firstChild(firstChild(firstChild(node,'spPr'),'ln'),'noFill') ? true : undefined;
+  };
+  const bars = firstChild(plot,'upDownBars');
   return Object.freeze(compact({
     plot:plot.name.localName === 'barChart' ? 'column' : 'line',
     valueAxisId: valueOf(axes.value,'axId'),
     ...(axes.value ? { valueAxisHasScaling: Boolean(scaling) } : {}),
+    areaColor:fillColor(root),plotColor:fillColor(area),areaPaint:schemePaint(root),plotPaint:schemePaint(area),
+    titleOverlay: boolean(valueOf(title,'overlay')) || undefined,
+    hideCategory: boolean(valueOf(axes.category,'delete')) || undefined,
+    hideValue: boolean(valueOf(axes.value,'delete')) || undefined,
+    majorHorizontal: activeGrid(axes.value,'majorGridlines'),
+    majorVertical: activeGrid(axes.category,'majorGridlines'),
+    minorVertical: activeGrid(axes.category,'minorGridlines'),
+    dropLines: firstChild(plot,'dropLines') ? true : undefined,
+    hiLowLines: firstChild(plot,'hiLowLines') ? true : undefined,
+    barGap: bars ? number(valueOf(bars,'gapWidth')?.replace(/%$/u,'')) ?? 150 : undefined,
     titlePresent: Boolean(title), titleEditable: editableChartText(title), titleLayout: readManualLayout(title),
-    layout, style:number(valueOf(root,'style')), canAddSeries:Boolean(pptxSeriesCategories(plot)),
+    layout, style:styleChoice ? styleChoice.style : number(valueOf(root,'style')),
+    filterIssue, canAddSeries:!filterIssue && Boolean(pptxSeriesCategories(plot)),
+    alternateStyle:styleChoice?.alternateStyle,
+    titleTextPoints:titleSize >= 100 && titleSize <= 400000 ? titleSize / 100 : undefined,
     canFilterSeries: canFilterPptxChartSeries(plot), ...(hiddenSeries.length ? { hiddenSeries } : {}),
-    canSetStyle: !elementChildren(root).some(child => child.name.localName === 'AlternateContent'
-      && allDescendants(child).some(item => item.name.localName === 'style')),
+    canSetStyle: !styleChoice || !!styleChoice.pair,
     axisTitles: compact({ category: axes.category && readChartTitle(firstChild(axes.category,'title')),
       value: axes.value && readChartTitle(firstChild(axes.value,'title')) }),
     axisTitleTargets: Object.freeze(Object.fromEntries(Object.entries(axes).flatMap(([role, axis]) => {
@@ -143,8 +205,8 @@ export function readPptxChartAppearance(root, area, parsePaint) {
       step:number(valueOf(axes.value,'majorUnit')), logBase:number(valueOf(scaling,'logBase')), minorStep:number(valueOf(axes.value,'minorUnit')) }),
     logScaleAllowed:supportsLogScale(axes.value,plot),
     minorGridlines:gridlines && compact({ color:lineColor, dash:valueOf(line,'prstDash'), hidden:Boolean(firstChild(line,'noFill')) }),
-    dataTable:table && Object.fromEntries(Object.entries(DATA_TABLE_FLAGS).map(([field,local]) =>
-      [field,Boolean(firstChild(table,local) && (boolean(valueOf(table,local)) ?? true))])),
+    dataTable:table && tableFlags(table),
+    hiddenDataTable:hiddenTable ? tableFlags(hiddenTable) : undefined,
     legend: legend && compact({ position:valueOf(legend,'legendPos') ?? 'r', overlay:Boolean(boolean(valueOf(legend,'overlay'))), layout: readManualLayout(legend) }),
     labels:readLabels(firstChild(plot,'dLbls')), series,
   }));

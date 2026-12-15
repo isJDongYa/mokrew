@@ -3,6 +3,8 @@
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { activeOoxmlBudget } from '../readBudget.js';
 export { withOoxmlReadBudget, type OoxmlReadLimits } from '../readBudget.js';
+import { packItemKey, packPiece, assertPackPartHierarchy } from './packIri.js';
+export { packItemKey } from './packIri.js';
 import { crc32 } from 'node:zlib';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { zipCompressedPayload, zipDirectory } from './zipCentralDirectory.js';
@@ -33,6 +35,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
         && input[7] === 0xE1) {
         throw new Error('Encrypted Office package detected; decrypt the document before opening it in mokrew');
     }
+    const keyFor = limits.packIri === true ? packItemKey : opcPartComparisonKey;
     const request = activeOoxmlBudget();
     request?.archive();
     const budget = archiveBudget(limits);
@@ -73,7 +76,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             if (compressionRatio > budget.maxCompressionRatio) {
                 throw new Error(`OOXML part compression ratio limit exceeded for ${normalized}: ${compressionRatio.toFixed(1)} > ${budget.maxCompressionRatio}`);
             }
-            const comparisonKey = opcPartComparisonKey(normalized);
+            const comparisonKey = keyFor(normalized);
             const previous = canonicalParts.get(comparisonKey);
             if (previous !== undefined) {
                 throw new Error(`Duplicate OPC part after URI normalization: ${previous.entryPath} and ${info.name}`);
@@ -93,17 +96,17 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
         if (bytes.length !== length || crc32(bytes) !== checksum)
             throw new Error(`OOXML ZIP checksum or length does not match for part ${entryPath}`);
-        const piece = /^(.*)\/\[(0|[1-9]\d*)\]\.(last\.)?piece$/u.exec(normalized);
+        const piece = (limits.packIri === true ? packPiece : /^(.*)\/\[(0|[1-9]\d*)\]\.(last\.)?piece$/u).exec(normalized);
         if (onPhysicalEntry) onPhysicalEntry({ name: entryPath, part: piece ? piece[1] : normalized, compression, compressedBytes,
             bytes: length, crc32: checksum, ...(piece ? { piece: Number(piece[2]), last: Boolean(piece[3]) } : {}) });
         if (piece) {
-            const key = opcPartComparisonKey(piece[1]);
+            const key = keyFor(piece[1]);
             const index = Number(piece[2]);
             if (!Number.isSafeInteger(index) || index >= budget.maxEntries) throw new Error(`Invalid OOXML package piece index: ${entryPath}`);
             if (!interleaved.has(key)) interleaved.set(key, []);
             interleaved.get(key).push({ name: piece[1], index, last: Boolean(piece[3]), bytes });
         } else {
-            wholeParts.add(opcPartComparisonKey(normalized));
+            wholeParts.add(keyFor(normalized));
             entries.set(normalized, bytes);
             if (onCompressedPart && physical?.compressedSize === compressedBytes && physical.compression === compression) {
                 const payload = zipCompressedPayload(input, physical);
@@ -127,6 +130,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
         }
         entries.set(name, complete);
     }
+    if (limits.packIri === true) assertPackPartHierarchy(entries.keys());
     if (!entries.has('[Content_Types].xml')) {
         throw new Error('Invalid OOXML package: [Content_Types].xml is missing');
     }
@@ -206,15 +210,15 @@ export function opcPartComparisonKey(partPath) {
     });
     return decodedSegments.join('/');
 }
-export function createOoxmlPartLookup(entries) {
+export function createOoxmlPartLookup(entries, keyFor = opcPartComparisonKey) {
     let byName;
     return function resolve(partPath) {
         const normalized = normalizePartPath(partPath);
         if (!normalized) return undefined;
         if (entries.has(normalized)) return normalized;
         try {
-            byName ??= new Map([...entries.keys()].map(name => [opcPartComparisonKey(name), name]));
-            return byName.get(opcPartComparisonKey(normalized));
+            byName ??= new Map([...entries.keys()].map(name => [keyFor(name), name]));
+            return byName.get(keyFor(normalized));
         } catch { return undefined; }
     };
 }
@@ -225,9 +229,9 @@ export function writeOoxmlArchive(entries) {
     }
     return Buffer.from(zipSync(archive, { level: 6, mtime: DETERMINISTIC_ARCHIVE_MTIME }));
 }
-export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array) {
+export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array, options: { packIri?: boolean } = {}) {
     const reusable = new Map();
-    const prior = readOoxmlArchive(previous, {}, undefined, (part, record) => reusable.set(part, record));
+    const prior = readOoxmlArchive(previous, { packIri: options.packIri }, undefined, (part, record) => reusable.set(part, record));
     const reusedParts: string[] = [];
     for (const [part, record] of reusable) {
         const bytes = entries.get(part);

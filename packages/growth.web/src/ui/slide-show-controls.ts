@@ -1,4 +1,4 @@
-import { button, element, field, input, textButton } from './dom.js';
+import { element } from './dom.js';
 import { officeLabel, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
@@ -44,51 +44,6 @@ export function slideDisplayPicker(app: Workbench, signal: AbortSignal) {
   return control;
 }
 
-export function openSlideCountdown(app: Workbench, parent: AbortSignal, start: () => void) {
-  if (parent.aborted) return;
-  const local = (label: Caption) => officeLabel(app, label);
-  const dialog = element('dialog', 'office-slide-countdown');
-  const label = local(['放映倒计时', 'Slide show countdown']);
-  dialog.setAttribute('aria-label', label);
-  const form = element('form');
-  const caption = local(['倒计时（秒）', 'Countdown (seconds)']);
-  const seconds = input(caption, '5', 'number');
-  seconds.min = '1'; seconds.max = '3600'; seconds.required = true;
-  const setup = field(caption, seconds);
-  const output = element('output');
-  output.hidden = true;
-  const go = textButton(local(['开始倒计时', 'Start countdown']), () => {}, 'timer', 'primary-button');
-  go.type = 'submit';
-  const cancel = button(app.tr('cancel'), () => dialog.close(), 'x');
-  const row = element('div', 'office-row');
-  row.append(cancel, go);
-  form.append(element('strong', '', label), setup, output, row);
-  dialog.append(form);
-  let timer: number | undefined;
-  const close = () => { window.clearInterval(timer); dialog.close(); dialog.remove() };
-  parent.addEventListener('abort', close, { once: true });
-  dialog.addEventListener('close', () => { parent.removeEventListener('abort', close); close() }, { once: true });
-  form.onsubmit = event => {
-    event.preventDefault();
-    if (timer !== undefined) return;
-    const deadline = performance.now() + seconds.valueAsNumber * 1000;
-    go.hidden = setup.hidden = true;
-    output.hidden = false;
-    cancel.focus();
-    const tick = () => {
-      if (!dialog.open || parent.aborted) return;
-      const left = Math.ceil((deadline - performance.now()) / 1000);
-      if (left > 0) output.value = String(left);
-      else { close(); start() }
-    };
-    timer = window.setInterval(tick, 100);
-    tick();
-  };
-  document.body.append(dialog);
-  dialog.showModal();
-  seconds.select();
-}
-
 export function slideCustomShows(tools: OfficeTools, shows: Fields[], slides: Fields[], page: number,
   parse: (source: string | undefined) => string[], play: (ids: string[]) => void) {
   const edit = (anchor: HTMLElement, show?: Fields) => tools.app.form(anchor, [
@@ -115,4 +70,31 @@ export function slideCustomShows(tools: OfficeTools, shows: Fields[], slides: Fi
   }, { disabled: !slides.length });
   menu.setAttribute('aria-haspopup', 'menu');
   return { menu, advanced: tools.group(['放映方案', 'Custom shows'], launch, create, update) };
+}
+
+// The audience canvas keeps its full size as controls fade. Browsing,
+// recording and rehearsing retain the persistent controls beneath the stage.
+export function mountSlideshowChrome(dialog:HTMLDialogElement, controls:HTMLElement) {
+  if (dialog.dataset.showMode==='kiosk') {
+    controls.hidden=true;
+    dialog.addEventListener('contextmenu',event=>{ event.preventDefault();event.stopImmediatePropagation() },true);
+    return ()=>{};
+  }
+  if (dialog.dataset.showMode!=='present') return ()=>{};
+  let idle:number|undefined;
+  const reveal=(event?:Event)=>{
+    window.clearTimeout(idle);
+    controls.classList.remove('is-idle');
+    if (event instanceof PointerEvent) {
+      // The first move over a hidden bar hits the stage. Keep it interactive
+      // even when the system cursor stays still after that one movement.
+      const box=controls.getBoundingClientRect();
+      if (event.clientX>=box.left && event.clientX<=box.right && event.clientY>=box.top && event.clientY<=box.bottom) return;
+    }
+    idle=window.setTimeout(()=>controls.classList.add('is-idle'),2200);
+  };
+  dialog.addEventListener('pointermove',reveal);
+  controls.addEventListener('focusin',reveal);
+  reveal();
+  return ()=>window.clearTimeout(idle);
 }

@@ -76,6 +76,28 @@ export async function checkPptxNativeModel3dDesktop(context) {
     await until(()=>existsSync(downloaded) && readFileSync(downloaded).length===source[payload].length,'download the actual native model bytes');
     assert.deepEqual(readFileSync(downloaded),Buffer.from(source[payload]));
   } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
+  const fov = async ()=>(await readModel(1,{shapeId:'77'})).items[0].display.camera.perspective.fov;
+  assert.equal(await fov(),'2550000');
+  await hit('change the primary model field of view',ribbon+' button[aria-label="三维模型视角"]');
+  const field='.form-popover input[aria-label="视角 (°)，保留静态预览图"]';
+  await until(()=>evaluate(ui(field)+'?.value==="42.5"'),'author native perspective');
+  await valueOf(field,'63.25');
+  await evaluate(ui(field)+'.form.requestSubmit()');
+  await until(async()=>await fov()==='3795000','model projection FOV in 60000ths of a degree');
+  for(const [key,value] of [['撤销','2550000'],['重做','3795000']]){
+    await hit(key,'.office-quick-actions button[aria-label="'+key+'"]:not(:disabled)');
+    await until(async()=>await fov()===value,'model FOV '+key);
+  }
+  await saveDocument();
+  const cameraSaved=unzipSync(readFileSync(join(project,file)));
+  assert.deepEqual(Object.keys(cameraSaved).filter(k=>!Buffer.from(cameraSaved[k]).equals(source[k])),['ppt/slides/slide1.xml']);
+  await reopenSavedOffice(file,page(1));
+  await decoded(1);
+  await rasterPixels(1,source[raster]);
+  assert.equal(await fov(),'3795000');
+  if(savedChecklistSamples)copyFileSync(join(project,file),join(savedChecklistSamples,'camera-reopened.pptx'));
+  passed('PC-120');
+  await hit('return to model editing','.document-mode[aria-label="编辑"]');
   await hit('duplicate the source slide with the original model through the native editor',ribbon+' [role=tab][aria-label="开始"]');
   await hit('duplicate the slide and its owned native graph',ribbon+' button[aria-label="复制幻灯片"]:not(:disabled)');
   await until(async()=> (await modelOf()).slides.length===2,'duplicate the independently editable native slide');
@@ -92,6 +114,7 @@ export async function checkPptxNativeModel3dDesktop(context) {
   await rasterPixels(2,source[raster]);
   assert.equal((await readModel(2,{shapeId:'87'})).items[0].sources.embedded.partPath,payload);
   for (const slide of (await modelOf()).slides) {
+    assert.equal(slide.models3d[0].display.camera.perspective.fov,'3795000');
     assert.equal(slide.models3d[0].resourceId,payload);
     assert.equal(slide.models3d[0].raster.resourceId,raster);
     assert.equal(slide.models3d[1].externalTarget,'https://assets.example.invalid/survey-prism.glb');

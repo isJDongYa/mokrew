@@ -1,3 +1,6 @@
+import { modelPerspective } from './model3d.js';
+import { chartTypes } from './chartSpecification.js';
+import { inspectChartAxisIds } from './chartAxisIds.js';
 import { effectivePptxRun } from './textCascade.js';
 import { masterPlaceholderType, matchPptxSlot, type PptxPlaceholder } from './placeholder.js';
 import type { Shape, Slide, Presentation } from './agentView.js';
@@ -30,12 +33,24 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
     offer('setShapeTransform', !shape.bounds ? 'missing-bounds' : lock('noMove') && lock('noResize') && lock('noRot') ? 'transform-locked' : undefined);
     offer('setShapeName');
   }
+  if (shape.type === 'shape' && shape.geometry) offer('setShapePreset', lock('noChangeShapeType'));
+  if (shape.type === 'image' && shape.geometry) offer('setShapePreset', lock('noChangeShapeType') || lock('noCrop'));
   if (shape.type === 'shape' && shape.textBody) offer('setShapeText', lock('noTextEdit'));
+  if (drawing) offer('setObject3d',modelPerspective(drawing) === undefined ? 'no-embedded-perspective-model' : lock('noRot'),
+    { aspect:'modelCamera', fieldOfView:modelPerspective(drawing), preview:'preserve-static' });
   if (shape.type === 'table') {
     const reason = cell?.horizontalMerge || cell?.verticalMerge ? 'merged-cell-use-owner' : lock('noTextEdit');
     offer('setTableCellText', reason, cell ? { cellId: cell.id } : undefined);
+    offer('setTableCellPaint', cell?.horizontalMerge || cell?.verticalMerge ? 'merged-cell-use-owner' : lock('noSelect'),
+      cell ? { cellId: cell.id } : undefined);
+    offer('setShapeEffect', shape.tableEffectGraph ? 'unsupported-effects' : lock('noSelect'));
     offer('setTableColumnWidth', lock('noResize'));
     offer('setTableRowHeight', lock('noResize'));
+    const row = typeof cell?.row === 'number' ? shape.rows?.[cell.row] : undefined;
+    const rowReason = row?.cells.some(item => item.verticalMerge || (item.rowSpan ?? 1) > 1)
+      ? 'vertically-merged-row' : lock('noTextEdit');
+    offer('moveTableRow', rowReason, row ? { rowId: row.id } : undefined);
+    offer('duplicateTableRow', rowReason || lock('noResize'), row ? { rowId: row.id } : undefined);
   }
   if (shape.type === 'image') {
     offer('replaceImage', lock('noChangePicture'));
@@ -67,8 +82,8 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
     const dataReason = multiple ? 'multiple-plots' : !workbook ? 'no-local-workbook' : workbook.signed ? 'signed-workbook' : undefined;
     const convertible = !!shape.canChangeChartType && !appearance?.hiddenSeries?.length && !reason && !blocked;
     const family = multiple ? 'combination' : shape.chartType === 'bar' && shape.direction !== 'bar' ? 'column' : shape.chartType;
-    const formats = ['column','bar','line','pie','area','scatter','combination'].map(type => ({
-      type, read:true, desktopPreview:true, create:['column','line','pie'].includes(type),
+    const formats = ['column', ...chartTypes, 'combination'].map(type => ({
+      type, read:true, desktopPreview:true, create:type !== 'combination',
       convertFromSelection: convertible && type !== family && ['column','line'].includes(type),
       nativeDataEdit:type === family && shape.editableData === true && !blocked,
     }));
@@ -76,9 +91,14 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
       embeddedWorkbook: !!workbook, seriesIndex: series?.index, seriesPosition: options.seriesIndex ?? 0,
       pointIndex: options.pointIndex, canAddSeries: appearance?.canAddSeries === true };
     offer('setChartData', multiple ? 'multiple-plots' : shape.editableData !== true ? dataReason ?? 'unsupported-source' : undefined);
+    if (workbook) offer('setEmbeddedWorkbookCells', dataReason ?? (shape.editableData === true ? undefined : 'unsupported-source'));
     offer('setChartElementFill', reason ?? (appearance?.plot !== 'column' ? 'column-only' : !native ? 'missing-series'
       : options.pointIndex !== undefined && !native.indices.includes(Number(options.pointIndex)) ? 'missing-point' : undefined), target);
+    offer('setChartSeriesFilter', (appearance ?? shape.seriesFilter)?.canFilterSeries ? undefined : 'unsupported-series-filter');
     offer('setChartType', reason ?? (!shape.canChangeChartType || appearance?.hiddenSeries?.length ? 'non-convertible' : undefined));
+    const ids = inspectChartAxisIds(shape);
+    offer('repairChartAxisIds', ids.repairable ? undefined : ids.invalid.length ? 'ambiguous-axis-references' : 'no-invalid-axis-ids');
+    offer('setChartStyle', reason ?? (appearance?.canSetStyle ? undefined : 'alternate-style-definition'));
     offer('setChartTitle', reason ?? (appearance?.titleEditable === false ? 'linked-or-complex-title' : undefined));
     offer('addChartSeries', dataReason ?? (appearance?.canAddSeries ? undefined : 'unsupported-series-layout'));
   } else if (options.seriesIndex !== undefined || options.pointIndex !== undefined) {

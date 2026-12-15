@@ -1,10 +1,10 @@
-export type PptxPlaceholderContent = 'table' | 'chart' | 'picture' | 'video' | 'audio';
+export type PptxPlaceholderContent = 'table' | 'chart' | 'diagram' | 'picture' | 'video' | 'audio';
 
 type Fields = Readonly<Record<string, unknown>>;
-const allContent: readonly PptxPlaceholderContent[] = ['table', 'chart', 'picture', 'video', 'audio'];
+const allContent: readonly PptxPlaceholderContent[] = ['table', 'chart', 'diagram', 'picture', 'video', 'audio'];
 const media: readonly PptxPlaceholderContent[] = ['video', 'audio'];
 const contentByType = new Map<string, readonly PptxPlaceholderContent[]>([
-  ['obj', allContent], ['tbl', ['table']], ['chart', ['chart']], ['pic', ['picture']], ['clipArt', ['picture']], ['media', media],
+  ['obj', allContent], ['tbl', ['table']], ['chart', ['chart']], ['dgm', ['diagram']], ['pic', ['picture']], ['clipArt', ['picture']], ['media', media],
 ]);
 
 function model(value: unknown): Fields {

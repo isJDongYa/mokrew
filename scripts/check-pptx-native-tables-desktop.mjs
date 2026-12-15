@@ -91,6 +91,7 @@ export async function checkPptxNativeTablesDesktop(context) {
     };
     const pickTable = async () => {
       await hit('open the table size grid', caption('表格'));
+      await hit('choose drag placement', '.office-slide-table-picker button[aria-label="绘制表格"]');
       await hit('use three rows and four columns', '.office-slide-table-choice[data-rows="3"][data-columns="4"]');
       await until(() => evaluate('Boolean(' + ui('.document-body[data-slide-draw-tool="table"]') + ')'), 'arm table placement on the current slide');
     };

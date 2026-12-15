@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { attribute, elementChildren, firstChild, insertBeforeNamedChildren, removeNode } from './editorXmlSupport.js';
+import { attribute, elementChildren, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren, removeNode } from './editorXmlSupport.js';
 
 const filterNamespace = 'http://schemas.microsoft.com/office/drawing/2012/chart';
 const filterUri = '{02D57815-91ED-43cb-92C2-25804820EDAC}';
@@ -12,28 +12,54 @@ const names = {
   scatterChart: 'filteredScatterSeries', radarChart: 'filteredRadarSeries',
   bubbleChart: 'filteredBubbleSeries', surfaceChart: 'filteredSurfaceSeries', surface3DChart: 'filteredSurfaceSeries',
 };
-const seriesIndex = (series, fallback) => Number(attribute(firstChild(series, 'idx'), 'val') ?? fallback);
-const seriesOrder = (series, fallback) => Number(attribute(firstChild(series, 'order'), 'val') ?? fallback);
+function seriesNumber(series, name, fallback) {
+  const raw = attribute(firstChildInNamespace(series, name, OOXML_NAMESPACE.chart), 'val')?.trim();
+  if (raw === undefined) return fallback;
+  return /^\+?\d+$/u.test(raw) && Number(raw) <= 4294967295 ? Number(raw) : undefined;
+}
+const seriesIndex = (series, fallback) => seriesNumber(series, 'idx', fallback);
+const seriesOrder = (series, fallback) => seriesNumber(series, 'order', fallback);
+const visibleSeries = plot => elementChildrenInNamespace(plot, 'ser', plot?.name.namespaceUri);
 
-function filteredRecords(plot) {
+function inspectFilteredRecords(plot) {
   const name = names[plot?.name.localName];
-  if (!name) return [];
-  return elementChildren(firstChild(plot, 'extLst'), 'ext').flatMap(extension => {
+  if (!name || plot?.name.namespaceUri !== OOXML_NAMESPACE.chart) return { records: [] };
+  const list = firstChildInNamespace(plot, 'extLst', OOXML_NAMESPACE.chart);
+  let issue;
+  const candidates = elementChildrenInNamespace(list, 'ext', OOXML_NAMESPACE.chart).flatMap(extension => {
     if (attribute(extension, 'uri')?.toUpperCase() !== filterUri.toUpperCase()) return [];
-    return elementChildren(extension, name).flatMap(wrapper => {
-      if (wrapper.name.namespaceUri !== filterNamespace) return [];
-      const member = firstChild(wrapper, 'ser');
-      return member ? [{ extension, wrapper, member }] : [];
+    return elementChildrenInNamespace(extension, name, filterNamespace).flatMap(wrapper => {
+      const [member, extra] = elementChildren(wrapper);
+      if (extra || member?.name.namespaceUri !== filterNamespace || member.name.localName !== 'ser'
+          || seriesIndex(member) === undefined || seriesOrder(member) === undefined) {
+        issue = 'invalid-filter-member';
+        return [];
+      }
+      return [{ extension, wrapper, member }];
     });
   });
+  if (!candidates.length) return { records: [], issue };
+  // A malformed hidden copy must never hide the real visible series with the
+  // same idx. Ambiguous members stay in the source part for lossless saving.
+  const indices = new Map(), orders = new Map();
+  const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+  for (const member of [...visibleSeries(plot), ...candidates.map(item => item.member)]) {
+    count(indices, seriesIndex(member));
+    count(orders, seriesOrder(member));
+  }
+  const records = candidates.filter(({member}) => indices.get(seriesIndex(member)) === 1 && orders.get(seriesOrder(member)) === 1);
+  return { records, issue: records.length !== candidates.length ? 'duplicate-filter-binding' : issue };
 }
+
+const filteredRecords = plot => inspectFilteredRecords(plot).records;
+export const pptxChartFilterIssue = plot => inspectFilteredRecords(plot).issue;
 
 export function pptxFilteredSeriesIndices(plot) {
   return filteredRecords(plot).map(({ member }) => seriesIndex(member)).filter(Number.isSafeInteger).sort((first, second) => first - second);
 }
 
 export function pptxChartSeriesNodes(plot) {
-  const visible = elementChildren(plot, 'ser');
+  const visible = visibleSeries(plot);
   const filtered = filteredRecords(plot);
   if (!filtered.length) return visible;
   return [...visible, ...filtered.map(({ member }) => member)]
@@ -42,10 +68,12 @@ export function pptxChartSeriesNodes(plot) {
 }
 
 export function canFilterPptxChartSeries(plot) {
-  if (plot?.name.namespaceUri !== OOXML_NAMESPACE.chart || !names[plot.name.localName]) return false;
+  if (plot?.name.namespaceUri !== OOXML_NAMESPACE.chart || !names[plot.name.localName] || pptxChartFilterIssue(plot)) return false;
   const members = pptxChartSeriesNodes(plot);
   const ids = members.map(member => seriesIndex(member));
-  return members.length > 1 && ids.every(id => Number.isSafeInteger(id) && id >= 0) && new Set(ids).size === ids.length;
+  const positions = members.map(member => seriesOrder(member));
+  return members.length > 1 && [ids,positions].every(items =>
+    items.every(Number.isSafeInteger) && new Set(items).size === items.length);
 }
 
 // MS-ODRAWXML Filtering keeps the removed series under the plot's extension list.
@@ -56,24 +84,28 @@ export function writePptxChartSeriesFilter(plot, hiddenIndices) {
   if (pending.size >= members.length || [...pending].some(id => !members.some(member => seriesIndex(member) === id))) {
     throw new Error('PPTX chart filter must leave at least one valid series visible');
   }
+  if (['surfaceChart','surface3DChart'].includes(plot.name.localName) && members.length - pending.size < 2) {
+    throw new Error('PPTX surface chart filters must leave at least two series visible');
+  }
   const chartElement = (local, children = [], attributes = []) =>
     ooxmlElement(ooxmlName(plot.name.prefix, local, plot.name.namespaceUri), attributes, children);
   const filterElement = (local, children = [], attributes = []) =>
     ooxmlElement(ooxmlName('c15', local, filterNamespace), attributes, children);
-  let list = firstChild(plot, 'extLst');
+  let list = firstChildInNamespace(plot, 'extLst', OOXML_NAMESPACE.chart);
   for (const { extension, wrapper, member } of filteredRecords(plot)) {
     if (pending.has(seriesIndex(member))) continue;
     const series = chartElement('ser', member.children, member.attributes);
-    const after = elementChildren(plot, 'ser').find(node => seriesOrder(node, Infinity) > seriesOrder(series, Infinity));
+    const after = visibleSeries(plot).find(node => seriesOrder(node, Infinity) > seriesOrder(series, Infinity));
     if (after) plot.children.splice(plot.children.indexOf(after), 0, series);
     else insertBeforeNamedChildren(plot, series, [
       'dLbls', 'gapWidth', 'gapDepth', 'overlap', 'serLines', 'dropLines', 'hiLowLines', 'upDownBars',
-      'marker', 'smooth', 'axId', 'extLst',
+      'marker', 'smooth', 'shape', 'bandFmts', 'bubble3D', 'bubbleScale', 'showNegBubbles', 'sizeRepresents',
+      'axId', 'extLst',
     ]);
     removeNode(extension, wrapper);
     if (!elementChildren(extension).length) removeNode(list, extension);
   }
-  for (const series of elementChildren(plot, 'ser')) {
+  for (const series of visibleSeries(plot)) {
     if (!pending.has(seriesIndex(series))) continue;
     if (!list) {
       list = chartElement('extLst');

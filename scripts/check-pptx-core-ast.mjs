@@ -24,8 +24,10 @@ registerHooks({
   load(url, context, next) {
     const result = next(url, context);
     if (url.endsWith('/drawing/chartWorkbook.js') && result.source) {
-      const source = Buffer.from(result.source).toString().replace('export function writeChartWorkbook(bytes, changes) {',
-        'export function writeChartWorkbook(bytes, changes) { globalThis.__pptxWorkbookWrite?.();');
+      const emitted = Buffer.from(result.source).toString();
+      const signature = /export function writeChartWorkbook\([^\n)]*\) \{/gu;
+      assert.equal(emitted.match(signature)?.length, 1, 'Workbook failure probe requires exactly one writer');
+      const source = emitted.replace(signature, '$& globalThis.__pptxWorkbookWrite?.();');
       return { ...result, source };
     }
     if ((!url.includes('/pptxRuntime/') && !url.endsWith('/opc/opc/package.js')) || !result.source) return result;
@@ -1916,19 +1918,29 @@ test('K038/040 | page, image and text batch is all-or-nothing, including bytes a
   const add = { kind: 'presentation.addSlide', position: 0 };
   const image = { kind: 'presentation.addImage', slideId: '256', name: 'New image',
     imageResourceId: shape(d, '5').resourceId, bounds: { x: 762000, y: 820000, width: 660000, height: 330000 } };
+  const fresh={kind:image.kind,slideId:image.slideId,name:'Distinct image',bounds:image.bounds,mimeType:'image/png',
+    dataBase64:Buffer.from(unzipSync(bytes('24'))['ppt/media/image.png']).toString('base64')};
   const title = shape(d, '10').text;
   const fail = { kind: 'presentation.deleteShape', slideId: '256', shapeId: 'missing' };
   withoutArchives(() => {
-    assert.throws(() => d.apply({ kind: 'document.batch', commands: [add, image, fail] }));
+    assert.throws(() => d.apply({ kind: 'document.batch', commands: [add, image, fresh, fail] }));
     assert.deepEqual(d.state(), state); assert.equal(d.ast(), origin);
-    const result = d.apply({ kind: 'document.batch', commands: [add, image, replace(title, 'Added in batch')] });
-    assert.ok(result.resourceChanges.added.length);
+    const result = d.apply({ kind: 'document.batch', commands: [add, image, fresh, replace(title, 'Added in batch')] });
+    assert.equal(result.resourceChanges.added.length,1);
+    const [reused,inserted]=d.ast().presentation.slides[1].elements.slice(-2);
+    assert.equal(reused.resourceId,image.imageResourceId);
+    assert.notEqual(inserted.resourceId,reused.resourceId);
     assert.equal(d.state().revision, 1);
     assert.equal(shape(d, '10', 1).text, 'Added in batch');
     d.undo(); assert.equal(d.ast(), origin); assert.equal(d.state().canUndo, false);
     d.redo(); assert.equal(shape(d, '10', 1).text, 'Added in batch');
   });
-  assert.equal(shape(reopen(d), '10', 1).text, 'Added in batch');
+  const cold=reopen(d);
+  assert.equal(shape(cold, '10', 1).text, 'Added in batch');
+  const [reused,inserted]=cold.ast().presentation.slides[1].elements.slice(-2);
+  assert.equal(reused.resourceId,image.imageResourceId);
+  assert.notEqual(reused.relationshipId,shape(cold,'5',1).relationshipId);
+  assert.equal(cold.readPreviewResource(inserted.resourceId).bytes.toString('base64'),fresh.dataBase64);
 });
 
 test('K005/036/066 | reject malformed snapshots, ambiguous slide identities and stale group selectors', async () => {
@@ -4351,8 +4363,12 @@ test('K067/139/203 | retain missing image and unrelated text, block unsafe outpu
   assert.equal(renderPage(cold, { page: 1 }).metadata.incomplete, false);
   const invalid = open('invalid.pptx', readFileSync(join(fixtures, 'comparison-38-schema-invalid.pptx')));
   const diagnostic = await invalid.validateSchema({});
-  assert.equal(diagnostic.invalidParts, 1);
-  assert.equal(diagnostic.issues[0].part, 'package/hall/inspection.xml');
+  assert.equal(diagnostic.invalidParts, 2);
+  assert.equal(diagnostic.issueCount, 2);
+  const [preset, uri] = diagnostic.issues;
+  assert.equal(preset.part, 'package/hall/inspection.xml');
+  assert.deepEqual([uri.code, uri.sourcePart, uri.relationshipId, uri.target, uri.origin],
+    ['invalid-target-uri', preset.part, 'invalidExampleUri', 'https://example.com/a%Q0', 'inherited']);
   assert.match(diagnostic.issues[0].detail, /not-a-native-preset/u);
   assert.ok(invalid.ast().presentation.slides[0].elements.length);
   assert.equal(invalid.state().dirty, false);
@@ -4909,13 +4925,31 @@ test('K180 K181 delay-only timing edits preserve the ordered tree, copied trigge
       deck.apply({kind:'presentation.addAnimation',slideId,shapeId,preset,trigger,...extra});
     }
     const original=records(deck,slideId), first=deck.ast().presentation.slides[position].animations[0];
-    const retained=rows=>rows.map(r=>({...r,attributes:r.attributes.filter(n=>n.name.localName!=='delay')}));
     const change={kind:'presentation.updateAnimation',slideId,animationId:first.id,delayMs:310};
     withoutArchives(()=>{
       deck.apply(change);
       const changed=records(deck,slideId);
       const oldPaths=new Set(original.map(r=>r.path));
-      assert.deepEqual(retained(changed.filter(r=>oldPaths.has(r.path))),retained(original));
+      const added=changed.filter(r=>!oldPaths.has(r.path));
+      const source=changed.find(row=>row.effectiveAttributes?.delay?.value==='310');
+      assert.ok(source);
+      assert.deepEqual(source.effectiveAttributes.delay,{source:'explicit',value:'310'});
+      assert.deepEqual(source.attributes.map(attr=>[attr.name.qualifiedName,attr.value]),[['delay','310']]);
+      if (deck===a) {
+        // The first imported effect has no start condition yet.
+        assert.deepEqual(added.map(row=>row.name.qualifiedName),['p:stCondLst','p:cond']);
+        assert.equal(source.path,added[0].path+'/p:cond[1]');
+        assert.deepEqual(changed.filter(r=>oldPaths.has(r.path)),original);
+      } else {
+        assert.deepEqual(added,[]);
+        const expected=structuredClone(original);
+        const condition=expected.find(row=>row.path===source.path);
+        assert.deepEqual(condition.effectiveAttributes.delay,{source:'explicit',value:'60'});
+        assert.deepEqual(condition.attributes.map(attr=>[attr.name.qualifiedName,attr.value]),[['delay','60']]);
+        condition.effectiveAttributes.delay.value='310';
+        condition.attributes[0].value='310';
+        assert.deepEqual(changed,expected);
+      }
       deck.undo();
       assert.deepEqual(records(deck,slideId),original);
       deck.redo();
@@ -5907,13 +5941,16 @@ test('K157 K265 chart capability matrix distinguishes horizontal bars, scatter a
     const request={page:2,shapeId:'5',scope:'capabilities'};
     const caps=withoutArchives(()=>read(d,request).pptx.capabilities);
     assert.equal(caps.chart.family,family);
-    assert.equal(caps.chart.formats.length,7);
+    assert.deepEqual(caps.chart.formats.filter(f=>f.create).map(f=>f.type).sort(),
+      ['area','bar','bubble','column','doughnut','line','pie','radar','scatter','stock','surface']);
+    assert.equal(caps.chart.formats.length,12);
     const current=caps.chart.formats.find(f=>f.type===family);
-    assert.equal(current.create,['column','line','pie'].includes(family));
+    assert.equal(current.create,family!=='combination');
     assert.equal(read(d,{...request,scope:'chart',pointIndex:1}).pptx.chart.series.selectedPoint.value,38);
     const image=deck=>renderPage(deck,{page:2,width:920,noCache:true}).metadata.sha256;
     const before=image(d), prior=read(d,{...request,scope:'chart',pointIndex:1}).pptx.chart;
-    if(family==='combination'||family==='scatter') assert.equal(current.nativeDataEdit,false);
+    if(family==='combination') assert.equal(current.nativeDataEdit,false);
+    if(family==='scatter') assert.equal(current.nativeDataEdit,true);
     if(!current.nativeDataEdit) {
       const root=d.ast();
       const command={kind:'presentation.setChartData',slideId:'257',shapeId:'5',series:[{index:0,values:[1,2,3]},{index:1,values:[4,5,6]}]};
@@ -5931,7 +5968,7 @@ test('K157 K265 chart capability matrix distinguishes horizontal bars, scatter a
         const c=read(deck,{...request,scope:'chart',pointIndex:1,address:'Chart Data!B3'}).pptx.chart;
         assert.equal(c.sourceCell.value,81);
         assert.equal(c.series.selectedPoint.value,81);
-        assert.equal(c.series.sources.values.cache.points.items[0].text,'81');
+        assert.equal(c.series.sources[family==='scatter'?'yValues':'values'].cache.points.items[0].text,'81');
         assert.equal(c.series.valueFormula,prior.series.valueFormula);
         assert.equal(image(deck),after);
       }
@@ -6442,14 +6479,47 @@ test('K188 47/48 authored compatibility, deterministic matching and usable nativ
   const {pptxTransitionPlayback:playback}=await from('document','drawing/pptx-transition.js');
   const d=doc('47');
   const plan=(deck,page=3)=>read(deck,{scope:'timing',detail:true,page}).pptx.transitionPlayback;
-  assert.equal(plan(d).mode,'authored-fallback');
-  assert.equal(plan(d).durationMs,1000);
-  assert.equal(plan(d).reason,'text-morph-unavailable');
+  for (const [option,mode,total] of [['byWord','word',48],['byChar','character',223]]) {
+    if (option==='byChar') d.apply({kind:'presentation.setSlideTransition',slideId:'258',transition:{morphOption:option},patch:true});
+    const before=plan(d);
+    assert.deepEqual([before.mode,before.durationMs,before.matches.total],[mode,1250,total]);
+    const incoming=d.ast().presentation.slides[2],previous=d.ast().presentation.slides[1];
+    const pairs=[], {snapshot}=read(d,{scope:"timing",detail:true,page:3});
+    for (let offset=0;offset<total;offset+=24) {
+      const page=read(d,{scope:'timing',detail:true,page:3,snapshot,offset,limit:24}).pptx.transitionPlayback;
+      pairs.push(...page.matches.items);
+    }
+    assert.equal(pairs.length,total);
+    for (const {from,to,sourceStart,targetStart,length} of pairs) {
+      const x=previous.elements.find(item=>item.id===from).text.slice(sourceStart,sourceStart+length);
+      const y=incoming.elements.find(item=>item.id===to).text.slice(targetStart,targetStart+length);
+      assert.ok(x.trim() && x.length===length && x===y);
+    }
+    assert.equal(new Set(pairs.map(p=>p.from+':'+p.sourceStart)).size,total);
+    assert.equal(new Set(pairs.map(p=>p.to+':'+p.targetStart)).size,total);
+    assert.deepEqual(plan(reopen(d)),before);
+  }
   d.apply({kind:'presentation.setSlideTransition',slideId:'258',transition:{morphOption:'byObject'},patch:true});
   assert.equal(plan(d).matches.total,10);
   assert.deepEqual(plan(reopen(d)),plan(d));
   const a={type:'shape',name:'!!pin',id:'3',bounds:{x:10,y:0,width:50,height:20}};
   const b={...a,id:'7',bounds:{x:30,y:10,width:100,height:10}};
+  const textPlan=(morphOption,source,target)=>playback({type:'morph',morphOption},{type:'push',durationMs:900},
+    [{...b,text:target}],[{...a,text:source}]);
+  assert.deepEqual(textPlan('byWord','red green red','red red red green').matches,[
+    {from:'3',to:'7',sourceStart:0,targetStart:0,length:3},
+    {from:'3',to:'7',sourceStart:10,targetStart:4,length:3},
+    {from:'3',to:'7',sourceStart:4,targetStart:12,length:5},
+  ]);
+  assert.deepEqual(textPlan('byChar','A🧩e\u0301','e\u0301🧩').matches,[
+    {from:'3',to:'7',sourceStart:3,targetStart:0,length:2},
+    {from:'3',to:'7',sourceStart:1,targetStart:2,length:2},
+  ]);
+  for (const option of ['byChar','byWord']) {
+    const missing=textPlan(option,'abc','XYZ');
+    assert.deepEqual([missing.mode,missing.reason,missing.type,missing.transition.durationMs,missing.matches],
+      ['authored-fallback','no-text-pair','push',900,[]]);
+  }
   const morph={type:'morph',morphOption:'byObject'};
   assert.deepEqual(playback(morph,{},[b],[a]).matches,[{from:'3',to:'7',scale:'0.5 2',translate:'-45% -50%'}]);
   for (const previous of [[a,{...a,id:'4'}],[{...b,name:'unrelated'}],[{...b,hidden:true}],[]]) {
@@ -6482,7 +6552,15 @@ test('K184 58 native auto-reverse, repeat, easing and cancellation round trip th
   const cold=reopen(d);
   assert.deepEqual(timing(cold).animations,live.animations);
   const {pptxEffectPlayback:mode}=await from('document','drawing/pptx-timeline.js');
-  assert.equal(mode({...effect,presetSubtype:1}),'vertical-fallback');
+  for(const presetSubtype of [1,2,3,4,6,8,9,12]) {
+    assert.equal(mode({...effect,presetSubtype}),'direct');
+    withoutArchives(()=>d.apply({...update,presetSubtype}));
+    const projection=timing(d).animations.items[0];
+    assert.deepEqual(projection,{...effect,presetSubtype});
+    assert.deepEqual(timing(reopen(d)).animations.items[0],projection);
+  }
+  assert.equal(mode({...effect,presetSubtype:5}),'vertical-fallback');
+  assert.throws(()=>d.apply({...update,presetSubtype:5}),/presetSubtype/u);
   assert.equal(mode({...effect,preset:'unknown'}),'appear-fallback');
   assert.equal(mode({presetClass:'path'}),'unavailable');
 });

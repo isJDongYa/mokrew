@@ -81,7 +81,10 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
 
   await hit('show continuous actual presentation pages', box(reader, '连续查看'));
   await chooseReaderPage(1);
-  const scroll = await evaluate(ui(pane) + '.scrollHeight - ' + ui(pane) + '.clientHeight');
+  const scroll = await until(async () => {
+    const distance = await evaluate(ui(pane) + '.scrollHeight - ' + ui(pane) + '.clientHeight');
+    return distance > 1_000 && distance;
+  }, 'wait for continuous reader pages to finish sizing');
   assert.ok(scroll > 1_000);
   await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await mousePoint(pane), deltaX: 0, deltaY: scroll * 2 });
   await readerPage(5);
@@ -185,14 +188,20 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
     { format: 'pptx', slideId: slides[3].id, shapes: ['2'] });
   const owner = await status(id);
   assert.equal(reference.revision, owner.revision);
-  let reply = await host.runtime.dispatch('tool.invoke', { workspace: owner.workspaceId, session: owner.sessionId, homeWorkspace: owner.homeWorkspaceId,
-    name: 'document_read', input: { id, pptx: { scope: 'shape', slideId: reference.anchor.slideId, shapeId: reference.anchor.shapes[0] } } });
+  const agentSession = host.runtime.snapshot().sessions.find(item => item.name === 'Desktop fixture session');
+  const workspace = host.runtime.snapshot().workspaces.find(item => item.path === project);
+  assert.ok(agentSession && workspace);
+  const scope = { workspace: workspace.id, session: agentSession.id };
+  const agent = await host.runtime.dispatch('document.open', { ...scope, path: filePath });
+  let reply = await host.runtime.dispatch('tool.invoke', { ...scope,
+    name: 'document_read', input: { id: agent.id, pptx: { scope: 'shape', slideId: reference.anchor.slideId, shapeId: reference.anchor.shapes[0] } } });
   if (reply.detailResource) reply = JSON.parse(host.runtime.resources.bytes(reply.detailResource).toString());
   assert.equal(reply.ok, true, reply.text);
   const { content } = JSON.parse(reply.text);
   assert.equal(content.pptx.shape.nodeId, `pptx:shape:${slides[3].id}:2`);
   assert.equal(content.pptx.shape.text, caption(4));
-  assert.equal(content.revision, owner.astRevision);
+  assert.equal(content.revision, (await host.runtime.dispatch('document.status', { ...scope, id: agent.id })).astRevision);
+  await host.runtime.dispatch('document.discard', { ...scope, id: agent.id });
   passed('PPTX-U014');
 
   const undo = box(ribbon + ' .office-quick-actions', '撤销');

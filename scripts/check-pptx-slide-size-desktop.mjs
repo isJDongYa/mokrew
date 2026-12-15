@@ -177,7 +177,11 @@ export async function checkPptxSlideSizeDesktop(context) {
   const padding = { left: projected.left - matte.left, right: matte.right - projected.right,
     top: projected.top - matte.top, bottom: matte.bottom - projected.bottom };
   assert.ok(padding.left > 100 && padding.right > 100 && Math.abs(padding.left - padding.right) <= 1);
-  assert.ok(padding.top >= 5 && padding.bottom >= 5 && Math.abs(padding.top - padding.bottom) <= 1);
+  const mode=await evaluate(ui(show)+'.dataset.showMode');
+  if(mode==='present'||mode==='kiosk'){
+    assert.ok(Math.abs(padding.top)<=1&&Math.abs(padding.bottom)<=1,'full screen uses the complete display height');
+    assert.ok(Math.abs(matte.height-await evaluate('innerHeight'))<=1);
+  }else assert.ok(padding.top >= 5 && padding.bottom >= 5 && Math.abs(padding.top - padding.bottom) <= 1);
   const controls = await box(show + ' .office-slideshow-controls');
   assert.ok(controls.bottom <= await evaluate('innerHeight'), 'fit the full slide and the working controls in the viewing window');
   const showDrawing = await box(showPaper + ' [data-presentation-shape="5"]');
@@ -198,4 +202,67 @@ export async function checkPptxSlideSizeDesktop(context) {
   }
   passed('PPTX-122 native preset and custom page dimensions, off-slide editing, master/layout, thumbnails and saved show matte');
   await toggleMax(false);
+}
+export async function checkSlideSizePoliciesDesktop(context) {
+  const { evaluate,hit,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,ui,until }=context;
+  const { deck,status,box,edit,open,tab,tool,history,painted }=pptxGuideDesktopDriver(context);
+  const marker=d=>d.slides[0].elements.find(e=>e.id==='5').bounds;
+  const log=[];
+  await resize(1660,990);
+  await open(fixture);
+  for(const mode of ['fit','cover']){
+    const before=await deck();
+    const size=before.slideSize;
+    const bounds=marker(before);
+    const next=mode==='fit'?dimensions(8,8):dimensions(12,6);
+    await tab('设计');
+    await painted();
+    const original=await box(paper);
+    const revision=(await status()).revision;
+    const input=async()=>{
+      await tool('自定义尺寸');
+      await evaluate(`(()=>{
+        const panel=${ui(popup)};
+        panel.querySelector('select').value='${mode}';
+        panel.querySelector('[aria-label="宽（英寸）"]').value='${next.width/emuPerInch}';
+        panel.querySelector('[aria-label="高（英寸）"]').value='${next.height/emuPerInch}';
+      })()`);
+    };
+    await input();
+    await hit('dismiss '+mode,popup+' button[aria-label="取消"]');
+    assert.equal((await status()).revision,revision);
+    assert.deepEqual(await box(paper),original);
+    assert.deepEqual(geometry(await deck()),geometry(before));
+    await input();
+    await hit('apply '+mode,popup+' button[type=submit]');
+    await until(async()=>(await deck()).slideSize.width===next.width,'apply '+mode);
+    await painted();
+    const after=await deck();
+    const scale=(mode==='fit'?Math.min:Math.max)(next.width/size.width,next.height/size.height);
+    const expected={
+      x:Math.round((bounds.x-size.width/2)*scale+next.width/2),y:Math.round((bounds.y-size.height/2)*scale+next.height/2),
+      width:Math.round(bounds.width*scale),height:Math.round(bounds.height*scale),
+    };
+    assert.deepEqual(marker(after),expected);
+    const canvas=await box(paper);
+    const target=await box(drawing(paper));
+    assert.ok(Math.abs((target.left-canvas.left)/canvas.width-expected.x/next.width)<.003);
+    assert.equal(after.slides.length,before.slides.length);
+    await history('撤销');
+    await until(async()=>(await deck()).slideSize.width===size.width,'undo '+mode);
+    await painted();
+    assert.deepEqual(geometry(await deck()),geometry(before));
+    await history('重做');
+    await until(async()=>(await deck()).slideSize.width===next.width,'redo '+mode);
+    await painted();
+    await saveDocument();
+    await reopenSavedOffice(fixture,paper.replace(':not([hidden])',''));
+    const reopened=await deck();
+    assert.deepEqual(geometry(reopened),geometry(after));
+    log.push({mode,bounds,expected,actual:marker(reopened),scale,canvas,target,original});
+    if(savedChecklistSamples)copyFileSync(join(project,fixture),join(savedChecklistSamples,mode+'.pptx'));
+    if(mode==='fit')await edit();
+  }
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'size-policies.json'),JSON.stringify(log,null,2)+'\n');
+  passed('U-E08 cancel, fit and cover, geometry and rendered coordinate, history and reopen');
 }

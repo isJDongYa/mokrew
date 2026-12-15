@@ -42,7 +42,7 @@ function assessSignatures(original: Parts, source: Parts, compiled: Parts, ast: 
 function verifyPptxArchive(bytes: Uint8Array, expected: Parts) {
   let written: Parts;
   try {
-    written = readOoxmlArchive(bytes);
+    written = readOoxmlArchive(bytes, { packIri: true });
   } catch (cause) {
     throw new Error('PPTX 输出归档校验失败。', { cause });
   }
@@ -66,7 +66,7 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
   }
   const changes = changedParts(originalEntries, entries);
   const signatureState = assessSignatures(originalEntries, sourceEntries, entries, ast, changes);
-  const archive = options.incrementalFrom ? writeOoxmlArchiveReusingParts(entries, options.incrementalFrom)
+  const archive = options.incrementalFrom ? writeOoxmlArchiveReusingParts(entries, options.incrementalFrom, { packIri: true })
     : { bytes: writeOoxmlArchive(entries), reusedParts: [] };
   verifyPptxArchive(archive.bytes, entries);
   return Object.freeze({

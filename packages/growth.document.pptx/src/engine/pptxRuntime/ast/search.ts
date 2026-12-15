@@ -1,3 +1,4 @@
+import { pptxSlideLabel } from './slideLabel.js';
 import { textBoundaries } from './textBoundaries.js';
 import { pptxLiteralPattern } from '../presentation/search.js';
 
@@ -62,7 +63,7 @@ export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, q
         const excerpt = (start ? '…' : '') + value.slice(start, end).replace(/\s+/gu, ' ') + (end < value.length ? '…' : '');
         const nodeId = !slide.id || segment.inherited ? undefined : segment.shape
           ? 'pptx:shape:' + slide.id + ':' + segment.shape : 'pptx:slide:' + slide.id;
-        yield { ...segment, slideId: slide.id, nodeId, page: index + 1, slide: slide.name ?? '', offset, length, excerpt };
+        yield { ...segment, slideId: slide.id, nodeId, page: index + 1, slide: pptxSlideLabel(slide, index) ?? '', offset, length, excerpt };
       }
     }
   }

@@ -112,20 +112,39 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
     };
     const child = (p: Element | undefined, name: string) => children(p, pptxModel3dNamespace, name)[0];
     const camera = child(node, 'camera'), transform = child(node, 'trans');
-    const xyz = ['x', 'y', 'z'];
+    const xyz = ['x', 'y', 'z'], vector = ['dx', 'dy', 'dz'];
+    const ratio = (part: Element | undefined) => properties(part, ['n', 'd']);
     const viewport = child(node, 'objViewport') ?? child(node, 'winViewport');
+    const projection = child(camera, 'orthographic');
+    const scaling = child(transform, 'scale');
+    const lights = children(node, pptxModel3dNamespace).filter(light =>
+      ['ambientLight', 'ptLight', 'spotLight', 'dirLight', 'unkLight'].includes(light.name.localName));
     return Object.freeze({
       camera: camera && Object.freeze({
         position: properties(child(camera, 'pos'), xyz), up: properties(child(camera, 'up'), ['dx', 'dy', 'dz']),
         lookAt: properties(child(camera, 'lookAt'), xyz), perspective: properties(child(camera, 'perspective'), ['fov']),
-        orthographic: properties(child(camera, 'orthographic'), ['zoom']),
+        orthographic: projection && Object.freeze({ ...properties(projection, ['zoom']), size: ratio(child(projection, 'sz')) }),
       }),
-      transform: transform && Object.freeze({ rotation: properties(child(transform, 'rot'), ['ax', 'ay', 'az']),
-        units: properties(child(transform, 'meterPerModelUnit'), ['n','d']) }),
+      transform: transform && Object.freeze({
+        units: ratio(child(transform, 'meterPerModelUnit')),
+        preTranslation: properties(child(transform, 'preTrans'), vector),
+        scale: scaling && Object.freeze({ x: ratio(child(scaling, 'sx')), y: ratio(child(scaling, 'sy')), z: ratio(child(scaling, 'sz')) }),
+        rotation: properties(child(transform, 'rot'), ['ax', 'ay', 'az']),
+        postTranslation: properties(child(transform, 'postTrans'), vector),
+      }),
       viewport: viewport && Object.freeze({ kind: viewport.name.localName, ...properties(viewport, ['viewportSz']) }),
-      lighting: Object.freeze(children(node, pptxModel3dNamespace).filter(light => light.name.localName.endsWith('Light'))
-        .slice(0, 32).map(light => Object.freeze({ kind: light.name.localName,
-          color: properties(children(child(light, 'clr'))[0], ['val']), illuminance: properties(child(light, 'illuminance'), ['n', 'd']) }))),
+      ...(lights.length > 32 ? { lightCount: lights.length } : {}),
+      lighting: Object.freeze(lights.slice(0, 32).map(light => {
+        const color = children(child(light, 'clr'), a).find(input =>
+          ['srgbClr', 'scrgbClr', 'hslClr', 'schemeClr', 'prstClr', 'sysClr'].includes(input.name.localName));
+        return Object.freeze({
+          kind: light.name.localName, ...properties(light, ['enabled', 'rad', 'spotAng', 'angularRad']),
+          color: color && Object.freeze({ kind: color.name.localName,
+            ...properties(color, ['val', 'r', 'g', 'b', 'hue', 'sat', 'lum', 'lastClr']) }),
+          illuminance: ratio(child(light, 'illuminance')), intensity: ratio(child(light, 'intensity')),
+          position: properties(child(light, 'pos'), xyz), lookAt: properties(child(light, 'lookAt'), xyz),
+        });
+      })),
     });
   }
   function record(node: Element, fallbackId?: string, pairedDrawing = false) {

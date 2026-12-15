@@ -1,3 +1,4 @@
+import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/document/drawing/pptx-table-style';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { slideGradientPaint } from './slide-gradient.js';
@@ -17,19 +18,6 @@ const endPaths: Record<string,string> = {
   oval: 'M 0 .5 A .5 .5 0 0 1 1 .5 A .5 .5 0 0 1 0 .5 Z',
   arrow: 'M 0 0 L 1 .5 0 1',
 };
-const hatchPaths: Record<string, [string, number]> = {
-  ltHorz: ['M 0 4 H 8', 1], dkHorz: ['M 0 4 H 8', 3], narHorz: ['M 0 2 H 8 M 0 6 H 8', 1],
-  ltVert: ['M 4 0 V 8', 1], dkVert: ['M 4 0 V 8', 3], narVert: ['M 2 0 V 8 M 6 0 V 8', 1],
-  ltDnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 1], dkDnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 3],
-  wdDnDiag: ['M 0 0 L 8 8 M -8 0 L 0 8 M 8 0 L 16 8', 2],
-  ltUpDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 1], dkUpDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 3],
-  wdUpDiag: ['M 0 8 L 8 0 M -8 8 L 0 0 M 8 8 L 16 0', 2],
-  horz: ['M 0 4 H 8', 1], vert: ['M 4 0 V 8', 1],
-  cross: ['M 0 4 H 8 M 4 0 V 8', 1],
-  diagCross: ['M -4 0 L 4 8 M 4 0 L 12 8 M -4 8 L 4 0 M 4 8 L 12 0', 1],
-  upDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 1], dnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 1],
-};
-const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 let nextPaint = 0;
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) {
@@ -91,12 +79,19 @@ export function shapePaint(defs: SVGDefsElement, paint: Fields, width: number, h
     const id = 'slide-image-fill-' + ++nextPaint;
     const tile = object(paint.tile);
     const tiled = paint.mode === 'tile';
-    const tileWidth = tiled ? Math.max(1, (numeric(paint.width) || width) * (numeric(tile.scaleX) || 100) / 100) : width;
-    const tileHeight = tiled ? Math.max(1, (numeric(paint.height) || height) * (numeric(tile.scaleY) || 100) / 100) : height;
+    const crop = object(paint.sourceBounds);
+    const left = numeric(crop.l) / 100, top = numeric(crop.t) / 100;
+    const visibleWidth = 1 - left - numeric(crop.r) / 100, visibleHeight = 1 - top - numeric(crop.b) / 100;
+    if (visibleWidth <= 0 || visibleHeight <= 0) return fallback;
+    const tileWidth = tiled ? Math.max(1, (numeric(paint.width) || width) * visibleWidth * (numeric(tile.scaleX) || 100) / 100) : width;
+    const tileHeight = tiled ? Math.max(1, (numeric(paint.height) || height) * visibleHeight * (numeric(tile.scaleY) || 100) / 100) : height;
     const pattern = svg('pattern', { id, patternUnits: 'userSpaceOnUse', width: tileWidth, height: tileHeight,
       x: numeric(tile.offsetX), y: numeric(tile.offsetY) });
-    const image = svg('image', { width: tileWidth, height: tileHeight, preserveAspectRatio: 'none' });
-    void resourceUrl(paint.resourceId).then(url => image.setAttribute('href', url)).catch(() => {});
+    const image = svg('image', { width: tileWidth / visibleWidth, height: tileHeight / visibleHeight,
+      x:-left * tileWidth / visibleWidth, y:-top * tileHeight / visibleHeight,
+      opacity:opacity(paint), preserveAspectRatio:'none' });
+    const ready = resourceUrl(paint.resourceId).then(url => image.setAttribute('href', url)).catch(() => {});
+    track?.(ready);
     pattern.append(image);
     defs.append(pattern);
     return 'url(#' + id + ')';

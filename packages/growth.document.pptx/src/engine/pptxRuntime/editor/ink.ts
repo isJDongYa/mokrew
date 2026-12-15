@@ -11,7 +11,7 @@ export function addPptxAstInk(ast, command) {
   const slide = ast.presentation.slides.find(({ id }) => id === command.slideId);
   if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const bounds = validateBounds(command.bounds);
-  const ink = createPptxInkSyntax(command.points, command.color, command.width, bounds, command.highlighter === true);
+  const ink = createPptxInkSyntax(command.points, command.color, command.width, bounds, command.highlighter === true, command.transparency);
   const thumbnail = preparePptxPictureInput({ mimeType: 'image/png', dataBase64: command.previewBase64 });
   const id = allocatePptxSlideShapeId(ast, slide, command.shapeId);
   const folder = posix.dirname(ast.presentation.partPath);

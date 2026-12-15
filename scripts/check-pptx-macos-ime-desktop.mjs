@@ -1,4 +1,4 @@
-import { selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -417,7 +417,7 @@ export async function checkPptxMacImeDesktop(context, scenario = 'canvas') {
     assert.equal(await evaluate(ui(inlineEditor) + '?.textContent'), expected);
     await assertDraftUnwritten();
     mark('confirm-resolved', { trace:confirmed, text:expected });
-    if (driver) await key('Enter', 13);
+    if (driver) await commitSlideText(context);
     await until(async () => (await info()).elements.find(node => node.id === shapeId)?.text === expected,
       'commit the native title in one editable transaction', nativeInputTimeout);
     const after = await state();
@@ -497,7 +497,7 @@ export async function checkPptxMacImeDesktop(context, scenario = 'canvas') {
       assert.equal(await newBox(), undefined);
       assert.equal((await boxState()).cursor, boxBaseline.cursor);
       await shot('pptx-082-native-mac-ime-before-box-commit');
-      await key('Enter', 13);
+      await commitSlideText(context);
       await until(async () => (await newBox())?.text === '中文', 'create the native text box with one commit');
       assert.equal((await boxState()).cursor, boxBaseline.cursor + 1);
       await hit('undo the new Chinese text box', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
@@ -529,6 +529,7 @@ export async function checkPptxMacImeDesktop(context, scenario = 'canvas') {
         }
         await hit('open the table grid', '.office-group-popup button[aria-label="表格"]');
       } else await hit('open the table grid', tableAction);
+      await hit('choose drag placement', '.office-slide-table-picker button[aria-label="绘制表格"]');
       await hit('choose a two by two table', '.office-slide-table-choice[data-rows="2"][data-columns="2"]');
       await until(() => evaluate('Boolean(document.querySelector(".document-body[data-slide-draw-tool=table]"))'),
         'arm native table placement before measuring the real canvas');
@@ -654,7 +655,7 @@ export async function checkPptxMacImeDesktop(context, scenario = 'canvas') {
       const value = beforeMixed.text.slice(0, position) + '中文' + beforeMixed.text.slice(position);
       await until(() => evaluate(`${ui(mixedEditor)}?.querySelectorAll('.slide-text-paragraph')[0]?.textContent.includes('S中文A')`),
         'confirm the mixed-run composition at the original location', nativeInputTimeout);
-      await key('Enter', 13);
+      await commitSlideText(context);
       await until(async () => (await mixed()).text === value, 'commit native IME text among mixed style runs');
       assert.equal((await mixedState()).cursor, initialState.cursor + 1);
       assert.deepEqual((await mixed()).textBody.paragraphs[0].runs.map(({ text, ...format }) => format),

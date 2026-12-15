@@ -1,6 +1,6 @@
 import type { GeometryDefinition } from '@mokrew/document/drawing/shape-geometry';
 
-export type PptxShapeMergeOperation = 'union' | 'intersect' | 'subtract';
+export type PptxShapeMergeOperation = 'union' | 'intersect' | 'subtract' | 'combine' | 'fragment';
 export type PptxShapeMergeCommand = Readonly<{
   kind: 'presentation.mergeShapes';
   slideId: string;

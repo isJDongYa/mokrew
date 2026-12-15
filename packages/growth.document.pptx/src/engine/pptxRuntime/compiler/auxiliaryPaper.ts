@@ -38,6 +38,23 @@ export function writePptxAuxiliaryPaper(entries: Map<string, Uint8Array>, edits:
     return document;
   };
   for (const edit of edits) {
+    if (edit.kind === 'visibility') {
+      const master = root(load(edit.partPath));
+      if (edit.headerFooter) {
+        let flags = firstChildInNamespace(master, 'hf', profile.presentationml);
+        if (!flags) {
+          flags = localElement(master, 'hf');
+          insertBeforeNamedChildren(master, flags, ['notesStyle', 'extLst']);
+        }
+        setValue(flags, edit.headerFooter, edit.visible ? 1 : 0);
+      } else {
+        const identity = directShapeIdentity(requiredShape(master, edit.shapeId));
+        if (!identity) throw new Error('Missing master placeholder identity: ' + edit.shapeId);
+        setValue(identity, 'hidden', edit.visible ? 0 : 1);
+      }
+      changed.add(edit.partPath);
+      continue;
+    }
     if (edit.kind === 'placeholder') {
       movePlaceholder(root(load(edit.partPath)), edit, profile);
       changed.add(edit.partPath);

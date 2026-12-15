@@ -293,3 +293,58 @@ test('A shape merge preserves the survivor and shared actions and removes only t
     } finally { source.close() }
   }
 });
+
+for (const [index,operation,expectedCount] of [[0,'union',1],[1,'intersect',1],[2,'subtract',1],[0,'combine',1],[0,'fragment',3],[1,'fragment',5],[2,'fragment',2]]) {
+  test('PPTX shape '+operation+' page '+(index+1)+' preserves curves, one caption, fill and native editable pieces',async()=>{
+    const session=open();
+    try {
+      const slide=slides(session)[index],ids=['4','5'];
+      const name='First retained';
+      const caption=(shapeId,text)=>({kind:'presentation.setShapeText',slideId:slide.id,shapeId,paragraphs:[{runs:[{text}]}]});
+      session.apply(mergeBatch([caption('4',name),caption('5','Second source')]));
+      const before=slides(session)[index],first=shape(session,index,'4');
+      const otherIds=before.elements.filter(s=>!ids.includes(s.id)).map(s=>s.id);
+      const command=commandFor(slide.id,ids,operation);
+      const pieces=doc=>slides(doc)[index].elements.filter(s=>!otherIds.includes(s.id));
+      const preview=session.preview({view:'presentation-shape-merge',...command});
+      assert.equal((preview.fragments?.length??0)+1,expectedCount);
+      assert.strictEqual(slides(session)[index],before);
+      assert.equal(session.apply(command).changed,true);
+      const fragments=pieces(session);
+      assert.equal(fragments.length,expectedCount);
+      assert.equal(fragments[0].id,'4');
+      assert.equal(fragments[0].text,name);
+      assert.equal(fragments.filter(s=>s.text).length,1);
+      const summaries=list=>list.map(s=>[s.id,s.name,s.text,s.fill.color,s.bounds,s.geometry.paths.map(p=>p.d)]);
+      for (const s of fragments) {
+        assert.equal(s.geometry.kind,'custom');
+        assert.equal(s.fill.color,first.fill.color);
+        assert.ok(!s.id.endsWith(':5') && s.id!=='5');
+      }
+      if (index===0) {
+        const coverage=x=>fragments.filter(s=>{
+          const g=s.geometry;
+          return canvas.isPointInPath(new Path2D(g.paths[0].d),(x-s.bounds.x)*g.view.width/s.bounds.width,
+            (3670000-s.bounds.y)*g.view.height/s.bounds.height);
+        }).length;
+        assert.deepEqual([coverage(3400000),coverage(4820000),coverage(6760000)],[1,operation==='combine'?0:1,1]);
+      }
+      assert.ok(session.undo());
+      assert.strictEqual(slides(session)[index],before);
+      assert.ok(session.redo());
+      const saved=session.serialize(), cold=open(saved);
+      try {
+        assert.deepEqual(summaries(pieces(cold)),summaries(fragments));
+        await verifySchema(cold);
+        if (operation==='fragment') {
+          const selected=pieces(cold).at(-1);
+          cold.apply(caption(selected.id,'Reopened piece'));
+          assert.equal(pieces(cold).at(-1).text,'Reopened piece');
+          assert.equal(pieces(cold)[0].text,name);
+        }
+      } finally {cold.close()}
+      mkdirSync(output,{recursive:true});
+      writeFileSync(join(output,'pptx-64-'+operation+'-'+index+'.pptx'),saved);
+    } finally {session.close()}
+  });
+}

@@ -21,13 +21,15 @@ export function tableTrackJournal(replay?: readonly number[]) {
 
 // Numeric row/column coordinates remain valid within a snapshot. A portable
 // cell selector binds the owning slide, table and both native track identities.
-type Track = { readonly id?: string; readonly nativeId?: number };
+type Track = { readonly id?: string; readonly nativeId?: number; readonly nativeIdIssue?: string };
+class TrackIdentityError extends Error {}
 type Table = { readonly id: string; readonly rows?: readonly Track[]; readonly columns?: readonly Track[] };
 export function trackKeys(tracks: readonly Track[]) {
   const occupied = new Set<number>();
   for (const [index, track] of tracks.entries()) {
+    if (track.nativeIdIssue) throw new TrackIdentityError('PPTX 表格行列身份无效，无法定位轨道 ' + (track.id ?? index));
     if (track.nativeId === undefined) continue;
-    if (occupied.has(track.nativeId)) throw new Error('PPTX 表格行列身份重复，无法定位轨道 ' + (track.id ?? index));
+    if (occupied.has(track.nativeId)) throw new TrackIdentityError('PPTX 表格行列身份重复，无法定位轨道 ' + (track.id ?? index));
     occupied.add(track.nativeId);
   }
   // Legacy tables have no a16 markers. Assign a deterministic key without
@@ -49,7 +51,16 @@ export const isCellKey = (value: unknown): value is string => typeof value === '
 
 export function tableIdentity(slideId: string, table: Table) {
   const prefix = 'pptx:cell:' + slideId + ':' + table.id + ':';
-  const rows = trackKeys(table.rows ?? []), columns = trackKeys(table.columns ?? []);
+  let rows: number[], columns: number[];
+  try {
+    rows = trackKeys(table.rows ?? []);
+    columns = trackKeys(table.columns ?? []);
+  } catch (error) {
+    if (!(error instanceof TrackIdentityError)) throw error;
+    // A coordinate is still readable in this snapshot, but cannot be
+    // exported as a portable address or used to resolve an earlier one.
+    return { issue: error.message, key: () => undefined, resolve: (): never => { throw error; } };
+  }
   function key(row: number, column: number) {
     if (rows[row] === undefined || columns[column] === undefined) throw new Error('PPTX 表格网格越界 ' + row + ',' + column);
     return prefix + rows[row] + ':' + columns[column];
@@ -61,5 +72,5 @@ export function tableIdentity(slideId: string, table: Table) {
     if (row < 0 || column < 0 || key(row, column) !== value) throw new Error('PPTX 行列已删除或单元格身份已失效。');
     return table.id + ':cell:' + row + ':' + column;
   }
-  return { key, resolve };
+  return { key, resolve, issue: undefined };
 }

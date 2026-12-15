@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const fixture = 'pptx-13-native-text-replacement.pptx';
 const equationFixture = 'pptx-mokrew-113-adjacent-inline-equation.pptx';
@@ -54,7 +54,7 @@ export async function checkPptxProtectedInline(context) {
   assert.equal(await evaluate(ui(editor) + '.textContent'), draft);
   assert.deepEqual(await textBody(), before);
   await shot('pptx-113-neighbor-text-with-live-native-nodes');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const after = await until(async () => {
     const body = await textBody();
     return body.text.includes('✓') && body;
@@ -99,7 +99,7 @@ export async function checkPptxProtectedInline(context) {
   await evaluate(selectSlideText(ui(equationEditor), lead.text.length + formula.text.length + 3));
   await call('Input.insertText', { text: '✓' });
   await shot('pptx-113-equation-with-live-neighbor');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const revised = await until(async () => {
     const line = await getEquation();
     return line.runs[2].text === trail.text.slice(0, 3) + '✓' + trail.text.slice(3) && line;
@@ -213,7 +213,7 @@ export async function checkPptxProtectedContexts(context) {
   assert.deepEqual(await cells(), [source, neighbor]);
   assert.equal(await revision(), committed);
   await shot('pptx-113-native-cell-neighbor-draft');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const revised = await until(async () => {
     const current = (await cells())[0];
     return current.text.includes('签') && current;
@@ -260,14 +260,14 @@ export async function checkPptxProtectedContexts(context) {
   const titleField = await editShape(timing, '2');
   await evaluate(selectSlideText(ui(titleField), originalTitle.length));
   await call('Input.insertText', { text: ' · cleared' });
-  await key('Enter', 13);
+  await commitSlideText(context);
   const title = originalTitle + ' · cleared';
   await until(async () => (await findTiming()).elements.find(element => element.id === '2').text === title, 'commit after the character animation range');
   await painted(timing);
   const paragraphField = await editShape(timing, '6');
   await evaluate(selectSlideText(ui(paragraphField), originalParagraph.length));
   await call('Input.insertText', { text: ' Cleared.' });
-  await key('Enter', 13);
+  await commitSlideText(context);
   const paragraph = originalParagraph + ' Cleared.';
   await until(async () => (await findTiming()).elements.find(element => element.id === '6').text === paragraph, 'edit within the same animated paragraph');
   assert.deepEqual((await findTiming()).animations, authored.animations);

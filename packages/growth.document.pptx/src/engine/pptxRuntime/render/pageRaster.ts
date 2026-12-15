@@ -1,9 +1,10 @@
+import { staticModelPreview, type PptxModel3d } from '../ast/model3d.js';
 import { effectLayer } from './effectLayer.js';
 import { paintOfficeChart } from '@mokrew/document/drawing/office-chart';
 import { chartSize } from '@mokrew/document/drawing/slide-chart-scene';
 import type { ChartScene } from '@mokrew/document/drawing/slide-chart-scene';
 import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
-import { resolvePptxTable, pptxLineDash } from '@mokrew/document/drawing/pptx-table-style';
+import { resolvePptxTable, pptxLineDash, pptxBayer, pptxHatchPaths } from '@mokrew/document/drawing/pptx-table-style';
 import { childDrawingFrame, pageFrame, shapeDrawingFrame } from '@mokrew/document/drawing/drawing-frame';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -75,9 +76,11 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
   let ctx = pptxPictureCanvas(width, height);
   const effectBudget={pixels:16_777_216};
   const visualExtents:Props[]=[];
+  const models = new Map((slide.models3d as readonly PptxModel3d[] | undefined)?.map(model=>[model.drawingId, model]));
   const resources = new Map<string, string>();
   const page = { frame:pageFrame, typefaces: pageFonts(source, resources), ...size, sx: width / size.width, sy: height / size.height, theme: slide.theme ?? {}, remaining: 100_000 };
   const charts: ChartFrame[] = [];
+  const diagramFonts = new Set<string>();
   const boxes: TextBox[] = [], surfaces: Surface[] = [], tables: Props[] = [];
   const limitations = new Set<string>();
   let layer = 0;
@@ -87,6 +90,30 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
   function problem(target: Target | undefined, reason: string, resourceId?: string, relationshipId?: string) {
     failures.push({ ...target, slideId: slide.id, reason, resourceId, relationshipId });
     limitations.add(reason + ':' + (resourceId ?? target?.shapeId ?? 'background'));
+  }
+  // A missing or undecodable visual is an explicit static placeholder.
+  // Keep the failure in metadata so pixel checks cannot claim fidelity.
+  function placeholder(w: number, h: number, video = false) {
+    if (!(w > 0 && h > 0)) return;
+    ctx.save();
+    ctx.fillStyle = '#EFF2F6';
+    ctx.fillRect(0,0,w,h);
+    ctx.translate(w/2,h/2);
+    const unit = Math.min(w,h)/10;
+    ctx.scale(unit,unit);
+    ctx.strokeStyle = '#586A80';
+    ctx.lineWidth = .28;
+    ctx.lineJoin = 'round';
+    ctx.strokeRect(-2.55,-1.9,5.1,3.8);
+    ctx.beginPath();
+    if (video) {
+      ctx.moveTo(-.75,-1.1); ctx.lineTo(1.2,0); ctx.lineTo(-.75,1.1); ctx.closePath();
+    } else {
+      ctx.moveTo(-2.55,1.4); ctx.lineTo(-1,-.35); ctx.lineTo(1.2,1.9);
+      ctx.moveTo(-2.9,-2.45); ctx.lineTo(2.9,2.45);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
   const picture = (id: string, crop: Props | undefined, w: number, h: number, target?: Target) => {
     signal?.throwIfAborted();
@@ -117,10 +144,59 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
     } catch { problem(target, 'decode-image', id); }
   };
   function text(target: Target, rect: Frame, body: Props, cell?: Props) {
-    const box = { ...target, ...paintText(ctx, page, rect, body, cell) };
+    const box = { ...target, ...paintText(ctx, page, rect, body, cell, (id,x,y,side)=>{
+      ctx.save();
+      ctx.translate(x,y);
+      try { picture(id,undefined,side,side,target); } finally { ctx.restore(); }
+    }) };
     for (const reason of box.limitations) limitations.add(reason + ':' + target.shapeId);
     boxes.push(box);
     return box;
+  }
+  // Density patterns use the same 4 x 4 Bayer threshold and six-point
+  // repeat unit as the workbench SVG tiles. Apply the cell-local transform
+  // through CanvasPattern rather than iterating over arbitrary EMU bounds.
+  function cellPaint(fill:Props,w:number,h:number,target:Target) {
+    const color=paint(ctx,fill,w,h);
+    if(color){ctx.fillStyle=color;ctx.fillRect(0,0,w,h);return true}
+    if(!fill.kind || fill.kind==='none')return true;
+    if(fill.kind==='image' && fill.resourceId && fill.mode!=='tile') {
+      const crop=fill.sourceBounds??{},stretch=fill.stretchBounds??{};
+      const x=w*(stretch.l??0)/100, y=h*(stretch.t??0)/100;
+      const width=w-x-w*(stretch.r??0)/100, height=h-y-h*(stretch.b??0)/100;
+      if(!(width>0&&height>0))return false;
+      ctx.save();
+      ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
+      ctx.translate(x,y);
+      ctx.globalAlpha=opacity(fill);
+      picture(fill.resourceId,{left:crop.l,top:crop.t,right:crop.r,bottom:crop.b},width,height,target);
+      ctx.restore();
+      return true;
+    }
+    if(fill.kind!=='pattern')return false;
+    const match=/^pct(\d{1,3})$/u.exec(String(fill.preset));
+    const hatch=Object.hasOwn(pptxHatchPaths,fill.preset)?pptxHatchPaths[fill.preset]:undefined;
+    if(!hatch && (!match || Number(match[1])>100))return false;
+    const tile=pptxPictureCanvas(8,8);
+    tile.fillStyle=paintColor(fill.background??{})??'#ffffff';
+    tile.fillRect(0,0,8,8);
+    tile.fillStyle=paintColor(fill.foreground??{})??'#000000';
+    if(hatch) {
+      tile.strokeStyle=tile.fillStyle;
+      tile.lineWidth=hatch[1];
+      tile.stroke(new Path2D(hatch[0]));
+    } else {
+      const threshold=16*Number(match![1])/100;
+      for(const [index,rank] of pptxBayer.entries()){
+        if(rank<threshold)tile.fillRect(2*(index%4),2*Math.floor(index/4),2,2);
+      }
+    }
+    const pattern=ctx.createPattern(tile.canvas,'repeat');
+    if(!pattern)return false;
+    pattern.setTransform({a:6*EMU/8,d:6*EMU/8});
+    ctx.fillStyle=pattern;
+    ctx.fillRect(0,0,w,h);
+    return true;
   }
   function table(shape: Props, target: Target, w: number, h: number) {
     const style = resolvePptxTable(ast.presentation, slide, shape);
@@ -140,10 +216,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       const appearance = style.cellAppearance(index, column);
       ctx.save();
       ctx.translate(x, y);
-      const fill = paint(ctx, appearance.fill, rect.width, rect.height);
-      if (fill) {
-        ctx.fillStyle = fill; ctx.fillRect(0, 0, rect.width, rect.height);
-      } else if (appearance.fill.kind && appearance.fill.kind !== 'none') limitations.add('cell-fill:' + cell.id);
+      if(!cellPaint(appearance.fill,rect.width,rect.height,{...target,cellId:cell.id})) limitations.add('cell-fill:' + cell.id);
       ctx.restore();
       if (!cell.textBody) continue;
       const box = text({ ...target, cellId: cell.id }, rect, cell.textBody, { ...cell, styleText: appearance.text });
@@ -182,7 +255,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       ctx.restore();
     });
   }
-  function visit(shapes: Props[], groupPath: string[], inherited: boolean, parent = pageFrame) {
+  function visit(shapes: Props[], groupPath: string[], inherited: boolean, parent = pageFrame, diagramOwner?: Target) {
     for (const shape of shapes ?? []) {
       signal?.throwIfAborted();
       if (shape.hidden || inherited && shape.placeholder) continue;
@@ -190,7 +263,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       if (!shape.bounds) { limitations.add('missing-frame:' + shape.id); continue }
       const { x, y, width: w, height: h } = shape.bounds;
       if (![x, y, w, h].every(Number.isFinite)) { limitations.add('invalid-frame:' + shape.id); continue }
-      const target = { shapeId: shape.id, groupPath, layer, inherited };
+      const target = diagramOwner ?? { shapeId: shape.id, groupPath, layer, inherited };
       const drawing = {bounds:shape.bounds,rotation:shape.rotation,flipHorizontal:shape.flipHorizontal,flipVertical:shape.flipVertical};
       page.frame = shapeDrawingFrame(parent,drawing);
       ctx.save();
@@ -214,17 +287,34 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
         if (child?.width && child.height) { ctx.scale(w / child.width, h / child.height); ctx.translate(-child.x, -child.y) }
         else limitations.add('group-transform:' + shape.id);
         const nested = child?.width && child.height ? childDrawingFrame(parent,shape.id,drawing,child) : page.frame;
-        visit(shape.children, [...groupPath, shape.id], inherited, nested.toPage ? nested : page.frame);
+        visit(shape.children, [...groupPath, shape.id], inherited, nested.toPage ? nested : page.frame, diagramOwner);
         finish();
         continue;
       }
       const polygon = localToPage(page.frame)({ x: 0, y: 0, width: w, height: h });
-      surfaces.push({ ...target, polygon, kind: shape.type, opacity: shape.type === 'image' ? Math.min(1,Math.max(0,1-(shape.transparency ?? 0)/100))
+      if (!diagramOwner) surfaces.push({ ...target, polygon, kind: shape.type, opacity: shape.type === 'image' ? Math.min(1,Math.max(0,1-(shape.transparency ?? 0)/100))
           : shape.posterResourceId ? 1 : opacity(shape.fill),
         role: shape.decorative ? 'decorative' : inherited || w * h >= size.width * size.height * 0.9
           ? 'background' : shape.text?.trim() ? 'text' : 'decoration' });
       if (shape.appearance3d) limitations.add('drawing-3d:' + shape.id);
-      if (shape.type === 'table') table(shape, target, w, h);
+      if (shape.type === 'diagram') {
+        const model=shape.diagram,view=model?.viewport,children=model?.drawing;
+        if (!Array.isArray(children) || !children.length || !(view?.width>0 && view.height>0) || diagramOwner) {
+          limitations.add('diagram:'+target.shapeId);
+        } else {
+          // A drawing cache is an internal visual representation of this
+          // frame. Child ids are local to the diagram part, never slide ids.
+          const nested=childDrawingFrame(parent,shape.id,drawing,view);
+          const count=boxes.length;
+          ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
+          ctx.scale(w/view.width,h/view.height);
+          ctx.translate(-(view.x??0),-(view.y??0));
+          visit(children,[...groupPath,shape.id],inherited,nested.toPage?nested:page.frame,target);
+          for (const box of boxes.splice(count)) for (const font of box.fonts) diagramFonts.add(JSON.stringify(font));
+          if(model.readOnlyReason)limitations.add('diagram:'+target.shapeId);
+        }
+      }
+      else if (shape.type === 'table') table(shape, target, w, h);
       else if (shape.type === 'chart') {
         const sources: Props[] = shape.plots?.length ? shape.plots.flatMap((p: Props)=>p.series ?? []) : shape.series ?? [];
         const count = sources.reduce((sum,s)=>sum + Math.max(s.values?.length ?? 0,s.yValues?.length ?? 0,s.categories?.length ?? 0),0);
@@ -249,8 +339,15 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
         // A static frame uses the poster. Reading the stream here would
         // load the entire movie and misreport it as an unsupported image.
         const media = shape.type === 'video' || shape.type === 'audio';
+        const model = !inherited && shape.type === 'image' && models.get(shape.id);
+        const modelImage = model ? staticModelPreview(model, shape.resourceId) : undefined;
+        for (const reason of modelImage?.issues ?? []) limitations.add(reason + ':' + shape.id);
+        if (media && !shape.resourceId && !shape.externalSource) limitations.add('missing-media-source:' + shape.id);
+        if (shape.type === 'video' && !shape.posterResourceId) {
+          limitations.add((shape.posterExternalSource ? 'external-poster:' : 'missing-poster:') + shape.id);
+        }
         const pictureId = media ? shape.posterResourceId : shape.type === 'image'
-          ? shape.resourceId ?? shape.fill?.resourceId : shape.fill?.resourceId ?? shape.previewResourceId ?? shape.embeddedObject?.fallback?.resourceId;
+          ? modelImage?.previewResourceId ?? shape.resourceId ?? shape.fill?.resourceId : shape.fill?.resourceId ?? shape.previewResourceId ?? shape.embeddedObject?.fallback?.resourceId;
         const stroke = shape.line && shape.line.kind !== 'none' && shape.line.width !== 0;
         if (shape.pictureEffects?.length) limitations.add('effects:' + shape.id);
         if (shape.fill && shape.fill.kind !== 'none' && !fill && !pictureId) limitations.add('fill:' + shape.id);
@@ -295,13 +392,19 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
           try {
             if (clipPath) ctx.clip(clipPath);
             ctx.globalAlpha = Math.max(0, Math.min(1, 1 - (shape.transparency ?? 0) / 100));
+            const before = failures.length;
             picture(pictureId, shape.crop ?? shape.fill?.crop, w, h, target);
+            if (failures.length > before) placeholder(w, h);
           } finally { ctx.restore(); }
         } else if (shape.type === 'image') {
+          placeholder(w, h);
           const sources = shape.pictureSources;
           const source = sources?.embedded ?? sources?.link ?? sources?.vector ?? sources?.vectorLink;
           problem(target, shape.externalSource || source?.targetMode === 'External' ? 'external-image' : 'missing-image',
             source?.missingPart, source?.relationshipId ?? shape.relationshipId);
+        } else if (shape.type === 'embedded-object' || shape.type === 'video') {
+          if (shape.type === 'embedded-object') limitations.add('missing-object-preview:' + shape.id);
+          placeholder(w, h, shape.type === 'video');
         }
         if (shape.textBody && shape.text?.length) {
           const r = shape.geometry?.textBounds;
@@ -334,10 +437,34 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       lines:lines.map(({start,end,paragraph,column,bounds,baseline})=>({start,end,paragraph,column,bounds,baseline})),
     })),
   };
+  // A flattened preview may omit an authored effect. Bind each such note
+  // to a clamped pixel rectangle, including the painted effect footprint.
+  const appearanceCrops = [];
+  const extents = new Map(visualExtents.map(item => [item.layer,item.polygon]));
+  for (const drawing of surfaces) {
+    for (const reason of ['effects','fill','text-warp','text-3d','drawing-3d','ink','reflection-transform']) {
+      if (!limitations.has(reason + ':' + drawing.shapeId)) continue;
+      const points: Point[] = extents.get(drawing.layer) ?? drawing.polygon;
+      const left = Math.min(...points.map(point=>point.x)) * page.sx;
+      const top = Math.min(...points.map(point=>point.y)) * page.sy;
+      const right = Math.max(...points.map(point=>point.x)) * page.sx;
+      const bottom = Math.max(...points.map(point=>point.y)) * page.sy;
+      const x = Math.max(0,Math.min(width,Math.floor(left)));
+      const y = Math.max(0,Math.min(height,Math.floor(top)));
+      const crop = {
+        x, y, width: Math.max(0, Math.min(width,Math.ceil(right)) - x),
+        height: Math.max(0, Math.min(height,Math.ceil(bottom)) - y),
+      };
+      appearanceCrops.push({ shapeId:drawing.shapeId, inherited:drawing.inherited,
+        groupPath:drawing.groupPath, reason, coverage:reason==='reflection-transform' ? 'approximate' : 'not-rendered',
+        pixels:right>left && bottom>top && crop.width && crop.height ? crop : undefined });
+    }
+  }
   const metadata = { slideId: slide.id, layoutHash:hash(JSON.stringify(description)),
     drawingCount:surfaces.length, lineCount:boxes.reduce((sum,box)=>sum+box.lineCount,0), width, height, size: { ...size }, renderer: 'mokrew-canvas-v1', fonts,
     fontHash: hash(JSON.stringify(fonts)), themeHash: hash(JSON.stringify(page.theme)), resources: Object.fromEntries(resources),
     ...(visualExtents.length ? {visualExtents:visualExtents.slice(0,256),visualExtentsTruncated:visualExtents.length>256} : {}),
+    ...(appearanceCrops.length ? { appearanceCrops:appearanceCrops.slice(0,256),appearanceCropsTruncated:appearanceCrops.length>256 } : {}),
     failures: failures.slice(0, 256), failureCount: failures.length, incomplete: !!failures.length,
     limitations: [...limitations], unchecked: ['glyph-coverage', 'office-fidelity'] };
   return { ctx, page, metadata, boxes, surfaces, tables, charts, description };

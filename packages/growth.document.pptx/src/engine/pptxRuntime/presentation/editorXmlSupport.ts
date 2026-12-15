@@ -324,7 +324,7 @@ function replaceTextBodyParagraphs(textBody, paragraphs, profile, paragraphOrigi
       replaceTextBodyCharacters({ children: [preserved] }, [paragraph]);
       return preserved;
     }
-    const node = paragraphElement(paragraph, profile, Boolean(paragraphOrigins));
+    const node = paragraphElement(paragraph, profile);
     // Some producers declare the DrawingML namespace only on each authored paragraph.
     setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
     return node;
@@ -333,7 +333,7 @@ function replaceTextBodyParagraphs(textBody, paragraphs, profile, paragraphOrigi
   else textBody.children.splice(extensionIndex, 0, ...insertion);
 }
 
-function paragraphElement(paragraph, profile, softBreaks = false) {
+function paragraphElement(paragraph, profile) {
   const properties = [];
   if (paragraph.alignment !== undefined) properties.push({ name: ooxmlName('', 'algn', ''), value: paragraphAlignment(paragraph.alignment) });
   if (paragraph.level !== undefined) properties.push({ name: ooxmlName('', 'lvl', ''), value: String(nonnegativeInteger(paragraph.level, 'paragraph level')) });
@@ -360,6 +360,9 @@ function paragraphElement(paragraph, profile, softBreaks = false) {
     textSpacingElement('lnSpc', paragraph.lineSpacing, profile),
     textSpacingElement('spcBef', paragraph.spaceBefore, profile),
     textSpacingElement('spcAft', paragraph.spaceAfter, profile),
+    paragraph.bulletFontFollowsText?ooxmlElement(ooxmlName('a','buFontTx',profile.drawingml))
+      :paragraph.bulletFont&&!paragraph.bulletFontInherited?ooxmlElement(ooxmlName('a','buFont',profile.drawingml),
+        [{name:ooxmlName('','typeface',''),value:nonemptyString(paragraph.bulletFont,'bulletFont')}]):undefined,
     bulletElement(paragraph.bullet, profile),
     tabStopListElement(paragraph.tabStops, profile),
     textCharacterPropertiesElement('defRPr', paragraph.defaultRunProperties, profile),
@@ -367,8 +370,10 @@ function paragraphElement(paragraph, profile, softBreaks = false) {
   const children = [];
   if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
   for (const run of paragraph.runs) {
-    if (softBreaks && run.break === true) {
-      children.push(ooxmlElement(ooxmlName('a', 'br', profile.drawingml)));
+    if (run.break === true) {
+      if (run.text!=='\n'||run.hyperlink||run.field||run.math) throw new TypeError('PPTX soft break requires a single line break');
+      const style=textCharacterPropertiesElement('rPr',run,profile);
+      children.push(ooxmlElement(ooxmlName('a', 'br', profile.drawingml),[],style?[style]:[]));
       continue;
     }
     const runProperties = textCharacterPropertiesElement('rPr', run, profile, { hyperlink: true });
@@ -685,7 +690,7 @@ function solidFillElement(color, transparency, profile, scheme) {
 
 function setLine(shapeProperties, line, profile) {
   const existing = firstChild(shapeProperties, 'ln');
-  if (line === null || line.kind === 'none') {
+  if (line === null) {
     if (existing) removeNode(shapeProperties, existing);
     return;
   }
@@ -695,7 +700,7 @@ function setLine(shapeProperties, line, profile) {
     insertBeforeNamedChildren(shapeProperties, target, ['effectLst', 'effectDag', 'scene3d', 'sp3d', 'extLst']);
   }
   if (line.width !== undefined) setOoxmlAttribute(target, ooxmlName('', 'w', ''), String(Math.round(nonnegativeFinite(line.width, 'line.width') * 12_700)));
-  if (line.color !== undefined) setSolidFill(target, line, profile);
+  if (line.kind === 'none' || line.color !== undefined) setSolidFill(target, line, profile);
   if (line.dash !== undefined) {
     let dash = firstChild(target, 'prstDash');
     if (!dash) {
@@ -705,6 +710,34 @@ function setLine(shapeProperties, line, profile) {
       else insertBeforeNamedChildren(target, dash, ['round', 'bevel', 'miter', 'headEnd', 'tailEnd', 'extLst']);
     }
     setOoxmlAttribute(dash, ooxmlName('', 'val', ''), nonemptyString(line.dash, 'line.dash'));
+  }
+  if (line.join !== undefined) {
+    if (!['round','bevel','miter'].includes(line.join)) throw new RangeError('Invalid outline join');
+    for (const key of ['round','bevel','miter']) {
+      const old = firstChild(target,key);
+      if (old && key !== line.join) removeNode(target,old);
+    }
+    if (!firstChild(target,line.join)) {
+      const join = ooxmlElement(ooxmlName('a',line.join,profile.drawingml));
+      if (line.join === 'miter' && line.miterLimit !== undefined) {
+        setOoxmlAttribute(join,ooxmlName('','lim',''),String(Math.round(nonnegativeFinite(line.miterLimit,'miterLimit')*1000)));
+      }
+      insertBeforeNamedChildren(target,join,['headEnd','tailEnd','extLst']);
+    }
+  }
+  for (const key of ['headEnd','tailEnd']) {
+    const end = line[key];
+    if (!end) continue;
+    let marker = firstChild(target,key);
+    if (!marker) {
+      marker = ooxmlElement(ooxmlName('a',key,profile.drawingml));
+      insertBeforeNamedChildren(target,marker,key === 'headEnd' ? ['tailEnd','extLst'] : ['extLst']);
+    }
+    for (const [field,value,implicit] of [['type',end.type,'none'],['w',end.width,'med'],['len',end.length,'med']]) {
+      if (value !== undefined && (attribute(marker,field) ?? implicit) !== value) {
+        setOoxmlAttribute(marker,ooxmlName('',field,''),value);
+      }
+    }
   }
 }
 

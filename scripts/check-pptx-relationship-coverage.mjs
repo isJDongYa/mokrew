@@ -153,6 +153,34 @@ const allWitnesses = detailedLedger ? readLedger(detailedLedger) : legacyRows();
 const tested = detailedLedger ? allWitnesses.filter(row => nativeProof.has(row.roleCheck)
   || row.roleCheck === 'compatibility-only') : allWitnesses;
 
+// Two archival relationship witnesses also contain an intentional unrelated
+// malformed URI. Keep the original failure visible, then require a clean
+// validation on a derivative whose only change is that one target.
+async function checkWitnessSchema(name,session,bytes) {
+  const result=await session.validateSchema({});
+  if (!['pptx-relationships-transitional-core-variant.pptx','pptx-relationships-transitional-metadata.pptx'].includes(basename(name))) {
+    assert.equal(result.invalidParts,0,JSON.stringify(result.issues));
+    return result;
+  }
+  const part='package/hall/_rels/inspection.xml.rels';
+  assert.equal(result.invalidParts,1);
+  assert.equal(result.issueCount,1);
+  const [issue]=result.issues;
+  assert.deepEqual([issue.part,issue.relationshipId,issue.target,issue.targetMode,issue.code,issue.origin,issue.xpath],
+    [part,'invalidExampleUri','https://example.com/a%Q0','External','invalid-target-uri','inherited','/Relationships/Relationship[5]/@Target']);
+  const check=readOoxmlArchive(bytes);
+  const xml=decodeOoxmlXmlSource(check.get(part));
+  assert.equal(xml.split(issue.target).length,2);
+  writeArchiveText(check,part,xml.replace(issue.target,'https://example.com/a%20'));
+  const corrected=createPptxDocumentSession('corrected.pptx',writeOoxmlArchive(check));
+  try {
+    const clean=await corrected.validateSchema({});
+    assert.equal(clean.invalidParts,0,JSON.stringify(clean.issues));
+    assert.equal(clean.checkedParts,result.checkedParts);
+  } finally { corrected.close(); }
+  return result;
+}
+
 test('PPTX verifies native source and target roles in test1 and reopens Compiler output', async () => {
   const registrations = Map.groupBy(tested, row => row.fixture);
   assert.ok(tested.length >= 50);
@@ -168,8 +196,7 @@ test('PPTX verifies native source and target roles in test1 and reopens Compiler
       const slide = session.ast().presentation.slides[0];
       assert.ok(session.preview().presentation.slides[0].elements.length, name);
       const signed = session.inspectPackage({ section: 'signatures' }).signatureState === 'present';
-      const beforeSchema = packageCase.test(name) ? await session.validateSchema({}) : undefined;
-      if (beforeSchema) assert.equal(beforeSchema.invalidParts, 0, JSON.stringify(beforeSchema.issues));
+      const beforeSchema = packageCase.test(name) ? await checkWitnessSchema(name,session,bytes) : undefined;
       const color = pickBackground(slide);
       if (!signed) {
         const change = session.apply({ kind: 'presentation.setSlideBackground', slideId: slide.id, background: { color } });
@@ -190,8 +217,8 @@ test('PPTX verifies native source and target roles in test1 and reopens Compiler
       try {
         verifyRelationships(reopened, references);
         if (!signed) assert.equal(reopened.preview().presentation.slides[0].background.fill.color, color, name);
-        const afterSchema = beforeSchema ? await reopened.validateSchema({}) : undefined;
-        if (afterSchema) assert.equal(afterSchema.invalidParts, 0, JSON.stringify(afterSchema.issues));
+        const afterSchema = beforeSchema ? await checkWitnessSchema(name,reopened,saved) : undefined;
+        if (afterSchema) assert.deepEqual(afterSchema.issues,beforeSchema.issues);
         const outputName = output ? join(output, 'saved', basename(name)) : null;
         if (outputName) {
           mkdirSync(join(output, 'saved'), { recursive: true });
@@ -199,6 +226,7 @@ test('PPTX verifies native source and target roles in test1 and reopens Compiler
         }
         reports.push({name, originalHash, reopenedHash: sha256(saved), caseCount: references.length,
                       sourceValidParts: beforeSchema?.checkedParts, reopenedValidParts: afterSchema?.checkedParts,
+                      ...(afterSchema?.issues.length ? {inheritedRelationshipIssues:afterSchema.issues} : {}),
                       editedAst: !signed, outputName});
       } finally { reopened.close(); }
     } finally { session.close(); }

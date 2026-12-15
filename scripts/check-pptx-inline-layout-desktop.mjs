@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const ranges = 'pptx-21-text-ranges-symbols-and-fields.pptx';
 const tables = 'pptx-13-native-text-replacement.pptx';
@@ -100,7 +100,7 @@ export async function checkPptxInlineLayout(context) {
   assert.equal(product[4], 'italic');
   assert.equal((await native(1, '4')).text, before.text);
   await shot('pptx-112-insertion-format-live');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const changed = await until(async () => {
     const note = await native(1, '4');
     return note.text.includes('✓') && note;
@@ -170,7 +170,7 @@ export async function checkPptxInlineLayout(context) {
   assert.deepEqual((await paint(cellEditor)).map(row => row.slice(1)), cellPaint.map(row => row.slice(1)));
   assert.equal(await evaluate(`getComputedStyle(${ui(cellEditor)}).backgroundColor`), fill);
   await shot('pptx-111-table-mixed-live');
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await cell()).text.includes('✓'), 'the mixed cell changes in the current presentation');
   const edited = await cell();
   assert.deepEqual(characters(edited.textBody).filter(([char]) => char !== '✓'), characters(originalCell.textBody));
@@ -285,11 +285,11 @@ export async function checkPptxInlineLayout(context) {
   await edit(steps, stepsEditor);
   const oldSteps = await native(1, '6');
   await evaluate(selectSlideText(ui(stepsEditor), 6));
-  await key('Enter', 13, 8);
+  await key('Enter', 13);
   await input(' ✓');
   assert.equal(await markers(), '3. 4. 5. 7.', 'continue the numbered sequence while inserting an editable paragraph');
   await shot('pptx-111-authored-list-live');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const newSteps = await until(async () => {
     const shape = await native(1, '6');
     return shape.textBody.paragraphs.length === 4 && shape;

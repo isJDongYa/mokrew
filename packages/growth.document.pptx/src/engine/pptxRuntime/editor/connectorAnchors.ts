@@ -49,7 +49,7 @@ function connectorsAffectedByMove(locations: ReadonlyMap<string, Location>, movi
 }
 
 export function isPptxConnectorAnchorEdit(ast: Ast, command: Command): boolean {
-  if (command.kind === 'presentation.setConnectorConnections') return true;
+  if (command.kind === 'presentation.setConnectorConnections' || command.kind === 'presentation.setShapePreset') return true;
   if (command.kind !== 'presentation.setShapeTransform') return false;
   const slide = findSlide(ast, command.slideId);
   if (!slide) return false;
@@ -102,7 +102,12 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   if (command.kind === 'presentation.setConnectorConnections') {
     if (target.shape.type !== 'connector') throw new TypeError('Select a connector to attach its endpoints');
     if (!movable(target.shape)) throw new Error('The connector endpoints are locked');
-    const { startConnection, endConnection, startPoint, endPoint } = command;
+    // An omitted endpoint stays attached. Only an explicit null detaches it.
+    if (command.startConnection === undefined && command.endConnection === undefined) {
+      throw new TypeError('Choose at least one connector endpoint');
+    }
+    const { startConnection = target.shape.startConnection ?? null,
+      endConnection = target.shape.endConnection ?? null, startPoint, endPoint } = command;
     for (const [reference, before] of [[startConnection, target.shape.startConnection], [endConnection, target.shape.endConnection]] as const) {
       if (reference !== null && !attachment(locations, target, reference)) {
         throw new RangeError('Choose a valid connection site on a shape on the current slide');
@@ -131,6 +136,29 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
       const own = moved.get(command.shapeId);
       if (own?.shape.type === 'connector' && movable(own.shape) && (own.shape.startConnection || own.shape.endConnection)) {
         refit(own, moved, own.shape.startConnection, own.shape.endConnection);
+      }
+      if (command.kind === 'presentation.setShapePreset') {
+        // Site indices are local to each geometry. Keep the closest physical
+        // attachment instead of sending a right-side line to the new top.
+        const nearest = (reference?: Connection) => {
+          if (reference?.shapeId !== command.shapeId) return reference;
+          const old = target.shape.geometry?.connections?.[reference.index];
+          const sites = own?.shape.geometry?.connections;
+          if (!old || !sites?.length) throw new Error('The selected shape cannot preserve a connector endpoint');
+          const distance = (p: DrawingPoint) => Math.hypot(p.x - old.x, p.y - old.y);
+          const index = sites.reduce((best, site, i) => distance(site) < distance(sites[best]!) ? i : best, 0);
+          return { shapeId: command.shapeId, index };
+        };
+        for (const connector of moved.values()) {
+          const line = connector.shape;
+          if (line.type !== 'connector' || ![line.startConnection, line.endConnection].some(ref => ref?.shapeId === command.shapeId)) continue;
+          if (!movable(line)) throw new Error('The connector endpoints are locked');
+          const start = nearest(line.startConnection), end = nearest(line.endConnection);
+          apply({ kind: 'presentation.setConnectorConnections', slideId: slide.id, shapeId: line.id,
+            startConnection: start ?? null, endConnection: end ?? null });
+          refit(connector, moved, start, end);
+        }
+        return { ast: current, changes };
       }
       for (const connector of connectorsAffectedByMove(moved, command.shapeId)) {
         refit(connector, moved, connector.shape.startConnection, connector.shape.endConnection);

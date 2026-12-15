@@ -217,3 +217,22 @@ function writeSingleText(point, value) {
     if (!contents.length || contents.some(item => !item)) throw new Error('The template node needs an editable single-paragraph label');
     contents.forEach((item, index) => { item.children = [{ kind: 'text', value: index ? '' : value }]; });
 }
+
+// PPTX node order follows parOf, independent of the left/right display direction.
+// The caller presents the cache in its logical coordinate space for this edit.
+export function movePptxProcessNode(root, cache, nodeId, delta) {
+    const model = processModel(root);
+    const drawing = model && processCache(cache, model.orderedLabels.map(label => get(label, 'destId')));
+    const current = model?.hierarchy.findIndex(edge => get(edge,'destId') === nodeId) ?? -1;
+    const next = current + delta;
+    if (!drawing || ![-1,1].includes(delta) || current < 0 || next < 0 || next >= model.hierarchy.length)
+        throw new Error('The selected process node cannot move in that direction');
+    const cards = drawing.geometry.map(item => item.shape);
+    const slots = new Set(cards);
+    cards.splice(next,0,...cards.splice(current,1));
+    model.hierarchy.splice(next,0,...model.hierarchy.splice(current,1));
+    orderProcessNodes(model.points,model.connections,model.branch,model.hierarchy);
+    sizeProcessCache(drawing,cards);
+    let index = 0;
+    drawing.tree.children = drawing.tree.children.map(item => slots.has(item) ? cards[index++] : item);
+}

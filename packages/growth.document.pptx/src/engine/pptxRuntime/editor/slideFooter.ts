@@ -5,12 +5,16 @@ import { deletePptxAstShape } from './deleteShape.js';
 import { editPptxAstTextRange } from './textRange.js';
 
 export function editPptxSlideFooter(ast, command, sourceEntries) {
-  const { slideId, showNumber, footer } = command;
+  const { slideId, showNumber, footer, date, dateAutomatic } = command;
   const index = ast.presentation.slides.findIndex(slide => slide.id === slideId);
   if (index < 0) throw new Error('PPTX slide was not found: ' + slideId);
   if (showNumber !== undefined && typeof showNumber !== 'boolean') throw new TypeError('Invalid PPTX slide number setting');
   if (footer !== undefined && footer !== null && (typeof footer !== 'string' || !footer.trim() || footer.length > 512
     || /[\x00-\x1f]/u.test(footer))) throw new TypeError('PPTX footer must contain 1–512 printable characters');
+  if (date !== undefined && date !== null && (typeof date !== 'string' || !date.trim() || date.length > 128
+    || /[\x00-\x1f]/u.test(date))) throw new TypeError('PPTX footer date must contain 1–128 printable characters');
+  if (dateAutomatic !== undefined && (typeof dateAutomatic !== 'boolean' || typeof date !== 'string'))
+    throw new TypeError('PPTX automatic date requires a cached date value');
   const slide = ast.presentation.slides[index];
   const layout = ast.presentation.layouts.find(item => item.partPath === slide.layout?.partPath);
   const master = ast.presentation.masters.find(item => item.partPath === slide.master?.partPath);
@@ -18,27 +22,28 @@ export function editPptxSlideFooter(ast, command, sourceEntries) {
   const changed = [];
   let current = ast;
   const pageNumber = showNumber === undefined ? undefined : showNumber ? String(ast.presentation.properties.firstSlideNumber + index) : null;
-  for (const [field, value] of [['sldNum', pageNumber], ['ftr', footer]]) {
+  for (const [field, value] of [['sldNum', pageNumber], ['ftr', footer], ['dt', date]]) {
     if (value === undefined) continue;
     const existing = slide.elements.find(item => item.placeholder?.type === field && item.type === 'shape');
     let result;
     if (value === null) {
       if (existing) result = deletePptxAstShape(current, { kind: 'presentation.deleteShape', slideId, shapeId: existing.id });
     } else if (existing) {
-      if (field === 'sldNum' ? existing.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.fieldType === 'slidenum'))
-        : existing.text === value) continue;
+      const runs = existing.textBody?.paragraphs.flatMap(paragraph => paragraph.runs) ?? [];
+      if (field === 'sldNum' ? runs.some(run => run.fieldType === 'slidenum')
+        : existing.text === value && (field !== 'dt' || runs.some(run => run.fieldType?.startsWith('datetime')) === Boolean(dateAutomatic))) continue;
       result = editPptxAstTextRange(current, { kind: command.kind, slideId, shapeId: existing.id }, sourceEntries,
-        (body, profile) => setPptxSlideFooterText(body, profile, field, value));
+        (body, profile) => setPptxSlideFooterText(body, profile, field, value, dateAutomatic));
     } else {
       const numbered = field === 'sldNum';
       const inherited = [...(layout?.effectiveElements ?? layout?.elements ?? []), ...(master?.elements ?? [])]
         .find(item => item.placeholder?.type === field && item.bounds?.width && item.bounds?.height);
       const bounds = inherited?.bounds ?? {
-        x: Math.round(width * (numbered ? .86 : .07)), y: Math.round(height * .9),
-        width: Math.round(width * (numbered ? .09 : .76)), height: Math.round(height * .075),
+        x: Math.round(width * (numbered ? .86 : field === 'dt' ? .06 : .32)), y: Math.round(height * .9),
+        width: Math.round(width * (numbered ? .09 : field === 'dt' ? .24 : .52)), height: Math.round(height * .075),
       };
       result = addPptxAstDrawing(current, { kind: command.kind, slideId, field, value, bounds,
-        placeholderIndex: inherited?.placeholder.index }, sourceEntries, createPptxSlideFooterMarkup);
+        dateAutomatic, placeholderIndex: inherited?.placeholder.index }, sourceEntries, createPptxSlideFooterMarkup);
     }
     if (result?.changed) {
       current = result.ast;

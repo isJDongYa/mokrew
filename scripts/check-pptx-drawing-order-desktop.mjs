@@ -86,7 +86,12 @@ export async function checkPptxDrawingOrderDesktop(context) {
   const results = [];
   for (const [caption, order, color, name, item] of cases) {
     await enterEdit();
+    const before=(await canvasIds()).join(',');
     await move('5', caption);
+    await waitOrder(order);
+    await hit('undo '+caption,'.office-quick-actions '+button('撤销')+':not(:disabled)');
+    await waitOrder(before);
+    await hit('redo '+caption,'.office-quick-actions '+button('重做')+':not(:disabled)');
     await waitOrder(order);
     await saveDocument();
     await reopenSavedOffice(layers, page);

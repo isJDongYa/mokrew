@@ -26,15 +26,16 @@ export function writePictureFillPlacement(picture: XmlNode, placement: PictureFi
     const old = firstChildInNamespace(picture, mode, profile.drawingml);
     if (old) removeNode(picture, old);
   }
-  if (placement.mode === 'stretch') {
-    picture.children.push(pictureFillElement(profile, 'stretch', {}, [pictureFillRect(profile, 'fillRect', placement.stretchBounds)]));
-  } else {
-    const tile = placement.tile;
-    picture.children.push(pictureFillElement(profile, 'tile', {
-      sx: drawingPercentage(tile.scaleX, profile), sy: drawingPercentage(tile.scaleY, profile),
-      tx: tile.offsetX, ty: tile.offsetY, algn: tile.alignment, flip: tile.flip,
-    }));
-  }
+  picture.children.push(picturePlacementElement(profile,placement.mode==='tile' ? placement.tile : undefined,
+    placement.mode==='stretch' ? placement.stretchBounds : undefined));
+}
+
+export function picturePlacementElement(profile: NamespaceProfile, tile?: Extract<PictureFillPlacement,{mode:'tile'}>['tile'], stretch?: Rectangle) {
+  if (!tile) return pictureFillElement(profile,'stretch',{},[pictureFillRect(profile,'fillRect',stretch)]);
+  return pictureFillElement(profile,'tile',{
+    sx:drawingPercentage(tile.scaleX,profile), sy:drawingPercentage(tile.scaleY,profile),
+    tx:tile.offsetX, ty:tile.offsetY, algn:tile.alignment, flip:tile.flip,
+  });
 }
 
 function drawingPercentage(value: number, profile: NamespaceProfile): number | string {

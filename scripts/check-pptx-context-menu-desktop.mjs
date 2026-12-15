@@ -124,7 +124,18 @@ export async function checkPptxContextMenuDesktop(context) {
   assert.equal(await evaluate('Boolean(' + ui(item('删除对象')) + ')'),false);
   await active(1,[]);
   await shot('pptx-ui-021-menu-flipped-at-two-edges');
-  await dismiss();
+  const paperCommands=await evaluate('Array.from('+ui(menu)+'.querySelectorAll("[aria-label]"),n=>n.getAttribute("aria-label"))');
+  for (const name of ['版式','重置占位符位置','设置背景格式','网格和参考线','标尺','新建批注']) assert.ok(paperCommands.includes(name),name);
+  await mouseClick(item('新建批注'));
+  await g.wait('.form-popover textarea','open slide comment from the bare paper');
+  await mouseClick('.form-popover button[aria-label="取消"]');
+  assert.deepEqual(await pose(),before);
+  await open(edge,'网格和参考线');
+  await mouseClick(item('网格和参考线'));
+  await g.wait('.form-popover select','grid settings on bare paper');
+  await g.cancel();
+  assert.deepEqual(await pose(),before);
+  passed('U-R20 blank paper context, no previous object, local comment and grid settings dismissed');
 
   await choose(1);
   await key('a',65,mac?4:2);
@@ -195,7 +206,7 @@ export async function checkPptxContextMenuDesktop(context) {
   await g.cancel();
   assert.deepEqual(await pose(),imageState);
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'pptx-ui-021-context-menu-proof.json'),JSON.stringify({
-    hit,initialMenu,edge,flipped,disabledReason:reason,originalOrder,desired,staged,changed,
+    hit,initialMenu,edge,flipped,paperCommands,disabledReason:reason,originalOrder,desired,staged,changed,
   },null,2)+'\n');
   passed('PPTX-UI-021 native canvas and thumbnail context targeting, disabled reasons, keyboard submenu, two-edge placement and playback');
 }

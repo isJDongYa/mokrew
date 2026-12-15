@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { wrapPptxMathShape } from '../ast/mathDrawing.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -11,7 +12,7 @@ import {
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links) {
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links, wrapMathShape = false) {
   const context = slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
   const namespace = context.inspection.profile.presentationml;
@@ -33,7 +34,16 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, m
   } else {
     insertBeforeNamedChildren(shape, written, ['extLst']);
   }
-  if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
+  if (wrapMathShape) {
+    const parent = findParent(context.slideRoot,shape);
+    if (!parent || shape.name.localName !== 'sp' || !mathFallback)
+      throw new Error('Inline equation requires a native text shape with a fallback');
+    const copy = cloneOoxmlNode(shape);
+    const oldBody = firstOoxmlElement(copy,namespace,'txBody');
+    if (!oldBody) throw new Error('Inline equation drawing has no direct text body');
+    copy.children.splice(copy.children.indexOf(oldBody),1,cloneOoxmlNode(mathFallback));
+    parent.children.splice(parent.children.indexOf(shape),1,wrapPptxMathShape(shape,copy));
+  } else if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   writeTextRelationships(context, written, oldRelationships, pictures, links);
 }

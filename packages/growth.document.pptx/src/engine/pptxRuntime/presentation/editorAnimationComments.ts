@@ -24,7 +24,7 @@ import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 import { relationshipReferences } from './editorSlideLifecycle.js';
 import { powerpoint2010Media } from './editorXmlSupport.js';
-import { allocateTimeNodeId, applyPptxTimingTreeEdit, ensureTimingRoot, removeAnimationsForShape } from '../editor/timingTree.js';
+import { applyPptxTimingTreeEdit, removeAnimationsForShape } from '../editor/timingTree.js';
 export function applyPptxAnimationEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   context.requireShape = id => requiredShape(context.slideRoot, id);
@@ -41,76 +41,6 @@ export function applyPptxAnimationEdit(entries, command) {
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxMediaPlaybackEdit(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const shapeId = validatedId(command.shapeId, 'shapeId');
-  const picture = requiredShape(context.slideRoot, shapeId);
-  const kind = mediaShapeKind(context, picture);
-  if (command.playback === null) {
-    const timing = firstChild(context.slideRoot, 'timing');
-    const mediaNodes = allDescendants(timing).filter((node) => ['audio', 'video'].includes(node.name.localName)
-      && attribute(firstDescendant(node, 'spTgt'), 'spid') === shapeId);
-    for (const mediaNode of mediaNodes) {
-      const parent = findParent(timing, mediaNode);
-      if (parent) removeNode(parent, mediaNode);
-    }
-    writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-    return;
-  }
-  const playback = command.playback && typeof command.playback === 'object' && !Array.isArray(command.playback)
-    ? command.playback
-    : command;
-  if (playback.fullScreen !== undefined && kind !== 'video') throw new TypeError('PPTX fullScreen applies only to video');
-  if (playback.narration !== undefined && kind !== 'audio') throw new TypeError('PPTX narration applies only to audio');
-  const updates = ['volume', 'muted', 'playAcrossSlides', 'showWhenStopped', 'loop', 'rewind', 'fullScreen', 'narration', 'autoplay', 'startDelayMs']
-    .filter((field) => playback[field] !== undefined);
-  if (updates.length === 0) throw new TypeError('PPTX media playback edit must change at least one property');
-  const { timing, rootChildren } = ensureTimingRoot(context);
-  let mediaNode = allDescendants(timing).find((node) => node.name.localName === kind
-    && attribute(firstChild(firstChild(firstChild(node, 'cMediaNode'), 'tgtEl'), 'spTgt'), 'spid') === shapeId);
-  if (!mediaNode) {
-    mediaNode = createMediaTimingNode(context, kind, shapeId, timing);
-    rootChildren.children.push(mediaNode);
-  }
-  const common = firstChild(mediaNode, 'cMediaNode');
-  const timeNode = firstChild(common, 'cTn');
-  if (!common || !timeNode) throw new Error(`PPTX ${kind} timing node is malformed: ${shapeId}`);
-  if (playback.volume !== undefined) setOoxmlAttribute(common, ooxmlName('', 'vol', ''), String(Math.round(percentageNumber(playback.volume, 'volume') * 1000)));
-  if (playback.muted !== undefined) setOoxmlAttribute(common, ooxmlName('', 'mute', ''), requiredBoolean(playback.muted, 'muted') ? '1' : '0');
-  if (playback.playAcrossSlides !== undefined) setOoxmlAttribute(common, ooxmlName('', 'numSld', ''), String(positiveSafeInteger(playback.playAcrossSlides, 'playAcrossSlides')));
-  if (playback.showWhenStopped !== undefined) setOoxmlAttribute(common, ooxmlName('', 'showWhenStopped', ''), requiredBoolean(playback.showWhenStopped, 'showWhenStopped') ? '1' : '0');
-  if (playback.loop !== undefined) {
-    const loop = requiredBoolean(playback.loop, 'loop');
-    const count = playback.repeatTimes !== undefined
-      ? String(Math.round(playback.repeatTimes * 1000))
-      : playback.repeatCountIndefinite || (loop && !playback.repeatDurationIndefinite) ? 'indefinite' : undefined;
-    const duration = playback.repeatDurationIndefinite ? 'indefinite'
-      : playback.repeatDurationMs === undefined ? undefined : String(playback.repeatDurationMs);
-    setOoxmlAttribute(timeNode, ooxmlName('', 'repeatCount', ''), count);
-    setOoxmlAttribute(timeNode, ooxmlName('', 'repeatDur', ''), duration);
-  }
-  if (playback.rewind !== undefined) setOoxmlAttribute(timeNode, ooxmlName('', 'fill', ''), requiredBoolean(playback.rewind, 'rewind') ? 'remove' : 'hold');
-  if (playback.fullScreen !== undefined) setOoxmlAttribute(mediaNode, ooxmlName('', 'fullScrn', ''), requiredBoolean(playback.fullScreen, 'fullScreen') ? '1' : '0');
-  if (playback.narration !== undefined) setOoxmlAttribute(mediaNode, ooxmlName('', 'isNarration', ''), requiredBoolean(playback.narration, 'narration') ? '1' : '0');
-  if (playback.autoplay !== undefined || playback.startDelayMs !== undefined) {
-    const auto = playback.autoplay === undefined || requiredBoolean(playback.autoplay, 'autoplay');
-    const startDelay = nonnegativeInteger(playback.startDelayMs ?? 0, 'startDelayMs');
-    const p = context.inspection.profile.presentationml;
-    const name = value => ooxmlName('p', value, p);
-    const current = firstChild(timeNode, 'stCondLst');
-    const condition = ooxmlElement(name('cond'), [
-      ...(auto ? [] : [{ name: ooxmlName('', 'evt', ''), value: 'onClick' }]),
-      { name: ooxmlName('', 'delay', ''), value: String(auto ? startDelay : 0) },
-    ], auto ? [] : [ooxmlElement(name('tgtEl'), [], [
-      ooxmlElement(name('spTgt'), [{ name: ooxmlName('', 'spid', ''), value: shapeId }]),
-    ])]);
-    const replacement = ooxmlElement(name('stCondLst'), [], [condition]);
-    if (current) timeNode.children.splice(timeNode.children.indexOf(current), 1, replacement);
-    else timeNode.children.unshift(replacement);
-  }
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-}
-
 function mediaShapeKind(context, picture) {
   if (picture.name.localName !== 'pic') throw new TypeError('PPTX media playback target must be a picture shape');
   const mediaElement = ['audioFile', 'wavAudioFile', 'videoFile', 'quickTimeFile', 'media']
@@ -124,27 +54,6 @@ function mediaShapeKind(context, picture) {
     ?.startsWith('audio/')) return 'audio';
   if (mediaElement || ['media', 'video'].includes(relationshipKind)) return 'video';
   throw new TypeError('PPTX media playback target is not audio or video');
-}
-
-function createMediaTimingNode(context, kind, shapeId, timing) {
-  const p = context.inspection.profile.presentationml;
-  return ooxmlElement(ooxmlName('p', kind, p), [], [
-    ooxmlElement(ooxmlName('p', 'cMediaNode', p), [
-      { name: ooxmlName('', 'vol', ''), value: '50000' },
-      { name: ooxmlName('', 'mute', ''), value: '0' },
-      { name: ooxmlName('', 'numSld', ''), value: '1' },
-      { name: ooxmlName('', 'showWhenStopped', ''), value: '1' },
-    ], [
-      ooxmlElement(ooxmlName('p', 'cTn', p), [
-        { name: ooxmlName('', 'id', ''), value: allocateTimeNodeId(timing) },
-        { name: ooxmlName('', 'dur', ''), value: 'indefinite' },
-        { name: ooxmlName('', 'fill', ''), value: 'hold' },
-      ]),
-      ooxmlElement(ooxmlName('p', 'tgtEl', p), [], [
-        ooxmlElement(ooxmlName('p', 'spTgt', p), [{ name: ooxmlName('', 'spid', ''), value: shapeId }]),
-      ]),
-    ]),
-  ]);
 }
 
 export function applyPptxCommentEdit(entries, command) {

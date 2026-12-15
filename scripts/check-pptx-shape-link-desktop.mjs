@@ -71,6 +71,11 @@ export async function checkPptxShapeLinkDesktop(context) {
   assert.deepEqual(cold.sibling, original.sibling);
   const link = page + ' .office-slide-link[role=link][title=' + JSON.stringify(tooltip) + ']';
   await until(() => evaluate('Boolean(' + ui(link) + ')'), 'show the link and screen tip read from the cold file');
+  await evaluate(`${ui(link)}.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })`);
+  await until(() => evaluate(`(() => {
+    const node = ${ui(link)}, bounds = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2));
+  })()`), 'bring the saved shape link into the visible canvas');
   // Record the call after a trusted click without starting a browser or making a request.
   await evaluate(`(() => {
     window.pptxExternalAudit = [];

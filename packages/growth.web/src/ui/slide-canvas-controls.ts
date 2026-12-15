@@ -1,5 +1,5 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
+import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { button, element, field } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
@@ -14,11 +14,11 @@ const slideTouchModeChanged = 'slide-touch-mode-changed';
 type Bounds = { x: number; y: number; width: number; height: number };
 type Target = { shape: Fields; parent?: Fields; depth: number };
 type Handler = (command: Fields) => void;
-export type SlideDrawingTool = { kind: 'textBox' | 'ink' | 'inkHighlighter' | 'inkEraser' }
+export type SlideDrawingTool = { kind:'textBox'; vertical?:boolean } | { kind: 'ink' | 'inkHighlighter' | 'inkEraser' }
   | { kind: 'freeform' | 'curve' }
   | { kind: 'connector'; preset?: string }
   | { kind: 'preset'; preset: string }
-  | { kind: 'table'; rows: number; columns: number };
+  | { kind: 'table'; rows: number; columns: number; headerScheme?: string };
 export type SlideInspector = 'background' | 'properties' | 'objects' | 'reading-order' | 'comments' | 'animation' | 'diagram';
 
 export function mountSlideDrawingTool(paper: HTMLElement, size: { width: number; height: number }, signal: AbortSignal,
@@ -313,7 +313,8 @@ export function mountSlideCanvasTouch(paper: HTMLElement, signal: AbortSignal, a
 
 export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, signal: AbortSignal, active: () => boolean,
   selection: () => readonly string[], select: (ids: string[], backgroundClick?: boolean) => void, leave: () => void,
-  nudge: (event: KeyboardEvent, ids: string[], dx: number, dy: number) => void, erase: (ids: string[]) => void): void {
+  nudge: (event: KeyboardEvent, ids: string[], dx: number, dy: number) => void,
+  erase: (ids: string[]) => void, duplicate: (ids: string[]) => void): void {
   paper.tabIndex = 0;
   const workspace = paper.parentElement?.closest<HTMLElement>('.office-slide-workspace') ?? paper;
   workspace.addEventListener('pointerdown', start => {
@@ -383,7 +384,16 @@ export function mountSlideCanvasSelection(paper: HTMLElement, slide: Fields, sig
     if (!active() || event.altKey || event.isComposing || paper.querySelector('[data-slide-cropping], [data-slide-point-edit]')
       || event.target instanceof Element && event.target.closest('input, textarea, select, button, a, [contenteditable=true], [data-slide-inline-editor]')) return;
     if (event.metaKey || event.ctrlKey) {
-      if (event.key.toLowerCase() !== 'a' || event.shiftKey) return;
+      if (event.shiftKey) return;
+      if (event.key.toLowerCase() === 'd') {
+        const ids = slideSelectionRoots(records(slide.elements), [...selection()]);
+        if (!ids.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) duplicate(ids);
+        return;
+      }
+      if (event.key.toLowerCase() !== 'a') return;
       const focused = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-slide-shape]') : null;
       const scope = focused && slideParentGroup(focused) || paper;
       const objects = [...scope.querySelectorAll<HTMLElement>(':scope > [data-slide-shape]')];
@@ -571,7 +581,11 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
         node.style.transform = initialTransform;
         reflow();
       };
-      trackPointer(start, signal, (event, preview) => {
+      // A resize grip may lose pending capture before Chromium dispatches
+      // gotpointercapture. In that case no lostpointercapture is delivered.
+      const dropped = () => moved && start.isTrusted && !handle.hasPointerCapture(start.pointerId);
+      const cancel = trackPointer(start, signal, (event, preview) => {
+        if (dropped()) { cancel?.(); return }
         if (!moved && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 3) return;
         if (!moved && start.isTrusted) handle.setPointerCapture(start.pointerId);
         moved = true;
@@ -587,6 +601,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
           readout.show(labels.join(' · '), event, next.limited);
         });
       }, event => {
+        if (dropped()) event = undefined;
         if (handle.hasPointerCapture(start.pointerId)) handle.releasePointerCapture(start.pointerId);
         readout.remove();
         if (!moved) return;
@@ -796,7 +811,8 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
   if (!first) return;
   const shape = shapes.length === 1 ? first : undefined;
   const bounds = slideShapeBounds(first);
-  if (shape && !(bounds.width > 0 && bounds.height > 0)) return;
+  const line = shape && (shape.type === 'connector' || isStraightDrawingLinePreset(object(shape.geometry).preset));
+  if (shape && !(line ? bounds.width > 0 || bounds.height > 0 : bounds.width > 0 && bounds.height > 0)) return;
   const local = (caption: Caption) => officeLabel(app, caption);
   const locks = object(shape?.locks);
   const locked = Boolean(slideAspectLocked(first));
@@ -834,7 +850,8 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
     const side = key === 'width' || key === 'height';
     const units = angle ? unitsPerDegree : emuPerPoint;
     const maximum = angle ? maxInt : maxInt * emuPerPoint;
-    const minimum = angle ? minInt : side ? 1 : minInt * emuPerPoint;
+    const canFlatten = line && !locked && ((key === 'width' && bounds.height > 0) || (key === 'height' && bounds.width > 0));
+    const minimum = angle ? minInt : side ? (canFlatten ? 0 : 1) : minInt * emuPerPoint;
     const value = geometries[0]![key];
     const common = geometries.every(item => item[key] === value);
     const format = (raw: number) => String(Number((raw / units).toFixed(angle ? 6 : 5)));
@@ -854,7 +871,7 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
       control.placeholder = mixed;
       control.setAttribute('aria-description', mixed);
     }
-    control.disabled = Boolean(angle ? locks.noRot : side ? locks.noResize : locks.noMove);
+    control.disabled = Boolean(angle ? locks.noRot : side ? locks.noResize || (line && locked && value === 0) : locks.noMove);
     if (control.disabled) control.title = local(angle ? ['对象旋转已锁定', 'Object rotation is locked']
       : side ? ['对象尺寸已锁定', 'Object size is locked']
       : ['对象位置已锁定', 'Object position is locked']);
@@ -875,7 +892,7 @@ export function mountSlideGeometry(app: Workbench, target: HTMLElement, slide: F
       }
       if (side && locked) {
         const other = key === 'width' ? 'height' : 'width';
-        const linked = Math.max(1, Math.round(bounds[other] * entered / bounds[key]));
+        const linked = line && bounds[other] === 0 ? 0 : Math.max(1, Math.round(bounds[other] * entered / bounds[key]));
         if (linked > maximum) {
           control.value = current;
           announce(local(['按当前宽高比计算的尺寸超出范围', 'The linked dimension exceeds the allowed range']));

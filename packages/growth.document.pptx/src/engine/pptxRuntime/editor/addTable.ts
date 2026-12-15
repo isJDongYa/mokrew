@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPptxTableShape } from '../ast/tableCreation.js';
+import { pptxTableThemeColors } from '../presentation/drawingModel.js';
 import { nonemptyString } from '../presentation/editorXmlSupport.js';
 import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
@@ -13,9 +14,17 @@ export function addPptxAstTable(ast, command) {
   const name = command.name === undefined ? `Table ${id}` : nonemptyString(command.name, 'name');
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${id}`;
+  const scheme = command.headerScheme;
+  let headerFill;
+  if (scheme !== undefined) {
+    if (typeof scheme !== 'string' || !/^accent[1-6]$/u.test(scheme)) throw new TypeError('Invalid PPTX table header accent');
+    const color = pptxTableThemeColors(slide.theme)[scheme];
+    if (!color) throw new Error('The selected table header color is unavailable in this theme');
+    headerFill = Object.freeze({kind:'solid',scheme,color});
+  }
   const table = withPptxContentPlaceholder(Object.freeze({
     ...createPptxTableShape(id, name, bounds, command.rows, command.columns, command.cells,
-      ast.source.conformance === 'strict'),
+      ast.source.conformance === 'strict',headerFill),
     meta: createNodeMeta({ nodeId, dirtyState: 'created' }),
   }), placement);
   const slides = [...ast.presentation.slides];

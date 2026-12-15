@@ -45,7 +45,17 @@ export async function checkPptxSlideWorkspaceDesktop(context) {
     await mouse('mousePressed', point);
     await mouse('mouseReleased', point);
   };
-  const fitPage = () => hit('fit the editable paper in its workspace', action('.slide-status-tools', '适应整页'));
+  const fitPage = async () => {
+    await hit('fit the editable paper in its workspace', action('.slide-status-tools', '适应整页'));
+    // Wait for the ruler and scrollbar resize observers before measuring drag coordinates.
+    await until(() => evaluate(`new Promise(resolve => {
+      const rect = () => JSON.stringify(${ui(page)}.getBoundingClientRect().toJSON());
+      requestAnimationFrame(() => {
+        const first = rect();
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(rect() === first)));
+      });
+    })`), 'fit the editable paper and settle the viewport geometry');
+  };
   const theme = async (label, mode) => {
     await hit('open workbench account controls', '#activity [data-rail-view="account"]');
     await hit('open workbench settings', action('.management-home', '设置'));
@@ -129,7 +139,7 @@ export async function checkPptxSlideWorkspaceDesktop(context) {
   await mouse('mousePressed', grab);
   await mouse('mouseMoved', { x: (grab.x + release.x) / 2, y: grab.y }, 1);
   await mouse('mouseMoved', release, 1);
-  assert.ok((await rectangle(marker)).left < sheet.left - 20);
+  await until(async () => (await rectangle(marker)).left < sheet.left - 20, 'paint drag preview beyond the slide edge');
   assert.deepEqual(await bounds(), original);
   const moveReadout = await evaluate(`${ui('.office-slide-gesture-readout')}?.textContent`);
   assert.match(moveReadout, /^X -.+ · Y .+ pt$/u);

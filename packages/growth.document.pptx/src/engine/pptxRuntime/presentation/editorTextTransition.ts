@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorTextTransition.mjs
 import * as path from 'node:path';
+import { localPptxFileAction } from '../ast/drawingAction.js';
 import { pairedModelDrawing, synchronizeModelFrame } from './editorXmlSupport.js';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -70,9 +71,11 @@ export function applyPptxShapeActionEdit(entries, command) {
     if (!action || typeof action !== 'object' || Array.isArray(action)) throw new TypeError('PPTX shape action must be an object or null');
     let relationshipId;
     let actionSetting;
-    if (action.kind === 'external') {
-      const target = nonemptyString(action.target, 'shape action target');
-      validateSafePptxHyperlinkTarget(target);
+    const file = action.kind === 'native' && action.actionSetting?.kind === 'file';
+    if (action.kind === 'external' || file) {
+      const target = file ? localPptxFileAction(action.relationshipTarget) : nonemptyString(action.target, 'shape action target');
+      if (file) actionSetting = 'ppaction://hlinkfile';
+      else validateSafePptxHyperlinkTarget(target);
       const relationshipType = `${context.inspection.profile.documentRelationships}/hyperlink`;
       let relationship = context.slide.relationships.find((candidate) => candidate.type === relationshipType
         && candidate.targetMode === 'External' && candidate.target === target);
@@ -121,6 +124,20 @@ export function applyPptxShapeActionEdit(entries, command) {
     setOoxmlAttribute(link, idName, relationshipId);
     setOoxmlAttribute(link, ooxmlName('', 'action', ''), actionSetting);
     setOoxmlAttribute(link, ooxmlName('', 'tooltip', ''), tooltip);
+    const sound = firstChildInNamespace(link, 'snd', profile.drawingml);
+    if (sound && !action.sound) removeNode(link, sound);
+    if (action.sound?.resourceId && (!sound || !referencedPptxRelationshipIds(sound).has(action.sound.relationshipId))) {
+      const cue = context.slide.relationships.find(item => item.type === profile.documentRelationships + '/audio'
+        && item.id === action.sound.relationshipId && item.targetMode === 'Internal' && item.resolvedTarget === action.sound.resourceId);
+      if (!cue) throw new TypeError('Missing PPTX action sound');
+      const node = sound ?? ooxmlElement(ooxmlName('a','snd',profile.drawingml));
+      setOoxmlAttribute(node,ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns),profile.drawingml);
+      setOoxmlAttribute(node,ooxmlName('xmlns','r',OOXML_NAMESPACE.xmlns),profile.relationshipAttributes);
+      setOoxmlAttribute(node,ooxmlName('r','embed',profile.relationshipAttributes),cue.id);
+      setOoxmlAttribute(node,ooxmlName('','name',''),action.sound.name);
+      setOoxmlAttribute(node,ooxmlName('','builtIn',''),action.sound.builtIn ? '1' : undefined);
+      if (!sound) insertBeforeNamedChildren(link,node,['extLst']);
+    }
     if (!previous) insertBeforeNamedChildren(identity, link, event === 'hlinkClick' ? ['hlinkHover', 'extLst'] : ['extLst']);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
@@ -302,7 +319,14 @@ export function applyPptxShapeStyleEdit(entries, command) {
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const shapeProperties = ensureShapeProperties(shape, context.inspection.profile);
   setOoxmlAttribute(shapeProperties, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), context.inspection.profile.drawingml);
-  const previous = command.fill !== undefined && firstChildInNamespace(shapeProperties, 'blipFill', context.inspection.profile.drawingml);
+  const previous = (command.fill !== undefined || command.reset === 'fill')
+    && firstChildInNamespace(shapeProperties, 'blipFill', context.inspection.profile.drawingml);
+  if (command.reset === 'fill') removeFillChildren(shapeProperties);
+  if (command.reset === 'line') setLine(shapeProperties,null,context.inspection.profile);
+  if (command.reset === 'theme') {
+    const style = firstChildInNamespace(shape,'style',context.inspection.profile.presentationml);
+    if (style) removeNode(shape,style);
+  }
   if (command.fill !== undefined) setShapePaint(shapeProperties, command.fill, context.inspection.profile);
   if (command.line !== undefined) setLine(shapeProperties, command.line, context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
@@ -473,8 +497,8 @@ export function applyPptxSlideStructureEdit(entries, command) {
   else throw new Error(`Unsupported PPTX slide structure command: ${command.kind}`);
 }
 
-export function applyPptxSlideBackgroundEdit(entries, command, prepareImage) {
-  const context = slideEditContext(entries, command.slideId);
+export function applyPptxSlideBackgroundEdit(entries, command, prepareImage, designContext = undefined) {
+  const context = designContext ?? slideEditContext(entries, command.slideId);
   const profile = context.inspection.profile;
   const commonSlide = firstChild(context.slideRoot, 'cSld');
   if (!commonSlide) throw new Error(`PPTX slide has no common slide data: ${context.slide.partPath}`);

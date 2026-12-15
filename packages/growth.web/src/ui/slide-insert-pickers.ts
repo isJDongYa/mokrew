@@ -1,3 +1,5 @@
+import { openSlideDiagramPicker } from './slide-diagram-picker.js';
+import { openSlideChartPicker } from './slide-chart-picker.js';
 import { button, element } from './dom.js';
 import type { Anchor } from './dom.js';
 import type { PptxPlaceholderContent } from '@mokrew/document/drawing/pptx-placeholders';
@@ -130,34 +132,29 @@ export function openSlideImportPicker(app: Workbench, options: {
 
 export const slideContentInsertions = {
   table: { caption: ['表格', 'Table'], icon: 'table-2', kind: 'presentation.addTable' },
+  diagram: { caption: ['图示', 'SmartArt'], icon: 'network', kind: 'presentation.convertListToDiagram' },
   chart: { caption: ['图表', 'Chart'], icon: 'chart-column', kind: 'presentation.addChart' },
   picture: { caption: ['图片', 'Picture'], icon: 'image-plus', kind: 'presentation.addImage' },
   video: { caption: ['视频', 'Video'], icon: 'video', kind: 'presentation.addVideo' },
   audio: { caption: ['音频', 'Audio'], icon: 'audio-lines', kind: 'presentation.addAudio' },
 } as const satisfies Record<PptxPlaceholderContent, { caption: Caption; icon: string; kind: string }>;
 
+type DrawTable = (rows:number,columns:number,headerScheme?:string)=>void;
+
 export function openSlideContentPicker(view: OfficeView, anchor: HTMLElement, type: PptxPlaceholderContent,
-  insert: (command: Fields) => void | Promise<void>): void {
+  insert: (command: Fields) => void | Promise<void>, theme:Fields = {}, drawTable?:DrawTable): void {
   const { tools } = view;
   const { kind, caption } = slideContentInsertions[type];
+  if (type === 'diagram') {
+    openSlideDiagramPicker(tools, anchor, [], theme, (layout, labels) => insert({ kind, layout, labels }));
+    return;
+  }
   if (type === 'table') {
-    openSlideTablePicker(tools, anchor, (rows, columns) => insert({ kind, rows, columns }));
+    openSlideTablePicker(tools, anchor, (rows, columns, options) => insert({ kind, rows, columns, ...options }),theme,drawTable);
     return;
   }
   if (type === 'chart') {
-    const field = (id: string, label: Caption, value = '') => ({ id, label: tools.label(label), value });
-    tools.app.form(anchor, [
-      { ...field('type', ['类型', 'Type'], 'bar'), options: [
-        { value: 'bar', label: tools.label(['柱状图', 'Column']) },
-        { value: 'line', label: tools.label(['折线图', 'Line']) },
-        { value: 'pie', label: tools.label(['饼图', 'Pie']) },
-      ] },
-      field('title', ['标题', 'Title']), field('seriesName', ['系列名称', 'Series name']),
-      field('categories', ['类目（逗号分隔）', 'Categories (comma-separated)'], 'A,B,C'),
-      field('values', ['数值（逗号分隔）', 'Values (comma-separated)'], '1,2,3'),
-    ], values => insert({ kind, chartType: values.type, title: values.title,
-      series: [{ name: values.seriesName || values.title || 'Series 1',
-        categories: values.categories?.split(','), values: values.values?.split(',').map(Number) }] }));
+    openSlideChartPicker(tools, anchor, insert, theme);
     return;
   }
   const extensions = type === 'picture' ? ['png', 'jpg', 'jpeg', 'gif'] : type === 'video' ? ['mp4', 'webm'] : ['mp3', 'wav', 'm4a'];
@@ -168,7 +165,7 @@ export function openSlideContentPicker(view: OfficeView, anchor: HTMLElement, ty
 
 export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presentation: Fields, layouts: readonly Fields[],
   pick: (layoutPartPath: string) => void,
-  options: { current?: string; blank?: Fields; fromFile?: () => void; nested?: boolean; onClose?: () => void } = {}): void {
+  options: { current?: string; blank?: Fields; fromFile?: () => void; fromTemplate?: () => void; nested?: boolean; onClose?: () => void } = {}): void {
   const panel = element('div', 'menu office-slide-layout-picker');
   panel.setAttribute('role', 'menu');
   panel.setAttribute('aria-label', tools.label(['选择幻灯片版式', 'Choose a slide layout']));
@@ -206,19 +203,30 @@ export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presen
     return entry;
   }
   const cards = options.blank ? [card(options.blank, '', tools.label(['空白', 'Blank']))] : [];
-  for (const layout of layouts) {
+  // Layout discovery follows slide references. The gallery follows the masters'
+  // declared order, including layouts that no slide has selected yet.
+  const order = new Map<unknown, number>();
+  for (const master of records(presentation.masters)) {
+    if (!Array.isArray(master.layoutPartPaths)) continue;
+    for (const part of master.layoutPartPaths) if (!order.has(part)) order.set(part, order.size);
+  }
+  const rank = (layout: Fields) => order.get(layout.partPath) ?? order.size;
+  for (const layout of [...layouts].sort((a, b) => rank(a) - rank(b))) {
     const part = stringValue(layout.partPath);
     if (part) cards.push(card(layout, part, stringValue(layout.name) || part.split('/').at(-1)!));
   }
   mountSlideStyleGallery(tools.app, panel, grid, cards, 9);
-  if (options.fromFile) {
-    const fromFile = button(tools.label(['从文稿插入幻灯片', 'Insert slides from presentation']), () => {
+  const source = (label: string, choose?: () => void) => {
+    if (!choose) return;
+    const entry = button(label, () => {
       tools.app.popups.close();
-      options.fromFile?.();
+      choose();
     }, 'file-plus', 'office-slide-layout-file');
-    fromFile.setAttribute('role', 'menuitem');
-    panel.append(fromFile);
-  }
+    entry.setAttribute('role', 'menuitem');
+    panel.append(entry);
+  };
+  source(tools.label(['从本机模板新建', 'New from local template']), options.fromTemplate);
+  source(tools.label(['从文稿插入幻灯片', 'Insert slides from presentation']), options.fromFile);
   panel.addEventListener('keydown', event => {
     const entries = [...panel.querySelectorAll<HTMLButtonElement>('[role=menuitem]:not([hidden])')];
     const index = entries.indexOf(document.activeElement as HTMLButtonElement);
@@ -232,10 +240,15 @@ export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presen
   tools.app.popups.open(anchor, panel, !options.nested, false, 'bottom', options.onClose);
 }
 
-export function openSlideTablePicker(tools: OfficeTools, anchor: HTMLElement, insert: (rows: number, columns: number) => void | Promise<void>): void {
+export function openSlideTablePicker(tools: OfficeTools, anchor: HTMLElement, insert: (rows: number, columns: number, options?:Fields) => void | Promise<void>, theme:Fields={}, draw?:DrawTable): void {
   const panel = element('div', 'menu office-slide-table-picker');
   const label = (rows: number, cols: number) => tools.label([`${rows} 行 × ${cols} 列`, `${rows} rows × ${cols} columns`]);
-  const status = element('div', 'office-slide-table-size', label(1, 1));
+  const title=tools.label(['插入表格','Insert table']);
+  const status = element('div', 'office-slide-table-size', title);
+  let drawing=false;
+  let scheme:string|undefined;
+  const create=(rows:number,columns:number)=>drawing && draw ? draw(rows,columns,scheme)
+    : insert(rows,columns,scheme ? {headerScheme:scheme} : {});
   status.setAttribute('role', 'status');
   const grid = element('div', 'office-slide-table-grid');
   grid.setAttribute('role', 'group');
@@ -257,7 +270,7 @@ export function openSlideTablePicker(tools: OfficeTools, anchor: HTMLElement, in
     const row = Math.floor(index / columnCount) + 1, column = index % columnCount + 1;
     const cell = button(label(row, column), () => {
       tools.app.popups.close();
-      tools.app.act(() => insert(row, column));
+      tools.app.act(() => create(row, column));
     }, undefined, 'office-slide-table-choice');
     cell.replaceChildren();
     cell.dataset.rows = String(row);
@@ -274,7 +287,38 @@ export function openSlideTablePicker(tools: OfficeTools, anchor: HTMLElement, in
     event.preventDefault();
     select(Math.max(0, Math.min(cells.length - 1, active + step)), true);
   });
-  const more = button(tools.label(['自定义行列数', 'Custom rows and columns']), () => {
+  const reset=()=>{
+    status.textContent=drawing?tools.label(['选择行列后拖绘外框','Select size, then drag a frame']):title;
+    for(const cell of cells) cell.classList.remove('office-slide-table-chosen');
+  };
+  grid.addEventListener('pointerleave',reset);
+  const accents=element('div','pptx-table-accents');
+  accents.setAttribute('role','group');
+  accents.setAttribute('aria-label',tools.label(['首行主题色','Header theme color']));
+  for (let i=1;i<=6;i++) {
+    const key='accent'+i, color=solidColor(theme[key]);
+    if(!color) continue;
+    const swatch=button(tools.label(['强调色 '+i,'Accent '+i]),()=>{
+      scheme=scheme===key?undefined:key;
+      for(const item of accents.querySelectorAll('button'))
+        item.setAttribute('aria-pressed',String(item.dataset.accent===scheme));
+    });
+    swatch.dataset.accent=key;
+    swatch.setAttribute('aria-pressed','false');
+    swatch.style.backgroundColor=color;
+    swatch.replaceChildren();
+    accents.append(swatch);
+  }
+  const content=button(tools.label(['插入内容型表格','Insert sample table']),()=>{
+    tools.app.popups.close();
+    const labels:Caption[][]=[
+      [['项目','Task'],['负责人','Owner'],['日期','Date'],['状态','Status']],
+      [['设计','Design'],['甲组','Team A'],['周一','Mon'],['已完成','Done']],
+      [['复核','Review'],['乙组','Team B'],['周二','Tue'],['进行中','In progress']],
+    ];
+    tools.app.act(()=>insert(3,4,{cells:labels.map(row=>row.map(item=>tools.label(item))),...(scheme?{headerScheme:scheme}:{})}));
+  },'table-2','office-slide-layout-file');
+  const more = button(tools.label(['插入表格…', 'Insert table…']), () => {
     const position = anchor.getBoundingClientRect();
     tools.app.popups.close();
     tools.app.form(position, [
@@ -285,10 +329,23 @@ export function openSlideTablePicker(tools: OfficeTools, anchor: HTMLElement, in
       if (![rows, columns].every(value => Number.isSafeInteger(value) && value > 0)) {
         throw new RangeError(tools.label(['行数和列数须为正整数', 'Rows and columns must be positive integers']));
       }
-      return insert(rows, columns);
+      return create(rows, columns);
     });
   }, 'table-2', 'office-slide-layout-file');
-  panel.append(status, grid, more);
+  panel.append(status, grid);
+  if(accents.childElementCount) panel.append(accents);
+  panel.append(content,more);
+  if(draw) {
+    const toggle=button(tools.label(['绘制表格','Draw table']),()=>{
+      drawing=!drawing;
+      toggle.setAttribute('aria-pressed',String(drawing));
+      content.disabled=drawing;
+      reset();
+    },'pen-line','office-slide-layout-file');
+    toggle.setAttribute('aria-pressed','false');
+    panel.append(toggle);
+  }
   select(0);
+  reset();
   tools.app.popups.open(anchor, panel);
 }

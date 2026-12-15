@@ -10,7 +10,10 @@ const ns = (prefix, value) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPAC
 const attr = (localName, value) => ({ name: ooxmlName('', localName, ''), value: String(value) });
 const xmlId = value => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
 
-export function createPptxInkSyntax(points, color, width, bounds, highlighter = false) {
+export function createPptxInkSyntax(points, color, width, bounds, highlighter = false, transparency = 62) {
+  if (!Number.isInteger(transparency) || transparency < 0 || transparency > 100) {
+    throw new TypeError('PPTX ink transparency must be a percentage between 0 and 100');
+  }
   if (!Array.isArray(points) || points.length < 2 || points.length > 8192 || points.some(point =>
     !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1
     || point.pressure !== undefined && (!Number.isFinite(point.pressure) || point.pressure < 0 || point.pressure > 1))) {
@@ -48,7 +51,7 @@ export function createPptxInkSyntax(points, color, width, bounds, highlighter = 
         brushDimension('width'), brushDimension('height'),
         ...(highlighter ? [
           ink('brushProperty', [attr('name', 'rasterOp'), attr('value', 'maskPen')]),
-          ink('brushProperty', [attr('name', 'transparency'), attr('value', 62), attr('units', '%')]),
+          ink('brushProperty', [attr('name', 'transparency'), attr('value', transparency), attr('units', '%')]),
           ink('brushProperty', [attr('name', 'ignorePressure'), attr('value', 'true')]),
         ] : []),
       ]),

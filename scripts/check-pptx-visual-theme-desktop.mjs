@@ -73,12 +73,19 @@ export async function checkPptxVisualThemeDesktop(context) {
     const canvas = stage + ' .slide-surface';
     await until(() => evaluate(`Boolean(${ui(canvas)}?.querySelector('.office-slide-geometry'))`), 'paint the first native slide on the stage');
     assert.equal(await evaluate(`${ui(canvas)}.querySelectorAll('.office-slide-resize-handles, .office-slide-marquee').length`), 0);
+    // Compare the actual viewport when the floating presenter controls have
+    // faded out. Their theme-dependent edge can overlap the bottom of the slide.
+    const controls=show+' .office-slideshow-controls';
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:733,y:325});
+    await until(()=>evaluate('getComputedStyle('+ui(controls)+').opacity==="0"'),'wait for the presenter controls to fade');
     await shot('pptx-ui-038-slideshow-' + theme);
     const clip = await evaluate(`(() => {
       const {x, y, width, height} = ${ui(stage)}.getBoundingClientRect();
       return {x: Math.ceil(x), y: Math.ceil(y), width: Math.floor(width) - 1, height: Math.floor(height) - 1, scale: 1};
     })()`);
     const capture = await call('Page.captureScreenshot', { format: 'png', clip });
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:750,y:340});
+    await until(()=>evaluate('getComputedStyle('+ui(controls)+').opacity==="1"'),'restore presenter controls');
     await hit('end the slideshow', button(show, '关闭'));
     await until(() => evaluate('!' + ui(show) + ' && Boolean(' + ui(selected) + ')'), 'return to the selected slide object');
     return Buffer.from(capture.data, 'base64');

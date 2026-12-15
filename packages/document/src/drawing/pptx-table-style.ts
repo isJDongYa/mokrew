@@ -152,3 +152,18 @@ function preferBorder(first?: { line: Fields; direct: boolean }, second?: { line
   if ((first.line.kind === 'none') !== (second.line.kind === 'none')) return (first.line.kind === 'none' ? second : first).line;
   return numeric(first.line.width) >= numeric(second.line.width) ? first.line : second.line;
 }
+
+// Shared by the PPTX SVG surface and Agent rasterizer. Paths are in an 8×8 tile.
+export const pptxHatchPaths: Record<string, [string, number]> = {
+  ltHorz: ['M 0 4 H 8', 1], dkHorz: ['M 0 4 H 8', 3], narHorz: ['M 0 2 H 8 M 0 6 H 8', 1],
+  ltVert: ['M 4 0 V 8', 1], dkVert: ['M 4 0 V 8', 3], narVert: ['M 2 0 V 8 M 6 0 V 8', 1],
+  ltDnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 1], dkDnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 3],
+  wdDnDiag: ['M 0 0 L 8 8 M -8 0 L 0 8 M 8 0 L 16 8', 2],
+  ltUpDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 1], dkUpDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 3],
+  wdUpDiag: ['M 0 8 L 8 0 M -8 8 L 0 0 M 8 8 L 16 0', 2],
+  horz: ['M 0 4 H 8', 1], vert: ['M 4 0 V 8', 1],
+  cross: ['M 0 4 H 8 M 4 0 V 8', 1],
+  diagCross: ['M -4 0 L 4 8 M 4 0 L 12 8 M -4 8 L 4 0 M 4 8 L 12 0', 1],
+  upDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 1], dnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 1],
+};
+export const pptxBayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];

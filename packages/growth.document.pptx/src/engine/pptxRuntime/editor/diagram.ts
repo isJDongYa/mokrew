@@ -1,7 +1,7 @@
 // @ts-nocheck
-import { changeDiagramHierarchy, deleteDiagramHierarchyNode, insertDiagramHierarchyNode } from '@mokrew/document/drawing/hierarchy-diagram';
-import { deleteProcessNode, insertProcessNode } from '@mokrew/document/drawing/process-diagram';
-import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
+import { changeDiagramHierarchy, deleteDiagramHierarchyNode, insertDiagramHierarchyNode, setPptxDiagramBranchLayout } from '@mokrew/document/drawing/hierarchy-diagram';
+import { deleteProcessNode, insertProcessNode, movePptxProcessNode } from '@mokrew/document/drawing/process-diagram';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -9,11 +9,13 @@ import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js'
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { drawingNamespaces, pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
-import { editDiagramAppearance } from '../presentation/diagramAppearance.js';
+import { editDiagramAppearance, refreshDiagramColors, reflectProcess, ensureViewport } from '../presentation/diagramAppearance.js';
 import { diagramText, modelRecords, textShapes } from '../presentation/diagramModel.js';
-import { makePptxDiagramSplitGroup, rebasePptxDiagramSplitRelationships } from '../presentation/diagramSplit.js';
+import { resolveDiagramDrawing } from '../presentation/diagramText.js';
+import { makePptxDiagramTextBox, makePptxDiagramSplitGroup, rebasePptxDiagramSplitRelationships } from '../presentation/diagramSplit.js';
 import { parsePptxShapeTree, projectPptxDiagramDrawingMarkup } from '../presentation/drawingModel.js';
-import { allDescendants, firstChild, root, setElementText, textElement } from '../presentation/editorXmlSupport.js';
+import { allDescendants, attribute, elementChildren, firstChild, insertBeforeNamedChildren, paragraphAlignment, removeFillChildren,
+  root, setElementText, setLine, setSolidFill, solidFillElement, textElement, validateColor } from '../presentation/editorXmlSupport.js';
 
 export const diagramEditCommands = new Set([
   'presentation.setDiagramNodeText', 'presentation.insertDiagramNode', 'presentation.deleteDiagramNode', 'presentation.changeDiagramNodeLevel',
@@ -28,36 +30,71 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
   const docs = Object.fromEntries(Object.entries(original).map(([slot, part]) => [slot, cloneOoxmlNode(part.syntax)]));
   const parts = Object.fromEntries(Object.entries(docs).map(([slot, doc]) => [slot, root(doc)]));
   const { data, drawing } = parts;
-  const { viewport } = shape.diagram;
+  const viewport = { ...shape.diagram.viewport, pptxBranchLayout: true };
+  const editProcess = action => {
+    const reverse = shape.diagram.appearance.direction === 'rtl';
+    if (reverse) reflectProcess(drawing, viewport);
+    action();
+    if (reverse) reflectProcess(drawing, viewport);
+  };
   let edited;
   switch (command.kind) {
-    case 'presentation.setDiagramNodeText':
-      edited = editText(data, drawing, command.nodeId, command.text, profile) ? ['data', 'drawing'] : [];
+    case 'presentation.setDiagramNodeText': {
+      const aligned = command.anchor !== undefined && setNodeAnchor(data, drawing, command.nodeId, command.anchor);
+      const formatted = command.format !== undefined && setNodeFormat(data, drawing, command.nodeId, command.format, profile);
+      const renamed = ((command.anchor === undefined && command.format === undefined) || command.text !== undefined)
+        && editText(data, drawing, command.nodeId, command.text, profile);
+      edited = aligned || formatted || renamed ? ['data', 'drawing'] : [];
       break;
+    }
     case 'presentation.insertDiagramNode':
       if (shape.diagram.hierarchy) {
-        if (!['before', 'after', 'child'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
+        if (!['before', 'after', 'child', 'parent'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
         const id = insertDiagramHierarchyNode(data, drawing, viewport, command);
-        editText(data, drawing, id, command.text, profile);
+        editText(data, drawing, id, command.text, profile, command.emptyNode === true);
       } else {
         if (!['before', 'after'].includes(command.position)) throw new TypeError('Select a valid SmartArt insertion position');
-        insertProcessNode(data, drawing, command.text, { id: command.nodeId, before: command.position === 'before' });
+        const blank = command.emptyNode === true && command.text === '';
+        const previous = blank && new Set(modelRecords(data).map(item => item.id));
+        editProcess(() => insertProcessNode(data, drawing, blank ? '[Text]' : command.text,
+          { id: command.nodeId, before: command.position === 'before' }));
+        if (blank) {
+          const records = modelRecords(data);
+          const node = records.find(item => item.type === 'node' && !previous.has(item.id));
+          replaceText(firstChild(node.point, 't'), '', profile);
+          for (const card of textShapes(records, drawing, node.id)) replaceText(firstChild(card, 'txBody'), '', profile);
+        }
       }
       edited = ['data', 'drawing'];
       break;
     case 'presentation.deleteDiagramNode':
       if (shape.diagram.hierarchy) deleteDiagramHierarchyNode(data, drawing, viewport, command.nodeId);
-      else deleteProcessNode(data, drawing, command.nodeId);
+      else editProcess(() => deleteProcessNode(data, drawing, command.nodeId));
       edited = ['data', 'drawing'];
       break;
     case 'presentation.changeDiagramNodeLevel':
-      changeDiagramHierarchy(data, drawing, viewport, { nodeId: command.nodeId, direction: command.direction });
+      if (command.draftText !== undefined) editText(data,drawing,command.nodeId,command.draftText,profile);
+      if (command.parentId !== undefined) {
+        const levels = new Map((shape.diagram.hierarchy ?? []).map(item => [item.id, item.parentId]));
+        for (let id = command.parentId; id; id = levels.get(id)) {
+          if (id === command.nodeId) throw new Error('A SmartArt node cannot be moved below its descendant (cycle)');
+        }
+        throw new Error('Change the level by direction only, without an explicit parent');
+      }
+      if (!shape.diagram.hierarchy && ['earlier','later'].includes(command.direction)) {
+        editProcess(() => movePptxProcessNode(data,drawing,command.nodeId,command.direction === 'earlier' ? -1 : 1));
+      } else changeDiagramHierarchy(data, drawing, viewport, { nodeId: command.nodeId, direction: command.direction });
       edited = ['data', 'drawing'];
       break;
     default:
-      edited = editDiagramAppearance(parts, viewport, profile, command);
+      if (command.kind === 'presentation.setDiagramLayout' && command.branchLayout !== undefined) {
+        edited = setPptxDiagramBranchLayout(data, drawing, viewport, command.nodeId, command.branchLayout) ? ['data', 'drawing'] : [];
+        if (edited.length) ensureViewport(drawing, viewport, profile);
+      } else edited = editDiagramAppearance(parts, viewport, profile, command);
   }
   if (!edited.length) return undefined;
+  if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind))
+    refreshDiagramColors(data,drawing);
   const markup = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
     slot, edited.includes(slot) ? Object.freeze({ ...part, syntax: freezePptxTextMarkup(docs[slot]) }) : part,
   ])));
@@ -67,11 +104,14 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
   });
 }
 
-export function splitPptxDiagramAst(ast, slide, shape, sourceEntries) {
+export function splitPptxDiagramAst(ast, slide, shape, sourceEntries, target = 'shapes') {
+  if (!['shapes','text'].includes(target)) throw new Error('Unknown SmartArt conversion target');
   const drawing = shape.diagramMarkup?.drawing;
   if (!drawing) throw new Error('Native diagram drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const active = root(processMarkupCompatibility(drawing.syntax, SUPPORTED_PPTX_NAMESPACES));
+  const activePart = part => part && root(processMarkupCompatibility(part.syntax, SUPPORTED_PPTX_NAMESPACES));
+  const { drawing: active } = resolveDiagramDrawing(modelRecords(activePart(shape.diagramMarkup.data)),
+    activePart(drawing), activePart(shape.diagramMarkup.quickStyle));
   const reserved = new Set(['1', ...(ast.authoredShapeIdsBySlide?.[slide.id] ?? []),
     ...(ast.retiredIdentities.shapes[slide.id] ?? [])]);
   const collect = item => {
@@ -85,7 +125,8 @@ export function splitPptxDiagramAst(ast, slide, shape, sourceEntries) {
     reserved.add(id);
     return id;
   };
-  const group = makePptxDiagramSplitGroup(active, shape, shape.diagram.viewport, profile, allocate);
+  const group = target === 'text' ? makePptxDiagramTextBox(shape, profile)
+    : makePptxDiagramSplitGroup(active, shape, shape.diagram.viewport, profile, allocate);
   const declarations = new Map(drawingNamespaces(profile).map(item => [item.name.localName, item]));
   for (const item of root(drawing.syntax).attributes) {
     if (item.name.namespaceUri === OOXML_NAMESPACE.xmlns && !declarations.has(item.name.localName)) {
@@ -139,14 +180,32 @@ function projectionContext(ast, slide, sourceEntries, relationships = []) {
   };
 }
 
-function editText(model, drawing, nodeId, value, profile) {
+function setNodeAnchor(model, drawing, nodeId, anchor) {
+  const values = new Map([['top','t'], ['middle','ctr'], ['bottom','b']]);
+  if (!values.has(anchor)) throw new TypeError('Invalid SmartArt text alignment');
+  const records = modelRecords(model);
+  const selected = records.find(item => item.id === nodeId && ['node','asst'].includes(item.type));
+  const linked = textShapes(records, drawing, nodeId);
+  if (!selected || !linked.length) throw new Error('PPTX diagram node has no matching editable drawing text');
+  let changed = false;
+  for (const body of [firstChild(selected.point, 't'), ...linked.map(shape => firstChild(shape, 'txBody'))]) {
+    const properties = firstChild(body, 'bodyPr');
+    if (!properties) throw new Error('Missing SmartArt node text properties');
+    if (attribute(properties,'anchor') === values.get(anchor)) continue;
+    setOoxmlAttribute(properties, ooxmlName('', 'anchor', ''), values.get(anchor));
+    changed = true;
+  }
+  return changed;
+}
+
+function editText(model, drawing, nodeId, value, profile, allowEmpty = false) {
   const records = modelRecords(model);
   const selected = records.find(item => item.id === nodeId && ['node', 'asst'].includes(item.type));
   if (!selected) throw new Error('PPTX diagram semantic node does not exist');
   const body = firstChild(selected.point, 't');
   const linked = textShapes(records, drawing, selected.id);
   if (!body || !linked.length) throw new Error('PPTX diagram node has no matching editable drawing text');
-  if (typeof value !== 'string' || !value.trim() || value.length > 4096 || /[\x00-\x1f]/u.test(value)) {
+  if (typeof value !== 'string' || (!value.trim() && !(allowEmpty && value === '')) || value.length > 4096 || /[\x00-\x1f]/u.test(value)) {
     throw new TypeError('PPTX diagram text must contain 1–4096 printable characters');
   }
   if (selected.text === value && linked.every(shape => diagramText(firstChild(shape, 'txBody')) === value)) return false;
@@ -168,4 +227,92 @@ function replaceText(body, value, profile) {
     return;
   }
   for (const [index, target] of targets.entries()) setElementText(target, index === 0 ? value : '');
+}
+
+function setNodeFormat(model, drawing, nodeId, format, profile) {
+  const keys = ['fill','line','textColor','fontFamily','fontSize','bold','italic','underline','alignment'];
+  if (!format || typeof format !== 'object' || !Object.keys(format).length || Object.keys(format).some(key => !keys.includes(key)))
+    throw new TypeError('Unsupported SmartArt node formatting');
+  const records = modelRecords(model);
+  const selected = records.find(node => node.id === nodeId && ['node','asst'].includes(node.type));
+  const cards = textShapes(records, drawing, nodeId);
+  if (!selected || !cards.length) throw new Error('PPTX diagram node has no matching editable drawing text');
+  const a = name => ooxmlElement(ooxmlName('a',name,profile.drawingml));
+  const set = (node,key,value) => setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
+  const before = JSON.stringify([selected.point,cards]);
+  const first = (parent,name) => {
+    const existing = firstChild(parent,name);
+    if (existing) return existing;
+    const created = a(name);
+    parent.children.unshift(created);
+    return created;
+  };
+  const {fill,line,textColor,fontFamily,fontSize,alignment} = format;
+  for (const paint of [fill,line,textColor]) if (paint != null) {
+    if (paint.kind && !['solid','none'].includes(paint.kind)) throw new TypeError('Unsupported SmartArt node paint');
+    if (paint.kind !== 'none' && !paint.scheme) validateColor(paint.color);
+  }
+  if (line?.width !== undefined && (!(line.width > 0) || line.width > 1584)) throw new TypeError('Invalid SmartArt outline width');
+  if (fontFamily !== undefined && (typeof fontFamily !== 'string' || !fontFamily.trim() || fontFamily.length > 128 || /[\0-\x1f]/u.test(fontFamily)))
+    throw new TypeError('Invalid SmartArt node font family');
+  if (fontSize !== undefined && (!Number.isFinite(fontSize) || fontSize < 1 || fontSize > 4000)) throw new TypeError('Invalid SmartArt node font size');
+  for (const key of ['bold','italic','underline']) if (format[key] !== undefined && typeof format[key] !== 'boolean')
+    throw new TypeError('Invalid SmartArt run property ' + key);
+  if (fill !== undefined || line !== undefined) {
+    let logical = firstChild(selected.point,'spPr');
+    if (!logical) {
+      logical = ooxmlElement(ooxmlName(selected.point.name.prefix,'spPr',selected.point.name.namespaceUri));
+      insertBeforeNamedChildren(selected.point,logical,['t','extLst']);
+    }
+    for (const properties of [logical,...cards.map(card=>firstChild(card,'spPr'))]) {
+      if (fill !== undefined) setSolidFill(properties,fill,profile);
+      if (line !== undefined) {
+        if (!line || line.kind === 'none') {
+          setLine(properties,{},profile);
+          setSolidFill(firstChild(properties,'ln'),null,profile);
+        } else setLine(properties,{...line,color:line.color ?? '#000000'},profile);
+      }
+    }
+  }
+  const runs = ['textColor','fontFamily','fontSize','bold','italic','underline'].some(key => format[key] !== undefined);
+  if (runs || alignment !== undefined) {
+    for (const body of [firstChild(selected.point,'t'), ...cards.map(card=>firstChild(card,'txBody'))]) {
+      for (const paragraph of elementChildren(body,'p')) {
+        if (alignment !== undefined) set(first(paragraph,'pPr'),'algn',paragraphAlignment(alignment));
+        if (!runs) continue;
+        const fragments = elementChildren(paragraph).filter(node => ['r','fld'].includes(node.name.localName));
+        const properties = fragments.map(fragment=>first(fragment,'rPr'));
+        if (!properties.length) {
+          const defaults = first(paragraph,'pPr');
+          let style = firstChild(defaults,'defRPr');
+          if (!style) {
+            style = a('defRPr');
+            insertBeforeNamedChildren(defaults,style,['extLst']);
+          }
+          properties.push(style);
+        }
+        for (const style of properties) {
+          if (fontSize !== undefined) set(style,'sz',Math.round(fontSize * 100));
+          if (format.bold !== undefined) set(style,'b',Number(format.bold));
+          if (format.italic !== undefined) set(style,'i',Number(format.italic));
+          if (format.underline !== undefined) set(style,'u',format.underline ? 'sng' : 'none');
+          if (fontFamily !== undefined) for (const script of ['latin','ea']) {
+            let font = firstChild(style,script);
+            if (!font) {
+              font = a(script);
+              insertBeforeNamedChildren(style,font,[...(script === 'latin'?['ea']:[]),'cs','sym','hlinkClick','hlinkMouseOver','rtl','extLst']);
+            }
+            set(font,'typeface',fontFamily.trim());
+          }
+          if (textColor !== undefined) {
+            removeFillChildren(style);
+            const paint = solidFillElement(textColor.scheme?'#000000':validateColor(textColor.color),textColor.transparency,profile,textColor.scheme);
+            const lineNode = firstChild(style,'ln');
+            style.children.splice(lineNode ? style.children.indexOf(lineNode)+1 : 0,0,paint);
+          }
+        }
+      }
+    }
+  }
+  return before !== JSON.stringify([selected.point,cards]);
 }

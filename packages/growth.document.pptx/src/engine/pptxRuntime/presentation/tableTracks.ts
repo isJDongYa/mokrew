@@ -10,16 +10,26 @@ const tracks = {
   column: ['colId', '{9D8B030D-6E8A-4147-A177-3AD203B41FA5}'],
 } as const;
 
-export function readPptxTableTrackId(node: XmlNode, kind: Track): number | undefined {
+// Missing extension IDs are legal in legacy tables. A malformed or ambiguous
+// marker must not be mistaken for a missing ID and assigned a synthetic key.
+export function readPptxTableTrack(node: XmlNode, kind: Track): { nativeId?: number; nativeIdIssue?: string } {
   const [localName, uri] = tracks[kind];
   const drawing = node.name.namespaceUri;
-  const list = childOoxmlElements(node, drawing, 'extLst')[0];
-  const extension = list && childOoxmlElements(list, drawing, 'ext')
-    .find((item: XmlNode) => getOoxmlAttribute(item, '', 'uri')?.toUpperCase() === uri);
-  const identity = extension && childOoxmlElements(extension, identityNamespace, localName)[0];
-  const raw: string | undefined = getOoxmlAttribute(identity, '', 'val')?.trim();
+  const extensions = childOoxmlElements(node, drawing, 'extLst')
+    .flatMap((list: XmlNode) => childOoxmlElements(list, drawing, 'ext'))
+    .filter((item: XmlNode) => getOoxmlAttribute(item, '', 'uri')?.toUpperCase() === uri);
+  if (!extensions.length) return {};
+  if (extensions.length !== 1) return { nativeIdIssue: 'duplicate-marker' };
+  const markers = childOoxmlElements(extensions[0], identityNamespace, localName);
+  if (markers.length !== 1) return { nativeIdIssue: markers.length ? 'duplicate-marker' : 'missing-marker' };
+  const raw: string | undefined = getOoxmlAttribute(markers[0], '', 'val')?.trim();
   const value = Number(raw);
-  return raw && /^\d+$/u.test(raw) && value <= 0xffffffff ? value : undefined;
+  return raw && /^(?:\+?\d+|-0+)$/u.test(raw) && value <= 0xffffffff
+    ? { nativeId: Math.abs(value) } : { nativeIdIssue: 'invalid-value' };
+}
+
+function readPptxTableTrackId(node: XmlNode, kind: Track) {
+  return readPptxTableTrack(node, kind).nativeId;
 }
 
 export function allocatePptxTableTrackId(existing: readonly (number | undefined)[]): number | undefined {

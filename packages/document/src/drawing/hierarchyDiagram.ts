@@ -23,9 +23,9 @@ type ViewLayers = {
     backgroundShape: Element; textShape: Element;
 };
 type Connector = { point: Element; shape: Element; presentation: Element };
-type Hierarchy = { root: HierarchyNode; ordered: HierarchyNode[]; size: Size };
+type Hierarchy = { roots: HierarchyNode[]; ordered: HierarchyNode[]; size: Size };
 type Direction = 'promote' | 'demote';
-type Size = { width: number; height: number };
+type Size = { width: number; height: number; pptxBranchLayout?: boolean };
 type Box = Size & { x: number; y: number };
 
 const element = ooxmlElement as unknown as (name: Name, attrs?: Attribute[], children?: Element[]) => Element;
@@ -51,19 +51,23 @@ export function readDiagramHierarchy(model: unknown, cache: unknown, size: Size 
         id: node.id, title: node.title, depth: node.depth, parentId: node.parent?.id,
         canPromote: Boolean(moveTarget(node, 'promote')), canDemote: Boolean(moveTarget(node, 'demote')),
         canDelete: Boolean(node.parent), canInsertChild: hasTemplate && node.depth < maxDepth,
-        canInsertSibling: hasTemplate && Boolean(node.parent),
+        canInsertSibling: hasTemplate && Boolean(node.parent || size?.pptxBranchLayout),
+        ...(size?.pptxBranchLayout ? { canInsertParent:hasTemplate && !!node.parent && canNest(node) } : {}),
+        ...(size?.pptxBranchLayout && node.children.length ? { branchLayout: branchStyle(node) } : {}),
     }));
 }
 
 export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size: Size,
-    command: { nodeId: string; position: 'before' | 'after' | 'child' }): string {
+    command: { nodeId: string; position: 'before' | 'after' | 'child' | 'parent' }): string {
     const data = model as Element;
     const drawing = cache as Element;
     const hierarchy = inspectHierarchy(data, drawing, size);
     const selected = hierarchy?.ordered.find(node => node.id === command.nodeId);
-    const template = hierarchy?.ordered.find(node => node.connectors);
     const parent = command.position === 'child' ? selected : selected?.parent;
-    if (!hierarchy || !selected || !parent || !template?.connectors || parent.depth >= maxDepth || hierarchy.ordered.length >= 85)
+    const atRoot = size.pptxBranchLayout && !parent && ['before','after'].includes(command.position);
+    const template = atRoot ? selected : hierarchy?.ordered.find(node => node.connectors);
+    if (!hierarchy || !selected || !template || (!atRoot && (!parent || !template.connectors || parent.depth >= maxDepth))
+        || (command.position === 'parent' && (!size.pptxBranchLayout || !canNest(selected))) || hierarchy.ordered.length >= 85)
         throw new Error('The selected position cannot accept a SmartArt node');
     const points = child(data, 'ptLst')!;
     const links = child(data, 'cxnLst')!;
@@ -71,11 +75,11 @@ export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size:
     const layers = template.layers;
     const connector = template.connectors;
     const logical = [template.id, attr(template.input, 'parTransId'), attr(template.input, 'sibTransId')];
-    const visible = [layers.root, layers.composite, layers.background, layers.text, layers.branch, connector.point];
+    const visible = [layers.root, layers.composite, layers.background, layers.text, layers.branch, ...(connector ? [connector.point] : [])];
     const known = new Set([...logical, ...visible.map(id)]);
     const newPoints = children(points).filter(node => known.has(id(node)));
     const newLinks = children(links).filter(node => known.has(attr(node, 'destId')));
-    const cached = [connector.shape, layers.backgroundShape, layers.textShape];
+    const cached = [...(connector ? [connector.shape] : []), layers.backgroundShape, layers.textShape];
     const freshId = () => '{' + randomUUID().toUpperCase() + '}';
     const names = new Map([...newPoints, ...newLinks].map(node => [id(node), freshId()]));
     const copies = new Map([...newPoints, ...newLinks, ...cached].map(node => {
@@ -93,20 +97,29 @@ export function insertDiagramHierarchyNode(model: unknown, cache: unknown, size:
     }));
     const copy = (value: Element) => copies.get(value)!;
     const inserted: HierarchyNode = {
-        id: names.get(template.id)!, title: template.title, children: [], parent, depth: parent.depth + 1,
+        id: names.get(template.id)!, title: template.title, children: [], parent, depth: (parent?.depth ?? 0) + 1,
         input: copy(template.input), presentation: copy(template.presentation),
         layers: { root: copy(layers.root), composite: copy(layers.composite), background: copy(layers.background),
             text: copy(layers.text), branch: copy(layers.branch),
             backgroundShape: copy(layers.backgroundShape), textShape: copy(layers.textShape) },
-        connectors: { point: copy(connector.point), shape: copy(connector.shape), presentation: copy(connector.presentation) },
+        connectors: connector && { point: copy(connector.point), shape: copy(connector.shape), presentation: copy(connector.presentation) },
     };
     points.children.push(...newPoints.map(copy));
     links.children.push(...newLinks.map(copy));
     tree.children.push(...cached.map(copy));
-    const index = command.position === 'child' ? parent.children.length
-        : parent.children.indexOf(selected) + Number(command.position === 'after');
-    parent.children.splice(index, 0, inserted);
-    const ordered = orderTree(hierarchy.root);
+    const siblings = parent ? parent.children : hierarchy.roots;
+    const index = command.position === 'child' ? siblings.length
+        : siblings.indexOf(selected) + Number(command.position === 'after');
+    if (command.position === 'parent') {
+        selected.parent = inserted;
+        inserted.children.push(selected);
+        siblings.splice(index,1,inserted);
+    } else siblings.splice(index,0,inserted);
+    if (atRoot) siblings.forEach((node,i) => {
+        set(node.input,'srcOrd',i);
+        set(node.presentation,'srcOrd',i);
+    });
+    const ordered = hierarchy.roots.flatMap(orderTree);
     writeLinks(ordered);
     paintCache(hierarchy, ordered);
     return inserted.id;
@@ -121,7 +134,7 @@ export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size:
     const { parent, layers, connectors } = selected;
     parent.children.splice(parent.children.indexOf(selected), 1, ...selected.children);
     for (const child of selected.children) child.parent = parent;
-    const ordered = orderTree(hierarchy.root);
+    const ordered = hierarchy.roots.flatMap(orderTree);
     writeLinks(ordered);
     const removed = new Set([
         nodeId, attr(selected.input, 'parTransId'), attr(selected.input, 'sibTransId'),
@@ -138,11 +151,28 @@ export function deleteDiagramHierarchyNode(model: unknown, cache: unknown, size:
 }
 
 export function changeDiagramHierarchy(model: unknown, cache: unknown, size: Size,
-    command: { nodeId: string; direction: Direction }): void {
+    command: { nodeId: string; direction: Direction | 'earlier' | 'later' }): void {
     const hierarchy = inspectHierarchy(model as Element, cache as Element, size);
     if (!hierarchy) throw new Error('This SmartArt layout has no compatible editable hierarchy');
     const node = hierarchy.ordered.find(item => item.id === command.nodeId);
     const direction = command.direction;
+    if (direction === 'earlier' || direction === 'later') {
+        const siblings = node?.parent?.children ?? hierarchy.roots;
+        const current = node ? siblings.indexOf(node) : -1;
+        const next = current + (direction === 'earlier' ? -1 : 1);
+        if (!size.pptxBranchLayout || !node || current < 0 || next < 0 || next >= siblings.length)
+            throw new Error('The selected hierarchy node cannot move in that direction');
+        siblings.splice(current,1);
+        siblings.splice(next,0,node);
+        if (!node.parent) siblings.forEach((item,i) => {
+            set(item.input,'srcOrd',i);
+            set(item.presentation,'srcOrd',i);
+        });
+        const ordered = hierarchy.roots.flatMap(orderTree);
+        writeLinks(ordered);
+        paintCache(hierarchy,ordered);
+        return;
+    }
     if (!node || !node.parent || !['promote', 'demote'].includes(direction)) throw new Error('Select a valid SmartArt node and level operation');
     const parent = node.parent;
     const destination = moveTarget(node, direction);
@@ -151,7 +181,7 @@ export function changeDiagramHierarchy(model: unknown, cache: unknown, size: Siz
     const at = direction === 'promote' ? destination.children.indexOf(parent) + 1 : destination.children.length;
     destination.children.splice(at, 0, node);
     node.parent = destination;
-    const ordered = orderTree(hierarchy.root);
+    const ordered = hierarchy.roots.flatMap(orderTree);
     writeLinks(ordered);
     paintCache(hierarchy, ordered);
 }
@@ -187,7 +217,8 @@ function inspectHierarchy(model: Element, cache: Element, size: Size): Hierarchy
     }
     const models = new Map<string, HierarchyNode>();
     const rootLinks = links.filter(item => attr(item, 'srcId') === id(document));
-    if (rootLinks.length !== 1) return;
+    if (!rootLinks.length || (!size.pptxBranchLayout && rootLinks.length !== 1)) return;
+    rootLinks.sort((a,b) => Number(attr(a,'srcOrd')) - Number(attr(b,'srcOrd')));
     for (const point of logical) {
         const pointId = id(point);
         const input = incoming.get(pointId);
@@ -206,7 +237,7 @@ function inspectHierarchy(model: Element, cache: Element, size: Size): Hierarchy
         if ([composite, branch].some(item => attr(presentationByDest.get(id(item)), 'srcId') !== id(root))
             || [background, textPoint].some(item => attr(presentationByDest.get(id(item)), 'srcId') !== id(composite))) return;
         let connectors: Connector | undefined;
-        if (input !== rootLinks[0]) {
+        if (!rootLinks.includes(input)) {
             const transition = attr(input, 'parTransId');
             const sibling = attr(input, 'sibTransId');
             if (!transition || !sibling || attr(byId.get(transition), 'type') !== 'parTrans' || attr(byId.get(sibling), 'type') !== 'sibTrans') return;
@@ -219,10 +250,15 @@ function inspectHierarchy(model: Element, cache: Element, size: Size): Hierarchy
         models.set(pointId, { id: pointId, title: titleOf(point), children: [], input, presentation, connectors, depth: 0,
             layers: { root, composite, background, text: textPoint, branch, backgroundShape, textShape } });
     }
-    const root = models.get(attr(rootLinks[0], 'destId') ?? '');
-    if (!root || attr(root.presentation, 'srcId') !== id(displayRoot) || shapes.length !== logical.length * 3 - 1) return;
+    const roots: HierarchyNode[] = [];
+    for (const edge of rootLinks) {
+        const root = models.get(attr(edge,'destId') ?? '');
+        if (!root || attr(root.presentation,'srcId') !== id(displayRoot)) return;
+        roots.push(root);
+    }
+    if (shapes.length !== logical.length * 3 - roots.length) return;
     for (const node of models.values()) {
-        if (node === root) continue;
+        if (roots.includes(node)) continue;
         const parent = models.get(attr(node.input, 'srcId') ?? '');
         if (!parent || parent === node || !node.connectors || attr(node.presentation, 'srcId') !== id(parent.layers.branch)
             || attr(node.connectors.presentation, 'srcId') !== id(parent.layers.branch)) return;
@@ -232,9 +268,9 @@ function inspectHierarchy(model: Element, cache: Element, size: Size): Hierarchy
     for (const parent of models.values()) {
         parent.children.sort((a, b) => Number(attr(a.input, 'srcOrd')) - Number(attr(b.input, 'srcOrd')));
     }
-    const ordered = orderTree(root);
+    const ordered = roots.flatMap(orderTree);
     if (ordered.length !== models.size || ordered.some(item => item.depth > maxDepth)) return;
-    return { root, ordered, size };
+    return { roots, ordered, size };
 }
 
 function orderTree(root: HierarchyNode): HierarchyNode[] {
@@ -249,13 +285,16 @@ function orderTree(root: HierarchyNode): HierarchyNode[] {
     return output;
 }
 
+function canNest(node: HierarchyNode): boolean {
+    return node.depth < maxDepth && node.children.every(canNest);
+}
+
 function moveTarget(node: HierarchyNode, direction: Direction): HierarchyNode | undefined {
     if (!node.parent) return;
     if (direction === 'promote') return node.parent.parent;
     const sibling = node.parent.children[node.parent.children.indexOf(node) - 1];
     if (!sibling) return;
-    const fits = (item: HierarchyNode): boolean => item.depth < maxDepth && item.children.every(fits);
-    return fits(node) ? sibling : undefined;
+    return canNest(node) ? sibling : undefined;
 }
 
 function writeLinks(list: HierarchyNode[]): void {
@@ -309,6 +348,91 @@ function place(frame: Element | undefined, bounds: Box): void {
     set(target.extent, 'cy', Math.round(bounds.height));
 }
 
+const branchNames = ['std', 'hang', 'l', 'r'] as const;
+type BranchStyle = typeof branchNames[number];
+function branchStyle(node: HierarchyNode): BranchStyle {
+    const value = attr(child(child(prop(node.layers.branch), 'presLayoutVars'), 'hierBranch'), 'val');
+    return branchNames.find(name => name === value) ?? 'std';
+}
+
+export function setPptxDiagramBranchLayout(model: unknown, cache: unknown, size: Size, nodeId: string,
+    style: BranchStyle): boolean {
+    const hierarchy = inspectHierarchy(model as Element, cache as Element, size);
+    const node = hierarchy?.ordered.find(item => item.id === nodeId);
+    if (!hierarchy || !node?.children.length || !size.pptxBranchLayout || !branchNames.includes(style))
+        throw new Error('Select a SmartArt parent with subordinates and a supported branch layout');
+    if (branchStyle(node) === style) return false;
+    const root = prop(node.layers.branch)!;
+    const d = (name: string) => element(ooxmlName(root.name.prefix, name, root.name.namespaceUri));
+    let variables = child(root, 'presLayoutVars');
+    if (!variables) {
+        variables = d('presLayoutVars');
+        root.children.unshift(variables);
+    }
+    let property = child(variables, 'hierBranch');
+    if (!property) {
+        property = d('hierBranch');
+        const tail = variables.children.findIndex(item => item.kind === 'element'
+            && ['animOne','animLvl','resizeHandles'].includes(item.name.localName));
+        variables.children.splice(tail < 0 ? variables.children.length : tail, 0, property);
+    }
+    set(property, 'val', style);
+    paintCache(hierarchy, hierarchy.ordered);
+    return true;
+}
+
+// Measure each subtree in card units before fitting it to the frame. Hanging
+// branches reserve a central corridor and each row fits its deepest descendant.
+function branchFrames(hierarchy: Hierarchy): Map<HierarchyNode, Box> {
+    type Grid = { left: number; right: number; rows: number; cells: Map<HierarchyNode, [number, number]> };
+    function arrange(node: HierarchyNode): Grid {
+        const cells: Grid['cells'] = new Map([[node, [0,0]]]);
+        const style = branchStyle(node);
+        const blocks = node.children.map(arrange);
+        const shift = (block: Grid, x: number, y: number) => {
+            for (const [key,[u,v]] of block.cells) cells.set(key,[u+x,v+y]);
+        };
+        if (style === 'std') {
+            let cursor = 0;
+            const centers = blocks.map(block => {
+                const x = cursor - block.left;
+                cursor = x + block.right;
+                return x;
+            });
+            const middle = blocks.length ? (centers[0]! + centers.at(-1)!) / 2 : 0;
+            blocks.forEach((block,i) => shift(block, centers[i]! - middle, 1));
+        } else {
+            const lanes = style === 'hang' ? 2 : 1;
+            let row = 1;
+            for (let i=0; i<blocks.length; i+=lanes) {
+                const line = blocks.slice(i,i+lanes);
+                line.forEach((block,index) => {
+                    const left = style === 'l' || (style === 'hang' && !index);
+                    shift(block, left ? -0.18 - block.right : 0.18 - block.left, row);
+                });
+                row += Math.max(...line.map(item => item.rows));
+            }
+        }
+        const points = [...cells.values()];
+        return { cells, left: Math.min(...points.map(([x]) => x)) - 0.5,
+            right: Math.max(...points.map(([x]) => x)) + 0.5, rows: Math.max(...points.map(([,y]) => y)) + 1 };
+    }
+    const { width, height } = hierarchy.size;
+    const grids = hierarchy.roots.map(arrange);
+    const grid: Grid = {left:0,right:0,rows:0,cells:new Map()};
+    for (const block of grids) {
+        for (const [node,[x,y]] of block.cells) grid.cells.set(node,[grid.right+x-block.left,y]);
+        grid.right += block.right - block.left;
+        grid.rows = Math.max(grid.rows,block.rows);
+    }
+    const pitch = 0.94 * width / (grid.right - grid.left);
+    const row = 0.9 * height / grid.rows;
+    const card = { width: Math.min(pitch * 0.85, width * 0.29), height: Math.min(row * 0.69, height * 0.23) };
+    return new Map([...grid.cells].map(([node,[x,y]]) => [node, { ...card,
+        x: 0.03 * width + (x-grid.left) * pitch - card.width / 2,
+        y: 0.05 * height + y * row }]));
+}
+
 function paintCache(hierarchy: Hierarchy, ordered: HierarchyNode[]): void {
     const { width, height } = hierarchy.size;
     const leaves = ordered.filter(node => !node.children.length).length;
@@ -316,7 +440,8 @@ function paintCache(hierarchy: Hierarchy, ordered: HierarchyNode[]): void {
     const pitch = width * 0.94 / leaves;
     const row = height * 0.9 / depth;
     const boxSize = { width: Math.min(pitch * 0.85, width * 0.29), height: Math.min(row * 0.69, height * 0.23) };
-    const frames = new Map<HierarchyNode, Box>();
+    const custom = hierarchy.size.pptxBranchLayout && ordered.some(item => item.children.length && branchStyle(item) !== 'std');
+    const frames = custom ? branchFrames(hierarchy) : new Map<HierarchyNode, Box>();
     let cursor = width * 0.03 + pitch / 2;
     function layout(node: HierarchyNode): number {
         let center: number;
@@ -330,14 +455,15 @@ function paintCache(hierarchy: Hierarchy, ordered: HierarchyNode[]): void {
         frames.set(node, { ...boxSize, x: center - boxSize.width / 2, y: height * 0.05 + row * (node.depth - 1) });
         return center;
     }
-    layout(hierarchy.root);
+    if (!custom) hierarchy.roots.forEach(layout);
     for (const node of ordered) {
         const bounds = frames.get(node)!;
         place(frameOf(node.layers.backgroundShape), bounds);
         place(frameOf(node.layers.textShape), bounds);
         place(textFrame(node.layers.textShape), { x: bounds.x + 0.04 * bounds.width, y: bounds.y + 0.04 * bounds.height,
             width: bounds.width * 0.92, height: bounds.height * 0.92 });
-        if (node.parent && node.connectors) paintConnector(node.connectors.shape, frames.get(node.parent)!, bounds);
+        if (node.parent && node.connectors) paintConnector(node.connectors.shape, frames.get(node.parent)!, bounds,
+            custom && branchStyle(node.parent) !== 'std');
     }
 }
 
@@ -345,10 +471,11 @@ function connectorPath(shape: Element): Element | undefined {
     return child(child(child(child(shape, 'spPr'), 'custGeom'), 'pathLst'), 'path');
 }
 
-function paintConnector(shape: Element, parent: Box, child: Box): void {
-    const ax = parent.x + parent.width / 2, bx = child.x + child.width / 2;
+function paintConnector(shape: Element, parent: Box, child: Box, hanging = false): void {
+    const ax = parent.x + parent.width / 2;
+    const bx = hanging ? (child.x < ax ? child.x + child.width : child.x) : child.x + child.width / 2;
     const y = parent.y + parent.height;
-    const dx = Math.abs(ax - bx), dy = child.y - y;
+    const dx = Math.abs(ax - bx), dy = child.y + (hanging ? child.height / 2 : 0) - y;
     const padding = 12_700;
     const x = Math.min(ax, bx) - padding;
     place(frameOf(shape), { x, y, width: dx + padding * 2, height: dy });
@@ -356,9 +483,9 @@ function paintConnector(shape: Element, parent: Box, child: Box): void {
     set(path, 'w', Math.round(dx + padding * 2));
     set(path, 'h', Math.round(dy));
     const q = (name: string) => ooxmlName(path.name.prefix, name, path.name.namespaceUri);
-    path.children = [
-        [ax - x, 0], [ax - x, dy / 2], [bx - x, dy / 2], [bx - x, dy],
-    ].map(([px, py], index) => element(q(index === 0 ? 'moveTo' : 'lnTo'), [], [element(q('pt'), [
+    const vertices = hanging ? [[ax-x, 0], [ax-x, dy], [bx-x, dy]]
+        : [[ax-x, 0], [ax-x, dy/2], [bx-x, dy/2], [bx-x, dy]];
+    path.children = vertices.map(([px, py], index) => element(q(index === 0 ? 'moveTo' : 'lnTo'), [], [element(q('pt'), [
         { name: ooxmlName('', 'x', ''), value: String(Math.round(px!)) },
         { name: ooxmlName('', 'y', ''), value: String(Math.round(py!)) },
     ])]));

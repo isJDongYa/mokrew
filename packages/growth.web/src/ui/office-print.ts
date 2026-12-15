@@ -193,9 +193,13 @@ export async function exportSheetPrintPdf(name: string, pages: readonly Printabl
   if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', new Uint8Array(bytes));
 }
 
-export async function exportSlidePrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+export async function slidePrintBytes(name: string, pages: readonly PrintablePage[], signal: AbortSignal) {
   if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('Presentation PDF output is unavailable.');
-  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'slide');
+  return withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'slide');
+}
+
+export async function exportSlidePrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+  const bytes = await slidePrintBytes(name,pages,signal);
   if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', new Uint8Array(bytes));
 }
 

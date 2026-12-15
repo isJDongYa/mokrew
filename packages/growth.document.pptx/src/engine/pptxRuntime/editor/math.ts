@@ -26,7 +26,7 @@ export function editPptxMathSlot(body: Syntax, sources: WeakMap<Syntax, Syntax> 
   const after = officeMathLinearSource(sources?.get(equation) ?? equation);
   if (after === undefined || after === before) return undefined;
   const next = cloneOoxmlNode(fallback);
-  const text = mathFallbackTextNode(next, profile);
+  const text = mathFallbackTextNode(next, profile, body);
   if (!text) throw new Error('PPTX equation compatibility text shape is missing');
   setElementText(text, after);
   return next;

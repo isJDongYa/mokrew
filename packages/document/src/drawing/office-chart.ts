@@ -1,5 +1,6 @@
 import { numeric, object, records, solidColor, stringValue } from './chart-values.js';
 import type { Fields } from './chart-values.js';
+import { paintPptxChartFamily } from './pptx-chart-families.js';
 import { paintPptxChart } from './pptx-chart-rendering.js';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines } from './office-chart-special.js';
 import type { ChartSeries } from './office-chart-special.js';
@@ -32,21 +33,27 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
       ? stringValue(color.lastColor) : color.kind === 'srgbClr' ? value : '';
     return /^[\da-f]{6}$/iu.test(source) ? ['#' + source] : [];
   });
-  const palette = customColors.length ? customColors : standardColors;
   const source: Fields[] = plots.length ? plots.flatMap(plot => records(plot.series).map(series => ({
     ...series, mode: plot.type, axisIds: plot.axisIds, dataLabels: chartDataLabelOptions(series, plot),
   }))) : records(chart.series);
   // c:order controls drawing order. The stable c:idx remains the target of
   // colors, labels and filters, including after a source document reorders it.
   if (!plots.length && source.every(s => Number.isInteger(s.order))) source.sort((a,b)=>numeric(a.order)-numeric(b.order));
+  const defaults = customColors.length ? customColors : standardColors;
+  const paints = object(chart.seriesPaints);
+  const sourcePalette = chart.plotOptions ? Array.from({length:Math.max(defaults.length,source.length)},(_,i) =>
+    solidColor(paints[stringValue(source[i]?.index)]) || (customColors.length ? customColors[i % customColors.length] : undefined)
+      || solidColor(theme['accent'+(i % 6+1)]) || defaults[i % defaults.length]!) : defaults;
   const blank = stringValue(chart.displayBlanksAs);
-  const hidden = new Set(Array.isArray(appearance.hiddenSeries) ? appearance.hiddenSeries : []);
-  const preserveGaps = chart.format === 'classic' && (blank === 'gap' || blank === 'span');
+  const hiddenSeries = appearance.hiddenSeries ?? object(chart.seriesFilter).hiddenSeries;
+  const hidden = new Set(Array.isArray(hiddenSeries) ? hiddenSeries : []);
+  const preserveGaps = (chart.format === 'classic' || chart.plotOptions !== undefined) && (blank === 'gap' || blank === 'span');
   const series = source.map((item,index) => {
     const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
     return {
       index: typeof item.index === 'number' ? item.index : index,
       paletteIndex: index,
+      labelExtensions: item.labelExtensions,
       label: stringValue(item.name ?? item.title),
       labels: dataPoints(item.categories ?? item.categoryValues ?? item.xValues).map(value => String(value ?? '')),
       mode: stringValue(item.mode),
@@ -62,7 +69,11 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
       }),
     };
   }).filter(item => item.values.length && !hidden.has(item.index));
-  context.fillStyle = '#fff';
+  // Other PPTX plots use an ordinal palette. Keep the authored color when
+  // filtering earlier series, including custom series paints and theme slots.
+  const palette = chart.seriesFilter && hidden.size && !String(chart.chartType).startsWith('surface')
+    ? series.map(item => sourcePalette[item.paletteIndex % sourcePalette.length]!) : sourcePalette;
+  context.fillStyle = solidColor(appearance.areaColor ?? appearance.areaPaint) || '#fff';
   context.fillRect(0, 0, width, height);
   context.fillStyle = '#273443';
   context.textAlign = 'center';
@@ -71,22 +82,27 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
     context.save();
     context.fillStyle = '#273443';
     context.textAlign = 'center';
-    context.font = '18px sans-serif';
+    context.font = object(appearance.alternateStyle).source === 'office-2010'
+      ? String(numeric(appearance.titleTextPoints) || 18) + 'pt sans-serif' : '18px sans-serif';
     const box = chartTextAtLayout(context, title, width / 2, 25, width - 24, appearance.titleLayout, Boolean(scene));
     context.restore();
     if (box && (appearance.titlePresent === true || stringValue(chart.title)))
       scene?.push({ target: { kind: 'title' }, box, label: title, movable: appearance.titlePresent === true });
   };
-  if (title && !appearance.titleLayout) paintTitle();
+  if (title && !appearance.titleLayout && !appearance.titleOverlay) paintTitle();
   if (!series.length) return result;
+  if (chart.plotOptions && !plots.length && paintPptxChartFamily(context, chart, series, palette, scene)) {
+    if (title && appearance.titleLayout) paintTitle();
+    return result;
+  }
   if (appearance.plot === 'column' && chart.direction !== 'bar' || appearance.plot === 'line') {
     paintPptxChart(context,width,height,series,appearance,theme,customColors,scene);
-    if (title && appearance.titleLayout) paintTitle();
+    if (title && (appearance.titleLayout || appearance.titleOverlay)) paintTitle();
     return result;
   }
   const kind = stringValue(chart.chartType ?? plots[0]?.type ?? chart.type).toLowerCase();
   const first = series[0]!;
-  if (kind === 'radar') { paintRadarChart(context, width, height, series, palette, scene); return result }
+  if (kind === 'radar') { paintRadarChart(context, width, height, series, palette, scene, stringValue(object(chart.plotOptions).radarStyle)); return result }
   if (kind === 'stock') { paintStockChart(context, width, height, chart, series, scene); return result }
   if (kind.includes('pie') || kind.includes('doughnut')) {
     const total = first.values.reduce((sum, value) => sum + Math.max(0, value), 0);
@@ -120,7 +136,7 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
       box: { x: width * .65, y: 49, width: width * .34, height: Math.min(12, first.labels.length) * 19 } });
     return result;
   }
-  const legend = chart.seriesLegend === true && chart.legend && series.some(item => item.label);
+  const legend = (chart.seriesLegend === true || !!chart.plotOptions && plots.length > 1) && chart.legend && series.some(item => item.label);
   if (legend) result.description = series.map(item => item.label).filter(Boolean).join(' · ');
   const equations = (titles: string[]) => {
     if (!titles.length) return;
@@ -145,14 +161,28 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
   scene?.push({ target: { kind: 'axis', axis: 'category' }, box: { x: left, y: bottom, width: right - left, height: 21 } });
   if (scales.second) scene?.push({ target: { kind: 'axis', axis: 'secondary' }, box: { x: right, y: top, width: 36, height: bottom - top } });
   const count = Math.max(...series.map(item => item.values.length));
-  const step = (right - left) / Math.max(1, count);
+  const mixed = !!chart.plotOptions && plots.length > 1;
+  const categoryAxes = mixed ? records(chart.axes).filter(axis=>axis.type==='category') : [];
+  const spacing = new Map<ChartSeries,number>();
+  const clusters = new Map<ChartSeries,ChartSeries[]>();
+  // A secondary category axis can have a different number of categories.
+  // Line series do not consume a slot among the primary clustered columns.
+  if (mixed) for (const axis of categoryAxes) {
+    const group = series.filter(item=>item.axisIds.includes(axis.id));
+    const interval = (right-left)/Math.max(1,...group.map(item=>item.values.length));
+    const bars = group.filter(item=>item.mode==='bar');
+    for(const item of group) spacing.set(item,interval);
+    for(const item of bars) clusters.set(item,bars);
+  }
+  const step = spacing.get(first) ?? (right - left) / Math.max(1, count);
   const dates = chartDateAxis(chart, series);
   result.dataset.categoryAxis = dates ? 'date' : 'category';
   result.dataset.valueAxisBounds = [scales.first.minimum, scales.first.maximum].join(':');
   if (scales.second) result.dataset.secondaryAxisBounds = [scales.second.minimum, scales.second.maximum].join(':');
   const xAt = (item: ChartSeries, index: number) => {
     const time = dates?.ratio(item.labels[index]);
-    return time === undefined ? left + step * (index + .5) : left + step / 2 + time * (right - left - step);
+    const interval=spacing.get(item)??step;
+    return time === undefined ? left + interval * (index + .5) : left + interval / 2 + time * (right - left - interval);
   };
   context.font = '12px sans-serif';
   result.dataset.valueAxisTicks = scales.first.ticks.join(':');
@@ -185,6 +215,10 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
     const scale = scales.forSeries(item), mapY = scale.number, baseline = scale.baseline;
     context.fillStyle = context.strokeStyle = palette[line % palette.length]!;
     const mode = plots.length > 1 ? item.mode : kind;
+    const cluster=clusters.get(item);
+    const barCount=cluster?.length ?? series.length;
+    const barIndex=cluster?.indexOf(item) ?? line;
+    const bar=Math.min(30,(spacing.get(item)??step)*.76/barCount);
     const points: ChartRegion[] = [];
     const recordPoint = (index: number, box: ChartBox) => {
       if (scene) points.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
@@ -225,9 +259,8 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
         recordPoint(index, { x: x - 3.5, y: y - 3.5, width: 7, height: 7 });
       }
     } else {
-      const bar = Math.min(30, step * .76 / series.length);
       item.values.forEach((value, index) => {
-        const box = { x: xAt(item, index) + (line - series.length / 2) * bar,
+        const box = { x: xAt(item, index) + (barIndex - barCount / 2) * bar,
           y: Math.min(mapY(baseline), mapY(value)), width: bar, height: Math.abs(mapY(value) - mapY(baseline)) };
         context.fillRect(box.x, box.y, box.width, box.height);
         recordPoint(index, box);
@@ -237,7 +270,7 @@ export function paintOfficeChart(context: CanvasRenderingContext2D, chart: Field
       addChartSeriesRegion(scene, item.index, item.label, points.map(point => point.box));
       scene.push(...points);
     }
-    const shift = mode.includes('line') || mode.includes('area') ? 0 : (line - (series.length - 1) / 2) * Math.min(30, step * .76 / series.length);
+    const shift = mode.includes('line') || mode.includes('area') ? 0 : (barIndex - (barCount - 1) / 2) * bar;
     const x = (index: number) => xAt(item, index) + shift;
     paintFixedErrorBars(context, item, x, scale);
     dataLabels.push(...paintChartDataLabels(context, item, x, scale, top, value => dates?.label(value) || value));

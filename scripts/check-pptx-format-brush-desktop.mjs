@@ -82,6 +82,33 @@ export async function checkPptxFormatBrushDesktop(context) {
   await nav(1);
   await pointer(drawing(1, from.id), 'select the source shape in the actual canvas');
   await until(() => evaluate(`${ui(drawing(1, from.id))}?.classList.contains('office-active-object')`), 'activate the source drawing');
+  const checkBrush = async active => until(() => evaluate('Boolean(' + ui('.document-body[data-slide-brush="format"]') + ')===' + active), 'format painter active=' + active);
+  const undo = async (id,expected,redo=false) => {
+    await pointer('.office-quick-actions ' + control(redo?'重做':'撤销'),'replay painter step');
+    await until(async()=>JSON.stringify(style((await deck()).slides[1].elements.find(s=>s.id===id)))===JSON.stringify(expected),'replay exact target style');
+  };
+  const secondary=item(second,'Independent signal');
+  await pointer(ribbon+' [role=tab][aria-label="开始"]','open format painter');
+  await pointer(ribbon+control('连续格式刷'),'activate repeated painting');
+  await checkBrush(true);
+  await nav(2);
+  for(const destination of [to,secondary]){
+    await pointer(drawing(2,destination.id),'apply the original style to '+destination.name);
+    await until(async()=>JSON.stringify(style(item((await deck()).slides[1],destination.name)))===JSON.stringify(style(from)),'repeat original style');
+    await checkBrush(true);
+    assert.deepEqual(item((await deck()).slides[1],destination.name).textBody,destination.textBody);
+  }
+  for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await checkBrush(false);
+  await undo(secondary.id,style(secondary));
+  await undo(to.id,style(to));
+  await undo(to.id,style(from),true);
+  await undo(secondary.id,style(from),true);
+  await undo(secondary.id,style(secondary));
+  await undo(to.id,style(to));
+  passed('U-B01 repeated style across two shapes and Escape');
+  await nav(1);
+  await pointer(drawing(1,from.id),'pick source for a single paint');
   await clickBrush();
   await until(() => evaluate('Boolean(' + ui('.document-body[data-slide-brush="format"]') + ')'), 'observe the armed format brush');
   await nav(2);

@@ -105,6 +105,7 @@ type PopupOptions = {
   replace?: boolean;
   modal?: boolean;
   manageDialogFocus?: boolean;
+  initialFocus?: HTMLElement;
   side?: 'top' | 'bottom' | 'right';
   onClose?: () => void;
   passive?: boolean;
@@ -211,7 +212,7 @@ export class Popups {
   }
   private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
     replace = true, modal = false, manageDialogFocus = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner, consumeOwnerEscape,
-    heightLimit = Infinity,
+    heightLimit = Infinity, initialFocus,
   }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
@@ -291,7 +292,8 @@ export class Popups {
       });
       controls()[0]?.focus({ preventScroll: true });
     } else if (!passive && !preserveFocus) {
-      body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+      if (initialFocus) initialFocus.focus({ preventScroll: true });
+      else body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
     }
     return () => this.remove(entry);
   }
@@ -357,9 +359,12 @@ export class Popups {
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
-    const dismiss = this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
-    if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-    return dismiss;
+    // Focusing a toolbar input on the way to the first menu command
+    // clears the browser selection in an inline text editor.
+    return this.present(anchor, body, {
+      replace: !options.nested, side: options.nested ? 'right' : 'bottom',
+      initialFocus: options.toolbar ? panel.querySelector<HTMLElement>('button:not(:disabled)') ?? undefined : undefined,
+    });
   }
 }
 

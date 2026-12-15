@@ -25,6 +25,7 @@ import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js'
 import { freezePptxTiming } from '../ast/timingModel.js';
 import { projectPptxSlideDesign } from './slideLayout.js';
 import { pptxLayoutMatches } from '../ast/layoutMatch.js';
+import { importCustomXml } from './customXml.js';
 import { bindImportedPresentation } from './importBindings.js';
 
 export const maxPptxSlideImportBytes = 20 * 1024 * 1024;
@@ -45,7 +46,7 @@ export function pptxSlideImportBytes(dataBase64) {
 export function importPptxAstSlides(entries, previousAst, command, selected) {
   if (!['source', 'destination'].includes(command.theme)) throw new TypeError('PPTX import requires a theme choice');
   const source = selected ? new Map(selected.parts.map(([path, data]) => [path, Buffer.from(data, 'base64')]))
-    : readOoxmlArchive(pptxSlideImportBytes(command.dataBase64), { maxCompressedBytes: maxPptxSlideImportBytes });
+    : readOoxmlArchive(pptxSlideImportBytes(command.dataBase64), { packIri: true, maxCompressedBytes: maxPptxSlideImportBytes });
   validatePptxPackageForSave(source);
   const from = inspectPptxPackage(source);
   const live = previousAst.presentation;
@@ -53,7 +54,14 @@ export function importPptxAstSlides(entries, previousAst, command, selected) {
   if (from.profile.conformance !== live.conformance) {
     throw new Error('PPTX slide import requires matching Strict or Transitional packages');
   }
-  const slides = selectSlides(from.parts.slides, command.slideNumbers);
+  const designOnly = command.mastersOnly === true;
+  if (command.mastersOnly !== undefined && typeof command.mastersOnly !== 'boolean') {
+    throw new TypeError('PPTX mastersOnly must be a boolean');
+  }
+  if (designOnly && (selected || command.slideNumbers !== undefined || command.theme !== 'source')) {
+    throw new TypeError('PPTX master import only accepts a complete source design');
+  }
+  const slides = designOnly ? [] : selectSlides(from.parts.slides, command.slideNumbers);
   const position = insertionPosition(command.position, live.slides.length);
   const anchorSlide = previousAst.presentation.slides[position - 1] ?? previousAst.presentation.slides[position];
   const useDestination = command.theme === 'destination';
@@ -121,6 +129,10 @@ export function importPptxAstSlides(entries, previousAst, command, selected) {
     return id;
   }
 
+  if (designOnly) {
+    if (!from.parts.slideMasters.length) throw new Error('The PPTX template has no slide master');
+    for (const master of from.parts.slideMasters) copiedMasters.add(reserve(master.partPath));
+  }
   const declarations = slides.map(slide => {
     const id = allocatePptxNativeId(slideIds, 256, PPTX_MAX_SLIDE_ID);
     slideIds.add(id);
@@ -302,6 +314,7 @@ export function importPptxAstSlides(entries, previousAst, command, selected) {
     link.target = relativeTarget(copied,destination) + suffix;
     link.resolvedTarget = destination + suffix;
   }
+  const importedPackage = importCustomXml(live.package,donor.presentation.package,live.conformance,imported,importParts,source);
   const edit = Object.freeze({
     kind: 'presentation.importSlides', position, presentationPart: currentPart, relationshipAttributes,
     slides: Object.freeze(declarations.map(Object.freeze)), masters: Object.freeze(masters.map(Object.freeze)),
@@ -313,7 +326,7 @@ export function importPptxAstSlides(entries, previousAst, command, selected) {
       ...(syntax ? { syntax: freezeDocument(syntax) } : { bytes: Buffer.from(source.get(sourcePart)).toString('base64') }),
     }))),
   });
-  const owner = previousAst.presentation.sections.find(section => section.slideIds.includes(anchorSlide?.id));
+  const owner = !designOnly && previousAst.presentation.sections.find(section => section.slideIds.includes(anchorSlide?.id));
 
   const imports = bindImportedPresentation(donor, edit, imported);
   if (useDestination) {
@@ -344,24 +357,33 @@ export function importPptxAstSlides(entries, previousAst, command, selected) {
   const structuralChanges = insertedSlides.map((id, index) => Object.freeze({
     kind: 'insert', nodeId: 'pptx:slide:' + id, parentNodeId: 'pptx:presentation:slides', position: position + index,
   }));
-  const changedNodeIds = Object.freeze(['pptx:presentation:slides', ...structuralChanges.map(change => change.nodeId)]);
+  if (designOnly) {
+    for (const master of imports.presentation.masters) structuralChanges.push(Object.freeze({
+      kind: 'insert', nodeId: 'pptx:design:' + master.partPath, parentNodeId: 'pptx:presentation:masters',
+    }));
+    if (!structuralChanges.length) throw new Error('No PPTX master could be bound to the presentation');
+  }
+  const changedNodeIds = Object.freeze([designOnly ? 'pptx:presentation:masters' : 'pptx:presentation:slides',
+    ...structuralChanges.map(change => change.nodeId)]);
   const meta = createNodeMeta({ ...previousAst.meta, dirtyState: 'modified' });
   return {
     ast: Object.freeze({
       ...previousAst, meta,
       dirtyNodeIds: Object.freeze([...new Set([...previousAst.dirtyNodeIds, ...changedNodeIds, ...(owner ? ['pptx:presentation:sections'] : [])])]),
-      slideOrderDirty: true,
+      slideOrderDirty: !designOnly || previousAst.slideOrderDirty,
       structuralEdits: Object.freeze([...previousAst.structuralEdits, edit]),
       ...importResources(previousAst, imports, edit.parts),
       presentation: Object.freeze({
         ...appendPresentationParts(previousAst.presentation, imports.presentation),
+        package: importedPackage,
         meta, sections, slides: Object.freeze(slidesWithMeta), slideCount: slidesWithMeta.length,
       }),
     }),
     result: Object.freeze({
       changed: true, changedNodeIds,
       structuralChanges: Object.freeze(structuralChanges),
-      inverse: Object.freeze({ kind: 'document.batch', commands: Object.freeze(insertedSlides.map(slideId => ({ kind: 'presentation.deleteSlide', slideId }))) }),
+      inverse: designOnly ? Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind })
+        : Object.freeze({ kind: 'document.batch', commands: Object.freeze(insertedSlides.map(slideId => ({ kind: 'presentation.deleteSlide', slideId }))) }),
     }),
   };
 }

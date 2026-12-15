@@ -21,7 +21,7 @@ const colors: readonly [string, Caption][] = [
   ['clr', ['彩色', 'Color']], ['gray', ['灰度', 'Grayscale']], ['bw', ['黑白', 'Black and white']],
 ];
 
-type PrintSettings = { printWhat: string; colorMode: string; printHiddenSlides: boolean };
+type PrintSettings = { printWhat: string; handoutOrder?: string; colorMode: string; printHiddenSlides: boolean };
 type PrintSlide = { slide: Fields; index: number };
 type PaperSize = { width: number; height: number };
 type PrintOptions = {
@@ -78,14 +78,15 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   const notes = object(slide.notes);
   const fields = ['dt', 'sldNum', 'hdr', 'ftr'];
   const active = object(master?.headerFooter);
-  const elements = records(notes.elements).filter(element => active[placeholderRole(element)] !== false);
+  const hidden = new Set(records(master?.elements).filter(e => e.hidden === true).map(placeholderRole).filter(Boolean));
+  const elements = records(notes.elements).filter(element => !hidden.has(placeholderRole(element)) && active[placeholderRole(element)] !== false);
   const missing = new Set(fields.filter(role => active[role] !== false && !elements.some(element => placeholderRole(element) === role)));
   const masterElements = records(master?.elements);
-  const inherited = masterElements.filter(element => missing.has(placeholderRole(element)));
+  const inherited = masterElements.filter(element => !element.hidden && missing.has(placeholderRole(element)));
   const numberTemplate = masterElements.find(element => placeholderRole(element) === 'sldNum');
   const numberParagraphs = records(object(numberTemplate?.textBody).paragraphs);
   const updatedParagraphs = records(notes.paragraphs);
-  const editedBody = allowTextFallback && updatedParagraphs.length
+  const editedBody = allowTextFallback && !hidden.has('body') && updatedParagraphs.length
     ? elements.find(shape => placeholderRole(shape) === 'body' && shape.textBody) ?? elements.find(shape => shape.textBody)
     : undefined;
   const needsBodyBounds = (shape: Fields) => placeholderRole(shape) === 'body'
@@ -113,9 +114,9 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
   const top = numeric(picturePosition.y) / size.height * 100;
   const width = numeric(picturePosition.width) / size.width * 100;
   thumb.style.cssText += `; position:absolute; margin:0; left:${width ? left : 12}%; top:${width ? top : 10}%; inline-size:${width || 76}%;`;
-  paper.prepend(thumb);
+  if (!hidden.has('sldImg')) paper.prepend(thumb);
   const noteText = stringValue(notes.text);
-  if (allowTextFallback && noteText && !projected.some(element => stringValue(element.text))) {
+  if (allowTextFallback && !hidden.has('body') && noteText && !projected.some(element => stringValue(element.text))) {
     const fallback = element('p', 'office-slide-print-note-text', noteText);
     fallback.style.cssText = 'position:absolute; inset:54% 12% 6%; white-space:pre-wrap; margin:0;';
     paper.append(fallback);
@@ -174,7 +175,8 @@ export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields
   }), 'check');
   const close = button(local(['关闭', 'Close']), () => dialog.close(), 'x');
   toolbar.append(element('span', '', local(['备注页', 'Notes page'])), commit, close);
-  paper.append(editor);
+  if (!records(master?.elements).some(item => placeholderRole(item) === 'body' && item.hidden)) paper.append(editor);
+  else commit.disabled = true;
   viewport.append(paper);
   dialog.append(toolbar, viewport);
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -207,7 +209,15 @@ function slidesInPrintRange(deck: Fields, range: string, printHiddenSlides: bool
     .filter(({ slide, index }) => (!selected || selected.has(index + 1)) && (printHiddenSlides || slide.hidden !== true));
 }
 
-function printPages(options: PrintOptions, settings: PrintSettings, source: readonly PrintSlide[], size: PaperSize,
+export function presentationOutputPages(presentation: Fields, renderSlide: PrintOptions['renderSlide'],
+  settings: PrintSettings, range: string) {
+  const source=slidesInPrintRange(presentation,range,settings.printHiddenSlides);
+  const size=settings.printWhat==='slides' ? dimensions(object(presentation.slideSize),[12_192_000,6_858_000])
+    : dimensions(object(presentation.notesSize),[6_858_000,9_144_000]);
+  return printPages({presentation,renderSlide},settings,source,size,true);
+}
+
+function printPages(options: Pick<PrintOptions,'presentation'|'renderSlide'>, settings: PrintSettings, source: readonly PrintSlide[], size: PaperSize,
   printBackground: boolean): PrintablePage[] {
   const deck = options.presentation;
   const format = settings.printWhat;
@@ -226,13 +236,24 @@ function printPages(options: PrintOptions, settings: PrintSettings, source: read
       paper.dataset.slidePrintLayout = 'handout';
       const grid = element('div', 'office-handout-master-layout');
       const slideSize = object(deck.slideSize);
-      configureHandoutGrid(grid, count, numeric(slideSize.width) || 12_192_000, numeric(slideSize.height) || 6_858_000);
+      configureHandoutGrid(grid, count, numeric(slideSize.width) || 12_192_000, numeric(slideSize.height) || 6_858_000,
+        settings.handoutOrder);
       for (const { slide, index } of source.slice(start, start + count)) {
         const canvas = render({ ...slide, hidden: false, paperThumbnail: true });
         canvas.dataset.printSourceSlide = String(index + 1);
         grid.append(canvas);
       }
       paper.append(grid);
+      if (count === 3) {
+        const sidebar = element('div', 'office-handout-note-lines');
+        sidebar.setAttribute('aria-hidden', 'true');
+        for (let index = 0; index < grid.childElementCount; index++) {
+          const slot = element('div');
+          for (let line = 0; line < 6; line++) slot.append(element('div'));
+          sidebar.append(slot);
+        }
+        paper.append(sidebar);
+      }
       pages.push(paintPage(paper, pages.length, settings.colorMode, size));
     }
     return pages;
@@ -306,6 +327,13 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     return control;
   };
   const layout = select(['打印内容', 'Print content'], layouts, stringValue(stored.printWhat));
+  const order = select(['讲义排列顺序', 'Handout order'], [
+    ['row', ['先行后列', 'Rows first']], ['column', ['先列后行', 'Columns first']],
+  ], stringValue(stored.handoutOrder));
+  const sides = select(['手动双面打印','Manual duplex printing'],[
+    ['all',['全部纸张','All sheets']],['front',['正面（奇数页）','Fronts (odd pages)']],
+    ['back',['背面（偶数页逆序）','Backs (even pages in reverse order)']],
+  ],'all');
   const color = select(['打印颜色', 'Print color'], colors, stringValue(stored.colorMode));
   const range = input(local(['选择要打印的幻灯片', 'Slide range']), '', 'text');
   range.placeholder = '1–3, 5';
@@ -341,6 +369,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
   let current = 0;
   const settings = (): PrintSettings => ({
     printWhat: layout.value, colorMode: color.value, printHiddenSlides: hidden.control.checked,
+    ...(!order.hidden && (stored.handoutOrder || order.value === 'column') ? { handoutOrder: order.value } : {}),
   });
   const pageRepaint = () => {
     pages.forEach(({ node }, index) => { node.hidden = view.value === 'single' && index !== current });
@@ -400,6 +429,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
   const update = () => {
     rendering?.abort();
     warnings.textContent = warnings.title = '';
+    order.hidden = !layout.value.startsWith('handouts');
     engine.control.disabled = layout.value !== 'slides' || !background.control.checked;
     if (engine.control.disabled) engine.control.checked = false;
     try {
@@ -418,13 +448,26 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
       current = 0;
       viewport.replaceChildren(...pages.map(({ node }) => node));
       if (comments.control.checked) appendPrintComments(viewport, pages, source, size, plan.colorMode, local);
+      let bitmapSource=source;
+      if (sides.value!=='all') {
+        // Pair the final sheets after layout and comment pagination. Odd
+        // slide numbers alone do not describe the fronts in a handout.
+        const back=sides.value==='back';
+        const indexes=pages.flatMap((_,index)=>index%2===(back?1:0)?[index]:[]);
+        if (back) indexes.reverse();
+        pages=indexes.map(index=>pages[index]!);
+        bitmapSource=indexes.flatMap(index=>source[index]?[source[index]!]:[]);
+        viewport.replaceChildren(...pages.map(({node})=>node));
+        sides.title=back ? local(['翻转纸叠，移除无背面的末张纸，再按逆序打印背面。','Flip the stack, remove any unpaired last sheet and print backs in reverse.'])
+          : local(['先打印正面，再翻转纸叠并选择背面。','Print the fronts, then flip the stack and select backs.']);
+      } else sides.title='';
       range.setAttribute('aria-invalid', 'false');
       pageRepaint();
-      if (engine.control.checked && source.length) {
+      if (engine.control.checked && bitmapSource.length) {
         print.disabled = pdf.disabled = true;
         warnings.textContent = local(['正在绘制位图…', 'Rendering bitmaps…']);
         rendering = new AbortController();
-        void loadBitmaps(source, pages, rendering.signal);
+        void loadBitmaps(bitmapSource, pages.filter(({node})=>node.dataset.slidePrintLayout!=='comments'), rendering.signal);
         return;
       }
       if (!pages.length) status.textContent = local(['当前范围没有可打印页', 'No printable pages in this range']);
@@ -437,11 +480,11 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     }
     print.disabled = pdf.disabled = pages.length === 0;
   };
-  for (const control of [layout, color, range, hidden.control, background.control, engine.control, comments.control]) {
+  for (const control of [layout, order, color, sides, range, hidden.control, background.control, engine.control, comments.control]) {
     control.addEventListener('change', update, { signal: controller.signal });
   }
   view.addEventListener('change', pageRepaint, { signal: controller.signal });
-  toolBar.append(layout, color, range, hidden.field, background.field, engine.field, comments.field, warnings, view, previous, next, status, printer,
+  toolBar.append(layout, order, color, sides, range, hidden.field, background.field, engine.field, comments.field, warnings, view, previous, next, status, printer,
     print, pdf, ...(save ? [save] : []), button(app.tr('close'), () => dialog.close(), 'x'));
   dialog.append(toolBar, viewport);
   dialog.addEventListener('close', () => { rendering?.abort(); controller.abort(); dialog.remove() }, { once: true });

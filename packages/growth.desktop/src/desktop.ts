@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process';
+import { installPresentationMenu } from './presentation-menu.js';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { storagePaths } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
@@ -124,7 +125,19 @@ async function launch(): Promise<void> {
   };
   // Only the requesting workbench's main frame can consume this short-lived
   // intent. A separate native confirmation precedes either video source.
-  const recordingIntent = new WeakMap<BrowserWindow, { mode: 'show' | 'screen'; expires: number }>();
+  type Capture = {
+    mode:'capture'; expires:number; token:string; hidden:boolean; cancelled:boolean; hideWindow:boolean;
+    restore?: ReturnType<typeof setTimeout>;
+  };
+  const recordingIntent = new WeakMap<BrowserWindow, { mode: 'show' | 'screen'; expires: number } | Capture>();
+  const capturing = new WeakMap<BrowserWindow,Capture>();
+  function finishCapture(owner:BrowserWindow,capture:Capture) {
+    if (capturing.get(owner)!==capture) return;
+    capturing.delete(owner);
+    if(recordingIntent.get(owner)===capture) recordingIntent.delete(owner);
+    clearTimeout(capture.restore);
+    if(capture.hidden && !owner.isDestroyed()) {owner.show();owner.focus()}
+  }
   ipcMain.handle('mokrew/presentation-recording', (event, mode: unknown) => {
     const owner = authorize(event);
     if (mode !== 'show' && mode !== 'screen') throw new Error('无效的录制来源');
@@ -141,6 +154,52 @@ async function launch(): Promise<void> {
     if (!owner || !intent || !valid() || intent.expires < Date.now() || !request.userGesture
       || request.audioRequested || !request.videoRequested) { respond(null); return }
     void (async () => {
+      if (intent.mode==='capture') {
+        if (process.platform==='darwin') {
+          const status=systemPreferences.getMediaAccessStatus('screen');
+          if (status==='denied'||status==='restricted') {
+            // macOS can report denied before this application has asked for
+            // access for the first time. Never request it implicitly.
+            const blocked=status==='restricted';
+            const result=await dialog.showMessageBox(owner,{
+              type:'warning', title:'屏幕截图', message:blocked?'系统已限制屏幕录制':'尚未获得屏幕录制权限',
+              detail:(intent.hideWindow?'截取时将暂时隐藏当前窗口。':'截图会包含当前窗口。')+
+                (blocked?'请联系设备管理员。':'如已拒绝，请在系统设置的隐私与安全性中允许屏幕录制。'),
+              buttons:blocked?['取消']:['取消','请求系统权限'],defaultId:0,cancelId:0,noLink:true,
+            });
+            if (blocked||result.response!==1||!valid()||capturing.get(owner)!==intent) {
+              intent.cancelled=true;
+              return null;
+            }
+          }
+        }
+        // Display labels and dimensions do not contain screenshots. Obtain a
+        // video source only after the user explicitly chooses a display.
+        const displays=screen.getAllDisplays();
+        const choice=await dialog.showMessageBox(owner,{
+          type:'question', title:'屏幕截图',message:'允许截取一次所选屏幕？',
+          detail:(intent.hideWindow?'截取时将暂时隐藏当前窗口。':'截图会包含当前窗口。')+
+            '截取后可选择区域或识别文字，确认插入前不会更改文稿。',
+          buttons:['取消',...displays.map((d,i)=>(d.label||'屏幕 '+(i+1))+' ('+d.size.width+' × '+d.size.height+')')],
+          defaultId:0,cancelId:0,noLink:true,
+        });
+        const selected=displays[choice.response-1];
+        if (!selected) {intent.cancelled=true;return null}
+        const validCapture=()=>valid() && capturing.get(owner)===intent &&
+          screen.getAllDisplays().some(d=>d.id===selected.id);
+        if (!validCapture())return null;
+        const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0},fetchWindowIcons:false});
+        const video=sources.find(source=>source.display_id===String(selected.id)) ??
+          (sources.length===1 && displays.length===1 && !sources[0]?.display_id ? sources[0] : undefined);
+        if(!video || !validCapture())return null;
+        if(intent.hideWindow) {
+          intent.hidden=true;
+          owner.hide();
+          intent.restore=setTimeout(()=>finishCapture(owner,intent),9000);
+        }
+        await delay(intent.hideWindow?350:150);
+        return validCapture()?{video}:null;
+      }
       const show = intent.mode === 'show';
       const sources = show ? [] : await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
       if (!valid() || !show && !sources.length) return null;
@@ -148,13 +207,42 @@ async function launch(): Promise<void> {
         type: 'question', title: show ? '演讲实录' : '屏幕录制',
         message: show ? '允许录制此窗口中的放映区域？' : '选择要分享的屏幕',
         detail: show ? '停止放映时结束录制，可预览、保存或放弃。' : '下一步会预览整个所选屏幕。确认区域并开始后才会录制。',
-        buttons: show ? ['取消', '允许录制放映'] : ['取消', ...sources.map(s => s.name)],
+        buttons: show ? ['取消', '允许录制放映'] : ['取消', ...sources.map(source => {
+          const display = screen.getAllDisplays().find(item=>String(item.id)===source.display_id);
+          return display ? (display.label || source.name)+' ('+display.size.width+' × '+display.size.height+')' : source.name;
+        })],
         cancelId: 0, defaultId: 0, noLink: true,
       });
       if (!valid() || choice.response < 1) return null;
-      const video = show ? request.frame : sources[choice.response - 1];
-      return video ? { video } : null;
+      if (show) return request.frame ? { video: request.frame } : null;
+      const video = sources[choice.response - 1];
+      if (!video || video.display_id && !screen.getAllDisplays().some(item=>String(item.id)===video.display_id)) return null;
+      return {video};
     })().then(respond, () => respond(null));
+  });
+  ipcMain.handle('mokrew/presentation-capture', (event,hideWindow:unknown)=>{
+    const owner=authorize(event);
+    if (typeof hideWindow!=='boolean' || !owner.isFocused())return;
+    const prior=capturing.get(owner);
+    if (prior) {
+      if (prior.expires>Date.now())return;
+      finishCapture(owner,prior);
+    }
+    const capture:Capture={mode:'capture',token:randomUUID(),expires:Date.now()+5000,hideWindow,hidden:false,cancelled:false};
+    recordingIntent.set(owner,capture);
+    capturing.set(owner,capture);
+    return capture.token;
+  });
+  ipcMain.handle('mokrew/presentation-capture-end',(event,token:unknown)=>{
+    const owner=authorize(event);
+    const capture=capturing.get(owner);
+    if (!capture || token!==capture.token)return;
+    finishCapture(owner,capture);
+    if (capture.cancelled)return 'cancelled';
+    if (process.platform==='darwin' && ['denied','restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))) {
+      throw new Error('无法截取屏幕，请在系统设置中检查屏幕录制权限。');
+    }
+    return 'closed';
   });
   ipcMain.handle('mokrew/presentation-displays', event => {
     const owner = authorize(event);
@@ -170,6 +258,8 @@ async function launch(): Promise<void> {
     presentationWindow = { owner, displayId, frameName, expires: Date.now() + 5000 };
     return frameName;
   });
+  const presentationMenu=installPresentationMenu(installCli);
+  ipcMain.handle('mokrew/presentation-menu',(event,payload:unknown)=>presentationMenu(authorize(event),payload));
   ipcMain.handle('mokrew/connection', event => {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
@@ -239,6 +329,8 @@ async function launch(): Promise<void> {
       && document.body.querySelector(':scope > .word-print-export > .print-page > .word-print-paper'))
       || (${scope === 'all'} && document.querySelector('.spreadsheet-print-preview[open]')
         && document.body.querySelector(':scope > .sheet-print-export > .print-page > .sheet-paper-surface'))
+      || (${scope === 'all'} && document.querySelector('dialog.pptx-publish[open][data-exporting]')
+        && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))
       || (${scope === 'slide' || scope === 'all'} && document.querySelector('.office-slide-print-preview[open]')
         && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))
       || (${scope === 'pdf' || scope === 'all'} && document.querySelector('.pdf-print-preview[open]')

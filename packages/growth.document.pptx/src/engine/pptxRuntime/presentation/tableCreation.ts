@@ -46,13 +46,13 @@ export function createPptxTableGraphicFrame(profile, table) {
           ))),
           ...rows.map(({ height, cells }) => ooxmlElement(ooxmlName('a', 'tr', a), [
             { name: ooxmlName('', 'h', ''), value: String(height) },
-          ], cells.map(({ text }) => tableCell(text, profile)))),
+          ], cells.map(({ text, fill }) => tableCell(text, profile, fill)))),
         ]),
       ]),
     ]),
   ]);
 }
-function tableCell(value, profile) {
+function tableCell(value, profile, fill) {
   const a = profile.drawingml;
   return ooxmlElement(ooxmlName('a', 'tc', a), [], [
     ooxmlElement(ooxmlName('a', 'txBody', a), [], [
@@ -63,7 +63,11 @@ function tableCell(value, profile) {
         ooxmlElement(ooxmlName('a', 'endParaRPr', a)),
       ]),
     ]),
-    ooxmlElement(ooxmlName('a', 'tcPr', a)),
+    ooxmlElement(ooxmlName('a', 'tcPr', a), [], fill?.scheme ? [
+      ooxmlElement(ooxmlName('a', 'solidFill', a), [], [
+        ooxmlElement(ooxmlName('a','schemeClr',a),[{name:ooxmlName('','val',''),value:fill.scheme}]),
+      ]),
+    ] : []),
   ]);
 }
 

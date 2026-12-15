@@ -52,8 +52,12 @@ export function pptxTextCascade(layers: readonly Layer[], fonts: Fields = {}) {
   return { values: Object.freeze(values), sources: Object.freeze(sources) };
 }
 
+// A missing noProof must not mask the explicit value on a paragraph or master.
+const proofDefault: Layer = { style: { noProof: false }, source: 'iso-2026-default' };
+
 export function effectivePptxRun(paragraph: Fields, run: Fields, fonts?: Fields) {
   return pptxTextCascade([
+    proofDefault,
     { style: (paragraph.defaultRunProperties ?? {}) as Fields, source: (paragraph.defaultRunSources ?? 'paragraph') as Fields | string },
     { style: run, source: 'run' },
   ], fonts);

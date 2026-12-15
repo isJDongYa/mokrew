@@ -65,7 +65,7 @@ function exportClone(node: Element, ancestors = false): Element {
   return clone;
 }
 
-export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLElement): Promise<Blob> {
+export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLElement, pageScale?: number): Promise<Blob> {
   const fullSlide = node === surface;
   const origin = surface.getBoundingClientRect();
   const bounds = node.getBoundingClientRect();
@@ -99,7 +99,10 @@ export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLEle
   }
   sizeX += padding * 2;
   sizeY += padding * 2;
-  const density = Math.min(fullSlide ? 1 : 2, 4096 / Math.max(sizeX, sizeY), Math.sqrt(8_000_000 / (sizeX * sizeY)));
+  const density = fullSlide && pageScale !== undefined ? pageScale
+    : Math.min(fullSlide ? 1 : 2, 4096 / Math.max(sizeX, sizeY), Math.sqrt(8_000_000 / (sizeX * sizeY)));
+  if (!Number.isFinite(density) || density <= 0 || density * Math.max(sizeX, sizeY) > 8192
+    || sizeX * sizeY * density * density > (fullSlide ? 36_000_000 : 24_000_000)) throw new RangeError('Reduce the slide output scale');
   const pixelsX = Math.max(1, Math.round(sizeX * density));
   const pixelsY = Math.max(1, Math.round(sizeY * density));
   const xml = new XMLSerializer().serializeToString(content);

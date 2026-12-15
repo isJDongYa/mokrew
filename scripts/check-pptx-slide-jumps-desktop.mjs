@@ -84,6 +84,21 @@ export async function checkPptxSlideJumpsDesktop(context) {
 
   await hit('select the slide about to be dragged', row(2));
   await seen(slide(2), '257');
+  const beforeDelete=await status();
+  await evaluate(ui(row(2))+'.focus({preventScroll:true})');
+  assert.equal(await evaluate('document.activeElement==='+ui(row(2))),true);
+  for (const type of ['rawKeyDown','keyUp']) await call('Input.dispatchKeyEvent', {
+    type, key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8,
+  });
+  const notice=await until(()=>evaluate('(() => {const n='+ui('#notice')+'?.textContent;return n?.includes("incoming slide action")&&n})()'),
+    'explain the live hyperlink blocking deletion of slide 257').catch(async error => {
+      throw new Error(JSON.stringify({notice:await evaluate(ui('#notice')+'?.textContent'),order:ids(await read())}),{cause:error});
+    });
+  assert.equal((await status()).revision,beforeDelete.revision);
+  assert.deepEqual(ids(await read()),starting);
+  assert.deepEqual(signature(await read()),actions);
+  observations.deletion={notice,untouched:true};
+  await shot('pptx-jump-blocked-target-deletion');
   await until(() => evaluate(ui(row(2)) + '?.draggable === true && ' + ui(row(3)) + '?.draggable === true'),
     'both visible slide thumbnails accept native dragging');
   const beforeDrag = await status();

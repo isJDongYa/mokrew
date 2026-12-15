@@ -1,6 +1,7 @@
 // @ts-nocheck
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
-import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { allDescendants, attribute, elementChildren, firstChild, insertBeforeNamedChildren, removeNode } from './editorXmlSupport.js';
 
 const verticalProcess = 'urn:echoink:drawingml:layout/vertical-process/1';
@@ -8,6 +9,19 @@ const officeColors = 'urn:microsoft.com/office/officeart/2005/8/colors/';
 const simpleStyle = 'urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1';
 const drawingNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 const accent = /^accent[1-6]$/u;
+const cycle = /^cycle[1-6]{2,6}$/u;
+const paletteId = 'urn:mokrew:drawingml:palette/';
+const styles = Object.freeze({
+  flat: { id: simpleStyle, title: 'Simple', effect: 0 },
+  soft: { id: 'urn:mokrew:drawingml:quickstyle/soft', title: 'Soft shadow', effect: 1, blur: 6, distance: 2, opacity: 28 },
+  raised: { id: 'urn:mokrew:drawingml:quickstyle/raised', title: 'Raised', effect: 2, blur: 2, distance: 5, opacity: 45 },
+});
+
+function colorKey(properties) {
+  const id = attribute(properties,'csTypeId') ?? '';
+  return id.startsWith(paletteId) ? id.slice(paletteId.length) : attribute(properties,'csCatId');
+}
+const schemes = value => cycle.test(value) ? value.slice(5).split('').map(number => 'accent' + number) : [value];
 const coordinates = Object.freeze({
   w: 'h', h: 'w', ctrX: 'ctrY', ctrY: 'ctrX', l: 't', t: 'l', r: 'b', b: 'r',
   lMarg: 'tMarg', tMarg: 'lMarg', rMarg: 'bMarg', bMarg: 'rMarg',
@@ -24,14 +38,86 @@ const plain = (key, value) => ({ name: ooxmlName('', key, ''), value: String(val
 const cachedCards = drawing => elementChildren(firstChild(drawing, 'spTree'), 'sp')
   .filter(node => node.name.namespaceUri === drawingNamespace);
 
+function presentationRoot(model) {
+  const points = elementChildren(firstChild(model, 'ptLst'), 'pt');
+  const doc = attribute(points.find(point => attribute(point, 'type') === 'doc'), 'modelId');
+  const root = elementChildren(firstChild(model, 'cxnLst'), 'cxn').find(edge =>
+    attribute(edge, 'type') === 'presOf' && attribute(edge, 'srcId') === doc);
+  return root && firstChild(points.find(point => attribute(point, 'modelId') === attribute(root, 'destId')), 'prSet');
+}
+
+function processDirection(model) {
+  const vars = firstChild(presentationRoot(model), 'presLayoutVars');
+  return attribute(firstChild(vars, 'dir'), 'val') === 'rev' ? 'rtl' : 'ltr';
+}
+
+// Mirror the card rectangle and the optional text rectangle independently.
+// The glyphs and semantic order themselves must never be reflected.
+export function reflectProcess(drawing, viewport) {
+  for (const shape of cachedCards(drawing)) {
+    const properties = firstChild(shape, 'spPr');
+    for (const frame of [firstChild(properties, 'xfrm'), firstChild(shape, 'txXfrm')]) {
+      if (!frame) continue;
+      const offset = firstChild(frame, 'off');
+      const x = Number(attribute(offset, 'x')), width = Number(attribute(firstChild(frame, 'ext'), 'cx'));
+      if (!Number.isFinite(x) || !Number.isFinite(width)) throw new Error('Missing SmartArt process geometry');
+      put(offset, 'x', Math.round(2 * viewport.x + viewport.width - x - width));
+    }
+    const geometry = firstChild(properties, 'prstGeom');
+    const preset = attribute(geometry, 'prst');
+    if (preset === 'rightArrow' || preset === 'leftArrow') put(geometry, 'prst', preset === 'rightArrow' ? 'leftArrow' : 'rightArrow');
+  }
+  return drawing;
+}
+
+export function logicalProcessDrawing(appearance, drawing, viewport) {
+  return appearance.direction === 'rtl' ? reflectProcess(cloneOoxmlNode(drawing), viewport) : drawing;
+}
+
+function changeDirection(model, drawing, layout, viewport, direction, profile) {
+  const root = presentationRoot(model);
+  if (!root || attribute(layout, 'uniqueId') !== processDiagramLayout || !['rtl', 'ltr'].includes(direction))
+    throw new Error('Select a horizontal SmartArt process before changing its direction');
+  if (processDirection(model) === direction) return [];
+  const d = name => ooxmlElement(ooxmlName(root.name.prefix, name, root.name.namespaceUri));
+  let variables = firstChild(root, 'presLayoutVars');
+  if (!variables) {
+    variables = d('presLayoutVars');
+    root.children.unshift(variables);
+  }
+  let variable = firstChild(variables, 'dir');
+  if (!variable) {
+    variable = d('dir');
+    insertBeforeNamedChildren(variables, variable, ['hierBranch', 'animOne', 'animLvl', 'resizeHandles']);
+  }
+  const rtl = direction === 'rtl';
+  put(variable, 'val', rtl ? 'rev' : 'norm');
+  ensureViewport(drawing, viewport, profile);
+  reflectProcess(drawing, viewport);
+  // Office's built-in definition already has both branches. A generated linear
+  // layout has no conditional and must keep its algorithm in step with the cache.
+  const definition = allDescendants(firstChild(layout, 'layoutNode'));
+  if (definition.some(node => node.name.localName === 'if' && attribute(node, 'arg') === 'dir')) return ['data', 'drawing'];
+  for (const node of definition) {
+    if (node.name.localName === 'param' && attribute(node, 'type') === 'linDir') put(node, 'val', rtl ? 'fromR' : 'fromL');
+    if (node.name.localName === 'shape' && ['leftArrow', 'rightArrow'].includes(attribute(node, 'type')))
+      put(node, 'type', rtl ? 'leftArrow' : 'rightArrow');
+  }
+  return ['data', 'drawing', 'layout'];
+}
+
 export function diagramAppearance(model, drawing, layout, colors, quickStyle) {
   const layoutId = attribute(layout, 'uniqueId');
   const source = logicalProperties(model);
-  const palette = attribute(source, 'csCatId');
+  const palette = colorKey(source);
+  const style = Object.keys(styles).find(key => styles[key].id === attribute(source,'qsTypeId'));
   const mode = layoutId === processDiagramLayout ? 'horizontal' : layoutId === verticalProcess ? 'vertical' : undefined;
   return Object.freeze({
     ...(mode && drawing ? { layout: mode } : {}),
-    ...(source && drawing && colors && accent.test(palette ?? '') ? { palette, reset: !!quickStyle } : {}),
+    ...(mode === 'horizontal' && drawing && presentationRoot(model) ? { direction: processDirection(model) } : {}),
+    ...(mode === 'vertical' && drawing ? { reversed: processDirection(model) === 'rtl' } : {}),
+    ...(source && drawing && quickStyle && style ? { quickStyle: style } : {}),
+    ...(source && drawing && colors && (accent.test(palette) || cycle.test(palette)) ? { palette, reset: !!quickStyle } : {}),
   });
 }
 
@@ -47,7 +133,7 @@ function transposeFrame(frame, viewport) {
   put(extent, 'cy', Math.max(1, Math.round(width * viewport.height / viewport.width)));
 }
 
-function ensureViewport(drawing, size, profile) {
+export function ensureViewport(drawing, size, profile) {
   const tree = firstChild(drawing, 'spTree');
   let properties = firstChild(tree, 'grpSpPr');
   if (!properties) {
@@ -102,22 +188,100 @@ function changeLayout(model, drawing, layout, viewport, profile, value) {
   return ['data', 'drawing', 'layout'];
 }
 
+// Presentation point indices specify the native color sequence. Never override
+// a fill, outline or text color authored directly on the semantic point.
+function paintPalette(model, drawing, current, value) {
+  let changed = false;
+  const from = new Set(schemes(current)), to = schemes(value);
+  const points = new Map(elementChildren(firstChild(model, 'ptLst'), 'pt').map(point => [attribute(point,'modelId'),point]));
+  for (const shape of cachedCards(drawing)) {
+    const view = points.get(attribute(shape,'modelId'));
+    const props = firstChild(view,'prSet');
+    const index = Number(attribute(props,'presStyleIdx')) || 0;
+    const color = to[index % to.length];
+    const source = points.get(attribute(props,'presAssocID')) ?? view;
+    const authored = firstChild(source,'spPr');
+    const cached = firstChild(shape,'spPr');
+    const direct = new Set();
+    for (const key of ['solidFill','ln']) {
+      if (firstChild(authored,key)) for (const item of allDescendants(firstChild(cached,key))) direct.add(item);
+    }
+    if (allDescendants(firstChild(source,'t')).some(node => node.name.localName === 'solidFill')) {
+      for (const item of allDescendants(firstChild(shape,'txBody'))) direct.add(item);
+    }
+    for (const item of allDescendants(shape)) {
+      if (item.name.localName === 'schemeClr' && !direct.has(item) && from.has(attribute(item,'val')) && put(item,'val',color)) changed = true;
+    }
+  }
+  return changed;
+}
+
+export function refreshDiagramColors(model, drawing) {
+  const key = colorKey(logicalProperties(model));
+  if (cycle.test(key)) paintPalette(model, drawing, key, key);
+}
+
 function changePalette(model, drawing, colors, value) {
   const properties = logicalProperties(model);
-  const current = attribute(properties, 'csCatId');
-  if (!accent.test(String(current)) || !accent.test(String(value)) || !colors) throw new Error('This SmartArt source has no editable accent palette');
+  const current = colorKey(properties);
+  if (!colors || ![current,value].every(key => typeof key === 'string' && (accent.test(key) || cycle.test(key))))
+    throw new Error('This SmartArt source has no editable accent palette');
   if (current === value) return false;
-  let changedPaint = 0;
-  for (const item of [...allDescendants(drawing), ...allDescendants(colors)]) {
-    if (item.name.localName === 'schemeClr' && attribute(item, 'val') === current) changedPaint += Number(put(item, 'val', value));
+  let changed = paintPalette(model,drawing,current,value);
+  const from = new Set(schemes(current)), to = schemes(value);
+  for (const label of elementChildren(colors,'styleLbl')) {
+    for (const list of elementChildren(label)) {
+      const entries = elementChildren(list);
+      if (!entries.length || !entries.every(item => item.name.localName === 'schemeClr' && from.has(attribute(item,'val')))) continue;
+      const first = entries[0];
+      list.children = to.map(role => {
+        const color = cloneOoxmlNode(first);
+        put(color,'val',role);
+        return color;
+      });
+      put(list,'meth','repeat');
+      changed = true;
+    }
   }
-  if (!changedPaint) throw new Error('SmartArt palette has no native scheme colors');
-  const colorId = officeColors + value + '_2';
-  put(properties, 'csCatId', value);
+  if (!changed) throw new Error('SmartArt palette has no native scheme colors');
+  const colorId = cycle.test(value) ? paletteId + value : officeColors + value + '_2';
+  const category = cycle.test(value) ? 'colorful' : value;
+  put(properties, 'csCatId', category);
   put(properties, 'csTypeId', colorId);
   put(colors, 'uniqueId', colorId);
-  put(firstChild(colors, 'title'), 'val', 'Accent ' + value.slice(-1));
+  put(firstChild(firstChild(colors,'catLst'),'cat'),'type',category);
+  put(firstChild(colors, 'title'), 'val', cycle.test(value) ? 'Colorful ' + value.slice(5) : 'Accent ' + value.slice(-1));
   return true;
+}
+
+function changeStyle(model, drawing, quickStyle, profile, key) {
+  if (!quickStyle || !Object.hasOwn(styles,key)) throw new Error('Select a native SmartArt quick style');
+  const style = styles[key], properties = logicalProperties(model);
+  if (attribute(properties,'qsTypeId') === style.id) return [];
+  put(properties,'qsTypeId',style.id);
+  put(properties,'qsCatId','simple');
+  put(quickStyle,'uniqueId',style.id);
+  put(firstChild(quickStyle,'title'),'val',style.title);
+  for (const node of allDescendants(quickStyle)) if (node.name.localName === 'effectRef') put(node,'idx',style.effect);
+  const a = (name, attrs = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml), attrs, children);
+  for (const card of cachedCards(drawing)) {
+    const paint = firstChild(card,'spPr');
+    if (!paint) continue;
+    if (firstChild(paint,'effectDag')) throw new Error('A custom SmartArt effect graph cannot be replaced with a quick style');
+    let list = firstChild(paint,'effectLst');
+    if (!list) {
+      list = a('effectLst');
+      insertBeforeNamedChildren(paint,list,['scene3d','sp3d','extLst']);
+    }
+    const previous = firstChild(list,'outerShdw');
+    if (previous) removeNode(list,previous);
+    if (!style.effect) continue;
+    const alpha = profile.drawingml === OOXML_NAMESPACE.strictDrawingml ? style.opacity + '%' : style.opacity * 1000;
+    const color = a('srgbClr',[plain('val','000000')],[a('alpha',[plain('val',alpha)])]);
+    insertBeforeNamedChildren(list,a('outerShdw',[plain('blurRad',style.blur * 12700),
+      plain('dist',style.distance * 12700),plain('dir',2700000),plain('rotWithShape',0)],[color]),['prstShdw','reflection','softEdge']);
+  }
+  return ['data','drawing','quickStyle'];
 }
 
 function resetStyle(model, drawing, colors, quickStyle, profile) {
@@ -158,10 +322,22 @@ function resetStyle(model, drawing, colors, quickStyle, profile) {
 export function editDiagramAppearance(parts, viewport, profile, command) {
   const { data, drawing, layout, quickStyle, colors } = parts;
   if (command.kind === 'presentation.setDiagramLayout') {
+    if (command.direction !== undefined) {
+      if (command.layout === undefined) return changeDirection(data, drawing, layout, viewport, command.direction, profile);
+      const changed = new Set();
+      if (command.direction !== processDirection(data)) {
+        for (const part of changeLayout(data,drawing,layout,viewport,profile,'horizontal')) changed.add(part);
+        for (const part of changeDirection(data,drawing,layout,viewport,command.direction,profile)) changed.add(part);
+      }
+      for (const part of changeLayout(data,drawing,layout,viewport,profile,command.layout)) changed.add(part);
+      return [...changed];
+    }
     return changeLayout(data, drawing, layout, viewport, profile, command.layout);
   }
   if (command.kind === 'presentation.setDiagramPalette') {
-    return changePalette(data, drawing, colors, command.palette) ? ['data', 'drawing', 'colors'] : [];
+    const slots = command.quickStyle !== undefined ? changeStyle(data,drawing,quickStyle,profile,command.quickStyle) : [];
+    if (command.palette === undefined && command.quickStyle !== undefined) return slots;
+    return changePalette(data,drawing,colors,command.palette) ? [...new Set([...slots,'data','drawing','colors'])] : slots;
   }
   return resetStyle(data, drawing, colors, quickStyle, profile);
 }

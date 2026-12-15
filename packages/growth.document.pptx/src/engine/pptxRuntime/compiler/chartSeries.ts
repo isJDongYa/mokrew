@@ -1,10 +1,10 @@
 // @ts-nocheck
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { setOoxmlAttribute, cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PptxChartSourceEdit } from '../ast/chartSources.js';
 import { chartCacheElement, isolatedChart, replaceChartCache } from '../presentation/editorChart.js';
 import { CATEGORY_VALUE_CHARTS } from '../presentation/editorConstants.js';
-import { attribute, elementChildren, firstChild, setElementText } from '../presentation/editorXmlSupport.js';
+import { attribute, elementChildren, firstChild, firstChildInNamespace, elementChildrenInNamespace, setElementText } from '../presentation/editorXmlSupport.js';
 import { pptxSeriesCategories } from '../presentation/chartTypes.js';
 import { pptxChartSeriesNodes } from '../presentation/chartSeriesFilter.js';
 
@@ -15,7 +15,8 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
   if (plots.length !== 1 || !CATEGORY_VALUE_CHARTS.has(plot.name.localName)) {
     throw new Error('PPTX chart source edit requires one category/value plot');
   }
-  if (edit.kind === 'insertChartSeries') insertSeries(plot, edit);
+  if (edit.kind === 'chartSeriesOrder') arrangeSeries(plot,edit);
+  else if (edit.kind === 'insertChartSeries') insertSeries(plot, edit);
   else {
     const series = pptxChartSeriesNodes(plot).find((node, position) =>
       Number(attribute(firstChild(node, 'idx'), 'val') ?? position) === edit.seriesIndex);
@@ -24,6 +25,19 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
     const formula = firstChild(source, 'f');
     if (!formula || !firstChild(source, 'numCache')) throw new Error('PPTX chart numeric cache changed before writeback');
     setElementText(formula, edit.formula);
+    if (edit.references) {
+      const ns = source.name.namespaceUri;
+      const c15 = 'http://schemas.microsoft.com/office/drawing/2012/chart';
+      const list = firstChildInNamespace(source, 'extLst', ns);
+      for (const [role, value] of Object.entries(edit.references)) {
+        const scope = elementChildrenInNamespace(list,'ext',ns).filter(ext =>
+          attribute(ext,'uri')?.toUpperCase() === '{02D57815-91ED-43CB-92C2-25804820EDAC}');
+        const [parent] = scope.flatMap(ext => elementChildrenInNamespace(ext,role+'Ref',c15));
+        const ref = firstChildInNamespace(parent,'sqref',c15);
+        if (!ref) throw new Error('PPTX chart reference changed before writeback');
+        setElementText(ref,value);
+      }
+    }
     replaceChartCache(source, edit.values, 'number', source.name.prefix, source.name.namespaceUri);
   }
   writeArchiveText(entries, part, serializeOoxmlXml(document));
@@ -50,4 +64,33 @@ function insertSeries(plot, edit: Extract<PptxChartSourceEdit, { kind: 'insertCh
     cloneOoxmlNode(category.categories), link('val', 'numRef', edit.valueFormula, 'numCache', edit.values, 'number'),
   ]);
   plot.children.splice(plot.children.indexOf(elementChildren(plot, 'ser').at(-1)) + 1, 0, series);
+}
+
+function arrangeSeries(plot, edit:Extract<PptxChartSourceEdit,{kind:'chartSeriesOrder'}>) {
+  const members=elementChildren(plot,'ser');
+  const start=plot.children.indexOf(members[0]);
+  const {prefix,namespaceUri}=plot.name;
+  const c=(name,children=[])=>ooxmlElement(ooxmlName(prefix,name,namespaceUri),[],children);
+  const reference=(owner,formula,values,numeric=false)=>c(owner,[c(numeric?'numRef':'strRef',[
+    c('f',[{kind:'text',value:formula}]),chartCacheElement(numeric?'numCache':'strCache',values,numeric?'number':'string',prefix,namespaceUri),
+  ])]);
+  const replacements=edit.indices.map((index,order)=>{
+    const old=members.find(item=>Number(attribute(firstChild(item,'idx'),'val'))===index);
+    const current=old??c('ser',[c('idx'),c('order')]);
+    if (!old && !edit.bindings) throw new Error('PPTX chart series order no longer matches');
+    setOoxmlAttribute(firstChild(current,'idx'),ooxmlName('','val',''),String(index));
+    setOoxmlAttribute(firstChild(current,'order'),ooxmlName('','val',''),String(order));
+    const data=edit.bindings?.[order];
+    if (data) {
+      for (const node of [reference('tx',data.nameFormula,[data.name]),reference('cat',data.categoryFormula,data.categories),
+        reference('val',data.valueFormula,data.values,true)]) {
+        const original=firstChild(current,node.name.localName);
+        if (original) current.children.splice(current.children.indexOf(original),1,node);
+        else current.children.push(node);
+      }
+    }
+    return current;
+  });
+  plot.children=plot.children.filter(node=>!members.includes(node));
+  plot.children.splice(start,0,...replacements);
 }

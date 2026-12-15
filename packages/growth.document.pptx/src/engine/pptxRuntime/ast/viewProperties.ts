@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/viewProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { currentPptxView } from './slideViewport.js';
 import { validatePptxViewProperties } from '../presentation/viewProperties.js';
 import { assignPptxSlideGuideIds, assertPptxSlideGuidesUnlocked } from '../presentation/slideGuides.js';
 
@@ -15,16 +16,19 @@ export function setPptxAstViewProperties(ast, command) {
     const { colorSourceId: _source, ...colorChange } = guide;
     return colorChange;
   });
-  const guides = assignPptxSlideGuideIds(edited, [...byId.keys()], previous.extendedGuides);
+  // Retain the precision of an existing unit-bearing guide when the
+  // command only changes the grid or another independent view setting.
+  const guides = command.guides === undefined ? previous.guides
+    : assignPptxSlideGuideIds(edited, [...byId.keys()], previous.extendedGuides);
   assertPptxSlideGuidesUnlocked(previous.guides, guides);
-  const value = Object.freeze({ ...previous, ...freezeViewProperties({ ...validated, guides }),
+  const value = Object.freeze({ ...previous, ...currentPptxView(previous, command), ...freezeViewProperties({ ...validated, guides }),
     ...(guides.some(guide => guide.id !== undefined) ? { extendedGuides: true } : {}) });
   if (JSON.stringify(previous) === JSON.stringify(value)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
   const nodeId = 'pptx:presentation:view-properties';
   const rootMeta = dirtyNodeMeta(ast.meta);
-  const changes = ['showGuides', 'snapToGrid', 'snapToObjects', 'gridSpacing', 'guides']
+  const changes = ['showGuides', 'snapToGrid', 'snapToObjects', 'gridSpacing', 'guides', 'slideViewport', 'normalView']
     .filter(field => JSON.stringify(previous[field]) !== JSON.stringify(value[field]));
   return Object.freeze({
     ast: Object.freeze({

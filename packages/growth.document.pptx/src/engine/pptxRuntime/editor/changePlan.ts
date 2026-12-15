@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { diagramEditParts } from './diagramChangePlan.js';
 import { pptxSourceGraph } from '../ast/sourceGraph.js';
 import { relationshipPart } from '../presentation/editorXmlSupport.js';
 import { allocatePptxPresentationPropertiesPath } from '../ast/printProperties.js';
@@ -165,14 +166,15 @@ export function planPptxEdit(before, after, command, change) {
         const was = prior.get(id);
         if (item === was) continue;
         if (item.type === 'chart' && item.partPath && (!was || was.series !== item.series || was.chartAppearance !== item.chartAppearance
-            || was.chartType !== item.chartType || was.title !== item.title)) {
+            || was.seriesFilter !== item.seriesFilter
+            || was.chartType !== item.chartType || was.axes !== item.axes || was.title !== item.title)) {
           if (was && was.partPath === item.partPath && kind !== 'presentation.setChartData' && /Chart/u.test(kind)) {
             const owners = pptxSourceGraph(after.source).incoming(item.partPath);
             const uses = [...shapes.values()].filter(shape => shape.type === 'chart' && shape.partPath === item.partPath);
             if (owners.length > 1 || uses.length !== 1) throw new Error('PPTX chart shares its native part with another drawing');
           }
           add(item.partPath);
-          if (!was || kind === 'presentation.setChartData') add(item.sourceWorkbook?.partPath);
+          if (!was || kind === 'presentation.setChartData' || kind === 'presentation.setEmbeddedWorkbookCells') add(item.sourceWorkbook?.partPath);
           if (!was) { rel(item.partPath); rel(page.partPath); add(manifest, page.partPath); }
         }
         if (item.type === 'embedded-object' && was && item.workbookAst !== was.workbookAst) {
@@ -180,7 +182,7 @@ export function planPptxEdit(before, after, command, change) {
           if (item.embeddedObject.fallback.resourceId !== was.embeddedObject.fallback.resourceId) { rel(page.partPath); add(manifest); }
         }
         if (item.type === 'diagram' && item.diagramMarkup !== was?.diagramMarkup) {
-          for (const slot of item.diagramChangedSlots ?? []) add(item.diagramMarkup?.[slot]?.partPath);
+          if (item.diagramChangedSlots?.length) add(...diagramEditParts(after,page,item));
         }
       }
     }
@@ -205,6 +207,15 @@ export function planPptxEdit(before, after, command, change) {
     const part = before.source.presentationPropertiesPart;
     if (!part) { add(manifest); rel(next.partPath); }
     add(part ?? allocatePptxPresentationPropertiesPath(next.partPath, before.source.parts.map(p => p.partPath)));
+  }
+  if (kind === 'presentation.deleteSlide') for (const item of last?.retiredCustomXml ?? []) {
+    add(item.partPath,item.propertiesPart);
+    if (item.hasRelationships) rel(item.partPath);
+  }
+  if (kind === 'presentation.setCustomXmlMetadata') add(after.customXmlEdits.at(-1).partPath);
+  if (kind === 'presentation.setExtendedProperty') {
+    add(next.package.propertyParts.extended);
+    if (!old.package.propertyParts.extended) add(manifest, '_rels/.rels');
   }
   if (kind === 'presentation.setCustomProperty') {
     const part = before.source.parts.find(item => item.contentType?.endsWith('custom-properties+xml'))?.partPath;

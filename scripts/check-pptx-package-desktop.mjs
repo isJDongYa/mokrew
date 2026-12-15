@@ -56,11 +56,11 @@ export async function checkPptxPackageDesktop(context) {
     await until(() => evaluate(ui(panel + ' select[aria-label="XML 部件"]') + '?.options.length > 0'), 'list presentation XML parts');
     await valueOf(panel + ' select[aria-label="XML 部件"]', path);
   };
-  const inspectSchema = async (family, invalid = false) => {
+  const inspectSchema = async (family, invalid = 0) => {
     await fileMenu();
     await hit('run the presentation XML schema validator', '[role=menuitem][aria-label="验证 XML 模式"]');
     await text(schema + ' [role=status]', family + ' · 已检查 19 个 XML 部件');
-    await text(schema + ' [role=status]', invalid ? '1 个部件有错误' : '模式验证通过');
+    await text(schema + ' [role=status]', invalid ? invalid + ' 个部件有错误' : '模式验证通过');
   };
   const closeSchema = () => hit('close the presentation schema dialog', schema + ' button[aria-label="关闭"]');
   const replaceText = async (from, to) => {
@@ -128,6 +128,11 @@ export async function checkPptxPackageDesktop(context) {
   await edit();
   await viewPackage('overview');
   for (const value of [main, 'pptx', 'transitional', 'docProps/transfer-thumbnail.png', firstTitle]) await text(records, value);
+  for (const [field,value] of Object.entries({ thumbnailCount:'1', thumbnailType:'image/png', thumbnailProblems:'0',
+    thumbnailPolicy:'保留原图，可能与当前封面不同', thumbnailRefreshed:'否', coverReplaced:'否' })) {
+    await text(records+' [data-package-field='+field+']',value);
+  }
+  await shot('checklist-pptx-36-thumbnail-policy');
   await hit('open package parts', panel + ' [data-presentation-package-section="parts"]');
   await filter(image);
   await text(records, 'image/png');
@@ -143,7 +148,9 @@ export async function checkPptxPackageDesktop(context) {
     'q:receipt', 'q:ignore', 'q:retired', 'choice 2', 'x:unknown', 'x:stamp']) await text(records, value);
   await shot('checklist-pptx-36-package-compatibility');
   await closePanel();
-  await inspectSchema('Transitional');
+  await inspectSchema('Transitional', 1);
+  await text(schema + ' .word-schema-issues', 'invalidExampleUri');
+  await text(schema + ' .word-schema-issues', 'https://example.com/a%Q0');
   await shot('checklist-pptx-36-transitional-xsd');
   await closeSchema();
   const prior = unzipSync(readFileSync(join(project, plain)));
@@ -155,6 +162,8 @@ export async function checkPptxPackageDesktop(context) {
   await shot('checklist-pptx-36-native-mce-save');
   const written = unzipSync(readFileSync(join(project, plain)));
   assert.deepEqual(Object.keys(written).sort(), Object.keys(prior).sort());
+  assert.ok(prior['docProps/transfer-thumbnail.png']);
+  assert.deepEqual(written['docProps/transfer-thumbnail.png'],prior['docProps/transfer-thumbnail.png']);
   assert.deepEqual(Object.keys(prior).filter(path => !Buffer.from(written[path]).equals(Buffer.from(prior[path]))), [source]);
   assert.match(Buffer.from(written[source]).toString(), /FUTURE DECK LABEL/u);
   assert.match(Buffer.from(written[source]).toString(), /INACTIVE FALLBACK/u);
@@ -183,7 +192,7 @@ export async function checkPptxPackageDesktop(context) {
   await openOffice(badSchema, surface);
   await text(surface, firstTitle);
   await edit();
-  await inspectSchema('Transitional', true);
+  await inspectSchema('Transitional', 2);
   await text(schema + ' .word-schema-issues', source);
   await text(schema + ' .word-schema-issues', 'not-a-native-preset');
   await shot('checklist-pptx-38-schema-invalid-native-source');
@@ -255,7 +264,14 @@ export async function checkPptxPackageDesktop(context) {
   passed('PPTX-P028','PPTX-P046','PPTX-P047','PPTX-P048','PPTX-P049','PPTX-P050','PPTX-P051','PPTX-P052','PPTX-P059','PPTX-V008');
 
   for (const name of [standard, agile]) {
-    await openEncrypted(name, name === standard);
+    const beforeUnlock = readFileSync(join(project, name));
+    await hit('open encrypted test copy', row(name));
+    const cancel = unlock + ' button[aria-label="关闭"]';
+    await until(() => evaluate('Boolean(' + ui(cancel) + ')'), 'allow cancelling encrypted open');
+    await hit('cancel the open-password prompt', cancel);
+    await until(() => evaluate('!' + ui(unlock)), 'dismiss encrypted open');
+    assert.deepEqual(readFileSync(join(project, name)), beforeUnlock);
+    await openEncrypted(name, true);
     await text(surface, firstTitle);
     await photo();
     await replaceText(firstTitle, revisedTitle);
@@ -278,6 +294,15 @@ export async function checkPptxPackageDesktop(context) {
   await hit('create a protected presentation copy', '[role=menuitem][aria-label="保护演示文稿副本"]');
   const protect = '.presentation-protection-dialog[open]';
   const newPassword = 'Fictitious-Dispatch-Copy-39';
+  for(const [password,repeat,focus] of [['','','新打开密码'],[newPassword,'different','重复打开密码']]){
+    await valueOf(protect+' input[aria-label="新打开密码"]',password);
+    await valueOf(protect+' input[aria-label="重复打开密码"]',repeat);
+    await hit('reject empty and mismatched credentials',protect+' button[aria-label="保存受保护副本"]');
+    await text(protect,'请填写相同的两次密码');
+    assert.equal(await evaluate('document.activeElement.getAttribute("aria-label")'),focus);
+    assert.equal(await evaluate('!!document.querySelector("dialog.path-picker[open]")'),false);
+    assert.deepEqual(readFileSync(join(project,plain)),beforeProtection);
+  }
   await valueOf(protect + ' input[aria-label="新打开密码"]', newPassword);
   await valueOf(protect + ' input[aria-label="重复打开密码"]', newPassword);
   await hit('set the native copy opening password', protect + ' button[aria-label="保存受保护副本"]');

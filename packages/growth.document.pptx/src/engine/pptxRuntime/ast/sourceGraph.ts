@@ -34,6 +34,7 @@ const extensions = new Set(['media', 'chartEx', 'chartStyle', 'chartColorStyle',
   'vbaProject', 'vbaProjectSignature', 'comments', 'authors', 'person', 'tags', 'ink', 'closedCaptions']);
 function classify(uri: string) {
   const office = /^http:\/\/(?:schemas\.openxmlformats\.org\/officeDocument\/2006|purl\.oclc\.org\/ooxml\/officeDocument)\/relationships\/(.+)$/u.exec(uri);
+  if (uri === 'http://purl.oclc.org/ooxml/officeDocument/relationships/metadata/thumbnail') return 'metadata/thumbnail';
   if (office && standard.has(office[1]!)) return office[1]!;
   const pack = /^http:\/\/schemas\.openxmlformats\.org\/package\/2006\/relationships\/(.+)$/u.exec(uri);
   if (pack && opc.has(pack[1]!)) return pack[1]!;

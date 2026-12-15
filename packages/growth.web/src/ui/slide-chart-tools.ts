@@ -1,3 +1,5 @@
+import { sheetRange } from '@mokrew/document/sheet-layout';
+import { chartElementOptions } from './slide-chart-element-options.js';
 import { button, element } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
@@ -67,7 +69,9 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
   } else if (tool === 'filters') {
     const choices = element('fieldset', 'office-slide-chart-filter-options');
     choices.append(element('legend', '', label(['显示的系列', 'Visible series'])));
-    const hidden = new Set(Array.isArray(appearance.hiddenSeries) ? appearance.hiddenSeries : []);
+    const filter = object(chart.seriesFilter);
+    const prior = filter.hiddenSeries ?? appearance.hiddenSeries;
+    const hidden = new Set(Array.isArray(prior) ? prior : []);
     const series = records(chart.series);
     const checks = series.map(item => {
       const name = stringValue(item.name) || label(['系列 ', 'Series ']) + (numeric(item.index) + 1);
@@ -86,10 +90,15 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
       undefined, 'office-slide-chart-tool-apply');
     const update = () => {
       const hiddenSeries = filtered();
-      const valid = hiddenSeries.length < series.length;
+      const surface = chart.chartType === 'surface' || chart.chartType === 'surface-3d';
+      const valid = series.length - hiddenSeries.length >= (surface ? 2 : 1);
       submit.disabled = !valid;
-      status.textContent = valid ? '' : label(['至少显示一个数据系列', 'Keep at least one data series visible']);
-      preview.replaceChildren(...(valid ? [renderOfficeChart({ ...chart, chartAppearance: { ...appearance, hiddenSeries } }, options.theme)] : []));
+      status.textContent = valid ? '' : surface
+        ? label(['曲面图至少显示两个数据系列', 'Keep at least two series visible for a surface chart'])
+        : label(['至少显示一个数据系列', 'Keep at least one data series visible']);
+      const candidate = filter.canFilterSeries ? { ...chart, seriesFilter: { ...filter, hiddenSeries } }
+        : { ...chart, chartAppearance: { ...appearance, hiddenSeries } };
+      preview.replaceChildren(...(valid ? [renderOfficeChart(candidate, options.theme)] : []));
     };
     choices.addEventListener('change', update);
     panel.append(choices, preview, submit);
@@ -183,7 +192,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
       }
     }
     if (!form.childElementCount) status.textContent = label(['当前元素没有可编辑格式', 'This element has no editable settings']);
-    panel.append(form);
+    panel.append(form,chartElementOptions(chart,target,label,apply));
   }
   panel.append(status);
   dismiss = app.popups.open(anchor, panel, true, false, 'bottom', options.closed);
@@ -219,7 +228,11 @@ export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fiel
   return strip;
 }
 
-export function slideChartSources(tools: OfficeTools, series: Fields[], selected: number | undefined) {
+export function slideChartSources(tools: OfficeTools, chart: Fields, selected: number | undefined, apply: (fields:Fields)=>Promise<void>) {
+  const series = records(chart.series);
+  const appearance = object(chart.chartAppearance);
+  const rearrange = object(chart.sourceWorkbook).kind==='embedded' && !!chart.editableData && !!appearance.plot
+    && !(Array.isArray(appearance.hiddenSeries) && appearance.hiddenSeries.length);
   const caption: Caption = ['选择数据', 'Select data'];
   const control = tools.action(caption, 'table-2', anchor => {
     const panel = element('div', 'menu office-chart-source-menu');
@@ -231,8 +244,48 @@ export function slideChartSources(tools: OfficeTools, series: Fields[], selected
     const area = element('div');
     const value = (formula: unknown, values: unknown) => stringValue(formula)
       || (Array.isArray(values) ? values.map(stringValue).join(', ') : '') || '—';
+    const actions=element('div');
+    const feedback=element('output');
+    feedback.setAttribute('aria-live','polite');
+    const range=element('input');
+    range.setAttribute('aria-label',tools.label(['数值区域','Values range']));
+    const commit=async (fields:Fields)=>{
+      if (panel.hasAttribute('aria-busy')) return;
+      panel.setAttribute('aria-busy','true');
+      try {
+        await apply(fields);
+        if (panel.isConnected) tools.app.popups.close();
+      } catch (error) { feedback.textContent=error instanceof Error?error.message:String(error) }
+      finally {panel.removeAttribute('aria-busy')}
+    };
+    const action=(caption:Caption,fields:()=>Fields)=>button(tools.label(caption),()=>tools.app.act(()=>commit(fields())));
+    const source=action(['应用数值区域','Apply range'],()=>({seriesIndex:Number(choose.value),sourceRange:range.value}));
+    const change=(caption:Caption,name:string)=>action(caption,()=>({action:name,seriesIndex:Number(choose.value)}));
+    const up=change(['上移系列','Move series up'],'earlier');
+    const down=change(['下移系列','Move series down'],'later');
+    const remove=change(['删除系列','Remove series'],'remove');
+    const transpose=change(['切换行列','Switch row/column'],'transpose');
+    Object.assign(actions.style,{display:'grid',gridTemplateColumns:'1fr 1fr',gap:'4px'});
+    actions.append(up,down,remove,transpose);
+    const validate=()=>{
+      const area=sheetRange(range.value);
+      const categories=series[choose.selectedIndex]?.categories;
+      const expected=Array.isArray(categories)?categories.length:0;
+      const valid=area?.sheet && (area.start.row===area.end.row || area.start.column===area.end.column) &&
+        area.end.row-area.start.row+area.end.column-area.start.column+1===expected;
+      source.disabled=!valid;
+      range.setAttribute('aria-invalid',String(!valid));
+      feedback.textContent=valid?'':tools.label(['数值区域必须包含工作表名，并与分类数相同','Use a local range with the same number of categories']);
+    };
+    range.addEventListener('input',validate);
     const render = () => {
       const current = series[choose.selectedIndex];
+      up.disabled=choose.selectedIndex===0;
+      down.disabled=choose.selectedIndex===series.length-1;
+      remove.disabled=series.length<2;
+      transpose.disabled=!appearance.canAddSeries;
+      range.value=stringValue(current?.valueFormula);
+      validate();
       area.replaceChildren(element('strong', '', tools.label(['分类区域', 'Categories'])),
         element('p', '', value(current?.categoryFormula, current?.categories)),
         element('strong', '', tools.label(['数值区域', 'Values'])),
@@ -241,7 +294,9 @@ export function slideChartSources(tools: OfficeTools, series: Fields[], selected
     if (selected !== undefined) choose.value = String(selected);
     choose.onchange = render;
     render();
-    panel.append(choose, area, button(tools.label(['关闭', 'Close']), () => tools.app.popups.close()));
+    panel.append(choose, area);
+    if (rearrange) panel.append(range,source,actions,feedback);
+    panel.append(button(tools.label(['关闭', 'Close']), () => tools.app.popups.close()));
     tools.app.popups.open(anchor.getBoundingClientRect(), panel);
     choose.focus();
   }, { disabled: !series.length });

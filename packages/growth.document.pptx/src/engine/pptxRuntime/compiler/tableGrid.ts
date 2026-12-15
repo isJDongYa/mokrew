@@ -53,10 +53,17 @@ function changeTrackMarkup(table, grid, change, promotions, profile) {
   const rowChange = collection === 'rows';
   const container = rowChange ? table : grid;
   const tracks = rowChange ? previousRows : elementChildren(grid, 'gridCol');
-  if (kind === 'insert') {
+  if (kind === 'move') {
+    const source = tracks[template];
+    removeNode(container, source);
+    insertAt(container, tracks.filter(track => track !== source), position, source);
+    return;
+  }
+  if (kind === 'insert' || kind === 'duplicate') {
     const clone = cloneOoxmlNode(tracks[template]);
     preparePptxTableTrackClone(clone, tracks, rowChange ? 'row' : 'column', nativeTrackId);
     insertAt(container, tracks, position, clone);
+    if (kind === 'duplicate') return;
     if (rowChange) {
       for (const cell of elementChildren(clone, 'tc')) clearTableCell(cell, profile);
     } else {
@@ -69,6 +76,7 @@ function changeTrackMarkup(table, grid, change, promotions, profile) {
     return;
   }
 
+  if (kind !== 'delete') throw new Error('Unknown PPTX table track change');
   removeNode(container, tracks[position]);
   if (!rowChange) {
     for (const [row, cells] of previousCells.entries()) removeNode(previousRows[row], cells[position]);

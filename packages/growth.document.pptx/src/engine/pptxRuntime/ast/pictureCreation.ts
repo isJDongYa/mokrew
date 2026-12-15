@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { pptxCropPercentage } from '../presentation/coordinates.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { drawingNamespaces } from './drawingCreation.js';
@@ -43,7 +44,7 @@ export function createPptxPictureMarkup(profile, shape, blip) {
     ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
       blip,
       ...(crop ? [ooxmlElement(ooxmlName('a', 'srcRect', a), Object.entries(crop).map(([key, value]) =>
-        ({ name: plain(key), value: String(value) })))] : []),
+        ({ name: plain(key), value: pptxCropPercentage(value / 1000, a) })))] : []),
       ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
     ]),
     ooxmlElement(ooxmlName('p', 'spPr', p), [], [

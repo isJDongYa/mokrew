@@ -1,10 +1,13 @@
+import type { CustomXmlItem } from './customXml.js';
+import { extendedType } from './extendedProperties.js';
 import { resolvePptxTable } from '@mokrew/document/drawing/pptx-table-style';
 import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
+import { pptxSlideLabel } from './slideLabel.js';
 import { pptxSlideRemoval } from './slideRemoval.js';
 import { pptxEffectPlayback, pptxAdvanceSettings, pptxSlideSchedule } from '@mokrew/document/drawing/pptx-timeline';
 import { pptxReadingOrder } from '@mokrew/document/drawing/pptx-reading-order';
 import { pptxShowOrder } from '@mokrew/document/drawing/pptx-show';
-import { PPTX_STANDARD_TRANSITION_TYPES } from '../presentation/transitionValidation.js';
+import { editablePptxExtensionTransition, PPTX_STANDARD_TRANSITION_TYPES } from '../presentation/transitionValidation.js';
 import { pptxTransitionDuration, pptxTransitionPlayback } from '@mokrew/document/drawing/pptx-transition';
 import { drawingShapeHandleAxes } from '@mokrew/document/drawing/shape-geometry';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry';
@@ -19,12 +22,14 @@ import type { TimingSlide } from './timingStructure.js';
 import { assertPptxPresentationAst } from './model.js';
 import type { PptxPresentationSnapshot } from './model.js';
 import type { PptxPaperSize } from './auxiliaryPaper.js';
-import type { PptxChartSeriesSources } from './chartSources.js';
-import type { PptxChartAppearance } from './chartAppearance.js';
-import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
+import { inspectChartAxisIds } from './chartAxisIds.js';
+import { validChartStyle } from './chartAppearance.js';
+import type { PptxChartSeriesSources, PptxChartLabels, PptxChartLabelExtensions } from './chartSources.js';
+import type { PptxChartAppearance, PptxChartSeriesFilter } from './chartAppearance.js';
+import { staticMediaReview } from './agentPageReview.js';
 import type { PptxDrawingAction } from './drawingAction.js';
 import { tableIdentity, isCellKey } from './tableIdentity.js';
-import type { PptxModel3d } from './model3d.js';
+import { staticModelPreview, type PptxModel3d } from './model3d.js';
 import { pptxMathOverview, selectPptxOfficeMath } from './mathSelection.js';
 import type { PptxMathProjection } from './mathSelection.js';
 import type { PptxDiagramProjection } from './diagram.js';
@@ -54,11 +59,16 @@ export type Shape = Fields & {
   readonly mediaCaptions?: readonly Fields[];
   readonly mediaBookmarks?: readonly Fields[];
   readonly pictureEffects?: readonly Fields[];
+  readonly effects?: readonly Fields[];
   readonly children?: readonly Shape[];
   readonly rows?: readonly { readonly id?: string; readonly height?: number; readonly cells: readonly Cell[] }[];
   readonly columns?: readonly { readonly id?: string; readonly width?: number }[];
+  readonly titleFormula?: string;
   readonly chartAppearance?: PptxChartAppearance;
-  readonly axes?: readonly Fields[];
+  readonly seriesFilter?: PptxChartSeriesFilter;
+  readonly seriesPaints?: Readonly<Record<string,Readonly<{ color?:string; scheme?:string }>>>;
+  readonly axes?: readonly (Fields & { readonly id: string; readonly crossAxisId?: string })[];
+  readonly plotAxisIds?: readonly string[];
   readonly plots?: readonly { type:string; axisIds:readonly string[]; series:NonNullable<Shape['series']> }[];
   readonly diagram?: PptxDiagramProjection;
   readonly series?: readonly (Fields & {
@@ -66,6 +76,7 @@ export type Shape = Fields & {
     readonly values?: readonly unknown[];
     readonly bubbleSizes?: readonly unknown[];
     readonly sources?: PptxChartSeriesSources;
+    readonly labelExtensions?: PptxChartLabelExtensions;
   })[];
 };
 type Comment = Fields & {
@@ -76,6 +87,7 @@ type Comment = Fields & {
   readonly reactions?: readonly Fields[];
 };
 export type Slide = TimingSlide & {
+  readonly inferredName?: boolean;
   readonly directElements?: readonly Shape[];
   readonly id: string;
   readonly name?: string;
@@ -120,7 +132,7 @@ type SlideDesign = {
 type SlideMaster = SlideDesign & { readonly layoutPartPaths: readonly string[] };
 type SlideDesignLayout = SlideDesign & { readonly master?: { readonly partPath: string }; readonly effectiveElements?: readonly Shape[] };
 export type Presentation = {
-  readonly package?: { readonly properties?: { readonly custom?: readonly Fields[] };
+  readonly package?: { readonly customXml?: readonly CustomXmlItem[]; readonly properties?: { readonly custom?: readonly Fields[]; readonly extended?: Readonly<Record<string, unknown>> };
     readonly specialParts?: { readonly signatures?: readonly unknown[] } };
   readonly conformance: 'strict' | 'transitional';
   readonly partPath: string;
@@ -129,6 +141,7 @@ export type Presentation = {
   readonly notesMasters: readonly AuxiliaryMaster[];
   readonly handoutMasters: readonly AuxiliaryMaster[];
   readonly printProperties?: Fields;
+  readonly viewProperties?: Fields & { readonly guides: readonly Fields[] };
   readonly showProperties?: Fields & { readonly selection?: Fields };
   readonly customShows?: readonly { readonly id: string; readonly name: string; readonly slideIds: readonly string[] }[];
   readonly sections?: readonly { readonly id: string; readonly name: string; readonly slideIds: readonly string[] }[];
@@ -195,7 +208,7 @@ function* shapes(elements: readonly Shape[], groupPath: readonly string[] = []):
 
 function slideSummary(slide: Slide, position: number) {
   return {
-    slideId: slide.id, nodeId: `pptx:slide:${slide.id}`, page: position + 1, name: slide.name, hidden: slide.hidden === true,
+    slideId: slide.id, nodeId: `pptx:slide:${slide.id}`, page: position + 1, name: pptxSlideLabel(slide, position), hidden: slide.hidden === true,
     sourcePart: slide.partPath, layout: slide.layout, master: slide.master, theme: slide.theme,
     background: slide.background, backgroundOrigin: slide.backgroundOrigin, authoredBackground: slide.directBackground,
   };
@@ -207,6 +220,7 @@ function shapeSummary(slide: Slide, { shape, parentShapeId, groupPath, position 
     sourcePart: slide.partPath, sourceAnchor: shape.meta?.sourceAnchor, parentShapeId, groupPath, position, type: shape.type, name: shape.name, bounds: shape.bounds,
     ...(typeof shape.title === 'string' ? { title: excerpt(shape.title, 480).text } : {}),
     ...(typeof shape.description === 'string' ? { description: excerpt(shape.description, 1000).text } : {}),
+    ...(typeof shape.hidden === 'boolean' ? { hidden: shape.hidden } : {}),
     ...(typeof shape.decorative === 'boolean' ? { decorative: shape.decorative } : {}),
     ...(includeText && shape.text !== undefined ? excerpt(shape.text) : {}),
   };
@@ -215,17 +229,12 @@ function shapeSummary(slide: Slide, { shape, parentShapeId, groupPath, position 
 function mediaSummary(shape: Shape, offset: number, limit: number) {
   if (shape.type !== 'video' && shape.type !== 'audio') return shape.media;
   return {
-    mimeType: shape.mimeType,
+    ...staticMediaReview(shape),
     externalSource: shape.externalSource,
-    sourceRelationshipId: shape.activeMediaRelationshipId ?? shape.relationshipId,
     legacyRelationshipId: shape.activeMediaRelationshipId ? shape.relationshipId : undefined,
     extensionRelationshipId: shape.mediaExtensionRelationshipId,
-    posterResourceId: shape.posterResourceId,
-    posterRelationshipId: shape.posterRelationshipId,
     posterMimeType: shape.posterMimeType,
     posterExternalSource: shape.posterExternalSource,
-    trim: shape.mediaTrim,
-    playback: shape.playback ?? pptxMediaPlaybackDefaults(shape.type),
     captions: window(shape.mediaCaptions ?? [], offset, limit, caption => caption),
     bookmarks: window(shape.mediaBookmarks ?? [], offset, limit, bookmark => bookmark),
   };
@@ -256,16 +265,36 @@ function attachmentSummary(shape: Shape, detail: boolean, offset: number, limit:
 function inkSummary(shape: Shape, offset: number, limit: number) {
   const ink = shape.ink as {
     partPath: string;
-    brushes: readonly { id?: string; color?: string; width?: number; height?: number }[];
+    brushes: readonly { id?: string; color?: string; width?: number; height?: number; properties?: readonly Fields[] }[];
     traces: readonly { id?: string; type?: string; brushRef?: string; points: readonly { x: number; y: number }[] }[];
     bounds?: Fields;
   };
   return {
     sourcePart: ink.partPath, bounds: ink.bounds,
-    brushes: window(ink.brushes, 0, 24, ({ id, color, width, height }) => ({ id, color, width, height })),
+    brushes: window(ink.brushes, 0, 24, ({ id, color, width, height, properties }) => ({
+      id, color, width, height,
+      ...(properties ? {properties:window(properties,0,24,({name,value,units})=>({name,value,units}))} : {}),
+    })),
     traces: window(ink.traces, offset, limit, ({ id, type, brushRef, points }) => ({
       id, type, brushRef, pointCount: points.length, points: points.slice(0, 24),
     })),
+  };
+}
+
+function projectedChartLabels(labels:PptxChartLabelExtensions, offset:number, limit:number) {
+  const describe = (item:PptxChartLabels) => {
+    const { fields, text, ...settings } = item;
+    return { ...settings, ...(text === undefined ? {} : excerpt(text,480)),
+      ...(fields ? { fields:window(fields,0,Math.min(limit,16),field => ({
+        id:field.id, formula:field.formula, cached:field.points?.length,
+        ...(field.points?.length ? { value:excerpt(field.points[0]!.value,480) } : {}),
+      })) } : {}) };
+  };
+  return {
+    ...(labels.group ? { group:describe(labels.group) } : {}),
+    ...(labels.range ? { range:{ formula:labels.range.formula,
+      points:window(labels.range.points ?? [],offset,limit,p => ({index:p.index, ...excerpt(p.value,480)})) } } : {}),
+    ...(labels.points ? { points:window(labels.points,offset,limit,describe) } : {}),
   };
 }
 
@@ -278,8 +307,11 @@ function chartSeries(series: NonNullable<Shape['series']>[number], offset: numbe
   return {
     index: series.index, order: series.order, name: series.name, nameFormula: series.nameFormula,
     categoryFormula: series.categoryFormula, valueFormula: series.valueFormula,
+    ...(series.labelExtensions ? { labelExtensions:projectedChartLabels(series.labelExtensions,offset,limit) } : {}),
     ...(series.sources ? { sources: Object.fromEntries(Object.entries(series.sources).map(([role, source]) => [role, {
       kind: source.kind, formula: source.formula, literal: source.literal,
+      ...(source.references ? { references:source.references } : {}),
+      ...(source.autoCat === undefined ? {} : { autoCat:source.autoCat }),
       ...(source.cache ? { cache: { kind: source.cache.kind, count: source.cache.count, formatCode: source.cache.formatCode,
         levelCount: source.cache.levels.length, level: cacheLevel,
         points: window(source.cache.levels[cacheLevel] ?? [], offset, limit, point => ({ index: point.index, ...excerpt(point.value, 480) })),
@@ -350,6 +382,7 @@ function auxiliaryMasterSelection(presentation: Presentation, options: Fields, o
     sourceAnchor: { containerId: 'pptx-package', locator: `${partPath}#shape=${shape.id}` },
     shapeId: shape.id, parentShapeId, position, type: shape.type, name: shape.name,
     bounds: shape.bounds, placeholder: shape.placeholder,
+    visible: shape.hidden !== true && entry.master.headerFooter?.[String((shape.placeholder as Fields | undefined)?.type)] !== false,
     ...(shape.text === undefined ? {} : excerpt(shape.text)),
   });
   const master = describeMaster(entry);
@@ -489,6 +522,7 @@ function describeCell(table: Shape, cell: Cell, identity: ReturnType<typeof tabl
   }
   const covered = owner !== cell;
   return { id, cellKey: identity.key(row, column), ownerCellKey: identity.key(top, left), row, column, rowId: rows[row]?.id, columnId: table.columns?.[column]?.id,
+    ...(identity.issue ? { identityIssue: identity.issue } : {}),
     rowSpan, columnSpan, horizontalMerge, verticalMerge, ownerCellId: owner.id, covered,
     ...(covered ? {} : excerpt(cell.text, detail ? 4096 : 1000)), fill,
     ...(detail ? { rowHeight: rows[row]?.height, columnWidth: table.columns?.[column]?.width,
@@ -568,12 +602,16 @@ function showDetails(presentation: Presentation, offset: number, limit: number) 
   };
 }
 
+export function defaultPptxAgentScope(options: Fields = {}, fallbackPage?: unknown) {
+  return fallbackPage === undefined && options.page === undefined && options.slideId === undefined ? 'overview' : 'slide';
+}
+
 export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPage?: unknown) {
   assertPptxPresentationAst(input);
   const ast = input as PptxPresentationSnapshot<Presentation>;
   const { presentation } = ast;
   const options: Fields = selector === undefined ? {} : record(selector);
-  const scope = options.scope ?? (fallbackPage === undefined ? 'overview' : 'slide');
+  const scope = options.scope ?? defaultPptxAgentScope(options, fallbackPage);
   const offset = integer(options.offset, 0, 'PPTX 查询偏移必须为非负整数。');
   const limit = Math.min(100, integer(options.limit, 24, 'PPTX 查询数量必须为正整数。', 1));
   const result = (pptx: Fields) => ({ kind: 'pptx.ast-selection', pptx: { scope, ...pptx } });
@@ -584,10 +622,25 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       ...(scope === 'overview' ? {
         ...(ast.identityConflicts?.length ? { readOnly: true, identityConflicts: window(ast.identityConflicts, offset, limit, c => c) } : {}),
         masterCount: presentation.masters.length, layoutCount: presentation.layouts.length,
-        ...(options.detail === true ? { customProperties: window(presentation.package?.properties?.custom ?? [], offset, limit,
+        ...(options.detail === true ? {
+          customXmlMetadata: window(presentation.package?.customXml ?? [], offset, limit, item => ({
+            partPath: item.partPath, role: item.role, schemaCount: item.schemas?.length ?? 0, libraryCount: item.library?.length ?? 0,
+            characteristicCount: item.characteristics?.length ?? 0,
+            ...(item.characteristics ? { relations: item.characteristics.slice(0, 32).map(row =>
+              ['ge', 'le', 'gt', 'lt', 'eq'].includes(row.relation) ? row.relation : 'unknown') } : {}),
+          })),
+          extendedProperties: window(Object.keys(presentation.package?.properties?.extended ?? {}).sort(), offset, limit,
+            name => ({ name, valueType: extendedType(name) })),
+          customProperties: window(presentation.package?.properties?.custom ?? [], offset, limit,
           ({ name, propertyId, valueType }) => ({ name, propertyId, valueType })) } : {}),
         themeCount: presentation.themes.length, resourceCount: ast.resourcePaths.length,
         ...(presentation.printProperties ? { printProperties: presentation.printProperties } : {}),
+        ...(options.detail === true && presentation.viewProperties ? { viewProperties: {
+          normalView: presentation.viewProperties.normalView, slideViewport: presentation.viewProperties.slideViewport,
+          showGuides: presentation.viewProperties.showGuides, snapToGrid: presentation.viewProperties.snapToGrid,
+          snapToObjects: presentation.viewProperties.snapToObjects, gridSpacing: presentation.viewProperties.gridSpacing,
+          guides: window(presentation.viewProperties.guides, offset, limit, guide => guide),
+        } } : {}),
       } : {}),
       ...(scope === 'slides' && options.detail === true ? showDetails(presentation, offset, limit) : {}),
       slides: window(presentation.slides, offset, limit, slideSummary),
@@ -647,7 +700,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     return result({ slide: info, models: window(matches, offset, limit, model => {
       const visible = model.drawingId && byId.get(model.drawingId);
       const fallback = visible && visible.type === 'image' ? visible : undefined;
-      return { ...model, geometry: 'preserve-only', preview: fallback ? 'fallback-picture' : 'unavailable',
+      return { ...model, geometry: 'preserve-only', ...staticModelPreview(model, fallback?.resourceId),
         fallback: fallback && { shapeId: fallback.id, bounds: fallback.bounds, rotation: fallback.rotation, resourceId: fallback.resourceId,
           crop: fallback.crop, editsAffectModelData: false }, placement: model.pairedDrawing && fallback ? 'paired-frame' : 'preserve-only' };
     }) });
@@ -665,9 +718,9 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       ? pptxTransitionPlayback(slide.transition, slide.transitionFallback, slide.elements, previous?.elements) : undefined;
     return result({ slide: info, transition: slide.transition,
       ...(playback ? { transitionPlayback: {
-        writable: slide.transition?.type === 'morph' || PPTX_STANDARD_TRANSITION_TYPES.includes(String(slide.transition?.type)),
+        writable: editablePptxExtensionTransition(slide.transition) || PPTX_STANDARD_TRANSITION_TYPES.includes(String(slide.transition?.type)),
         type: playback.type, mode: playback.mode, reason: playback.reason, durationMs: pptxTransitionDuration(playback.transition),
-        previousSlideId: previous?.id, matches: window(playback.matches, offset, limit, item => item),
+        previousSlideId: previous?.id, matches: window<Fields, Fields>(playback.matches, offset, limit, item => item),
       } } : {}),
       ...(slide.transition ? { effectiveDurationMs: pptxTransitionDuration(slide.transition) } : {}),
       ...(slide.transitionFallback ? { transitionFallback: slide.transitionFallback } : {}),
@@ -686,7 +739,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       slide: info,
       ...(reading ? { readingOrder: {
         basis: 'slide-tree', scope: 'slide-objects', hidden: slide.hidden === true,
-        ...(title ? { title: excerpt(title.text) } : slide.name ? { title: excerpt(slide.name) } : {}),
+        ...(title ? { title: excerpt(title.text) } : info.name ? { title: excerpt(info.name) } : {}),
         ...window(reading, offset, limit, ({text, alternative, ...item}) => ({
           ...item, ...(item.order ? excerpt(text) : {}), ...(alternative ? { alternative: excerpt(alternative) } : {}),
         })),
@@ -776,9 +829,10 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const palette = catalog?.themes[slide.tableStyleThemeKey ?? slide.theme?.partPath ?? 'default'] ?? catalog?.themes.default;
     const styleId = typeof shape.styleId === 'string' ? shape.styleId : catalog?.defaultId;
     return result({ slide: info, shape: target, rows: rows.length, columns: shape.columns?.length ?? 0,
+      ...(grid?.issue ? { identityIssue: grid.issue } : {}),
       appearance: {
         styleId, style:shape.inlineTableStyle ?? (styleId ? palette?.[styleId.toUpperCase()] : undefined),
-        fill:shape.tableFill, rightToLeft:shape.rightToLeft,
+        fill:shape.tableFill, effects:shape.tableEffects, rightToLeft:shape.rightToLeft,
         firstRow:shape.firstRow, lastRow:shape.lastRow, firstColumn:shape.firstColumn, lastColumn:shape.lastColumn,
         bandedRows:shape.bandedRows, bandedColumns:shape.bandedColumns,
       },
@@ -818,8 +872,14 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     }
     const appearance = shape.chartAppearance;
     const appearanceSeries = appearance?.series.find(item => item.index === series.index);
+    const fill = appearanceSeries?.fillPaint ?? shape.seriesPaints?.[String(series.index)];
     const requested = options.pointIndex === undefined ? undefined : integer(options.pointIndex,0,'图表数据点索引必须为非负整数。');
-    const positions = appearanceSeries?.indices ?? series.sources?.values?.cache?.levels[0]?.map(point=>point.index);
+    const numericCache = series.sources?.values?.cache;
+    const explicitIndices = appearanceSeries?.indices ?? numericCache?.levels[0]?.map(point => point.index);
+    // A padded series already has one slot per native index, including missing points.
+    // Compact caches still need their explicit positions to locate the workbook cell.
+    const positions = explicitIndices && numericCache?.count === series.values?.length
+      && explicitIndices.length < (series.values?.length ?? 0) ? undefined : explicitIndices;
     const position = requested === undefined ? offset : positions?.indexOf(requested) ?? requested;
     if (requested !== undefined && (position < 0 || position >= Math.max(series.categories?.length ?? 0,series.values?.length ?? 0))) {
       throw new Error('原生图表数据点不存在。');
@@ -830,26 +890,43 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const address = requested !== undefined && typeof series.valueFormula === 'string'
       ? sheetSeriesCell(sheetRange(series.valueFormula), requested) : undefined;
     const pointCell = address && lookup(address.sheet, address.reference);
+    const inverse = requested !== undefined && Number(series.values?.[position]) < 0 ? appearanceSeries?.negativePaint : undefined;
     sourceCell ??= pointCell;
-    return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, source: shape.sourceWorkbook, ...(sourceCell ? { sourceCell } : {}),
+    return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, titleFormula: shape.titleFormula, source: shape.sourceWorkbook, ...(sourceCell ? { sourceCell } : {}),
       ...(pointCell ? { pointSource: { ...pointCell, matchesCache: pointCell.value === series.values?.[position] } } : {}),
       canChangeChartType: shape.canChangeChartType,
-      axes: shape.axes?.slice(0,64), plotIndex,
+      ...((appearance ?? shape.seriesFilter)?.filterIssue ? { filterIssue:(appearance ?? shape.seriesFilter)?.filterIssue } : {}),
+      axes: shape.axes?.slice(0,64), plotIndex, plotAxisIds: shape.plotAxisIds,
+      axisIds: inspectChartAxisIds(shape),
+      styleAccess: { min: 1, max: 48, writable: appearance?.canSetStyle === true,
+        ...(appearance?.alternateStyle ?? { source: appearance?.style === undefined ? 'unspecified'
+          : validChartStyle(appearance.style) ? 'standard' : 'out-of-range' }) },
       plots:plots.slice(0,64).map(p=>({type:p.type,axisIds:p.axisIds,seriesIndices:p.series.slice(0,256).map(s=>s.index)})),
       seriesCount: selected?.length ?? 0, series: { ...details,
+        ...(fill ? { paint:fill } : {}),
         ...(requested === undefined ? {} : { selectedPoint:{ ...details.points.items[0], index:requested,
           color:appearanceSeries?.pointColors?.[requested] ?? appearanceSeries?.pointPaints?.[requested]?.color
-            ?? appearanceSeries?.fillColor ?? appearanceSeries?.fillPaint?.color,
-          ...(appearanceSeries?.pointPaints?.[requested] || !appearanceSeries?.pointColors?.[requested] && appearanceSeries?.fillPaint ?
-            { paint:appearanceSeries?.pointPaints?.[requested] ?? appearanceSeries?.fillPaint } : {}),
+            ?? inverse?.color ?? appearanceSeries?.fillColor ?? fill?.color,
+          ...(appearanceSeries?.pointPaints?.[requested] || !appearanceSeries?.pointColors?.[requested] && (inverse ?? fill) ?
+            { paint:appearanceSeries?.pointPaints?.[requested] ?? inverse ?? fill } : {}),
+          ...(appearanceSeries?.marker || appearanceSeries?.pointMarkers?.[requested] ? {
+            marker: { ...appearanceSeries?.marker, ...appearanceSeries?.pointMarkers?.[requested] },
+            markerSource: appearanceSeries?.pointMarkers?.[requested] ? 'point' : 'series',
+          } : {}),
           label:appearanceSeries?.points.find(p=>p.index===requested) } }),
-        hidden:appearance?.hiddenSeries?.includes(Number(series.index)) ?? false,
+        hidden:(appearance ?? shape.seriesFilter)?.hiddenSeries?.includes(Number(series.index)) ?? false,
         marker: appearanceSeries?.marker, labels: appearanceSeries?.labels,
+        trend: appearanceSeries?.trend, errors: appearanceSeries?.errors,
         ...(appearanceSeries?.points.length ? { pointLabels: window(appearanceSeries.points, offset, limit, value => value) } : {}),
       },
       ...(appearance ? { appearance: {
         plot: appearance.plot, valueAxisId: appearance.valueAxisId, scale: appearance.scale, logScaleAllowed: appearance.logScaleAllowed,
         minorGridlines: appearance.minorGridlines, dataTable: appearance.dataTable, layout: appearance.layout, style: appearance.style,
+        hiddenDataTable: appearance.hiddenDataTable, majorHorizontal: appearance.majorHorizontal, majorVertical: appearance.majorVertical,
+        minorVertical: appearance.minorVertical, hideCategory: appearance.hideCategory, hideValue: appearance.hideValue,
+        titleEditable: appearance.titleEditable, titleOverlay: appearance.titleOverlay, dropLines: appearance.dropLines, hiLowLines: appearance.hiLowLines,
+        areaPaint: appearance.areaPaint, plotPaint: appearance.plotPaint,
+        barGap: appearance.barGap, areaColor: appearance.areaColor, plotColor: appearance.plotColor,
         titleLayout:appearance.titleLayout, axisTitles: appearance.axisTitles, axisTitleTargets: appearance.axisTitleTargets, legend: appearance.legend, labels: appearance.labels,
       } } : {}),
     } });
@@ -857,13 +934,15 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   return result({ slide: info, shape: { ...target,
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
+    ...(options.detail === true && shape.styleInheritance ? { hasThemeStyle:true } : {}),
     ...(options.detail === true && shape.line ? { line:shape.line } : {}),
+    ...(options.detail === true && shape.effects ? { effects:window(shape.effects,offset,limit,effect=>effect) } : {}),
     ...(options.detail === true || options.pathIndex !== undefined ? { geometry: shapeGeometrySelection(shape, options, offset, limit) } : {}),
     ...(options.detail === true && shape.appearance3d ? { appearance3d: shape.appearance3d } : {}),
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
     ...(shape.clickAction ? { clickAction: shape.clickAction } : {}),
     ...(shape.hoverAction ? { hoverAction: shape.hoverAction } : {}),
-    ...(shape.type === 'image' ? { pictureSources: shape.pictureSources, crop: shape.crop,
+    ...(shape.type === 'image' ? { pictureSources: shape.pictureSources, crop: shape.crop, fillMode: shape.fillMode, tile: shape.tile,
       transparency: shape.transparency,
       pictureEffects: shape.pictureEffects && window(shape.pictureEffects, offset, limit, effect => effect),
       naturalSize: shape.naturalSize, title: shape.title, description: shape.description } : {}),

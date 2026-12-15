@@ -515,7 +515,7 @@ export function mountSlideGrid(surface: HTMLElement, view: Fields, size: Size, s
 }
 
 export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fields, size: Size, signal?: AbortSignal,
-  commit?: Command): void {
+  commit?: Command, follow?: () => Fields | undefined): void {
   if (view.showGuides !== true) return;
   const guides = records(view.guides);
   for (const [index, guide] of guides.entries()) {
@@ -550,9 +550,25 @@ export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fie
     const positionText = (position: number) => (horizontal ? 'Y ' : 'X ') + position / 12_700 + ' pt';
     line.setAttribute('aria-description', positionText(current));
     const update = (next: Fields[]) => commit({ kind: 'presentation.setViewProperties', ...view, guides: next });
-    const apply = (position: number) => {
+    // Native guide coordinates use eighths of a point. Match edges and centres
+    // at that resolution, counting a group only once, at its outer bounds.
+    const followers = () => {
+      const slide = follow?.();
+      const ids = records(slide?.elements).filter(shape => canMoveOnSlide(shape)
+        && projectedShape(shape)[horizontal ? 'y' : 'x'].some(point => Math.abs(point - current) <= step / 2))
+        .map(shape => stringValue(shape.id));
+      return { slideId: slide?.id, ids };
+    };
+    const apply = (position: number, moving = followers()) => {
       if (position === current) return;
-      update(guides.map((item, i) => i === index ? { ...item, position } : item));
+      const next = guides.map((item, i) => i === index ? { ...item, position } : item);
+      if (!moving.ids.length) return update(next);
+      const delta = Math.round(position - current);
+      commit({ kind: 'document.batch', commands: [
+        { kind: 'presentation.setViewProperties', ...view, guides: next },
+        { kind: 'presentation.nudgeShapes', slideId: moving.slideId, shapeIds: moving.ids,
+          dx: horizontal ? 0 : delta, dy: horizontal ? delta : 0 },
+      ] });
     };
     line.addEventListener('contextmenu', event => {
       event.preventDefault();
@@ -570,6 +586,9 @@ export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fie
       const length = horizontal ? 'height' : 'width';
       const initial = surface.getBoundingClientRect();
       const grip = start[axis] - initial[leading] - current / limit * initial[length];
+      const moving = followers();
+      const nodes = new Set([...surface.querySelectorAll<HTMLElement>('[data-slide-shape]')]
+        .filter(node => moving.ids.includes(node.dataset.slideShape!)));
       const position = (event: PointerEvent) => {
         const rect = surface.getBoundingClientRect();
         return rect[length] ? clamp((event[axis] - rect[leading] - grip) / rect[length] * limit) : current;
@@ -583,13 +602,25 @@ export function mountSlideGuides(app: Workbench, surface: HTMLElement, view: Fie
         preview(() => {
           const next = position(event);
           paint(next);
+          if (nodes.size) {
+            const offset = (next - current) / limit * 100;
+            for (const node of nodes) {
+              const span = horizontal ? node.offsetHeight : node.offsetWidth;
+              if (!span) continue;
+              const pixels = offset * (horizontal ? surface.clientHeight : surface.clientWidth) / 100;
+              node.style.translate = horizontal ? '0 ' + pixels + 'px' : pixels + 'px 0';
+            }
+            previewFollowingSlideConnectors(surface, nodes);
+          }
           readout.show(positionText(next), event);
         });
       }, event => {
         if (line.hasPointerCapture(start.pointerId)) line.releasePointerCapture(start.pointerId);
         readout.remove();
         paint(current);
-        if (dragging && event) apply(position(event));
+        for (const node of nodes) node.style.translate = '';
+        if (nodes.size) previewFollowingSlideConnectors(surface);
+        if (dragging && event) apply(position(event), moving);
       });
     }, { signal });
     line.addEventListener('click', event => event.stopPropagation(), { signal });

@@ -43,7 +43,7 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   const placement = insertion ? pptxContentPlacement(ast, slide, command, 'picture') : undefined;
   const id = placement?.id ?? current.id;
   const asset = painted ?? preparePptxPictureInput(command);
-  const sources = prepareSources(ast, id, asset, command);
+  const sources = prepareSources(ast, id, asset, command, sourceEntries);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   let syntax;
   let picture;
@@ -131,7 +131,7 @@ function validateReplacement(picture, command, ast, entries) {
   }
 }
 
-function prepareSources(ast, id, asset, command) {
+function prepareSources(ast, id, asset, command, sourceEntries) {
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
   const usedParts = new Set([...ast.source.parts.map(part => part.partPath), ...Object.keys(ast.pictureAssets ?? {})]);
   // Missing targets are reserved too. A new image must not silently repair an
@@ -143,8 +143,29 @@ function prepareSources(ast, id, asset, command) {
   // source slide. Reserve both original and staged IDs across the presentation.
   const usedIds = new Set(ast.source.relationshipSets.flatMap(set => set.relationships.map(relation => relation.id)));
   for (const source of Object.values(ast.pictureAssets ?? {})) usedIds.add(source.relationshipId);
+  // One part can back multiple pictures. Keep a separate slide relationship
+  // for each drawing so that retiring one source cannot detach another.
+  for (const edit of ast.shapeStructureEdits) {
+    if (edit.kind==='insertPicture'||edit.kind==='replacePicture'||edit.kind==='paintPicture') {
+      for (const source of edit.sources) usedIds.add(source.relationshipId);
+    }
+  }
+  const identical = (dataBase64,byteLength,mimeType) => {
+    if (command.kind !== 'presentation.addImage') return;
+    const staged = Object.values(ast.pictureAssets ?? {}).find(source =>
+      source.mimeType === mimeType && source.byteLength === byteLength && source.dataBase64 === dataBase64);
+    if (staged) return staged.partPath;
+    // Use the AST's type and size index before reading any matching payload.
+    // Do not resolve absent relationship targets or consult external files.
+    for (const part of ast.source.parts) {
+      if (part.contentType !== mimeType || part.bytes !== byteLength || !part.partPath.startsWith(directory+'/')
+        || ast.resourceMimeTypes[part.partPath] !== mimeType) continue;
+      const prior = readPptxResourceBytes(ast, sourceEntries, part.partPath);
+      if (prior && Buffer.from(prior).toString('base64') === dataBase64) return part.partPath;
+    }
+  };
   const store = (dataBase64, byteLength, mimeType, extension, suffix) => {
-    const partPath = allocatePart(usedParts, directory, 'image', '.' + extension);
+    const partPath = identical(dataBase64,byteLength,mimeType) ?? allocatePart(usedParts, directory, 'image', '.' + extension);
     usedParts.add(partPath);
     const stem = `rIdMokrewPicture${id}${suffix}`;
     let relationshipId = stem;

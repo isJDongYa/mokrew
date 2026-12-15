@@ -1,9 +1,17 @@
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { capturePptxOpaqueMarkup, inactivePptxBranches, requiresPptxOpaqueOwner, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
 
-const key = (record: PptxOpaqueMarkup) => JSON.stringify([record.parent, record.kind, record.namespaceUri, record.name]);
+function key(record: PptxOpaqueMarkup) {
+  // Introducing an Office transition or timing choice wraps the native owner.
+  // Match that active subtree at its old address, keeping the physical path for
+  // diagnostics and requiring the same extension identity and fingerprint.
+  const parent = record.kind !== 'inactive-compatibility-branch' && record.scope.mc === OOXML_NAMESPACE.markupCompatibility
+    ? record.parent.replace(/^(\/[^/]+)\/mc:AlternateContent\[\d+\]\/mc:Choice\[0\](?=\/(?:[^/:]+:)?(?:transition|timing)\[0\])/u, '$1')
+    : record.parent;
+  return JSON.stringify([parent, record.kind, record.namespaceUri, record.name]);
+}
 
 export function encodePptxXmlSource(text: string, template: Uint8Array) {
   const little = template[0] === 255 && template[1] === 254 || template[0] === 60 && template[1] === 0;

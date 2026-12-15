@@ -23,6 +23,27 @@ export function pptxShapeNudges(ast: PptxPresentationSnapshot<{ slides: readonly
   return placements.map(({ shapeId, bounds }) => ({ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId, bounds }));
 }
 
+// Translation is an all-or-nothing edit. Unlike a keyboard nudge, a selected
+// locked, hidden, absent or overlapping descendant cannot be silently skipped.
+export function pptxNestedShapeTranslation(ast: PptxPresentationSnapshot<{ slides: readonly Slide[] }>,
+  command: { slideId: unknown; shapeIds: unknown; deltaX: unknown; deltaY: unknown }): ShapeMove[] | undefined {
+  const { slideId, shapeIds, deltaX: dx, deltaY: dy } = command;
+  if (!Array.isArray(shapeIds)) return;
+  const slide = ast.presentation.slides.find(item => item.id === slideId);
+  if (!slide) return;
+  const top = new Set(slide.elements.map(item => item.id));
+  if (shapeIds.every(id => top.has(id))) return;
+  const selected = new Set(shapeIds);
+  if (shapeIds.length < 2 || selected.size !== shapeIds.length || !dx && !dy) {
+    throw new TypeError('PPTX translation requires multiple distinct targets and a non-zero slide offset');
+  }
+  const moves = pptxShapeNudges(ast, { slideId, shapeIds, dx, dy });
+  if (moves.length !== selected.size || moves.some(move => !selected.delete(move.shapeId))) {
+    throw new Error('PPTX translation includes a missing, locked, hidden or overlapping target');
+  }
+  return moves;
+}
+
 export function pptxShapeCopyPlacements(ast: PptxPresentationSnapshot<{ slides: readonly Slide[] }>, command: Nudge): Placement[] {
   return drawingPlacements(ast, command, true).placements;
 }

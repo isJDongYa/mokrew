@@ -1,3 +1,4 @@
+import { pptxEffectPreset,pptxEffectPresets } from '@mokrew/document/drawing/pptx-timeline';
 import { button, element } from './dom.js';
 import { numeric, object, OfficeTools, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption } from './office-ribbon.js';
@@ -6,17 +7,50 @@ import { slideGestureReadout } from './slide-canvas-coordinates.js';
 import { slideAnimationMediaBookmark, slideAnimationTimeline, supportedSlideEffect } from './slide-animation-playback.js';
 import type { Workbench } from './web.js';
 
-export const animationPresets: readonly OfficeOption[] = [
+const pinned: readonly OfficeOption[] = [
   ['appear', ['出现', 'Appear']], ['fly-in', ['飞入', 'Fly in']], ['fade', ['淡入', 'Fade in']],
   ['blinds', ['百叶窗', 'Blinds']], ['wipe', ['擦除', 'Wipe']], ['box', ['盒状', 'Box']],
   ['crawl-in', ['缓慢进入', 'Crawl in']], ['strips', ['阶梯状', 'Strips']], ['diamond', ['菱形', 'Diamond']],
   ['wheel', ['轮子', 'Wheel']], ['change-fill-color', ['更改填充颜色', 'Change fill color']],
   ['fade-out', ['淡出', 'Fade out']], ['motion-path', ['动作路径', 'Motion path']],
 ];
+export const effectCaption=(entry:typeof pptxEffectPresets[number]):Caption=>[entry.label,
+  entry.key.split('-').join(' ').replace(/^./u,c=>c.toUpperCase())];
+export const animationPresets: readonly OfficeOption[]=[...pinned,['count-up',['动态数字','Count up']],...pptxEffectPresets
+  .filter(entry=>!pinned.some(([id])=>id===entry.key))
+  .map(entry=>[entry.key,[
+    entry.label+(entry.presetClass==='exit'?' · 退出':entry.presetClass==='entr'?' · 进入':''),
+    effectCaption(entry)[1],
+  ]] as const)];
 export const animationStarts: readonly OfficeOption[] = [
   ['onClick', ['单击时', 'On click']], ['withPrevious', ['与上一动画同时', 'With previous']],
   ['afterPrevious', ['上一动画之后', 'After previous']],
 ];
+const recent=new WeakMap<Workbench,string[]>();
+export function rememberAnimation(app:Workbench,preset:string) {
+  recent.set(app,[preset,...(recent.get(app)??[]).filter(value=>value!==preset)].slice(0,6));
+}
+export const recentAnimationKeys=(app:Workbench):readonly string[]=>recent.get(app)??[];
+export function recentAnimations(app:Workbench) {
+  return (recent.get(app)??[]).flatMap(key=>animationPresets.filter(([preset])=>preset===key));
+}
+const directions:readonly OfficeOption[]=[
+  ['4',['自底部','From bottom']],['8',['自左侧','From left']],['2',['自右侧','From right']],['1',['自顶部','From top']],
+  ['12',['自左下部','From bottom left']],['6',['自右下部','From bottom right']],
+  ['9',['自左上部','From top left']],['3',['自右上部','From top right']],
+];
+const speeds:readonly OfficeOption[]=[
+  ['20000',['极度慢 · 20 秒','Extremely slow · 20 s']],['5000',['非常慢 · 5 秒','Very slow · 5 s']],
+  ['3000',['慢速 · 3 秒','Slow · 3 s']],['2000',['中速 · 2 秒','Medium · 2 s']],
+  ['1000',['快速 · 1 秒','Fast · 1 s']],['500',['非常快 · 0.5 秒','Very fast · 0.5 s']],
+];
+export function animationDirection(tools:OfficeTools,effect:Fields|undefined,change:(patch:Fields)=>void) {
+  if (!effect||!['fly-in','crawl-in','fly-out','crawl-out'].includes(String(effect.preset))) return;
+  const out=effect.presetClass==='exit';
+  return tools.select(out?['飞出方向','Exit direction']:['飞入方向','Entrance direction'],String(effect.presetSubtype),
+    out?directions.map(([id,[zh,en]])=>[id,[zh.replace('自','向'),en.replace('From','To')]] as const):directions,
+    value=>change({presetSubtype:Number(value)}));
+}
 const defaultPath = 'M 0 0 L 0.25 0 E';
 const defaultColor = '#D97634';
 
@@ -38,7 +72,7 @@ export function mountSlideAnimationMarkers(app: Workbench, node: HTMLElement, ef
 
 export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, slide: Fields,
   preview: (effect?: Fields) => void, dispatch: (command: Fields) => Promise<void>,
-  options: { signal: AbortSignal; active?: string; select: (effect: Fields) => void; stopPreview: () => void }): void {
+  options: { signal: AbortSignal; active?: string; select: (effect: Fields) => void; stopPreview: () => void; objects:()=>void }): void {
   const tools = new OfficeTools(app, dispatch);
   const effects = records(slide.animations);
   if (!effects.length) {
@@ -56,7 +90,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
   const stop = button(tools.label(['停止动画预览', 'Stop animation preview']), options.stopPreview, 'square');
   stop.dataset.slidePreviewStop = 'animation';
   stop.disabled = true;
-  playback.append(playAll, stop);
+  playback.append(playAll, stop,button(tools.label(['选择窗格','Selection pane']),options.objects,'list-tree'));
   parent.append(playback);
   const triggerOptions: OfficeOption[] = [['', ['使用开始方式', 'Use start setting']], ...shapes.map(shape => {
     const id = stringValue(shape.id);
@@ -127,7 +161,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
       field('decelerate', ['减速（%）', 'Decelerate (%)'], effect.decelerate ?? 0, 'number'),
     ];
     if (effect.preset === 'motion-path') fields.push(field('path', ['路径坐标', 'Path coordinates'], effect.motionPath ?? defaultPath));
-    if (effect.preset === 'change-fill-color') fields.push(field('color', ['目标颜色', 'Target color'], effect.color ?? defaultColor, 'color'));
+    if (pptxEffectPreset(effect.preset)?.colorAttribute) fields.push(field('color', ['目标颜色', 'Target color'], effect.color ?? defaultColor, 'color'));
     if (records(target?.paragraphs).length || records((target?.textBody as Fields | undefined)?.paragraphs).length) {
       fields.push(field('build', ['文字构建', 'Text build'], effect.paragraphBuild ?? 'whole', 'text', [
         ['whole', ['作为整个对象', 'As one object']], ['allAtOnce', ['同时显示段落', 'All paragraphs at once']], ['p', ['按段落', 'By paragraph']],
@@ -181,6 +215,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         ? command('presentation.moveAnimation', { position: index + 1 }) : undefined, { compact: true }),
       tools.command(['移除效果', 'Remove effect'], 'trash-2', command('presentation.removeAnimation'), { compact: true }),
     );
+    toolbar.querySelectorAll('button')[1]?.setAttribute('data-animation-options','');
     const rail = element('div', 'office-slide-animation-track');
     const bar = element('div', 'office-slide-animation-bar');
     const timing = timings[index]!;
@@ -254,7 +289,57 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         dragTiming('duration', ['拖动调整持续时间', 'Drag to adjust duration']));
     }
     rail.append(bar);
-    row.append(heading, startLabel, rail, timeLabel, toolbar);
+    const update=(patch:Fields)=>app.act(()=>dispatch(command('presentation.updateAnimation',patch)));
+    const active=options.active===id;
+    const parameters=element('div','office-slide-anim-parameters');
+    if(active) {
+      const presets=tools.select(['更改效果','Change effect'],stringValue(effect.preset),animationPresets,
+        animationPresets.some(([value])=>value===effect.preset)?preset=>app.act(async()=>{
+          await dispatch(command('presentation.updateAnimation',{preset}));
+          rememberAnimation(app,preset);
+        }):undefined);
+      const remembered=recentAnimations(app);
+      if(remembered.length) {
+        const group=element('optgroup');
+        group.label=tools.label(['最近使用','Recently used']);
+        for(const [key,label] of remembered) group.append(new Option(tools.label(label),key));
+        presets.prepend(group);
+        presets.value=stringValue(effect.preset);
+      }
+      const speed=tools.select(['速度','Speed'],String(effect.durationMs),speeds,value=>update({durationMs:Number(value)}));
+      if(!speeds.some(([key])=>key===speed.value))speed.options[0]!.text=String(numeric(effect.durationMs)/1000)+' s';
+      parameters.append(presets,speed);
+      const direction=animationDirection(tools,effect,update);
+      if(direction)parameters.append(direction);
+      if(!byBookmark&&!effect.triggerShapeId)parameters.append(tools.select(['开始','Start'],startKey,animationStarts,trigger=>update({trigger})));
+    }
+    row.append(heading, startLabel);
+    if(parameters.childElementCount)row.append(parameters);
+    row.append(rail,timeLabel,toolbar);
+    row.addEventListener('contextmenu',event=>{
+      event.preventDefault();
+      event.stopPropagation();
+      const items=animationStarts.map(([trigger,caption])=>({
+        label:tools.label(caption),checked:startKey===trigger,disabled:byBookmark||!!effect.triggerShapeId,
+        run:()=>{if(startKey!==trigger)update({trigger})},
+      }));
+      app.popups.menu(new DOMRect(event.clientX,event.clientY,0,0),[
+        ...items,
+        {label:tools.label(['效果选项','Effect options']),separated:true,
+          run:()=>toolbar.querySelector<HTMLButtonElement>('[data-animation-options]')?.click()},
+        {label:tools.label(['计时','Timing']),run:()=>app.form(row,[
+          {id:'delay',label:tools.label(['延迟（秒）','Delay (s)']),type:'number',step:'0.001',value:String(numeric(effect.delayMs)/1000)},
+          {id:'duration',label:tools.label(['持续（秒）','Duration (s)']),type:'number',step:'0.001',value:String(numeric(effect.durationMs)/1000)},
+        ],values=>dispatch(command('presentation.updateAnimation',{delayMs:Math.round(Number(values.delay)*1000),
+          durationMs:Math.round(Number(values.duration)*1000)})),undefined,undefined,{label:tools.label(['计时','Timing'])})},
+        {label:tools.label(['显示高级日程表','Show advanced timeline']),checked:!rail.hidden,
+          run:()=>{
+            const hide=!rail.hidden;
+            for (const entry of parent.querySelectorAll<HTMLElement>('.office-slide-animation-track,.office-slide-animation-time,.office-slide-animation-ruler'))entry.hidden=hide;
+          }},
+        {label:tools.label(['删除','Remove']),separated:true,danger:true,run:()=>app.act(()=>dispatch(command('presentation.removeAnimation')))},
+      ]);
+    },{signal:options.signal});
     parent.append(row);
 
     grip.addEventListener('pointerdown', start => {

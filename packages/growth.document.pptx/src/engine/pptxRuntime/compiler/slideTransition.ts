@@ -3,6 +3,7 @@ import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, findOoxmlElements, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
+import { wrappedPptxTransition } from '../ast/transitionSource.js';
 import { pptxTransitionSlots, pptxTransitionSoundReferences } from '../ast/transitionMarkup.js';
 import { referencedPptxRelationshipIds, relativeTarget, slideEditContext } from '../presentation/editorXmlSupport.js';
 
@@ -68,19 +69,26 @@ export function writePptxSlideTransition(entries, slide, retiredParts) {
   const root = context.slideRoot;
   const namespace = root.name.namespaceUri;
   const markup = slide.transitionMarkup;
-  const slots = pptxTransitionSlots(root, namespace);
+  const wrapped = wrappedPptxTransition(root);
+  const slots = wrapped ? [wrapped] : pptxTransitionSlots(root, namespace);
   const originalAudioIds = new Set(pptxTransitionSoundReferences({ children: slots.map(({ node }) => node) }).map(attr => attr.value));
-  const shallowPosition = root.children.findIndex(node => node.kind === 'element' && (
-    node.name.namespaceUri === namespace && ['transition', 'timing', 'extLst'].includes(node.name.localName)
-    || isAlternate(node) && (pptxTransitionSlots({ children: [node] }, namespace).length > 0
-      || findOoxmlElements(node, namespace, 'timing').length > 0)));
-  const previousChildren = root.children.slice(0, shallowPosition < 0 ? root.children.length : shallowPosition);
-  removeTransitions(root, new Set(slots.map(({ node }) => node)), namespace);
   const containers = markup.containers.map(cloneOoxmlNode);
   for (const container of containers) bindScope(container, markup.scope, root);
   const upsert = planAudioRelationships(context, containers, markup);
-  const position = previousChildren.filter(node => root.children.includes(node)).length;
-  root.children.splice(position, 0, ...containers);
+  if (wrapped) {
+    // Keep wrappers, their siblings and all unselected branches at their original locations.
+    const { parent, node } = wrapped;
+    parent.children.splice(parent.children.indexOf(node), 1, ...containers);
+  } else {
+    const shallowPosition = root.children.findIndex(node => node.kind === 'element' && (
+      node.name.namespaceUri === namespace && ['transition', 'timing', 'extLst'].includes(node.name.localName)
+      || isAlternate(node) && (pptxTransitionSlots({ children: [node] }, namespace).length > 0
+        || findOoxmlElements(node, namespace, 'timing').length > 0)));
+    const previousChildren = root.children.slice(0, shallowPosition < 0 ? root.children.length : shallowPosition);
+    removeTransitions(root, new Set(slots.map(({ node }) => node)), namespace);
+    const position = previousChildren.filter(node => root.children.includes(node)).length;
+    root.children.splice(position, 0, ...containers);
+  }
   const referenced = referencedPptxRelationshipIds(root);
   const obsolete = context.slide.relationships.filter(relation => originalAudioIds.has(relation.id)
     && !referenced.has(relation.id) && relation.type.endsWith('/audio'));

@@ -40,6 +40,27 @@ function chartDriver(context) {
     await hit('fit the chart slide', '.slide-status-tools ' + tool('适应整页'));
     await nextFrame();
   };
+  const pointLabel = async () => {
+    await base.tab('图表工具');
+    await nextFrame();
+    const button = tool('编辑单点标签') + ':not(:disabled)';
+    const ribbon = '.document-ribbon:not([hidden]) ';
+    const group = await until(() => evaluate(`(() => {
+      const item = ${ui(ribbon + button)}?.closest('.office-tool-group');
+      const mode = item?.closest('[data-office-group]')?.dataset.officeGroup;
+      return mode && {mode, label: item.getAttribute('aria-label')};
+    })()`), 'show single chart point label command');
+    if (group.mode === 'compact') {
+      await context.mouseClick(ribbon + '.office-group-trigger[aria-label="' + group.label + '"]');
+    } else if (group.mode === 'hidden') {
+      await context.mouseClick(ribbon + tool('更多功能组') + ':not([hidden])');
+      await context.mouseClick('[role=menuitem][aria-label="' + group.label + '"]');
+    }
+    const action = (group.mode === 'inline' ? ribbon : '.office-group-popup ') + button;
+    await wait(action, 'make the point label command available');
+    await context.mouseClick(action);
+    await wait('.form-popover form [aria-label="数据点"]', 'open point label controls');
+  };
   const key = async (key, code, modifiers = 0) => {
     for (const type of ['rawKeyDown','keyUp']) await call('Input.dispatchKeyEvent', {
       type, key, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, windowsVirtualKeyCode: code, modifiers,
@@ -68,7 +89,7 @@ function chartDriver(context) {
   const outline = (number = 2) => evaluate('(() => { const frame = ' + ui(layer(number) + ' > rect') + '; if (!frame) return;'
     + ' return Object.fromEntries(["x","y","width","height"].map(k=>[k,Number(frame.getAttribute(k))])); })()');
   const raster = (selector = canvas()) => evaluate(ui(selector) + '.toDataURL()');
-  return { ...base, read, edit, painted, page, open, key, project, physical, click, selected, aim, outline, raster };
+  return { ...base, read, edit, painted, page, open, key, project, physical, click, selected, aim, outline, raster, pointLabel };
 }
 
 function archive(path) { return unzipSync(readFileSync(path)); }
@@ -77,7 +98,7 @@ export async function checkPptxChartCanvasDesktop(context) {
   const { evaluate, hit, passed, project: files, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, ui, until, valueOf,
     waitForForm } = context;
   const { aim, cancel, click, edit, history, key, mouse, open, outline, page, painted, physical, present, project, raster, read,
-    selected, status, tab, wait } = chartDriver(context);
+    selected, status, pointLabel, wait } = chartDriver(context);
   await resize(1690, 1040);
   const source = join(files, fixture), original = archive(source);
   await open();
@@ -216,8 +237,7 @@ export async function checkPptxChartCanvasDesktop(context) {
   const inheritedLabel = await drag({ kind: 'label::0:2', at: [autoX, autoY - 4], by: [-45, 38],
     get: chart => chart.chartAppearance.series[0].points.find(point => point.index === 2)?.layout });
 
-  await tab('图表工具');
-  await hit('author the label to move', '.document-ribbon ' + tool('编辑单点标签'));
+  await pointLabel();
   const form = '.form-popover form';
   await valueOf(form + ' [aria-label="数据点"]', '0:0');
   await evaluate(ui(form + ' [aria-label="标签内容"]') + '.value = "Batch 31"');
@@ -283,7 +303,7 @@ export async function checkPptxChartCanvasDesktop(context) {
 
 export async function checkPptxChartLocalToolsDesktop(context) {
   const { evaluate, hit, passed, project: files, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, ui, until } = context;
-  const { aim, click, edit, history, key, open, page, painted, present, raster, read, selected, status, tab, wait } = chartDriver(context);
+  const { aim, click, edit, history, key, open, page, painted, present, raster, read, selected, status, pointLabel, tab, wait } = chartDriver(context);
   await resize(1690,1040);
   const source = join(files, fixture), original = archive(source);
   await open();
@@ -320,10 +340,7 @@ export async function checkPptxChartLocalToolsDesktop(context) {
   await aim('series::1:');
   await click(...at);
   await aim('point::1:1');
-  await tab('图表工具');
-  const pointPicker = '.document-ribbon ' + tool('编辑单点标签');
-  await hit('check the regular chart label command is preselected for this point', pointPicker);
-  await wait('.form-popover form [aria-label="数据点"]', 'open point label controls');
+  await pointLabel();
   assert.equal(await evaluate(ui('.form-popover form [aria-label="数据点"]') + '.value'), '1:1');
   await key('Escape',27);
   await popup('elements','图表元素');

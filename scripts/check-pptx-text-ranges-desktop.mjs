@@ -175,7 +175,7 @@ export async function checkPptxTextRanges(context) {
       })()`);
       const input = ui(node(id) + ' :is(' + slideTextEditor + ', textarea.document-inline-input)');
       await evaluate(selectSlideText(input, start, end));
-      await evaluate(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+      await evaluate(`${input}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`);
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     };
     await mouseClick(node(note.id));

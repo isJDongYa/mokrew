@@ -59,3 +59,39 @@ test('PPTX-E051–E054 stages section split, name, move and merge through the na
     } finally { cold.close() }
   } finally { session.close() }
 });
+
+const { readOoxmlArchive, writeOoxmlArchive, readArchiveText, writeArchiveText } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/document/dist/opc/opc/package.js')));
+const { compareVersions } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/ast/comparison.js')));
+
+test('Comparison distinguishes an authored Slide 1 from a changing display number', () => {
+  const file = join(fixtures, 'pptx-07-tables-and-charts.pptx');
+  const input = readFileSync(file);
+  function named(title) {
+    const archive = readOoxmlArchive(input);
+    const part = 'ppt/slides/slide1.xml';
+    const slide = readArchiveText(archive, part);
+    assert.ok(slide.includes('<p:cSld>'));
+    writeArchiveText(archive, part, slide.replace('<p:cSld>', '<p:cSld name="' + title + '">'));
+    return createPptxDocumentSession(file, writeOoxmlArchive(archive));
+  }
+  const inferred = createPptxDocumentSession(file, input), authored = named('Slide 1'), other = named('Slide 2');
+  function names(old, current) {
+    const snapshot = (doc, id) => ({ ast: doc.ast(), entries: doc.entries(), snapshot: id, origin: 'file' });
+    return compareVersions(snapshot(current, 'new'), snapshot(old, 'old'), { limit: 100 }, false)
+      .differences.items.filter(item => item.kind === 'slide' && item.field === 'name').map(({ before, after }) => [before, after]);
+  }
+  try {
+    assert.deepEqual(names(inferred, authored), [[null, 'Slide 1']]);
+    assert.deepEqual(names(authored, inferred), [['Slide 1', null]]);
+    assert.deepEqual(names(authored, other), [['Slide 1', 'Slide 2']]);
+    for (const doc of [inferred, authored]) {
+      doc.apply({ kind: 'presentation.addSlide', position: 0 });
+      const diff = doc.preview({ view: 'pptx-agent-ast', selector: { scope: 'comparison', limit: 100 } }).pptx;
+      assert.deepEqual(diff.counts, { 'slide-added': 1 });
+      const cold = createPptxDocumentSession(file, doc.serialize());
+      try { assert.deepEqual(names(doc, cold), []) } finally { cold.close() }
+    }
+  } finally { inferred.close(); authored.close(); other.close() }
+});

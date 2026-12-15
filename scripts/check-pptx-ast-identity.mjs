@@ -48,6 +48,10 @@ test('PPTX-A001–A005 keep one live revision and stable identities through nati
     assert.equal(readAgent('slide', { slideId: source.id }).revision, update.revision);
     assert.equal(doc.ast().source, initial.source);
     assert.equal(doc.ast().presentation.slides.find(slide => slide.id === source.id), source);
+    const page = doc.ast().presentation.slides.indexOf(source) + 1;
+    assert.equal(readSlide(doc, source.id).name, 'Slide ' + page);
+    assert.equal(doc.preview().presentation.slides[page - 1].name, 'Slide ' + page);
+    assert.equal(source.name, 'Slide 1');
     assert.deepEqual(readShape(doc, source.id, retiredShapeId), originalDrawing);
   };
   const blank = doc.apply({ kind: 'presentation.addSlide', name: authoredName, position: 0 });
@@ -279,7 +283,13 @@ test('PPTX reserves inactive branch IDs for tables, drawings and media on origin
       }
       const own = reopened.ast().presentation.slides.find(item => item.id === unrelated.id);
       assert.equal(own.elements.find(item => item.id === '8').type, 'table');
-      assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+      // P083 deliberately contains a malformed external URI. There must be
+      // no XML errors and no additional or changed relationship diagnostics.
+      const report = await reopened.validateSchema({});
+      assert.equal(report.invalidParts, 1);
+      assert.deepEqual(report.issues.map(i => [i.code, i.sourcePart, i.relationshipId, i.target, i.origin]), [
+        ['invalid-target-uri', 'package/hall/inspection.xml', 'invalidExampleUri', 'https://example.com/a%Q0', 'inherited'],
+      ]);
     } finally { reopened.close(); }
     save('pptx-36-table-inactive-branch-ids-preserved.pptx', bytes);
   } finally { session.close(); }
@@ -357,4 +367,42 @@ test('PPTX E516/E223 reserve copied inactive group identities before another dra
     } finally { reopened.close(); }
     save('pptx-18-groups-and-table-inactive-ids-preserved.pptx', bytes);
   } finally { session.close(); }
+});
+test('Retired slide IDs accumulate over separate saves without taking ownership of adjacent extensions', async () => {
+  const name = 'pptx-15-section-organization.pptx';
+  const { restorePptxOpaqueMarkup } = await import(moduleUrl('compiler/opaqueMarkup.js'));
+  const part = 'ppt/presentation.xml';
+  const foreign = doc => doc.ast().source.opaqueMarkup.find(record => record.name === 'qa:record' && record.partPath === part);
+  for (const archiveMode of ['incremental', 'full']) {
+    let session = open(name);
+    try {
+      const expected = foreign(session).lexical;
+      const retired = [];
+      for (const slideId of ['258', '261', '260']) {
+        session.apply({ kind: 'presentation.deleteSlide', slideId });
+        session.undo();
+        session.redo();
+        retired.push(slideId);
+        const bytes = session.serialize({ archiveMode });
+        session.close();
+        session = open(name, bytes);
+        assert.deepEqual(new Set(session.ast().retiredIdentities.slides), new Set(retired));
+        assert.equal(foreign(session).lexical, expected);
+        assert.ok(!session.ast().source.opaqueMarkup.some(record => record.name === 'mkIdentity:retired'));
+      }
+      session.apply({ kind: 'document.batch', commands: session.ast().presentation.sections
+        .map(section => ({ kind: 'presentation.deleteSection', sectionId: section.id })) });
+      const bytes = session.serialize({ archiveMode });
+      session.close();
+      session = open(name, bytes);
+      assert.deepEqual(session.ast().presentation.sections, []);
+      assert.equal(foreign(session).lexical, expected);
+      const original = session.readPart(part);
+      const damaged = Buffer.from(original.toString().replace('paper-copy', 'damaged'));
+      assert.throws(() => restorePptxOpaqueMarkup(new Map([[part, damaged]]), new Map([[part, original]]),
+        session.ast().source.opaqueMarkup), /保留扩展/u);
+      session.apply({ kind: 'presentation.addSlide', position: 3 });
+      assert.ok(!retired.includes(session.ast().presentation.slides.at(-1).id));
+    } finally { session.close(); }
+  }
 });

@@ -24,6 +24,8 @@ export type ShapePictureFill = Readonly<{
   dpi?: number;
   rotateWithShape?: boolean;
   sourceBounds?: RelativeRectangle;
+  transparency?: number;
+  layeredOpacity?: boolean;
 }> & PictureFillPlacement;
 
 export const emptyPictureFillBounds = Object.freeze({ l: 0, t: 0, r: 0, b: 0 });
@@ -69,7 +71,11 @@ function tileChoice(value: unknown, allowed: readonly string[], field: string): 
   return choice;
 }
 
-type AssetConsumer = { readonly fill?: { readonly resourceId?: string } | null; readonly children?: readonly AssetConsumer[] };
+type AssetConsumer = {
+  readonly fill?: { readonly resourceId?: string } | null;
+  readonly children?: readonly AssetConsumer[];
+  readonly rows?: readonly { readonly cells: readonly AssetConsumer[] }[];
+};
 type PictureFillAssetSnapshot = {
   readonly pictureFillAssets?: Readonly<Record<string, PictureFillAsset>>;
   readonly presentation: { readonly slides: readonly {
@@ -89,6 +95,7 @@ export function pruneUnusedPictureFillAssets<T extends PictureFillAssetSnapshot>
       const id = element.fill?.resourceId;
       if (id && Object.hasOwn(assets, id)) used.add(id);
       if (element.children) collect(element.children);
+      if (element.rows) for (const row of element.rows) collect(row.cells);
     }
   };
   for (const slide of ast.presentation.slides) {

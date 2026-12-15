@@ -176,7 +176,12 @@ test('PPTX-P014/P065 and PPTX-V005/V006 validate Strict, Transitional and invali
   const loose = open(), exact = open(strict), invalid = open(invalidSchema);
   try {
     const result = await loose.validateSchema({});
-    assert.deepEqual([result.family, result.invalidParts, result.checkedParts], ['transitional', 0, 19]);
+    assert.deepEqual([result.family, result.invalidParts, result.checkedParts], ['transitional', 1, 19]);
+    assert.equal(result.issues[0].part, slideRels);
+    assert.equal(result.issues[0].relationshipId, 'invalidExampleUri');
+    assert.equal(result.issues[0].code, 'invalid-target-uri');
+    assert.equal(result.issues[0].origin, 'inherited');
+    assert.equal(result.verdict, 'invalid');
     const ok = await exact.validateSchema({});
     assert.deepEqual([ok.family, ok.invalidParts, ok.checkedParts], ['strict', 0, 19]);
     const wrong = await invalid.validateSchema({ part: firstSlide });
@@ -368,4 +373,40 @@ test('PPTX-P026: stable shape and time node identifiers after native save and re
     assert.equal(current(reopened).elements.find(item => item.name === 'Checked transfer cue').meta.nodeId, stamp);
     reopened.close();
   } finally { native.close() }
+});
+
+test('PPTX ST-03 X16–20 derive template and slideshow types from the current AST without changing the active file',()=>{
+  for(const [ext,target] of [['potx','pptx'],['ppsx','pptx'],['pptx','potx'],['pptx','ppsx'],['pptm','potm'],['potm','ppsm']]) {
+    const name=ext==='pptx'?plain:'comparison-38-identity.'+ext;
+    const source=load(name);
+    const active=open(name,source);
+    try {
+      const destination='scope-'+ext+'-to-'+target+'.'+target;
+      const copy=writeCase(destination,active.saveAs(destination));
+      assert.deepEqual(changed(source,copy),['[Content_Types].xml']);
+      const derivative=open(destination,copy);
+      try {
+        assert.equal(derivative.ast().source.format,target);
+        assert.deepEqual(derivative.ast().presentation.masters,active.ast().presentation.masters);
+        assert.deepEqual(derivative.ast().presentation.themes,active.ast().presentation.themes);
+      } finally { derivative.close() }
+      assert.equal(active.ast().source.format,ext);
+      assert.deepEqual(Buffer.from(active.serialize()),source);
+      assert.throws(()=>active.saveAs('wrong.ppt'),/Cannot save/u);
+      assert.throws(()=>active.saveAs(ext.endsWith('m')?'wrong.pptx':'wrong.pptm'),/宏/u);
+      if(ext!=='potx') continue;
+      nativeEdit(active,'Embedded artwork and links','Edited unsaved template');
+      const state=active.state();
+      const fresh=open(destination,active.saveAs(destination));
+      try {
+        assert.equal(fresh.ast().source.format,'pptx');
+        assert.equal(shape(fresh).text,'Edited unsaved template');
+      } finally { fresh.close() }
+      assert.deepEqual(active.state(),state);
+      assert.equal(active.undo(),true);
+      assert.deepEqual(Buffer.from(active.serialize()),source);
+    } finally {active.close()}
+  }
+  const protectedFile=open(signed);
+  try {assert.throws(()=>protectedFile.saveAs('unsigned.potx'),/受保护/u)} finally {protectedFile.close()}
 });

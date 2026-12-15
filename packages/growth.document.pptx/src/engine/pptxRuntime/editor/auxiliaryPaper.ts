@@ -6,10 +6,12 @@ type PaperDrawing = Readonly<{
   id: string;
   bounds: PptxPaperBounds;
   transformExplicit: boolean;
+  hidden?: boolean;
   children?: readonly PaperDrawing[];
   placeholder?: Readonly<{ type: string }>;
 }>;
-type PaperMaster = Readonly<{ partPath: string; elements: readonly PaperDrawing[] }>;
+type PaperMaster = Readonly<{ partPath: string; elements: readonly PaperDrawing[];
+  headerFooter?: Readonly<Record<string, boolean>> }>;
 type Notes = Readonly<{
   partPath?: string;
   directElements?: readonly PaperDrawing[];
@@ -25,7 +27,7 @@ type PaperDeck = Readonly<{
 type PaperCommand =
   | Readonly<{ kind: 'presentation.setHandoutPaper'; masterPartPath: string; width: number; height: number }>
   | Readonly<{ kind: 'presentation.setAuxiliaryMasterPlaceholder'; masterPartPath: string; shapeId: string;
-      type?: string; bounds?: PptxPaperBounds }>;
+      type?: string; bounds?: PptxPaperBounds; visible?: boolean }>;
 
 const placeholderTypes = new Set(['title', 'body', 'ctrTitle', 'subTitle', 'dt', 'sldNum', 'ftr', 'hdr', 'obj', 'chart',
   'tbl', 'clipArt', 'dgm', 'media', 'sldImg', 'pic']);
@@ -40,9 +42,31 @@ export function editPptxAuxiliaryPaper(deck: PaperDeck, command: PaperCommand) {
   const { shapeId, type } = command;
   if (type !== undefined && !placeholderTypes.has(type)) throw new TypeError('Invalid PPTX placeholder type');
   const bounds = command.bounds === undefined ? undefined : paperBounds(command.bounds);
-  if (type === undefined && !bounds) throw new TypeError('PPTX placeholder update requires a type or bounds');
+  if (type === undefined && !bounds && command.visible === undefined) throw new TypeError('PPTX placeholder update requires a type or bounds');
   const shape = findPlaceholder(master.elements, shapeId);
   if (!shape?.placeholder) throw new Error('PPTX design placeholder was not found: ' + shapeId);
+  if (command.visible !== undefined) {
+    const role = shape.placeholder.type;
+    const headerFooter = ['hdr', 'ftr', 'dt', 'sldNum'].includes(role);
+    if (typeof command.visible !== 'boolean' || type !== undefined || bounds
+      || (!headerFooter && !(collection === 'notesMasters' && ['sldImg', 'body'].includes(role)))) {
+      throw new TypeError('Invalid PPTX auxiliary master visibility edit');
+    }
+    const before = headerFooter ? master.headerFooter?.[role] !== false : !shape.hidden;
+    if (before === command.visible) return undefined;
+    const nextMaster = headerFooter ? Object.freeze({ ...master, headerFooter: Object.freeze({
+      hdr: true, ftr: true, dt: true, sldNum: true, ...master.headerFooter, [role]: command.visible,
+    }) }) : Object.freeze({ ...master,
+      elements: replacePlaceholder(master.elements, shapeId, { ...shape, hidden: !command.visible }) });
+    const nextMasters = Object.freeze(masters.map(item => item === master ? nextMaster : item));
+    const edit: PptxAuxiliaryPaperEdit = Object.freeze({ kind: 'visibility', partPath: master.partPath, shapeId,
+      ...(headerFooter ? { headerFooter: role } : {}), visible: command.visible });
+    return {
+      edit, presentation: { ...deck, [collection]: nextMasters },
+      nodeId: `pptx:auxiliary-master:${master.partPath}:shape:${shapeId}`,
+      field: 'placeholderVisible', before, after: command.visible,
+    };
+  }
   const newType = type !== shape.placeholder.type ? type : undefined;
   const oldBounds = shape.bounds;
   const newBounds = bounds && (!shape.transformExplicit || bounds.x !== oldBounds.x || bounds.y !== oldBounds.y
@@ -72,7 +96,7 @@ export function editPptxAuxiliaryPaper(deck: PaperDeck, command: PaperCommand) {
 }
 
 function resizePaper(deck: PaperDeck, command: Extract<PaperCommand, { kind: 'presentation.setHandoutPaper' }>) {
-  if (!deck.handoutMasters.some(master => master.partPath === command.masterPartPath)) {
+  if (![...deck.handoutMasters, ...deck.notesMasters].some(master => master.partPath === command.masterPartPath)) {
     throw new Error('PPTX handout master was not found: ' + command.masterPartPath);
   }
   const { width, height } = command;

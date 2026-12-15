@@ -234,7 +234,7 @@ function readChartSourceValues(sheet: ChartSourceSheet, formula: string, expecte
   });
 }
 
-export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChange[]): Uint8Array {
+export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChange[], options: { simpleText?: boolean } = {}): Uint8Array {
   const source = readChartWorkbook(bytes);
   const { entries, workbookPart, workbook, root, namespace } = source;
   if (discoverOoxmlDigitalSignatureParts(entries).length) throw new Error('The chart workbook is digitally signed');
@@ -251,7 +251,7 @@ export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChan
       const isText = typeof change.value === 'string';
       setOoxmlAttribute(cell, ooxmlName('', 't', ''), isText ? 'inlineStr' : 'n');
       const replacement = { ...ooxmlElement(tag(isText ? 'is' : 'v')), children: isText ? [{
-        ...ooxmlElement(tag('t')), children: [value], attributes: [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }],
+        ...ooxmlElement(tag('t')), children: [value], attributes: options.simpleText ? [] : [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }],
       }] : [value] };
       cell.children = cell.children.filter(node => node.kind !== 'element' || !node.name || !['v', 'is'].includes(node.name.localName));
       cell.children.unshift(replacement);

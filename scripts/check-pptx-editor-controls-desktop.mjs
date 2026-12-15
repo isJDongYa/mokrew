@@ -1,4 +1,4 @@
-import { slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -322,7 +322,7 @@ export async function checkPptxEditorControlsDesktop(context) {
   }
   assert.equal((await read()).revision, base.revision);
   await call('Input.insertText', { text: '复核通过' });
-  await key('Enter');
+  await commitSlideText(context);
   await seen(page(1), approvedTitle);
   const committed = await read();
   assert.equal(committed.revision, base.revision + 1);

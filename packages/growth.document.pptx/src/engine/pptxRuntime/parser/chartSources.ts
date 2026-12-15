@@ -1,3 +1,4 @@
+import { readChartSourceExtensions } from './chartLabelExtensions.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PptxChartCache, PptxChartPoint, PptxChartSeriesSources, PptxChartSource } from '../ast/chartSources.js';
 
@@ -53,7 +54,7 @@ function readSource(owner: ChartNode | undefined): PptxChartSource | undefined {
     ...(formatCode ? { formatCode: text(formatCode) } : {}),
     levels: Object.freeze((cacheKind === 'multiLvlStrCache' ? nodes(cache, 'lvl') : [cache]).map(points)),
   });
-  return Object.freeze({ kind, ...(formula ? { formula: text(formula) } : {}), ...(parsed ? { cache: parsed } : {}) });
+  return Object.freeze({ kind, ...readChartSourceExtensions(source), ...(formula ? { formula: text(formula) } : {}), ...(parsed ? { cache: parsed } : {}) });
 }
 
 export function readPptxChartSeriesSources(series: ChartNode, chartNamespace = series.name.namespaceUri): PptxChartSeriesSources {

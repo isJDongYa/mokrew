@@ -24,11 +24,12 @@ import { pptxMasterDesignCommands } from '../ast/masterDesign.js';
 import { SLIDE_SIZE_TYPES } from '../presentation/editorConstants.js';
 import { resizePptxFrames } from './slideSize.js';
 import { editPptxAuxiliaryPaper } from './auxiliaryPaper.js';
-import { capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
+import { pptxSeriesForWorkbookCells, capturePptxChartWorkbookCells, editPptxAstChartSeries, updatePptxNativeChartCache } from './chartSeries.js';
 import { canUsePptxLogScale, isPptxChartAppearanceCommand } from '../ast/chartAppearance.js';
 import { editPptxAstChartAppearance } from './chartAppearance.js';
 import { addPptxAstChart } from './addChart.js';
 import { deletePptxAstSlide, duplicatePptxAstSlide, movePptxAstSlides } from '../ast/slideLifecycle.js';
+import { withModelFieldOfView } from '../ast/model3d.js';
 import { setPptxAstViewProperties } from '../ast/viewProperties.js';
 import {
   allocatePptxPresentationPropertiesPath, DEFAULT_PPTX_PRINT_PROPERTIES, PPTX_HANDOUT_COUNTS,
@@ -37,11 +38,12 @@ import {
 import { editPptxAstShowOrganization } from '../ast/showOrganization.js';
 import { pastePptxAstTableRange } from '../ast/tableRange.js';
 import { paintPptxAstShapeAnimation, pastePptxAstShapes } from './clipboardPaste.js';
-import { paintPptxAstShapeFormat } from './shapeFormatBrush.js';
+import { paintPptxAstShapeFormat, templateAppearance } from './shapeFormatBrush.js';
 import { applyPptxAstSlideTransition } from '../ast/slideTransition.js';
 import { editPptxTransitionMarkup, emptyPptxTransitionMarkup, projectPptxTransitionMarkup,
   validatePptxMorphOption } from '../ast/transitionMarkup.js';
-import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect } from '../presentation/transitionValidation.js';
+import { PPTX_STANDARD_TRANSITION_TYPES, validatePptxTransitionEffect,
+  editablePptxExtensionTransition, patchPptxTransition, validatePptxExtensionTransition } from '../presentation/transitionValidation.js';
 import { editPptxAstImageProperties } from './imageProperties.js';
 import { editPptxDrawing3d } from './drawing3d.js';
 import { diagramEditCommands, editPptxDiagramAst, splitPptxDiagramAst } from './diagram.js';
@@ -52,14 +54,14 @@ import { editPptxAstPictureSources } from './pictureSources.js';
 import { editPptxShapeGeometry, isPptxShapeGeometryEdit } from './shapeAdjustment.js';
 import { importPptxPictureSlides } from './pictureSlideImport.js';
 import { editPptxAstMediaProperties } from '../ast/mediaProperties.js';
-import { editPptxAstAnimation } from './interactiveAnimations.js';
+import { editPptxAstAnimation, withPptxMediaTiming } from './interactiveAnimations.js';
 import { copyPptxTextBodies, editPptxAstTextRange, pptxCellTextRangeCommands, projectPptxCellTextRange } from './textRange.js';
 import { editPptxAstShapeTreeStructure } from '../ast/shapeTreeStructure.js';
 import { arrangePptxAstShapes } from '../ast/shapeArrangement.js';
 import { editPptxAstTableStructure, pptxTableGridDelta, withPptxSlideTable } from '../ast/tableStructure.js';
 import { pptxTableMarginInEmu, validatePptxTableTrackSizes } from '../presentation/tableTracks.js';
 import { editPptxAstLegacyComment } from '../ast/legacyComments.js';
-import { PPTX_DRAWING_ACTION_DEFAULTS, PPTX_RELATIVE_SHAPE_ACTIONS, readPptxActionSetting } from '../ast/drawingAction.js';
+import { PPTX_DRAWING_ACTION_DEFAULTS, PPTX_RELATIVE_SHAPE_ACTIONS, readPptxActionSetting, localPptxFileAction } from '../ast/drawingAction.js';
 import { validateSafePptxHyperlinkTarget } from '../presentation/editorTextTransition.js';
 import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
@@ -112,6 +114,9 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
   if (command.kind === 'presentation.addAttachment') return addPptxAstAttachment(ast, command, options.sourceEntries);
   if (command.kind === 'presentation.setSvgPaint') return editPptxAstIconPaint(ast, command, options.sourceEntries);
+  if (command.kind === 'presentation.insertMath' && command.range !== undefined) {
+    return editPptxAstTextRange(ast, command, options.sourceEntries);
+  }
   const added = addPptxAstDrawing(ast, command, options.sourceEntries);
   if (added) return added;
   const tableStructure = editPptxAstTableStructure(ast, command, options.allocateTableTrack);
@@ -124,8 +129,12 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (imageProperties) return imageProperties;
   const pictureSources = editPptxAstPictureSources(ast, command, options.sourceEntries);
   if (pictureSources) return pictureSources;
-  const mediaProperties = editPptxAstMediaProperties(ast, command);
-  if (mediaProperties) return mediaProperties;
+  const mediaProperties = editPptxAstMediaProperties(ast, command, options.sourceEntries);
+  if (mediaProperties) {
+    return command.kind === 'presentation.setMediaPlayback' && mediaProperties.changed
+      ? withPptxMediaTiming(mediaProperties, command.slideId, command.shapeId, mediaProperties.structuralChanges[0].before)
+      : mediaProperties;
+  }
   if (command.cellId !== undefined && pptxCellTextRangeCommands.has(command.kind)) return setTableCellTextRange(ast, command);
   const text = editPptxAstTextRange(ast, command, options.sourceEntries);
   if (text) return text;
@@ -138,6 +147,9 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   const showOrganization = editPptxAstShowOrganization(ast, command);
   if (showOrganization) return showOrganization;
   if (command.kind === 'presentation.replaceText' || command.kind === 'presentation.replaceTextMatch') return replaceText(ast, command);
+  if (command.kind === 'presentation.setSlideBackground' && (command.masterPartPath !== undefined || command.layoutPartPath !== undefined)) {
+    return editPptxAstMasterDesign(ast, command, options.sourceEntries);
+  }
   if (command.kind === 'presentation.setSlideBackground' || command.kind === 'presentation.setSlideBackgroundImage') {
     return setSlideBackground(ast, command);
   }
@@ -159,8 +171,12 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   if (command.kind === 'presentation.restoreImageSize') {
     const { element } = shapeContext(ast, command.slideId, command.shapeId);
     if (element.type !== 'image' || !element.naturalSize) throw new Error('PPTX image has no available original size');
+    const { x, y, width, height } = element.bounds;
+    const size = element.naturalSize;
+    // DrawingML rotates about the frame centre. Keeping its top-left corner
+    // would shift an already positioned, rotated picture as its size changes.
     return setShapeTransform(ast, { ...command, kind: 'presentation.setShapeTransform',
-      bounds: { ...element.bounds, ...element.naturalSize } });
+      bounds: { ...size, x: Math.round(x + (width-size.width)/2), y: Math.round(y + (height-size.height)/2) } });
   }
   if (command.kind === 'presentation.setShapeStyle') return setShapeStyle(ast, command);
   if (command.kind === 'presentation.setPictureEffect' || command.kind === 'presentation.setShapeEffect') {
@@ -189,7 +205,8 @@ export function applyPptxAstCommand(ast, command, options = {}) {
   }
   if (isPptxChartAppearanceCommand(command.kind)) {
     const target = shapeContext(ast, command.slideId, command.shapeId);
-    const update = editPptxAstChartAppearance(target.element, command);
+    const update = editPptxAstChartAppearance(target.element, command,
+      command.kind === 'presentation.setChartElementFill' ? pptxTableThemeColors(target.slide.theme) : undefined);
     if (!update) return noChange(ast);
     const result = updateChartDrawing(ast, target, update.drawing, update.edit, 'chartAppearance', {
       kind: 'pptx.internal.restore', commandKind: command.kind,
@@ -433,6 +450,10 @@ function setShapeAction(ast, command) {
       if (typeof action.target !== 'string' || !action.target.trim()) throw new TypeError('PPTX shape action target is required');
       validateSafePptxHyperlinkTarget(action.target);
       value.target = action.target;
+    } else if (action.kind === 'file') {
+      value.kind = 'native';
+      value.rawAction = 'ppaction://hlinkfile';
+      value.relationshipTarget = localPptxFileAction(action.target);
     } else if (action.kind === 'slide') {
       const slide = ast.presentation.slides.find(({ id }) => id === action.targetSlideId);
       if (!slide) throw new Error(`PPTX slide was not found: ${action.targetSlideId}`);
@@ -453,19 +474,29 @@ function setShapeAction(ast, command) {
       value.rawAction = `ppaction://hlinkshowjump?jump=${PPTX_RELATIVE_SHAPE_ACTIONS[value.jump]}`;
     } else throw new TypeError('Unsupported PPTX shape action kind');
     if (value.rawAction) value.actionSetting = readPptxActionSetting(value.rawAction);
+    if (action.soundResourceId === null) delete value.sound;
+    else if (action.soundResourceId !== undefined) {
+      // Reuse only a WAV cue already bound to this slide by the reader.
+      // The caller cannot introduce an arbitrary OPC relationship.
+      const cue = target.slide.elements.flatMap(e=>[e.clickAction?.sound,e.hoverAction?.sound])
+        .find(s=>s?.resourceId && s.resourceId===action.soundResourceId && s.relationshipId);
+      if (!cue) throw new TypeError('The selected sound is unavailable on this slide');
+      value.sound = cue;
+    }
     if (action.tooltip === null) delete value.tooltip;
     else if (action.tooltip !== undefined) {
       if (typeof action.tooltip !== 'string' || action.tooltip.length > 255) throw new TypeError('Invalid PPTX action tooltip');
       value.tooltip = action.tooltip;
     }
-    if (previous?.kind === value.kind && previous.target === value.target && previous.relationshipId) {
+    if (previous?.kind === value.kind && previous.target === value.target && previous.relationshipTarget === value.relationshipTarget
+      && previous.rawAction === value.rawAction && previous.relationshipId) {
       value.relationshipId = previous.relationshipId;
       value.relationshipType = previous.relationshipType;
       value.relationshipTargetMode = previous.relationshipTargetMode;
     }
     Object.freeze(value);
   }
-  if (!previous && !value || previous && value && ['kind', 'target', 'jump', 'tooltip', 'rawAction'].every(key => previous[key] === value[key])) return noChange(ast);
+  if (!previous && !value || previous && value && ['kind', 'target', 'jump', 'tooltip', 'rawAction', 'relationshipTarget', 'sound'].every(key => previous[key] === value[key])) return noChange(ast);
   const previousSlide = ast.presentation.slides.find(slide => slide.partPath === previous?.target);
   return changeShapeProperties(ast, target, { [field]: value }, {
     ...command,
@@ -527,13 +558,13 @@ function setDiagram(ast, command, sourceEntries) {
 function splitDiagram(ast, command, sourceEntries) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
   if (target.element.type !== 'diagram') throw new Error('Selected object is not a native PPTX diagram');
-  const { group, nodeIds, textBoxes, edit } = splitPptxDiagramAst(ast, target.slide, target.element, sourceEntries);
+  const { group, nodeIds, textBoxes, edit } = splitPptxDiagramAst(ast, target.slide, target.element, sourceEntries, command.target);
   const elements = updateElement(target.slide.elements, group.id, () => group);
   const directElements = target.slide.directElements && updateElement(target.slide.directElements, group.id, () => group);
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements, directElements });
   const result = rootChange(ast, {
     nodeId: target.nodeId,
-    structuralChange: { kind: 'replace', nodeId: target.nodeId, property: 'drawingType', after: 'group' },
+    structuralChange: { kind: 'replace', nodeId: target.nodeId, property: 'drawingType', after: group.type },
     inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
     presentation: { ...ast.presentation, slides },
   });
@@ -550,6 +581,26 @@ function splitDiagram(ast, command, sourceEntries) {
 
 function setObject3d(ast, command) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
+  if (command.aspect === 'modelCamera') {
+    const { slide, element, nodeId } = target;
+    if (element.locks?.noSelect || element.locks?.noRot) throw new Error('PPTX model camera is locked');
+    const models = slide.models3d ?? [];
+    const paired = models.filter(model => model.drawingId === element.id && model.pairedDrawing);
+    if (paired.length !== 1 || element.type !== 'image') throw new Error('Missing or ambiguous PPTX model frame');
+    const source = paired[0];
+    const updated = withModelFieldOfView(source, command.settings);
+    if (updated === source) return noChange(ast);
+    const models3d = Object.freeze(models.map(model => model === source ? updated : model));
+    const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...slide, models3d, meta:dirtyNodeMeta(slide.meta) });
+    const result = rootChange(ast, {
+      nodeId, dirtyFields:['modelCamera'],
+      structuralChange: { kind:'property', nodeId, property:'modelCamera',
+        before:source.display.camera, after:updated.display.camera },
+      inverse: { kind:'pptx.internal.restore', commandKind:command.kind },
+      presentation: { ...ast.presentation, slides },
+    });
+    return Object.freeze({ ...result, reportChangedParts:true });
+  }
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const patch = editPptxDrawing3d(target.element, profile, target.slide.theme, command);
   if (!patch) return noChange(ast);
@@ -797,12 +848,20 @@ function setTablePaint(ast, command) {
     slots = new Map(pptxTablePaintRegion(element.rows.map(row => row.cells), cell.row, cell.column)
       .map(slot => [element.rows[slot.row].cells[slot.column].id, slot]));
   }
+  let image;
   if (!clear) {
-    paint = normalizePptxTablePaint(command, pptxTableThemeColors(target.slide.theme));
     const cell = findTableCell(element, command.cellId);
     if (!cell) throw new Error(`PPTX table cell was not found: ${command.cellId}`);
+    if (command.fill?.kind === 'image') {
+      const key = [target.slide.id, element.id, cell.row, cell.column].join('-');
+      image = stagePptxPictureFill(ast, target.slide, cell.fill?.kind === 'image' ? cell.fill : undefined, command.fill, {
+        placement:normalizePictureFillPlacement(command.fill), partStem:'mokrew-table-' + key,
+        relationshipStem:'rIdMokrewTable' + key + '-' + ast.tableEdits.length,
+      });
+    }
+    paint = normalizePptxTablePaint(command, pptxTableThemeColors(target.slide.theme), image?.fill);
     slots = new Map(pptxTablePaintRegion(element.rows.map(row => row.cells), cell.row, cell.column, paint.border?.target,
-      command.borderSegment === true, element.rightToLeft === true)
+      command.borderSegment === true, element.rightToLeft === true, paint.border?.range)
       .map(slot => [element.rows[slot.row].cells[slot.column].id, slot]));
   }
   const same = (prior, next) => prior === next || prior && next && Object.keys(prior).length === Object.keys(next).length
@@ -844,15 +903,21 @@ function setTablePaint(ast, command) {
   if (!dirtyCells.length) return noChange(ast);
   const next = Object.freeze({ ...element, rows: Object.freeze(rows), meta: dirtyNodeMeta(element.meta) });
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, withPptxSlideTable(target.slide, next));
-  const result = rootChange(ast, {
+  const path = image?.fill.partPath;
+  const staged = image?.asset ? {
+    ...ast, pictureFillAssets:Object.freeze({ ...ast.pictureFillAssets,[path]:image.asset }),
+    resourcePaths:Object.freeze([...new Set([...ast.resourcePaths,path])].sort()),
+    resourceMimeTypes:Object.freeze({ ...ast.resourceMimeTypes,[path]:image.asset.mimeType }),
+  } : ast;
+  const result = rootChange(staged, {
     nodeId: target.nodeId,
     dirtyFields: ['tablePaint'],
     structuralChange: { kind: 'property', nodeId: target.nodeId, property: 'tablePaint', cells: Object.freeze(dirtyCells) },
     inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
     presentation: { ...ast.presentation, slides },
   });
-  return appendTableEdit(result, { kind: 'writeTableCellPaint', slideId: target.slide.id, shapeId: element.id,
-    cellPatches: Object.freeze(cellPatches),
+  return appendTableEdit(image ? { ...result, reportChangedParts:true } : result, { kind: 'writeTableCellPaint', slideId: target.slide.id, shapeId: element.id,
+    cellPatches: Object.freeze(cellPatches), ...(image?.asset ? { imageAsset:image.asset } : {}),
   });
 }
 
@@ -956,22 +1021,20 @@ function setTableTrackSizes(ast, command) {
 function setEmbeddedWorkbookCells(ast, command) {
   const { element, slide, nodeId, slideIndex } = shapeContext(ast, command.slideId, command.shapeId);
   const { embeddedObject: object, workbookAst: book } = element;
-  if (element.type !== 'embedded-object' || !book || !object?.editableWorkbook || element.locks?.noSelect
-      || !slide.elements.includes(element)) throw new Error('No editable embedded workbook on this drawing');
+  const chart = element.type === 'chart' && element.sourceWorkbook?.kind === 'embedded' && element.editableData;
+  if (!book || book.signed || (!chart && !(element.type === 'embedded-object' && object?.editableWorkbook))
+      || element.locks?.noSelect || !slide.elements.includes(element)) {
+    throw new Error('No editable embedded workbook on this drawing');
+  }
   if (!Array.isArray(command.changes) || !command.changes.length || command.changes.length > 256)
     throw new RangeError('An embedded workbook edit requires 1 to 256 cells');
-  const part = object.sourcePartPath;
-  const prior = ast.embeddedWorkbookEdits?.[part];
-  const owner = slide.partPath;
-  const uses = elements => elements.reduce((count, other) => count + Number(other.embeddedObject?.sourcePartPath === part)
-    + (other.children ? uses(other.children) : 0), 0);
-  if (ast.presentation.slides.reduce((n, page) => n + uses(page.elements), 0) !== 1)
+  const part = chart ? element.sourceWorkbook.partPath : object.sourcePartPath;
+  const uses = elements => elements.reduce((count, other) => count + Number(other.embeddedObject?.sourcePartPath === part
+    || other.sourceWorkbook?.partPath === part) + (other.children ? uses(other.children) : 0), 0);
+  const owners = ast.source.relationshipSets.flatMap(set => set.relationships).filter(link => link.resolvedTarget === part);
+  if (owners.length > 1 || ast.presentation.slides.reduce((n, page) => n + uses(page.elements), 0) !== 1) {
     throw new Error('Cannot update a workbook shared by several frames');
-  const links = ast.source.relationshipSets.find(set => set.sourcePart === owner)?.relationships ?? [];
-  const poster = object.fallback;
-  const relation = links.find(r => r.id === poster.relationshipId && r.resolvedTarget === (prior?.originalPreview ?? poster.resourceId));
-  if (!relation || !links.some(r => r.id === object.relationshipId && r.resolvedTarget === part))
-    throw new Error('The embedded workbook owner changed');
+  }
   const values = Object.create(null);
   for (const { sheet, cell, expected, value } of command.changes) {
     const source = book.sheets.find(s => s.name === sheet);
@@ -984,6 +1047,17 @@ function setEmbeddedWorkbookCells(ast, command) {
     if (old.value !== expected || key in values) throw new Error('Stale or duplicate embedded workbook cell');
     values[key] = value;
   }
+  if (chart) {
+    return setChartData(ast, { kind: 'presentation.setChartData', slideId: slide.id, shapeId: element.id,
+      ...pptxSeriesForWorkbookCells(element, values) });
+  }
+  const prior = ast.embeddedWorkbookEdits?.[part];
+  const owner = slide.partPath;
+  const links = ast.source.relationshipSets.find(set => set.sourcePart === owner)?.relationships ?? [];
+  const poster = object.fallback;
+  const relation = links.find(r => r.id === poster.relationshipId && r.resolvedTarget === (prior?.originalPreview ?? poster.resourceId));
+  if (!relation || !links.some(r => r.id === object.relationshipId && r.resolvedTarget === part))
+    throw new Error('The embedded workbook owner changed');
   const child = editChartWorkbookAst(book, values);
   if (!child.changes.length) return noChange(ast);
   let preview = poster.resourceId;
@@ -1029,9 +1103,16 @@ function setChartData(ast, command) {
   if (target.element.editableData === false) throw new Error('PPTX chart requires an editable workbook inside the presentation');
   if (command.title !== undefined && typeof command.title !== 'string') throw new TypeError('PPTX chart title must be text');
   command = { ...command, series: validateChartSeries(command.series) };
+  const xy = ['scatter','bubble'].includes(target.element.chartType);
+  for (const item of command.series) {
+    if (xy && item.categories || !xy && item.xValues || item.bubbleSizes && target.element.chartType !== 'bubble') {
+      throw new TypeError('PPTX chart series field does not match the plot type');
+    }
+  }
   const previousByIndex = new Map(target.element.series.map((series) => [series.index, series]));
   if (target.element.sourceWorkbook?.kind === 'embedded') {
-    const fields = [['name', 'nameFormula'], ['categories', 'categoryFormula'], ['values', 'valueFormula']];
+    const fields = [['name', 'nameFormula'], [xy ? 'xValues' : 'categories', 'categoryFormula'],
+      ['values', 'valueFormula'], ['bubbleSizes', 'bubbleFormula']];
     const sources = new Map();
     for (const item of command.series) {
       const previous = previousByIndex.get(item.index);
@@ -1065,6 +1146,9 @@ function setChartData(ast, command) {
       ...(item.name === undefined ? {} : { name: item.name }),
       ...(item.categories === undefined ? {} : { categories: Object.freeze([...item.categories]) }),
       ...(item.values === undefined ? {} : { values: Object.freeze([...item.values]) }),
+      ...(item.xValues === undefined ? {} : { xValues: Object.freeze([...item.xValues]) }),
+      ...(item.bubbleSizes === undefined ? {} : { bubbleSizes: Object.freeze([...item.bubbleSizes]) }),
+      ...(item.xValues === undefined ? {} : { categories: Object.freeze(item.xValues.map(String)) }),
       ...(previous.sources ? { sources: updatePptxNativeChartCache(previous, item) } : {}),
     });
   }
@@ -1097,6 +1181,8 @@ function setChartData(ast, command) {
       ...item,
       ...(item.categories === undefined ? {} : { categories: Object.freeze([...item.categories]) }),
       ...(item.values === undefined ? {} : { values: Object.freeze([...item.values]) }),
+      ...(item.xValues === undefined ? {} : { xValues: Object.freeze([...item.xValues]) }),
+      ...(item.bubbleSizes === undefined ? {} : { bubbleSizes: Object.freeze([...item.bubbleSizes]) }),
     }))),
   });
   const inverseSeries = Object.freeze(command.series.map((item) => {
@@ -1106,6 +1192,8 @@ function setChartData(ast, command) {
       ...(item.name === undefined ? {} : { name: previous.name }),
       ...(item.categories === undefined ? {} : { categories: previous.categories }),
       ...(item.values === undefined ? {} : { values: previous.values }),
+      ...(item.xValues === undefined ? {} : { xValues: previous.xValues }),
+      ...(item.bubbleSizes === undefined ? {} : { bubbleSizes: previous.bubbleSizes }),
     });
   }));
   return updateChartDrawing(ast, target, drawing, edit, 'chartData', {
@@ -1172,7 +1260,13 @@ function setShapeTransform(ast, command) {
       nextBounds = { ...bounds, [property]: command.value };
       if ((property === 'width' || property === 'height') && (locks?.noChangeAspect ?? (type === 'image'))) {
         const linked = property === 'width' ? 'height' : 'width';
-        nextBounds[linked] = Math.max(1, Math.round(bounds[linked] * command.value / bounds[property]));
+        // An axis-aligned line has a real zero extent. A locked resize must
+        // keep that axis zero instead of turning the line into a diagonal.
+        if (flatLine && bounds[property] === 0) {
+          if (command.value !== 0) throw new Error('PPTX aspect-ratio change is locked for this line (noChangeAspect)');
+        } else {
+          nextBounds[linked] = flatLine && bounds[linked] === 0 ? 0 : Math.max(1, Math.round(bounds[linked] * command.value / bounds[property]));
+        }
       }
     }
   }
@@ -1229,16 +1323,19 @@ function assertShapeTransformUnlocked(shape, previous, next) {
 function setDrawingEffect(ast, command) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
   const picture = command.kind === 'presentation.setPictureEffect';
-  if (picture ? target.element.type !== 'image' : target.element.type !== 'shape') {
+  const table = !picture && target.element.type === 'table';
+  if (picture ? target.element.type !== 'image' : !table && target.element.type !== 'shape') {
     throw new TypeError(picture ? 'PPTX picture effects require a still picture' : 'PPTX shape effects require a drawing shape');
   }
   if (target.element.locks?.noSelect === true) throw new Error('PPTX drawing effects are locked (noSelect)');
-  if (!(picture ? target.element.canEditPictureEffects : target.element.canEditShapeEffects)) {
+  if (!(table ? !target.element.tableEffectGraph : picture ? target.element.canEditPictureEffects : target.element.canEditShapeEffects)) {
     throw new Error('PPTX drawing object has a complex effect container');
   }
   const { effect } = command;
   if (!isPptxDrawingEffect(effect)) throw new TypeError('Unsupported PPTX drawing effect');
-  const previous = target.element.effects ?? [];
+  if (table && !['outerShdw','reflection'].includes(effect)) throw new Error('Unsupported PPTX table effect');
+  const field = table ? 'tableEffects' : 'effects';
+  const previous = target.element[field] ?? [];
   if (previous.filter(item => item.type === effect).length > 1) throw new Error('PPTX drawing object contains duplicate effects');
   const source = command.settings === null ? null : normalizePptxDrawingEffect(effect, command.settings);
   const value = source && pptxDrawingEffectAppearance(effect, source);
@@ -1256,18 +1353,18 @@ function setDrawingEffect(ast, command) {
   }
   const next = Object.freeze(effects);
   const elements = updateElement(target.slide.elements, target.element.id, element => Object.freeze({
-    ...element, effects: next, meta: dirtyNodeMeta(element.meta),
+    ...element, [field]: table && !next.length ? undefined : next, meta: dirtyNodeMeta(element.meta),
   }));
   const slides = replaceSlide(ast.presentation.slides, target.slideIndex, { ...target.slide, elements });
   const result = rootChange(ast, {
     nodeId: target.nodeId,
-    dirtyFields: ['effects'],
-    structuralChange: { kind: 'property', nodeId: target.nodeId, property: 'effects', before: previous, after: next },
+    dirtyFields: [field],
+    structuralChange: { kind: 'property', nodeId: target.nodeId, property: field, before: previous, after: next },
     inverse: { kind: 'pptx.internal.restore', commandKind: command.kind },
     presentation: { ...ast.presentation, slides },
   });
   const writeback = Object.freeze({ kind: command.kind, slideId: target.slide.id, shapeId: target.element.id,
-    effect, source: source && Object.freeze({ attrs: Object.freeze(source.attrs),
+    ...(table ? { table:true } : {}), effect, source: source && Object.freeze({ attrs: Object.freeze(source.attrs),
       ...(source.color ? { color: Object.freeze(source.color) } : {}) }),
   });
   return Object.freeze({
@@ -1277,7 +1374,51 @@ function setDrawingEffect(ast, command) {
   });
 }
 
+function resetShapeStyle(ast, command) {
+  if (!['line','fill','theme'].includes(command.reset) ||
+    command.line !== undefined || command.fill !== undefined || command.gradientStop !== undefined) {
+    throw new TypeError('Choose just one shape style reset: line, fill or theme');
+  }
+  const {slide,slideIndex,nodeId,element} = shapeContext(ast, command.slideId, command.shapeId);
+  const source = element.styleInheritance;
+  const reset = command.reset;
+  const theme = reset === 'theme';
+  if (theme && !source) return noChange(ast);
+  if (!['shape','connector','group','image','video','audio'].includes(element.type)
+      || (reset === 'fill' && !['shape','group'].includes(element.type))
+      || (reset === 'line' && element.type === 'group')) throw new Error('Drawing cannot reset this shape style');
+  const template = templateAppearance(ast,element.placeholderSources);
+  const pending = new Set(ast.dirtyFields[nodeId] ?? []);
+  const changes = {}, direct = {};
+  const inherited = theme ? undefined : source;
+  for (const property of ['fill','line','effects']) {
+    const key = property[0].toUpperCase()+property.slice(1);
+    if (theme) {
+      if (pending.has(property) || property === 'fill' && pending.has('pictureFill')
+          || source['local'+key] && !pending.has('reset'+key)) continue;
+    } else if (reset !== property) continue;
+    direct[property] = inherited?.[property] ?? (property === 'effects' ? Object.freeze([]) : undefined);
+    changes[property] = inherited?.[property] ?? template[property] ?? direct[property];
+  }
+  if (theme) changes.styleInheritance = direct.styleInheritance = undefined;
+  else {
+    pending.delete(reset);
+    if (reset === 'fill') for (const field of ['pictureFill','pictureFillPlacement']) pending.delete(field);
+  }
+  const next = {...slide,
+    elements:updateElement(slide.elements,element.id,item=>Object.freeze({...item,...changes,meta:dirtyNodeMeta(item.meta)})),
+    directElements:slide.directElements && updateElement(slide.directElements,element.id,item=>Object.freeze({...item,...direct})),
+  };
+  return rootChange({...ast,dirtyFields:Object.freeze({...ast.dirtyFields,[nodeId]:Object.freeze([...pending])})}, {
+    nodeId, dirtyFields:['reset'+reset[0].toUpperCase()+reset.slice(1)],
+    structuralChange:{kind:'property',nodeId,property:'style',reset},
+    inverse:{kind:'pptx.internal.restore',commandKind:command.kind},
+    presentation:{...ast.presentation,slides:replaceSlide(ast.presentation.slides,slideIndex,next)},
+  });
+}
+
 function setShapeStyle(ast, command) {
+  if (command.reset !== undefined) return resetShapeStyle(ast, command);
   if (command.fill === undefined && command.line === undefined && command.gradientStop === undefined) throw new TypeError('fill or line is required');
   const target = shapeContext(ast, command.slideId, command.shapeId);
   if (command.gradientStop !== undefined) {
@@ -1311,9 +1452,37 @@ function setShapeStyle(ast, command) {
   }
   if (command.line !== undefined) {
     const line = { ...target.element.line, ...command.line };
-    if (command.line?.color !== undefined) {
+    if (command.line?.noFill === true) {
+      // A hidden outline overrides inherited theme paint. Passing null
+      // still removes the direct outline so the inherited one can show.
+      line.kind = 'none';
+      for (const key of ['noFill','scheme','color','transparency','colorSource','schemeTransforms','stops','angle','path']) delete line[key];
+    } else if (command.line?.color !== undefined) {
+      line.kind = 'solid';
       if (!('scheme' in command.line)) delete line.scheme;
       if (!('schemeTransforms' in command.line)) delete line.schemeTransforms;
+    }
+    if (command.line?.dash !== undefined) delete line.dashPattern;
+    if (command.line?.join !== undefined) {
+      if (!['round','bevel','miter'].includes(line.join)) throw new RangeError('Unknown DrawingML line join');
+      if (line.join === 'miter') line.miterLimit ??= 800;
+      else delete line.miterLimit;
+    }
+    if (target.element.type === 'image') {
+      line.alignment ??= 'ctr';
+      line.width ??= 0;
+    }
+    for (const key of ['headEnd','tailEnd']) if (command.line?.[key] !== undefined) {
+      if (target.element.type !== 'connector' && !isStraightDrawingLinePreset(target.element.geometry?.preset)) {
+        throw new Error('Arrowheads require an open line or connector');
+      }
+      if (target.element.locks?.noChangeArrowheads) throw new Error('Arrowheads are locked (noChangeArrowheads)');
+      const end = { type:'none', width:'med', length:'med', ...target.element.line?.[key], ...command.line[key] };
+      if (!['none','triangle','stealth','diamond','oval','arrow'].includes(end.type) ||
+          !['sm','med','lg'].includes(end.width) || !['sm','med','lg'].includes(end.length)) {
+        throw new RangeError('Unknown DrawingML arrowhead or size');
+      }
+      line[key] = Object.freeze(end);
     }
     changes.line = command.line === null || command.line.kind === 'none'
       ? null : freezeStyleValue(line);
@@ -1454,7 +1623,7 @@ function setSlideTransition(ast, command) {
   const slide = ast.presentation.slides[slideIndex];
   const previous = slide.transition;
   const options = command.patch && command.transition
-    ? Object.fromEntries(Object.entries({ type: 'none', ...previous, ...command.transition }).filter(([, value]) => value !== null))
+    ? patchPptxTransition(previous, command.transition)
     : command.transition;
   const desired = command.transition === null
     ? undefined
@@ -1465,8 +1634,10 @@ function setSlideTransition(ast, command) {
     });
   validatePptxMorphOption(desired);
   if (desired) {
-    const native = slide.transitionMarkup?.containers.length && previous?.type === desired.type;
-    if (PPTX_STANDARD_TRANSITION_TYPES.includes(desired.type) || desired.type !== 'morph' && !native) {
+    validatePptxExtensionTransition(desired);
+    const native = slide.transitionMarkup?.containers.length && previous?.type === desired.type
+      && previous?.preset === desired.preset && previous?.invX === desired.invX && previous?.invY === desired.invY;
+    if (PPTX_STANDARD_TRANSITION_TYPES.includes(desired.type) || !editablePptxExtensionTransition(desired) && !native) {
       validatePptxTransitionEffect(desired);
     }
     if (desired.speed !== undefined && !['slow', 'med', 'fast'].includes(desired.speed)) {
@@ -1475,8 +1646,9 @@ function setSlideTransition(ast, command) {
     if (desired.advanceOnClick !== undefined && typeof desired.advanceOnClick !== 'boolean') {
       throw new TypeError('PPTX transition.advanceOnClick must be a boolean');
     }
-    if (desired.advanceAfterMs !== undefined && (!Number.isSafeInteger(desired.advanceAfterMs) || desired.advanceAfterMs < 0)) {
-      throw new TypeError('PPTX transition.advanceAfterMs must be a non-negative integer');
+    if (desired.advanceAfterMs !== undefined && (!Number.isSafeInteger(desired.advanceAfterMs)
+      || desired.advanceAfterMs < 0 || desired.advanceAfterMs > 0xFFFFFFFF)) {
+      throw new TypeError('PPTX transition.advanceAfterMs must be a non-negative integer within unsignedInt');
     }
     if (desired.durationMs !== undefined && (!Number.isFinite(desired.durationMs)
       || desired.durationMs < 0 || desired.durationMs > Number.MAX_SAFE_INTEGER)) {
@@ -1596,6 +1768,10 @@ function setPrintProperties(ast, command) {
       fields.push(field);
     }
   };
+  if (values.handoutOrder !== undefined) {
+    if (values.handoutOrder !== 'row' && values.handoutOrder !== 'column') throw new TypeError('Invalid PPTX handout order');
+    update('handoutOrder', values.handoutOrder);
+  }
   if (values.printWhat !== undefined) {
     if (!printOutputs.has(values.printWhat)) throw new TypeError('Invalid PPTX print output selection');
     update('printWhat', values.printWhat);
@@ -1615,7 +1791,7 @@ function setPrintProperties(ast, command) {
   const partPath = ast.source.presentationPropertiesPart ?? allocatePptxPresentationPropertiesPath(
     presentation.partPath, ast.source.parts.map(part => part.partPath),
   );
-  const handoutMasters = fields.includes('printWhat') ? Object.freeze(presentation.handoutMasters.map(master =>
+  const handoutMasters = fields.includes('printWhat') || fields.includes('handoutOrder') ? Object.freeze(presentation.handoutMasters.map(master =>
     Object.freeze({ ...master, printLayout: pptxHandoutPrintLayout(printProperties, partPath) }))) : presentation.handoutMasters;
   const edit = rootChange(ast, {
     nodeId: PPTX_PRINT_PROPERTIES_NODE,

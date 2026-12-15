@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
-import { opcPartComparisonKey } from '@mokrew/document/opc/opc/package';
+import { packItemKey } from '@mokrew/document/opc/opc/package';
 import { posix } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
@@ -71,8 +71,8 @@ export function preparePptxTextPictures(ast, slide, sourcePart, resourceEntries,
   }
   return {
     prepared, assets, entries, relationshipMap: relationships,
-    contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map(
-      Object.entries(overrides).map(([part, mime]) => [opcPartComparisonKey(part.slice(1)), mime])) },
+    contentTypes: { ...ast.source.contentTypes, packIri: true, overrides, overrideKeys: new Map(
+      Object.entries(overrides).map(([part, mime]) => [packItemKey(part.slice(1)), mime])) },
   };
 }
 

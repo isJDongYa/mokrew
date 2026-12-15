@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { MAIN_CONTENT_TYPES } from '../ast/packageIdentity.js';
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/package.mjs
 import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
@@ -21,15 +22,6 @@ import {
 
 export const PPTX_TRANSITIONAL_RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 export const PPTX_STRICT_RELATIONSHIPS = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
-
-const MAIN_CONTENT_TYPES = Object.freeze({
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml': 'pptx',
-  'application/vnd.openxmlformats-officedocument.presentationml.template.main+xml': 'potx',
-  'application/vnd.openxmlformats-officedocument.presentationml.slideshow.main+xml': 'ppsx',
-  'application/vnd.ms-powerpoint.presentation.macroEnabled.main+xml': 'pptm',
-  'application/vnd.ms-powerpoint.template.macroEnabled.main+xml': 'potm',
-  'application/vnd.ms-powerpoint.slideshow.macroEnabled.main+xml': 'ppsm',
-});
 
 const TRANSITIONAL_PROFILE = Object.freeze({
   conformance: 'transitional',
@@ -61,7 +53,7 @@ export function resolvePptxPresentationPart(entries, packageModel) {
 }
 
 export function inspectPptxPackage(entries) {
-  const packageModel = parseOoxmlPackageModel(entries);
+  const packageModel = parseOoxmlPackageModel(entries, { allowUnnamedCustomProperties: true, packIri: true });
   const presentationPart = resolvePptxPresentationPart(entries, packageModel);
   const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, presentationPart);
   const presentationDocument = parsePart(entries, presentationPart);
@@ -333,7 +325,8 @@ function declaredPresentationPart({
   const matches = relationships.filter(({ id: candidate }) => candidate === relationshipId);
   if (matches.length !== 1) throw new PptxParseError({
     code: 'broken-relationship',
-    message: `PPTX ${label} relationship is missing or duplicated: ${relationshipId}`,
+    message: `PPTX ${label} relationship is missing or duplicated: ${relationshipId}`
+      + (expectedKind === 'slide' ? ` (slide ${index + 1}, id ${id})` : ''),
     location: { partPath: sourcePart, relationshipId },
   });
   const relationship = matches[0];
@@ -341,7 +334,8 @@ function declaredPresentationPart({
   if (relationship.type !== expectedType) {
     throw new Error(`PPTX ${label} relationship type is invalid: ${relationship.type}`);
   }
-  const partPath = requiredInternalPart(entries, relationship, label, sourcePart);
+  const detail = expectedKind === 'slide' ? ` (slide ${index + 1}, id ${id}, ${relationshipId})` : '';
+  const partPath = requiredInternalPart(entries, relationship, label, sourcePart, detail);
   const raw = assertPartRoot(entries, partPath, rootLocalName, profile.presentationml);
   return Object.freeze({ id, relationshipId, partPath, ...(expectedKind === 'slide'
     ? { retiredShapeIds: readPptxRetiredIds(raw, 1, PPTX_MAX_SHAPE_ID) } : {}) });
@@ -396,12 +390,12 @@ function assertRelationshipFamily(relationships, profile, sourcePart) {
   }
 }
 
-function requiredInternalPart(entries, relationship, label, sourcePart) {
+function requiredInternalPart(entries, relationship, label, sourcePart, detail = '') {
   if (relationship.targetMode !== 'Internal') throw new Error(`PPTX ${label} relationship must be internal`);
   if (!entries.has(relationship.resolvedTarget)) {
     throw new PptxParseError({
       code: 'broken-relationship',
-      message: `PPTX ${label} relationship target is missing: ${relationship.resolvedTarget}`,
+      message: `PPTX ${label} relationship target is missing: ${relationship.resolvedTarget}${detail}`,
       location: { partPath: sourcePart, relationshipId: relationship.id, target: relationship.target },
     });
   }

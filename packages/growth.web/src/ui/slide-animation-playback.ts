@@ -1,4 +1,6 @@
-import { pptxEffectTimeline, pptxEffectDuration } from '@mokrew/document/drawing/pptx-timeline';
+import { motionAxes, parseMotionPath } from './slide-motion-coordinates.js';
+import { animateCounter,effectFrames,emphasize,revealEffect } from './slide-effect-frames.js';
+import { pptxEffectPlayback, pptxEffectPreset, pptxEffectTimeline, pptxEffectDuration, pptxLetterUnits } from '@mokrew/document/drawing/pptx-timeline';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { transitionStart } from './slide-transition-player.js';
@@ -52,17 +54,46 @@ export const slideEffectDuration = pptxEffectDuration;
 
 export function supportedSlideEffect(effect: Fields): boolean {
   return ['entr', 'exit'].includes(stringValue(effect.presetClass))
-    || effect.presetClass === 'emph' && /^#[0-9a-f]{6}$/iu.test(stringValue(effect.color))
+    || effect.presetClass === 'emph' && pptxEffectPlayback(effect)==='direct'
     || effect.presetClass === 'path' && Boolean(effect.motionPath);
 }
 
-export function slideAnimationTargets(node: HTMLElement, effect: Fields): { targets: HTMLElement[]; byParagraph: boolean } {
+function textAnimationUnits(paragraphs:HTMLElement[],signal:AbortSignal) {
+  const targets:HTMLElement[]=[];
+  for(const paragraph of paragraphs)for(const segment of paragraph.children) {
+    if(segment.classList.contains('slide-paragraph-marker'))continue;
+    const existing=segment.querySelectorAll<HTMLElement>(':scope > [data-animation-glyph]');
+    if(existing.length) {targets.push(...existing);continue}
+    const original=segment.firstChild;
+    if(!original || original.nodeType!==Node.TEXT_NODE || original.nextSibling)continue;
+    const spans=pptxLetterUnits(original.textContent??'').map(text=>{
+      const span=segment.ownerDocument.createElement('span');
+      span.dataset.animationGlyph='';
+      span.textContent=text;
+      return span;
+    });
+    if(!spans.length)continue;
+    segment.replaceChildren(...spans);
+    targets.push(...spans);
+    signal.addEventListener('abort',()=>{
+      if(segment.firstChild===spans[0])segment.replaceChildren(original);
+    },{once:true});
+  }
+  return targets;
+}
+export function slideAnimationTargets(node: HTMLElement, effect: Fields,signal:AbortSignal) {
   const paragraphs = [...node.querySelectorAll<HTMLElement>(':scope > .slide-text-box .slide-text-paragraph')];
+  if(typeof effect.textIntervalMs==='number' && effect.presetClass==='entr') {
+    const lines=typeof effect.paragraphStart==='number'
+      ? paragraphs.slice(effect.paragraphStart,numeric(effect.paragraphEnd??effect.paragraphStart)+1):paragraphs;
+    const letters=textAnimationUnits(lines,signal);
+    if(letters.length)return {targets:letters,byParagraph:false,interval:effect.textIntervalMs};
+  }
   const byParagraph = effect.paragraphBuild === 'p' && effect.presetClass === 'entr';
   const targets = typeof effect.paragraphStart === 'number'
     ? paragraphs.slice(effect.paragraphStart, numeric(effect.paragraphEnd ?? effect.paragraphStart) + 1)
     : byParagraph ? paragraphs : [node];
-  return { targets, byParagraph };
+  return { targets, byParagraph, interval:0 };
 }
 
 export function slideAnimationTimeline(effects: Fields[], length: (effect: Fields) => number = slideEffectDuration) {
@@ -77,35 +108,45 @@ export function playSlideEffect(node: HTMLElement, surface: HTMLElement, effect:
   const options: KeyframeAnimationOptions = {
     duration, delay, iterations: iterations * (effect.autoReverse === true ? 2 : 1),
     direction: effect.autoReverse === true ? 'alternate' : 'normal',
-    easing: animationEasing(effect), fill: mode === 'preview' ? 'none' : 'forwards',
+    easing: animationEasing(effect), fill: mode === 'preview' && typeof effect.textIntervalMs!=='number' ? 'none' : 'forwards',
   };
+  const preset=stringValue(effect.preset);
+  const entry=pptxEffectPreset(preset);
   if (effect.presetClass === 'entr' || effect.presetClass === 'exit') {
     const entrance = effect.presetClass === 'entr';
-    const reveal = entrance && !reducedMotion && entranceClip(stringValue(effect.preset));
-    if (reveal) return [node.animate(reveal.map(frame => ({ ...frame, opacity: 1 })), options)];
-    if (entrance && (effect.preset === 'fly-in' || effect.preset === 'crawl-in') && !reducedMotion) {
+    if(preset==='count-up'&&!reducedMotion){
+      const counter=animateCounter(node,options);
+      if(counter)return [counter];
+    }
+    const reveal = entranceClip(preset.replace(/-out$/u,''))??revealEffect(preset);
+    let frames:Keyframe[];
+    if (reveal&&!reducedMotion) frames=entrance?reveal:[...reveal].reverse();
+    else if (entry?.tracks&&!reducedMotion)frames=effectFrames(node,surface,entry.tracks);
+    else if (['fly-in','crawl-in','fly-out','crawl-out'].includes(preset) && !reducedMotion) {
       const stage = surface.getBoundingClientRect();
       const box = node.getBoundingClientRect();
       const scale = stage.height / surface.offsetHeight || 1;
-      const dy = (stage.bottom - box.top) / scale;
-      return [node.animate([{ translate: '0 ' + dy + 'px', opacity: 1 }, { translate: '0 0', opacity: 1 }], options)];
+      const flags=Number(effect.presetSubtype);
+      const from=[1,2,3,4,6,8,9,12].includes(flags)?flags:4;
+      const dy=(from&1?stage.top-box.bottom:from&4?stage.bottom-box.top:0)/scale;
+      const dx=(from&8?stage.left-box.right:from&2?stage.right-box.left:0)/scale;
+      frames=[{ translate: dx+'px ' + dy + 'px' }, { translate: '0 0' }];
+      if(!entrance)frames.reverse();
+    }else{
+      const fade=!reducedMotion&&entry?.presetId===10;
+      frames=entrance?[{opacity:fade?0:1},{opacity:1}]:[{opacity:1},{opacity:0}];
+      if(!fade)options.easing=entrance?'step-start':'step-end';
     }
-    const fade = !reducedMotion && (effect.presetId === 10 || effect.preset === 'fade' || effect.preset === 'fade-out');
-    const visible = { opacity: 1 }, hidden = { opacity: 0 };
-    return [node.animate(entrance ? [fade ? hidden : visible, visible] : [visible, hidden], {
-      ...options, easing: fade ? options.easing : entrance ? 'step-start' : 'step-end',
-    })];
+    // Hold the last exit frame outside hit testing. A later entrance on
+    // the same object restores visibility without changing its edit state.
+    frames=frames.map((frame,i)=>({
+      opacity:1,...frame,visibility:!entrance&&i===frames.length-1?'hidden':'visible',
+    }));
+    return [node.animate(frames,options)];
   }
-  if (effect.presetClass === 'emph') {
-    const color = stringValue(effect.color);
-    if (!/^#[0-9a-f]{6}$/iu.test(color)) return [];
-    const paths = [...node.querySelectorAll<SVGPathElement>(':scope > svg.office-slide-geometry > path')]
-      .filter(path => path.style.fill !== 'none');
-    if (paths.length) return paths.map(path => path.animate([{ fill: getComputedStyle(path).fill }, { fill: color }], options));
-    return [node.animate([{ backgroundColor: getComputedStyle(node).backgroundColor }, { backgroundColor: color }], options)];
-  }
+  if (effect.presetClass === 'emph'&&entry) return emphasize(node,surface,entry,stringValue(effect.color),options);
   if (effect.presetClass === 'path') {
-    const keyframes = motionFrames(surface, stringValue(effect.motionPath));
+    const keyframes = motionFrames(surface, node, effect);
     if (keyframes.length) return [node.animate(keyframes, options)];
   }
   return [];
@@ -144,7 +185,7 @@ async function playBookmarkPreview(frame: HTMLElement, shape: Fields, cues: Book
           watching.abort();
           playing.push(cue.play());
           if (--pending === 0) finish();
-        });
+        }, { startMs, endMs: numeric(trim.endMs) });
       }
       lifetime.addEventListener('abort', () => finish(), { once: true });
       media.addEventListener('error', () => finish(), events);
@@ -172,7 +213,7 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
     const node = shapes.get(stringValue(effect.targetShapeId));
     if (!node || !supportedSlideEffect(effect)) continue;
     if (effect.trigger === 'shapeClick' && !shapes.has(stringValue(effect.triggerShapeId))) continue;
-    const result = slideAnimationTargets(node, effect);
+    const result = slideAnimationTargets(node, effect,signal);
     if (!result.targets.length) continue;
     if (effect.trigger === 'mediaBookmark') {
       const bookmark = slideAnimationMediaBookmark(effect, shapeFields);
@@ -191,7 +232,7 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
     * Math.max(1, numeric(effect.repeatTimes)) * (effect.autoReverse === true ? 2 : 1);
   const timing = slideAnimationTimeline(ordinary, effect => {
     const target = targets.get(effect)!;
-    return length(effect) * (target.byParagraph ? target.targets.length : 1);
+    return length(effect) * (target.byParagraph ? target.targets.length : 1)+target.interval*(target.targets.length-1);
   });
   const groups = new Map<string, number>();
   for (const item of timing) groups.set(item.branch, Math.max(groups.get(item.branch) ?? 0, item.end));
@@ -209,14 +250,14 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
   }, { once: true });
   function play(effect: Fields, start: number, mode: 'sequence' | 'preview'): Promise<unknown> {
     if (signal.aborted) return Promise.resolve();
-    const { targets: nodes, byParagraph } = targets.get(effect)!;
+    const { targets: nodes, byParagraph, interval } = targets.get(effect)!;
     const active = nodes.flatMap((target, paragraph) => playSlideEffect(target, surface, effect,
-      start + (byParagraph ? paragraph * length(effect) : 0), reducedMotion, mode));
+      start + paragraph * (byParagraph ? length(effect) : interval), reducedMotion, mode));
     for (const animation of active) animations.add(animation);
     return Promise.allSettled(active.map(animation => animation.finished));
   }
   for (const [effect, { targets: nodes }] of targets) {
-    if ((!sequence && effect.trigger !== 'mediaBookmark') || !['entr', 'exit'].includes(stringValue(effect.presetClass))) continue;
+    if ((!sequence && effect.trigger !== 'mediaBookmark' && typeof effect.textIntervalMs!=='number') || !['entr', 'exit'].includes(stringValue(effect.presetClass))) continue;
     for (const target of nodes) {
       if (!first.has(target) && effect.presetClass === 'entr') {
         baseOpacity.set(target, target.style.opacity);
@@ -241,18 +282,60 @@ function animationEasing(effect: Fields): string {
   return accelerate || decelerate ? `cubic-bezier(${accelerate},0,${1 - decelerate},1)` : 'linear';
 }
 
-function motionFrames(surface: HTMLElement, source: string): Keyframe[] {
-  if (!/^[MLCZE\d.+\-\s]+$/iu.test(source) || source.length > 24000) return [];
-  const rawPath = source.trim().replace(/\bE$/iu, '').trim();
-  if (!/^[Mm]/u.test(rawPath)) return [];
+function motionFrames(surface: HTMLElement, node: HTMLElement, effect: Fields): Keyframe[] {
+  const segments = parseMotionPath(stringValue(effect.motionPath));
+  if (!segments) return [];
+  const rawPath = segments.map(({command, points}) =>
+    [command, ...points.flatMap(point=>[point.x, point.y])].join(' ')).join(' ');
+  const { translate } = motionAxes(surface, node, { motionOrigin:effect.motionOrigin, motionAngle:effect.motionAngle });
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', rawPath);
   const length = path.getTotalLength();
   if (!Number.isFinite(length) || length <= 0) return [];
   // CSS translations are in the unscaled surface coordinate system.
   const rect = { width: surface.offsetWidth, height: surface.offsetHeight };
+  // Multiple open subpaths move discontinuously between end and start.
+  // Interpolating that gap would sweep a returning carousel picture across the page.
+  if (/^M\s/u.test(rawPath) && /M/u.test(rawPath.slice(1)) && !/[CcZzml]/u.test(rawPath)) {
+    const points=[...rawPath.matchAll(/([ML])\s+([+.\d-]+)\s+([+.\d-]+)/gu)]
+      .map(([,op,x,y])=>({move:op==='M',x:Number(x)*rect.width,y:Number(y)*rect.height}));
+    if(points.length>1 && points.length<=2048 && points.every(p=>Number.isFinite(p.x) && Number.isFinite(p.y))) {
+      let total=0;
+      const progress=points.map((p,i)=>{
+        if(i && !p.move)total+=Math.hypot(p.x-points[i-1]!.x,p.y-points[i-1]!.y);
+        return total;
+      });
+      if(total>0)return points.map((p,i)=>({translate:translate(p),offset:progress[i]!/total}));
+    }
+  }
+  // Preserve every turn of the authored polyline. Sampling only a fixed
+  // number of points can cut across short corners and reverse intersections.
+  if (/^M\s/u.test(rawPath) && !/[Cc]|[mMl]/u.test(rawPath.slice(1))) {
+    const coords=rawPath.replace(/\s*Z$/iu,'').split(/[ML]/iu).slice(1).map(part=>part.trim().split(/\s+/u).map(Number));
+    if(coords.length>1 && coords.length<=2048 && coords.every(pair=>pair.length===2&&pair.every(Number.isFinite))) {
+      const points=coords.map(([x,y])=>({x:x!*rect.width,y:y!*rect.height}));
+      if(/Z$/iu.test(rawPath))points.push(points[0]!);
+      const distances=points.map((point,i)=>i?Math.hypot(point.x-points[i-1]!.x,point.y-points[i-1]!.y):0);
+      const total=distances.reduce((sum,step)=>sum+step,0);
+      if(!(total>0))return [];
+      const frames:Keyframe[]=[];
+      let progress=0;
+      for(const [i,to] of points.entries()) {
+        const from=points[i-1]??to;
+        const step=distances[i]!;
+        const count=i?Math.ceil(30*step/total):1;
+        for(let j=1;j<=count;j++) {
+          const f=j/count;
+          const tx=from.x+(to.x-from.x)*f,ty=from.y+(to.y-from.y)*f;
+          frames.push({translate:translate({x:tx,y:ty}),offset:Math.min(1,(progress+step*f)/total)});
+        }
+        progress+=step;
+      }
+      return frames;
+    }
+  }
   return Array.from({ length: 31 }, (_, index) => {
     const point = path.getPointAtLength(index * length / 30);
-    return { translate: `${point.x * rect.width}px ${point.y * rect.height}px` };
+    return { translate:translate({x:point.x*rect.width,y:point.y*rect.height}) };
   });
 }

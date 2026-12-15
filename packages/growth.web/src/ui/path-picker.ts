@@ -7,6 +7,7 @@ interface PickerOptions {
   title: string;
   accept: string;
   workspace?: string;
+  initialDirectory?: string;
   confirm(paths: [string, ...string[]]): Promise<unknown>;
   accepted?(): void | Promise<void>;
   cancelled?(): void;
@@ -382,6 +383,6 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   dialog.showModal();
   if (filename) { filename.focus(); filename.select() }
   else list.focus();
-  void navigate();
+  void navigate(options.initialDirectory);
   return true;
 }

@@ -140,6 +140,7 @@ export async function checkPptxInkDesktop(context) {
   assert.equal(await stageId(), ids[0]);
   assert.equal((await nativeStatus()).revision, beforeShow.revision);
   await hit('close the show without recording optional ink', show + ' button[aria-label="关闭"]');
+  await hit('discard temporary ink only after the exit confirmation', show+' button[aria-label="放弃墨迹"]');
   await until(async () => await count(show) === 0, 'exit the temporary marks session');
   assert.equal((await nativeInk()).length, 1);
 

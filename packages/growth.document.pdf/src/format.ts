@@ -499,6 +499,22 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         pageOffset: Math.max(0, page - 1), pageLimit: 1,
         ...(request.textHitGeometry === true && (!access || native) ? { textHitGeometry:true } : {}),
       } : {};
+      if (request.view === 'pdf-pptx-layers') {
+        if (access?.copy === false) throw new Error('当前 PDF 的用户权限不允许复制或导出内容。');
+        if (typeof page !== 'number' || !Number.isSafeInteger(page) || page < 1 || page > document.document.pages.length) {
+          throw new RangeError('请选择有效的 PDF 页码。');
+        }
+        const cancel = signal ?? new AbortController().signal;
+        cancel.throwIfAborted();
+        const {pdfPptxLayers} = await import('./pptx-layers.js');
+        const content = await document.createPreviewSnapshot(resourceUrl, options, 0);
+        const {background,labels} = pdfPptxLayers(record(content.pages[0],'PDF page'),Number(request.scale));
+        const {canvas} = await raster({...content,pages:[background]},async id=>{
+          const image=await document.readImageResourceBuffer(id);
+          if(image)return {mimeType:image.mimeType,bytes:image.buffer};
+        },cancel,1400,2);
+        return {labels,bytes:canvas.toBuffer('image/png')};
+      }
       if (request.view === 'ocr-block-prepare') {
         if (!model) throw new Error('Open the PDF in edit mode to write recognized text');
         if (request.blockRef !== undefined) {

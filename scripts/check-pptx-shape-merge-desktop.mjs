@@ -214,3 +214,122 @@ export async function checkPptxShapeMergeDesktop(context) {
   passed('PPTX-E171','PPTX-E172','PPTX-E173','PPTX-C023');
   await toggleMax(false);
 }
+
+async function checkShapeSplitResult(context,mode,caption,count) {
+  const {openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,passed,hit,mouseClick,call,
+    resize,project,savedChecklistSamples,ui,activeDocument,host}=context;
+  const slide='.document-body .slide-surface:not([hidden])[data-document-page="1"]';
+  const shape=id=>slide+' [data-slide-shape="'+id+'"]';
+  const outline=slide+' .office-slide-merge-preview path';
+  const dialog='.office-slide-merge-dialog';
+  const ribbon='.document-ribbon:not([hidden])';
+  const path=join(project,name),input=unzipSync(readFileSync(path));
+  const deck=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.presentation;
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const ready=async()=>{
+    const rev=(await status()).revision;
+    await until(()=>evaluate(ui(slide)+'?.dataset.documentRevision==='+JSON.stringify(String(rev))),'show revision '+rev);
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  };
+  const select=async(id,x,shift,selected=true)=>{
+    const point=await evaluate('(()=>{const r='+ui(shape(id))+'.getBoundingClientRect();return {x:r.left+r.width*'+x+',y:r.top+r.height*.5}})()');
+    for(const type of ['mousePressed','mouseReleased']) await call('Input.dispatchMouseEvent',{
+      type,...point,buttons:type==='mousePressed'?1:0,clickCount:1,button:'left',modifiers:shift?8:0,
+    });
+    await until(async()=>await evaluate('Boolean('+ui(shape(id)+'.office-active-object')+')')===selected,'toggle '+id);
+  };
+  const button=label=>' button[aria-label="'+label+'"]';
+  const enter=async()=>{
+    await hit('edit native shapes','.document-mode[aria-label="编辑"]');
+    await until(()=>evaluate('Boolean('+ui('.document-mode[aria-label="只读"]:not([aria-busy])')+')'),'shape editor ready');
+    await ready();
+  };
+  await resize(1600,980);
+  await openOffice(name,slide);
+  await enter();
+  const original=(await deck()).slides[0], nonTargets=original.elements.filter(s=>!['4','5'].includes(s.id)).map(s=>s.id);
+  const read=async()=>(await deck()).slides[0].elements.filter(s=>!nonTargets.includes(s.id));
+  const selectPair=async()=>{
+    await select('4',.17,false);
+    await select('5',.78,true);
+    await hit('open object format',ribbon+' [role=tab][data-office-tab=shape]');
+    if (mode==='shapeCombine') {
+      const assertMulti=async()=>{
+        await until(()=>evaluate('Boolean('+ui(shape('5')+'[data-slide-primary]')+')'),'last selected is primary');
+        assert.equal(await evaluate('Boolean('+ui(shape('4')+'.office-active-object')+')'),true);
+        assert.equal(await evaluate('Boolean('+ui(slide+'[data-slide-multiple-selection]')+')'),true);
+        assert.equal(await evaluate('Boolean('+ui(ribbon+' [data-slide-mixed-color] input[aria-description="混合"]')+')'),true);
+        assert.equal(await evaluate(ui(ribbon+button('合并形状'))+'.disabled'),false);
+      };
+      await assertMulti();
+      await shot('pptx-shapeCombine-mixed');
+      await select('5',.78,true,false);
+      await hit('single drawing tools',ribbon+' [role=tab][data-office-tab=shape]');
+      assert.equal(await evaluate('Boolean('+ui(slide+'[data-slide-multiple-selection]')+')'),false);
+      assert.equal(await evaluate('Boolean('+ui(shape('4')+'.office-active-object')+')'),true);
+      assert.equal(await evaluate('Boolean('+ui(ribbon+' [data-slide-mixed-color]')+')'),false);
+      assert.equal(await evaluate(ui(ribbon+button('合并形状'))+'.disabled'),true);
+      await shot('pptx-shapeCombine-removed');
+      await select('5',.78,true);
+      await hit('restore multiple selection',ribbon+' [role=tab][data-office-tab=shape]');
+      await assertMulti();
+    }
+    await mouseClick(ribbon+button('合并形状'));
+    await mouseClick('[role=menuitem][aria-label="'+caption+'"]');
+    await until(()=>evaluate('document.querySelectorAll('+JSON.stringify(outline)+').length==='+count),'correct number of preview contours');
+  };
+  const before=await status();
+  await selectPair();
+  assert.equal((await status()).revision,before.revision);
+  const previews=await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(outline)+'),node=>node.getAttribute("d"))');
+  await shot('pptx-'+mode+'-preview');
+  await mouseClick(dialog+button('应用合并'));
+  await until(async()=>(await read()).length===count,'apply '+caption);
+  await ready();
+  const capture=async()=>{
+    const results=await read();
+    assert.equal(results.length,count);
+    assert.equal(results[0].id,'4');
+    assert.ok(results.every(s=>s.id!=='5' && s.geometry.kind==='custom' && s.fill.color==='#19766D'));
+    const output=[];
+    for (const item of results) {
+      const selector=shape(item.id)+' > .office-slide-geometry[data-geometry=custom] > path';
+      await until(()=>evaluate('Boolean('+ui(selector)+')'),'draw custom shape '+item.id);
+      const state=await evaluate('(()=>{const path='+ui(selector)+';const page='+ui(slide)+'.getBoundingClientRect();'+
+        'return {d:path.getAttribute("d"),color:getComputedStyle(path).fill,inside:[3400000,4820000,6760000].map(x=>path.isPointInFill('+
+        'new DOMPoint(page.left+page.width*x/12192000,page.top+page.height*3670000/6858000).matrixTransform(path.getScreenCTM().inverse())))}})()');
+      assert.equal(state.color,'rgb(25, 118, 109)');
+      output.push({id:item.id,...state});
+    }
+    assert.deepEqual(output.map(s=>s.d),previews);
+    const counts=[0,1,2].map(i=>output.filter(s=>s.inside[i]).length);
+    assert.deepEqual(counts,[1,count===1?0:1,1]);
+    return output;
+  };
+  const first=await capture();
+  await shot('pptx-'+mode+'-committed');
+  assert.equal((await status()).cursor,before.cursor+1);
+  for (const [label,n] of [['撤销',2],['重做',count]]) {
+    await hit(label,'.office-quick-actions'+button(label)+':not(:disabled)');
+    await until(async()=>(await read()).length===n,'restore '+n+' drawings');
+    await ready();
+    if (label==='撤销') assert.deepEqual((await read()).map(s=>s.id),['4','5']);
+    else assert.deepEqual(await capture(),first);
+  }
+  await saveDocument();
+  const saved=unzipSync(readFileSync(path));
+  const changed=Object.keys(saved).filter(key=>!input[key]||!Buffer.from(input[key]).equals(saved[key]));
+  assert.deepEqual(changed,['ppt/slides/slide1.xml']);
+  await reopenSavedOffice(name,slide);
+  await enter();
+  assert.deepEqual(await capture(),first);
+  await shot('pptx-'+mode+'-reopened');
+  if(savedChecklistSamples){
+    mkdirSync(savedChecklistSamples,{recursive:true});
+    copyFileSync(path,join(savedChecklistSamples,mode+'.pptx'));
+    writeFileSync(join(savedChecklistSamples,mode+'.json'),JSON.stringify({source:name,caption,first,changed},null,2));
+  }
+  passed(...(count===1?['U-L45','U-L48']:['U-L49']));
+}
+export const checkPptxShapeCombineDesktop=context=>checkShapeSplitResult(context,'shapeCombine','组合图形',1);
+export const checkPptxShapeFragmentDesktop=context=>checkShapeSplitResult(context,'shapeFragment','拆分',3);

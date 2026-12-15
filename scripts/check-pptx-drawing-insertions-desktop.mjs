@@ -1,4 +1,4 @@
-import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -114,7 +114,7 @@ export async function checkPptxDrawingInsertionsDesktop(context) {
   await call('Input.insertText', { text: 'temporary' });
   await evaluate(selectSlideText(ui(input), 0, 'temporary'.length));
   await key('Backspace', 8);
-  await key('Enter', 13);
+  await commitSlideText(context);
   await gone();
   await assertPristine();
   await prepare();
@@ -183,7 +183,7 @@ export async function checkPptxDrawingInsertionsDesktop(context) {
   let rejected;
   const recovery = '.slide-draft-status:not([hidden])';
   try {
-    await key('Enter', 13);
+    await commitSlideText(context);
     await until(() => evaluate(`Boolean(${ui(recovery)}) && ${ui('#notice')}?.textContent.includes('Controlled text box write failure')`),
       'retain a rejected placement for recovery');
     await assertPristine();
@@ -200,7 +200,7 @@ export async function checkPptxDrawingInsertionsDesktop(context) {
   assert.equal(await evaluate(`${ui(input)}.textContent`), wording);
   assert.equal(await evaluate('window.getSelection().toString()'), 'dispatch');
   await assertPristine();
-  await key('Enter', 13);
+  await commitSlideText(context);
   const text = await until(async () => {
     const shape = await inserted(item => item.textBox && item.text === wording);
     if (!shape) return;

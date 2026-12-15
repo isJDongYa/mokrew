@@ -108,3 +108,85 @@ test('A locked adjustment rejects the native edit and leaves the package untouch
     assert.ok(session.serialize().equals(lockedArchive));
   } finally { session.close() }
 });
+
+test('Change shape preserves the text frame and reattaches a connector to the nearest physical site', () => {
+  const locked = open();
+  try {
+    assert.throws(() => locked.apply({kind:'presentation.setShapePreset', slideId:slide(locked).id, shapeId:'4', preset:'roundRect'}),/noChangeShapeType/u);
+    assert.deepEqual(locked.serialize(),bytes);
+  } finally {locked.close()}
+  const prepared = new Map(archive), part='ppt/slides/slide1.xml';
+  prepared.set(part,Buffer.from(xml(prepared,part).replace('noChangeShapeType="1"','noChangeShapeType="0"')));
+  const writable = writeOoxmlArchive(prepared);
+  const session = open(writable);
+  try {
+    const slideId = slide(session).id;
+    const command = {kind:'presentation.setShapePreset', slideId, shapeId:'4', preset:'roundRect'};
+    const old = element(session,'4');
+    const before = element(session,'8');
+    assert.deepEqual(before.startConnection,{shapeId:'4',index:0});
+    assert.throws(() => session.apply({...command,preset:'bentConnector3'}),/Invalid PPTX/u);
+    assert.throws(() => session.apply({...command,preset:'invalid'}),/Invalid PPTX/u);
+    assert.throws(() => session.apply({...command,shapeId:'8'}),/native shape/u);
+    assert.deepEqual(session.serialize(),writable);
+    assert.ok(session.apply(command).changed);
+    assert.ok(!session.apply(command).changed);
+    const anchor = {shapeId:'4',index:3};
+    const check = doc => {
+      const shape = element(doc,'4'), line = element(doc,'8');
+      for (const key of ['text','bounds','fill','line','rotation','locks']) assert.deepEqual(shape[key],old[key],key);
+      assert.equal(shape.geometry.preset,'roundRect');
+      assert.deepEqual(line.startConnection,anchor);
+      assert.deepEqual(line.endConnection,before.endConnection);
+      assert.equal(line.bounds.x,old.bounds.x+old.bounds.width);
+      assert.equal(line.bounds.y,old.bounds.y+old.bounds.height/2);
+    };
+    check(session);
+    session.undo();
+    assert.deepEqual(element(session,'4').geometry,old.geometry);
+    assert.deepEqual(element(session,'8').startConnection,before.startConnection);
+    session.redo();
+    check(session);
+    assert.ok(session.apply({kind:'presentation.setShapeAdjustment',slideId,shapeId:'4',handle:0,values:{adj:28000}}).changed);
+    const detail = session.preview({view:'pptx-agent-ast',selector:{scope:'shape',page:1,shapeId:'4',detail:true}});
+    assert.equal(detail.pptx.shape.geometry.preset,'roundRect');
+    assert.equal(detail.pptx.shape.geometry.handles.items[0].axes[0].current,28000);
+    const saved = session.serialize();
+    const cold = open(saved);
+    try {
+      check(cold);
+      assert.deepEqual(element(cold,'4').geometry,element(session,'4').geometry);
+      assert.equal(session.state().legacyFallbackCount,0);
+    } finally {cold.close()}
+    const edited = readOoxmlArchive(saved);
+    for (const [part,data] of archive) if (part!=='ppt/slides/slide1.xml') assert.deepEqual(data,edited.get(part));
+  } finally {session.close()}
+});
+
+test('Native line ends preserve sizes and reject closed shapes, locked ends and invalid styles', () => {
+  const session=open();
+  const edit=(shapeId,line)=>({kind:'presentation.setShapeStyle',slideId:'256',shapeId,line});
+  try {
+    assert.throws(()=>session.apply(edit('4',{tailEnd:{type:'diamond'}})),/open line/u);
+    assert.throws(()=>session.apply(edit('8',{tailEnd:{type:'circle'}})),/Unknown/u);
+    assert.throws(()=>session.apply(edit('8',{headEnd:{type:'oval',length:'xxl'}})),/Unknown/u);
+    session.apply({kind:'presentation.setShapeLocks',slideId:'256',shapeId:'8',locks:{noChangeArrowheads:true}});
+    assert.throws(()=>session.apply(edit('8',{tailEnd:{type:'triangle'}})),/noChangeArrowheads/u);
+    session.undo();
+    assert.equal(session.apply(edit('4',{noFill:true})).changed,true);
+    const value={width:3,dash:'dashDot',headEnd:{type:'diamond'},tailEnd:{type:'stealth'}};
+    assert.equal(session.apply(edit('8',value)).changed,true);
+    const line=element(session,'8').line;
+    assert.deepEqual(line.headEnd,{type:'diamond',width:'sm',length:'sm'});
+    assert.deepEqual(line.tailEnd,{type:'stealth',width:'lg',length:'lg'});
+    assert.equal(line.dashPattern,undefined);
+    const cold=open(session.serialize());
+    try {
+      assert.deepEqual(element(cold,'8').line,line);
+      assert.equal(element(cold,'4').line.kind,'none');
+      assert.equal(element(cold,'4').line.color,undefined);
+      assert.equal(cold.apply(edit('4',{color:'#601886'})).changed,true);
+      assert.equal(element(cold,'4').line.kind,'solid');
+    } finally {cold.close()}
+  } finally {session.close()}
+});

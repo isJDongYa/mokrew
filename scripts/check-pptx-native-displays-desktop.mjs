@@ -22,8 +22,8 @@ const ribbon = '.document-ribbon:not([hidden]) ';
 const clock = dialog + ' .office-presenter-timer';
 const launch = ribbon + button('演讲者视图');
 
-async function startDisplay(helper) {
-  const process = spawn(helper, ['1x'], { stdio:['pipe','pipe','inherit'] });
+export async function startDisplay(helper,mode='1x') {
+  const process = spawn(helper, [mode], { stdio:['pipe','pipe','inherit'] });
   const rows = createInterface({ input: process.stdout });
   const exit = once(process,'exit');
   const close = async () => {

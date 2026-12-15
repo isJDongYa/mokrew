@@ -62,12 +62,18 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
   const slide = slides[index];
   const layout = layouts.find(({ partPath }) => partPath === command.layoutPartPath);
   if (!layout) throw new Error(`PPTX slide layout was not found: ${command.layoutPartPath}`);
-  if (slide.layout?.partPath === layout.partPath) return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
+  if (command.resetColorMap !== undefined && typeof command.resetColorMap !== 'boolean') throw new TypeError('Expected a boolean for resetColorMap');
+  const reset = command.resetColorMap && slide.themeSource?.mapping;
+  const sameLayout = slide.layout?.partPath === layout.partPath;
+  if (sameLayout && !reset) return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
 
   const master = masters.find(({ partPath }) => partPath === layout.master?.partPath);
   const previousLayout = layouts.find(({ partPath }) => partPath === slide.layout?.partPath);
   const previousMaster = masters.find(({ partPath }) => partPath === slide.master?.partPath);
-  const { nextSlide, text, resources } = projectPptxSlideDesign(ast, slide, layout, master, previousLayout, previousMaster, sourceEntries);
+  const input = reset ? { ...slide, themeSource: Object.freeze({
+    ...slide.themeSource, mapping: undefined, useMasterMapping:true,
+  }) } : slide;
+  const { nextSlide, text, resources } = projectPptxSlideDesign(ast, input, layout, master, previousLayout, previousMaster, sourceEntries);
   const nodeId = `pptx:slide:${slide.id}`;
   const rootMeta = modified(ast.meta);
   const result = Object.freeze({
@@ -89,17 +95,19 @@ export function setPptxAstSlideLayout(ast, command, sourceEntries) {
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
       dirtyFields: Object.freeze({
         ...text.dirtyFields,
-        [nodeId]: Object.freeze([...new Set([...(text.dirtyFields[nodeId] ?? []), 'layout'])]),
+        [nodeId]: Object.freeze([...new Set([...(text.dirtyFields[nodeId] ?? []), 'layout', ...(reset ? ['colorMap'] : [])])]),
       }),
     }),
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
-    structuralChanges: Object.freeze([Object.freeze({
-      kind: 'property', nodeId, property: 'layout', before: slide.layout, after: nextSlide.layout,
-    })]),
+    structuralChanges: Object.freeze([
+      ...(!sameLayout ? [Object.freeze({ kind:'property', nodeId, property:'layout', before:slide.layout, after:nextSlide.layout })] : []),
+      ...(reset ? [Object.freeze({ kind:'property', nodeId, property:'colorMap', before:slide.theme?.colorMap, after:nextSlide.theme?.colorMap })] : []),
+    ]),
     reportChangedParts: true,
-    inverse: Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath }),
+    inverse: reset ? Object.freeze({ kind:'pptx.internal.restore',commandKind:command.kind }) : Object.freeze({ kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath }),
   });
+  if (sameLayout) return result;
   const filled = addMissingLayoutPlaceholders(result, slide.id, layout, sourceEntries);
   return filled === result ? result : Object.freeze({ ...filled,
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }) });

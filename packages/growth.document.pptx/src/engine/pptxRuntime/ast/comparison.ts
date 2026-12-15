@@ -53,7 +53,7 @@ function moves(matches: Match[]) {
   for (let i = tails.at(-1) ?? -1; i >= 0; i = parent[i]!) matches[i]!.moved = false;
 }
 
-function align(old: Node[], next: Node[], base: Version, live: Version, lineage: boolean, kind: string, target: Node, emit: Emit) {
+function align(old: Node[], next: Node[], base: Version, live: Version, lineage: boolean, kind: string, target: Node, emit: Emit, selectedSlide?: string) {
   const a = new Set(old.keys()), b = new Set(next.keys()), pairs: Match[] = [];
   function index(nodes: Node[], indices: Set<number>, key: (n: Node) => string) {
     const map = new Map<string, number[]>();
@@ -81,7 +81,16 @@ function align(old: Node[], next: Node[], base: Version, live: Version, lineage:
   if (lineage) match('native-id', id, id, true);
   else {
     match('content-and-resources', n => fingerprint(n, base), n => fingerprint(n, live), true);
+    // On an explicitly selected slide, a deletion changes the entire slide's
+    // structural signature. Retain a unique native match on this page, never
+    // an ordinal guess. Cross-document pairs remain read-only (no restore).
+    if (kind === 'slide' && selectedSlide) {
+      match('selected-slide-id', node => node.id === selectedSlide ? selectedSlide : '');
+    }
     match('structure-and-position', anchor);
+    if (kind === 'shape' && target.slideBasis === 'selected-slide-id') {
+      match('named-shape-id', node => node.id && node.name ? JSON.stringify([node.id, node.name, shapeKey(node)]) : '');
+    }
     match('structure', n => JSON.stringify(structure(n)), n => JSON.stringify(structure(n)), true);
   }
   for (const i of a) emit(kind + '-deleted', { ...target, [kind + 'Id']: id(old[i]!) }, i, null);
@@ -209,7 +218,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
       if (!ignoreStyles) for (const field of ['fill', 'line', 'effects', 'transparency', 'pictureEffects', 'appearance3d']) {
         explain('appearance', { ...target, field }, u[field], v[field]);
       }
-      changes('geometry', target, u, v, 'geometry childBounds fillMode');
+      changes('geometry', target, u, v, 'geometry childBounds fillMode tile');
       const related = (n: Node, field: string) => n[field] ?? n.pictureSources?.[field]?.resourceId;
 
       for (const field of ['resourceId', 'posterResourceId', 'fallbackResourceId', 'vector', 'original', 'embedded']) {
@@ -252,14 +261,17 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
   changes('presentation', {}, a, b, 'slideSize sections customShows showProperties');
   const themes = new Set<string>();
   const dependents = new Map<string, { partPath: string; count: number; samples: Node[] }>();
-  for (const pair of align(a.slides, b.slides, base, live, sameSession, 'slide', {}, emit)) {
+  for (const pair of align(a.slides, b.slides, base, live, sameSession, 'slide', {}, emit, selector.slideId)) {
     signal?.throwIfAborted();
     const { previous: u, current: v } = pair;
     if (scope && v.id !== scope) continue;
     const target = { slideId: v.id, previousSlideId: u.id, page: pair.to + 1, previousPage: pair.from + 1, slideBasis: pair.basis };
     if (pair.moved) emit('slide-moved', target, pair.from + 1, pair.to + 1);
     if (u === v) continue;
-    changes('slide', target, u, v, 'name hidden transition');
+    // The displayed ordinal follows the roster. An explicit name such as
+    // "Slide 1" is still authored content even when it equals that label.
+    emit('slide', {...target, field:'name'}, u.inferredName ? undefined : u.name, v.inferredName ? undefined : v.name);
+    changes('slide', target, u, v, 'hidden transition');
     emit('notes', target, u.notes?.text, v.notes?.text);
     if (base.readComments !== false && live.readComments !== false) {
       changes('comments', target, u, v, 'comments modernComments');

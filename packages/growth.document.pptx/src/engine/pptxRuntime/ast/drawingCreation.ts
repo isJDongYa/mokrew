@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { INSERTABLE_CONNECTOR_PRESETS, INSERTABLE_PRESET_SHAPES } from '../presentation/editorConstants.js';
@@ -27,6 +28,10 @@ export function drawingNamespaces(profile) {
 
 export function createPptxTextShapeMarkup(profile, shapeId, command) {
   const body = createTextBody(validateParagraphs(command.paragraphs ?? [{ runs: [{ text: command.text ?? '' }] }]), profile);
+  if (command.vertical !== undefined) {
+    if(command.vertical!=='east-asian-vertical')throw new TypeError('Invalid vertical text box orientation');
+    setOoxmlAttribute(firstChild(body,'bodyPr'),plain('vert'),'eaVert');
+  }
   if (command.textWarp !== undefined) {
     const layout = firstChild(body, 'bodyPr');
     for (const [name, value] of [['fromWordArt', '1'], ['wrap', 'none'], ['lIns', '0'], ['rIns', '0'], ['tIns', '0'], ['bIns', '0']]) {
@@ -43,6 +48,9 @@ export function createPptxSlidePlaceholderMarkup(profile, shapeId, { name, place
   const p = profile.presentationml;
   const shape = shapeMarkup(profile, shapeId, name, ooxmlElement(ooxmlName('p', 'spPr', p)),
     createTextBody([{ runs: [] }], profile), false);
+  if (placeholder.orientation === 'vert' && ['obj', 'body'].includes(placeholder.type)) {
+    setOoxmlAttribute(firstChild(firstChild(shape, 'txBody'), 'bodyPr'), plain('vert'), 'eaVert');
+  }
   const values = { type: placeholder.type === 'obj' ? undefined : placeholder.type, idx: placeholder.index,
     sz: placeholder.size, orient: placeholder.orientation };
   const ph = ooxmlElement(ooxmlName('p', 'ph', p), Object.entries(values).flatMap(([key, value]) =>
@@ -57,8 +65,14 @@ export function createPptxPresetShapeMarkup(profile, shapeId, command) {
   const preset = nonemptyString(command.preset, 'preset');
   if (!INSERTABLE_PRESET_SHAPES.has(preset)) throw new TypeError(`PPTX insertable preset shape is unsupported: ${preset}`);
   const properties = drawingProperties(profile, bounds, preset);
-  setSolidFill(properties, command.fill ?? { color: '#4472C4' }, profile);
+  // Open paths and the unfilled details of compound shapes need a visible outline.
+  const { paths } = resolveDrawingShapeGeometry({ kind: 'preset', preset, adjustments: [] }, bounds.width, bounds.height);
+  const open = paths.every(path => path.fill === 'none' || !path.d.includes('Z'));
+  setSolidFill(properties, command.fill ?? (open ? { kind: 'none' } : { color: '#4472C4' }), profile);
   if (command.line !== undefined) setLine(properties, command.line, profile);
+  else if (open || paths.some(path => path.stroke && path.fill === 'none')) {
+    setLine(properties, { color: '#203864', width: 1.5 }, profile);
+  }
   const body = createTextBody([{ runs: [{ text: command.text ?? '' }] }], profile);
   return shapeMarkup(profile, shapeId, command.name ?? `${preset} ${shapeId}`, properties, body, false);
 }

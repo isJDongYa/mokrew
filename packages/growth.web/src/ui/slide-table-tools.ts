@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { numeric, officeLabel, records, stringValue } from './office-ribbon.js';
+import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { suppressSlideGestureClick, trackPointer } from './slide-canvas-controls.js';
 import { slideGestureReadout, slidePreviewFrame } from './slide-canvas-coordinates.js';
@@ -8,7 +8,7 @@ import type { Workbench } from './web.js';
 export type TablePen = { color: string; width: number; dash: string };
 export type SlideTableTool = { kind: 'insert' } | { kind: 'erase' } | { kind: 'border'; line: TablePen };
 type Axis = 'row' | 'column';
-type Edge = { axis: Axis; boundary: number; segment: number; invalid: boolean; start: [number, number]; end: [number, number] };
+type Edge = { axis: Axis | 'diagonalDown' | 'diagonalUp'; boundary: number; segment: number; invalid: boolean; start: [number, number]; end: [number, number] };
 const svgNamespace = 'http://www.w3.org/2000/svg';
 
 function gridOffsets(tracks: Fields[], property: 'width' | 'height'): number[] {
@@ -86,6 +86,23 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
       candidates.push({ axis: 'row', boundary: row, segment, invalid: crossesMerge('row', row, segment),
         start: [from, ys[row]!], end: [to, ys[row]!] });
     }
+    if (tool.kind !== 'insert' && cellRow >= 0 && cellColumn >= 0) {
+      let r = cellRow, c = cellColumn;
+      while (r > 0 && grid[r]?.[c]?.verticalMerge) --r;
+      while (c > 0 && grid[r]?.[c]?.horizontalMerge) --c;
+      const owner = grid[r]?.[c];
+      const x0 = xs[c]!, x1 = xs[c + Math.max(1, numeric(owner?.columnSpan))]!;
+      const top = ys[r]!, bottom = ys[r + Math.max(1, numeric(owner?.rowSpan))]!;
+      const left = Math.min(x0, x1), right = Math.max(x0, x1);
+      if (owner && [left, right, top, bottom].every(Number.isFinite)) {
+        for (const axis of ['diagonalDown', 'diagonalUp'] as const) {
+          const existing = object(object(owner.borders)[axis]);
+          if (tool.kind === 'erase' && (!existing.kind || existing.kind === 'none')) continue;
+          candidates.push({ axis, boundary: r, segment: c, invalid: false,
+            start: [left, axis === 'diagonalDown' ? top : bottom], end: [right, axis === 'diagonalDown' ? bottom : top] });
+        }
+      }
+    }
     let best: Edge | undefined;
     let closest = 8;
     for (const edge of candidates) {
@@ -142,6 +159,12 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
   const paint = (edges: Iterable<Edge>, line: Fields): Fields[] => {
     const commands: Fields[] = [];
     for (const { axis, boundary, segment } of edges) {
+      if (axis === 'diagonalDown' || axis === 'diagonalUp') {
+        const owner = grid[boundary]?.[segment];
+        if (owner) commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: owner.id,
+          border: { target: axis, line } });
+        continue;
+      }
       const before = axis === 'row' ? grid[boundary - 1]?.[segment] : grid[segment]?.[boundary - 1];
       const after = axis === 'row' ? grid[boundary]?.[segment] : grid[segment]?.[boundary];
       const sides: [Fields | undefined, string][] = axis === 'row' ? [[before, 'bottom'], [after, 'top']]

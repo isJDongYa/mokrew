@@ -202,3 +202,31 @@ export function previewPptxDependencies(ast: ReturnType<typeof parsePptxPresenta
   if (request.view === 'presentation-dependency-bundle') return packDependencies(sourceName,items,request,external.size,live.embedded.size);
   return { assets:items.map(item => item.asset), external:[...external], embedded:[...live.embedded] };
 }
+
+/** Only user-confirmed local relative links can accompany the compiled draft.
+ * The caller owns file access and validates every path before reading. */
+export function previewPresentationHandoff(
+  documentAst: ReturnType<typeof parsePptxPresentationAst>,
+  serializePackage: () => Uint8Array,
+  publish: unknown,
+) {
+  const targets=new Set<string>();
+  const omitted=new Set<string>();
+  for(const set of documentAst.source.relationshipSets) for(const rel of set.relationships){
+    if(rel.targetMode!=='External')continue;
+    let target:string;
+    try{target=decodeURIComponent(rel.target.split(/[?#]/u,1)[0])}catch{omitted.add(rel.target);continue}
+    const parts=target.split('/');
+    if(parts.some(p=>!p||p==='.'||p==='..'||/[:\\\x00-\x1f]/u.test(p))
+      || !/\.(?:pptx|docx|xlsx|pdf|png|jpe?g|webp|gif|mp4|webm|mov|wav|mp3|m4a)$/iu.test(target)){
+      omitted.add(rel.target);
+      continue;
+    }
+    targets.add(target);
+  }
+  const paths=[...targets].sort();
+  if(typeof publish==='function'){
+    publish(serializePackage(),paths,writeOoxmlArchive);
+  }
+  return {paths,excluded:omitted.size};
+}

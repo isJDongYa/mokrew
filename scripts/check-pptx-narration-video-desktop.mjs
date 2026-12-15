@@ -265,3 +265,73 @@ async function checkManualVideo(context, output) {
     originalRevision: before.revision, samples: decoded.length / 2, title, movie, full }, null, 2));
   await toggleMax(false);
 }
+const staticDeck='pptx-23-picture-editing-and-shared-assets.pptx';
+export const fileVideoFixtures=[staticDeck];
+
+export async function checkPptxFileVideoDesktop(ctx){
+  const { openOffice,resize,hit,until,evaluate,ui,project,savedChecklistSamples,activeDocument,host,passed }=ctx;
+  const original=readFileSync(join(project,staticDeck));
+  const path=join(project,'published-video.webm');
+  const menu=async()=>{
+    await hit('open File',ribbon+' .office-file-menu');
+    await hit('export video from File','[role=menuitem][aria-label="输出为视频"]');
+    await until(()=>evaluate('Boolean('+ui(visibleForm)+')'),'video options');
+  };
+  const enter=()=>evaluate(`(()=>{
+    const form=${ui(visibleForm)};
+    form.querySelector('input').value='3000';
+    form.querySelector('select').value='15';
+    form.querySelectorAll('select')[1].value='posters';
+    form.querySelector('input[aria-label*="保存路径"]').value=${JSON.stringify(path)};
+  })()`);
+  await resize(1670,1010);
+  await openOffice(staticDeck,canvas);
+  await hit('edit static deck','.document-mode[aria-label="编辑"]');
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  await until(async()=>(await status()).mode==='edit','finish entering edit');
+  const before=await status();
+  await menu();await enter();
+  await hit('cancel the video',visibleForm+' button[aria-label="取消"]');
+  assert.ok(!existsSync(path));
+  await menu();await enter();
+  await evaluate(ui(visibleForm)+'.requestSubmit()');
+  const result=await until(async()=>existsSync(path)?'saved':evaluate('document.querySelector(".form-popover-error:not([hidden]),#notice")?.textContent||""'),'actual video output',60000);
+  assert.equal(result,'saved');
+  const sample=await evaluate(`(async()=>{
+    const player=document.createElement('video');
+    player.muted=true;
+    player.style.cssText="position:fixed;top:10px;left:10px;z-index:9000;width:320px;height:180px";
+    const bytes=Uint8Array.from(atob(${JSON.stringify(readFileSync(path).toString('base64'))}),x=>x.charCodeAt(0));
+    const url=URL.createObjectURL(new Blob([bytes],{type:'video/webm'}));
+    player.src=url;document.body.append(player);
+    try {
+      const canvas=document.createElement('canvas');canvas.width=64;canvas.height=36;
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      const read=()=>{ctx.drawImage(player,0,0,64,36);return ctx.getImageData(0,0,64,36).data};
+      const frames=[],start=performance.now();
+      let original;
+      const frame=(now,meta)=>{
+        const pixels=read();original??=pixels;
+        const difference=pixels.reduce((sum,v,i)=>sum+Math.abs(v-original[i]),0)/pixels.length;
+        frames.push([meta.mediaTime,Math.round(now-start),difference]);
+        if(!player.ended)player.requestVideoFrameCallback(frame);
+      };
+      player.requestVideoFrameCallback(frame);
+      await player.play();
+      await new Promise((ok,fail)=>{player.onended=ok;player.onerror=fail;setTimeout(()=>fail(new Error('playback timeout')),12000)});
+      return {frames,elapsed:performance.now()-start,duration:player.duration,width:player.videoWidth,height:player.videoHeight};
+    } finally {player.pause();player.remove();URL.revokeObjectURL(url)}
+  })()`);
+  assert.ok(Math.abs(sample.duration-6)<.1);
+  assert.ok(sample.elapsed>=5700&&sample.elapsed<8000);
+  const change=sample.frames.find(([,,value])=>value>5);
+  assert.ok(change&&Math.abs(change[0]-3)<.2,JSON.stringify({change,frames:sample.frames.length}));
+  assert.ok(sample.frames.some(([time,,value])=>time>5.5&&value>5));
+  assert.equal((await status()).revision,before.revision);
+  assert.deepEqual(readFileSync(join(project,staticDeck)),original);
+  if(savedChecklistSamples){
+    copyFileSync(path,join(savedChecklistSamples,'video.webm'));
+    writeFileSync(join(savedChecklistSamples,'player.json'),JSON.stringify(sample,null,2)+'\n');
+  }
+  passed('U-A40 U-S28 File, cancelled and published WebM, actual playback clock and visible slide switch');
+}

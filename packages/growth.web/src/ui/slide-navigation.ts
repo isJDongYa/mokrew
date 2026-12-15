@@ -1,4 +1,4 @@
-import { button, cursor, element, icon } from './dom.js';
+import { button, cursor, element, field, icon, input, textButton } from './dom.js';
 import { object, officeLabel, OfficeTools, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
@@ -51,7 +51,12 @@ export type SlideNavigationEdit =
   | { kind: 'delete'; active: string; position: number }
   | { kind: 'retain'; active: string };
 
-export type SlideNavigation = { pageChanged: (index: number) => void; sync: (slide?: string, focus?: boolean) => void };
+export type SlideNavigation = {
+  pageChanged: (index: number) => void;
+  sync: (slide?: string, focus?: boolean) => void;
+  isCollapsed: (id: string) => boolean;
+  setCollapsed: (id: string, hide: boolean) => void;
+};
 
 export function mountSlideNavigationWidth(app: Workbench, workspace: HTMLElement, pane: HTMLElement, signal: AbortSignal) {
   const key = app.storage(':slide-navigation-width');
@@ -172,7 +177,11 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   jump: (index: number) => void;
   edit?: { selection: SlidePageSelection; apply: (commands: Fields[], intent: SlideNavigationEdit) => Promise<void>; present: () => void;
     copy: (ids: readonly string[], active: string) => Promise<void>; cut: (ids: readonly string[], active: string) => Promise<void>;
-    paste: (position: number) => Promise<void> };
+    paste: (position: number) => Promise<void>;
+    replaceBackground: (anchor: HTMLElement, ids: readonly string[], active: string) => void;
+    importFromFile: (anchor: HTMLElement) => void;
+    formatBackground: (anchor: HTMLElement) => void;
+    saveBackground: (id: string) => Promise<void> };
   activeSection?: () => string | undefined;
   selectSection?: (id: string) => void;
   thumbnail: (slide: Fields) => { paper: HTMLElement; render: (signal: AbortSignal) => Promise<void> };
@@ -245,7 +254,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     const { commands, intent } = planSlideThumbnailDrop(target, ids, active, copy);
     run(commands, intent);
   }
-  function insertSlide(anchor: HTMLElement, point: SlideInsertionPoint): void {
+  function insertSlide(anchor: HTMLElement, point: SlideInsertionPoint, fromFile?: () => void): void {
     if (!layoutTools) return;
     anchor.focus({ preventScroll: true });
     const sameSection = (slide: Fields | undefined) => slide && (stringValue(sectionBySlide.get(stringValue(slide.id))?.id) || null) === point.sectionId;
@@ -257,12 +266,12 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     openSlideLayoutPicker(layoutTools, anchor, presentation, layouts.filter(layout => layout !== blank), path =>
       run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId,
         layoutPartPath: path || stringValue(blank?.partPath) || undefined }], { kind: 'insert' }),
-    { blank: blank ?? {} });
+    { blank: blank ?? {}, fromFile });
   }
   if (edit && layouts.length) {
     const add = button(local('新建幻灯片', 'New slide'), () => {
       const index = options.current();
-      insertSlide(add, insertionPoint(index + 1, sectionBySlide.get(slideIds[index]!)));
+      insertSlide(add, insertionPoint(index + 1, sectionBySlide.get(slideIds[index]!)), () => edit.importFromFile(add));
     }, 'plus', 'office-slide-nav-add');
     add.setAttribute('aria-haspopup', 'menu');
     target.append(add);
@@ -286,6 +295,12 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       { kind: 'retain', active: slideIds[options.current()]! }),
     { current: current.every(path => path === current[0]) ? current[0] : undefined });
   }
+  function newSlideAfter(index: number): void {
+    const point = insertionPoint(index + 1, sectionBySlide.get(slideIds[index]!));
+    const layoutPartPath = stringValue(object(slides[index]?.layout).partPath) || undefined;
+    run([{ kind: 'presentation.addSlide', position: point.position, sectionId: point.sectionId, layoutPartPath }],
+      { kind: 'insert' });
+  }
   function openMenu(index: number, row: HTMLElement, event?: MouseEvent) {
     if (!selection || !edit) return;
     event?.preventDefault();
@@ -298,6 +313,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     const mac = navigator.platform.startsWith('Mac');
     const shortcut = mac ? '⌘' : 'Ctrl+';
     const preserveSlide = local('演示文稿至少保留一页', 'A presentation must keep at least one slide');
+    const addSection = local('新增节', 'Add section');
     const changeVisibility = (hidden: boolean) => picked.filter(slide => (slide.hidden === true) !== hidden)
       .map(slide => ({ kind: 'presentation.setSlideHidden', slideId: slide.id, hidden }));
     const menuItem = (caption: Caption, glyph: string, commands: Fields[]) => ({
@@ -306,7 +322,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     });
     app.popups.menu(event && (event.clientX || event.clientY) ? cursor(event) : row, [
       { label: local('新建幻灯片', 'New slide'), icon: 'plus',
-        run: () => insertSlide(row, insertionPoint(index + 1, sectionBySlide.get(id))) },
+        disabled: !layouts.length, run: () => newSlideAfter(index) },
       { label: local('复制', 'Copy'), icon: 'copy', shortcut: shortcut + 'C', run: () => app.act(() => edit.copy(ids, id)) },
       { label: local('剪切', 'Cut'), icon: 'scissors', disabled: ids.length >= slides.length, disabledReason: preserveSlide,
         shortcut: shortcut + 'X', run: () => app.act(() => edit.cut(ids, id)) },
@@ -314,8 +330,20 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       { label: picked.length === 1 ? local('复制幻灯片', 'Duplicate slide') : local('复制所选幻灯片', 'Duplicate selected slides'),
         icon: 'copy', run: () => duplicate(ids, ids.includes(slideIds[options.current()]!) ? slideIds[options.current()]! : id) },
       { label: local('版式', 'Layout'), icon: 'layout-template', disabled: !layouts.length, run: () => setLayout(row, ids) },
+      menuItem(['重设幻灯片', 'Reset slide'], 'rotate-ccw', picked.filter(slide => object(slide.layout).partPath)
+        .map(slide => ({ kind: 'presentation.resetSlidePlaceholders', slideId: slide.id }))),
+      { label: addSection, icon: 'list-plus', disabled: ids.length !== 1,
+        run: () => configureSection(row, addSection, { kind: 'create', slideId: id }) },
       menuItem(['隐藏幻灯片', 'Hide slides'], 'eye-off', changeVisibility(true)),
       menuItem(['取消隐藏幻灯片', 'Unhide slides'], 'eye', changeVisibility(false)),
+      { label: local('更换背景图片', 'Change background picture'), icon: 'image-plus', separated: true,
+        run: () => edit.replaceBackground(row, ids, slideIds[options.current()]!) },
+      menuItem(['删除背景图片', 'Remove background picture'], 'image-off',
+        picked.filter(page => object(object(page.directBackground).fill).kind === 'image')
+          .map(page => ({ kind: 'presentation.setSlideBackgroundImage', slideId: page.id, background: null }))),
+      { label: local('背景另存为图片', 'Save background as image'), icon: 'download', disabled: ids.length !== 1,
+        run: () => app.act(() => edit.saveBackground(id)) },
+      { label: local('设置背景格式', 'Format background'), icon: 'palette', run: () => edit.formatBackground(row) },
       { label: local('从此页放映', 'Play from this slide'), icon: 'play', separated: true, run: () => {
         options.jump(index + 1);
         edit.present();
@@ -327,7 +355,18 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
 
   function targetAt(x: number, y: number): SlideDropTarget | undefined {
     const bounds = rows.getBoundingClientRect();
-    if (y < bounds.top || y > bounds.bottom) return;
+    if (y < bounds.top) return;
+    // At the scroll limit the sticky New Slide control is below the last gap.
+    // Keep the last visible gap as the target, including a collapsed final section.
+    if (y >= bounds.bottom && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1) {
+      const markers = rows.querySelectorAll<HTMLElement>('[data-slide-insert-position],[data-slide-section]');
+      for (let i = markers.length - 1; i >= 0; i--) {
+        const marker = markers[i]!;
+        const point = dropPoints.get(marker);
+        if (point && marker.getClientRects().length) return { ...point, marker, side:'after' };
+      }
+    }
+    if (y > bounds.bottom) return;
     const aligned = Math.max(bounds.left + 1, Math.min(bounds.right - 1, x));
     const marker = rows.ownerDocument.elementFromPoint(aligned, y)?.closest<HTMLElement>(
       '[data-slide-insert-position], [data-slide-id], [data-slide-section]');
@@ -340,6 +379,13 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     return { ...point, position: point.position + Number(after), marker, side: after ? 'after' : 'before' };
   }
 
+  function setCollapsed(id: string, hide: boolean): void {
+    if (hide === collapsed.has(id)) return;
+    if (hide) collapsed.add(id);
+    else collapsed.delete(id);
+    syncSection(id);
+  }
+
   function syncSection(id: string): void {
     const open = !collapsed.has(id);
     for (const header of rows.querySelectorAll<HTMLButtonElement>('[data-slide-section]')) if (header.dataset.slideSection === id) {
@@ -349,11 +395,114 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
     localStorage.setItem(collapseKey, JSON.stringify([...collapsed]));
   }
 
+  function configureSection(header: HTMLElement, title: string, action:
+    | { kind: 'create'; slideId: string }
+    | { kind: 'rename'; section: SlideSection }
+    | { kind: 'remove'; section: SlideSection; members: string[]; active: string }): void {
+    if (options.signal.aborted || !header.isConnected) return;
+    const deleting = action.kind === 'remove';
+    const sectionId = action.kind === 'create' ? undefined : action.section.id;
+    const initial = action.kind === 'create' ? '' : action.section.name;
+    const dialog = element('dialog', 'office-section-dialog');
+    dialog.setAttribute('aria-label',title);
+    const form = element('form');
+    const name = input(local('节名称', 'Section name'), initial);
+    name.maxLength = 255;
+    const status = element('small');
+    status.setAttribute('role','status');
+    const accept = textButton(deleting ? local('确认删除', 'Delete') : local('确定', 'OK'),
+      () => form.requestSubmit(), deleting ? 'trash-2' : 'check');
+    const footer = element('footer');
+    const close = () => dialog.close();
+    const validate = () => {
+      if (deleting) return true;
+      const value = name.value.trim();
+      const conflict = sections.some(item => item.id !== sectionId && stringValue(item.name).toLocaleLowerCase() === value.toLocaleLowerCase());
+      status.textContent = !value ? local('请输入节名称', 'Enter a section name')
+        : conflict ? local('此节名称已使用', 'This name is already in use') : '';
+      accept.disabled = !value || conflict || value === initial;
+      return !accept.disabled;
+    };
+    name.addEventListener('input',validate);
+    footer.append(textButton(local('取消','Cancel'),close,'x'),accept);
+    form.append(element('strong','',title),deleting
+      ? element('p','', local('将删除「' + initial + '」和其中的 ' + action.members.length + ' 张幻灯片。',
+        'Delete “' + initial + '” and its ' + action.members.length + ' slides?'))
+      : field(name.placeholder,name),status,footer);
+    dialog.append(form);
+    dialog.addEventListener('close', () => {
+      options.signal.removeEventListener('abort',close);
+      dialog.remove();
+      if (header.isConnected && !options.signal.aborted) header.focus({ preventScroll:true });
+    }, { once:true });
+    options.signal.addEventListener('abort', close, { once:true });
+    form.addEventListener('submit', submit => {
+      submit.preventDefault();
+      if (!dialog.open || !validate() || options.signal.aborted) return;
+      close();
+      if (deleting) {
+        const { members, active, section } = action;
+        const ids = new Set(members);
+        const position = slideIds.slice(0,options.current()).filter(id => !ids.has(id)).length;
+        run([...members.map(slideId => ({kind:'presentation.deleteSlide',slideId})),{ kind: 'presentation.deleteSection', sectionId: section.id }],
+          {kind:'delete',active,position});
+      } else {
+        const command = action.kind === 'create'
+          ? { kind: 'presentation.addSection', startSlideId: action.slideId, name: name.value.trim() }
+          : { kind: 'presentation.updateSection', sectionId, name: name.value.trim() };
+        run([command], { kind: 'retain', active: slideIds[options.current()]! });
+      }
+    });
+    document.body.append(dialog);
+    validate();
+    dialog.showModal();
+    if (!deleting) { name.focus(); name.select() }
+  }
+
+  function openSectionMenu(section: SlideSection, header: HTMLButtonElement, event?: MouseEvent): void {
+    if (!edit) return;
+    const source = sections[section.order];
+    if (!source || source.id !== section.id || !Array.isArray(source.slideIds)) return;
+    event?.preventDefault();
+    event?.stopPropagation();
+    const active = slideIds[options.current()]!;
+    const ids = new Set(source.slideIds.map(String));
+    const members = slideIds.filter(id => ids.has(id));
+    const previous = sections[section.order - 1];
+    const sectionId = section.id;
+    const retain = (commands: Fields[]) => run(commands, { kind: 'retain', active });
+    const remove = (id: string) => ({ kind: 'presentation.deleteSection', sectionId: id });
+    const rename = local('重命名分节', 'Rename section');
+    const removeWithSlides = local('删除分节和幻灯片', 'Delete section and slides');
+    const fold = (hide: boolean) => {
+      for (const item of sections) {
+        const id = stringValue(item.id);
+        setCollapsed(id, hide);
+      }
+      header.focus({ preventScroll:true });
+    };
+    header.focus({ preventScroll:true });
+    options.selectSection?.(sectionId);
+    app.popups.menu(event && (event.clientX || event.clientY) ? cursor(event) : header,[
+      {label:rename,icon:'pencil',run:()=>configureSection(header,rename,{kind:'rename',section})},
+      {label:local('删除分节','Remove section'),disabled:!previous,
+        run:()=>retain([{kind:'presentation.mergeSections',sectionId,targetSectionId:previous?.id}])},
+      {label:removeWithSlides,disabled:members.length>=slides.length,danger:true,icon:'trash-2',run:()=>configureSection(header,removeWithSlides,{kind:'remove',section,members,active})},
+      {label:local('删除所有分节','Remove all sections'),run:()=>retain(sections.map(item=>remove(stringValue(item.id))))},
+      {label:local('分节上移','Move section earlier'),separated:true,disabled:!previous,icon:'arrow-up',
+        run:()=>retain([{kind:'presentation.moveSection',sectionId,position:section.order-1}])},
+      {label:local('分节下移','Move section later'),disabled:section.order===sections.length-1,icon:'arrow-down',
+        run:()=>retain([{kind:'presentation.moveSection',sectionId,position:section.order+1}])},
+      {label:local('全部折叠','Collapse all'),separated:true,run:()=>fold(true)},
+      {label:local('全部展开','Expand all'),run:()=>fold(false)},
+    ]);
+  }
+
   function addThumbnailStatus(row: HTMLElement, slide: Fields): void {
     const markers = [
       { kind: 'hidden', glyph: 'eye-off', present: slide.hidden === true, label: app.tr('slideHidden') },
       { kind: 'animation', glyph: 'sparkles', present: records(slide.animations).length > 0, label: local('包含动画', 'Contains animations') },
-      { kind: 'transition', glyph: 'layers', present: Boolean(slide.transition), label: local('包含切换', 'Contains a transition') },
+      { kind: 'transition', glyph: 'layers', present: Boolean(slide.transition && object(slide.transition).type !== 'none'), label: local('包含切换', 'Contains a transition') },
       { kind: 'comments', glyph: 'message-square', present: records(slide.comments).length > 0
         || records(slide.modernComments).length > 0, label: local('包含批注', 'Contains comments') },
     ];
@@ -456,12 +605,24 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       const header = button(name || local('未命名节', 'Untitled section'), () => {
         options.selectSection?.(id);
         if (indexes.length || edit) {
-          if (!collapsed.delete(id)) collapsed.add(id);
-          syncSection(id);
+          setCollapsed(id, !collapsed.has(id));
         }
       }, undefined, 'office-slide-section-title');
       header.prepend(icon(indexes.length ? 'chevron-right' : 'folder'));
       header.dataset.slideSection = id;
+      const count = element('span', 'office-section-count',String(indexes.length));
+      count.setAttribute('aria-label',indexes.length + local(' 张幻灯片',' slides'));
+      header.append(count);
+      if (edit) {
+        header.setAttribute('aria-haspopup','menu');
+        header.addEventListener('contextmenu', event => openSectionMenu(section,header,event),{signal});
+        header.addEventListener('keydown', event => {
+          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          openSectionMenu(section,header);
+        },{signal});
+      }
       if (options.activeSection?.() === id) header.setAttribute('aria-current', 'true');
       const body = element('div', 'office-slide-nav-rows');
       body.id = 'slide-section-' + crypto.randomUUID();
@@ -482,19 +643,33 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       row.dataset.slideId = id;
       dropPoints.set(row, insertionPoint(index, sectionBySlide.get(id)));
       row.addEventListener('keydown', event => {
+        if (event.defaultPrevented || event.isComposing) return;
         if (event.key === 'Enter') {
           event.preventDefault();
-          if (!event.repeat) pick(index, event);
+          event.stopPropagation();
+          if (event.repeat) return;
+          if (selection && thumbnail && selection.ids.size <= 1 && options.current() === index && layouts.length
+              && !(event.altKey || event.shiftKey || event.ctrlKey || event.metaKey)) newSlideAfter(index);
+          else pick(index, event);
           return;
         }
-        const delta = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-        if (!delta) return;
+        if (event.altKey || event.metaKey || event.ctrlKey) return;
+        const delta = ['ArrowDown', 'PageDown'].includes(event.key) ? 1 : ['ArrowUp', 'PageUp'].includes(event.key) ? -1 : 0;
+        if (!delta && event.key !== 'Home' && event.key !== 'End') return;
         const visible = visibleRows();
-        const next = visible[visible.indexOf(row) + delta];
-        if (!next) return;
+        const next = event.key === 'Home' ? visible[0] : event.key === 'End' ? visible.at(-1) : visible[visible.indexOf(row) + delta];
         event.preventDefault();
-        if (selection && thumbnail && event.shiftKey) pick(Number(next.dataset.slideNumber) - 1, event);
-        next.focus();
+        event.stopPropagation();
+        if (!next) return;
+        // In a multi-selection arrows can inspect an adjacent row without
+        // dropping the selection. Enter confirms that focus-only move.
+        if (!selection || !thumbnail || selection.ids.size <= 1 || event.shiftKey || !event.key.startsWith('Arrow')) {
+          pick(Number(next.dataset.slideNumber) - 1, event);
+        }
+        next.focus({ preventScroll: true });
+        if (next === visible[0]) pane.scrollTop = 0;
+        else if (next === visible.at(-1)) pane.scrollTop = pane.scrollHeight;
+        else next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       }, { signal });
       if (selection && thumbnail) {
         registerDrag?.(row, id, name, thumbnail.paper);
@@ -606,6 +781,8 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   }
   render();
   return {
+    isCollapsed: id => collapsed.has(id),
+    setCollapsed,
     pageChanged(index) {
       if (selection && selecting !== index - 1) {
         selection.ids.clear();
@@ -618,7 +795,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
       if (!focused || pane.hidden) return;
       const section = sectionBySlide.get(focused);
       const id = stringValue(section?.id);
-      if (mode === 'thumbnails' && collapsed.delete(id)) syncSection(id);
+      if (mode === 'thumbnails') setCollapsed(id, false);
       const row = rows.querySelector<HTMLElement>('[data-slide-id="' + CSS.escape(focused) + '"]');
       if (focus) row?.focus({ preventScroll: true });
       row?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

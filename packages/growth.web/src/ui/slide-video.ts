@@ -3,7 +3,7 @@ import { element } from './dom.js';
 
 type Packet = { start: number; key: boolean; track: 1 | 2; data: Uint8Array<ArrayBuffer> };
 export type AudioCue = { start: number; stop: number; trim: number; endTrim: number; volume: number;
-  loop: boolean; load: () => Promise<ArrayBuffer> };
+  fadeIn?:number; fadeOut?:number; loop: boolean; load: () => Promise<ArrayBuffer> };
 export type VideoPage = { pauses?: readonly PptxPause[]; duration: number; transition: string; direction: string; transitionMs: number;
   open: () => Promise<{ draw: (ms: number) => Promise<Blob>; close: () => void }> };
 const rate = 48000;
@@ -32,6 +32,15 @@ async function narration(cues: AudioCue[], duration: number, signal: AbortSignal
     if (end <= start || available <= 0) throw new RangeError('音频裁剪或播放区间为空。');
     const source = mix.createBufferSource(), gain = mix.createGain();
     gain.gain.value = cue.volume;
+    if (cue.fadeIn || cue.fadeOut) {
+      const first = Math.round(start*buffer.sampleRate), last = Math.round(end*buffer.sampleRate);
+      const rise = (cue.fadeIn ?? 0)*buffer.sampleRate/1000, fall = (cue.fadeOut ?? 0)*buffer.sampleRate/1000;
+      for(let channel=0;channel<buffer.numberOfChannels;channel++){
+        const data=buffer.getChannelData(channel);
+        for(let i=first;i<Math.min(first+rise,last);i++)data[i]=data[i]!*(i-first)/rise;
+        for(let i=last-1;i>=Math.max(first,last-fall);i--)data[i]=data[i]!*(last-i)/fall;
+      }
+    }
     source.buffer = buffer;
     source.loop = cue.loop;
     source.loopStart = start;

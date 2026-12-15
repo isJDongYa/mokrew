@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { switchDesktopTheme } from './check-pptx-visual-theme-desktop.mjs';
 
 const name = 'pptx-54-theme-gallery-and-font-replacement.pptx';
@@ -386,4 +386,161 @@ export async function checkPptxThemesDesktop(context) {
     }, null, 2) + '\n');
   }
   passed('PPTX-E079', 'PPTX-E080', 'PPTX-E081');
+}
+export async function checkPptxColorMappingDesktop(context) {
+  const { openOffice,reopenSavedOffice,saveDocument,evaluate,until,hit,ui,resize,shot,waitForForm,project,
+    savedChecklistSamples,passed,activeDocument,host }=context;
+  const path=join(project,name);
+  const parts=unzipSync(readFileSync(path));
+  const editPart=(part,modify)=>{parts[part]=Buffer.from(modify(Buffer.from(parts[part]).toString()))};
+  const slide='ppt/slides/slide1.xml', master='ppt/slideMasters/slideMaster1.xml';
+  const mapping=Buffer.from(parts[master]).toString().match(/<p:clrMap ([^>]+)\/>/u)[1];
+  editPart(master,s=>s.replace('bg1="lt1"','bg1="accent6"').replace('accent1="accent1"','accent1="accent4"'));
+  const local=mapping.replace('bg1="lt1"','bg1="accent5"');
+  const front='<a:schemeClr val="accent1"><a:lumMod val="50000"/><a:lumOff val="20000"/><a:alpha val="80000"/><a:alphaMod val="50000"/><a:alphaOff val="10000"/></a:schemeClr>';
+  const back='<a:schemeClr val="bg1"><a:lumOff val="20000"/><a:lumMod val="50000"/><a:alpha val="80000"/><a:alphaOff val="10000"/><a:alphaMod val="50000"/></a:schemeClr>';
+  editPart(slide,s=>s.replace('<a:schemeClr val="accent1"/>',front)
+    .replace('<p:spTree>','<p:bg><p:bgPr><a:solidFill>'+back+'</a:solidFill></p:bgPr></p:bg><p:spTree>')
+    .replace(/(TextBox 3.*?<a:prstGeom.*?<\/a:prstGeom>)<a:noFill\/>/su,'$1<a:solidFill><a:srgbClr val="173148"/></a:solidFill>')
+    .replace('</p:sld>','<p:clrMapOvr><a:overrideClrMapping '+local+'/></p:clrMapOvr></p:sld>'));
+  writeFileSync(path,zipSync(parts));
+  const page='.document-body .slide-surface[data-document-page="1"]:not([hidden])';
+  const ribbon='.document-ribbon:not([hidden]) ';
+  const btn=label=>ribbon+'button[aria-label='+JSON.stringify(label)+']';
+  const read=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.presentation.slides[0];
+  const record=[];
+  const inspect=async (step,color,bg)=>{
+    const s=await read();
+    const mark=s.elements.find(e=>e.id==='3');
+    const fixed=s.elements.find(e=>e.id==='4');
+    const agent=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
+      selector:{scope:'shape',page:1,shapeId:'3'}})).content.pptx.shape;
+    const {fill}=s.background;
+    assert.deepEqual([mark.fill.scheme,mark.fill.color,mark.fill.transparency,fill.scheme,fill.color,fill.transparency,
+      fixed.fill.color],['accent1',color,50,'bg1',bg,55,'#173148']);
+    assert.deepEqual(agent.fill,mark.fill);
+    const rgba=[...Buffer.from(color.slice(1),'hex'),128];
+    const visible=await until(()=>evaluate(`(() => {
+      const el = ${ui(page+' [data-slide-text-object="slide:3"]')};
+      if(!el)return;
+      const values=[getComputedStyle(el).backgroundColor,...Array.from(el.querySelectorAll('svg > path'),path=>getComputedStyle(path).fill)];
+      const ctx=document.createElement('canvas').getContext('2d');
+      const expected=${JSON.stringify(rgba)};
+      for(const css of values){
+        ctx.clearRect(0,0,1,1);
+        ctx.fillStyle=css;
+        ctx.fillRect(0,0,1,1);
+        const pixels=Array.from(ctx.getImageData(0,0,1,1).data);
+        if(pixels.every((c,i)=>Math.abs(c-expected[i])<=1))return {css,pixels};
+      }
+    })()`),'mapped colour on the live canvas '+color);
+    record.push({step,visible,mark:mark.fill,background:fill,theme:s.theme.partPath,layout:s.layout.partPath,bounds:mark.bounds});
+  };
+  const history=async (label,expected)=>{
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+    await until(async()=>(await read()).elements.find(e=>e.id==='3').fill.color===expected,'history '+label);
+  };
+  await resize(1720,1020);
+  await openOffice(name,page);
+  await inspect('page override','#1B66AC','#2D7A8E');
+  await hit('edit','.document-mode[aria-label="编辑"]');
+  await hit('open design',ribbon+'[role=tab][aria-label="设计"]');
+  await hit('switch theme',btn('切换演示文稿主题'));
+  await evaluate('(()=>{const field='+ui('.form-popover [aria-label="主题"]')+';field.value="ppt/theme/theme3.xml";field.form.requestSubmit()})()');
+  await waitForForm();
+  await inspect('theme3','#318182','#2D7A8E');
+  await history('撤销','#1B66AC');
+  await history('重做','#318182');
+  await inspect('redo theme','#318182','#2D7A8E');
+  await hit('restore the master mapping',btn('恢复母版配色映射')+':not(:disabled)');
+  await until(async()=>!(await read()).localColorMap,'remove the local colour mapping');
+  await inspect('master','#725792','#C96009');
+  await history('撤销','#318182');
+  await inspect('undo','#318182','#2D7A8E');
+  await history('重做','#725792');
+  await inspect('redo mapping','#725792','#C96009');
+  await saveDocument();
+  const saved=unzipSync(readFileSync(path));
+  const native=Buffer.from(saved[slide]).toString();
+  assert.match(native,/<a:masterClrMapping/u);
+  assert.doesNotMatch(native,/<a:overrideClrMapping/u);
+  assert.ok(native.includes(front)&&native.includes(back));
+  await reopenSavedOffice(name,page);
+  await inspect('cold','#725792','#C96009');
+  for(const item of record)assert.deepEqual([item.layout,item.bounds],[record[0].layout,record[0].bounds]);
+  await shot('pptx-theme-mapping-restored');
+  if(savedChecklistSamples) {
+    copyFileSync(path,join(savedChecklistSamples,'restored-color-map.pptx'));
+    writeFileSync(join(savedChecklistSamples,'color-map.json'),JSON.stringify(record,null,2)+'\n');
+  }
+  passed('PPTX-PL07 master and page colour maps and transform order');
+}
+export async function checkPptxPaletteGalleryDesktop(context) {
+  const {pptxGuideDesktopDriver}=await import('./check-pptx-slide-guides-desktop.mjs');
+  const g=pptxGuideDesktopDriver(context);
+  const {project,hit,evaluate,ui,until,resize,passed,savedChecklistSamples,host,activeDocument,call,reopenSavedOffice,saveDocument,shot}=context;
+  const path=join(project,name);
+  const zip=unzipSync(readFileSync(path));
+  const first='ppt/slides/slide1.xml';
+  zip[first]=Buffer.from(Buffer.from(zip[first]).toString().replace(/(TextBox 3.*?<a:prstGeom.*?<\/a:prstGeom>)<a:noFill\/>/su,
+    '$1<a:solidFill><a:srgbClr val="173148"/></a:solidFill>'));
+  writeFileSync(path,zipSync(zip));
+  await resize(1810,1010);
+  await g.open(name);
+  await g.tab('设计');
+  const original=await g.status(),before=await g.deck();
+  const inspect=async()=>{
+    const deck=await g.deck();
+    const page=deck.slides[0];
+    const shape=page.elements.find(e=>e.id==='3');
+    const fixed=page.elements.find(e=>e.id==='4');
+    const read=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
+      selector:{scope:'shape',page:1,shapeId:'3'}})).content.pptx.shape;
+    assert.deepEqual(read.fill,shape.fill);
+    assert.equal(fixed.fill.color,'#173148');
+    return {swatch:shape.fill.color,scheme:shape.fill.scheme,fixed:fixed.fill.color,fonts:page.theme.fonts,
+      masters:deck.masters.map(m=>({part:m.partPath,theme:m.theme.partPath,colors:m.theme.colors}))};
+  };
+  const initial=await inspect();
+  assert.equal(initial.swatch,'#B23E35');
+  await g.tool('配色方案');
+  const target='ppt/theme/theme3.xml';
+  const panel='.pptx-color-schemes',item=panel+' [data-palette-part="'+target+'"]';
+  const sample='.office-center .office-slide-theme-preview';
+  await g.wait(item,'native theme colour row');
+  const choices=await evaluate('Array.from('+ui(panel)+'.children,row=>[row.textContent,row.dataset.palettePart,row.querySelectorAll("i").length])');
+  assert.equal(choices.length,before.themes.length);
+  assert.ok(choices.every(([title,part,n])=>title&&part&&n===10));
+  const box=await g.box(item);
+  const move=()=>call('Input.dispatchMouseEvent',{type:'mouseMoved',x:box.left+13,y:box.top+10});
+  await move();
+  await g.wait(sample+'[data-theme-sample="'+target+'"]','hover preview of target colours only');
+  assert.deepEqual(await inspect(),initial);
+  assert.equal((await g.status()).revision,original.revision);
+  await shot('colour-scheme-preview');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:4,y:5});
+  await until(()=>evaluate('!'+ui(sample)),'remove transient palette');
+  assert.deepEqual(await inspect(),initial);
+  await hit('commit new colours',item);
+  const wait=async(color)=>{
+    await until(async()=>(await g.drawing('3')).fill.color===color,'recolour master '+color);
+    await g.painted();
+    return inspect();
+  };
+  const changed=await wait('#447D84');
+  assert.deepEqual(changed.fonts,initial.fonts);
+  assert.equal(changed.scheme,initial.scheme);
+  assert.deepEqual(changed.masters.slice(1),initial.masters.slice(1));
+  await g.history('撤销');
+  assert.deepEqual(await wait(initial.swatch),initial);
+  await g.history('重做');
+  assert.deepEqual(await wait(changed.swatch),changed);
+  await saveDocument();
+  await reopenSavedOffice(name,'.slide-surface[data-document-page="1"]');
+  assert.deepEqual(await inspect(),changed);
+  if(savedChecklistSamples){
+    copyFileSync(path,join(savedChecklistSamples,'palette-reopened.pptx'));
+    writeFileSync(join(savedChecklistSamples,'palette.json'),JSON.stringify({initial,choices,changed},null,2)+'\n');
+  }
+  passed('U-E03 transient palette, current master only, native reference and explicit RGB, undo redo and reopen');
 }

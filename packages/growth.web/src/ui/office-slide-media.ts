@@ -122,8 +122,11 @@ export function createSlideEditorMediaControls(app: Workbench, name: string, ini
   return { group, bind, reset };
 }
 
-export function observeSlideMediaBookmark(media: HTMLMediaElement, timeMs: number, signal: AbortSignal, reached: () => void): void {
-  if (signal.aborted) return;
+export function observeSlideMediaBookmark(media: HTMLMediaElement, timeMs: number, signal: AbortSignal,
+  reached: () => void, trim: Pick<SlideMediaRange, 'startMs' | 'endMs'>): void {
+  // A bookmark is a position in the original source. The initial seek to
+  // the trim boundary must never trigger an earlier bookmark.
+  if (signal.aborted || timeMs < trim.startMs) return;
   const time = timeMs / 1000;
   const events = { signal };
   let armed = media.currentTime <= time;
@@ -132,6 +135,7 @@ export function observeSlideMediaBookmark(media: HTMLMediaElement, timeMs: numbe
   const update = () => {
     clear();
     if (media.seeking || media.paused || media.readyState < media.HAVE_FUTURE_DATA || media.playbackRate <= 0) return;
+    if (Number.isFinite(media.duration) && timeMs >= media.duration * 1000 - trim.endMs) return;
     const remaining = time - media.currentTime;
     if (remaining <= 0) {
       if (armed) {
@@ -274,4 +278,72 @@ export function mountSlideMediaPlayback(media: HTMLMediaElement, range: SlideMed
   media.addEventListener('waiting', clearClock, events);
   media.addEventListener('seeking', () => { clearClock(); keepPositionInRange() }, events);
   media.addEventListener('ended', finishPass, events);
+}
+
+// Give audio spanning several occurrences its own clock. The visual slide and
+// its animations are still disposed at every page boundary.
+export function slideShowAudio(stage:HTMLElement) {
+  const bank=element('div','office-show-continuous-audio') as HTMLDivElement & {moveBefore?(node:Node,before:Node|null):void};
+  bank.hidden=true;
+  stage.append(bank);
+  const tracks=new Set<{source:number;span:number;region:HTMLElement;controller:AbortController;audio?:HTMLAudioElement}>();
+  let source=-1;
+  function jump(index:number) {
+    for(const track of tracks) {
+      const audio=track.audio ?? track.region.querySelector('audio');
+      if(index>track.source && index<track.source+track.span && audio && !audio.paused && !audio.ended) {
+        if(!track.audio) {
+          track.audio=audio;
+          audio.controls=false;
+          audio.tabIndex=-1;
+          // Atomic moves keep the decoder, buffer and currentTime intact.
+          if(typeof bank.moveBefore==='function')bank.moveBefore(audio,null);
+          else {
+            bank.append(audio);
+            if(audio.paused)void audio.play().catch(()=>{});
+          }
+        }
+      } else {
+        track.controller.abort();
+        track.audio?.remove();
+        tracks.delete(track);
+      }
+    }
+    source=index;
+  }
+  return { jump, mount(region:HTMLElement,span:number) {
+    const controller=new AbortController();
+    tracks.add({source,span,region,controller});
+    return controller.signal;
+  }};
+}
+
+// Drive the audio gain from the clip's timeline; seeking, pausing and playing
+// a loop should never alter the volume slider or the document's volume.
+export function mountSlideFade(media:HTMLMediaElement, trim:SlideMediaRange, startMs:number, endMs:number, signal:AbortSignal) {
+  if (!(startMs>0 || endMs>0)) return;
+  let context:AudioContext|undefined;
+  let gain:GainNode|undefined;
+  const adjust=()=>{
+    if (signal.aborted || !Number.isFinite(media.duration) || media.paused || media.playbackRate<=0) return;
+    if (!context) {
+      context=new AudioContext();
+      gain=context.createGain();
+      context.createMediaElementSource(media).connect(gain).connect(context.destination);
+    }
+    if (context.state==='suspended') void context.resume();
+    const now=context.currentTime, param=gain!.gain;
+    const first=trim.startMs/1000, last=media.duration-trim.endMs/1000;
+    const at=Math.max(first,Math.min(media.currentTime,last)), speed=media.playbackRate;
+    const rise=Math.min(last,first+startMs/1000), fall=Math.max(rise,last-endMs/1000);
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(at<rise?(at-first)/(rise-first):at>fall?(last-at)/(last-fall):1,now);
+    if (at<rise) param.linearRampToValueAtTime(1,now+(rise-at)/speed);
+    if (endMs>0) {
+      if(at<fall)param.setValueAtTime(1,now+(fall-at)/speed);
+      param.linearRampToValueAtTime(0,now+(last-at)/speed);
+    }
+  };
+  for(const type of ['playing','seeked','ratechange','timeupdate'])media.addEventListener(type,adjust,{signal});
+  signal.addEventListener('abort',()=>{if(context)void context.close()},{once:true});
 }

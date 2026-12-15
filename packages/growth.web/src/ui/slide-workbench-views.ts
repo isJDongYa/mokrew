@@ -10,6 +10,7 @@ import type { Workbench } from './web.js';
 
 type Page = { id: string; label: string; hidden: boolean };
 type SlideView = { name: string; pages: Page[]; sections: Fields[]; width: number; height: number };
+export type SlideWindowArrangement = 'horizontal' | 'vertical' | 'cascade';
 type SlideViewPanel = { dialog: HTMLDialogElement; refresh: () => void };
 
 function presentationWindow(app: Workbench, className: string, title: Caption, parent: AbortSignal) {
@@ -36,7 +37,7 @@ export function openSlideCompanion(app: Workbench, options: {
   canvas: (index: number) => HTMLElement;
   render: (index: number, navigate: (index: number) => void, canvas: HTMLElement, signal: AbortSignal) => void | Promise<void>;
   parent: AbortSignal;
-}): SlideViewPanel & { arrange: (workspace: HTMLElement) => void } {
+}): SlideViewPanel & { arrange: (mode: SlideWindowArrangement) => void } {
   const { dialog, name, signal } = presentationWindow(app, 'office-slide-companion', ['演示文稿第二视图', 'Second presentation view'], options.parent);
   const toolbar = element('div', 'office-page-tools office-slide-companion-tools');
   const viewport = element('div', 'document-body office-slide-companion-body');
@@ -70,15 +71,42 @@ export function openSlideCompanion(app: Workbench, options: {
     }).jump;
   }
 
+  const center = options.workspace.querySelector<HTMLElement>(':scope > .office-center')!;
+  const primary = element('button', 'office-slide-primary-title');
+  primary.type = 'button';
+  primary.textContent = options.source().name;
+  const restore = () => {
+    delete center.dataset.slideArrangement;
+    delete center.dataset.slideFront;
+    primary.remove();
+  };
+  signal.addEventListener('abort', restore, { once: true });
+  const raise = (event: Event) => {
+    if (center.dataset.slideArrangement !== 'cascade' || !(event.target instanceof Node)) return;
+    center.dataset.slideFront = dialog.contains(event.target) ? 'second' : 'first';
+  };
+  center.addEventListener('pointerdown', raise, { capture: true, signal });
+  center.addEventListener('focusin', raise, { signal });
   const dock = button(officeLabel(app, ['并排查看', 'View side by side']), () => {
-    if (parent) arrange(parent);
+    arrange(dialog.dataset.arrangement ? undefined : 'vertical');
   }, 'columns-2');
-  let parent: HTMLElement | undefined = options.workspace;
-  function arrange(workspace: HTMLElement) {
-    parent = workspace;
-    const split = !dialog.classList.contains('office-slide-docked-view');
+  function arrange(mode?: SlideWindowArrangement) {
+    restore();
+    const split = Boolean(mode);
     dialog.classList.toggle('office-slide-docked-view', split);
-    (split ? workspace : document.body).append(dialog);
+    if (mode) {
+      dialog.dataset.arrangement = mode;
+      center.dataset.slideArrangement = mode;
+      if (mode === 'cascade') {
+        center.dataset.slideFront = 'second';
+        center.prepend(primary);
+      }
+    } else delete dialog.dataset.arrangement;
+    const target = !mode ? document.body : mode === 'vertical' ? options.workspace : center;
+    if (target !== dialog.parentElement) target.append(dialog);
+    dialog.style.removeProperty('width');
+    dialog.style.removeProperty('height');
+    dock.focus({ preventScroll: true });
     const label = split ? officeLabel(app, ['恢复浮动窗口', 'Restore floating window']) : officeLabel(app, ['并排查看', 'View side by side']);
     dock.dataset.hint = label;
     dock.setAttribute('aria-label', label);
@@ -95,6 +123,8 @@ export function openSlideSorter(app: Workbench, options: {
   active: number;
   render: (index: number) => HTMLElement;
   navigate: (index: number) => void;
+  isCollapsed: (id: string) => boolean;
+  setCollapsed: (id: string, hide: boolean) => void;
   apply: (commands: Fields[], roster: string, intent?: SlideNavigationEdit) =>
     Promise<{ ids: string[]; active: string } | undefined>;
   parent: AbortSignal;
@@ -110,7 +140,6 @@ export function openSlideSorter(app: Workbench, options: {
   const first = options.source().pages[options.active - 1]?.id;
   const selected = new Set<string>(first ? [first] : []);
   const selection = { ids: selected, pivot: first };
-  const collapsed = new Set<string>();
   let observer: IntersectionObserver | undefined;
   let dragEvents: AbortController | undefined;
   let busy = false;
@@ -154,8 +183,8 @@ export function openSlideSorter(app: Workbench, options: {
   }
 
   function toggleSection(id: string) {
-    if (!collapsed.delete(id)) collapsed.add(id);
-    const open = !collapsed.has(id);
+    const open = options.isCollapsed(id);
+    options.setCollapsed(id, !open);
     for (const section of grid.querySelectorAll<HTMLElement>('[data-sorter-section]')) {
       if (section.dataset.sorterSection !== id) continue;
       section.querySelector('button')?.setAttribute('aria-expanded', String(open));
@@ -182,7 +211,7 @@ export function openSlideSorter(app: Workbench, options: {
       try {
         const result = await options.apply(commands, roster, intent);
         if (result) {
-          if (destination) collapsed.delete(destination);
+          if (destination) options.setCollapsed(destination, false);
           selected.clear();
           for (const id of result.ids) selected.add(id);
           selection.pivot = focus = result.active;
@@ -281,7 +310,7 @@ export function openSlideSorter(app: Workbench, options: {
       cards.id = id + '-cards';
       title.setAttribute('aria-controls', cards.id);
       title.prepend(icon(indexes.length ? 'chevron-right' : 'folder'));
-      cards.hidden = collapsed.has(section.id);
+      cards.hidden = options.isCollapsed(section.id);
       title.setAttribute('aria-expanded', String(!cards.hidden));
       dropPoints.set(title, { position: start, sectionId: section.id, sectionName: name });
       group.append(title, cards);

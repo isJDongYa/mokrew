@@ -10,7 +10,7 @@ type Syntax = ReturnType<typeof requiredShape>;
 const attribute = (name: string) => ooxmlName('', name, '');
 
 export function writePptxShapeGeometry(entries: Map<string, Uint8Array>, slideId: string, shapeId: string, geometry: DrawingGeometrySource,
-  guidesChanged: boolean, pointsChanged: boolean): void {
+  guidesChanged: boolean, pointsChanged: boolean, replacePreset = false): void {
   const context = slideEditContext(entries, slideId);
   const authoredShape = requiredShape(context.slideRoot, shapeId);
   const { presentationml, drawingml } = context.inspection.profile;
@@ -24,6 +24,24 @@ export function writePptxShapeGeometry(entries: Map<string, Uint8Array>, slideId
     },
   });
   const properties = firstChildInNamespace(shape, 'spPr', presentationml);
+  if (replacePreset && geometry.kind === 'preset' && geometry.preset) {
+    const active = firstChildInNamespace(properties, 'prstGeom', drawingml) ?? firstChildInNamespace(properties, 'custGeom', drawingml);
+    const authored = active && raw.get(active);
+    if (!authored) throw new Error('PPTX shape geometry is absent from the source slide: ' + shapeId);
+    const name = (local: string) => ooxmlName(authored.name.prefix, local, drawingml);
+    authored.name = name('prstGeom');
+    setOoxmlAttribute(authored, attribute('prst'), geometry.preset);
+    const guides: Syntax = ooxmlElement(name('avLst'));
+    for (const guide of geometry.adjustments) {
+      const entry = ooxmlElement(name('gd'));
+      setOoxmlAttribute(entry, attribute('name'), guide.name);
+      setOoxmlAttribute(entry, attribute('fmla'), guide.formula);
+      guides.children.push(entry);
+    }
+    authored.children = [guides];
+    writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+    return;
+  }
   const container = firstChildInNamespace(properties, geometry.kind === 'custom' ? 'custGeom' : 'prstGeom', drawingml);
   if (!container) throw new Error('PPTX shape geometry is absent from the source slide: ' + shapeId);
   if (guidesChanged) writeGuides(raw, container, drawingml, geometry);

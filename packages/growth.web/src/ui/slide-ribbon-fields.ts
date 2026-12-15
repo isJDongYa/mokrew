@@ -48,7 +48,8 @@ export function slideCheck(tools: OfficeTools, caption: Caption, checked: boolea
   return label;
 }
 
-export function slideThemeGallery(tools: OfficeTools, themes: Fields[], current: string, count: number) {
+export function slideThemeGallery(tools: OfficeTools, themes: Fields[], current: string, count: number,
+  preview: (command?: Fields) => void) {
   const gallery = element('div', 'office-slide-themes');
   for (const [index, theme] of themes.entries()) {
     const path = stringValue(theme.partPath);
@@ -56,9 +57,15 @@ export function slideThemeGallery(tools: OfficeTools, themes: Fields[], current:
     const colors = object(theme.colors);
     const name = (stringValue(theme.name) || tools.label(['主题', 'Theme'])) + ' ' + (index + 1);
     const choice = button(name, () => {
+      preview();
       if (path !== current) tools.app.act(() => tools.dispatch({ kind: 'presentation.setPresentationTheme', themePartPath: path }));
     }, undefined, 'office-slide-theme');
     choice.dataset.themePart = path;
+    const sample = () => preview(current === path ? undefined : { themePartPath: path });
+    choice.addEventListener('pointerenter', sample);
+    choice.addEventListener('pointerleave', () => preview());
+    choice.addEventListener('focus', () => { if (choice.matches(':focus-visible')) sample() });
+    choice.addEventListener('blur', () => preview());
     choice.setAttribute('aria-pressed', String(current === path));
     choice.title = name + tools.label([' · 应用到全部 ' + count + ' 页', ' · Apply to all ' + count + ' slides']);
     choice.style.backgroundColor = solidColor(colors.lt1) || '#fff';
@@ -106,4 +113,42 @@ export function slideChartSelector(tools: OfficeTools, series: Fields[], scene: 
   field.classList.add('office-chart-current');
   field.title = field.selectedOptions[0]?.text ?? '';
   return field;
+}
+export function slidePaletteGallery(tools:OfficeTools,themes:Fields[],masterPartPath:string,base:Fields,
+  preview:(command?:Fields)=>void) {
+  const title=tools.label(['配色方案','Color schemes']);
+  const control=tools.action(['配色方案','Color schemes'],'swatch-book',anchor=>{
+    const menu=element('div','menu pptx-color-schemes');
+    menu.setAttribute('aria-label',title);
+    menu.setAttribute('role','group');
+    const reset=()=>preview();
+    for(const [i,theme] of themes.entries()){
+      const themePartPath=stringValue(theme.partPath);
+      const colors=object(theme.colors);
+      const name=stringValue(theme.colorSchemeName)||stringValue(theme.name)||title+' '+(i+1);
+      const selected=themePartPath===base.partPath;
+      const command={kind:'presentation.setPresentationTheme',masterPartPath,themePartPath,component:'colors'};
+      const row=button(name,()=>{
+        tools.app.popups.close();
+        if(!selected)tools.app.act(()=>tools.dispatch(command));
+      });
+      row.dataset.palettePart=themePartPath;
+      row.setAttribute('aria-pressed',String(selected));
+      const band=element('span');
+      for(const role of ['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6']){
+        const sample=element('i');
+        sample.style.backgroundColor=solidColor(colors[role]);
+        band.append(sample);
+      }
+      row.prepend(band);
+      const show=()=>preview(selected?undefined:command);
+      row.onpointerenter=show;row.onpointerleave=reset;
+      row.onfocus=()=>{if(row.matches(':focus-visible'))show()};
+      row.onblur=reset;
+      menu.append(row);
+    }
+    tools.app.popups.open(anchor.getBoundingClientRect(),menu,true,false,'bottom',reset);
+  },{disabled:!masterPartPath||!themes.length});
+  control.setAttribute('aria-haspopup','true');
+  return control;
 }

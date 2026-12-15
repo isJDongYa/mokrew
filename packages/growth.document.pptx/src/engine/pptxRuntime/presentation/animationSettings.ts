@@ -1,4 +1,5 @@
-export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'autoReverse', 'color', 'motionPath', 'paragraphBuild'] as const;
+import { pptxEffectPreset } from '@mokrew/document/drawing/pptx-timeline';
+export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'textIntervalMs'] as const;
 
 export function validatePptxAnimationSettings(source: Record<string, unknown>, preset: string) {
   const checked: Record<string, string | number | boolean | null> = {};
@@ -23,8 +24,8 @@ export function validatePptxAnimationSettings(source: Record<string, unknown>, p
     throw new RangeError('PPTX acceleration and deceleration must total at most 100 percent');
   }
   if (source.color !== undefined) {
-    if (preset !== 'change-fill-color' || typeof source.color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(source.color)) {
-      throw new TypeError('PPTX animation color must be a six-digit RGB color on a fill effect');
+    if (!pptxEffectPreset(preset)?.colorAttribute || typeof source.color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(source.color)) {
+      throw new TypeError('PPTX animation color must be a six-digit RGB color on a color effect');
     }
     checked.color = source.color.toUpperCase();
   }
@@ -32,7 +33,14 @@ export function validatePptxAnimationSettings(source: Record<string, unknown>, p
     if (preset !== 'motion-path' || typeof source.motionPath !== 'string' || !validPath(source.motionPath)) {
       throw new TypeError('PPTX motion path must use normalized M, L, C, Z and E commands');
     }
-    checked.motionPath = source.motionPath.trim().replace(/\s+/gu, ' ').toUpperCase();
+    checked.motionPath = source.motionPath.trim().replace(/\s+/gu, ' ').replace(/e$/u,'E');
+  }
+  if(source.textIntervalMs !== undefined) {
+    const ms=source.textIntervalMs;
+    if(ms!==null && (typeof ms!=='number'||!Number.isSafeInteger(ms)||ms<0||ms>2147483647)) {
+      throw new TypeError('PPTX textIntervalMs must be a nonnegative whole number of milliseconds');
+    }
+    checked.textIntervalMs=ms;
   }
   if (source.paragraphBuild !== undefined) {
     if (source.paragraphBuild !== null && source.paragraphBuild !== 'p' && source.paragraphBuild !== 'allAtOnce') {

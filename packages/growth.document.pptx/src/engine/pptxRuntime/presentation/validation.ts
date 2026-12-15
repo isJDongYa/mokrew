@@ -9,6 +9,7 @@ import {
   parseOoxmlXml,
   visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/xmlAst';
+import { PPTX_REVISION_INFO_RELATIONSHIP } from './collaborationMetadata.js';
 import { inspectPptxPackage } from './package.js';
 import { PptxParseError } from '../parser/diagnostics.js';
 import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
@@ -42,9 +43,11 @@ function validateRelationshipTargets(entries, inspection, opening) {
       if (relationship.targetMode !== 'Internal') continue;
       const target = relationship.resolvedTarget.replace(/[?#].*$/u, '');
       if (!entries.has(target)) {
-        // Only optional image payloads can be unavailable in a readable slide.
+        // Missing optional revision history or an image need not hide readable slides.
         // Saving still requires a complete archive. Never relax validation of
         // slide, master, theme or unknown relationship types.
+        if (opening && relationship.type === PPTX_REVISION_INFO_RELATIONSHIP
+          && target && set.sourcePart === inspection.parts.presentation) continue;
         if (opening && relationship.type === inspection.profile.documentRelationships + '/image'
           && target && inspection.parts.slides.some(slide => slide.partPath === set.sourcePart)) continue;
         throw new PptxParseError({

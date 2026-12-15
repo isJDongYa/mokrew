@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { writeFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -80,7 +81,30 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.match(fallback.toString(), /q:stamp = '&#x41;'/u);
   assert.match(fallback.toString(), /<!\[CDATA\[FR-91: preserve & transfer\]\]>/u);
   await approve();
+  const schema = '.presentation-schema-dialog[open]';
+  const readFormat = async () => {
+    const reply = await context.host.runtime.dispatch('document.preview', {
+      id: await context.activeDocument(), view: 'pptx-agent-ast',
+      selector: { scope: 'delivery', issueKind: 'package-format', page: 1 },
+    });
+    return reply.content.pptx;
+  };
+  assert.equal((await readFormat()).format.verdict, 'not-validated');
+  await fileMenu('验证 XML 模式');
+  await text(schema, '原文件已有 1 条，新增 0 条');
+  await text(schema, '第 1 页');
+  await text(schema, 'inspection.xml.rels');
+  const { format, issues, status: blocked } = await readFormat();
+  assert.equal(blocked, 'blocked');
+  assert.equal(format.basis, 'serialized-package');
+  assert.deepEqual(format.origins, { inherited: 1, introduced: 0, unclassified: 0 });
+  assert.equal(issues.items[0].target.relationshipId, 'invalidExampleUri');
+  await text(schema, format.sha256.slice(0, 12));
+  await shot('pptx-nt08-source-issue-after-edit');
+  await close(schema);
   await saveDocument();
+  const actual = createHash('sha256').update(readFileSync(join(project, opaque))).digest('hex');
+  assert.equal(actual, format.sha256);
   await reopenSavedOffice(opaque, surface);
   await showTop();
   await text(surface, approved);
@@ -88,6 +112,20 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.deepEqual(fallbackBranch(), fallback);
   assert.deepEqual(future(), futureChoice);
   await shot('checklist-pptx-36-opaque-fallback-edit-reopened');
+  await edit();
+  await fileMenu('验证 XML 模式');
+  await text(schema, '原文件已有 1 条，新增 0 条');
+  const cold = await readFormat();
+  assert.equal(cold.format.sourceHash, actual);
+  assert.equal(cold.format.sha256, actual);
+  assert.equal(cold.issues.items[0].diagnosticId, issues.items[0].diagnosticId);
+  await close(schema);
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples, { recursive: true });
+    writeFileSync(join(savedChecklistSamples, 'standard-format-delivery-desktop.json'), JSON.stringify({
+      fixture: opaque, format, issues, actual, reopened: cold.format, confirmed: cold.issues.items[0].diagnosticId,
+    }, null, 2) + '\n');
+  }
   saveReceipt(opaque, 'pptx-36-opaque-fallback-desktop-reopened.pptx');
   await toggleMax(false);
   passed('PPTX-V017', 'PPTX-V519');
@@ -167,7 +205,6 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.match(Buffer.from(nativeParts['_rels/.rels']).toString(), /purl\.oclc\.org\/ooxml\/officeDocument\/relationships\/customProperties/u);
   assert.match(Buffer.from(nativeParts['ppt/slides/slide1.xml']).toString(), /purl\.oclc\.org\/ooxml\/presentationml\/main/u);
   await fileMenu('验证 XML 模式');
-  const schema = '.presentation-schema-dialog[open]';
   await text(schema + ' [role=status]', 'Strict · 已检查');
   await text(schema + ' [role=status]', '模式验证通过');
   await shot('checklist-pptx-37-saved-strict-schema');

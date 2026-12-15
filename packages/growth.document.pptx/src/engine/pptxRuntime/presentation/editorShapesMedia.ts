@@ -548,6 +548,24 @@ export function applyPptxMediaTrimEdit(entries, command) {
   const picture = requiredShape(context.slideRoot, command.shapeId);
   mediaShapeKind(context, picture);
   let media = powerpoint2010Media(picture);
+  if (command.fade !== undefined) {
+    const existing = firstChild(media,'fade');
+    if (command.fade === null) {
+      if (existing) removeNode(media, existing);
+    } else {
+      if (!media) media = createPowerpoint2010Media(context, picture);
+      const replacement = ooxmlElement(ooxmlName('p14', 'fade', OOXML_NAMESPACE.powerpoint2010), [
+        { name:ooxmlName('', 'in', ''), value:String(nonnegativeFinite(command.fade.inMs, 'fade.inMs')) },
+        { name:ooxmlName('', 'out', ''), value:String(nonnegativeFinite(command.fade.outMs, 'fade.outMs')) },
+      ]);
+      if (existing) media.children.splice(media.children.indexOf(existing),1,replacement);
+      else insertBeforeNamedChildren(media,replacement,['bmkLst','extLst']);
+    }
+    if (command.trim === undefined) {
+      writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+      return;
+    }
+  }
   if (command.trim === null) {
     const trim = firstChild(media, 'trim');
     if (trim) removeNode(media, trim);

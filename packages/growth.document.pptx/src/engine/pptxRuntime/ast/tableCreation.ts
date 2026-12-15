@@ -6,6 +6,7 @@ type Bounds = Readonly<{ x: number; y: number; width: number; height: number }>;
 
 export function createPptxTableShape(
   id: string, name: string, bounds: Bounds, rows: unknown, columns: unknown, cells: unknown, strict: boolean,
+  headerFill?: Readonly<{kind:'solid';scheme:string;color:string}>,
 ) {
   const rowCount = trackCount(rows, 'rows');
   const columnCount = trackCount(columns, 'columns');
@@ -24,6 +25,7 @@ export function createPptxTableShape(
       id: `${id}:row:${row}`, index: row, height,
       cells: Object.freeze(values[row]!.map((text, column) => Object.freeze({
         id: `${id}:cell:${row}:${column}`, row, column, text, rowSpan: 1, columnSpan: 1,
+        ...(row===0 && headerFill ? {fill:headerFill} : {}),
         textBody: Object.freeze({
           text, properties: Object.freeze({}), paragraphs: Object.freeze([Object.freeze({
             id: 'paragraph:0', level: 0, alignment: 'left', text,

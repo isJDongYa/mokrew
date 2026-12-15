@@ -2,6 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorConstants.mjs
 import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/document/drawing/pptx-drawing-presets';
 
+import { pptxEffectPresets,pptxNumberEffect } from '@mokrew/document/drawing/pptx-timeline';
+
 export const SLIDE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 export const NOTES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml';
 export const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.comments+xml';
@@ -37,22 +39,14 @@ export const CATEGORY_VALUE_CHARTS = new Set([
 ]);
 export const INSERTABLE_PRESET_SHAPES = new Set(pptxInsertableShapePresets);
 export const INSERTABLE_CONNECTOR_PRESETS = new Set(pptxInsertableConnectorPresets);
-export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze({
-  'fly-in': Object.freeze({ presetId: 2, presetClass: 'entr', presetSubtype: 4, effect: 'fly-in' }),
-  blinds: Object.freeze({ presetId: 3, presetClass: 'entr', presetSubtype: 5, effect: 'blinds', filter: 'blinds(horizontal)' }),
-  box: Object.freeze({ presetId: 4, presetClass: 'entr', presetSubtype: 32, effect: 'box', filter: 'box(out)' }),
-  'crawl-in': Object.freeze({ presetId: 7, presetClass: 'entr', presetSubtype: 4, effect: 'crawl-in' }),
-  diamond: Object.freeze({ presetId: 8, presetClass: 'entr', presetSubtype: 32, effect: 'diamond', filter: 'diamond(out)' }),
-  strips: Object.freeze({ presetId: 18, presetClass: 'entr', presetSubtype: 12, effect: 'strips', filter: 'strips(downRight)' }),
-  wheel: Object.freeze({ presetId: 21, presetClass: 'entr', presetSubtype: 4, effect: 'wheel', filter: 'wheel(4)' }),
-  wipe: Object.freeze({ presetId: 22, presetClass: 'entr', presetSubtype: 4, effect: 'wipe', filter: 'wipe(up)' }),
-  appear: Object.freeze({ presetId: 1, presetClass: 'entr', effect: 'appear' }),
-  fade: Object.freeze({ presetId: 10, presetClass: 'entr', effect: 'fade' }),
-});
+const nativeAnimations=Object.fromEntries(pptxEffectPresets.map(item=>[item.key,Object.freeze({
+  ...item,effect:item.colorAttribute?'color':item.key,
+})]));
+export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze(Object.fromEntries(
+  Object.entries(nativeAnimations).filter(([,item])=>item.presetClass==='entr')));
 export const PPTX_EDITABLE_ANIMATIONS = Object.freeze({
-  ...BASIC_ENTRANCE_ANIMATIONS,
-  'change-fill-color': Object.freeze({ presetId: 1, presetClass: 'emph', effect: 'color' }),
-  'fade-out': Object.freeze({ presetId: 10, presetClass: 'exit', effect: 'fade' }),
+  ...nativeAnimations,
+  'count-up': Object.freeze({...pptxNumberEffect,effect:'count-up'}),
   'motion-path': Object.freeze({ presetId: 1, presetClass: 'path', effect: 'path' }),
 });
 export const ANIMATION_TRIGGER_NODE_TYPES = Object.freeze({

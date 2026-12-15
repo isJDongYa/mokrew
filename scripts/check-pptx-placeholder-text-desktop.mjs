@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const fixture = 'pptx-17-master-layout-design.pptx';
 export const pptxPlaceholderTextFixtures = [fixture];
@@ -57,7 +57,7 @@ export async function checkPptxPlaceholderText(context) {
   await evaluate(selectSlideText(ui(editor), 0, original.text.length));
   await key('Backspace', 8);
   assert.equal(await evaluate(`${ui(editor)}?.textContent`), '', 'Backspace removes the full selected title inside the editor');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const cleared = await until(async () => (await title())?.text === '' && await evaluate(`Boolean(${ui(box + '[data-slide-empty-text]')})`)
     ? 'empty' : evaluate("document.querySelector('#notice')?.innerText"),
   'clearing all editable title text exposes the empty placeholder prompt');
@@ -94,7 +94,7 @@ export async function checkPptxPlaceholderText(context) {
   const newTitle = 'Arrival report';
   await call('Input.insertText', { text: newTitle });
   await shot('pptx-112-empty-title-insertion-style');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const edited = await until(async () => {
     const shape = await title();
     return shape.text === newTitle && shape;

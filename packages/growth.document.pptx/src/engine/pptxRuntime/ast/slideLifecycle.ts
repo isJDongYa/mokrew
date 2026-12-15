@@ -1,5 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/slideLifecycle.mjs
+import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
+import { pptxSlideLabel } from './slideLabel.js';
+import { randomInt } from 'node:crypto';
 import { pptxSlideRemoval } from './slideRemoval.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
@@ -212,7 +215,14 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
   const sourceNodeId = `pptx:slide:${source.id}`;
 
   const slideId = allocateSlideId(ast);
-  const name = command.name ?? `${source.name} (Copy)`;
+  const name = command.name ?? `${pptxSlideLabel(source, ast.presentation.slides.indexOf(source))} (Copy)`;
+  // Assign the random number once per AST operation, before capturing the
+  // slide and comment snapshots. Undo/redo and both writers reuse this ID.
+  let creationId;
+  if (source.creationId !== undefined) {
+    const used = new Set(ast.presentation.slides.map(slide => slide.creationId));
+    do { creationId = randomInt(0x1_0000_0000); } while (used.has(creationId));
+  }
   const partPath = `ppt/slides/__created-${slideId}.xml`;
   const chartParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertChart' && edit.slideId === source.id)
     .map(edit => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
@@ -228,10 +238,12 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
         diagramMarkup: rebasePptxCreatedDiagramMarkup(drawing.diagramMarkup,diagram) }
       : children ? { ...drawing, children } : drawing;
   });
+  const { inferredName: _inferredName, ...sourceFields } = source;
   const copy = Object.freeze({
     // The source is immutable. In particular, the theme retains the
     // master's font-scheme identity (including any layout overrides).
-    ...source,
+    ...sourceFields,
+    ...(creationId !== undefined ? { creationId } : {}),
     id: slideId,
     relationshipId: undefined,
     partPath,
@@ -253,7 +265,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
       return Object.freeze({
         ...copy,
         id: commentId,
-        anchor: copyPptxModernCommentAnchor(copy.anchor, source.id, slideId),
+        anchor: copyPptxModernCommentAnchor(copy.anchor, source.id, slideId, creationId),
         partPath: undefined,
         meta: createNodeMeta({ nodeId: `pptx:modern-comment:${slideId}:${commentId}`, dirtyState: 'created', extensionSlots: [] }),
         replies: Object.freeze(copy.replies.map(reply => {
@@ -317,6 +329,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
       presentation: Object.freeze({
         ...ast.presentation,
         meta: rootMeta,
+        package: copyCustomXmlOwner(ast.presentation.package,source.partPath,partPath,source.notes?.partPath),
         slides: Object.freeze(slides),
         slideCount: slides.length,
         sections,
@@ -327,6 +340,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
         ...ast.structuralEdits,
         Object.freeze({
           kind: 'presentation.duplicateSlide',
+          ...(creationId !== undefined ? { creationId } : {}),
           allocatedSlideId: slideId,
           slideId: source.id,
           position,
@@ -368,7 +382,7 @@ function captureCopiedSlideChanges(ast, source, copy, chartParts, diagramParts) 
     : edit));
   const tableEdits = editsOnCopy(ast.tableEdits);
   const commentEdits = editsOnCopy(ast.commentEdits);
-  const modernCommentEdits = copyPptxModernCommentChanges(ast.modernCommentEdits, source.id, copy.id);
+  const modernCommentEdits = copyPptxModernCommentChanges(ast.modernCommentEdits, source.id, copy.id, copy.creationId);
   const chartDataEdits = editsOnCopy(ast.chartDataEdits);
   const drawingEffectEdits = editsOnCopy(ast.drawingEffectEdits);
   const mediaChanges = ast.mediaResourceChanges?.[source.id];
@@ -422,6 +436,7 @@ export function deletePptxAstSlide(ast, command) {
     const first = removal.blocked[0];
     throw new Error(`Cannot delete PPTX slide ${slide.id}: ${first.reason} (${first.source} ${first.id}${first.shapeId ? '/' + first.shapeId : ''}, ${removal.blocked.length} blocked)`);
   }
+  const {pkg,retired} = removeCustomXmlOwner(ast.presentation.package,slide.partPath,slide.notes?.partPath);
   const showNode = 'pptx:presentation:show-properties';
   const dependentNodes = removal.range ? [showNode] : [];
   const slides = ast.presentation.slides.filter(({ id }) => id !== slide.id);
@@ -463,6 +478,7 @@ export function deletePptxAstSlide(ast, command) {
         slideCount: slides.length,
         sections,
         customShows,
+        package: pkg,
         ...(removal.range ? { showProperties: Object.freeze({
           ...ast.presentation.showProperties, selection: removal.range,
         }) } : {}),
@@ -472,11 +488,13 @@ export function deletePptxAstSlide(ast, command) {
         ...ast.dirtyNodeIds.filter((nodeId) => nodeId !== slideNodeId && !nodeId.startsWith(shapeNodePrefix)),
         'pptx:presentation:slides',
       ])]),
+      ...(retired.length && ast.customXmlEdits ? { customXmlEdits: ast.customXmlEdits.filter(edit =>
+        !retired.some(item => item.partPath === edit.partPath || item.propertiesPart === edit.partPath)) } : {}),
       dirtyFields: addDirtyField(removal.range ? addDirtyField(dirtyFields, showNode, 'selection') : dirtyFields,
         'pptx:presentation:slides', 'children'),
       structuralEdits: Object.freeze([
         ...ast.structuralEdits,
-        Object.freeze({ kind: 'presentation.deleteSlide', slideId: slide.id }),
+        Object.freeze({ kind: 'presentation.deleteSlide', slideId: slide.id, ...(retired.length ? {retiredCustomXml:retired} : {}) }),
       ]),
       shapeStructureEdits: filterSlideEdits(ast.shapeStructureEdits, slide.id),
       drawingEffectEdits: filterSlideEdits(ast.drawingEffectEdits ?? [], slide.id),

@@ -116,6 +116,40 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
     const actions = element('div', 'pdf-signing-actions');
     if (content.backup) {
       const backup = content.backup;
+      if (format==='pptx') {
+        const area=element('section','pptx-backup-preview');
+        area.hidden=true;
+        const image=element('img');
+        image.alt=local(['上次保存前备份','Backup before last save']);
+        const location=element('small','muted');
+        const number=element('span');
+        let current=1;
+        const prev=button(local(['上一页','Previous page']),()=>void load(current-1),'chevron-left');
+        const next=button(local(['下一页','Next page']),()=>void load(current+1),'chevron-right');
+        const preview=textButton(local(['预览备份','Preview backup']),()=>void load(1),'eye');
+        const load=async(page:number)=>{
+          preview.disabled=prev.disabled=next.disabled=true;
+          try {
+            const result=await app.api<{content:{directory:string;page:number;count:number;image:string}}>(
+              'document.preview',{...scope,view:'pptx-backup-page',version:backup.version,page},active);
+            if (active.aborted) return;
+            current=result.content.page;
+            image.src='data:image/png;base64,'+result.content.image;
+            number.textContent=current+' / '+result.content.count;
+            location.textContent=local(['本地备份目录','Local backup directory'])+' · '+result.content.directory;
+            area.hidden=false;
+            prev.disabled=current===1;
+            next.disabled=current===result.content.count;
+          } catch(error) {
+            if (!active.aborted)status.textContent=error instanceof Error?error.message:String(error);
+          } finally {preview.disabled=false}
+        };
+        const controls=element('div','pdf-signing-actions');
+        controls.append(prev,number,next);
+        area.append(location,image,controls);
+        body.append(area);
+        actions.append(preview);
+      }
       actions.append(textButton(local(['恢复备份副本', 'Recover backup copy']), () =>
         saveOfficeVersionCopy(app, scope, source, backupKind, active, async path => {
           dialog.close();

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { readPptxNegativeFill } from '../parser/chartLabelExtensions.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { attribute, elementChildren, elementText, firstChild, firstDescendant } from './editorXmlSupport.js';
 import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
@@ -17,7 +18,7 @@ export function editablePptxPlotType(plotArea) {
   if (column && attribute(firstChild(plot, 'barDir'), 'val') !== 'col') return undefined;
   const children = new Set([...PPTX_SHARED_PLOT_ELEMENTS, 'grouping', ...(column ? ['barDir','gapWidth','overlap'] : [])]);
   if (elementChildren(plot).some(({ name }) => !children.has(name.localName) || name.namespaceUri !== plot.name.namespaceUri)) return undefined;
-  if (pptxChartSeriesNodes(plot).some(series => elementChildren(series).some(node => {
+  if (pptxChartSeriesNodes(plot).some(series => readPptxNegativeFill(series,plot) || elementChildren(series).some(node => {
     // Explicit false is common on imported columns and carries no inversion to the line plot.
     if (column && node.name.localName === 'invertIfNegative' && node.name.namespaceUri === plot.name.namespaceUri) {
       return !['0', 'false'].includes(attribute(node, 'val')) || elementChildren(node).length > 0;
@@ -35,7 +36,7 @@ export function pptxSeriesCategories(plot) {
   const plotKind = plot?.name.localName;
   const column = plotKind === 'barChart';
   if (!['barChart','lineChart'].includes(plotKind)
-    || attribute(firstChild(plot,'grouping'),'val') !== (column ? 'clustered' : 'standard')
+    || (attribute(firstChild(plot,'grouping'),'val') ?? (column ? 'clustered' : 'standard')) !== (column ? 'clustered' : 'standard')
     || column && attribute(firstChild(plot,'barDir'),'val') !== 'col') return;
   const source = pptxChartSeriesNodes(plot);
   const categories = firstChild(source[0],'cat');

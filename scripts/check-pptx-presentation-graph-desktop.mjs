@@ -295,3 +295,66 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: pages), as: UT
   passed('PPTX-P074', 'PPTX-P075', 'PPTX-P076', 'PPTX-P077', 'PPTX-P081');
   await toggleMax(false);
 }
+
+export const pptxViewStateFixtures = [guided];
+export async function checkPptxSavedViewDesktop(ctx) {
+  const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,
+    savedChecklistSamples,ui,until,valueOf} = ctx;
+  const dispatch = async (action,fields={}) => host.runtime.dispatch('document.'+action,{id:await activeDocument(),...fields});
+  const projection = async () => (await dispatch('preview')).content.presentation.viewProperties;
+  const fromAgent = async () => (await dispatch('preview',{view:'pptx-agent-ast',selector:{scope:'overview',detail:true}}))
+    .content.pptx.viewProperties;
+  await resize(1740,1040);
+  await openOffice(guided,page(1));
+  const file=join(project,guided);
+  const original=readFileSync(file);
+  const source=await projection();
+  await hit('edit the view sample','.document-mode[aria-label="编辑"]');
+  await hit('open View',ribbon+' [role=tab][aria-label="视图"]');
+  const initial=await dispatch('status');
+  const notes='.slide-status-tools button[aria-label="显示讲者备注"]';
+  if(!await evaluate(ui(notes)+'?.ariaPressed==="true"')) await hit('show speaker notes',notes);
+  const slider='.slide-status-tools .slide-zoom-slider';
+  await valueOf(slider,'137');
+  await until(()=>evaluate(ui(slider)+'?.value==="137"'),'set the local zoom to 137%');
+  assert.equal((await dispatch('status')).revision,initial.revision);
+  assert.deepEqual(await projection(),source);
+  const target=await evaluate(`(() => {
+    const left=document.querySelector('.office-nav');
+    const notes=document.querySelector('.office-notes');
+    const body=document.querySelector('.document-body');
+    return {left:Math.round(10000*left.offsetWidth/left.parentElement.clientWidth)/100,
+      top:Math.round(10000*body.offsetHeight/notes.parentElement.clientHeight)/100};
+  })()`);
+  assert.ok(target.left>0&&target.top>0&&target.top<100);
+  await hit('record this zoom and splitters',ribbon+' button[aria-label="保存当前视图"]');
+  const verify=async (changed,reopened=false)=>{
+    if(!reopened) await until(async ()=>(await dispatch('status')).cursor===initial.cursor+Number(changed),'view history');
+    const current=await projection(),agent=await fromAgent();
+    assert.deepEqual(agent.normalView,current.normalView);
+    assert.deepEqual(agent.slideViewport,current.slideViewport);
+    assert.deepEqual(agent.guides.items,source.guides);
+    if(!changed) return assert.deepEqual(current,source);
+    const scale={numerator:137,denominator:100};
+    assert.deepEqual(current,{...source,slideViewport:{...source.slideViewport,scale:{x:scale,y:scale},variableScale:false},
+      normalView:{...source.normalView,verticalSplitter:'restored',horizontalSplitter:'restored',
+        left:{...source.normalView.left,percentage:target.left},top:{...source.normalView.top,percentage:target.top}}});
+  };
+  await verify(true);
+  for (const [label,changed] of [['撤销',false],['重做',true]]){
+    await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+    await verify(changed);
+  }
+  assert.deepEqual(readFileSync(file),original);
+  await saveDocument();
+  await reopenSavedOffice(guided,page(1));
+  await verify(true,true);
+  const before=unzipSync(original),after=unzipSync(readFileSync(file));
+  const changed=Object.keys(after).filter(name=>!Buffer.from(after[name]).equals(before[name]));
+  assert.deepEqual(changed,['ppt/viewProps.xml']);
+  if(savedChecklistSamples){
+    copyFileSync(file,join(savedChecklistSamples,'view.pptx'));
+    writeFileSync(join(savedChecklistSamples,'view.json'),JSON.stringify({source,target,changed,final:await projection()},null,2)+'\n');
+  }
+  passed('PC-075 locally adjust then save current zoom and normal-view panes with native guides intact');
+}

@@ -1,12 +1,17 @@
+import { staticModelPreview, type PptxModel3d } from '../ast/model3d.js';
+import { pptxSlideLabel } from '../ast/slideLabel.js';
 import { basename } from 'node:path';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { assertPptxPresentationAst, type PptxPresentationSnapshot } from '../ast/model.js';
 import { pptxGroupCompensationReason } from '../ast/groupCompensation.js';
 
 type ProjectableShape = Parameters<typeof pptxGroupCompensationReason>[0] & Parameters<typeof pptxGroupCompensationReason>[1] & {
-  workbookAst?: unknown; pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
+  id?: string; resourceId?: string; workbookAst?: unknown; pictureEffectMarkup?: unknown; pictureFillMarkup?: unknown; diagramMarkup?: unknown;
   diagramChangedSlots?: unknown; children?: readonly ProjectableShape[] };
 type ProjectableSlide = {
+  models3d?: readonly PptxModel3d[];
+  inferredName?: boolean;
+  name?: string;
   timing?: unknown;
   activeTiming?: unknown;
   timingPrefix?: string;
@@ -45,29 +50,33 @@ export function pptxPreviewResource(ast: PptxPresentationSnapshot, resourceId: s
   return renderHandle(ast, resourceId);
 }
 
-function renderShapes(shapes: readonly ProjectableShape[] | undefined): readonly ProjectableShape[] | undefined {
+function renderShapes(shapes: readonly ProjectableShape[] | undefined, models?: ReadonlyMap<string|undefined, PptxModel3d>): readonly ProjectableShape[] | undefined {
   if (!shapes) return undefined;
   const next = shapes.map(shape => {
-    const children = renderShapes(shape.children);
+    const children = renderShapes(shape.children, models);
+    const model = shape.type === 'image' && shape.id ? models?.get(shape.id) : undefined;
+    const modelPreview = model && staticModelPreview(model, shape.resourceId);
     const groupCompensation = shape.type === 'group' && children?.length === 1
       ? pptxGroupCompensationReason(shape, children[0]!) : undefined;
     if (!('workbookAst' in shape) && !('pictureEffectMarkup' in shape) && !('pictureFillMarkup' in shape)
-      && !('diagramMarkup' in shape) && !groupCompensation && children === shape.children) return shape;
+      && !('diagramMarkup' in shape) && !groupCompensation && !modelPreview && children === shape.children) return shape;
     const { workbookAst: _book, pictureEffectMarkup: _effects, pictureFillMarkup: _picture,
       diagramMarkup: _diagram, diagramChangedSlots: _diagramSlots, ...renderable } = shape;
-    return { ...renderable, ...(children ? { children } : {}), ...(groupCompensation ? { groupCompensation } : {}) };
+    return { ...renderable, ...(modelPreview ? { modelPreview } : {}), ...(children ? { children } : {}), ...(groupCompensation ? { groupCompensation } : {}) };
   });
   return next.every((shape, index) => shape === shapes[index]) ? shapes : next;
 }
 
-function renderSlide(slide: ProjectableSlide) {
-  const elements = renderShapes(slide.elements);
-  const directElements = renderShapes(slide.directElements);
-  if (!('timing' in slide) && !('activeTiming' in slide) && !('transitionMarkup' in slide) && !('themeSource' in slide)
+function renderSlide(slide: ProjectableSlide, position: number) {
+  const models = slide.models3d && new Map(slide.models3d.map(model=>[model.drawingId, model]));
+  const elements = renderShapes(slide.elements, models);
+  const directElements = renderShapes(slide.directElements, models);
+  if (!slide.inferredName && !('timing' in slide) && !('activeTiming' in slide) && !('transitionMarkup' in slide) && !('themeSource' in slide)
     && elements === slide.elements && directElements === slide.directElements) return slide;
   const { timing: _timing, activeTiming: _effectiveTiming, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes,
-    transitionMarkup: _transitionMarkup, themeSource: _themeSource, ...renderable } = slide;
-  return { ...renderable, ...(elements ? { elements } : {}), ...(directElements ? { directElements } : {}) };
+    transitionMarkup: _transitionMarkup, themeSource: _themeSource, inferredName, ...renderable } = slide;
+  const localColorMap = Boolean((_themeSource as { mapping?: unknown } | undefined)?.mapping);
+  return { ...renderable, ...(localColorMap ? { localColorMap } : {}), ...(inferredName ? { name: pptxSlideLabel(slide, position) } : {}), ...(elements ? { elements } : {}), ...(directElements ? { directElements } : {}) };
 }
 
 function renderDesign<T extends ProjectableDesign>(part: T) {

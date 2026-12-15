@@ -141,6 +141,9 @@ function resolveCollaborationPart(entries, packageModel, presentationPart, {
   }
   const partPath = relationship.resolvedTarget;
   if (!entries.has(partPath)) {
+    // A missing revision log has no authority to supply client or version data.
+    // OPC inspection still records the broken target and compilation refuses it.
+    if (relationshipType === PPTX_REVISION_INFO_RELATIONSHIP) return undefined;
     throw new Error(`PPTX ${label} relationship target is missing: ${partPath}`);
   }
   const actualContentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);
@@ -245,7 +248,7 @@ function parseSlideChange(element) {
     objectChanges: Object.freeze(parseDrawingObjectChanges(children, { kind: 'slide', target })),
     comments: Object.freeze(
       matchingChildren(children, OOXML_NAMESPACE.powerpoint2013Command, 'cmChg')
-        .map(parseCommentChange),
+        .map(element => parseCommentChange(element, target)),
     ),
     ...(modernComments.length ? { modernComments: Object.freeze(modernComments) } : {}),
     hasExtensions: extensionNodes.length === 1,
@@ -339,7 +342,7 @@ function parseCommentAuthorChange(element) {
   });
 }
 
-function parseCommentChange(element) {
+function parseCommentChange(element, slideTarget) {
   const types = requiredChangeTypes(element, COMMENT_CHANGE_TYPES, 'comment');
   const children = orderedChildren(element, [
     [OOXML_NAMESPACE.drawing2013Command, 'chgData', 0],
@@ -353,10 +356,13 @@ function parseCommentChange(element) {
   assertRequiredSingleton(monikerNodes, 'comment moniker list');
   assertOptionalSingleton(extensionNodes, 'comment change extension list');
   const metadata = metadataNodes[0] ? parseChangesData(metadataNodes[0]) : undefined;
+  const target = parseCommentMonikerList(monikerNodes[0]);
+  assertParentMoniker(target.slideId, target.slideCreationId, slideTarget.slideId, slideTarget.creationId,
+    'comment moniker slide');
   return Object.freeze({
     types: Object.freeze(types),
     ...(metadata ? { metadata } : {}),
-    target: parseCommentMonikerList(monikerNodes[0]),
+    target,
     hasExtensions: extensionNodes.length === 1,
   });
 }
@@ -450,7 +456,10 @@ function objectChangeSpec(kind, monikerListName, monikerName, extraTypes = []) {
 
 function parseDrawingObjectChanges(children, parent) {
   return children
-    .filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.drawing2013Command && OBJECT_CHANGE_SPECS[name.localName])
+    // MS-PPTX §5.3 declares the change element in pc, with its type
+    // and moniker list in ac. Also retain older producers' ac elements.
+    .filter(({ name }) => [OOXML_NAMESPACE.powerpoint2013Command, OOXML_NAMESPACE.drawing2013Command].includes(name.namespaceUri)
+      && Object.hasOwn(OBJECT_CHANGE_SPECS, name.localName))
     .map((element) => parseDrawingObjectChange(element, parent));
 }
 
@@ -700,7 +709,8 @@ function orderedChildren(parent, descriptors, label) {
   for (const element of elements) {
     const descriptor = descriptors.find(([namespaceUri, localName]) => (
       element.name.localName === localName && (element.name.namespaceUri === namespaceUri
-        || (localName === 'chgData' || localName === 'extLst') && element.name.namespaceUri === parent.name.namespaceUri)
+        || (localName === 'chgData' || localName === 'extLst') && element.name.namespaceUri === changeOwnerNamespace(parent)
+        || Object.hasOwn(OBJECT_CHANGE_SPECS, localName) && element.name.namespaceUri === OOXML_NAMESPACE.powerpoint2013Command)
     ));
     if (!descriptor) throw new Error(`PPTX changes information ${label} child is invalid: ${element.name.qualifiedName}`);
     if (descriptor[2] < previous) throw new Error(`PPTX changes information ${label} child order is invalid`);
@@ -713,9 +723,14 @@ function matchingChildren(children, namespaceUri, localName) {
   return children.filter(({ name }) => name.namespaceUri === namespaceUri && name.localName === localName);
 }
 
+function changeOwnerNamespace(owner) {
+  return Object.hasOwn(OBJECT_CHANGE_SPECS, owner.name.localName)
+    ? OOXML_NAMESPACE.drawing2013Command : owner.name.namespaceUri;
+}
+
 function matchingOwnedChangeChildren(owner, children, compatibilityNamespace, localName) {
   return children.filter(({ name }) => name.localName === localName
-    && (name.namespaceUri === owner.name.namespaceUri || name.namespaceUri === compatibilityNamespace));
+    && (name.namespaceUri === changeOwnerNamespace(owner) || name.namespaceUri === compatibilityNamespace));
 }
 
 function changeUnsignedInt(value) {

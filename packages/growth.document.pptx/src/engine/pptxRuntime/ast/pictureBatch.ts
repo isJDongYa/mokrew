@@ -1,6 +1,6 @@
 export const PPTX_PICTURE_BATCH_LIMIT = 16;
 export const PPTX_PICTURE_PAYLOAD_LIMIT = 96 * 1024 * 1024;
-export const PPTX_PICTURE_MAXIMUM_AXIS = 4096;
+export { PPTX_PICTURE_MAXIMUM_AXIS } from '@mokrew/document/drawing/pptx-picture-effects';
 export const PPTX_PICTURE_MAXIMUM_PIXELS = 32 * 1024 * 1024;
 
 export type PictureRasterMime = 'image/png' | 'image/jpeg' | 'image/webp';
@@ -11,7 +11,7 @@ type Shape = {
   readonly type: string;
   readonly rotation?: number;
   readonly bounds: Readonly<{ x: number; y: number; width: number; height: number }>;
-  readonly locks?: Readonly<{ noSelect?: boolean; noCrop?: boolean; noRot?: boolean }>;
+  readonly locks?: Readonly<{ noSelect?: boolean; noCrop?: boolean; noRot?: boolean; noMove?: boolean; noResize?: boolean }>;
   readonly pictureSources?: Readonly<{
     embedded?: PictureSource; vector?: PictureSource; link?: unknown; vectorLink?: unknown; original?: unknown;
   }>;

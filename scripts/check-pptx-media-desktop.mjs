@@ -247,6 +247,7 @@ export async function checkPptxMediaDesktop(context) {
   await navigate(2);
   await hit('show the Insert toolbar', tab('插入'));
   await attach('视频', videoName, async () => (await read())[1].elements.some(shape => shape.mimeType === 'video/webm'));
+  await hit('return from Video Tools to the Insert ribbon', tab('插入'));
   await attach('音频', audioName, async () => (await read())[1].elements.some(shape => shape.mimeType === 'audio/wav'));
   await navigate(1);
   await selectMedia('90');

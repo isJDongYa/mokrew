@@ -152,3 +152,113 @@ test('PPTX-E252–E255 export current ordered picture bytes and convert PNG/JPEG
     assert.deepEqual(history(session), before);
   } finally { session.close(); }
 });
+
+const stamp = { text: 'Local proof', size: 11, angle: -18, x: 45, y: 53, opacity: 75, gap: 8, tile: true };
+const graphic = createCanvas(25, 25);
+const brush = graphic.getContext('2d');
+brush.fillStyle = '#f0126a';
+brush.fillRect(0, 0, 25, 25);
+const image = { mime: 'image/png', dataBase64: graphic.encodeSync('png').toString('base64') };
+for (const [name, adjustment] of Object.entries({
+  sharpen: { mode: 'sharpen', amount: 100 },
+  crop: { mode:'crop', width:460, height:249, radius:24, x:75, y:100 },
+  aspect: { mode:'crop', width:4, height:3, ratio:true },
+  ...Object.fromEntries(['left','right','horizontal','vertical'].map(turn=>[turn,{mode:'turn',turn}])),
+  resize: { mode: 'resize', width: 180, height: 180, lock: true },
+  stretch: { mode: 'resize', width: 120, height: 85, lock: false },
+  label: { ...stamp, mode: 'stamp', angle: 0, tile: false, opacity: 100, color: '#ff0000' },
+  tiled: { ...stamp, mode: 'stamp' },
+  graphic: { ...stamp, mode: 'stamp', image, opacity: 100, x: 50, y: 50 },
+  cutout: { mode: 'background', tolerance: 16 },
+  fill: { mode: 'background', tolerance: 16, color: '#abcdef' },
+  backdrop: { mode: 'background', tolerance: 16, image },
+})) {
+  test('PPTX adjusted picture ' + name + ' preview matches export and reversible native transaction', async () => {
+    const session = open();
+    try {
+      const before = history(session);
+      const originals = pictures(session);
+      const request = { view: 'presentation-export-pictures', ...selector, adjustment, format: 'image/png' };
+      const preview = session.preview({ ...request, shapeIds: ['4'] });
+      const all = session.preview(request);
+      const zip = unzipSync(Buffer.from(all.base64, 'base64'));
+      const first = zip[all.members[0].filename];
+      assert.deepEqual(Buffer.from(first), Buffer.from(preview.base64, 'base64'));
+      assert.deepEqual(history(session), before);
+      const ctx = await raster(first);
+      const source = await raster(bitmap(session, originals[0].resourceId));
+      if (name === 'resize') assert.deepEqual([ctx.canvas.width, ctx.canvas.height], [180, 118]);
+      else if (name === 'stretch') assert.deepEqual([ctx.canvas.width, ctx.canvas.height], [120, 85]);
+      else if (name === 'crop') {
+        assert.deepEqual([ctx.canvas.width,ctx.canvas.height],[460,249]);
+        assert.equal(rgba(ctx,0,0)[3],0);
+        assert.equal(rgba(ctx,230,124)[3],255);
+      } else if (name === 'aspect') assert.deepEqual([ctx.canvas.width,ctx.canvas.height],[313,235]);
+      else if (adjustment.mode === 'turn') {
+        const { width:w, height:h }=source.canvas;
+        const forward = {
+          left:(x,y)=>[y,w-x-1], right:(x,y)=>[h-y-1,x],
+          horizontal:(x,y)=>[w-x-1,y], vertical:(x,y)=>[x,h-y-1],
+        }[name];
+        for(let x=0;x<w;x+=7) for(let y=0;y<h;y+=7) assert.deepEqual(rgba(ctx,...forward(x,y)),rgba(source,x,y));
+      }
+      else if (name === 'cutout') assert.equal(rgba(ctx, 0, 0)[3], 0);
+      else if (name === 'fill') assert.deepEqual(rgba(ctx, 0, 0), [171,205,239,255]);
+      else if (name === 'backdrop') assert.deepEqual(rgba(ctx, 0, 0), [240,18,106,255]);
+      else {
+        const pixels = context => context.getImageData(0,0,context.canvas.width,context.canvas.height).data;
+        assert.notEqual(sha(pixels(ctx)), sha(pixels(source)));
+        if (name === 'graphic') assert.deepEqual(rgba(ctx, 180, 118), [240,18,106,255]);
+        if (name === 'sharpen') {
+          const a = pixels(source), b = pixels(ctx);
+          assert.deepEqual(a.filter((_,i) => i%4 === 3), b.filter((_,i) => i%4 === 3));
+          assert.ok(a.some((v,i) => v > 128 && b[i] > v));
+          assert.ok(a.some((v,i) => v < 128 && b[i] < v));
+        }
+      }
+      assert.equal(session.apply(edit(adjustment.mode, adjustment)).changed, true);
+      assert.equal(session.state().legacyFallbackCount, 0);
+      assert.ok(session.undo());
+      assert.deepEqual(session.serialize(), raw);
+      assert.ok(session.redo());
+      const bytes = session.serialize();
+      const cold = open(bytes);
+      try {
+        assert.equal((await cold.validateSchema({})).invalidParts, 0);
+        const after = pictures(cold);
+        for (const [i, member] of all.members.entries()) {
+          assert.deepEqual(bitmap(cold, after[i].resourceId), Buffer.from(zip[member.filename]));
+        }
+        assert.equal(after[2].resourceId, originals[2].resourceId);
+        assert.deepEqual(unzipSync(bytes)[originals[2].resourceId], initial[originals[2].resourceId]);
+      } finally { cold.close() }
+    } finally { session.close() }
+  });
+}
+
+test('Automatic deskew estimates opposite angles separately and leaves a blank unchanged', async () => {
+  const { pictureCorrection } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/drawing/pptx-picture-effects.js')));
+  for (const angle of [-14, -6.4, 0, 3.7, 18, null]) {
+    const ctx = createCanvas(600, 420).getContext('2d');
+    ctx.fillStyle = 'white'; ctx.fillRect(0,0,600,420);
+    if (angle !== null) {
+      ctx.translate(300,210); ctx.rotate(angle*Math.PI/180); ctx.fillStyle = '#252525';
+      for (let y = -110; y <= 110; y += 22) for (let x = -225; x < 200; x += 62) ctx.fillRect(x,y,48,8);
+    }
+    const correction = pictureCorrection(ctx.getImageData(0,0,600,420));
+    assert.ok(Math.abs(correction + Number(angle)) < .21, JSON.stringify({ angle, correction }));
+  }
+});
+
+test('Invalid adjustments and oversized inputs leave the picture transaction untouched', () => {
+  const session = open();
+  try {
+    const before = history(session);
+    for (const fields of [{ mode:'resize', width:4097, height:120 }, {mode:'crop',width:0,height:120},
+      {mode:'crop',width:20,height:40,radius:11},{mode:'turn',turn:'flipAll'}, { mode:'stamp', ...stamp, color:'red' },
+      { mode:'stamp', ...stamp, image:{ mime:'image/png', dataBase64:'not an image' } }, { mode:'sharpen', amount:-5 }]) {
+      assert.throws(() => session.apply(edit(fields.mode, fields)));
+      assert.deepEqual(history(session), before);
+    }
+  } finally { session.close() }
+});

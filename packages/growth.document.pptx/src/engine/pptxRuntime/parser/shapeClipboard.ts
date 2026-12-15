@@ -33,13 +33,13 @@ export function decodePptxShapeClipboard(dataBase64, native) {
   }
   const bytes = Buffer.from(dataBase64, 'base64');
   if (bytes.toString('base64') !== dataBase64) throw new TypeError('Invalid PPTX clipboard data');
-  const fragment = readOoxmlArchive(bytes, {
+  const fragment = readOoxmlArchive(bytes, { packIri: true,
     maxCompressedBytes: maxArchiveBytes, maxTotalUncompressedBytes: maxContentBytes,
     maxPartUncompressedBytes: maxContentBytes, maxEntries: maxParts,
   });
   const manifest = JSON.parse(readArchiveText(fragment, pptxShapeClipboardManifestPath));
   if (!manifest || manifest.version !== 1 || !fragment.has(manifest.slidePart)) throw new Error('Unsupported PPTX clipboard fragment');
-  const sourceModel = parseOoxmlPackageModel(fragment);
+  const sourceModel = parseOoxmlPackageModel(fragment, { allowUnnamedCustomProperties: true, packIri: true });
   const document = parseOoxmlXml(readArchiveText(fragment, manifest.slidePart), manifest.slidePart);
   const source = document.children.find(node => node.kind === 'element');
   if (!source) throw new Error('PPTX clipboard fragment is missing its native slide syntax');
@@ -62,7 +62,10 @@ export function parsePptxClipboardDrawings(drawings, { entries, relationships, m
       return partPath;
     },
     captureTextBody(id, body) {
-      boxes[id] = Object.freeze({ syntax: freezePptxTextMarkup(raw.get(body) ?? body),
+      // A native shape can omit txBody. Keep a text-box entry for later
+      // edits, but do not fabricate (or try to freeze) missing syntax.
+      if (!id) return;
+      boxes[id] = Object.freeze({ syntax: body && freezePptxTextMarkup(raw.get(body) ?? body),
         inheritedListStyles: Object.freeze([]), inheritedBoxProperties: Object.freeze({}) });
     },
   });

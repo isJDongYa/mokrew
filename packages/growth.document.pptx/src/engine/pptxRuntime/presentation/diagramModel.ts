@@ -1,32 +1,33 @@
 // @ts-nocheck
+import { pptxDiagramComposites, pptxDiagramLayoutId } from '@mokrew/document/drawing/pptx-diagram-layouts';
 import { readDiagramHierarchy } from '@mokrew/document/drawing/hierarchy-diagram';
 import { canDeleteProcessNode, canInsertProcessNode } from '@mokrew/document/drawing/process-diagram';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { canSplitPptxDiagram } from './diagramSplit.js';
-import { diagramAppearance } from './diagramAppearance.js';
+import { readPptxDiagramLayout } from './diagramLayout.js';
+import { diagramAppearance, logicalProcessDrawing } from './diagramAppearance.js';
 import { diagramSource, drawingNamespace } from './diagramParts.js';
 import { pptxRelationshipsFor } from './package.js';
-import { allDescendants, attribute, elementChildren, elementText, firstChild, root } from './editorXmlSupport.js';
+import { allDescendants, attribute, elementChildren, firstChild, root } from './editorXmlSupport.js';
 
-export function diagramText(body) {
-  return elementChildren(body, 'p').map(paragraph => elementChildren(paragraph).map(node =>
-    node.name.localName === 'br' ? '\n' : ['r', 'fld'].includes(node.name.localName) ? elementText(firstChild(node, 't')) : '').join('')).join('\n');
-}
+import { cachedShapes, diagramText, resolveDiagramDrawing } from './diagramText.js';
+export { diagramText } from './diagramText.js';
+
 export function modelRecords(part) {
   return elementChildren(firstChild(part, 'ptLst'), 'pt').map(point => {
     const properties = firstChild(point, 'prSet');
     return {
       id: attribute(point, 'modelId'), type: attribute(point, 'type') ?? 'node',
       association: attribute(properties, 'presAssocID'), presentationName: attribute(properties, 'presName'),
+      ...(properties ? {
+        placeholder: ['1', 'true'].includes(attribute(properties, 'phldr')),
+        coherent3DOff: ['1', 'true'].includes(attribute(properties, 'coherent3DOff')),
+      } : {}),
       text: diagramText(firstChild(point, 't')), point,
     };
   });
-}
-
-function cachedShapes(part) {
-  return allDescendants(firstChild(part, 'spTree')).filter(node => node.name.namespaceUri === drawingNamespace && node.name.localName === 'sp');
 }
 
 export function textShapes(records, drawing, id) {
@@ -67,24 +68,6 @@ function orderSemanticLabels(nodes, connections) {
   return output;
 }
 
-function layoutTree(node, depth = 0) {
-  if (!node || depth > 40) return undefined;
-  const algorithms = elementChildren(node, 'alg').map(algorithm => Object.freeze({
-    type: attribute(algorithm, 'type'),
-    parameters: Object.freeze(elementChildren(algorithm, 'param').map(parameter => Object.freeze({
-      type: attribute(parameter, 'type'), value: attribute(parameter, 'val'),
-    }))),
-  }));
-  return Object.freeze({
-    kind: node.name.localName, name: attribute(node, 'name'),
-    attributes: Object.freeze(Object.fromEntries(node.attributes.filter(item => item.name.namespaceUri === '')
-      .map(item => [item.name.localName, item.value]))),
-    algorithms: Object.freeze(algorithms),
-    children: Object.freeze(elementChildren(node).filter(item => ['layoutNode', 'forEach', 'choose', 'if', 'else'].includes(item.name.localName))
-      .map(child => layoutTree(child, depth + 1)).filter(Boolean)),
-  });
-}
-
 export function parsePptxDiagram(graphic, context, parseDrawing) {
   const source = diagramSource(graphic, context);
   if (!source) return undefined;
@@ -103,7 +86,8 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
   }]));
   const records = modelRecords(parts.data.element);
   const drawing = parts.drawing?.element;
-  const tree = firstChild(drawing, 'spTree');
+  const resolved = drawing && resolveDiagramDrawing(records, drawing, parts.quickStyle?.element);
+  const tree = firstChild(resolved?.drawing, 'spTree');
   const relationships = parts.drawing?.relationships ?? [];
   const shapes = tree ? parseDrawing(tree, new Map(relationships.map(relation => [relation.id, relation]))) : [];
   const group = firstChild(firstChild(tree, 'grpSpPr'), 'xfrm');
@@ -125,27 +109,32 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
   const appearance = diagramAppearance(parts.data.element, drawing, layout, parts.colors?.element, parts.quickStyle?.element);
   const id = attribute(layout,'uniqueId');
   const supported = !!appearance.layout || id === 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1'
-    || id === 'urn:echoink:drawingml:layout/picture-caption-list/1';
+    || id === 'urn:echoink:drawingml:layout/picture-caption-list/1'
+    || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind));
+  const anchors = new Map(shapes.filter(shape => shape.diagramModelId)
+    .map(shape => [shape.diagramModelId, shape.textBody?.properties?.anchor]));
   const nodes = records.filter(item => item.id).map(({ point, ...item }) => {
     const views = matches.get(item.id);
     const editable = supported && ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && !!views;
-    return Object.freeze({ ...item, editable, ...(editable ? { drawingIds: Object.freeze(views) } : {}) });
+    return Object.freeze({ ...item, editable, ...(editable ? { drawingIds: Object.freeze(views), anchor: anchors.get(views[0]) ?? 'top' } : {}) });
   });
   const connections = modelConnections(parts.data.element);
   const ordered = orderSemanticLabels(nodes, connections);
   const labels = ordered.map(item => item.text).filter(Boolean);
-  const hierarchy = supported && drawing ? readDiagramHierarchy(parts.data.element, drawing, { width, height }) : undefined;
+  const process = supported && drawing && logicalProcessDrawing(appearance, drawing, { x, y, width, height });
+  const hierarchy = supported && drawing ? readDiagramHierarchy(parts.data.element, drawing, { width, height, pptxBranchLayout: true }) : undefined;
   return Object.freeze({
     parts: Object.freeze(Object.fromEntries(Object.entries(parts).filter(([, part]) => part).map(([slot, part]) => [slot, part.partPath]))),
+    ...(resolved?.conflicts.length ? { textConflicts: resolved.conflicts } : {}),
     nodes: Object.freeze(nodes), connections: Object.freeze(connections),
     semanticOrder: Object.freeze(ordered.map(item => item.id)),
-    canInsert: supported && !!drawing && canInsertProcessNode(parts.data.element, drawing),
-    canDelete: supported && !!drawing && canDeleteProcessNode(parts.data.element, drawing),
+    canInsert: supported && !!drawing && canInsertProcessNode(parts.data.element, process),
+    canDelete: supported && !!drawing && canDeleteProcessNode(parts.data.element, process),
     canSplit: supported && !!drawing && canSplitPptxDiagram(drawing),
     ...(supported ? { appearance } : { readOnlyReason:'unsupported-diagram-layout', appearance:Object.freeze({}) }),
     ...(hierarchy ? { hierarchy: Object.freeze(hierarchy) } : {}),
     layout: layout && Object.freeze({ name: attribute(firstChild(layout, 'title'), 'val'),
-      id: attribute(layout, 'uniqueId'), tree: layoutTree(firstChild(layout, 'layoutNode')) }),
+      id: attribute(layout, 'uniqueId'), tree: readPptxDiagramLayout(firstChild(layout, 'layoutNode')) }),
     styleName: attribute(firstChild(parts.quickStyle?.element, 'title'), 'val'),
     colorName: attribute(firstChild(parts.colors?.element, 'title'), 'val'),
     labels: Object.freeze(labels), drawing: Object.freeze(shapes), viewport: Object.freeze({ x, y, width, height }),

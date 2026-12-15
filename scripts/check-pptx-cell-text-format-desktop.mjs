@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const name = 'pptx-13-native-text-replacement.pptx';
 const canvas = '.document-body .slide-surface[data-document-page="3"]:not([hidden])';
@@ -147,7 +147,7 @@ export async function checkPptxCellTextFormatDesktop(context) {
   assert.equal((await status()).cursor, start.cursor);
   assert.deepEqual(attributes((await snapshot()).cell), original);
   await shot('pptx-table-cell-preset-style-at-caret');
-  await key('Enter', 13);
+  await commitSlideText(context);
   const typed = await until(async () => {
     const result = await snapshot();
     return result.cell.text.includes('✓') && result.cell;

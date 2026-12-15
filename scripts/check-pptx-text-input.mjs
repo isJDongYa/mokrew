@@ -47,7 +47,13 @@ export async function replaceSlideTextInput({ call, evaluate, ui }, selector, te
     window.getSelection().selectAllChildren(editor);
   })()`);
   await call('Input.insertText', { text });
+  await commitSlideText({ call });
+}
+
+// Plain Enter adds a paragraph. Use the explicit keyboard command when a
+// test needs to leave the editor and inspect the newly committed revision.
+export async function commitSlideText({ call }) {
   for (const type of ['keyDown', 'keyUp']) {
-    await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 });
   }
 }

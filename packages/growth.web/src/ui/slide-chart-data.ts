@@ -6,7 +6,7 @@ import { object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 
 type Column = { label: string; original: string[]; cells: HTMLInputElement[]; area: ReturnType<typeof sheetRange> };
-type Series = { index: unknown; label: string; name: HTMLInputElement; category: Column; value: Column };
+type Series = { index: unknown; label: string; name: HTMLInputElement; category: Column; value: Column; sizes?: Column };
 type ChartDataOptions = {
   theme: Fields;
   restoreFocus: () => void;
@@ -74,6 +74,10 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     columns.push(track);
     return track;
   }
+  const xy = chart.chartType === 'bubble' || chart.chartType === 'scatter';
+  const categoryTitle = label(xy ? ['X 值', 'X value'] : ['类目', 'Category']);
+  const valueTitle = label(xy ? ['Y 值', 'Y value'] : ['数值', 'Value']);
+  const sizeTitle = label(['气泡大小', 'Bubble size']);
   const originalSeries = records(chart.series);
   const series: Series[] = originalSeries.map((item, index) => {
     const seriesName = label([`系列 ${index + 1}`, `Series ${index + 1}`]);
@@ -81,23 +85,22 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     const formula = stringValue(item.categoryFormula);
     const source = formula.toLowerCase();
     const present = source ? shared.get(source) : undefined;
-    const category = present ?? column(item.categories, seriesName + ' · ' + label(['类目', 'Category']), formula);
+    const category = present ?? column(xy ? item.xValues : item.categories, seriesName + ' · ' + categoryTitle, formula);
     if (source && !present) shared.set(source, category);
-    const value = column(item.values, seriesName + ' · ' + label(['数值', 'Value']), stringValue(item.valueFormula));
+    const value = column(item.values, seriesName + ' · ' + valueTitle, stringValue(item.valueFormula));
+    const sizes = chart.chartType === 'bubble'
+      ? column(item.bubbleSizes, seriesName + ' · ' + sizeTitle, stringValue(item.bubbleFormula)) : undefined;
     const header = element('th');
     header.scope = 'colgroup';
-    header.colSpan = present ? 1 : 2;
+    header.colSpan = (present ? 1 : 2) + (sizes ? 1 : 0);
     header.append(name);
     names.append(header);
-    if (!present) {
-      const caption = element('th', '', label(['类目', 'Category']));
+    for (const title of [...(present ? [] : [categoryTitle]), valueTitle, ...(sizes ? [sizeTitle] : [])]) {
+      const caption = element('th', '', title);
       caption.scope = 'col';
       kinds.append(caption);
     }
-    const caption = element('th', '', label(['数值', 'Value']));
-    caption.scope = 'col';
-    kinds.append(caption);
-    return { index: item.index, label: seriesName, name, category, value };
+    return { index: item.index, label: seriesName, name, category, value, sizes };
   });
   const count = Math.max(1, ...columns.map(column => column.original.length));
   const valueColumns = new Set(series.map(item => item.value));
@@ -115,7 +118,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
         cell.dataset.sourceAddress = binding.sheet + '!' + binding.reference;
         cell.title = cell.dataset.sourceAddress;
       }
-      if (valueColumns.has(column)) cell.inputMode = 'decimal';
+      if (xy || valueColumns.has(column)) cell.inputMode = 'decimal';
       cell.disabled = workbook && index >= column.original.length;
       column.cells.push(cell);
       row.insertCell().append(cell);
@@ -166,18 +169,25 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     for (const item of series) {
       const categories = data(item.category);
       const numbers = data(item.value);
+      const sizes = item.sizes && data(item.sizes);
+      const newSizes = sizes && JSON.stringify(sizes) !== JSON.stringify(item.sizes!.original);
       const newValues = JSON.stringify(numbers) !== JSON.stringify(item.value.original);
       const newCategories = JSON.stringify(categories) !== JSON.stringify(item.category.original);
-      if (newValues && numbers.some(value => !value.trim() || !Number.isFinite(Number(value)))) {
+      const blanks = chart.chartType !== 'stock' && chart.chartType !== 'surface';
+      const invalid = (value: string) => value.trim() ? !Number.isFinite(Number(value)) : !blanks;
+      const number = (value: string) => value.trim() ? Number(value) : '';
+      if (newValues && numbers.some(invalid) || newCategories && xy && categories.some(invalid)
+          || newSizes && sizes.some(value => invalid(value) || Number(value) < 0)) {
         error.textContent = label([`请为${item.label}输入有效数值`, `Enter a valid number in every value cell for ${item.label}`]);
         return;
       }
-      if (!workbook && (newCategories || newValues) && categories.length && categories.length !== numbers.length) {
+      if (!workbook && (newCategories || newValues || newSizes) && (categories.length && categories.length !== numbers.length || sizes && sizes.length !== numbers.length)) {
         error.textContent = label([`${item.label}的类目和数值数量必须一致`, `The category and value counts for ${item.label} must match`]);
         return;
       }
       values.push({ index: item.index, name: item.name.value,
-        ...(newCategories ? { categories } : {}), ...(newValues ? { values: numbers.map(Number) } : {}) });
+        ...(newCategories ? xy ? { xValues: categories.map(number) } : { categories } : {}),
+        ...(newValues ? { values: numbers.map(number) } : {}), ...(newSizes ? { bubbleSizes: sizes.map(number) } : {}) });
     }
     const changedTitle = title && title.value !== stringValue(chart.title) ? { title: title.value } : {};
     return { ...changedTitle, series: values };

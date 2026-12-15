@@ -1,3 +1,8 @@
+import { PPTX_HANDOUT_EXTENSION } from './printProperties.js';
+import { ownedPptxCustomValue } from './customPropertyValue.js';
+import { guideSettingsExtension, guideSettingsNamespace } from './guideMetadata.js';
+import { pptxIdentityExtension, pptxIdentityNamespace } from './nodeIdentity.js';
+import { wrappedPptxTransition } from './transitionSource.js';
 import { createHash } from 'node:crypto';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -12,6 +17,7 @@ export type PptxOpaqueMarkup = Readonly<{
   partPath: string; name: string; namespaceUri: string; characterStart: number; characterEnd: number;
   parent: string; position: number; scope: Readonly<Record<string, string>>;
   shapeIds: readonly string[]; relationshipIds: readonly string[];
+  drawingCreationId?: string;
   lexical: string; fingerprint: string; boundary: 'preserve' | 'identity' | 'alternate' | 'wrapper';
 }>;
 const drawing = new Set(['sp', 'grpSp', 'pic', 'graphicFrame', 'cxnSp', 'contentPart']);
@@ -36,8 +42,10 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
   locations: WeakMap<Node, Range>, attributes: WeakMap<Attribute, AttributeRange>, inactive: WeakSet<Node>,
   emit: (record: PptxOpaqueMarkup) => void) {
   const scopes: Readonly<Record<string, string>> = Object.freeze({});
+  const root = document.children.find(node => node.kind === 'element');
+  const transitionPath = root && wrappedPptxTransition(root)?.ancestors;
   let total = 0;
-  function walk(nodes: Node[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[]) {
+  function walk(nodes: Node[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node) {
     const ordinals = new Map<string, number>();
     let index = -1;
     for (const node of nodes) {
@@ -46,9 +54,17 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
       const name = node.name.qualifiedName;
       const drawingId = nativeId(node);
       const shapes = drawingId ? [...owners, drawingId] : owners;
-      const ordinal = ordinals.get(name) ?? 0;
-      ordinals.set(name, ordinal + 1);
-      const path = parent + '/' + name + (drawingId ? '#' + drawingId : '[' + ordinal + ']');
+      // Removing the last section removes its p:ext. Its siblings must still
+      // match their own extension URI, even if their physical index changes.
+      const extensionUri = owner?.name.localName === 'extLst' && node.name.localName === 'ext'
+        && presentation.has(node.name.namespaceUri) && owner.name.namespaceUri === node.name.namespaceUri
+        ? node.attributes.find(a => a.name.qualifiedName === 'uri')?.value : undefined;
+      const ownedProperty = ownedPptxCustomValue(root,owner,node);
+      const propertyId = ownedProperty && owner===root && node.attributes.find(a=>a.name.qualifiedName==='pid')?.value;
+      const ownerKey = extensionUri ? name + '@' + digest(extensionUri) : propertyId ? name + '@' + propertyId : name;
+      const ordinal = ordinals.get(ownerKey) ?? 0;
+      ordinals.set(ownerKey, ordinal + 1);
+      const path = parent + '/' + ownerKey + (drawingId ? '#' + drawingId : '[' + ordinal + ']');
       let scope = inherited;
       for (const attr of node.attributes) if (attr.name.namespaceUri === ns.xmlns) {
         const prefix = attr.name.qualifiedName === 'xmlns' ? '' : attr.name.localName;
@@ -74,20 +90,37 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
         }
         const key = attribute?.name ?? node.name;
         const identity = key.localName === 'creationId' && key.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/main';
+        const creationId = identity && owner?.name.localName === 'ext'
+          && (owner.name.namespaceUri === ns.drawingml || owner.name.namespaceUri === ns.strictDrawingml)
+          && owner.attributes.some(attr => attr.name.qualifiedName === 'uri'
+            && attr.value?.toUpperCase() === '{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}')
+          ? node.attributes.find(attr => attr.name.qualifiedName === 'id')?.value : undefined;
         const lexical = raw.slice(range.start, range.end);
         emit(Object.freeze({
           kind: attribute ? 'unsupported-attribute' : alternate ? 'inactive-compatibility-branch' : 'unsupported-element',
           partPath, name: key.qualifiedName, namespaceUri: key.namespaceUri, characterStart: range.start,
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
           shapeIds: Object.freeze([...ids]), relationshipIds: Object.freeze([...links]),
+          ...(creationId ? { drawingCreationId: creationId } : {}),
           lexical, fingerprint: digest(attribute ? attribute.value ?? '' : serializeOoxmlXml({ children: [node] })),
-          boundary: alternate ? 'alternate' : identity ? 'identity' : ids.size > shapes.length ? 'wrapper' : 'preserve',
+          boundary: alternate ? 'alternate' : identity ? 'identity' : !attribute && (ids.size > shapes.length || transitionPath?.includes(node)) ? 'wrapper' : 'preserve',
         }));
       }
-      if (alternate || unknown(node.name)) preserve();
+      const ownedGuideSettings = node.name.namespaceUri === guideSettingsNamespace && node.name.localName === 'settings'
+        && owner?.name.localName === 'ext' && presentation.has(owner.name.namespaceUri)
+        && owner.attributes.some(a => a.name.qualifiedName === 'uri' && a.value?.toUpperCase() === guideSettingsExtension);
+      // Retired IDs are maintained by the AST across subsequent saves. Keep
+      // checking private child nodes and attributes inside this owned record.
+      const ownedIdentity = node.name.namespaceUri === pptxIdentityNamespace && node.name.localName === 'retired'
+        && owner?.name.localName === 'ext' && presentation.has(owner.name.namespaceUri)
+        && owner.attributes.some(a => a.name.qualifiedName === 'uri' && a.value === pptxIdentityExtension);
+      const ownedHandoutOrder = node.name.namespaceUri === PPTX_HANDOUT_EXTENSION && node.name.localName === 'order'
+        && owner?.name.localName === 'ext' && presentation.has(owner.name.namespaceUri)
+        && owner.attributes.some(a => a.name.qualifiedName === 'uri' && a.value === PPTX_HANDOUT_EXTENSION);
+      if (alternate || unknown(node.name) && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder) preserve();
       if (alternate) continue;
       node.attributes.forEach((attribute, i) => { if (unknown(attribute.name)) preserve(attribute, i); });
-      walk(node.children, path, scope, shapes);
+      walk(node.children, path, scope, shapes, node);
     }
   }
   walk(document.children, '', scopes, []);

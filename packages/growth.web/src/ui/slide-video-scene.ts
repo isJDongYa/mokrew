@@ -90,6 +90,7 @@ export function planVideo(pages: Fields[], options: Options) {
       const span = Math.max(1, numeric(playback.playAcrossSlides));
       const stop = start + route.pages.slice(index, index + span).reduce((sum, p) => sum + p.duration, 0);
       audio.push({ start: start + offset, stop, trim: numeric(trim.startMs), endTrim: numeric(trim.endMs),
+        fadeIn:numeric(object(shape.mediaFade).inMs), fadeOut:numeric(object(shape.mediaFade).outMs),
         volume: typeof playback.volume === 'number' ? Math.min(1, Math.max(0, playback.volume / 100)) : .5,
         loop: playback.loop === true, load: async () => {
           options.check();
@@ -143,7 +144,9 @@ async function openScene(options: Options, page: Fields, effects: Fields[], clic
   const samples: { animation: Animation; start: number; end: number }[] = [];
   const videos: { media: HTMLVideoElement; ctx: CanvasRenderingContext2D; movie: Movie }[] = [];
   const find = (id: unknown) => surface.querySelector<HTMLElement>('[data-video-shape="' + CSS.escape(stringValue(id)) + '"]');
+  const textLifetime=new AbortController();
   function close() {
+    textLifetime.abort();
     for (const { animation } of samples) animation.cancel();
     for (const { media } of videos) { media.removeAttribute('src'); media.load() }
     surface.parentElement?.remove();
@@ -155,7 +158,7 @@ async function openScene(options: Options, page: Fields, effects: Fields[], clic
     for (const effect of effects) {
       const node = find(effect.targetShapeId);
       if (!node) throw new Error('找不到可绘制的动画对象。');
-      const { targets, byParagraph } = slideAnimationTargets(node, effect);
+      const { targets, byParagraph, interval } = slideAnimationTargets(node, effect,textLifetime.signal);
       if (!targets.length) throw new Error('动画段落不可用。');
       const branch = effect.trigger === 'shapeClick' ? 'shape:' + effect.triggerShapeId + ':' + effect.occurrence : 'main';
       const trigger = branch === 'main' ? effect.trigger : effect.sequenceTrigger;
@@ -167,7 +170,7 @@ async function openScene(options: Options, page: Fields, effects: Fields[], clic
       for (const [index, target] of targets.entries()) {
         const at = byParagraph && index && manual ? clicks[click++] : base;
         if (at === undefined) throw new Error('请为每次点击和分段动画分别填写时间。');
-        const start = at + numeric(effect.delayMs) + (byParagraph && !manual && index ? index * length : 0);
+        const start = at + numeric(effect.delayMs) + (byParagraph && !manual && index ? index * length : interval*index);
         if (start >= duration || !Number.isFinite(start)) throw new Error('动画未在本页结束前触发，请调整停留时间。');
         if (!first.has(target) && effect.presetClass === 'entr') target.style.opacity = '0';
         first.add(target);
@@ -178,7 +181,7 @@ async function openScene(options: Options, page: Fields, effects: Fields[], clic
           animation.currentTime = -1;
           samples.push({ animation, start, end: start + length });
         }
-        if (effect.trigger !== 'mediaBookmark') sequences.set(branch, { start, end: start + length });
+        if (effect.trigger !== 'mediaBookmark') sequences.set(branch, { start:start-interval*index, end: start + length });
       }
     }
     if (click !== clicks.length) throw new Error('点击次数与动画序列不匹配。');

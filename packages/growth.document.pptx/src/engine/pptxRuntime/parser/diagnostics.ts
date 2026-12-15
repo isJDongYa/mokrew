@@ -16,7 +16,9 @@ export class PptxParseError extends Error {
   readonly diagnostic: PptxSourceDiagnostic;
 
   constructor(diagnostic: PptxSourceDiagnostic, cause?: unknown) {
-    super(diagnostic.message, { cause });
+    const where = diagnostic.code === 'unavailable-markup-namespace' && diagnostic.location.partPath
+      ? ' (' + diagnostic.location.partPath + ')' : '';
+    super(diagnostic.message + where, { cause });
     this.name = 'PptxParseError';
     this.diagnostic = Object.freeze({
       ...diagnostic,

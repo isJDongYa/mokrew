@@ -11,7 +11,7 @@ export type ChartElement = {
   pointIndex?: number;
 };
 type ChartShape = { from: ChartPoint; to: ChartPoint }
-  | { center: ChartPoint; radius: number; start: number; end: number };
+  | { center: ChartPoint; radius: number; innerRadius?: number; start: number; end: number };
 export type ChartRegion = {
   target: ChartElement; box: ChartBox; label?: string; movable?: boolean; shape?: ChartShape;
 };
@@ -88,8 +88,9 @@ export function chartHit(scene: ChartScene, point: ChartPoint, tolerance: ChartP
         const { center, start, end, radius } = shape;
         const dx = point.x - center.x, dy = point.y - center.y;
         let angle = Math.atan2(dy, dx);
-        if (angle < -Math.PI / 2) angle += Math.PI * 2;
-        if (Math.hypot(dx, dy) <= radius && angle >= start && angle <= end) return region;
+        angle += Math.ceil((start - angle) / (2 * Math.PI)) * 2 * Math.PI;
+        const distance = Math.hypot(dx, dy);
+        if (distance >= (shape.innerRadius ?? 0) && distance <= radius && angle >= start && angle <= end) return region;
       }
     } else if (target.kind !== 'series' && contains(box, target.kind === 'area' || target.kind === 'plot')) return region;
   }

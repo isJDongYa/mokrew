@@ -7,13 +7,13 @@ import type { Workbench } from './web.js';
 
 type Point = { x: number; y: number; pressure?: number };
 type Size = { width: number; height: number };
-export type SlideInkBrush = { color: string; width: number; highlighter?: boolean };
+export type SlideInkBrush = { color: string; width: number; highlighter?: boolean; transparency?: number; outline?: 'line'|'rectangle'|'ellipse' };
 export type SlideStroke = SlideInkBrush & { points: Point[] };
 export type SlidePointerTool = 'pen' | 'eraser' | 'focus';
 const svg = <T extends keyof SVGElementTagNameMap>(name: T) => document.createElementNS('http://www.w3.org/2000/svg', name);
 const emuPerPoint = 12700;
 const maxPoints = 8192;
-const highlighterOpacity = .38;
+const inkOpacity = (brush: SlideInkBrush) => (100 - (brush.transparency ?? 62)) / 100;
 const clamp = (value: number): number => Math.max(0, Math.min(1, value));
 const inkSize = (size: Size) => ({ width: size.width / emuPerPoint, height: size.height / emuPerPoint });
 const scaleInk = (points: readonly Point[], { width, height }: Size) =>
@@ -59,7 +59,7 @@ function inkMark(stroke: SlideStroke, size: Size): SVGPathElement | SVGPolylineE
   }
   if (stroke.highlighter) {
     mark.dataset.slideHighlighter = '';
-    mark.setAttribute('opacity', String(highlighterOpacity));
+    mark.setAttribute('opacity', String(inkOpacity(stroke)));
   }
   paintInk(mark, stroke.points, size, stroke);
   return mark;
@@ -116,6 +116,7 @@ export function mountSlideInk(surface: HTMLElement, size: Size, signal: AbortSig
   brush: () => SlideInkBrush;
   commit: (stroke: SlideStroke) => void;
   erase?: (event: PointerEvent) => void;
+  moveFocus?: (marker: HTMLElement, surface: HTMLElement, x: number, y: number) => void;
 }) {
   const pointsSize = inkSize(size);
   const layer = svg('svg');
@@ -142,9 +143,10 @@ export function mountSlideInk(surface: HTMLElement, size: Size, signal: AbortSig
       const p = locate(event);
       marker.style.left = `${p.x * 100}%`;
       marker.style.top = `${p.y * 100}%`;
+      options.moveFocus?.(marker,surface,p.x,p.y);
     });
   }, { signal });
-  surface.addEventListener('pointerleave', () => { markerFrame.cancel(); marker.hidden = true }, { signal });
+  surface.addEventListener('pointerleave', () => { markerFrame.cancel(); marker.hidden = true; marker.replaceChildren() }, { signal });
   surface.addEventListener('click', event => {
     if (!options.tool()) return;
     event.preventDefault();
@@ -164,7 +166,8 @@ export function mountSlideInk(surface: HTMLElement, size: Size, signal: AbortSig
     const sample = (pointer: PointerEvent): Point => ({ ...locate(pointer, rect),
       ...(start.pointerType === 'pen' && !brush.highlighter ? { pressure: Math.round(clamp(pointer.pressure) * 100) / 100 } : {}),
     });
-    const stroke = { ...brush, points: [sample(start)] };
+    const origin=sample(start);
+    const stroke:SlideStroke = { ...brush, points: [brush.outline ? {x:origin.x,y:origin.y} : origin] };
     const mark = inkMark(stroke, pointsSize);
     mark.dataset.liveInk = 'true';
     layer.append(mark);
@@ -172,6 +175,18 @@ export function mountSlideInk(surface: HTMLElement, size: Size, signal: AbortSig
     const collect = (event: PointerEvent) => {
       if (stroke.points.length >= maxPoints) return;
       const point = sample(event), last = stroke.points.at(-1)!;
+      if (brush.outline) {
+        const {x,y}=point;
+        const a={x:origin.x,y:origin.y}, b={x,y};
+        if (Math.hypot(x-a.x,y-a.y)<.0005) { stroke.points=[a]; return }
+        if (brush.outline==='line') stroke.points=[a,b];
+        else if (brush.outline==='rectangle') stroke.points=[a,{x,y:a.y},b,{x:a.x,y},a];
+        else stroke.points=Array.from({length:97},(_,index)=>{
+          const theta=2*Math.PI*index/96;
+          return {x:clamp((a.x+x+(x-a.x)*Math.cos(theta))/2), y:clamp((a.y+y+(y-a.y)*Math.sin(theta))/2)};
+        });
+        return;
+      }
       if (Math.hypot(point.x - last.x, point.y - last.y) < .0005) return;
       if (event.type === 'pointerup' && point.pressure === 0 && last.pressure !== undefined) point.pressure = last.pressure;
       stroke.points.push(point);
@@ -203,6 +218,7 @@ export function renderSlideInk(drawing: Fields, label: string): HTMLElement {
   const view = { width: Math.max(.01, numeric(drawing.width)), height: Math.max(.01, numeric(drawing.height)) };
   const x = view.width * emuPerPoint / 360, y = view.height * emuPerPoint / 360;
   const highlighter = records(brush.properties).some(property => property.name === 'rasterOp' && property.value === 'maskPen');
+  const transparency=Number(records(brush.properties).find(field=>field.name==='transparency')?.value);
   const points = records(trace.points).map(point => ({ x: numeric(point.x) / x, y: numeric(point.y) / y,
     ...(typeof point.pressure === 'number' ? { pressure: clamp(point.pressure / 100) } : {}),
   }));
@@ -212,7 +228,8 @@ export function renderSlideInk(drawing: Fields, label: string): HTMLElement {
   const image = svg('svg');
   image.setAttribute('viewBox', `0 0 ${view.width} ${view.height}`);
   image.setAttribute('aria-hidden', 'true');
-  image.append(inkMark({ points, color: stringValue(brush.color), width: numeric(brush.width) * 72 / 2.54, highlighter }, view));
+  image.append(inkMark({ points, color: stringValue(brush.color), width: numeric(brush.width) * 72 / 2.54, highlighter,
+    transparency:Number.isFinite(transparency) && transparency>=0 && transparency<=100 ? transparency : undefined }, view));
   surface.append(image);
   return surface;
 }
@@ -252,7 +269,7 @@ export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke
   if (!ctx) throw new Error('Could not render the ink fallback');
   ctx.strokeStyle = stroke.color;
   ctx.fillStyle = stroke.color;
-  if (stroke.highlighter) ctx.globalAlpha = highlighterOpacity;
+  if (stroke.highlighter) ctx.globalAlpha = inkOpacity(stroke);
   ctx.lineWidth = Math.max(1, stroke.width * emuPerPoint * scale);
   ctx.lineCap = ctx.lineJoin = 'round';
   const pixelPoints = scaleInk(points, canvas);
@@ -265,6 +282,6 @@ export function slideInkCommand(slideId: string, size: Size, stroke: SlideStroke
     ctx.stroke();
   }
   return { kind: 'presentation.addInk', slideId, bounds: { x: left, y: top, width, height }, points,
-    color: stroke.color, width: stroke.width, ...(stroke.highlighter ? { highlighter: true } : {}),
+    color: stroke.color, width: stroke.width, ...(stroke.highlighter ? { highlighter: true, transparency:stroke.transparency } : {}),
     previewBase64: canvas.toDataURL('image/png').split(',')[1] };
 }

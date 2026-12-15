@@ -1,4 +1,5 @@
 import { drawingShapePresets } from './shapePresets.js';
+import { upArrow } from './upArrow.js';
 import { textWarpPresets } from './textWarpPresets.js';
 
 export type Guide = { name: string; formula: string };
@@ -116,6 +117,7 @@ function pathOutline(path: GeometryPath, width: number, height: number, coordina
 
 export type DrawingGeometrySource = { kind: string; preset?: string; source?: GeometryDefinition; adjustments: Guide[] };
 const geometryDefinition = ({ preset, source }: DrawingGeometrySource) => source
+  ?? (preset === 'upArrow' ? upArrow : undefined)
   ?? (preset && Object.hasOwn(drawingShapePresets,preset) ? drawingShapePresets[preset] : undefined);
 
 export function resolveDrawingShapeGeometry(geometry: DrawingGeometrySource, width: number, height: number) {

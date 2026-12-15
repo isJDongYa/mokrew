@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const geometry = 'pptx-18-canvas-geometry-and-groups.pptx';
 const protectedDeck = 'regressions/xsd-modify-verifier/pptx-strict-portable-modify-verifier.pptx';
@@ -402,7 +402,7 @@ export async function checkPptxPermissionChangeDesktop(context) {
   await hit('restore the title draft against the same source', menu('继续编辑'));
   await wait(field, 'mount the draft back on the matching original drawing');
   assert.equal(await evaluate(`${ui(field)}.textContent`), intended);
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await title()) === intended, 'commit the exact draft only after editing is restored');
   await projected();
   await hit('undo the recovered title edit', undo);

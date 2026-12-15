@@ -146,7 +146,39 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   if (upper && fit) {
     upper.dataset.officeCommand = upper.getAttribute('aria-label')!;
     fit.dataset.officeCommand = fit.getAttribute('aria-label')!;
-    ribbon!.replaceChildren(upper, fit);
+    const choices = button(officeLabel(app, ['显示比例选项', 'Zoom options']), () => {
+      const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
+      const presets = [400, 200, 100, 66, 50, 33].map(percent =>
+        ({ value: String(percent), label: percent + '%' }));
+      const current = String(Math.round(scale * 100));
+      app.form(choices, [
+        { id: 'mode', label: local('显示比例', 'Zoom'), value: mode === 'page' ? 'fit' : 'custom',
+          options: [{ value: 'fit', label: local('最佳', 'Best fit') }, ...presets, { value: 'custom', label: local('自定义', 'Custom') }] },
+        { id: 'percent', type: 'number', step: '1', label: local('百分比', 'Percent'), value: current },
+      ], values => {
+        if (signal.aborted) return;
+        if (values.mode === 'fit') return change('page');
+        const value = Number(values.mode === 'custom' ? values.percent : values.mode);
+        if (!Number.isInteger(value) || value < 10 || value > 400) {
+          throw new RangeError(local('请输入 10 到 400 之间的整数。', 'Enter a whole number from 10 to 400.'));
+        }
+        change(value);
+      }, local('确定', 'OK'), undefined, { label: local('显示比例', 'Zoom'), restoreFocus: () => choices.focus() });
+      const panel = document.querySelector('.form-popover form');
+      const percent = panel?.querySelector('input');
+      const select = panel?.querySelector('select');
+      if (percent && select) {
+        percent.addEventListener('input', () => { select.value = 'custom' });
+        select.addEventListener('change', () => {
+          if (select.value === 'fit') percent.value = '';
+          else if (select.value !== 'custom') percent.value = select.value;
+          else percent.focus();
+        });
+      }
+    }, 'chevron-down');
+    choices.dataset.officeCommand = choices.getAttribute('aria-label')!;
+    choices.setAttribute('aria-haspopup', 'dialog');
+    ribbon!.replaceChildren(upper, choices, fit);
   }
   const fields = upper ? [field, upper] : [field];
   const slider = paper ? undefined : input(officeLabel(app, ['幻灯片缩放滑杆', 'Slide zoom slider']), '', 'range');
@@ -273,6 +305,52 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
   const detail = options.papers ? element('span', 'word-page-label') : undefined;
   let pendingScroll = 0;
   let scrollTarget: number | undefined;
+  let resizeFrame = 0;
+  let resizeTop: number | undefined;
+  function restoreResizePosition(): void {
+    const slide = pages[current - 1];
+    if (!slide || !resizeTop || viewport.scrollTop !== 0
+      || slide.getBoundingClientRect().top < viewport.getBoundingClientRect().bottom) return;
+    viewport.scrollTop = resizeTop;
+    scrollTarget = viewport.scrollTop;
+  }
+  const endResize = () => {
+    cancelAnimationFrame(resizeFrame);
+    resizeFrame = 0;
+    resizeTop = undefined;
+  };
+  if (viewportKey) {
+    let pendingWheel: { page: number; top: number; left: number; x: number; y: number } | undefined;
+    const clearWheel = () => { pendingWheel = undefined; endResize() };
+    for (const event of ['pointerdown', 'keydown', 'touchstart']) {
+      viewport.addEventListener(event, clearWheel, { signal: options.signal, passive: true, capture: true });
+    }
+    viewport.addEventListener('wheel', event => {
+      endResize();
+      if (event.defaultPrevented || event.cancelable || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      for (let node = event.target instanceof HTMLElement ? event.target : null; node && node !== viewport; node = node.parentElement) {
+        if (node.matches('input,textarea,select,video,[contenteditable=true]')) return;
+        if (node.scrollHeight > node.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)) return;
+      }
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+      // After the dock moves, Chromium may forward wheel input without
+      // scrolling the new surface. Let compositor scrolling win if it occurs.
+      if (!pendingWheel) {
+        const pending = { page: current, top: viewport.scrollTop, left: viewport.scrollLeft, x: 0, y: 0 };
+        pendingWheel = pending;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (pendingWheel !== pending) return;
+          pendingWheel = undefined;
+          if (pending.page === current && pending.top === viewport.scrollTop && pending.left === viewport.scrollLeft) {
+            viewport.scrollBy({ left: pending.x, top: pending.y, behavior: 'instant' });
+          }
+        }));
+      }
+      pendingWheel.x += event.deltaX * unit;
+      pendingWheel.y += event.deltaY * unit;
+    }, { signal: options.signal, passive: true });
+    options.signal.addEventListener('abort', clearWheel, { once: true });
+  }
   for (const [index, page] of pages.entries()) page.dataset.documentPage = String(index + 1);
   const workspaces = new Map<HTMLElement, HTMLElement>();
   const slideViews = options.slideWorkspace ? pages.map(page => {
@@ -454,6 +532,9 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     return spreadRows[index + step]?.start ?? (step < 0 ? 0 : count + 1);
   }
   function pageAtViewport(): number {
+    // When every slide fits after resizing, the browser clamps the old scroll
+    // offset to zero. That scroll event is not a navigation to the first slide.
+    if (options.slideSize && viewport.scrollHeight <= viewport.clientHeight + 1) return current;
     if (atEnd()) return count;
     let low = 0;
     let high = count - 1;
@@ -542,6 +623,25 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
       if (saved || positionedSlides) viewport.scrollTop += after.top + y * after.height - afterPoint.y;
       else viewport.scrollTop = mode === 'continuous' ? position(slide) - 8
         : workspaces.has(slide) ? position(slide) - slideWorkspaceInset : 0;
+      if (positionedSlides && !point && mode === 'continuous' && viewport.clientHeight) {
+        // Dock reparenting can reset scrollTop before ResizeObserver delivers
+        // the new size. Do not turn the transient offset into a page change.
+        const view = viewport.getBoundingClientRect();
+        const active = slide.getBoundingClientRect();
+        if (active.top >= view.bottom || active.bottom <= view.top) viewport.scrollTop = position(slide) - 8;
+      }
+    }
+    endResize();
+    if (viewportKey && mode === 'continuous' && positionedSlides && !point && current > 1 && viewport.scrollTop > 0) {
+      // Reparenting the editor can reset the scroll offset a frame after the
+      // last resize callback. A user gesture or explicit page jump takes priority.
+      resizeTop = viewport.scrollTop;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = requestAnimationFrame(() => {
+          restoreResizePosition();
+          endResize();
+        });
+      });
     }
     positionedSlides = true;
     if (workspaces.size) previousSlideCenter = viewportCenter();
@@ -555,6 +655,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     current = page;
   }
   function jump(page: number, offset = 0): void {
+    endResize();
     choosePage(pageNumber(page, count));
     if (options.slideSize && mode === 'single') arrangeSlides();
     else if (mode === 'spread') for (const row of spreadRows) {
@@ -631,6 +732,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     pendingScroll = requestAnimationFrame(() => {
       pendingScroll = 0;
       if (mode === 'continuous') {
+        restoreResizePosition();
         const atTarget = scrollTarget !== undefined && Math.abs(viewport.scrollTop - scrollTarget) < 1;
         scrollTarget = undefined;
         if (!atTarget) {

@@ -49,7 +49,7 @@ export function writePptxImportedSlides(entries, edit) {
     const notesMasters = list('notesMasterIdLst', ['handoutMasterIdLst', 'sldIdLst', 'sldSz', 'notesSz']);
     notesMasters.children.push(declaration(notesMasters, 'notesMasterId', edit.notesMaster));
   }
-  const slides = list('sldIdLst', [
+  const slides = edit.slides.length && list('sldIdLst', [
     'sldSz', 'notesSz', 'smartTags', 'embeddedFontLst', 'custShowLst',
     'photoAlbum', 'custDataLst', 'kinsoku', 'defaultTextStyle', 'modifyVerifier', 'extLst',
   ]);

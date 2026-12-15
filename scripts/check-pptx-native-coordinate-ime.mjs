@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { checkPptxGroupedTextDesktop, pptxGroupedTextFixtures } from './check-pptx-grouped-text-desktop.mjs';
-import { enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, enterSlideFormat, selectSlideText, slideFormatInput, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const fixture = 'pptx-21-text-ranges-symbols-and-fields.pptx';
 export const pptxMacCoordinateImeFixtures = [fixture, ...pptxGroupedTextFixtures];
@@ -232,7 +232,7 @@ export async function checkPptxNativeCoordinateIme(context, { send, key, mark, e
   const expected = authored.text.slice(0, start) + '中文' + authored.text.slice(end);
   assert.equal(await evaluate(`${ui(inline)}.textContent`), expected);
   assert.equal((await status()).cursor, initial.cursor);
-  await key('Enter', 13);
+  await commitSlideText(context);
   const after = await until(async () => {
     const result = await model();
     return result.text === expected && result;
@@ -356,7 +356,7 @@ export async function checkPptxNativeListIme(context, { send, key, mark, evidenc
   await valueOf(fontColor, '#623d88');
   if (await evaluate(`Boolean(${ui(editor)})`)) {
     await evaluate(`${ui(editor)}.focus({ preventScroll: true })`);
-    await key('Enter', 13);
+    await commitSlideText(context);
   }
   mark('format-preparation', { before: baseline.text, prepared: (await model()).textBody.paragraphs[0] });
   await until(async () => {
@@ -405,7 +405,7 @@ export async function checkPptxNativeListIme(context, { send, key, mark, evidenc
   await until(() => evaluate(`${ui(editor)}.textContent.includes('Ver中文ify')`), 'confirm Chinese in the original styled run');
   trace = await evaluate('nativeListTrace');
   assert.ok(trace.some(entry => entry.type === 'compositionend' && entry.data === '中文'));
-  await key('Enter', 13);
+  await commitSlideText(context);
   const updated = await until(async () => {
     const next = await model();
     return next.text === expected && next;

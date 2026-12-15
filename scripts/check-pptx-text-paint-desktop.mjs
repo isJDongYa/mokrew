@@ -87,7 +87,7 @@ export async function checkPptxTextPaintDesktop(context) {
   const inline = ui(node(1) + ' ' + slideTextEditor);
   await until(() => evaluate('Boolean(' + inline + ')'), 'the real inline editor is available for selecting one styling range');
   await evaluate(selectSlideText(inline, 0, 10));
-  await evaluate(`${inline}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+  await evaluate(`${inline}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`);
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   const expectedRange = 'TERMINAL 7';
   await form('文字渐变', { '起始颜色': '#9f1d49', '结束颜色': '#174f9e', '角度（度）': '0' });

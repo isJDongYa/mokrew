@@ -123,7 +123,12 @@ export async function checkPptxTogglesDesktop(context) {
   await evaluate('window.pptxPreviousAlignmentEditor = ' + ui(editor));
   await mouseClick(center);
   await until(() => evaluate(`Boolean(${ui(editor)} && ${ui(editor)} !== window.pptxPreviousAlignmentEditor
-    && document.activeElement === ${ui(editor)})`), 'retain focus after applying the existing alignment');
+    && document.activeElement === ${ui(editor)})`), 'retain focus after applying the existing alignment').catch(async cause => {
+    const info = await evaluate(`({ editor: Boolean(${ui(editor)}), same: ${ui(editor)} === window.pptxPreviousAlignmentEditor,
+      focus: document.activeElement?.className, active: document.activeElement === ${ui(editor)},
+      caret: getSelection()?.anchorOffset, notice: ${ui('#notice')}?.textContent })`);
+    throw new Error(JSON.stringify(info), { cause });
+  });
   await render();
   assert.equal((await state()).cursor, beforeRepeat.cursor);
 

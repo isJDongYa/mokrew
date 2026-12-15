@@ -195,7 +195,17 @@ test('PPTX-E268 shows the native data table with partial flag edits, then remove
       /<c:dTable><c:showHorzBorder val="1"\s*\/><c:showVertBorder val="0"\s*\/><c:showOutline val="1"\s*\/><c:showKeys val="0"/u);
     session.apply({ ...command, visible: false });
     assert.equal(report(session, 2).appearance.dataTable, undefined);
-    assert.doesNotMatch(text(session.save(), source.partPath), /<c:dTable/u);
+    const hidden = await saveAndReopen(session,2,'data-table-hidden',saved);
+    assert.doesNotMatch(text(hidden, source.partPath), /<c:dTable/u);
+    const cold = open(hidden);
+    try {
+      const values = {horizontal:true,vertical:false,outline:true,keys:false};
+      assert.deepEqual(chart(deck(cold),2).chartAppearance.hiddenDataTable,values);
+      cold.apply(on(deck(cold),2,'setChartDataTable',{visible:true}));
+      assert.deepEqual(report(cold,2).appearance.dataTable,values);
+      const restored = await saveAndReopen(cold,2,'data-table-restored',hidden);
+      assert.doesNotMatch(text(restored, source.partPath), /hiddenTable/u);
+    } finally { cold.close() }
   } finally { session.close() }
 });
 

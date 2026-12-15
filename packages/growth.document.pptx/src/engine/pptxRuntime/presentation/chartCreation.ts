@@ -1,12 +1,12 @@
 // @ts-nocheck
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
-import { createOfficeChart } from '@mokrew/document/drawing/chart-creation';
+import { compilePptxChartPlot } from '../compiler/chartPlot.js';
 
 const XMLNS = 'http://www.w3.org/2000/xmlns/';
 
-export function createPptxChart({ profile, shapeId, name, bounds, relationshipId, ...content }) {
+export function createPptxChart({ profile, shapeId, name, bounds, relationshipId, workbookRelationshipId, ...content }) {
   return Object.freeze({
-    ...createOfficeChart({ profile, ...content }),
+    ...compilePptxChartPlot(profile, content, workbookRelationshipId),
     frame: graphicFrame(profile, shapeId, name, bounds, relationshipId),
   });
 }

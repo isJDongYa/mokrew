@@ -1,5 +1,5 @@
 import { chartHit, chartSize } from '@mokrew/document/drawing/slide-chart-scene';
-import { convertDrawingPoint, pageFrame } from '@mokrew/document/drawing/drawing-frame';
+import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent, shapeDrawingFrame } from '@mokrew/document/drawing/drawing-frame';
 import { localToPage } from './textLayout.js';
 import { readPptxAgentView, selectPptxPage } from '../ast/agentView.js';
 import { area, clip, corners } from '../ast/frameGeometry.js';
@@ -97,22 +97,44 @@ export function overlaps(raster: Raster) {
 const matches = (a: TextBox, b: Props) => !a.inherited && (b.shapeId === undefined || b.shapeId === a.shapeId) &&
   (b.cellId === undefined || b.cellId === a.cellId);
 
+// AutoFit grows a text frame in its own coordinate space. Keep the anchored
+// baseline edge fixed in its parent, then check all four page-space corners.
+function resizeProposal(box: TextBox, slide: Props, page: Props) {
+  if (!box.measured || box.inherited || box.cellId || box.rotated || box.limitations.length ||
+    box.expansion.amount <= 0 || box.expansion.axis !== 'y') return;
+  let siblings = slide.elements, frame = pageFrame;
+  for (const id of box.groupPath) {
+    const group = siblings?.find((node: Props) => node.id === id);
+    if (!group?.bounds || !group.childBounds || group.locks?.noSelect) return;
+    frame = childDrawingFrame(frame, id, group, group.childBounds);
+    if (!frame.toPage) return;
+    siblings = group.children;
+  }
+  const shape = siblings?.find((node: Props) => node.id === box.shapeId);
+  if (!shape?.bounds || shape.geometry?.preset !== 'rect' || shape.locks?.noResize ||
+    shape.locks?.noSelect || shape.locks?.noChangeAspect) return;
+  const original = shape.bounds;
+  const bounds = { ...original, height: original.height + box.expansion.amount };
+  const factor = box.anchor === 'middle' ? 0.5 : box.anchor === 'bottom' ? 1 : 0;
+  const before = pointInParent(shape, { x: original.width / 2, y: original.height * factor });
+  const after = pointInParent({ ...shape, bounds }, { x: bounds.width / 2, y: bounds.height * factor });
+  bounds.x = Math.round(original.x + before.x - after.x);
+  bounds.y = Math.round(original.y + before.y - after.y);
+  if (shape.locks?.noMove && (original.x !== bounds.x || original.y !== bounds.y)) return;
+  const next = shapeDrawingFrame(frame, { ...shape, bounds });
+  for (const corner of corners(bounds)) {
+    const point = convertDrawingPoint(corner, next, pageFrame);
+    if (!point || point.x < 0 || point.x > page.width || point.y < 0 || point.y > page.height) return;
+  }
+  return { kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: box.shapeId, bounds };
+}
+
 function summarize(box: TextBox, slide: Props, page: Props, before?: Raster) {
   const { glyphs: _glyphs, lines, ...item } = box;
   const previous = before?.boxes.find(b => matches(b, box) && b.cellId === box.cellId);
   const change = previous && { lineDelta: box.lineCount - previous.lineCount, previousOverflow: previous.overflow,
     previousScale: previous.scale, previousFonts: previous.fonts, previousClippedRanges: previous.clippedRanges };
-  let resize;
-  if (box.expansion.amount > 0 && !box.cellId && !box.groupPath.length && box.measured) {
-    const shape = slide.elements.find((node: Props) => node.id === box.shapeId);
-    if (shape?.bounds && shape.geometry?.preset === 'rect' && !shape.rotation && !shape.flipVertical &&
-      !box.rotated && !shape.locks?.noResize && !shape.locks?.noSelect && !box.limitations.length) {
-      const bounds = { ...shape.bounds, height: shape.bounds.height + box.expansion.amount };
-      if (bounds.y >= 0 && bounds.y + bounds.height <= page.height) {
-        resize = { kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: box.shapeId, bounds };
-      }
-    }
-  }
+  const resize = resizeProposal(box, slide, page);
   return { ...item, lines: lines.slice(0, 256), truncated: lines.length > 256, change, resize };
 }
 

@@ -124,7 +124,8 @@ export function openSlideMediaTrim(tools: OfficeTools, anchor: HTMLElement, shap
     });
   });
   form.append(timeline, fields, error, actions);
-  panel.append(element('h3', '', title), source, status, form);
+  const name=typeof shape.name==='string' ? shape.name : '';
+  panel.append(element('h3', '', name ? title+' · '+name : title), source, status, form);
   tools.app.popups.dialog(anchor.getBoundingClientRect(), panel, () => {
     controller.abort();
     cancelAnimationFrame(frame);

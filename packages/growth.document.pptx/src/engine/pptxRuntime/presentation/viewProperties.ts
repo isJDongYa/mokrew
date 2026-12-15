@@ -77,8 +77,8 @@ export function parsePptxViewProperties(entries, part, profile, presentationRoot
     snapToGrid: xmlBoolean(attribute(common, 'snapToGrid'), true),
     snapToObjects: xmlBoolean(attribute(common, 'snapToObjects'), false),
     gridSpacing: grid ? Object.freeze({
-      width: positiveInteger(attribute(grid, 'cx'), 'PPTX grid spacing width'),
-      height: positiveInteger(attribute(grid, 'cy'), 'PPTX grid spacing height'),
+      width: gridCoordinate(Number(attribute(grid, 'cx')?.trim() || NaN), 'grid spacing width'),
+      height: gridCoordinate(Number(attribute(grid, 'cy')?.trim() || NaN), 'grid spacing height'),
     }) : defaultPptxViewProperties().gridSpacing,
     ...extended,
     guides: readPptxSlideGuides(presentationRoot, guideList, profile.presentationml, theme),
@@ -114,7 +114,39 @@ function parseViewArea(parent, profile) {
   });
 }
 
-export function applyPptxViewPropertiesEdit(entries, command, { writeGuides = true, enforceGuideLocks = true } = {}) {
+function writeViewportSettings(common, viewport, profile) {
+  const view = child(common, profile.presentationml, 'cViewPr');
+  const scale = ensureChild(view, 'scale', profile.presentationml, ['origin']);
+  setOoxmlAttribute(view, ooxmlName('', 'varScale', ''), viewport.variableScale ? '1' : '0');
+  for (const name of ['x','y']) {
+    let axis = child(scale, profile.drawingml, 's'+name);
+    if (!axis) {
+      axis = ooxmlElement(ooxmlName('a','s'+name,profile.drawingml),
+        [{name:ooxmlName('xmlns','a',XMLNS),value:profile.drawingml}]);
+      if (name === 'x') scale.children.unshift(axis);
+      else scale.children.push(axis);
+    }
+    const fraction = viewport.scale[name];
+    setOoxmlAttribute(axis, ooxmlName('', 'n', ''), String(fraction.numerator));
+    setOoxmlAttribute(axis, ooxmlName('', 'd', ''), String(fraction.denominator));
+  }
+}
+
+function writePaneSettings(view, data, profile) {
+  const normal = ensureChild(view, 'normalViewPr', profile.presentationml,
+    ['slideViewPr','outlineViewPr','notesTextViewPr','sorterViewPr','notesViewPr','gridSpacing','extLst']);
+  setOoxmlAttribute(normal, ooxmlName('', 'horzBarState', ''), data.horizontalSplitter);
+  setOoxmlAttribute(normal, ooxmlName('', 'vertBarState', ''), data.verticalSplitter);
+  for (const [name, position] of [['restoredLeft',data.left],['restoredTop',data.top]]) {
+    const node = ensureChild(normal, name, profile.presentationml, name === 'restoredLeft' ? ['restoredTop','extLst'] : ['extLst']);
+    const size = profile.conformance === 'strict' ? position.percentage+'%' : String(Math.round(position.percentage*1000));
+    setOoxmlAttribute(node, ooxmlName('', 'sz', ''), size);
+  }
+}
+
+export function applyPptxViewPropertiesEdit(entries, command, {
+  writeGuides = true, enforceGuideLocks = true, writeViewport = false, writeSplitters = false,
+} = {}) {
   const inspection = inspectPptxPackage(entries);
   const value = validatePptxViewProperties(command);
   const existing = inspection.parts.viewProperties;
@@ -128,6 +160,8 @@ export function applyPptxViewPropertiesEdit(entries, command, { writeGuides = tr
   const slideView = ensureChild(view, 'slideViewPr', profile.presentationml, ['outlineViewPr', 'notesTextViewPr', 'sorterViewPr', 'notesViewPr', 'gridSpacing', 'extLst']);
   const common = ensureChild(slideView, 'cSldViewPr', profile.presentationml, ['extLst']);
   ensureCommonViewProperties(common, profile);
+  if (writeViewport) writeViewportSettings(common, command.slideViewport, profile);
+  if (writeSplitters) writePaneSettings(view, command.normalView, profile);
   setOoxmlAttribute(common, ooxmlName('', 'showGuides', ''), value.showGuides ? '1' : '0');
   setOoxmlAttribute(common, ooxmlName('', 'snapToGrid', ''), value.snapToGrid ? '1' : '0');
   setOoxmlAttribute(common, ooxmlName('', 'snapToObjects', ''), value.snapToObjects ? '1' : '0');
@@ -171,8 +205,8 @@ export function validatePptxViewProperties(command) {
     snapToGrid: requiredBoolean(command.snapToGrid, 'snapToGrid'),
     snapToObjects: requiredBoolean(command.snapToObjects, 'snapToObjects'),
     gridSpacing: {
-      width: positiveSafeInteger(grid.width, 'gridSpacing.width'),
-      height: positiveSafeInteger(grid.height, 'gridSpacing.height'),
+      width: gridCoordinate(grid.width, 'gridSpacing.width'),
+      height: gridCoordinate(grid.height, 'gridSpacing.height'),
     },
     guides: validatePptxSlideGuides(command.guides),
   };
@@ -263,7 +297,7 @@ function allocateRelationshipId(relationships) {
 function ensureChild(parent, localName, namespaceUri, before) {
   const existing = child(parent, namespaceUri, localName);
   if (existing) return existing;
-  const value = ooxmlElement(ooxmlName('p', localName, namespaceUri));
+  const value = ooxmlElement(ooxmlName(parent.name.prefix, localName, namespaceUri));
   parent.children.splice(elementIndex(parent, before), 0, value);
   return value;
 }
@@ -299,14 +333,12 @@ function emuToGuideCoordinate(value) {
   return coordinate32(String(coordinate), 'PPTX guide position');
 }
 
-function positiveInteger(value, label) {
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) throw new RangeError(`${label} must be a positive safe integer`);
-  return parsed;
-}
-
-function positiveSafeInteger(value, label) {
-  if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`PPTX ${label} must be a positive safe integer`);
+// ST_PositiveCoordinate includes 0 and is bounded below the JavaScript
+// integer limit. Preserve the stored value even if the view uses a fallback.
+function gridCoordinate(value, label) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 27_273_042_316_900) {
+    throw new RangeError(`PPTX ${label} is outside ST_PositiveCoordinate`);
+  }
   return value;
 }
 

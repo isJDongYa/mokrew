@@ -172,3 +172,85 @@ export async function checkPptxBackgroundsDesktop(context) {
   if (savedChecklistSamples) copyFileSync(part, join(output, 'pptx-56-backgrounds-desktop-reopened.pptx'));
   passed('PPTX-E084', 'PPTX-E085', 'PPTX-E086', 'PPTX-E087', 'PPTX-E088');
 }
+export const pptxBackgroundExportFixtures=['pptx-34-native-picture-batch-and-export.pptx'];
+export async function checkPptxBackgroundExportDesktop(context) {
+  const {pptxGuideDesktopDriver}=await import('./check-pptx-slide-guides-desktop.mjs');
+  const {readdirSync}=await import('node:fs');
+  const g=pptxGuideDesktopDriver(context);
+  const {hit,call,ui,evaluate,until,saveDocument,reopenSavedOffice,resize,project,savedChecklistSamples,passed}=context;
+  const file=pptxBackgroundExportFixtures[0];
+  const page='.document-body .slide-surface[data-document-page="1"]:not([hidden])';
+  const panel='.office-slide-background-picker';
+  await resize(1740,1000);
+  await g.open(file);
+  await g.tab('设计');
+  const state=async()=>{
+    const s=(await g.deck()).slides[0];
+    return {origin:s.backgroundOrigin,fill:s.background.fill};
+  };
+  const before=await state();
+  const menu=async label=>{
+    const point=await until(()=>evaluate(`(()=>{
+      const paper=${ui(page)},r=paper.getBoundingClientRect();
+      for(let y=r.top+8;y<r.bottom;y+=25)for(let x=r.left+10;x<r.right;x+=38) {
+        if(document.elementFromPoint(x,y)===paper)return {x,y};
+      }
+    })()`),'blank point on the slide');
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{
+      type,...point,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+    await hit('paper context command '+label,'.menu [role=menuitem][aria-label="'+label+'"]');
+  };
+  await menu('设置背景格式');
+  const input=panel+' input[aria-label="背景颜色"]';
+  await g.wait(input,'native fill in the background dialog');
+  await evaluate('(()=>{const c='+ui(input)+';c.value="#54489c";c.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  await hit('apply the chosen fill',panel+' button[type=submit]');
+  await until(async()=>(await state()).fill.color==='#54489C','chosen background in draft');
+  await g.painted();
+  const changed=await state();
+  const status=await g.status();
+  const save=async(key,run)=>{
+    const folder=join(project,'export-'+key);
+    mkdirSync(folder);
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
+    try{
+      await run();
+      const png=await until(()=>readdirSync(folder).find(s=>s.endsWith('.png')),'download '+key);
+      const path=join(folder,png);
+      if(savedChecklistSamples)copyFileSync(path,join(savedChecklistSamples,key+'.png'));
+      const src=await loadImage(readFileSync(path));
+      const ctx=createCanvas(src.width,src.height).getContext('2d');
+      ctx.drawImage(src,0,0);
+      const bytes=ctx.getImageData(0,0,src.width,src.height).data;
+      let background=0;
+      for(let i=0;i<bytes.length;i+=4)if(bytes[i]===84&&bytes[i+1]===72&&bytes[i+2]===156&&bytes[i+3]===255)background++;
+      const photos=[180,572,960].map(x=>Array.from(ctx.getImageData(x,290,1,1).data));
+      if(key==='page')assert.ok(photos.every(pixel=>close(pixel,[244,240,227,255])));
+      return {width:src.width,height:src.height,count:src.width*src.height,background,photos};
+    }finally{await call('Page.setDownloadBehavior',{behavior:'default'})}
+  };
+  const isolated=await save('background',()=>menu('背景另存为图片'));
+  const full=await save('page',async()=>{await g.tab('工具');await g.tool('导出当前幻灯片图像')});
+  assert.equal(isolated.count,isolated.background);
+  assert.equal(isolated.count,full.count);
+  assert.ok(full.background>0&&full.background<full.count*.95);
+  assert.equal((await g.status()).revision,status.revision);
+  const expected=async after=>{
+    await until(async()=>JSON.stringify(await state())===JSON.stringify(after),'restore the expected background scope');
+    await g.painted();
+  };
+  await g.history('撤销');await expected(before);
+  await g.history('重做');await expected(changed);
+  await saveDocument();await reopenSavedOffice(file,page);
+  assert.equal((await state()).fill.color,'#54489C');
+  await g.edit();await g.tab('设计');
+  await g.tool('设置背景格式');
+  await hit('remove local fill',panel+' button[aria-label="重置本页背景"]');
+  await expected(before);
+  await g.history('撤销');await until(async()=>(await state()).fill.color==='#54489C','restore local fill');await g.painted();
+  await g.history('重做');await expected(before);
+  await saveDocument();await reopenSavedOffice(file,page);
+  assert.deepEqual(await state(),before);
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'background-only.json'),JSON.stringify({before,changed,isolated,full},null,2)+'\n');
+  passed('U-E04 U-E13 context fill, isolated PNG, full slide, reset, history and reopen');
+}

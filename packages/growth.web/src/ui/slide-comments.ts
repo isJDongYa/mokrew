@@ -1,6 +1,6 @@
 import { button, element, field } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
-import type { MenuAction } from './dom.js';
+import type { Anchor, MenuAction } from './dom.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 import { readWordFieldProfile } from './word-field-profile.js';
@@ -27,7 +27,7 @@ function localAuthor(app: Workbench) {
   return { authorName: name, authorInitials: initials, authorUserId: id, authorProviderId: 'mokrew' };
 }
 
-export function composeSlideComment(app: Workbench, anchor: HTMLElement | DOMRect, slideId: string,
+export function composeSlideComment(app: Workbench, anchor: Anchor, slideId: string,
   target: { shapeId?: string; commentId?: string }, write: Actions['write']): void {
   const local = (caption: Caption) => officeLabel(app, caption);
   // The object and comment controls are rebuilt when the slide revision refreshes.
@@ -39,7 +39,14 @@ export function composeSlideComment(app: Workbench, anchor: HTMLElement | DOMRec
     await write(target.commentId ? { ...common, kind: 'presentation.replyModernComment', commentId: target.commentId }
       : { ...common, kind: 'presentation.addModernComment',
         anchor: target.shapeId ? { kind: 'drawing', shapeId: target.shapeId } : { kind: 'slide' } });
-  }, local(target.commentId ? ['发送回复', 'Send reply'] : ['添加批注', 'Add comment']));
+  }, local(target.commentId ? ['发送回复', 'Send reply'] : ['添加批注', 'Add comment']), undefined, {
+    label:local(target.commentId ? ['回复批注','Reply to comment'] : ['新建批注','New comment']),
+    restoreFocus: () => {
+      if (anchor instanceof HTMLElement && anchor.isConnected && document.activeElement === document.body) {
+        anchor.focus({ preventScroll:true });
+      }
+    },
+  });
   document.querySelector<HTMLTextAreaElement>('.form-popover textarea')?.focus({ preventScroll: true });
 }
 
@@ -71,12 +78,37 @@ function matches(thread: Review, selection: SlideCommentSelection): boolean {
     || [thread.comment, ...records(thread.comment.replies)].some(comment => author(comment, thread.modern) === selection.author));
 }
 
+function confirmRemoval(app:Workbench,anchor:Anchor,title:string,threads:Review[],visible:Review[],
+  selection:SlideCommentSelection,dispatch:Actions['write'],locate:Actions['locate']) {
+  const ids=new Set(threads.map(t=>t.key));
+  if(!ids.size)return;
+  const count=threads.reduce((n,t)=>n+records(t.comment.replies).length,0);
+  const summary=officeLabel(app,[
+    threads.length+' 条批注，含 '+count+' 条回复',
+    threads.length+' comments and '+count+' replies',
+  ]);
+  const commands=threads.map(({modern,slideId,comment})=>({
+    kind:modern?'presentation.deleteModernComment':'presentation.deleteComment',slideId,commentId:stringValue(comment.id),
+    ...(!modern?{authorId:comment.authorId}:{}),
+  }));
+  app.form(anchor,[{id:'summary',label:title,value:summary,disabled:true}],async()=>{
+    const index=visible.findIndex(item=>item.key===selection.active);
+    const next=index>=0 && ids.has(selection.active)
+      ? visible.slice(index+1).find(t=>!ids.has(t.key))??visible.slice(0,index).reverse().find(t=>!ids.has(t.key)) : undefined;
+    await dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+    if(next)locate(next.key,next.page,commentTarget(targetsOf(next.comment)[0]??{}));
+    else if(ids.has(selection.active))selection.active='';
+  },officeLabel(app,['确认删除','Delete']),undefined,{label:title});
+}
+
 export type CommentRibbon = {
   selection: SlideCommentSelection;
   visible: boolean;
+  details: boolean;
   toggle: () => void;
+  toggleDetails: () => void;
   locate: Actions['locate'];
-  create: (anchor: HTMLElement) => void;
+  create: (anchor: Anchor) => void;
 };
 
 export function slideCommentTools(tools: OfficeTools, slides: readonly Fields[], slideId: string, view: CommentRibbon) {
@@ -84,6 +116,9 @@ export function slideCommentTools(tools: OfficeTools, slides: readonly Fields[],
   const visible = items.filter(item => matches(item, view.selection));
   const index = visible.findIndex(item => item.key === view.selection.active && item.slideId === slideId);
   const current = visible[index];
+  const page = items.filter(item=>item.slideId===slideId);
+  const remove=(anchor:Anchor,title:string,targets:Review[])=>confirmRemoval(
+    tools.app,anchor,title,targets,visible,view.selection,command=>tools.dispatch(command),view.locate);
   const move = (delta: number) => {
     const start = index >= 0 ? index : delta > 0 ? -1 : 0;
     const item = visible[(start + delta + visible.length) % visible.length];
@@ -92,14 +127,22 @@ export function slideCommentTools(tools: OfficeTools, slides: readonly Fields[],
   return {
     create: () => tools.action(['新建批注', 'New comment'], 'message-square-plus', view.create, { disabled: !slideId }),
     controls: [
-      tools.command(['删除批注', 'Delete comment'], 'trash-2', current ? {
-        kind: current.modern ? 'presentation.deleteModernComment' : 'presentation.deleteComment',
-        slideId, commentId: stringValue(current.comment.id),
-        ...(!current.modern ? { authorId: current.comment.authorId } : {}),
-      } : undefined),
+      tools.action(['删除批注','Delete comment'],'trash-2',anchor=>{
+        if(current)remove(anchor,tools.label(['删除批注','Delete comment']),[current]);
+      },{disabled:!current}),
+      tools.action(['批量删除批注','Delete comments'],'chevron-down',anchor=>{
+        const position=anchor.getBoundingClientRect();
+        const local=tools.label(['删除当前幻灯片中所有标记','Delete all comments on this slide']);
+        const all=tools.label(['删除演示文稿中所有标记','Delete all comments in this presentation']);
+        tools.app.popups.menu(anchor,[
+          {label:local,disabled:!page.length,run:()=>remove(position,local,page)},
+          {label:all,disabled:!items.length,run:()=>remove(position,all,items)},
+        ]);
+      },{disabled:!items.length}),
       tools.action(['上一条批注', 'Previous comment'], 'chevron-left', () => move(-1), { disabled: !visible.length }),
       tools.action(['下一条批注', 'Next comment'], 'chevron-right', () => move(1), { disabled: !visible.length }),
       tools.action(['显示批注标记', 'Show comment markers'], 'message-square', view.toggle, { pressed: view.visible }),
+      tools.action(['显示高级标记','Show detailed markers'],'messages-square',view.toggleDetails,{pressed:view.details}),
     ],
   };
 }
@@ -138,7 +181,15 @@ export function mountSlideCommentMarkers(app: Workbench, surface: HTMLElement, s
       marker.dataset.authorSwatch = String(authorSwatch(thread));
       marker.setAttribute('aria-pressed', String(thread.key === selection.active));
       marker.addEventListener('pointerdown', event => event.stopPropagation());
-      group.append(marker);
+      const replyCount=records(thread.comment.replies).length;
+      const summary=name+' · '+(stringValue(thread.comment.text)||stringValue(thread.comment.title)||label)
+        +(replyCount?' (+'+replyCount+')':'');
+      const detail=button(summary,event=>{event.stopPropagation();locate(thread.key,page,target)},undefined,'office-slide-comment-detail');
+      detail.dataset.slideCommentDetail=thread.key;
+      detail.setAttribute('aria-pressed',String(thread.key===selection.active));
+      detail.addEventListener('pointerdown',event=>event.stopPropagation());
+      detail.title=summary;
+      group.append(marker,detail);
     }
   }
 }
@@ -256,7 +307,8 @@ export function mountSlideComments(app: Workbench, root: HTMLElement, slides: re
         if (modern) items.push({ label: local(closed ? ['重新打开批注', 'Reopen comment'] : ['解决批注', 'Resolve comment']),
           icon: closed ? 'rotate-ccw' : 'check', run: () => write('presentation.updateModernComment', { status: closed ? 'active' : 'resolved' }) });
         items.push({ label: local(['删除批注', 'Delete comment']), icon: 'trash-2', danger: true,
-          run: () => modern ? write('presentation.deleteModernComment') : write('presentation.deleteComment', { authorId: comment.authorId }) });
+          run: () => confirmRemoval(app,position,local(['删除批注','Delete comment']),[thread],scope,selected,
+            command=>actions.write(command),actions.locate) });
         app.popups.menu(anchor, items);
       }, 'ellipsis', 'office-slide-comment-more');
       more.setAttribute('aria-haspopup', 'menu');

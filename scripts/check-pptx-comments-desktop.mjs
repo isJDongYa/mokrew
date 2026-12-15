@@ -94,7 +94,7 @@ export async function checkPptxCommentsDesktop(context) {
   assert.equal(await count(legacy), 2);
   assert.equal(await count(modern), 2);
   assert.equal(await count(pane + more), 0);
-  const pageMarkStyles = await evaluate(`[...document.querySelectorAll(${JSON.stringify(first + ' > .office-slide-comment-markers button')})]
+  const pageMarkStyles = await evaluate(`[...document.querySelectorAll(${JSON.stringify(first + ' > .office-slide-comment-markers [data-slide-comment-marker]')})]
     .map(marker => ({ number: marker.textContent.trim(), color: getComputedStyle(marker).borderTopColor,
       version: marker.dataset.slideCommentMarker.split(':')[1], label: marker.getAttribute('aria-label') }))`);
   assert.deepEqual(pageMarkStyles.slice(0, 2).map(item => [item.number, item.version]), [['1', 'legacy'], ['2', 'legacy']]);
@@ -231,9 +231,11 @@ export async function checkPptxCommentsDesktop(context) {
   await until(() => evaluate(ui(resolved) + '?.dataset.slideCommentStatus === "active"'), 'redo re-opening the thread');
   const stale = await cardFor(pageComment);
   await action(stale, '删除批注');
+  await hit('confirm removing stale', '.form-popover[aria-label="删除批注"] button[type=submit]');
   await until(() => evaluate('!' + ui(stale)), 'remove only the selected page review thread');
   const duplicate = await cardFor('Check the tide window before loading.');
   await action(duplicate, '删除批注');
+  await hit('confirm removing duplicate', '.form-popover[aria-label="删除批注"] button[type=submit]');
   await until(() => evaluate('!' + ui(duplicate)), 'remove only Jun’s legacy comment');
   await seen(pane, 'Confirm the gauge reference before dispatch.');
   await saveDocument();
@@ -262,6 +264,34 @@ export async function checkPptxCommentsDesktop(context) {
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'comment-ui-evidence.json'), JSON.stringify({
     pageMarkStyles, beforeObject, beforeMarker, during, moved, threadId: thread.id, newPageKey,
   }, null, 2) + '\n');
+  const snapshot = async () => (await currentModel()).slides.map(page =>
+    [...(page.comments ?? []), ...(page.modernComments ?? [])].map(({id,authorId,text,replies}) =>
+      ({id,authorId,text,replies:(replies??[]).map(reply=>reply.text)})));
+  const original = await snapshot();
+  assert.ok(original[1].some(item=>item.replies.includes(response)));
+  const pageOnly = original.map((threads,i)=>i===1 ? [] : threads);
+  const all = original.map(()=>[]);
+  for (const [label,before,after,output] of [
+    ['删除当前幻灯片中所有标记',original,pageOnly,'page'],
+    ['删除演示文稿中所有标记',pageOnly,all,'all'],
+  ]) {
+    await hit('choose deletion scope',ribbon+' button[aria-label="批量删除批注"]');
+    await hit('choose '+label,choice(label));
+    await hit('confirm '+label,'.form-popover[aria-label="'+label+'"] button[type=submit]');
+    const matches = async expected=>JSON.stringify(await snapshot())===JSON.stringify(expected);
+    await until(()=>matches(after),'remove threads in scope');
+    await until(()=>evaluate('Boolean('+ui(quick('撤销'))+')'),'enable 撤销');
+    await mouseClick(quick('撤销'));
+    await until(()=>matches(before),'restore all replies in one step');
+    await until(()=>evaluate('Boolean('+ui(quick('重做'))+')'),'enable 重做');
+    await mouseClick(quick('重做'));
+    await until(()=>matches(after),'redo scoped removal in one step');
+    await saveDocument();
+    await reopenSavedOffice(fixture,first);
+    assert.deepEqual(await snapshot(),after);
+    savedCopy('pptx-52-review-'+output+'.pptx');
+    if(output==='page')await editReview();
+  }
   await toggleMax(false);
   passed('PPTX-P232','PPTX-P233','PPTX-P234','PPTX-E325','PPTX-E326','PPTX-E327','PPTX-E328','PPTX-E329','PPTX-E330','PPTX-E331','PPTX-E332');
 }

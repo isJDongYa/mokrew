@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { allocateRelationshipId, allDescendants, attribute, elementChildren, elementText, firstChild, firstDescendant,
-  referencedPptxRelationshipIds, relativeTarget, transformElement } from './editorXmlSupport.js';
+  paragraphElement, referencedPptxRelationshipIds, relativeTarget, transformElement } from './editorXmlSupport.js';
 
 const cacheNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 const cacheTypes = new Set(['sp', 'grpSp', 'pic', 'cxnSp']);
@@ -21,6 +21,41 @@ export function canSplitPptxDiagram(cache) {
   const tree = firstChild(cache, 'spTree');
   const members = cacheMembers(tree);
   return members.length > 0 && safeTree(tree) && members.every(valid);
+}
+
+export function makePptxDiagramTextBox(shape, profile) {
+  const { nodes, connections, semanticOrder, readOnlyReason } = shape.diagram;
+  if (readOnlyReason || !semanticOrder.length) throw new Error('The selected SmartArt has no editable outline');
+  const byId = new Map(nodes.map(item => [item.id,item]));
+  const parent = new Map();
+  for (const edge of connections) if (edge.type === 'parOf') {
+    if (parent.has(edge.destinationId)) throw new Error('SmartArt outline contains ambiguous parents');
+    parent.set(edge.destinationId,edge.sourceId);
+  }
+  const levels = new Map();
+  const fontSize = Math.max(8, Math.min(18, Math.floor(shape.bounds.height/12700/(semanticOrder.length*1.5))));
+  const paragraphs = semanticOrder.map(id => {
+    const node = byId.get(id);
+    const above = byId.get(parent.get(id));
+    if (above && above.type !== 'doc' && !levels.has(above.id)) throw new Error('SmartArt outline has a cycle or missing parent');
+    const level = above && levels.has(above.id) ? levels.get(above.id)+1 : 0;
+    if (level > 8) throw new Error('The SmartArt outline exceeds the supported indentation depth');
+    levels.set(id,level);
+    const runs = node.text.split('\n').flatMap((text,i) => [...(i ? [{ break:true }] : []), {text,fontSize}]);
+    return paragraphElement({ level, marginLeft:18*level, alignment:'left', runs }, profile, true);
+  });
+  const p = (name, attrs = [], children = []) => ooxmlElement(ooxmlName('p', name, profile.presentationml),attrs,children);
+  const a = (name, attrs = [], children = []) => ooxmlElement(ooxmlName('a', name, profile.drawingml),attrs,children);
+  const attr = (name,value) => ({name:ooxmlName('',name,''),value:String(value)});
+  const transform = transformElement(shape.bounds,profile);
+  if (shape.rotation) transform.attributes.push(attr('rot',Math.round(shape.rotation * 60_000)));
+  if (shape.flipHorizontal) transform.attributes.push(attr('flipH',1));
+  if (shape.flipVertical) transform.attributes.push(attr('flipV',1));
+  return p('sp',[],[
+    p('nvSpPr',[],[p('cNvPr',[attr('id',shape.id),attr('name',shape.name ?? 'SmartArt')]),p('cNvSpPr',[attr('txBox',1)]),p('nvPr')]),
+    p('spPr',[],[transform,a('prstGeom',[attr('prst','rect')],[a('avLst')]),a('noFill'),a('ln',[],[a('noFill')])]),
+    p('txBody',[],[a('bodyPr',[attr('anchor','t'),attr('wrap','square')],[a('normAutofit')]),a('lstStyle'),...paragraphs]),
+  ]);
 }
 
 export function makePptxDiagramSplitGroup(cache, shape, viewport, profile, next) {

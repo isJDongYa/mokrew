@@ -1,3 +1,5 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+
 const emuPerUnit = { mm: 36_000, cm: 360_000, in: 914_400, pt: 12_700, pc: 152_400, pi: 152_400 } as const;
 
 export function parsePptxUniversalMeasure(value: string | undefined): number | undefined {
@@ -13,4 +15,11 @@ export function parsePptxCoordinate(value: string | undefined): number | undefin
   if (!/^[+-]?[0-9]+$/u.test(text)) return parsePptxUniversalMeasure(text);
   const number = Number(text);
   return Number.isSafeInteger(number) ? number : undefined;
+}
+
+// Strict ST_Percentage uses a percent sign. Transitional also permits
+// thousandths of a percent, the native unit of stored crop rectangles.
+export function pptxCropPercentage(value: number, drawingNamespace: string): string {
+  const units = Math.round(value * 1000);
+  return drawingNamespace === OOXML_NAMESPACE.strictDrawingml ? units / 1000 + '%' : String(units);
 }

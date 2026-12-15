@@ -6,9 +6,15 @@ import { unzipSync } from 'fflate';
 
 const fixture = 'regressions/xsd-modify-verifier/pptx-strict-portable-modify-verifier.pptx';
 export const pptxModifyVerifierLifecycleFixtures = [fixture];
-export async function checkPptxModifyVerifierLifecycleDesktop(context) {
+export const pptxTransitionalVerifierFixtures = ['application-extension','legacy','mokrew-registered-extension','portable']
+  .map(kind=>'regressions/xsd-modify-verifier/pptx-transitional-'+kind+'-modify-verifier.pptx');
+export async function checkPptxTransitionalVerifierDesktop(context) {
+  for (const sample of pptxTransitionalVerifierFixtures) await checkPptxModifyVerifierLifecycleDesktop(context,sample);
+}
+export async function checkPptxModifyVerifierLifecycleDesktop(context,fixture=pptxModifyVerifierLifecycleFixtures[0]) {
   const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,toggleMax,ui,until,valueOf} = context;
   const name = basename(fixture);
+  const strict = name.startsWith('pptx-strict-');
   const path = join(project,name);
   const source = readFileSync(path);
   const canvas = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
@@ -31,12 +37,22 @@ export async function checkPptxModifyVerifierLifecycleDesktop(context) {
     await resize(1660,1020);
     await openOffice(name,canvas);
     await has(reader,'protected file visible in the reader');
-    assert.equal(await evaluate(ui(title) + '.textContent.trim()'),'Strict channel survey');
+    assert.equal(await evaluate(ui(title) + '.textContent.trim()'),strict?'Strict channel survey':'Native shape order');
     assert.equal(await evaluate('Boolean(' + ui('.presentation-unlock-dialog') + ')'),false);
     assert.equal((await code('document.status')).mode,'read');
     await shot('pptx-modify-verifier-readable');
 
     await hit('request editing for the first time',edit);
+    if (name.includes('application-extension')) {
+      const notice = await until(async()=>{
+        const text=await evaluate(ui('#notice')+'?.innerText');
+        return text?.includes('当前只能预览')&&text;
+      },'unknown application mapping must stay read-only');
+      assert.equal((await code('document.status')).mode,'read');
+      assert.deepEqual(source,readFileSync(path));
+      const sha256=createHash('sha256').update(source).digest('hex');
+      return {fixture,sourceSha256:sha256,notice,readOnly:true};
+    }
     await has(prompt,'modification password modal appears in the reader');
     assert.equal(await evaluate('window.document.activeElement === ' + ui(password)),true);
     await hit('return to read-only without granting editing',prompt + ' button[aria-label="关闭"]');
@@ -71,6 +87,12 @@ export async function checkPptxModifyVerifierLifecycleDesktop(context) {
     }, 'native slide title moves after verified edit');
     assert.deepEqual(readFileSync(path),source);
     await shot('pptx-modify-verifier-live-edit');
+    for (const [action,expected] of [['撤销',prior],['重做',shown]]) {
+      const button='.office-quick-actions button[aria-label="'+action+'"]:not(:disabled)';
+      await has(button,action);
+      await hit(action,button);
+      await until(()=>evaluate(ui(title)+'?.style.left==='+JSON.stringify(expected)),action+' authenticated move');
+    }
     await saveDocument();
     const saved = readFileSync(path);
     const originalParts = unzipSync(source);
@@ -95,7 +117,7 @@ export async function checkPptxModifyVerifierLifecycleDesktop(context) {
     const hash = bytes => createHash('sha256').update(bytes).digest('hex');
     return {fixture,sourceSha256:hash(source),savedSha256:hash(saved),changes,leftBefore:prior,leftCold:shown};
   })();
-  writeFileSync(join(savedChecklistSamples,'presentation-modify-verifier-desktop.json'),JSON.stringify(after,null,2)+'\n');
-  passed('PPTX-modify-verifier-normal-desktop-unlock');
+  writeFileSync(join(savedChecklistSamples,strict?'presentation-modify-verifier-desktop.json':name+'.json'),JSON.stringify(after,null,2)+'\n');
+  passed(strict?'PPTX-modify-verifier-normal-desktop-unlock':'PPTX-'+name);
   await toggleMax(false);
 }

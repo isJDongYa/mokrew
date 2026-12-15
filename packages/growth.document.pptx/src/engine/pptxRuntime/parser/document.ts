@@ -29,7 +29,7 @@ function parseParts(input:Uint8Array) {
   const physicalEntries: Readonly<PhysicalEntry>[] = [];
   let entries: Map<string, Uint8Array>;
   try {
-    entries = readOoxmlArchive(input, {}, (entry: PhysicalEntry) => physicalEntries.push(Object.freeze(entry)));
+    entries = readOoxmlArchive(input, { packIri: true }, (entry: PhysicalEntry) => physicalEntries.push(Object.freeze(entry)));
   } catch (cause) {
     // The end-of-central-directory record may be preceded by the maximum permitted ZIP comment.
     // Keep the readable byte interval when a malformed archive has no usable central directory.

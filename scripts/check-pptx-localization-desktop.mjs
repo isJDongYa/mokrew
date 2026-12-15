@@ -1,3 +1,4 @@
+import { commitSlideText } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -78,7 +79,7 @@ export async function checkPptxLocalizationDesktop(context) {
   assert.equal(await evaluate(`getComputedStyle(${ui(rename)}).direction`), 'rtl');
   assert.equal((await drawing('4')).name, initial.name);
   assert.equal((await status()).revision, original.revision);
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await drawing('4')).name === longName, 'preserve the authored RTL, CJK and Latin string byte-for-byte');
   await painted();
   const renamed = await metrics();

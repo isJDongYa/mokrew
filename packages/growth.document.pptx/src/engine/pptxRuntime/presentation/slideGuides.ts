@@ -2,6 +2,8 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import {
   childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
+import { guideSettingsExtension, guideSettingsNamespace } from '../ast/guideMetadata.js';
+import { parsePptxUniversalMeasure } from './coordinates.js';
 import { parsePptxColorNode } from './drawingModel.js';
 
 type XmlName = ReturnType<typeof ooxmlName>;
@@ -23,8 +25,6 @@ export type PptxSlideGuide = {
 };
 
 const presentationExtension = '{EFAFB233-063F-42B5-8137-9DF3F51BA10A}';
-const guideSettingsExtension = '{E5506B31-B95B-4A39-9F27-1D6AD1F44286}';
-const guideSettingsNamespace = 'urn:mokrew:pptx:guide-settings:1';
 const extendedNamespace = OOXML_NAMESPACE.powerpoint2012;
 const step = 12_700 / 8;
 const maxGuideId = 0xffffffff;
@@ -57,9 +57,13 @@ function nativeId(node: XmlElement): number | undefined {
 }
 
 function readCoordinates(node: XmlElement): PptxSlideGuide {
+  // Unitless pos is in eighths of a point. A universal measure already
+  // specifies a physical length and must not be scaled a second time.
+  const raw = attr(node, 'pos')?.trim() ?? '0';
+  const measured = parsePptxUniversalMeasure(raw);
   return {
     orientation: attr(node, 'orient') === 'horz' ? 'horizontal' : 'vertical',
-    position: guidePosition(Number(attr(node, 'pos') ?? 0)),
+    position: measured ?? guidePosition(/^[+-]?\d+$/u.test(raw) ? Number(raw) : NaN),
   };
 }
 
@@ -237,6 +241,9 @@ function writeGuideSettings(owner: XmlElement, locked: boolean, automaticColor: 
   let { list, node, settings, namespace } = guideMetadata(owner);
   if (!locked && !automaticColor) {
     if (node && settings) {
+      setOoxmlAttribute(settings, ooxmlName('', 'locked', ''), undefined);
+      setOoxmlAttribute(settings, ooxmlName('', 'automaticColor', ''), undefined);
+      if (settings.children.length || settings.attributes.some(a => a.name.namespaceUri !== OOXML_NAMESPACE.xmlns)) return;
       node.children.splice(node.children.indexOf(settings), 1);
       if (!children(node, undefined, undefined).length) list!.children.splice(list!.children.indexOf(node), 1);
       if (!children(list, undefined, undefined).length) owner.children.splice(owner.children.indexOf(list), 1);

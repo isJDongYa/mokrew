@@ -150,8 +150,12 @@ function rawDrawingIdentities(root, namespace) {
       const index = Number(node.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'idx')?.value ?? 0);
       if (Number.isSafeInteger(index) && index >= 0 && index <= 0xffffffff) placeholders.add(index);
     }
-    if (node.name.localName === 'grpSp') {
-      const identity = firstOoxmlElement(firstOoxmlElement(node, namespace, 'nvGrpSpPr'), namespace, 'cNvPr');
+    // A graphic frame can own nested native drawings too (OLE preview p:pic).
+    // Reserve their identities in the AST before any copy is serialized.
+    if (node.name.localName === 'grpSp' || node.name.localName === 'graphicFrame') {
+      const grouped = node.name.localName === 'grpSp';
+      const container = firstOoxmlElement(node, namespace, grouped ? 'nvGrpSpPr' : 'nvGraphicFramePr');
+      const identity = firstOoxmlElement(container, namespace, 'cNvPr');
       const groupId = readId(identity);
       if (!valid(groupId)) return;
       const descendants = groups.get(groupId) ?? new Set<string>();
@@ -160,7 +164,7 @@ function rawDrawingIdentities(root, namespace) {
         const id = readId(child);
         if (valid(id)) descendants.add(id);
       });
-      groups.set(groupId, descendants);
+      if (grouped || descendants.size > 1) groups.set(groupId, descendants);
     }
   });
   return {

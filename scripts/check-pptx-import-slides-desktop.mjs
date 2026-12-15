@@ -44,9 +44,10 @@ export async function checkPptxImportSlidesDesktop(context) {
   const expectContent = async (number, title) => until(() => evaluate(ui(page(number)) + '?.textContent.includes('
     + JSON.stringify(title) + ')'), 'render ' + title + ' on page ' + number);
 
-  async function chooseSource(file) {
+  async function chooseSource(file, bottom = false) {
     await hit('open existing slide insertion tools', ribbon + ' [role=tab][aria-label="开始"]');
-    await hit('open the new-slide menu', ribbon + ' button[aria-label="新建幻灯片选项"]');
+    if (bottom) await hit('U-R09 open the navigator insertion menu', '.office-nav .office-slide-nav-add');
+    else await hit('open the new-slide menu', ribbon + ' button[aria-label="新建幻灯片选项"]');
     await hit('select Insert slides from presentation', '[role=menuitem][aria-label="从文稿插入幻灯片"]');
     await waitForFolder(project);
     const row = pickerRow(join(project, basename(file)));
@@ -121,7 +122,14 @@ export async function checkPptxImportSlidesDesktop(context) {
       rels.push({ slide:start.id, part:start.partPath, relationshipId:shape.clickAction.relationshipId,
         targetSlide:end.id, targetPart:end.partPath });
     }
-    return { theme, expected, master:source.master.partPath, links:rels };
+    const missing=source.elements.find(shape=>shape.hoverAction?.kind==='unresolved');
+    const event=missing.hoverAction;
+    const hover=(await host.runtime.dispatch('document.preview',{id:await activeDocument(),
+      view:'pptx-agent-ast',selector:{scope:'shape',slideId:source.id,shapeId:missing.id}})).content.pptx.shape.hoverAction;
+    assert.deepEqual(hover,event);
+    assert.deepEqual([event.kind,event.actionSetting.kind,event.requiresRebind,event.relationshipId,event.targetSlideId,event.target],
+      ['unresolved','slide',true,undefined,undefined,undefined]);
+    return { theme, expected, master:source.master.partPath, links:rels, omitted:{id:missing.id,hover} };
   }
 
   await resize(1760, 1040);
@@ -134,7 +142,7 @@ export async function checkPptxImportSlidesDesktop(context) {
     await openOffice(name, page(1));
     await edit();
     const before = await state();
-    await chooseSource(donor);
+    await chooseSource(donor, theme === 'destination');
     assert.match(await evaluate(ui(gallery + ' .office-slide-import-destination') + '.textContent'), /第 1 页之后/u);
     await chooseSlides(theme, [2, 1]);
     await until(() => evaluate(`Array.from(${ui(card(1))}.querySelectorAll('.slide-shape,.office-slide-geometry > path')).some(node => {
@@ -148,7 +156,7 @@ export async function checkPptxImportSlidesDesktop(context) {
     await colorAt(2, htmlColor);
     assert.deepEqual(readFileSync(file), original);
     const live = await semanticLinks(theme, nativeColor);
-    if (theme === 'source') {
+    {
       const inserted = await state();
       assert.equal(inserted.cursor, before.cursor + 1);
       await hit('undo the complete native slide import', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
@@ -157,6 +165,13 @@ export async function checkPptxImportSlidesDesktop(context) {
       await expectContent(2, primary);
       assert.deepEqual(await semanticLinks(theme, nativeColor), live);
     }
+    await hit('inspect the slide with a missing hover destination',page(2)+' [data-slide-shape="'+live.omitted.id+'"]');
+    await hit('open Insert',ribbon+' [role=tab][aria-label="插入"]');
+    await hit('inspect imported actions',ribbon+' button[aria-label="动作设置"]');
+    const form='.form-popover[aria-label="动作设置"]';
+    await until(()=>evaluate(ui(form)+'?.innerText.includes("目标幻灯片不可用")'),'unbound hover destination is explicit');
+    assert.equal(await evaluate(ui(form+' [data-action-trigger=hover]')+'.value'),'keep');
+    await hit('keep the unbound action',form+' [aria-label="取消"]');
     await shot('pptx-16-import-' + theme + '-live');
     await saveDocument();
     await reopenSavedOffice(name, page(1));
@@ -165,6 +180,14 @@ export async function checkPptxImportSlidesDesktop(context) {
     await colorAt(2, htmlColor);
     const cold = await semanticLinks(theme, nativeColor);
     assert.deepEqual(cold, live);
+    await mouseClick('.document-reading-controls:not([hidden]) button[aria-label="从当前页放映"]');
+    const hoverMark=show+' [data-presentation-shape="'+live.omitted.id+'"][data-hover-unavailable=true]';
+    await until(()=>evaluate('Boolean('+ui(hoverMark)+')'),'missing destination is marked on stage');
+    await evaluate(ui(hoverMark)+'.dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerType:"mouse"}))');
+    await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+    assert.equal(await evaluate('Boolean('+ui(hoverMark)+')'),true);
+    assert.equal(await evaluate(ui(show)+'?.innerText.includes('+JSON.stringify(primary)+')'),true);
+    await hit('close slide show after missing hover',show+' button[aria-label="关闭"]');
     await shot('pptx-16-import-' + theme + '-cold');
     if (savedChecklistSamples) {
       copyFileSync(file, join(savedChecklistSamples, 'pptx-16-desktop-import-' + theme + '-cold.pptx'));

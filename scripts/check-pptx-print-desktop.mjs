@@ -563,7 +563,7 @@ export async function checkPptxPaperPrintDesktop({ activeDocument, evaluate, hit
 export const pptxPageProofFixtures=['pptx-73-native-shape-picture-appearance.pptx'];
 export async function checkPptxPageProofDesktop(context) {
   const {activeDocument,call,evaluate,hit,host,mouseClick,openOffice,passed,project,resize,ui,until,valueOf,toggleMax,savedChecklistSamples}=context;
-  const engine=join(process.cwd(),process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree','node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js');
+  const engine=join(context.tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js');
   const {createPptxDocumentSession:open}=await import(pathToFileURL(engine));
   const file=pptxPageProofFixtures[0], path=join(project,file);
   const title='按季度检查数据更新情况保证本机演示页面完整清楚';
@@ -687,4 +687,366 @@ print(String(decoding: try JSONSerialization.data(withJSONObject: report), as: U
   assert.deepEqual(readFileSync(path),source);
   await toggleMax(false);
   passed('K119 K129 K200 Chinese line ranges, zoom, transparency, shadows, searchable and raster PDF');
+}
+export async function checkPptxPrintMatrixDesktop(context) {
+  const { activeDocument, openOffice, evaluate, until, hit, ui, valueOf, resize, shot, call, host, project, savedChecklistSamples, passed } = context;
+  const path=join(project,name), original=readFileSync(path);
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  await resize(1540,980);
+  await openOffice(name,'.slide-surface[data-document-page="1"]');
+  const id=await activeDocument();
+  const revision=async()=>(await host.runtime.dispatch('document.status',{id})).revision;
+  const start=await revision();
+  await hit('preview the same active version','.document-reading-controls button[aria-label="打印预览"]');
+  await until(()=>evaluate('Boolean('+ui(layout)+')'),'mount print preview');
+  const order=control('select','讲义排列顺序');
+  const titles=['Layout color mapping','Local placeholder position','Master strip hidden','Sunset palette','Local background','Master paper fallback'];
+  const chosen=[1,2,3,5,6];
+  const report={source:name,sha256:digest(original),revision:start,results:[]};
+  const preview=()=>evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper)}),sheet=>{
+    const bounds=sheet.getBoundingClientRect();
+    const nodes=[sheet,...sheet.querySelectorAll('[data-print-source-slide]')].filter(el=>el.dataset.printSourceSlide);
+    return {
+      text:sheet.textContent,number:sheet.querySelector(':scope > .slide-shape [data-slide-field="slidenum"]')?.textContent,slot:nodes.map(el=>{const r=el.getBoundingClientRect();return {
+        index:Number(el.dataset.printSourceSlide),x:(r.x-bounds.x)/bounds.width,y:(r.y-bounds.y)/bounds.height,
+        width:r.width/bounds.width,height:r.height/bounds.height
+      }}),lines:sheet.querySelectorAll('.office-handout-note-lines > div > div').length,
+      ratio:bounds.width/bounds.height
+    }
+  })`);
+  await valueOf(range,'1-6');
+  const variants=['slides','notes','outline','handouts1','handouts2','handouts3','handouts4','handouts6','handouts9'];
+  for(const variant of variants) {
+    await valueOf(layout,variant);
+    const count=Number(variant.replace('handouts',''))||1;
+    const handout=variant.startsWith('handouts');
+    assert.equal(await evaluate(ui(order)+'.hidden'),!handout);
+    for(const flow of count>=4?['row','column']:['row']) {
+      if(handout)await valueOf(order,flow);
+      const pages=await preview();
+      assert.deepEqual(pages.map(p=>p.slot.map(o=>o.index)),Array.from({length:Math.ceil(chosen.length/count)},(_,i)=>chosen.slice(i*count,i*count+count)));
+      const output=join(project,'printed-'+variant+'-'+flow);
+      mkdirSync(output);
+      const file=join(output,name.replace(/\.pptx$/u,'.pdf'));
+      await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:output});
+      try {
+        await hit('export actual '+variant+' '+flow,control('button','导出 PDF')+':not(:disabled)');
+        await until(()=>existsSync(file)&&readFileSync(file).subarray(-32).includes(Buffer.from('%%EOF')),'complete '+variant,30000);
+      } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
+      const actual=JSON.parse(execFileSync('swift',['-e',`
+import Foundation
+import PDFKit
+let pdf=PDFDocument(url:URL(fileURLWithPath:CommandLine.arguments[1]))!
+let sheets = (0..<pdf.pageCount).map { i -> [String:Any] in
+  let sheet=pdf.page(at:i)!
+  let box=sheet.bounds(for:.mediaBox)
+  let anchors=CommandLine.arguments.dropFirst(2).compactMap { title -> [String:Any]? in
+    guard let found=pdf.findString(title,withOptions:[]).first(where: { $0.pages.contains(sheet) }) else { return nil }
+    let r=found.bounds(for:sheet)
+    return ["title":title,"left":r.minX/box.width,"top":(box.height-r.maxY)/box.height]
+  }
+  return ["width":box.width,"height":box.height,"text":sheet.string ?? "","anchors":anchors]
+}
+print(String(decoding:try JSONSerialization.data(withJSONObject:sheets),as:UTF8.self))
+`,file,...titles],{encoding:'utf8'}));
+      assert.equal(actual.length,pages.length);
+      for(const [i,page] of pages.entries()) {
+        const pdf=actual[i];
+        assert.ok(Math.abs(pdf.width/pdf.height-page.ratio)<0.003);
+        assert.equal(page.lines,count===3?6*page.slot.length:0);
+        if(count===3) {
+          const n=String(i+1);
+          const ppm=execFileSync('pdftoppm',['-r','72','-f',n,'-l',n,'-singlefile',file],{maxBuffer:3_000_000});
+          const [header,width,height]=/^P6\s+(\d+)\s+(\d+)\s+255\s/u.exec(ppm.subarray(0,64).toString('latin1'));
+          const pixels=ppm.subarray(header.length);
+          pdf.ruledRows=[];
+          for(let y=Math.floor(height*.14);y<height*.84;y++) {
+            let hits=0;
+            for(let x=Math.floor(width*.62);x<width*.86;x++){
+              const offset=3*(y*width+x);
+              const r=pixels[offset],g=pixels[offset+1],b=pixels[offset+2];
+              if(r>=125&&r<=225&&Math.max(r,g,b)-Math.min(r,g,b)<20)hits++;
+            }
+            if(hits>width*.21)pdf.ruledRows.push(y);
+          }
+          assert.equal(pdf.ruledRows.length,page.lines);
+        }
+        if(count>=4&&page.slot.length>=2) {
+          const [one,two]=page.slot;
+          assert.ok(flow==='row'?two.x>one.x&&Math.abs(two.y-one.y)<.01:two.y>one.y&&Math.abs(two.x-one.x)<.01);
+        }
+        for(const slot of page.slot) {
+          const title=titles[slot.index-1];
+          assert.ok(page.text.includes(title),title+' on paper preview');
+          const pos=pdf.anchors.find(a=>a.title===title);
+          assert.ok(pos&&pos.left>slot.x-.018&&pos.top>slot.y-.018&&pos.left<slot.x+slot.width+.018&&pos.top<slot.y+slot.height+.018,
+            JSON.stringify({variant,flow,slot,pdf}));
+        }
+        for(const text of [page.text,pdf.text]){
+          assert.ok(!text.includes('Sunset palette'));
+          const notes=variant==='notes';
+          assert.equal(text.includes('briefing notes'),notes);
+          if(notes)assert.ok(text.includes('Slide '+page.slot[0].index+' briefing notes'));
+          if(notes||handout) {
+            const footer='Field operations · '+(notes?'Notes':'Handout');
+            const number=notes?page.slot[0].index:i+1;
+            assert.ok(text.includes(footer)&&!text.includes('‹#›'),text);
+            assert.equal(page.number,String(number));
+            assert.equal(pdf.text.trim().split(/\s+/u).at(-1),String(number));
+          }
+        }
+      }
+      assert.equal(await revision(),start);
+      report.results.push({variant,flow,pages,actual,sha256:digest(readFileSync(file))});
+      if(savedChecklistSamples)copyFileSync(file,join(savedChecklistSamples,variant+'-'+flow+'.pdf'));
+      if(count===3)await shot('three-up-handout-with-ruled-sidebar');
+    }
+  }
+  await hit('discard print plan',control('button','关闭'));
+  assert.equal(await revision(),start);
+  assert.deepEqual(readFileSync(path),original);
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'print-matrix.json'),JSON.stringify(report,null,2)+'\n');
+  passed('PL-35 U-S14 U-S15 single, notes, outline, six handout counts and row/column PDF slots');
+}
+const photos='pptx-23-picture-editing-and-shared-assets.pptx';
+const extraDeck='pptx-01-operations-briefing.pptx';
+export const pptxOutputFixtures=[name,photos,extraDeck];
+export async function checkPptxOutputDesktop(context) {
+  const { tree,project,savedChecklistSamples,openOffice,hit,activeDocument,host,ui,evaluate,resize,shot,until,toggleMax,passed }=context;
+  const {createPptxDocumentSession:create}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+  const root=join(tree,'node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document');
+  const {parsePdfDocumentModel:parse}=await import(pathToFileURL(join(root,'pdfDocumentModel.js')));
+  const {pdfCryptographyOptions}=await import(pathToFileURL(join(root,'pdfPasswordProtection.js')));
+  const folder=join(project,'presentations-published');mkdirSync(folder);
+  const hash=path=>createHash('sha256').update(readFileSync(path)).digest('hex');
+  const originals={};
+  const surface='.document-body .slide-surface:not([hidden])';
+  const dialog='dialog.pptx-publish[open]';
+  const ctl=label=>dialog+' [aria-label='+JSON.stringify(label)+']';
+  const press=label=>hit(label,ctl(label));
+  const set=(label,value)=>evaluate('(()=>{const c='+ui(ctl(label))+'; c.value='+JSON.stringify(value)+'; c.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  const get=(label,key='value')=>evaluate(ui(ctl(label))+'.'+key);
+  const list=()=>evaluate('Array.from(document.querySelectorAll(".pptx-publish[open] .pptx-assembly-row:has(input:checked)"),n=>n.dataset.presentation)');
+  const label=source=>'输出页码 · '+source;
+  const feedback=()=>evaluate(ui(dialog+' output')+'.textContent');
+  const status=async id=>host.runtime.dispatch('document.status',{id});
+  const log=[];
+  await resize(1760,1030);
+  for(const file of [name,photos]){
+    await openOffice(file,surface);
+    const id=await activeDocument();
+    originals[file]={id,revision:(await status(id)).revision,sha256:hash(join(project,file))};
+    if(file!==photos)await toggleMax(false);
+  }
+  const ribbon='.document-ribbon:not([hidden]) ';
+  await hit('enter presentation editor','.document-mode[aria-label="编辑"]');
+  await until(async()=>(await status(originals[photos].id)).mode==='edit','settle the editor revision');
+  originals[photos].revision=(await status(originals[photos].id)).revision;
+  const open=async(caption,tool=false)=>{
+    if(tool){
+      await hit('switch to tools',ribbon+'[role=tab][aria-label="工具"]');
+      await hit(caption,ribbon+'button[aria-label="'+caption+'"]');
+    }else{
+      await hit('open File',ribbon+'.office-file-menu');
+      await hit(caption,'[role=menuitem][aria-label="'+caption+'"]');
+    }
+    await until(()=>evaluate('document.querySelectorAll(".pptx-publish[open] .pptx-assembly-row").length===2'),'list both presentations');
+    assert.deepEqual(await list(),[photos]);
+  };
+  const work=async(tag,count)=>{
+    if(await get('开始输出','disabled'))throw new Error(await feedback());
+    await press('开始输出');
+    const result=await until(async()=>{
+      const text=await feedback();
+      return text&&!text.startsWith('正在输出')&&!(await get('开始输出','disabled'))&&text;
+    },tag+' publication',60000);
+    assert.equal(result,'已输出 '+count,tag+' '+result);
+    const paths=await evaluate('Array.from(document.querySelectorAll(".pptx-publish .pptx-assembly-results .text-button"),n=>n.title)');
+    assert.equal(paths.length,count);
+    for(const source of [name,photos]){
+      assert.equal(hash(join(project,source)),originals[source].sha256);
+      assert.equal((await status(originals[source].id)).revision,originals[source].revision);
+    }
+    const files=paths.map(path=>{
+      const label=path.slice(folder.length+1);
+      assert.ok(path.startsWith(folder+'/'),path);
+      if(savedChecklistSamples)copyFileSync(path,join(savedChecklistSamples,tag+'-'+label.split('/').at(-1)));
+      return {label,bytes:readFileSync(path).length,sha256:hash(path)};
+    });
+    if(tag==='plain'||tag==='watermarked'||tag.startsWith('scan')||tag==='repeat'){
+      const ppm=execFileSync('pdftoppm',['-f','1','-l','1','-r','96','-singlefile',paths[0]],{maxBuffer:4_000_000});
+      const header='P6\n1280 720\n255\n';
+      assert.equal(ppm.subarray(0,header.length).toString(),header);
+      files[0].samples=[[92,327],[692,420],[753,298],[810,352],[395,598]].map(([x,y],i)=>{
+        const start=header.length+3*(y*1280+x);
+        const value=Array.from(ppm.subarray(start,start+3));
+        const expected=i<2?[187,84,67]:i===2?[58,117,107]:[211,246,235];
+        assert.ok(value.every((c,j)=>Math.abs(c-expected[j])<=3),JSON.stringify({x,y,value}));
+        return {x,y,value};
+      });
+    }
+    log.push({tag,files});
+    console.log('Output',tag,files.map(f=>[f.label,f.bytes]));
+    return paths;
+  };
+  const textPages=file=>JSON.parse(execFileSync('swift',['-e',
+    'import PDFKit;let doc=PDFDocument(url:URL(fileURLWithPath:CommandLine.arguments[1]))!;let pages=(0..<doc.pageCount).map { doc.page(at:$0)!.string ?? "" };print(String(decoding:try JSONEncoder().encode(pages),as:UTF8.self))',file],{encoding:'utf8'}));
+  await open('输出为 PDF');
+  assert.equal(await get('图片质量'),'2');
+  assert.equal(await get('每页幻灯片','disabled'),true);
+  assert.equal(await get('原文件位置','checked'),true);
+  await press('原文件位置');
+  await set('输出目录',folder);
+  await press('全选');
+  await set(label(photos),'1-2');
+  await set(label(name),'7');
+  await until(async()=>await get('开始输出','disabled'),'reject invalid ranges');
+  await set(label(name),'2,5');
+  await press('设置 PDF 密码');
+  assert.equal(await get('允许复制','disabled'),true);
+  await set('打开密码','Open-fixture-91');
+  await set('确认打开密码','different');
+  assert.equal(await get('开始输出','disabled'),true);
+  await press('取消');
+  assert.ok(!existsSync(join(folder,photos.replace('.pptx','.pdf'))));
+  await open('输出为 PDF',true);
+  await press('原文件位置');await set('输出目录',join(project,photos));
+  await press('开始输出');
+  await until(async()=>!(await get('开始输出','disabled'))&&(await feedback()).includes(photos),'return to dialog on an invalid output directory');
+  assert.equal(hash(join(project,photos)),originals[photos].sha256);
+  await set('输出目录',folder);
+  await press('全选');await set(label(name),'2,5');await set(label(photos),'1-2');
+  const [first,second]=await work('plain',2);
+  assert.equal(parse(readFileSync(first)).getPages().length,2);
+  const showFolder=async path=>{
+    await press('打开输出目录');
+    const picker='.path-picker[open]';
+    await until(()=>evaluate('Boolean('+ui(picker+' .path-picker-row[data-path='+JSON.stringify(path)+']')+')'),'actual generated file in its folder');
+    await hit('return to output',picker+' .path-picker-action[aria-label="取消"]');
+  };
+  await showFolder(first);
+  const sourceText=textPages(first);
+  const notesText=textPages(second);
+  assert.ok(notesText[0].includes('Local placeholder position')&&notesText[1].includes('Local background'));
+  await press('添加水印');await set('水印文字','MOKREW 2026');
+  await set('水印位置','corner');
+  await until(()=>evaluate(ui(dialog+' .pptx-output-watermark')+'?.textContent==="MOKREW 2026"'),'actual preview watermark');
+  await shot('publish-batch-watermarked');
+  const marked=await work('watermarked',2);
+  assert.notEqual(first,marked[0]);
+  assert.ok(marked.every(f=>textPages(f).every(page=>page.includes('MOKREW 2026'))));
+  assert.ok(!sourceText.some(p=>p.includes('MOKREW 2026')));
+  await press(name);
+  await press('添加水印');
+  await set('输出内容','handout');
+  assert.equal(await get('每页幻灯片'),'6');
+  assert.equal(await get('讲义顺序','disabled'),false);
+  await set('输出内容','slides');
+  await press('设置 PDF 密码');
+  const user='Open-fixture-91',owner='Edit-fixture-92';
+  for(const field of ['打开密码','确认打开密码'])await set(field,user);
+  for(const field of ['编辑和提取密码','确认编辑和提取密码'])await set(field,owner);
+  await press('允许打印');
+  const [encrypted]=await work('protected',1);
+  const bytes=readFileSync(encrypted);
+  assert.throws(()=>parse(bytes,{...pdfCryptographyOptions,password:'invalid'}));
+  const opened=parse(bytes,{...pdfCryptographyOptions,password:user});
+  assert.equal(opened.getPages().length,2);
+  assert.equal(parse(bytes,{...pdfCryptographyOptions,password:owner}).getPages().length,2);
+  const permission=execFileSync('pdfinfo',['-upw',user,encrypted],{encoding:'utf8'}).split('\n').find(s=>s.startsWith('Encrypted:'));
+  assert.match(permission,/print:yes copy:no change:no addNotes:no/u);
+  log.at(-1).permission=permission;
+  await press('设置 PDF 密码');
+  await set('输出类型','scan');
+  for(const q of ['1','2','3']){
+    await set('图片质量',q);
+    await set('输出内容','notes');
+    await set('输出内容','slides');
+    assert.equal(await get('图片质量'),q);
+    const [file]=await work('scan'+q,1);
+    assert.equal(parse(readFileSync(file)).getPages().length,2);
+    const dimensions=[...readFileSync(file).toString('latin1').matchAll(/\/Width (\d+)\s+\/Height (\d+)/gu)].map(m=>[Number(m[1]),Number(m[2])]);
+    assert.deepEqual(dimensions,[[1280*q,720*q],[1280*q,720*q]]);
+    log.at(-1).pixels=dimensions;
+    assert.ok(textPages(file).every(p=>!p.trim()));
+  }
+  await press('取消');
+  await open('转图片演示文稿');
+  assert.match(await evaluate(ui(dialog+' .office-dependency-notice')+'.innerText'),/文字和对象不能单独编辑/u);
+  assert.equal(await get('输出目录'),folder);
+  const [flat]=await work('pictures',1);
+  const session=create(flat,readFileSync(flat));
+  try {
+    const deck=session.ast().presentation;
+    assert.equal(deck.slides.length,2);
+    assert.ok(deck.slides.every(s=>!s.elements.length&&s.background.fill.kind==='image'),JSON.stringify(deck.slides[0].background).slice(0,300));
+    const zip=unzipSync(readFileSync(flat));
+    log.at(-1).nativePages=deck.slides.map(s=>{
+      const xml=Buffer.from(zip[s.partPath]).toString();
+      assert.doesNotMatch(xml,/<p:(?:pic|sp|graphicFrame)>/u);
+      assert.match(xml,/<p:bg>.*<a:blipFill/su);
+      return {id:s.id,objects:s.elements.length,background:s.background.fill.kind};
+    });
+  }finally{session.close()}
+  await press('取消');
+  await open('批量输出图片');
+  await press('全选');
+  await set(label(name),'2');
+  await set('图片质量','1');
+  for(const mode of ['clr','gray','bw']){
+    await set('颜色',mode);
+    const paths=await work(mode,3);
+    if(mode==='clr'){
+      await showFolder(paths[0]);
+      const zip=unzipSync(readFileSync(flat));
+      const originals=Object.entries(zip).filter(([name])=>name.startsWith('ppt/media/')&&name.endsWith('.png')).sort(([a],[b])=>a.localeCompare(b));
+      assert.equal(originals.length,2);
+      originals.forEach(([,data],i)=>assert.deepEqual(Buffer.from(data),readFileSync(paths[i])));
+    }
+    const {createCanvas,loadImage}=await import('@napi-rs/canvas');
+    const image=await loadImage(readFileSync(paths[0]));
+    const ctx=createCanvas(image.width,image.height).getContext('2d');
+    ctx.drawImage(image,0,0);
+    const pixels=ctx.getImageData(0,0,image.width,image.height).data;
+    const values=new Set();
+    let chromatic=0;
+    for(let j=0;j<pixels.length;j+=4){
+      values.add(pixels[j]);
+      if(pixels[j]!==pixels[j+1]||pixels[j+1]!==pixels[j+2])chromatic++;
+    }
+    assert.equal(chromatic>0,mode==='clr');
+    if(mode==='bw')assert.deepEqual([...values].sort((a,b)=>a-b),[0,255]);
+    else assert.ok(values.size>64);
+    log.at(-1).pixelChecks={chromatic,levels:values.size};
+  }
+  await press('取消');
+  await open('其他输出格式');
+  await press('添加演示文稿');
+  const picker='.path-picker[open]';
+  const address=ui(picker+' .path-picker-toolbar input');
+  const entry=ui(picker+' .path-picker-row[data-path='+JSON.stringify(join(project,extraDeck))+']');
+  await until(()=>evaluate('Boolean('+address+')'),'add file picker');
+  await evaluate('(()=>{const box='+address+';box.value='+JSON.stringify(project)+';box.form.requestSubmit()})()');
+  await until(()=>evaluate('Boolean('+entry+' && '+address+'.value==='+JSON.stringify(project)+' && '+ui(picker+' .path-picker-list[aria-busy=false]')+')'),'third deck available');
+  await evaluate(entry+'.click()');
+  await hit('add the third deck',picker+' .path-picker-accept:not(:disabled)');
+  await until(async()=>(await list()).length===2,'two of three selected');
+  assert.deepEqual(await list(),[photos,extraDeck]);
+  assert.deepEqual(await evaluate('Array.from('+ui(ctl('输出类型'))+'.options,o=>o.value)'),['pdf','scan','png','jpg','pictures']);
+  await press('清空选择');assert.deepEqual(await list(),[]);
+  await press(photos);await set(label(photos),'1');
+  await set('输出类型','jpg');
+  const [jpeg]=await work('jpeg',1);
+  assert.equal(readFileSync(jpeg).subarray(0,3).toString('hex'),'ffd8ff');
+  await set('输出类型','pdf');
+  await set(label(photos),'1-2');
+  await press('下一页');
+  await until(()=>evaluate(ui(dialog+' .pptx-publish-viewer > .pptx-assembly-controls > span')+'.textContent.includes("2 / 2")'),'second page in preview');
+  await press('上一页');
+  const [repeated]=await work('repeat',1);
+  assert.notEqual(first,repeated);
+  await hit('open the actual result',dialog+' .pptx-assembly-results .text-button');
+  await until(()=>evaluate('Boolean('+ui('.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page')+')'),'open the exported PDF in the real workbench');
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'output-report.json'),JSON.stringify({originals,log},null,2)+'\n');
+  passed('PPTX multi-presentation PDFs, protected copy, watermarks, scan quality, flat PPTX, batch images');
 }

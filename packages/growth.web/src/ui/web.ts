@@ -26,7 +26,7 @@ import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
-import { Popups, button, cursor, element, field, input, resourceIcon } from './dom.js';
+import { Popups, button, cursor, element, field, input, icon, resourceIcon } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
@@ -51,12 +51,15 @@ declare global {
     openLocalFiles?(paths: string[]): Promise<void>;
     prepareFileWindow?(local: boolean): Promise<void>;
     fileWindowReady?(local: boolean): Promise<void>;
+    setPresentationMenu?(value:string|null):Promise<void>;
+    onPresentationCommand?(callback:(token:string,id:string)=>void):()=>void;
     onLocalFiles?(handler: () => void): void;
     nextLocalFile?(): Promise<string | undefined>;
     completeLocalFile?(path: string): Promise<void>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
+    presentationCapture?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
     presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
@@ -196,6 +199,7 @@ export class Workbench {
   editors = new Map<string, EditorState>();
   private readonly editorLocations = new Map<string, EditorLocation>();
   private readonly dirtyDocuments = new Set<string>();
+  private readonly pinnedPresentations = new Set<string>();
   private readonly drafts = new Map<string, ComposerDraft>();
   private readonly locations = new Map<string, { terminal?: string; browser?: string }>();
   private readonly storedEditors: Record<string, EditorTabs> = {};
@@ -307,6 +311,9 @@ export class Workbench {
   private editorTabs(owner = this.toolOwner): EditorTabs | undefined {
     const key = toolOwnerKey(owner);
     return key ? this.content.editors[key] : undefined;
+  }
+  openPresentationTabs(owner = this.toolOwner): readonly Tab[] {
+    return (this.editorTabs(owner)?.files ?? []).filter(tab=>tab.type==='document' && tab.resource && /\.pptx$/iu.test(tab.name));
   }
   activeEditorFile(): Tab | undefined {
     const editor = this.editorTabs();
@@ -1300,7 +1307,7 @@ export class Workbench {
       }, accepted });
   }
 
-  form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
+  form(anchor: Anchor, fields: { id: string; label: string; disabled?:boolean; enabledWhen?: { id:string; value:string }; value?: string; type?: string; step?: string; min?: string; options?: { value: string; label: string }[] }[],
     run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'), accepted?: () => void,
     dialog?: { label: string; restoreFocus?: () => void }): () => void {
     const panel = element('div', 'menu form-popover');
@@ -1309,9 +1316,20 @@ export class Workbench {
       const control = spec.options ? element('select') : spec.type === 'textarea' ? element('textarea') : input('', spec.value, spec.type);
       if (control instanceof HTMLSelectElement) control.append(...(spec.options ?? []).map(item => new Option(item.label, item.value)));
       if (control instanceof HTMLInputElement && spec.step) control.step = spec.step;
+      if (control instanceof HTMLInputElement && spec.min) control.min = spec.min;
       if (spec.value !== undefined) control.value = spec.value;
       control.setAttribute('aria-label', spec.label);
+      if (spec.disabled) control.disabled=true;
       return { id: spec.id, control, view: field(spec.label, control) };
+    });
+    fields.forEach(({enabledWhen},index)=>{
+      if (!enabledWhen) return;
+      const source = inputs.find(input=>input.id===enabledWhen.id)?.control;
+      const target = inputs[index]!.control;
+      const refresh = () => { target.disabled = source?.value !== enabledWhen.value };
+      source?.addEventListener('input',refresh);
+      source?.addEventListener('change',refresh);
+      refresh();
     });
     const submit = element('button', 'primary-button', accept);
     submit.type = 'submit';
@@ -1563,7 +1581,7 @@ export class Workbench {
         editor.activeFile = next && tabKey(next);
       }
     }
-    for (const key of keys) { this.dirtyDocuments.delete(key); this.editorLocations.delete(key) }
+    for (const key of keys) { this.pinnedPresentations.delete(key); this.dirtyDocuments.delete(key); this.editorLocations.delete(key) }
     this.popups.closeAll();
     this.saveContent();
     this.render();
@@ -1572,6 +1590,25 @@ export class Workbench {
       const draft = this.editorBuffer(key);
       if (draft && (discarded || draft.text === draft.original)) void this.saveEditor(key, null);
     }
+  }
+  closePresentationTab(tab:Tab):void { this.closeTabs([tab]) }
+  presentationWindows() {
+    const editor=this.editorTabs();
+    if(!editor)return [];
+    return editor.files.map(file=>({
+      label:file.name,checked:tabKey(file)===editor.activeFile,run:()=>this.selectEditorTab(editor,file),
+    }));
+  }
+  private selectEditorTab(editor:EditorTabs,file:Tab) {
+    this.act(async()=>{
+      const key=tabKey(file);
+      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
+      if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
+      editor.activeFile = key;
+      this.saveContent();
+      this.popups.closeAll();
+      this.render();
+    });
   }
   private closeTabs(tabs: Tab[]): void {
     if (!tabs.length) return;
@@ -1654,8 +1691,41 @@ export class Workbench {
   }
   private tabMenu(tab: Tab, anchor: Anchor): void {
     const files = this.editorTabs(tab)?.files ?? [];
-    const others = files.filter(file => tabKey(file) !== tabKey(tab));
+    const key=tabKey(tab);
+    const presentation=tab.type==='document'&&/\.pptx$/iu.test(tab.name);
+    const others = files.filter(file => tabKey(file) !== key && !this.pinnedPresentations.has(tabKey(file)));
+    const extra:MenuAction[]=[];
+    if (presentation) {
+      const t=(zh:string,en:string)=>this.language.startsWith('zh')?zh:en;
+      const pinned=this.pinnedPresentations.has(key);
+      const position=files.indexOf(tab);
+      const following=files.slice(position+1).filter(f=>!this.pinnedPresentations.has(tabKey(f)));
+      const path=tab.path;
+      const locate=t('打开文件位置','Show file location');
+      if (path) extra.push({label:locate,icon:'folder-open',run:()=>openPathPicker(this,{
+        kind:'file',title:locate,workspace:tab.workspaceId,initialDirectory:path,accept:this.tr('confirm'),
+        confirm:async([chosen])=>this.openPath(chosen,tab.workspaceId,undefined,tab),
+      })});
+      const panel=this.windows.get('editor')?.panel;
+      if (panel&&this.editorTabs()?.activeFile===key) {
+        const actions=panel.presentationFiles?.()??[];
+        const targets=[t('保存演示文稿副本','Save presentation copy'),t('输出为 PDF','Export to PDF'),
+          t('批量输出图片','Export images in batches'),t('文档属性','Document properties')];
+        extra.push(...actions.filter(item=>targets.includes(item.label)));
+      }
+      extra.push({label:pinned?t('取消固定标签','Unpin tab'):t('固定标签','Pin tab'),icon:'pin',run:()=>{
+        if (position<0 || files[position]!==tab) return;
+        if (pinned) this.pinnedPresentations.delete(key);
+        else this.pinnedPresentations.add(key);
+        files.sort((a,b)=>Number(this.pinnedPresentations.has(tabKey(b)))-Number(this.pinnedPresentations.has(tabKey(a))));
+        this.saveContent();
+        this.render();
+      }});
+      extra.push({label:t('关闭右侧标签','Close tabs to the right'),separated:true,
+        disabled:!following.length,run:()=>this.closeTabs(following)});
+    }
     this.popups.menu(anchor, [
+      ...extra,
       { label: this.tr('close'), icon: 'x', run: () => this.closeTabs([tab]) },
       { label: this.tr('closeOtherFiles'), disabled: !others.length, run: () => this.closeTabs(others) },
       { label: this.tr('closeAllFiles'), run: () => this.closeTabs([...files]) },
@@ -1790,15 +1860,7 @@ export class Workbench {
     row.setAttribute('data-editor-tabs', '');
     this.windowHandle(row, dock);
     const tabs = element('div', 'tabs');
-    const select = (file: Tab) => this.act(async () => {
-      const key = tabKey(file);
-      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
-      if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
-      editor.activeFile = key;
-      this.saveContent();
-      this.popups.closeAll();
-      this.render();
-    });
+    const select = (file: Tab) => this.selectEditorTab(editor,file);
     for (const file of editor.files) {
       const key = tabKey(file);
       const active = key === editor.activeFile;
@@ -1816,7 +1878,9 @@ export class Workbench {
         copy.append(element('span', 'tab-context', context));
         label.setAttribute('aria-label', file.name + ' · ' + context);
       }
-      label.replaceChildren(resourceIcon(file.name), copy);
+      const pinned=this.pinnedPresentations.has(key);
+      if(pinned)tab.dataset.presentationPinned='true';
+      label.replaceChildren(pinned?icon('pin'):resourceIcon(file.name), copy);
       if (active) label.setAttribute('aria-current', 'true');
       const close = button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
       const dirty = element('span', 'tab-dirty');
@@ -1848,6 +1912,7 @@ export class Workbench {
         const to = editor.files.indexOf(file);
         this.draggedFile = undefined;
         if (from < 0 || from === to) return;
+        if (this.pinnedPresentations.has(tabKey(editor.files[from]!))!==pinned) return;
         const [moved] = editor.files.splice(from, 1);
         editor.files.splice(to, 0, moved!);
         this.saveContent();

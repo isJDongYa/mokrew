@@ -9,6 +9,7 @@ type Options = {
   value: string;
   placeholder?: string;
   items: readonly string[];
+  fontHint?: (value:string) => string;
   invalid: string;
   parse(value: string): string | undefined;
   apply?: (value: string) => void;
@@ -37,7 +38,12 @@ export function slideFormatCombo(options: Options): HTMLElement {
   list.id = listId;
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', label);
-  const values = value && !items.includes(value) ? [value, ...items] : items;
+  const values = options.fontHint ? [...new Set(value ? [value,...items] : items)]
+    : value && !items.includes(value) ? [value,...items] : items;
+  const aliases:Record<string,string> = {
+    '苹方-简':'pfj pingfangjian pingfangsc', '微软雅黑':'wryh weiruanyahei microsoftyahei',
+    '宋体':'st songti simsun', '黑体':'ht heiti simhei',
+  };
   let choices: HTMLElement[] = [];
   let active = -1;
   let dismiss: (() => void) | undefined;
@@ -68,8 +74,18 @@ export function slideFormatCombo(options: Options): HTMLElement {
 
   function paint(): void {
     const query = filtering ? field.value.trim().toLocaleLowerCase() : '';
-    choices = values.filter(item => item.toLocaleLowerCase().includes(query)).map((item, index) => {
-      const choice = element('div', 'slide-format-option', item);
+    choices = values.filter(item => item.toLocaleLowerCase().includes(query)
+      || (options.fontHint && aliases[item]?.includes(query))).map((item, index) => {
+      const choice = element('div', 'slide-format-option');
+      const caption = element('span', 'slide-format-name', item);
+      choice.append(caption);
+      if (options.fontHint) {
+        caption.style.fontFamily=JSON.stringify(item);
+        const hint=options.fontHint(item);
+        if (hint) choice.append(element('small','slide-format-hint',hint));
+        choice.title=hint ? item+' · '+hint : item;
+        choice.setAttribute('aria-label',item);
+      }
       choice.id = listId + '-' + index;
       choice.dataset.value = item;
       choice.setAttribute('role', 'option');

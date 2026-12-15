@@ -397,6 +397,9 @@ export async function checkPptxAnimationEditDesktop(context) {
   await mouseClick(pathMarker);
   await hasActiveRow(motion.id);
   await until(() => evaluate('Boolean(' + ui(pathEnd) + ')'), 'show the selected motion path and its editable endpoint');
+  // Wait for the inspector and SVG ResizeObserver to settle before measuring
+  // the endpoint. A selector alone can match the previous layout frame.
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   const originalPath = await geometry();
   assert.notEqual(originalPath.dashed, 'none');
   assert.deepEqual(originalPath.handles, ['start', 'control', 'control', 'end']);

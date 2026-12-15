@@ -6,7 +6,6 @@ import { pptxPictureMeasurements } from './pictureResources.js';
 
 const require = createRequire(import.meta.url);
 const maxAxis = PPTX_PICTURE_MAXIMUM_AXIS;
-export const pptxRasterFormats = Object.freeze({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' });
 
 export function decodePptxStaticPicture(bytes: Uint8Array, mime: string): Image {
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);

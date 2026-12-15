@@ -1,25 +1,57 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/mediaProperties.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { pptxMediaDuration } from './mediaDuration.js';
+import { readPptxResourceBytes } from './resourceBytes.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
 
-export function editPptxAstMediaProperties(ast, command) {
+export function editPptxAstMediaProperties(ast, command, sourceEntries) {
   if (!['presentation.setMediaTrim', 'presentation.setMediaBookmarks', 'presentation.setMediaPlayback'].includes(command.kind)) return undefined;
   const target = mediaContext(ast, command.slideId, command.shapeId);
   const property = command.kind === 'presentation.setMediaTrim'
     ? 'mediaTrim'
     : command.kind === 'presentation.setMediaBookmarks' ? 'mediaBookmarks' : 'playback';
   const value = property === 'mediaTrim'
-    ? validatedTrim(command.trim)
+    ? command.trim === undefined && command.fade !== undefined ? target.media.mediaTrim : validatedTrim(command.trim)
     : property === 'mediaBookmarks'
       ? validatedBookmarks(command.bookmarks, target.slide, target.media.id)
       : validatedPlayback(command, target.media);
   const previous = target.media[property];
-  if (JSON.stringify(previous) === JSON.stringify(value)) return noChange(ast);
-
+  const changes = {};
+  if (JSON.stringify(previous) !== JSON.stringify(value)) changes[property] = value;
+  if (property==='mediaTrim') {
+    const prior = target.media.mediaFade;
+    let fade = prior;
+    if (command.fade !== undefined) {
+      if (command.fade === null) fade = undefined;
+      else {
+        const {inMs = 0, outMs = 0} = command.fade;
+        if (typeof command.fade !== 'object' || Array.isArray(command.fade)
+            || ![inMs,outMs].every(ms=>Number.isSafeInteger(ms)&&ms>=0))
+          throw new TypeError('PPTX fades require nonnegative integer milliseconds');
+        fade = inMs || outMs ? Object.freeze({inMs,outMs}) : undefined;
+      }
+    }
+    const cut = (value?.startMs ?? 0) + (value?.endMs ?? 0);
+    if (fade || cut && target.media.resourceId) {
+      const input=target.media.resourceId && readPptxResourceBytes(ast,sourceEntries,target.media.resourceId);
+      const duration=input && pptxMediaDuration(input);
+      if (duration===undefined) throw new RangeError('PPTX trim requires a verifiable embedded media duration');
+      if (cut >= duration) throw new RangeError('PPTX trim must leave a positive duration inside the embedded media');
+      const available = Math.floor(duration-cut);
+      if (fade && fade.inMs+fade.outMs > available) {
+        if (command.fade !== undefined) throw new RangeError('PPTX fades exceed the playable duration');
+        // Retain the proportions of both ends when shrinking a trimmed clip.
+        const inMs=Math.round(available*fade.inMs/(fade.inMs+fade.outMs));
+        fade=available>0 ? Object.freeze({inMs,outMs:available-inMs}) : undefined;
+      }
+    }
+    if (JSON.stringify(prior) !== JSON.stringify(fade)) changes.mediaFade = fade;
+  }
+  const fields=Object.keys(changes);
+  if (!fields.length) return noChange(ast);
   const elements = updateElement(target.slide.elements, target.media.id, (element) => Object.freeze({
-    ...element,
-    [property]: value,
+    ...element, ...changes,
     meta: dirtyNodeMeta(element.meta),
   }));
   const slides = [...ast.presentation.slides];
@@ -31,17 +63,18 @@ export function editPptxAstMediaProperties(ast, command) {
       meta: rootMeta,
       presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: Object.freeze(slides) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, target.nodeId])]),
-      dirtyFields: addDirtyFields(ast.dirtyFields, target.nodeId, [property]),
+      dirtyFields: addDirtyFields(ast.dirtyFields, target.nodeId, fields),
     }),
     changed: true,
     changedNodeIds: Object.freeze([target.nodeId]),
-    structuralChanges: Object.freeze([Object.freeze({
-      kind: 'property', nodeId: target.nodeId, property, before: previous, after: value,
-    })]),
+    structuralChanges: Object.freeze(fields.map(key=>Object.freeze({
+      kind: 'property', nodeId: target.nodeId, property:key, before:target.media[key], after:changes[key],
+    }))),
     inverse: Object.freeze({
       kind: command.kind,
       slideId: target.slide.id,
       shapeId: target.media.id,
+      ...(fields.includes('mediaFade') ? {fade:target.media.mediaFade ?? null} : {}),
       [property === 'mediaTrim' ? 'trim' : property === 'mediaBookmarks' ? 'bookmarks' : 'playback']:
         property === 'mediaTrim'
           ? (previous ?? null)
@@ -148,6 +181,7 @@ function validatedPlayback(command, media) {
     delete value.repeatCountIndefinite;
     delete value.repeatDurationMs;
     delete value.repeatDurationIndefinite;
+    if (value.loop) value.repeatCountIndefinite = true;
   }
   return Object.freeze(value);
 }

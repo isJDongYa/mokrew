@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const ranges = 'pptx-21-text-ranges-symbols-and-fields.pptx';
 const tables = 'pptx-13-native-text-replacement.pptx';
@@ -169,7 +169,7 @@ export async function checkPptxTextClipboardDesktop(context) {
   await shortcut('z', undefined, true);
   await hasText(noteEditor, expected);
   assert.equal((await state()).cursor, baseline.cursor);
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await noteModel()).text === expected, 'commit the final paste mode as a single native edit');
   assert.equal((await state()).cursor, baseline.cursor + 1);
   for (const [label, text] of [['撤销', original.text], ['重做', expected]]) {
@@ -221,7 +221,7 @@ export async function checkPptxTextClipboardDesktop(context) {
   assert.equal(cellStyle.weight, '700');
   assert.notEqual(cellStyle.ink, sourceProfile.ink);
   await shot('pptx-ui-027-cell-destination-style');
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await cellData()).text === value, 'commit to the original cell');
   assert.equal((await state()).cursor, cellBaseline.cursor + 1);
   assert.deepEqual((await tableModel()).rows.flatMap(row => row.cells).map(({ id, text }) => [id, text]),
@@ -401,4 +401,58 @@ export async function checkPptxPageClipboardDesktop(context) {
     }, null, 2) + '\n');
   }
   passed('PPTX-UI-027 native thumbnail ranges and canvas fallback from the real system clipboard, history and cold playback');
+}
+export const pptxCutFixtures = [ranges, pages];
+export async function checkPptxHomeCutDesktop(context) {
+  const { evaluate, hit, mouseClick, passed, project, resize, saveDocument, savedChecklistSamples, toggleMax, ui, until } = context;
+  const { deck, state, shortcut, open, select, ready, back, readText, writeText, cold } = clipboardDriver(context);
+  const action = label => hit(label, ribbon + ' ' + button(label));
+  const notes = () => deck().then(d => d.slides[0].elements.find(e => e.id === '4').text);
+  const identities = () => deck().then(d => d.slides[0].elements.map(e => e.id));
+  async function verify(tag, file, read, initial, result, cursor) {
+    const expect = value => until(async () => JSON.stringify(await read()) === JSON.stringify(value), tag + ' AST');
+    await expect(result);
+    assert.equal((await state()).cursor, cursor + 1);
+    await back('撤销');
+    await expect(initial);
+    await back('重做');
+    await expect(result);
+    await saveDocument();
+    await cold(file);
+    assert.deepEqual(await read(), result);
+    if (savedChecklistSamples) copyFileSync(join(project, file), join(savedChecklistSamples, tag + '.pptx'));
+    passed(tag);
+  }
+  await resize(1640, 980);
+  await open(ranges);
+  const note = object(1, '4'), editor = note + ' > ' + slideTextEditor;
+  const original = await notes(), cursor = (await state()).cursor;
+  await mouseClick(note + ' [data-slide-text-offset="5"]');
+  await ready(editor);
+  await select(editor, 6, 16);
+  await writeText('');
+  await action('剪切');
+  await until(async () => await readText() === original.slice(6, 16), 'cut only selected characters');
+  const shortened = original.slice(0, 6) + original.slice(16);
+  const matches = text => until(() => evaluate(ui(editor) + '?.textContent===' + JSON.stringify(text.replace(/\n/gu, ''))), 'inline cut');
+  await matches(shortened);
+  await shortcut('z');
+  await matches(original);
+  assert.equal(await evaluate('document.getSelection().toString()'), original.slice(6,16));
+  await shortcut('z', undefined, true);
+  await matches(shortened);
+  await commitSlideText(context);
+  await verify('U-B02-text', ranges, notes, original, shortened, cursor);
+  await toggleMax(false);
+  await open(pages);
+  const initial = await identities(), before = (await state()).cursor;
+  const picture = object(1, '9');
+  await mouseClick(picture);
+  await until(() => evaluate(ui(picture) + '?.classList.contains("office-active-object")'), 'select the native picture');
+  await hit('show clipboard', ribbon + ' [role=tab][aria-label="开始"]');
+  await action('剪切');
+  await until(() => evaluate('navigator.clipboard.read().then(items=>items.some(i=>i.types.includes("web application/x-mokrew-presentation-selection")))'), 'picture selection on clipboard');
+  await verify('U-B02-object', pages, identities, initial, initial.filter(id => id !== '9'), before);
+  assert.equal((await deck()).slides.length, 2);
+  await toggleMax(false);
 }

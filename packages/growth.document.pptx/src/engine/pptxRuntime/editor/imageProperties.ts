@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/imageProperties.mjs
 import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from './drawingFrame.js';
+import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 import { editPptxPictureEffectMarkup, pptxPictureEffectCommands } from './pictureEffects.js';
@@ -30,8 +31,22 @@ export function editPptxAstImageProperties(ast, command) {
     throw new Error(`PPTX picture editing is locked for shape ${image.id} (noCrop)`);
   }
 
-  const property = command.kind === 'presentation.setImageCrop' ? 'crop' : 'fillMode';
-  const value = property === 'crop' ? validatedDrawingCrop(command.crop) : validatedFillMode(command.fillMode);
+  if (command.kind === 'presentation.setImageFillMode') {
+    if (command.fillMode === 'stretch' && command.tile !== undefined) throw new TypeError('PPTX stretch cannot use tile settings');
+    if (command.tile !== undefined && (!command.tile || typeof command.tile!=='object' || Array.isArray(command.tile))) {
+      throw new TypeError('PPTX tile settings must be an object');
+    }
+    const before = {fillMode:image.fillMode,tile:image.tile};
+    if (command.fillMode === image.fillMode && command.tile === undefined) return noChange(ast);
+    const placement=normalizePictureFillPlacement({mode:command.fillMode,tile:{...image.tile,...command.tile}});
+    const after={fillMode:placement.mode,tile:placement.tile};
+    if (JSON.stringify(before)===JSON.stringify(after)) return noChange(ast);
+    return updateImage(ast,slide,slideIndex,image,'fillMode',after,
+      {property:'fillMode',before,after},
+      {kind:command.kind,slideId:slide.id,shapeId:image.id,...before});
+  }
+  const property='crop';
+  const value=validatedDrawingCrop(command.crop);
   const previous = image[property];
   const changedValue = JSON.stringify(previous) !== JSON.stringify(value);
   const unlockedFrame = !image.locks?.noMove && !image.locks?.noResize;
@@ -75,13 +90,6 @@ function updateImage(ast, slide, slideIndex, image, dirtyField, values, change, 
       ...(frame ? [Object.freeze({ kind: 'property', nodeId, property: 'bounds', before: image.bounds, after: frame })] : [])]),
     inverse: Object.freeze(inverse),
   });
-}
-
-function validatedFillMode(value) {
-  if (!['tile', 'stretch'].includes(value)) {
-    throw new TypeError('PPTX image fill mode must be tile or stretch');
-  }
-  return value;
 }
 
 function findElement(elements, shapeId) {

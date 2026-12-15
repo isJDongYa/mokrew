@@ -4,7 +4,7 @@ import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 
 type Fields = Record<string, unknown>;
 type Trendline = { type: string; displayEquation: boolean; equationLabel?: string; intercept?: number };
-export type ChartSeries = { index: number; label: string; labels: string[]; values: number[]; coordinates: unknown[]; mode?: string;
+export type ChartSeries = { index: number; label: string; labels: string[]; values: number[]; coordinates: unknown[]; mode?: string; missing?: Set<number>;
   trendlines: Trendline[]; axisIds: unknown[]; errors: Fields[]; dataLabels: Fields };
 
 export function readChartTrendlines(value: unknown): Trendline[] {
@@ -96,7 +96,7 @@ export function chartDateAxis(chart: Fields, series: ChartSeries[]) {
 }
 
 export function paintRadarChart(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[],
-  palette: string[], scene?: ChartScene) {
+  palette: string[], scene?: ChartScene, style = '') {
   const first = series[0];
   if (!first || first.values.length < 3) return;
   const count = first.values.length;
@@ -128,10 +128,33 @@ export function paintRadarChart(context: CanvasRenderingContext2D, width: number
   for (const [index, item] of series.entries()) {
     const points = item.values.map((value, index) => point(index, Math.max(0, value) / max));
     context.strokeStyle = context.fillStyle = palette[index % palette.length]!;
-    polygon(points);
+    if (!item.missing?.size) polygon(points);
+    else {
+      context.beginPath();
+      for (const [i, pt] of points.entries()) {
+        const next = (i + 1) % points.length;
+        if (!item.missing.has(i) && !item.missing.has(next)) { context.moveTo(...pt); context.lineTo(...points[next]!) }
+      }
+      context.stroke();
+    }
+    if (style === 'filled') {
+      context.save(); context.globalAlpha = .26;
+      if (item.missing?.size) {
+        context.beginPath();
+        for (const [i, pt] of points.entries()) {
+          if (item.missing.has(i)) context.lineTo(centerX, centerY);
+          else context.lineTo(...pt);
+        }
+        context.closePath();
+      }
+      context.fill(); context.restore();
+    }
     const boxes: ChartBox[] = [];
     for (const [pointIndex, [x, y]] of points.entries()) {
-      context.beginPath(); context.arc(x, y, 3.5, 0, 2 * Math.PI); context.fill();
+      if (item.missing?.has(pointIndex)) continue;
+      if (style === 'marker' || !style) {
+        context.beginPath(); context.arc(x, y, 3.5, 0, 2 * Math.PI); context.fill();
+      }
       if (scene) {
         const box = { x: x - 3.5, y: y - 3.5, width: 7, height: 7 };
         boxes.push(box);
@@ -163,22 +186,31 @@ export function paintStockChart(context: CanvasRenderingContext2D, width: number
     context.fillText(String(Number(value.toPrecision(4))), left - 6, y(value) + 4);
   }
   context.strokeStyle = '#4279b5'; context.lineWidth = 2;
-  const boxes = [[], [], []] as ChartBox[][];
+  const open = chart.plotOptions && series.length === 4 ? series[0] : undefined;
+  const rows = open ? [high, low, close, open] : [high, low, close];
+  const boxes = rows.map(() => [] as ChartBox[]);
   for (let index = 0; index < length; index++) {
     const label = high.labels[index];
     const x = left + 20 + (right - left - 40) * (dates?.ratio(label) ?? (index + .5) / length);
     const closeAt = y(close.values[index]!);
     context.beginPath(); context.moveTo(x, y(high.values[index]!)); context.lineTo(x, y(low.values[index]!));
-    context.moveTo(x, closeAt); context.lineTo(x + 9, closeAt); context.stroke();
+    if (!open) { context.moveTo(x, closeAt); context.lineTo(x + 9, closeAt) }
+    context.stroke();
+    if (open) {
+      const openAt = y(open.values[index]!);
+      context.fillStyle = closeAt <= openAt ? '#408370' : '#C25245';
+      const half = Math.min(8, (right - left) / (length * 4));
+      context.fillRect(x - half, Math.min(openAt, closeAt), half * 2, Math.max(1, Math.abs(openAt - closeAt)));
+    }
     context.fillStyle = '#5a6878'; context.textAlign = 'center';
     context.fillText(dates?.label(label) || label || '', x, bottom + 17, 100);
-    if (scene) for (const [position, item] of [high, low, close].entries()) {
+    if (scene) for (const [position, item] of rows.entries()) {
       const box = { x:x - 3, y:y(item.values[index]!) - 3, width:position === 2 ? 12 : 6, height:6 };
       boxes[position]!.push(box);
       scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
     }
   }
-  if (scene) for (const [position, item] of [high, low, close].entries()) addChartSeriesRegion(scene, item.index, item.label, boxes[position]!);
+  if (scene) for (const [position, item] of rows.entries()) addChartSeriesRegion(scene, item.index, item.label, boxes[position]!);
   const legend = object(chart.legend);
   if (chart.seriesLegend !== true || !Object.keys(legend).length) return;
   context.fillStyle = '#334052'; context.textAlign = 'left';

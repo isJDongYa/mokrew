@@ -1,8 +1,11 @@
 // @ts-nocheck
+import { localPptxFileAction } from '../ast/drawingAction.js';
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { pptxMediaPlaybackDefaults } from '../ast/mediaPlayback.js';
+import { withPptxMediaTiming } from './interactiveAnimations.js';
 import { AUDIO_FORMATS, IMAGE_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
 import { audioBytes, imageBytes, videoBytes } from '../presentation/editorSlideLifecycle.js';
 import { nonemptyString, string } from '../presentation/editorXmlSupport.js';
@@ -14,6 +17,8 @@ const actions = Object.freeze({
   'presentation.replaceAudio': { mediaType: 'audio', type: 'source' },
   'presentation.replaceVideo': { mediaType: 'video', type: 'source' },
   'presentation.setMediaPoster': { type: 'poster' },
+  'presentation.deleteMediaCaption': { mediaType: 'video', type: 'track' },
+  'presentation.moveMediaCaption': { mediaType: 'video', type: 'track' },
   'presentation.addMediaCaption': { mediaType: 'video', type: 'caption' },
 });
 const crop = Object.freeze({ left: 0, top: 0, right: 0, bottom: 0 });
@@ -39,7 +44,8 @@ export function editPptxMediaResource(ast, command) {
   const group = action.type === 'insert' || action.type === 'source'
     ? editSource(ast, slide, current, pending, command, occupied, sourceInfo, inserted)
     : action.type === 'poster' ? editPoster(ast, slide, current, command.poster, occupied)
-      : editCaption(ast, slide, current, pending, command, occupied);
+      : action.type === 'track' ? editTrackOrder(current, pending, command)
+        : editCaption(ast, slide, current, pending, command, occupied);
   if (!group) return undefined;
 
   const { field, properties, change, asset } = group;
@@ -63,7 +69,7 @@ export function editPptxMediaResource(ast, command) {
   const changedNodeIds = Object.freeze(inserted ? [`pptx:slide:${slide.id}`, nodeId] : [nodeId]);
   const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
   const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
-  return Object.freeze({
+  const result = Object.freeze({
     ast: Object.freeze({
       ...ast, ...preserved, meta,
       presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
@@ -91,12 +97,14 @@ export function editPptxMediaResource(ast, command) {
     inverse: Object.freeze(inserted && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
+  return inserted ? withPptxMediaTiming(result, slide.id, current.id) : result;
 }
 
 function newMediaShape(command, type, { id, bounds }) {
   return Object.freeze({
     id,
     type,
+    playback: pptxMediaPlaybackDefaults(type),
     name: nonemptyString(command.name, 'name'),
     ...(command.alt ? { description: string(command.alt, 'alt') } : {}),
     bounds,
@@ -107,13 +115,26 @@ function newMediaShape(command, type, { id, bounds }) {
 }
 
 function editSource(ast, slide, shape, pending, command, occupied, info, inserted) {
+  if (command.externalSource !== undefined) {
+    if (!inserted || shape.type !== 'video' || command.dataBase64 !== undefined)
+      throw new TypeError('A linked local video cannot also contain embedded data');
+    const externalSource = localPptxFileAction(command.externalSource);
+    if (!/\.(mp4|webm)$/iu.test(externalSource) || new URL(externalSource).hash)
+      throw new TypeError('A local MP4 or WebM file is required');
+    const id = reserveRelationship(occupied,shape.id,'Source');
+    return {
+      field:'externalSource', change:{ source:Object.freeze({legacyRelationshipId:id,externalSource}) },
+      properties:{externalSource,relationshipId:id,mediaLegacyRelationshipId:id},
+    };
+  }
   const bytes = shape.type === 'audio' ? audioBytes(command) : videoBytes(command);
   const extension = (shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS)[command.mimeType];
   const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension, command.mimeType, bytes);
   if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
   const roles = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied, shape.id, 'Source') }
     : replacementRoles(info, shape, occupied));
-  const source = Object.freeze({ ...roles, resourceId: asset.path });
+  const source = Object.freeze({ legacyRelationshipId:roles.legacyRelationshipId,
+    extensionRelationshipId:roles.extensionRelationshipId, resourceId:asset.path });
   const legacyRelationshipId = source.legacyRelationshipId ?? shape.mediaLegacyRelationshipId;
   const extensionRelationshipId = source.extensionRelationshipId ?? shape.mediaExtensionRelationshipId;
   const relationshipId = legacyRelationshipId ?? extensionRelationshipId;
@@ -174,6 +195,40 @@ function editPoster(ast, slide, shape, input, occupied) {
   };
 }
 
+function editTrackOrder(shape, pending, command) {
+  const captionId = nonemptyString(command.captionId, 'caption id');
+  const tracks = [...(shape.mediaCaptions ?? [])];
+  const index = tracks.findIndex(track => track.id === captionId);
+  if (index < 0) throw new Error('PPTX media caption was not found: ' + captionId);
+  if (tracks.some(track => !track.id) || new Set(tracks.map(track => track.id)).size !== tracks.length) {
+    throw new Error('PPTX media caption identity is missing or ambiguous');
+  }
+  if (command.kind === 'presentation.moveMediaCaption') {
+    const { position } = command;
+    if (!Number.isSafeInteger(position) || position < 0 || position >= tracks.length) {
+      throw new RangeError('PPTX media caption position is out of range');
+    }
+    if (position === index) return undefined;
+    tracks.splice(position, 0, tracks.splice(index, 1)[0]);
+  } else {
+    tracks.splice(index, 1);
+  }
+  const order = Object.freeze(tracks.map(track => track.id));
+  const captions = Object.freeze((pending.captions ?? []).filter(item => order.includes(item.id)));
+  const removePendingExtension = !!pending.captionMediaRelationshipId && !captions.length;
+  return {
+    field: 'mediaCaptions',
+    change: {
+      captions, captionOrder: order,
+      ...(removePendingExtension ? { captionMediaRelationshipId: undefined } : {}),
+    },
+    properties: {
+      mediaCaptions: Object.freeze(tracks),
+      ...(removePendingExtension ? { mediaExtensionRelationshipId: undefined } : {}),
+    },
+  };
+}
+
 function editCaption(ast, slide, shape, pending, command, occupied) {
   const label = nonemptyString(command.label, 'caption label');
   const language = command.language === undefined ? undefined : Intl.getCanonicalLocales(command.language)[0];
@@ -197,6 +252,7 @@ function editCaption(ast, slide, shape, pending, command, occupied) {
     field: 'mediaCaptions', asset,
     change: {
       captions: Object.freeze([...(pending.captions ?? []), caption]),
+      ...(pending.captionOrder ? { captionOrder: Object.freeze([...pending.captionOrder, caption.id]) } : {}),
       ...(captionMediaRelationshipId ? { captionMediaRelationshipId } : {}),
     },
     properties: {

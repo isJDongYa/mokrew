@@ -996,7 +996,13 @@
   padding: 0; border-radius: 0 3px 3px 0;
 }
 .slide-format-combo > .slide-format-toggle .icon { inline-size: 10px; block-size: 10px }
-.slide-format-options.menu { min-inline-size: 72px; overflow: auto; overscroll-behavior: contain }
+.slide-format-options.menu { min-inline-size: 72px; max-inline-size: min(300px, 90vw); overflow: auto; overscroll-behavior: contain }
+.slide-format-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis }
+.slide-format-hint { opacity: .75; margin-inline-start: auto; flex: none }
+.menu.slide-bullet-preview { min-inline-size: 130px; pointer-events: none; padding: 6px 10px }
+.slide-bullet-preview > span { display: flex; align-items: center; font-size: 11px; gap: 8px; min-block-size: 15px }
+.slide-bullet-preview > span::after { content: ''; flex: 1; border-block-end: 2px solid currentColor; opacity: .4 }
+.slide-bullet-preview > span:last-child { margin-inline-end: 30% }
 .slide-format-option {
   display: flex; align-items: center; gap: 5px; padding: 3px 8px 3px 6px;
   min-block-size: 23px; white-space: nowrap; cursor: default;
@@ -1263,11 +1269,16 @@
 }
 .office-slide-transition-layer { position: absolute; inset: 0; z-index: -1; display: grid; place-items: center; pointer-events: none }
 .office-slide-transition-layer[data-slide-transition-outgoing="above"] { z-index: 1; background: var(--slide-show-matte) }
+.office-slide-workspace:has(> .office-slide-transition-preview) { position: relative }
 .office-slide-transition-preview > .slide-surface { inline-size: 100%; margin: 0 }
 .office-slide-transition-gallery {
-  inline-size: min(315px, calc(100vw - 12px)); padding: 6px;
+  inline-size: min(750px, calc(100vw - 12px)); padding: 6px;
 }
-.office-slide-transition-gallery-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px }
+.office-slide-transition-gallery-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 4px }
+.office-slide-transition-gallery:has(.office-slide-gallery-mixed) { inline-size: min(315px, calc(100vw - 12px)) }
+.office-slide-transition-gallery:has(.office-slide-gallery-mixed) .office-slide-transition-gallery-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 .office-slide-transition-gallery-grid > .office-slide-transition-choice {
   display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-inline-size: 0;
   padding: 4px; text-align: center; white-space: normal;
@@ -1291,6 +1302,55 @@
 .office-slideshow-stage[data-blank="black"]::after { background: var(--slide-show-blackout) }
 .office-slideshow-stage[data-blank="white"]::after { background: var(--slide-show-whiteout) }
 .office-slideshow-stage .slide-surface { inline-size: 100%; margin: 0 }
+.office-slideshow-stage[data-show-zoom] { overflow: hidden }
+.office-show-popup { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center }
+.office-show-popup .office-show-menu {
+  position: fixed; max-inline-size: min(340px, calc(100vw - 12px)); max-block-size: calc(100vh - 12px);
+  color: var(--text); font-size: var(--ui-font-size, 13px);
+}
+.office-show-menu button[aria-haspopup] > .icon { margin-inline-start: auto }
+.office-show-menu button[aria-expanded="true"] { background: var(--accent-fill) }
+.office-show-card {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  max-inline-size: 90vw; max-block-size: 88vh; padding: 16px; background: var(--raised); color: var(--text);
+  border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--popup-shadow); overflow: auto;
+}
+.office-show-card dl { display: grid; grid-column: 1 / -1; grid-template-columns: auto auto; gap: 10px 32px }
+.office-show-card dd { text-align: end; font-variant-numeric: tabular-nums; color: var(--secondary); margin: 0 }
+.office-show-card img { grid-column: 1 / -1; max-inline-size: 82vw; max-block-size: 72vh; object-fit: contain }
+.office-show-browser {
+  display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fill,minmax(min(100%,200px),1fr));
+  width: min(76vw,1120px); gap: 14px;
+}
+.office-show-browser > button {
+  display: grid; grid-template-rows: minmax(115px,auto) auto; gap: 6px; min-inline-size: 0;
+  white-space: normal; padding: 8px; text-align: start; overflow-wrap: anywhere;
+}
+.office-show-browser > button[aria-current] { box-shadow: inset 0 0 0 2px var(--accent) }
+.office-show-browser .slide-surface { inline-size: 100%; margin: auto; pointer-events: none }
+.office-show-card .office-show-browser .slide-surface img { max-inline-size: none; max-block-size: none }
+.office-show-swatch { inline-size: 14px; block-size: 14px; border: 1px solid var(--line); border-radius: 50% }
+.office-show-card > .office-row { grid-column: 1 / -1; justify-content: end }
+.office-show-no-cursor, .office-show-no-cursor * { cursor: none !important }
+.office-slideshow-stage .office-slide-focus-marker {
+  border-color: var(--laser); box-shadow: 0 0 0 1px #fff, 0 0 8px var(--laser); background: var(--laser);
+  inline-size: 14px; block-size: 14px;
+}
+.office-slideshow-stage .office-show-spot {
+  inline-size: var(--spot-diameter); block-size: var(--spot-diameter); background: transparent; border: 0;
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / var(--spot-dim));
+}
+.office-slideshow-stage .office-show-lens {
+  inline-size: var(--lens-size); block-size: var(--lens-size); border: 0; overflow: hidden;
+  outline: 2px solid white; box-shadow: 0 2px 16px #0008; background: var(--slide-show-matte);
+}
+.office-slideshow-stage .office-show-lens > .office-show-lens-copy {
+  position: absolute; top: 50%; left: 50%; inline-size: 100cqw; transform-origin: 0 0;
+}
+.office-show-number {
+  position: absolute; right: 24px; bottom: 54px; z-index: 4; padding: 6px 18px; border-radius: 8px;
+  color: var(--text); background: var(--raised); font-size: 22px; font-variant-numeric: tabular-nums;
+}
 .office-slideshow-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; align-items: center; padding-block: 4px }
 .office-slideshow-controls .office-select { margin-inline: 6px; max-inline-size: 40%; color: inherit; background: var(--field); border-color: var(--line) }
 .office-slideshow-audience-body { margin: 0; background: var(--slide-show-matte); overflow: hidden }
@@ -1550,6 +1610,7 @@
 .office-slide-nav-modes button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--focus) }
 .office-slide-nav-rows { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0 }
 .office-slide-nav-rows[hidden] { display: none }
+.office-slide-nav-rows [data-slide-id] { scroll-margin-block-start: 28px }
 .office-slide-thumbnail-entry { display: flex; position: relative; min-inline-size: 0 }
 .office-slide-thumbnail-entry > .office-nav-item { position: relative }
 .office-slide-thumbnail-entry .slide-surface[data-hidden-slide]::after { display: none }
@@ -1601,6 +1662,11 @@
 .office-slide-drag-native-preview { position: fixed; inset: 0 auto auto 0; pointer-events: none }
 :is(.office-nav-item, .office-slide-sorter-card)[data-slide-dragging] { opacity: .65 }
 .office-slide-section-title { display: flex; align-items: center; gap: 4px; padding: 4px; min-block-size: 23px; border: 0; border-radius: 0; font-size: 11px; text-align: start; overflow-wrap: anywhere }
+.office-section-count { margin-inline-start: auto; padding-inline: 4px; opacity: .78; font-variant-numeric: tabular-nums; }
+.office-section-dialog { min-inline-size: min(350px, 85vw); }
+.office-section-dialog form { display: grid; gap: 10px; }
+.office-section-dialog footer { display: flex; gap: 8px; justify-content: end; }
+.office-section-dialog small:empty { display: none; }
 .office-slide-section-title > .icon, .office-slide-hidden { flex: 0 0 12px; inline-size: 12px; block-size: 12px }
 .office-slide-section-title[aria-expanded="true"] > .icon { transform: rotate(90deg) }
 .office-slide-section-title[aria-current="true"] { background: var(--accent-fill); box-shadow: inset 2px 0 var(--focus) }
@@ -1612,6 +1678,9 @@
 .office-master-paper[data-master-canvas="notes"], .office-master-paper[data-master-canvas="handout"] { inline-size: min(100%, 620px) }
 .office-handout-master-layout { position: absolute; inset: 14% 12% 16%; display: grid; gap: 8px; place-items: center; container-type: size; pointer-events: none }
 .office-handout-master-layout[data-handout-count="3"] { inset-inline-end: 44% }
+.office-handout-note-lines { position: absolute; inset: 14% 12% 16% 60%; display: grid; grid-template-rows: repeat(3, 1fr); gap: 8px; pointer-events: none }
+.office-handout-note-lines > div { display: grid; block-size: 84%; align-self: center; grid-template-rows: repeat(6, 1fr) }
+.office-handout-note-lines > div > div { border-block-end: 0.65pt solid #84898e }
 .office-handout-master-layout > .slide-surface { margin: 0; inline-size: min(100%, calc((100cqh - var(--slot-gaps)) * var(--slot-aspect))) }
 .office-slide-print-preview .panel-toolbar { flex-wrap: wrap }
 .office-slide-print-preview .panel-toolbar input[type="text"] { inline-size: 94px }
@@ -2122,7 +2191,8 @@
 .slide-surface { position: relative; margin-block-start: 8px; overflow: hidden; container-type: inline-size; background: var(--slide-page-default) }
 .document-body .slide-surface { box-shadow: 0 0 0 1px var(--slide-page-edge), var(--slide-page-shadow) }
 .document-pages .slide-surface { inline-size: min(100%, 1100px); margin-block-start: 0 }
-.document-body:has(> .document-pages > .office-slide-workspace) { overflow-anchor: none }
+/* Slide zoom already restores the logical viewport in both reader and editor. */
+.document-body:has(> .document-pages > :is(.office-slide-workspace, .slide-surface)) { overflow-anchor: none }
 .office-slide-workspace { inline-size: max-content; margin-inline: auto; isolation: isolate }
 .office-slide-workspace > .slide-surface { overflow: visible; margin: 0 }
 .office-slide-size-summary { align-self: center; font-size: 11px; color: var(--muted); white-space: nowrap }
@@ -2165,6 +2235,14 @@
 .office-slide-geometry-hit > .office-slide-geometry > path { pointer-events: visiblePainted }
 .office-slide-geometry-hit > .office-slide-geometry > .office-slide-stroke-hit > path { pointer-events: stroke }
 .office-slide-geometry-hit > .slide-text-box { pointer-events: auto }
+/* An empty text box spans the entire bounds, including holes and transparent space between paths. */
+.office-slide-geometry-hit[data-shape-preset]:not([data-shape-preset="rect"], [data-slide-content-placeholder])
+> .slide-text-box[data-slide-empty-text]:not([data-slide-inline-editor]) { pointer-events: none }
+.office-slide-geometry-hit[data-shape-preset]:not([data-shape-preset="rect"], [data-slide-content-placeholder], .office-active-object)
+> .slide-text-box[data-slide-empty-text]:not([data-slide-inline-editor])::before { content: none }
+.office-slide-geometry-hit.office-active-object > .slide-text-box[data-slide-empty-text]:not([data-slide-inline-editor])::before {
+  pointer-events: auto; cursor: text;
+}
 .office-slide-unfilled-shape > .slide-text-box:not([data-slide-inline-editor], [data-slide-empty-text]) { pointer-events: none }
 .office-slide-unfilled-shape > .slide-text-box :is([data-slide-text-offset], [data-slide-text-protected], [data-word-math-slot], a) { pointer-events: auto }
 .slide-shape.office-slide-vector-shape > .slide-text-box { position: relative; overflow: hidden }
@@ -2187,6 +2265,11 @@
   position: absolute; inset: 0; display: flex; flex-wrap: wrap; align-items: center; align-content: center;
   justify-content: center; gap: 4px; overflow: clip; pointer-events: none;
 }
+.office-master-draw-layer { position: absolute; inset: 0; z-index: 12; cursor: crosshair; touch-action: none; outline: 0 }
+.office-master-draw-preview {
+  position: absolute; pointer-events: none; outline: 1px dashed var(--accent); background: var(--accent-fill);
+}
+.office-slide-content-actions[data-vertical] { flex-flow: column wrap-reverse }
 .office-slide-content-actions > button {
   flex: 0 0 auto; inline-size: 28px; block-size: 28px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--chrome); color: var(--text); pointer-events: auto;
@@ -2430,6 +2513,13 @@
 .pdf-signed-revision-controls { display: flex; justify-content: center; align-items: center; gap: 12px }
 .pdf-signing-dialog { inline-size: min(540px, 94vw) }
 .word-schema-dialog { inline-size: min(660px, 94vw) }
+.pptx-file-preferences > strong { display: block; margin-block: 10px 4px }
+.pptx-file-preferences .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-block-size: 32px }
+.pptx-file-preferences input[type=checkbox] { inline-size: 16px; block-size: 16px; flex: none }
+.pptx-file-preferences input[readonly] { flex: 1; min-inline-size: 0 }
+.pptx-replace-target p { overflow-wrap: anywhere }
+.pptx-backup-preview img { display:block; inline-size:100%; max-block-size:34vh; object-fit:contain; margin-block:8px }
+.pptx-backup-preview small { overflow-wrap:anywhere }
 .word-file-versions { inline-size: min(680px, 94vw) }
 .word-conformance-dialog { inline-size: min(700px, 94vw) }
 .word-conformance-direction { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75em; margin: 0; }
@@ -3593,7 +3683,22 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .office-picture-background-tools label { display: inline-flex; align-items: center; gap: 7px; font-size: 12px }
 .office-picture-background-tools input[type="range"] { inline-size: 138px }
 .office-picture-background-canvas { display: grid; place-items: center; padding: 12px; background: var(--canvas) }
-.office-picture-background-canvas canvas {
+.pptx-picture-adjustment { inline-size: min(880px, calc(100vw - 36px)) }
+.pptx-picture-adjustment > footer > span { margin-inline-end: auto; overflow-wrap: anywhere }
+.pptx-adjustment-body { display: grid; grid-template-columns: minmax(0, 1fr) min(40%, 264px) }
+.pptx-page-image-preview { min-inline-size: 0; padding: 14px; max-block-size: 62vh; overflow: auto; background: var(--canvas) }
+.pptx-page-image-preview img { display: block; inline-size: 100%; margin-block-end: 8px; box-shadow: 0 1px 6px rgb(0 0 0 / .14) }
+.pptx-adjustment-fields { display: flex; flex-direction: column; gap: 9px; max-block-size: 62vh; overflow: auto; padding: 12px }
+.pptx-adjustment-fields [hidden] { display: none }
+.pptx-adjustment-fields :is(select, input:not([type="checkbox"])) { inline-size: 100%; min-inline-size: 0 }
+.pptx-adjustment-fields small { color: var(--muted) }
+.pptx-adjustment-body .office-picture-background-canvas { grid-template-columns: minmax(0, 1fr) }
+@media (max-width: 640px) {
+  .pptx-adjustment-body { grid-template-columns: minmax(0, 1fr) }
+  .pptx-adjustment-fields { max-block-size: 34vh }
+  .pptx-picture-adjustment > footer { flex-wrap: wrap }
+}
+.office-picture-background-canvas :is(canvas, img) {
   display: block; max-inline-size: 100%; max-block-size: min(54vh, 430px); object-fit: contain;
   background: repeating-conic-gradient(#d7dce1 0% 25%, #eef0f2 0% 50%) 50% / 14px 14px;
 }
@@ -3863,6 +3968,11 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 }
 .office-slide-animation-marker[aria-pressed="true"] { outline: 2px solid var(--focus); outline-offset: 1px }
 .office-slide-motion-path { position: absolute; inset: 0; z-index: 8; pointer-events: none }
+.office-slide-motion-path.office-motion-draft { z-index: 20; cursor: crosshair; pointer-events: auto; touch-action: none }
+.office-motion-hint { position: absolute; left: 50%; top: 10px; translate: -50% 0; color: var(--text);
+  background: var(--raised); box-shadow: 0 1px 4px #0003; padding: 5px 11px; border-radius: 6px; pointer-events: none }
+.office-motion-direction { position: absolute; width: 14px; height: 14px; background: var(--slide-path-stroke);
+  translate: -50% -50%; clip-path: polygon(0 0,100% 50%,0 100%,23% 50%) }
 .office-slide-motion-path > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible }
 .office-slide-motion-trace, .office-slide-motion-tangent {
   fill: none; stroke: var(--slide-path-stroke); stroke-width: 2; vector-effect: non-scaling-stroke;
@@ -3891,6 +4001,27 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .slide-surface[data-slide-editor-preview] .office-slide-animation-marker { pointer-events: none }
 .office-slide-animation-preview-controls { padding: 2px 4px; gap: 4px }
 .office-slide-animation-ruler { display: flex; justify-content: space-between; padding: 1px 5px; color: var(--muted); font-size: 10px }
+.menu.office-anim-gallery {
+  display: block; width: min(694px,90vw); max-width: 90vw; max-height:min(68vh,660px);
+  scrollbar-gutter: stable; overflow:auto; padding:8px 14px 14px;
+}
+.office-anim-gallery section + section { margin-top:8px; padding-top:6px; border-top: 1px solid var(--line) }
+.office-anim-heading { display:flex; width:100%; align-items:center; justify-content:space-between; color:var(--secondary);
+  font:500 13px var(--ui-font); background:transparent; border:0; text-align:left; padding:5px }
+.office-anim-tiles { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px }
+.office-anim-category { grid-column:1/-1; color:var(--secondary); font:500 12px var(--ui-font); padding:8px 6px 3px }
+.office-anim-short > :is(.office-anim-category,button:nth-of-type(n+8)) { display:none }
+.office-anim-tile:disabled { opacity:.45 }
+.office-anim-tile { display:flex; flex-direction:column; gap:4px; align-items:center; justify-content:center;
+  font:12px var(--ui-font); min-width:0; height:65px; border:0; padding:4px; background:transparent; color:var(--text); border-radius:6px }
+.office-anim-tile span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100% }
+.office-anim-tile:not(:disabled):hover,.office-anim-heading:hover { background:var(--hover) }
+.office-anim-tile > :is(svg,.icon) { width:28px; height:28px }
+.office-anim-tile[data-tone="entr"] > .icon { color:#5aa046 }
+.office-anim-tile[data-tone="emph"] > .icon { color:#bf831e }
+.office-anim-tile[data-tone="exit"] > .icon { color:#d74649 }
+.office-slide-anim-parameters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px; padding-block: 4px }
+.office-slide-anim-parameters .office-select { min-inline-size: 0; inline-size: 100% }
 .slide-animation-row { position: relative; gap: 3px; border-block-start: 1px solid var(--line); padding-block: 4px }
 .slide-animation-current { background: var(--accent-fill); border-inline-start: 2px solid var(--accent) }
 .slide-animation-row[data-animation-drop="before"]::before, .slide-animation-row[data-animation-drop="after"]::after {
@@ -4090,6 +4221,19 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .slide-status-tools button[aria-haspopup="menu"] { min-width: 16px; padding-inline: 1px }
 
 
+.menu.slide-table-style-list {
+  display: grid; grid-template-columns: repeat(3,110px); gap: 12px 8px; padding: 12px; overflow-y: auto;
+}
+.slide-table-style-list > div { display: grid; gap: 5px; align-content: start; justify-items: center; text-align: center }
+.slide-table-style-list > div > span { font-size: var(--ui-font-small); overflow-wrap: anywhere }
+.slide-table-pen-list { display: grid; gap: 2px; padding: 4px }
+.slide-table-pen-list button {
+  display: flex; gap: 16px; align-items: center; justify-content: space-between;
+  padding: 6px 12px; border: 0; border-radius: 4px; background: transparent; color: inherit
+}
+.slide-table-pen-list button[aria-checked=true], .slide-table-pen-list button:hover {
+  background: color-mix(in srgb, var(--focus) 18%, transparent)
+}
 .slide-table-pen-preview { inline-size: 32px; align-self: center }
 .office-slide-table-tool[data-table-tool="erase"]:not([data-table-tool-invalid]) .office-slide-table-tool-guide,
 .office-slide-table-tool[data-table-tool="erase"] .office-slide-table-border-draft { stroke: #ed625c }
@@ -4140,10 +4284,27 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 }
 
 
+@container (max-width: 640px) {
+  [data-slide-ribbon=home] .office-tool-group { padding-inline: 2px }
+  [data-slide-ribbon=home] :is(.office-row, .office-group-controls) { column-gap: 0 }
+  [data-slide-ribbon=home] :is(.office-action.icon-button, .office-color) { padding-inline: 1px; min-inline-size: 20px }
+  [data-slide-ribbon=home] .office-slide-insert-split > .office-primary { padding-inline-end: 17px; min-inline-size: 38px }
+  [data-slide-ribbon=home] .office-primary .office-action-label { display: none }
+  [data-slide-ribbon=home] .office-primary > .icon:first-child { inline-size: 18px; block-size: 18px }
+  [data-slide-ribbon=home] .office-slide-color-control > .icon-button { min-inline-size: 14px; inline-size: 14px }
+  [data-slide-ribbon=home] .office-action[data-office-command-id="Manage section"] { min-inline-size: 13px }
+  [data-slide-ribbon=home] .office-group-controls:has([data-office-command-id="New slide"])
+    > :is(.office-slide-insert-split, .office-primary) { grid-row: span 1; block-size: var(--office-item) }
+  [data-slide-ribbon=home] .office-slide-insert-split:has([data-office-command-id="New slide"]) > .office-compact {
+    padding-block-end: 0; align-items: center
+  }
+}
+
 .office-slide-style-strip { display: grid; grid-template-columns: repeat(3, 37px); grid-template-rows: repeat(2, 26px); gap: 2px }
 .office-slide-style-strip .office-action { justify-content: center; border: 1px solid var(--line); padding: 0; border-radius: 4px }
 .office-slide-style-strip .office-action[aria-pressed="true"] { border-color: var(--focus); background: var(--accent-fill) }
-.slide-style-shape { width: 26px; height: 16px; border-radius: 3px; background: var(--sample-fill); border: 2px solid var(--sample-line) }
+.menu.office-slide-style-strip { padding: 6px; min-width: 0; width: max-content }
+.slide-style-shape { display: grid; place-items: center; font: bold 10px/1 Arial,sans-serif; color: white; text-shadow: 0 0 2px #122540; width: 26px; height: 16px; border-radius: 3px; background: var(--sample-fill); border: 2px solid var(--sample-line) }
 .slide-style-text { color: var(--sample-fill); font: 800 22px/1 Arial, sans-serif; -webkit-text-stroke: 1px var(--sample-line) }
 
 
@@ -4151,9 +4312,33 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   position: static; flex: 1; block-size: auto; min-inline-size: 0; min-block-size: 0; max-block-size: none;
   border-radius: 0; box-shadow: none; resize: none;
 }
+.office-slide-companion[data-arrangement="vertical"] { min-inline-size: min(240px, 32%); inline-size: auto }
+.office-slide-companion[data-arrangement="horizontal"] {
+  inline-size: 100%; min-block-size: min(140px, 35%); border-inline: none;
+}
+.office-center[data-slide-arrangement="cascade"] {
+  position: relative; isolation: isolate; padding-inline-end: min(8%, 42px); padding-block-end: 34px;
+}
+.office-slide-primary-title {
+  flex: none; display: block; padding: 4px 10px; height: 30px; border-block-end: 1px solid var(--line);
+  text-align: start; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; color: var(--text); background: var(--chrome);
+}
+.office-slide-companion[data-arrangement="cascade"] {
+  position: absolute; inset: 32px 0 0 min(8%, 42px); inline-size: auto; block-size: auto;
+  max-inline-size: none; z-index: 2; box-shadow: 0 5px 18px color-mix(in srgb, black 17%, transparent);
+}
+.office-center[data-slide-front="first"] > :not(.office-slide-companion) {
+  position: relative; z-index: 3; background-color: var(--chrome);
+}
 .office-slide-companion header strong { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .office-slide-display { width: 148px; align-self: center; text-overflow: ellipsis }
 .office-slide-countdown { color: var(--text); background: var(--chrome); border: 1px solid var(--line); border-radius: 12px }
+.office-slide-timer-setup { display: grid; grid-template-columns: repeat(3, minmax(64px, 1fr)); gap: 12px; max-width: 380px }
+.office-slide-timer-setup label:nth-child(n+4) { grid-column: 1 / -1 }
+.office-slide-timer-setup input[type=number] { min-width: 0; width: 100% }
+.office-show-clock { position: absolute; inset: 12px 12px auto auto; padding: 5px 12px; z-index: 4; border-radius: 6px;
+  font-size: 22px; font-variant-numeric: tabular-nums; background: #161616e6; color: white; pointer-events: none }
+.office-clock-alert { background: #ffda66; color: #381801 }
 .office-slide-countdown form { display: grid; gap: 18px; min-width: 230px; padding: 8px }
 .office-slide-countdown output { font: 600 52px/1.25 system-ui; font-variant-numeric: tabular-nums; text-align: center }
 .office-slide-countdown .office-row { justify-content: end }
@@ -4167,6 +4352,17 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .office-chart-ribbon-gallery .office-action { width: 72px; height: 49px; border: 1px solid var(--line); border-radius: 4px; padding: 2px }
 .office-chart-ribbon-gallery .office-action[aria-pressed=true] { border: 2px solid var(--focus) }
 .office-chart-ribbon-gallery canvas { width: 100%; height: 100%; pointer-events: none; background: #fff }
+.office-slide-chart-picker { display: grid; grid-template-columns: repeat(auto-fit,minmax(250px,1fr)); gap: 14px; inline-size: min(700px,95vw); max-inline-size: 95vw }
+.office-slide-chart-create-preview { align-self: center; min-inline-size: 0; display: grid; gap: 8px }
+.office-slide-chart-create-preview canvas.office-chart { width: 100%; height: auto; aspect-ratio: 2 }
+.office-slide-chart-types { inline-size: min(800px,calc(100vw - 20px)); max-inline-size: 96vw; display: grid; gap: 9px; padding: 12px }
+.office-slide-chart-types output:empty { display: none }
+.office-slide-chart-type-cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(132px,1fr)); gap: 6px }
+.office-slide-chart-type-cards button { padding: 6px; display: flex; flex-direction: column; gap: 4px; white-space: normal; block-size: auto; min-block-size: 100px; justify-content: center; text-align: center; border: 1px solid var(--border); border-radius: 6px }
+.office-slide-chart-type-cards button[aria-current] { opacity: 1; border-color: var(--accent); color: var(--accent) }
+.office-slide-chart-type-cards button:disabled:not([aria-current]) { opacity: 1; color: var(--secondary) }
+.office-slide-chart-type-cards small { color: var(--secondary); line-height: 1.4 }
+.office-slide-chart-type-cards canvas.office-chart { inline-size: 100%; block-size: auto; aspect-ratio: 2; pointer-events: none }
 .office-chart-source-menu { padding: 12px; display: grid; gap: 10px; min-width: 248px; max-width: 380px; overflow-wrap: anywhere }
 .office-chart-source-menu p { margin: 3px 0 10px; user-select: text }
 
@@ -4207,3 +4403,232 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .slide-quality .slide-comparison-row { align-items: center; grid-template-columns: minmax(100px, 1fr) 1fr 1.25fr }
 .slide-quality .slide-comparison-row button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .slide-quality [data-severity="error"] strong { color: var(--danger, #c43932) }
+.office-slide-cues { inline-size: min(340px, 93vw); display: grid; gap: 9px; padding: 12px }
+.office-slide-cue-list { display: grid; gap: 2px; max-block-size: min(242px,42vh); overflow: auto; overscroll-behavior: contain }
+.office-slide-cue-choice {
+  text-align: start; padding: 5px 9px; min-block-size: 28px; border-radius: 4px; color: var(--text); background: transparent;
+}
+.office-slide-cue-choice:hover { background: var(--hover) }
+.office-slide-cue-choice[aria-pressed="true"] { background: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--accent) }
+.office-slide-cues footer { display: flex; justify-content: flex-end; gap: 6px }
+.office-slide-cues footer button { padding: 5px 9px; border-radius: 4px }
+.office-slide-transition-symbol.icon {
+  position: absolute; inset: 12% 10%; inline-size: 80%; block-size: 76%; color: var(--accent); pointer-events: none;
+}
+.office-slide-transition-choice:not(:hover,:focus-visible) .office-slide-transition-sample { visibility: hidden }
+.office-slide-transition-choice:is(:hover,:focus-visible) .office-slide-transition-symbol { visibility: hidden }
+@media (prefers-reduced-motion: reduce) {
+  .office-slide-transition-choice .office-slide-transition-sample { visibility: hidden }
+  .office-slide-transition-choice:is(:hover,:focus-visible) .office-slide-transition-symbol { visibility: visible }
+}
+
+.menu.pptx-effect-presets { display:grid; grid-template-columns: 108px 214px; padding:5px; gap:5px; max-height:min(320px,65vh); overflow:auto }
+.pptx-effect-categories { display:flex; flex-direction:column; gap:2px; padding-right:5px; border-right:1px solid var(--line) }
+.pptx-effect-tab,.pptx-effect-tile { color:var(--text); background:none; border:1px solid transparent; border-radius:4px; cursor:pointer; font:inherit }
+.pptx-effect-tab { text-align:left; padding:8px }
+.pptx-effect-choices { display:grid; grid-template-columns:1fr 1fr; align-content:start; gap:4px }
+.pptx-effect-tile { display:grid; justify-items:center; align-content:center; min-height:86px; gap:18px; font-size:11px }
+.pptx-effect-tile:disabled { opacity:.42; cursor:default }
+.pptx-effect-tab[aria-selected=true],.pptx-effect-tile:enabled:hover,.pptx-effect-tile:focus-visible { background:var(--accent-fill); border-color:var(--focus) }
+.pptx-effect-sample { position:relative; width:44px; height:26px; pointer-events:none }
+.menu.pptx-effect-presets .pptx-effect-sample > svg { width:100%; height:100%; overflow:visible }
+.pptx-effect-letter { display:block; font:bold 20px/26px Arial,sans-serif; color:#2285b1 }
+.menu.form-popover.pptx-diagram-picker {
+  display:grid; grid-template-columns: 104px minmax(180px,1fr) minmax(214px,1fr); gap:14px;
+  inline-size:min(788px,96vw); max-inline-size:96vw; max-block-size:min(620px,90vh); overflow:auto
+}
+.pptx-diagram-types { display:flex; flex-direction:column; gap:3px; border-inline-end:1px solid var(--line); padding-inline-end:8px }
+.pptx-diagram-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); align-content:start; gap:5px; overflow:auto; max-height:min(510px,75vh) }
+.pptx-diagram-picker .pptx-diagram-category,.pptx-diagram-picker .pptx-diagram-tile {
+  background:none; color:var(--text); border:1px solid transparent; border-radius:5px; font:inherit; padding:8px; cursor:pointer
+}
+.pptx-diagram-category { text-align:start }
+.pptx-diagram-picker button[aria-pressed=true],.pptx-diagram-picker button[aria-pressed]:hover { border-color:var(--focus); background:var(--accent-fill) }
+.pptx-diagram-tile { display:grid; gap:10px; justify-items:center }
+.menu.pptx-diagram-picker .pptx-diagram-tile > svg { width:110px; height:66px }
+.menu.pptx-diagram-picker .pptx-diagram-preview > svg { width:100%; height:auto; display:block }
+.pptx-diagram-preview { padding:4px; background:var(--bg); border:1px solid var(--line); border-radius:5px }
+.pptx-diagram-picker form { display:flex; flex-direction:column; align-self:start; gap:10px }
+.pptx-diagram-nodes { display:grid; gap:6px; overflow:auto; max-height:min(192px,32vh) }
+.pptx-diagram-help { color:var(--muted); line-height:1.5 }
+@media (max-width:620px) {
+  .menu.form-popover.pptx-diagram-picker { grid-template-columns:1fr; max-block-size:90vh }
+  .pptx-diagram-types { flex-direction:row; border:0; overflow:auto; white-space:nowrap }
+  .pptx-diagram-tiles { max-height:114px }
+  .menu.pptx-diagram-picker .pptx-diagram-preview > svg { height:105px }
+}
+.menu.pptx-local-icons { width:min(340px,94vw); display:grid; padding:12px; gap:10px; max-height:75vh; overflow:auto }
+.pptx-local-icons input { width:100%; min-width:0 }
+.pptx-local-icons .actions { justify-content:start; gap:5px; flex-wrap:wrap }
+.pptx-icon-choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px }
+.pptx-icon-choice,.pptx-word-art-choice {
+  display:grid; justify-items:center; align-content:center; gap:5px; border:1px solid var(--line); border-radius:5px; background:none;
+  padding:6px; color:var(--text); font:inherit; cursor:pointer
+}
+.pptx-icon-choice img { width:30px; height:30px; object-fit:contain }
+.pptx-local-icons [aria-pressed=true],.pptx-icon-choice:hover,.pptx-word-art-picker [aria-pressed=true],.pptx-word-art-choice:hover {
+  border-color:var(--focus); background:var(--accent-fill)
+}
+.pptx-word-art-styles { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:4px; margin-block:8px }
+.pptx-table-accents { display:flex; gap:8px; padding:9px 3px 4px }
+.pptx-table-accents button { height:23px; width:23px; padding:0; border:1px solid var(--line); border-radius:4px; cursor:pointer }
+.pptx-table-accents button[aria-pressed=true] { outline:2px solid var(--focus); outline-offset:2px }
+.office-slide-table-picker .office-slide-layout-file[aria-pressed=true] { color:var(--accent); background:var(--accent-fill) }
+.pptx-shape-paint-options { display:flex; gap:3px; flex-wrap:wrap; border-top:1px solid var(--line); padding:4px }
+.pptx-shape-paint-options .office-action { flex:1; height:auto; min-height:34px; font-size:11px; padding:4px }
+.office-master-schemes { min-width: 306px; max-height: min(450px, 66vh); overflow-y: auto }
+.office-master-schemes button { display: grid; grid-template-columns: 16px 136px minmax(72px, 1fr); gap: 8px; min-height: 64px; text-align: start }
+.office-master-swatch { display: grid; border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; font-size: 11px; line-height: 1.25; text-align: start }
+.office-master-swatch > :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.office-master-palette { display: flex; gap: 2px; margin-block: 4px 2px }
+.office-master-palette.has-effects { filter: drop-shadow(1px 2px 1px #0005) }
+.office-master-palette i { height: 10px; flex: 1 }
+.office-master-preview { position: absolute; inset: auto 12px 12px auto; z-index: 20; width: 168px; pointer-events: none; box-shadow: 0 3px 10px #0002; font-size: 13px }
+.slide-surface > .office-slide-theme-preview { position: absolute; inset: 0; z-index: 19; margin: 0; width: 100%; height: 100%; pointer-events: none; box-shadow: none }
+.pptx-symbol-grid { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:2px }
+.pptx-symbol-grid button { justify-content:center; font-size:17px; padding:5px; min-width:0 }
+.pptx-symbol-preview { font-size:22px; margin-inline-end:auto; min-width:36px; text-align:center }
+.office-slide-embedded-content { display:grid; grid-template-columns:minmax(0,1fr); gap:10px }
+.pptx-picture-export { width: min(400px, 94vw); max-height: 90vh; overflow: auto; }
+.pptx-picture-export .pptx-name-options:not([hidden]) { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 8px; }
+.pptx-name-options :is(label, input) { min-width: 0; width: 100%; }
+.pptx-export-names { max-height: min(24vh, 220px); overflow: auto; }
+.pptx-export-names > div { display: flex; align-items: center; gap: 3px; }
+.pptx-export-names > div > span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pptx-export-names button { flex: none; }
+.slide-compress-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; }
+.slide-compress-tiles .slide-compress-row:not([hidden]) { align-items: flex-start; }
+.slide-compress-tiles .slide-compress-item img { display: block; width: 100%; height: 64px; object-fit: contain; margin: 4px 0; }
+.slide-compress-choices { flex-wrap: wrap; }
+.slide-compress-choices [aria-pressed=true] { background: color-mix(in srgb, var(--focus) 18%, transparent); }
+.slide-compress-row button[hidden] { display: none; }
+
+.office-slideshow[open]:is([data-show-mode="present"],[data-show-mode="kiosk"]) {
+  inline-size: 100vw; max-inline-size: 100vw; block-size: 100vh; max-block-size: 100vh;
+  margin: 0; grid-template-rows: 1fr; border-radius: 0; background: var(--slide-show-matte);
+}
+.office-slideshow[open]:is([data-show-mode="present"],[data-show-mode="kiosk"]) > .office-slideshow-stage { padding: 0 }
+.office-slideshow[data-show-mode="present"] > .office-slideshow-controls {
+  position: absolute; inset-inline-start: 8px; inset-block-end: 8px; z-index: 8;
+  max-inline-size: calc(100% - 16px); padding: 4px 8px; border-radius: 7px;
+  background: color-mix(in srgb, var(--chrome) 91%, transparent); box-shadow: 0 1px 7px #0004;
+  transition: opacity 130ms;
+}
+.office-slideshow[data-show-mode="present"] > .office-slideshow-controls.is-idle:not(:hover,:focus-within) { opacity: 0; pointer-events: none }
+.office-slideshow[data-show-mode="kiosk"] > .office-slideshow-controls { display: none }
+.office-slide-rehearsal-time { min-inline-size: 16em; padding-inline: 8px; font-variant-numeric: tabular-nums }
+
+/* An audio shape without a supplied poster keeps its native transparent hit area. */
+[data-slide-shape]:not(.office-active-object,:hover,:focus-within) > [data-slide-audio-empty] > :is(.office-slide-thumbnail-media,.office-slide-play) { opacity:0 }
+.office-slide-media-frame[data-slide-media-idle]:not(:has(:focus-visible)) { opacity:0 }
+.office-slide-media-status .flat-button { color:inherit }
+.pptx-package-compress > footer[hidden], .pptx-package-options label[hidden] { display: none; }
+.pptx-package-compress .office-dependency-bundle-assets { display: grid; gap: 12px; padding-block: 16px; }
+.pptx-package-options { display: grid; gap: 12px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+.pptx-package-options :is(input,select) { width: 100%; }
+.pptx-package-cleanup { display: flex; flex-wrap: wrap; gap: 18px; }
+.pptx-package-cleanup label { display: flex; align-items: center; gap: 6px; }
+.pptx-package-impact { font-variant-numeric: tabular-nums; line-height: 1.7; font-size: 12px; overflow-wrap: anywhere; }
+.pptx-package-compress > footer { flex-wrap: wrap; }
+.office-slide-presenter-dialog[data-show-mode] > .office-slideshow-stage[hidden] { display: none }
+.office-slide-presenter-dialog[data-show-mode="present"] > .office-slide-presenter {
+  align-self: center; background: var(--chrome); max-block-size: calc(100vh - 58px); overflow: auto;
+}
+
+.pptx-carousel-preview { display: grid; align-items: center; min-width: 0; background: var(--canvas); padding: 14px }
+.pptx-carousel-stage { position: relative; container-type: inline-size; overflow: hidden; background: white; width: 100%; box-shadow: 0 1px 7px #0002 }
+.pptx-carousel-card { position: absolute }
+.pptx-carousel-gallery { max-block-size: 110px; overflow: auto; overscroll-behavior: contain; flex: none }
+.pptx-carousel-options { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 4px; font-size: 12px }
+.pptx-carousel-options strong { width: 100% }
+.pptx-carousel-options button { padding: 6px 9px; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 5px }
+.pptx-carousel-options button:hover { background: var(--hover) }
+.pptx-carousel-options button[aria-pressed=true] { color: var(--focus); border-color: var(--focus); background: color-mix(in srgb, var(--focus) 8%, var(--raised)) }
+.office-dependency-bundle.pptx-assembly { inline-size: min(850px,calc(100vw - 44px)); }
+.pptx-assembly .office-dependency-bundle-assets { display:grid; gap:12px; padding-block:16px; }
+.pptx-assembly-controls, .pptx-assembly-row label { display:flex; align-items:center; gap:6px; }
+.pptx-assembly-controls { flex-wrap:wrap; }
+.pptx-assembly-controls .field { flex:1; min-width: 128px; }
+.pptx-assembly-controls [hidden], .pptx-assembly > footer [hidden] { display:none; }
+.pptx-assembly-list { max-height:32vh; overflow:auto; }
+.pptx-assembly-row { display:grid; grid-template-columns: minmax(130px,1fr) auto 145px repeat(3,auto); gap:7px; align-items:center; padding:7px 0; border-bottom:1px solid var(--line); }
+.pptx-assembly-row span, .pptx-assembly output, .pptx-assembly small { overflow-wrap:anywhere; }
+.pptx-assembly-row input[type=checkbox] { flex:none; }
+.pptx-assembly-results { display:grid; gap:5px; }
+.pptx-assembly-results:empty { display:none; }
+.office-dependency-bundle.pptx-publish { inline-size:min(980px,calc(100vw - 40px)) }
+.pptx-publish .pptx-assembly-list { max-height:16vh }
+.pptx-publish .pptx-assembly-row { grid-template-columns:auto minmax(125px,1fr) auto minmax(84px,22%); padding-inline:4px }
+.pptx-publish .pptx-assembly-row[data-current] { background:var(--accent-fill) }
+.pptx-publish .pptx-assembly-row button { text-align:start; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.pptx-publish-config { display:grid; grid-template-columns:minmax(200px,1.1fr) minmax(230px,1fr); gap:16px }
+.pptx-publish-settings { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)); padding:5px; max-height:46vh; overflow:auto; align-content:start }
+.pptx-publish-settings :is(input:not([type=checkbox]),select) { width:100%; min-width:0 }
+.pptx-publish-check { display:flex; align-items:center; gap:6px; cursor:pointer; min-height:25px }
+.pptx-publish-settings [hidden] { display:none }
+.pptx-publish-viewer { min-width:0; display:grid; align-content:center; gap:6px }
+.pptx-publish-paper { height:36vh; overflow:hidden; background:var(--accent-fill); border-radius:6px }
+.pptx-publish-viewer .pptx-assembly-controls { justify-content:center }
+.pptx-publish footer output { margin-inline-end:auto; overflow:auto; max-height:56px }
+.pptx-publish .pptx-assembly-results { max-height:16vh; overflow:auto }
+@media (max-width:680px) {
+  .pptx-publish-config { grid-template-columns:minmax(0,1fr) }
+  .pptx-publish-paper { height:22vh }
+}
+.pptx-color-schemes { overflow:auto; max-height:min(380px,50vh); min-width:250px }
+.pptx-color-schemes button { display:flex; align-items:center; width:100%; gap:10px; padding:8px; text-align:start }
+.pptx-color-schemes button:is(:hover,:focus-visible,[aria-pressed=true]) { background:var(--accent-fill) }
+.pptx-color-schemes button > span { display:flex; gap:1px; border:1px solid var(--border) }
+.pptx-color-schemes i { display:block; width:11px; height:18px }
+.office-dependency-bundle.pptx-theme-source { inline-size:min(940px,92vw) }
+.pptx-theme-source .office-dependency-bundle-assets { padding-block:14px }
+.pptx-theme-source-preview { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.pptx-theme-source-preview section { min-width:0 }
+.pptx-theme-source-preview .slide-surface { width:100%; margin-top:6px; pointer-events:none }
+.pptx-theme-source footer output { margin-inline-end:auto }
+[data-slide-hide-pins] .office-slide-comment-markers > .office-slide-comment-marker { display:none }
+.office-slide-comment-markers > .office-slide-comment-detail { display:none }
+[data-slide-comment-details] .office-slide-comment-markers > .office-slide-comment-detail {
+  display:block; max-inline-size:190px; min-inline-size:50px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font:12px/1.3 system-ui; padding:3px 6px; border:1px solid var(--border); border-radius:5px;
+  pointer-events:auto; background:var(--chrome); color:var(--text);
+}
+[data-slide-comment-details] .office-slide-comment-detail[aria-pressed=true] { outline:2px solid var(--focus) }
+::highlight(office-slide-spelling) { text-decoration: underline wavy var(--danger) }
+.office-slide-spelling-list > li { display:flex; flex-wrap:wrap; gap:6px; align-items:center; border-block-end:1px solid var(--line) }
+.office-slide-spelling-list strong { text-decoration: underline wavy var(--danger); margin-inline-end:auto }
+.office-slide-spelling :is(button,select) { color:var(--text); border:1px solid var(--line); background:var(--raised); padding:4px 7px; border-radius:4px }
+.office-slide-spelling button[data-spelling-suggestion] { color:var(--accent) }
+.office-slide-comparison .slide-comparison-row[data-page] span:first-of-type { color:var(--danger); background:color-mix(in srgb,var(--danger) 9%,transparent) }
+.office-slide-comparison .slide-comparison-row[data-page] span:last-of-type { color:var(--success); background:color-mix(in srgb,var(--success) 9%,transparent) }
+@container (max-width: 640px) {
+  [data-slide-ribbon=home] .office-row .office-action:is([data-office-command-id="Repeat format painter"],[data-office-command-id="Format painter"]) .office-action-label,
+  .office-slide-head .office-command-inline { display:none }
+  [data-slide-ribbon=home].office-ribbon-body { margin-inline:3px; padding:0 }
+  .office-slide-head .office-quick-actions .icon-button { inline-size:22px; padding-inline:2px }
+  .office-slide-head .office-pinned-actions { max-inline-size: 45px }
+}
+.office-slide-head [data-quick-hidden] { display:none }
+.office-slide-head[data-slide-left] .office-tab-track, [data-slide-left][data-slide-ribbon] .office-group-track { margin-inline:0 }
+[data-slide-labels][data-slide-ribbon] .office-group-caption { display:block }
+[data-slide-scroll][data-slide-ribbon] .office-ribbon-groups { overflow-x:auto; scrollbar-width:thin }
+.office-slide-quick-editor { inline-size:min(360px,90vw); background:var(--raised); color:var(--text); border:1px solid var(--line); border-radius:10px }
+.office-slide-command-list { margin-block:14px; max-block-size:60vh; overflow-y:auto }
+.office-slide-command-list > .office-row { border-block-end:1px solid var(--line); padding:4px }
+.office-slide-command-list label { flex:1 }
+.office-slide-quick-editor footer button { padding:5px 12px; border-radius:5px; color:var(--text); background:var(--chrome); border:1px solid var(--line) }
+.office-slide-quick-editor footer button:first-child { margin-inline-end:auto }
+.office-slide-quick-editor footer button:last-child { background:var(--accent-fill) }
+
+.menu-with-toolbar:has(> .pptx-recent-files) {
+  grid-template-columns: auto minmax(0, 250px);
+  align-items: start;
+}
+.menu-with-toolbar > .pptx-recent-files { grid-area: 1 / 2; inline-size: 100%; min-inline-size: 0; max-block-size: 68vh }
+.menu-with-toolbar > .pptx-recent-files + .menu { grid-area: 1 / 1; max-block-size: 70vh }
+.pptx-recent-files [data-pptx-recent] { justify-content: flex-start; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+@media (max-width: 540px) {
+  .menu-with-toolbar:has(> .pptx-recent-files) { grid-template-columns: minmax(0, 1fr) }
+  .menu-with-toolbar > .pptx-recent-files { grid-area: 2 / 1; max-block-size: 22vh }
+  .menu-with-toolbar > .pptx-recent-files + .menu { max-block-size: 52vh }
+}

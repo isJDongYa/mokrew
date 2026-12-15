@@ -25,6 +25,7 @@ export interface Panel {
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;
   selectPage?: (id: string) => void;
+  presentationFiles?: () => import('./dom.js').MenuAction[];
 }
 export const documentFormats = /\.(doc|docx|docm|dotx|dotm|xlsx|ppt|pptx|pptm|potx|potm|ppsx|ppsm|pdf)$/i;
 

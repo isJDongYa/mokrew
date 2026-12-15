@@ -5,7 +5,7 @@ export type PictureBatchSettings = { mode: 'rotate' | 'deskew'; degrees: number 
   | { mode: 'watermark'; text: string; opacity: number }
   | { mode: 'stitch'; direction: 'horizontal' | 'vertical'; name: string }
   | { mode: 'compress'; maxDimension: number; quality: number };
-export type PictureExportSettings = { format: string; names: string; prefix: string };
+export type PictureExportSettings = { local?: boolean; format: string; names: string; prefix: string; start?: number; interval?: number };
 
 const PNG = 'image/png';
 const JPEG = 'image/jpeg';

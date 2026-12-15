@@ -120,10 +120,18 @@ function validateConnection(slide, connectorId, value, field) {
   if (typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`PPTX ${field} must be a connection object or null`);
   const shapeId = validatedId(value.shapeId, `${field}.shapeId`);
   if (shapeId === connectorId) throw new TypeError(`PPTX ${field} cannot target its own connector shape`);
-  if (!containsDrawing(slide.elements, shapeId)) throw new Error(`PPTX shape was not found: ${shapeId}`);
-  return Object.freeze({ shapeId, index: nonnegativeInteger(value.index, `${field}.index`) });
+  const target = findDrawing(slide.elements, shapeId);
+  if (!target) throw new Error(`PPTX shape was not found: ${shapeId}`);
+  const index = nonnegativeInteger(value.index, `${field}.index`);
+  if (target.locks?.noSelect) throw new RangeError('The target shape does not allow attachment');
+  if (!target.geometry?.connections?.[index]) throw new RangeError('Choose a valid connection site on a shape on the current slide');
+  return Object.freeze({ shapeId, index });
 }
 
-function containsDrawing(elements, id) {
-  return elements.some(element => element.id === id || Boolean(element.children && containsDrawing(element.children, id)));
+function findDrawing(elements, id) {
+  for (const element of elements) {
+    if (element.id === id) return element;
+    const descendant = element.children && findDrawing(element.children, id);
+    if (descendant) return descendant;
+  }
 }

@@ -1,12 +1,13 @@
 import { button, element, icon, input } from './dom.js';
+import { slideRibbonSettings } from './slide-ribbon-settings.js';
 import type { MenuAction } from './dom.js';
 import type { Workbench } from './web.js';
 
 export type Fields = Record<string, unknown>;
 export type Caption = readonly [chinese: string, english: string];
 export type OfficeOption = readonly [value: string, caption: Caption];
-export type OfficeField = { id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[] };
-type OfficeGroup = { caption: string; controls: HTMLElement[]; priority?: number; overflow?: boolean };
+export type OfficeField = { id: string; label: Caption; disabled?:boolean; enabledWhen?: { id:string; value:string }; value?: string; type?: string; options?: readonly OfficeOption[] };
+type OfficeGroup = { caption: string; controls: HTMLElement[]; priority?: number; narrowPriority?: number; overflow?: boolean };
 export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
 
 export const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -20,6 +21,11 @@ export const solidColor = (value: unknown): string => {
 };
 export const officeLabel = (app: Workbench, caption: Caption): string => caption[app.language.startsWith('zh') ? 0 : 1];
 const popupAnchors = new WeakMap<Element, HTMLElement>();
+
+export function officeGroupTrigger(control: Element): HTMLElement | undefined {
+  const popup = control.closest('.office-group-popup');
+  return popup ? popupAnchors.get(popup) : undefined;
+}
 
 export class OfficeTools {
   constructor(readonly app: Workbench, readonly dispatch: (command: Fields) => Promise<void>) {}
@@ -125,6 +131,7 @@ export class OfficeTools {
     const label = this.label(caption);
     control.setAttribute('aria-label', label);
     control.dataset.officeCommand = label;
+    control.dataset.officeCommandId = caption[1];
     control.dataset.hint = label;
     control.disabled = !change;
     if (!options.some(option => option[0] === value)) control.append(new Option(value || label, value));
@@ -246,20 +253,29 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const byId = new Map(groups.map(item => [item.id, item]));
     const common = ['New slide', 'Layout', 'Format Painter', 'Find', 'From current slide', 'Start show from', 'Animation pane'];
     const keys = new Set([...pinned, ...groups.filter(item => common.includes(item.id.split(' / ')[1]!)).map(item => item.id)]);
-    app.popups.menu(managePins, [...keys].map(id => {
+    const pins = [...keys].map(id => {
       const item = byId.get(id);
       return { label: item ? item.label + ' · ' + item.tab : id, icon: pinned.includes(id) ? 'check' : undefined, run: () => changePin(id) };
-    }));
+    });
+    app.popups.menu(managePins, [...settings.items(),...pins]);
   }, 'chevron-down');
   managePins.setAttribute('aria-haspopup', 'menu');
   managePins.classList.add('office-manage-quick');
   actions.append(managePins);
+  const settings=slideRibbonSettings(app,head,body,quick,()=>folded,setFolded,fit,()=>{
+    if(pinStorage)localStorage.removeItem(pinStorage);
+    pinned=[];
+    renderPins();
+  });
   function renderPins(): void {
     readPins();
     const slides = pinFormat?.() === 'slide';
     managePins.hidden = !slides;
     head.classList.toggle('office-slide-head', slides);
-    if (slides) body.dataset.slideRibbon = current;
+    if (slides) {
+      body.dataset.slideRibbon = current;
+      settings.refresh();
+    }
     else delete body.dataset.slideRibbon;
     pinnedActions.hidden = !pinStorage;
     if (pinnedActions.hidden) { pinnedActions.replaceChildren(); return }
@@ -305,6 +321,23 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   const inlineQuery = input(searchLabel, '', 'search');
   inlineQuery.className = 'office-command-inline';
   inlineQuery.setAttribute('aria-expanded', 'false');
+  function runCommand(tabId:string,id:string):void {
+    const tab=available.find(entry=>entry.id===tabId);
+    if(!tab)return;
+    for(const [index,group] of tab.groups.entries()){
+      const target=groupCommands(group).find(control=>control.dataset.officeCommandId===id);
+      if(!target)continue;
+      if(target.matches(':disabled'))return;
+      app.popups.closeAll();
+      activate(tabId);
+      const view=groupViews[index];
+      if(view?.slot.inert)openGroup(view,overflow);
+      else if(view?.slot.dataset.officeGroup==='compact')openGroup(view,view.trigger);
+      target.focus({preventScroll:true});
+      if(target instanceof HTMLButtonElement)target.click();
+      return;
+    }
+  }
   const showSearch = (anchor: HTMLElement, inline = false) => {
     const panel = element('div', 'menu office-command-search');
     const query = inline ? inlineQuery : input(searchLabel, '', 'search');
@@ -388,10 +421,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       return { inline: view.inlineWidth, compact: Math.ceil(view.trigger.getBoundingClientRect().width) };
     });
     const selectedGroups = activeTab()?.groups;
-    const order = widths.map((_, index) => index).filter(index => !selectedGroups?.[index]?.overflow).sort((a, b) =>
-      (selectedGroups?.[b]?.priority ?? 0) - (selectedGroups?.[a]?.priority ?? 0));
+    const priority = (index: number) => {
+      const group = selectedGroups?.[index];
+      return (body.clientWidth <= 640 ? group?.narrowPriority : undefined) ?? group?.priority ?? 0;
+    };
+    const order = widths.map((_, index) => index).filter(index => !selectedGroups?.[index]?.overflow)
+      .sort((a, b) => priority(b) - priority(a));
     const layoutFor = (room: number) => {
-      const compacted = fitGroups(order.map(index => widths[index]!), room);
+      const compacted = fitGroups(order.map(index => widths[index]!),
+        body.hasAttribute('data-slide-ribbon') && body.hasAttribute('data-slide-scroll') ? Infinity : room);
       const result: GroupDisplay[] = widths.map(() => 'hidden');
       order.forEach((index, at) => { result[index] = compacted[at]! });
       return result;
@@ -468,6 +506,8 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const selected = activeTab();
     const active = document.activeElement;
     const refocus = tabs.contains(active);
+    const pressed = body.hasAttribute('data-slide-ribbon') && active instanceof HTMLButtonElement && groupTrack.contains(active)
+      ? active.dataset.officeCommandId : undefined;
     const entries = available.map(tab => {
       let label = tabButtons.get(tab.id);
       if (!label) {
@@ -511,6 +551,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     renderPins();
     fit();
     if (refocus && !tabs.contains(document.activeElement)) tabButtons.get(current)?.focus({ preventScroll: true });
+    else if (pressed && !active?.isConnected && document.activeElement === document.body) {
+      groupTrack.querySelector<HTMLButtonElement>('button[data-office-command-id="' + CSS.escape(pressed) + '"]:not(:disabled)')
+        ?.focus({ preventScroll: true });
+    }
   }
 
   setFolded(folded);
@@ -525,9 +569,18 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       paint();
     },
     activate,
+    runCommand,
+    search:()=>showSearch(search),
+    buttonGroups:(tabId:string)=>available.find(tab=>tab.id===tabId)?.groups.map(group=>({
+      title:group.caption,buttons:groupCommands(group).flatMap(control=>control instanceof HTMLButtonElement&&control.dataset.officeCommandId
+        ?[{id:control.dataset.officeCommandId,label:control.dataset.officeCommand!}]:[]),
+    }))??[],
+    commandControl:(tabId:string,id:string)=>available.find(tab=>tab.id===tabId)?.groups
+      .flatMap(groupCommands).find(control=>control.dataset.officeCommandId===id),
     activeTab: () => current,
     dispose: () => {
       observer.disconnect();
+      settings.dispose();
       groupPopup?.dismiss();
     },
   };

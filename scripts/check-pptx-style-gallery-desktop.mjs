@@ -72,13 +72,14 @@ export async function checkPptxStyleGalleryDesktop(context) {
   await call('Input.dispatchMouseEvent', { type:'mouseMoved', ...first });
   await until(() => evaluate(`Boolean(${ui(choice('wipe') + ' .office-slide-transition-sample')}?.getAnimations().length)`),
     'play a visual transition thumbnail while hovering');
-  const gridPoint = await mousePoint(choice('split'));
+  const gridPoint = await mousePoint(choice('wipe'));
   await call('Input.dispatchMouseEvent', { type:'mouseWheel', ...gridPoint, deltaX:0, deltaY:270 });
   const scrolled = await until(() => evaluate(`${ui(panel + gallery)}.scrollTop`), 'scroll the expanded gallery independently');
   assert.equal(await evaluate(`${ui('.office-center .document-body')}.scrollTop`), state.paperScroll);
   assert.equal((await status()).revision, initial.revision);
   assert.deepEqual(await native(),before);
   await shot('pptx-ui-020-mixed-and-expanded-transitions');
+  await evaluate(ui(choice('cover')) + '.scrollIntoView({ block: "nearest" })');
   await mouseClick(choice('cover'));
   const applied = before.map((page,index) => index < 3 ? { ...page,type:'cover' } : page);
   await same(native,applied,'write the new shared transition to all and only selected slides');
@@ -114,7 +115,7 @@ export async function checkPptxStyleGalleryDesktop(context) {
 export async function checkPptxLayoutStyleGalleryDesktop(context) {
   const { evaluate, hit, mouseClick, passed, project, reopenSavedOffice, resize, saveDocument,
     savedChecklistSamples, shot, ui, until } = context;
-  const { deck, history, open, status, tab, wait } = pptxGuideDesktopDriver(context);
+  const { deck, history, open, status, tab, wait, painted } = pptxGuideDesktopDriver(context);
   const zip = () => unzipSync(readFileSync(join(project, layouts)));
   const native = async () => (await deck()).slides.map(page => page.layout?.partPath);
   const takeLayout = async () => (await native())[0];
@@ -125,6 +126,7 @@ export async function checkPptxLayoutStyleGalleryDesktop(context) {
   await open(layouts);
   await tab('开始');
   const originalLayout = await takeLayout();
+  const roster=(await deck()).slides.map(s=>s.id);
   const partPath = (await deck()).slides[0].partPath;
   const layoutLink = posix.join(posix.dirname(partPath), '_rels', posix.basename(partPath) + '.rels');
   const layoutRevision = await status();
@@ -164,6 +166,20 @@ export async function checkPptxLayoutStyleGalleryDesktop(context) {
   await same(target,'apply the selected native layout');
   await history('撤销');
   await same(originalLayout,'restore the original authored layout');
+  await painted();
+  assert.deepEqual((await deck()).slides.map(s=>s.id),roster);
+  await tab('设计');
+  await mouseClick(ribbon + button('版式'));
+  await wait(selector,'reuse the same layout from Design');
+  await evaluate(`Promise.all(${ui(layoutPanel)}.getAnimations().map(animation => animation.finished)).then(() => true)`);
+  assert.deepEqual((await cardSizes()).map(c=>c.card),placeholders.map(c=>c.card));
+  await mouseClick(selector);
+  await same(target,'apply from Design without adding a slide');
+  await painted();
+  assert.deepEqual((await deck()).slides.map(s=>s.id),roster);
+  await history('撤销');
+  await same(originalLayout,'undo Design layout');
+  await painted();
   await history('重做');
   await same(target,'restore the exact selected native layout');
   await saveDocument();
@@ -173,6 +189,7 @@ export async function checkPptxLayoutStyleGalleryDesktop(context) {
   assert.equal(layoutParts.some(part => part.includes('slideMaster') || part.includes('slideLayout')),false);
   await reopenSavedOffice(layouts,paper(1).replace(':not([hidden])',''));
   assert.equal(await takeLayout(),target);
+  assert.deepEqual((await deck()).slides.map(s=>s.id),roster);
   await mouseClick(reader + button('从当前页放映'));
   await wait(stage + ' .slide-surface', 'paint the saved layout in the actual audience view');
   await shot('pptx-ui-020-selected-layout-in-slideshow');

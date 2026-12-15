@@ -3,6 +3,8 @@ import { refreshPptxSlideNumbers } from './textRange.js';
 import { requiresPptxOpaqueOwner } from '../ast/opaqueMarkup.js';
 import { isCellKey, tableIdentity } from '../ast/tableIdentity.js';
 import { assertPptxEditKind } from '../presentation/commandProtocol.js';
+import { editCustomXmlMetadata } from './customXmlMetadata.js';
+import { editPptxExtendedProperty } from './extendedProperties.js';
 import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
@@ -17,8 +19,9 @@ import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { planPptxEdit } from './changePlan.js';
 import { freezePptxSnapshot } from '../ast/immutable.js';
+import { applyPptxPictureCarousel } from './pictureCarousel.js';
 import { planPptxDrawingCopies } from './duplicateShape.js';
-import { pptxShapeCopyPlacements, pptxShapeNudges } from './nudgeShapes.js';
+import { pptxShapeCopyPlacements, pptxShapeNudges, pptxNestedShapeTranslation } from './nudgeShapes.js';
 import { pictureReplacementEdits } from './pictureSources.js';
 import { planPptxPictureBatch } from './pictureBatch.js';
 import { editPptxTransitionSound } from './transitionSound.js';
@@ -75,6 +78,8 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
     ast: freezePptxSnapshot(working.ast),
     sourceEntries: working.sourceEntries,
     legacyFallbackCount: 0,
+    operations: commands.flatMap(({ kind }, index) => results[index].changed
+      ? [{ kind, ordinal: index + 1, changedParts: results[index].changedParts ?? [] }] : []),
     result: freezePptxSnapshot({
       ...mergeChangeResults(command, results),
       baseRevision: snapshot.revision,
@@ -184,6 +189,16 @@ function applyOne(working, command, options) {
     }
     return { ...current, result: mergeChangeResults(command, changes) };
   }
+  if (command.kind === 'presentation.processPictures' && command.mode === 'carousel') {
+    let current = working;
+    const changes = [];
+    applyPptxPictureCarousel(working.ast, command, edit => {
+      current = applyOne(current, edit, options);
+      changes.push(current.result);
+      return current.ast;
+    });
+    return { ...current, result: mergeChangeResults(command, changes) };
+  }
   if (command.kind === 'presentation.processPictures') {
     const planned = planPptxPictureBatch(working.ast, working.sourceEntries, command);
     let current = working;
@@ -194,10 +209,12 @@ function applyOne(working, command, options) {
     }
     return { ...current, result: mergeChangeResults(command, changes) };
   }
-  if (command.kind === 'presentation.nudgeShapes') {
+  const moves = command.kind === 'presentation.nudgeShapes' ? pptxShapeNudges(working.ast, command)
+    : command.kind === 'presentation.translateShapes' ? pptxNestedShapeTranslation(working.ast, command) : undefined;
+  if (moves) {
     let current = working;
     const changes = [];
-    for (const move of pptxShapeNudges(working.ast, command)) {
+    for (const move of moves) {
       current = applyOne(current, move, options);
       changes.push(current.result);
     }
@@ -240,6 +257,8 @@ function editSnapshot({ ast, sourceEntries }, command, options) {
     const imported = importPptxAstSlides(sourceEntries, ast, command, options.clipboardFragment);
     return { ...imported.result, ast: imported.ast };
   }
+  if (command.kind === 'presentation.setCustomXmlMetadata') return editCustomXmlMetadata(ast, command);
+  if (command.kind === 'presentation.setExtendedProperty') return editPptxExtendedProperty(ast, command);
   if (command.kind === 'presentation.setCustomProperty') return editPptxCustomProperty(ast, command, options.recovering);
   if (command.kind === 'document.removeDigitalSignatures') {
     if (ast.signatureRemoval) return;

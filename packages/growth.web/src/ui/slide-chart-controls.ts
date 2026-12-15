@@ -153,6 +153,11 @@ export function mountSlideChartControls(app: Workbench, node: HTMLElement, surfa
     canvas.style.cursor = region?.movable ? 'move' : '';
     canvas.title = region && region.target.kind !== 'area' ? chartElementCaption(app, region.target, region.label) : '';
   }, { signal });
+  canvas.addEventListener('contextmenu',event=>{
+    const inverse = !pending && selection.allowed(event) ? screen() : undefined;
+    const region = inverse && regionAt(event,inverse);
+    if (region) focus(region);
+  },{signal});
   canvas.addEventListener('pointerdown', start => {
     if (start.button !== 0 || !ordinary(start)) return;
     const inverse = screen();

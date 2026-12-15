@@ -5,12 +5,13 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { diagramSource, drawingNamespace, isDiagram, partDefinition, relationshipAttribute } from '../presentation/diagramParts.js';
+import { diagramSource, diagramDrawingExtension, isDiagram, partDefinition, relationshipAttribute } from '../presentation/diagramParts.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
 import { rebasePptxDiagramSplitRelationships } from '../presentation/diagramSplit.js';
 import { pptxDiagramCreationSlots } from '../ast/diagramCreation.js';
+import { writePptxContentDrawing } from './placeholderContent.js';
 import { writePptxDeletedShape } from './deletedShape.js';
-import { allocatePart, allocateRelationshipId, allDescendants, firstChild, firstDescendant, relativeTarget,
+import { allocatePart, allocateRelationshipId, allDescendants, firstDescendant, relativeTarget,
   findParent, referencedPptxRelationshipIds, requiredShape, root, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 export function writePptxDiagramCreation(entries, edit) {
@@ -58,7 +59,8 @@ export function writePptxDiagramCreation(entries, edit) {
   updateOoxmlContentTypes(entries,{overrides});
   updateOoxmlRelationships(entries,context.slide.partPath,{upsert:relations});
   const retired = new Set(referencedPptxRelationshipIds(source));
-  parent.children.splice(parent.children.indexOf(source),1,graphic);
+  if (edit.placeholder) writePptxContentDrawing(parent,graphic,edit.placeholder);
+  else parent.children.splice(parent.children.indexOf(source),1,graphic);
   writeArchiveText(entries,context.slide.partPath,serializeOoxmlXml(context.slideDocument));
   for (const shapeId of edit.sourceIds.slice(1)) {
     for (const id of writePptxDeletedShape(entries,{slideId:edit.slideId,shapeId,removedShapeIds:[shapeId]})) retired.add(id);
@@ -85,7 +87,7 @@ export function writePptxDiagram(entries, slideId, shapeId, markup, slots) {
   if (parts.drawing.partPath !== parts.drawing.relation.resolvedTarget) for (const slot of ['data', 'drawing']) desired.add(slot);
   else {
     // The authored source can move during a snapshot copy. Keep the current owner-local cache ID.
-    const extension = drawingExtension(parts.data.document);
+    const extension = diagramDrawingExtension(root(parts.data.document));
     if (extension) setOoxmlAttribute(extension, ooxmlName('', 'relId', ''), drawingRelationId);
   }
   for (const slot of desired) {
@@ -94,10 +96,6 @@ export function writePptxDiagram(entries, slideId, shapeId, markup, slots) {
   }
 }
 
-function drawingExtension(document) {
-  return allDescendants(firstChild(root(document), 'extLst')).find(node =>
-    node.name.localName === 'dataModelExt' && node.name.namespaceUri === drawingNamespace);
-}
 
 function preserveDiagramSiblings(context, frame, parts) {
   const packageModel = context.inspection.packageModel;
@@ -138,7 +136,7 @@ function preserveDiagramSiblings(context, frame, parts) {
       const link = firstDescendant(frame, 'relIds');
       setOoxmlAttribute(link, ooxmlName('r', 'dm', profile.relationshipAttributes), id);
     } else {
-      const extension = drawingExtension(parts.data.document);
+      const extension = diagramDrawingExtension(root(parts.data.document));
       setOoxmlAttribute(extension, ooxmlName('', 'relId', ''), id);
     }
   }

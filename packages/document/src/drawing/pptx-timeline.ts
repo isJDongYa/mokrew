@@ -1,5 +1,11 @@
+export * from './pptx-effect-presets.js';
+import { pptxEffectPreset } from './pptx-effect-presets.js';
 type Fields = Readonly<Record<string, unknown>>;
 type Interval = {start:number;end:number};
+const letters = new Intl.Segmenter(undefined,{granularity:'grapheme'});
+export function pptxLetterUnits(value:string):string[] {
+  return Array.from(letters.segment(value),item=>item.segment);
+}
 const ms = (value:unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0,value) : 0;
 
 export function pptxEffectDuration(effect:Fields):number {
@@ -61,7 +67,12 @@ export function pptxSlideSchedule(slide:Fields, enabled = true) {
     } else expanded.push({effect});
     if (expanded.length > 10000) throw new RangeError('动画分段超过单页计算上限。');
   }
-  const times = pptxEffectTimeline(expanded.map(item=>item.effect));
+  const times = pptxEffectTimeline(expanded.map(item=>item.effect),effect=>{
+    const duration=pptxEffectDuration(effect);
+    if(typeof effect.textIntervalMs!=='number')return duration;
+    const text=String(objects.get(String(effect.targetShapeId))?.text??'');
+    return duration+Math.max(0,pptxLetterUnits(text.replace(/[\r\n]/gu,'')).length-1)*effect.textIntervalMs;
+  });
   return expanded.map(({effect,paragraph,warning},index)=>{
     const {branch,start,end,delay,duration} = times[index]!;
     return {animationId:effect.id,shapeId:effect.targetShapeId,paragraph:paragraph ?? effect.paragraphStart,
@@ -117,7 +128,8 @@ export function pptxAdvanceClock(clock:{now:()=>number; set:(run:()=>void,delay:
     finish = next;
     if (!paused) resume();
   }
-  return { enter, pause, resume, cancel };
+  return { enter, pause, resume, cancel,
+    remaining:()=>!finish ? undefined : timer===undefined ? remaining : Math.max(0,due-clock.now()) };
 }
 
 export type PptxPause = { at: number; duration: number };
@@ -201,12 +213,14 @@ export function pptxInsertAudioPauses(samples: Float32Array, samplesPerMs: numbe
 
 export function pptxEffectPlayback(effect: Fields) {
   const preset = String(effect.preset);
+  const definition=pptxEffectPreset(preset);
+  if (definition && definition.presetClass===effect.presetClass && !definition.colorAttribute &&
+    !['fly-in','fly-out','crawl-in','crawl-out'].includes(preset)) return 'direct';
   if (effect.presetClass === 'entr') {
-    if (['appear','fade','blinds','box','diamond','strips','wheel','wipe'].includes(preset)) return 'direct';
-    if (preset === 'fly-in' || preset === 'crawl-in') return (effect.presetSubtype ?? 4) === 4 ? 'direct' : 'vertical-fallback';
+    if (preset === 'fly-in' || preset === 'crawl-in') return [1,2,3,4,6,8,9,12].includes(Number(effect.presetSubtype ?? 4)) ? 'direct' : 'vertical-fallback';
     return 'appear-fallback';
   }
-  if (effect.presetClass === 'exit') return ['disappear','fade-out'].includes(preset) ? 'direct' : 'disappear-fallback';
+  if (effect.presetClass === 'exit') return definition ? 'direct' : 'disappear-fallback';
   if (effect.presetClass === 'emph' && /^#[0-9a-f]{6}$/iu.test(String(effect.color))) return 'direct';
   if (effect.presetClass === 'path' && typeof effect.motionPath === 'string' &&
     effect.motionPath.length <= 24000 && /^M[MLCZE\d.+\-\s]+$/iu.test(effect.motionPath.trim())) return 'direct';

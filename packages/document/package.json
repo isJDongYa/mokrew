@@ -35,6 +35,14 @@
       "types": "./src/sheet-layout.ts",
       "default": "./dist/sheet-layout.js"
     },
+    "./drawing/pptx-diagram-layouts": {
+      "types": "./src/drawing/pptx-diagram-layouts.ts",
+      "default": "./dist/drawing/pptx-diagram-layouts.js"
+    },
+    "./drawing/pptx-chart-types": {
+      "types": "./src/drawing/pptx-chart-types.ts",
+      "default": "./dist/drawing/pptx-chart-types.js"
+    },
     "./drawing/chart-creation": {
       "types": "./src/drawing/chartCreation.ts",
       "default": "./dist/drawing/chartCreation.js"
@@ -54,6 +62,14 @@
     "./drawing/shape-geometry-core": {
       "types": "./src/drawing/shape-geometry-core.ts",
       "default": "./dist/drawing/shape-geometry-core.js"
+    },
+    "./drawing/pptx-picture-export": {
+      "types": "./src/drawing/pptx-picture-export.ts",
+      "default": "./dist/drawing/pptx-picture-export.js"
+    },
+    "./drawing/pptx-picture-effects": {
+      "types": "./src/drawing/pptx-picture-effects.ts",
+      "default": "./dist/drawing/pptx-picture-effects.js"
     },
     "./drawing/pptx-drawing-presets": {
       "types": "./src/drawing/pptx-drawing-presets.ts",

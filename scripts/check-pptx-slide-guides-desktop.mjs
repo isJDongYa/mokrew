@@ -552,3 +552,192 @@ export async function checkPptxGuideSettingsDesktop(context) {
   passed('PPTX-055 grid pitch, density, independent snapping and visibility, and reopened playback');
   await toggleMax(false);
 }
+export async function checkPptxGuideFollowDesktop(context) {
+  const { evaluate, hit, valueOf, project, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, ui, until, passed } = context;
+  const { deck, status, box, open, wait, settings, painted, mouse, cancel, history } = pptxGuideDesktopDriver(context);
+  await resize(1680, 1000);
+  await open(guidance);
+  const initial = await deck();
+  const state = async () => {
+    const d = await deck();
+    return { guide: d.viewProperties.guides[0].position, spacing: d.viewProperties.gridSpacing,
+      objects: d.slides[0].elements.map(e => [e.id, e.bounds]) };
+  };
+  const before = await state();
+  const form = '.form-popover[aria-label="网格和参考线"]';
+  const field = name => form + ' [aria-label="' + name + '"]';
+  const openDialog = async () => {
+    await settings('网格和参考线');
+    await wait(field('水平间距（厘米）'), 'centimetre spacing');
+  };
+  const submit = async () => {
+    await hit('save grid settings', form + ' button[type=submit]');
+    await until(() => evaluate('!' + ui(form)), 'close grid settings');
+    await painted();
+  };
+  const visible = () => evaluate('getComputedStyle(' + ui(grid) + ').display !== "none"');
+  const start = (await status()).revision;
+  await openDialog();
+  await valueOf(field('对象随参考线移动'), 'true');
+  await valueOf(field('屏幕上显示网格'), 'true');
+  const pitch = field('水平间距（厘米）');
+  const arrow = async (key, code) => {
+    await evaluate(ui(pitch) + '.focus()');
+    for (const type of ['rawKeyDown', 'keyUp']) await context.call('Input.dispatchKeyEvent',
+      { type, key, code: key, windowsVirtualKeyCode: code });
+    return evaluate(ui(pitch) + '.valueAsNumber');
+  };
+  await valueOf(pitch, '0.01');
+  assert.equal(await arrow('ArrowDown',40),.01);
+  assert.equal(await arrow('ArrowUp',38),.02);
+  await valueOf(pitch,'0');
+  await hit('test an invalid spacing', form + ' button[type=submit]');
+  assert.ok(await evaluate(ui(pitch) + '.validity.rangeUnderflow'));
+  assert.equal((await status()).revision, start);
+  await cancel();
+  assert.equal(await visible(), false);
+  assert.equal((await status()).revision, start);
+  await openDialog();
+  assert.equal(await evaluate(ui(field('对象随参考线移动')) + '.value'), 'false');
+  await valueOf(field('水平间距（厘米）'), '0.2');
+  await valueOf(field('垂直间距（厘米）'), '0.2');
+  await valueOf(field('屏幕上显示网格'), 'true');
+  await submit();
+  const configured = { ...before, spacing: { width: 72000, height: 72000 } };
+  assert.deepEqual(await state(), configured);
+  assert.equal(await visible(), true);
+
+  const move = async (to, follow, abort = false) => {
+    const original = await state();
+    const old = await status();
+    const sheet = await box(paper);
+    const line = await box(manual(0));
+    const start = { x: line.left + .4, y: sheet.top + sheet.height * .52 };
+    const end = { ...start, x: start.x + (to - original.guide) * sheet.width / initial.slideSize.width };
+    await mouse('mousePressed', start);
+    await mouse('mouseMoved', end);
+    await until(() => evaluate(ui(readout) + '?.textContent === "X ' + to / pt + ' pt"'), 'live guide coordinates');
+    assert.equal(await evaluate('Boolean(' + ui(shape('5')) + '.style.translate)'), follow);
+    assert.equal(await evaluate('Boolean(' + ui(shape('4')) + '.style.translate)'), false);
+    assert.deepEqual(await state(), original);
+    if (abort) await cancel();
+    await mouse('mouseReleased', end);
+    if (abort) {
+      await until(() => evaluate('!' + ui(readout)), 'clear transient guide');
+      assert.equal((await status()).revision, old.revision);
+      assert.deepEqual(await state(), original);
+      return;
+    }
+    await until(async () => (await state()).guide === to, 'persist guide');
+    await painted();
+    const expected = structuredClone(original);
+    expected.guide = to;
+    if (follow) expected.objects.find(e => e[0] === '5')[1].x += to - original.guide;
+    assert.deepEqual(await state(), expected);
+    assert.equal((await status()).cursor, old.cursor + 1);
+  };
+  await move(252 * pt, false);
+  const aligned = await state();
+  assert.equal(aligned.objects.find(e => e[0] === '5')[1].x, aligned.guide);
+  const cleanRevision = (await status()).revision;
+  await openDialog();
+  await valueOf(field('屏幕上显示网格'), 'false');
+  await valueOf(field('对象随参考线移动'), 'true');
+  await submit();
+  assert.equal(await visible(), false);
+  assert.equal((await status()).revision, cleanRevision);
+  await move(306 * pt, true, true);
+  await move(288 * pt, true);
+  const after = await state();
+  for (const [action, expected] of [['撤销', aligned], ['重做', after]]) {
+    await history(action);
+    await until(async () => (await state()).guide === expected.guide, 'undo and redo guide and drawing together');
+    assert.deepEqual(await state(), expected);
+    await painted();
+  }
+  await saveDocument();
+  await reopenSavedOffice(guidance, paper);
+  assert.deepEqual(await state(), after);
+  if (savedChecklistSamples) {
+    copyFileSync(join(project, guidance), join(savedChecklistSamples, 'U-J18.pptx'));
+    writeFileSync(join(savedChecklistSamples, 'guide-follow.json'), JSON.stringify({ before, configured, aligned, after }));
+  }
+  passed('U-J08 U-J14 U-J15 U-J18');
+}
+export async function checkPptxViewZoomDesktop(context) {
+  const { evaluate, hit, resize, savedChecklistSamples, ui, until, valueOf, passed } = context;
+  const { open, nextFrame, tab, tool, wait, box, status, cancel } = pptxGuideDesktopDriver(context);
+  await resize(1670, 1050);
+  await open(guidance);
+  const initial = await status();
+  await tab('视图');
+  await tool('标尺');
+  await wait('.office-slide-ruler-x:not([hidden])', 'horizontal ruler');
+  const dialog = '.form-popover[aria-label="显示比例"]';
+  const custom = dialog + ' input[aria-label="百分比"]';
+  const submit = () => hit('apply zoom percentage', dialog + ' button[type=submit]');
+  const state = () => evaluate(ui('.slide-status-tools input[data-zoom]') + '.value');
+  const show = async () => {
+    await tool('显示比例选项');
+    await wait(custom, 'show all zoom options');
+  };
+  await show();
+  assert.deepEqual(await evaluate('[...'+ui(dialog+' select')+'.options].map(o=>o.textContent)'),
+    ['最佳','400%','200%','100%','66%','50%','33%','自定义']);
+  const original = await state();
+  for (const value of ['9','401','']) {
+    await evaluate(ui(custom) + '.focus();' + ui(custom) + '.select()');
+    if (value) await context.call('Input.insertText', { text: value });
+    else for (const type of ['keyDown','keyUp']) await context.call('Input.dispatchKeyEvent',
+      { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    assert.equal(await evaluate(ui(dialog + ' select') + '.value'), 'custom');
+    await submit();
+    await wait(dialog + ' [role=alert]:not([hidden])', 'out of range');
+    assert.equal(await state(), original);
+  }
+  await cancel();
+  const proof = [];
+  for (const percent of [400, 200, 100, 66, 50, 33, 73]) {
+    await show();
+    if (percent === 73) {
+      await valueOf(dialog+' select', 'custom');
+      await valueOf(custom, '73');
+    } else await valueOf(dialog+' select', String(percent));
+    await submit();
+    await until(async () => (await state()) === percent + '%', 'set ' + percent);
+    await nextFrame();
+    const area = await box(paper);
+    const axes = [];
+    for (const axis of ['x', 'y']) {
+      const track = '.office-slide-ruler-' + axis;
+      const ticks = await evaluate(`[...${ui(track)}.querySelectorAll('[data-ruler-centimeters]')].map(t=>{
+        const side = '${axis}' === 'x' ? 'left' : 'top';
+        return { cm: Number(t.dataset.rulerCentimeters), text: t.textContent,
+          at: t.parentElement.getBoundingClientRect()[side] + parseFloat(t.style[side]) };
+      })`);
+      const horizontal = axis === 'x';
+      const length = horizontal ? area.width : area.height;
+      const center = (horizontal ? area.left : area.top) + length / 2;
+      const emu = horizontal ? 12192000 : 6858000;
+      const info = { axis, percent, length, center, ticks };
+      assert.ok(ticks.length >= 2);
+      for (const tick of ticks) {
+        assert.equal(tick.text, String(Math.abs(tick.cm)));
+        assert.ok(Math.abs(tick.at - center - length * 360000 * tick.cm / emu) < .2, JSON.stringify(info));
+      }
+      if (percent <= 66) assert.ok(ticks[0].cm < 0 && ticks.at(-1).cm > 0 && ticks.some(t=>t.cm===0));
+      axes.push(info);
+    }
+    proof.push(axes);
+  }
+  await show();
+  await valueOf(dialog+' select', 'fit');
+  await submit();
+  await until(() => evaluate(ui(ribbon + ' ' + button('适应窗口')) + '.ariaPressed==="true"'), 'automatic size');
+  const fit = await state();
+  await resize(998, 940);
+  await until(async () => await state() !== fit, 'update automatic zoom');
+  assert.equal((await status()).revision, initial.revision);
+  if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'view-zoom.json'), JSON.stringify({ proof, fit, narrow: await state() }));
+  passed('U-J05 U-J10');
+}

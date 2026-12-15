@@ -31,7 +31,7 @@ export const pptxMasterDesignCommands = new Set([
 export type PptxDesignBounds = Readonly<{ x: number; y: number; width: number; height: number }>;
 export type PptxDesignFonts = Partial<Record<typeof PPTX_DESIGN_FONT_FIELDS[number], string>>;
 export type PptxDesignMasterCommand = Readonly<{
-  kind: 'presentation.addSlideMaster' | 'presentation.duplicateSlideMaster'; masterPartPath?: string; name: string;
+  kind: 'presentation.addSlideMaster' | 'presentation.duplicateSlideMaster'; masterPartPath?: string; name: string; sampleLanguage?: 'zh' | 'en';
 }> | Readonly<{ kind: 'presentation.renameSlideMaster'; masterPartPath: string; name: string }>
   | Readonly<{ kind: 'presentation.deleteSlideMaster'; masterPartPath: string }>
   | Readonly<{ kind: 'presentation.setSlideMasterPreserve'; masterPartPath: string; preserve: boolean }>
@@ -40,6 +40,6 @@ export type PptxDesignMasterCommand = Readonly<{
   | Readonly<{ kind: 'presentation.moveSlideLayout'; layoutPartPath: string; position: number }>
   | Readonly<{ kind: 'presentation.renameSlideLayout'; layoutPartPath: string; name: string }>
   | Readonly<{ kind: 'presentation.deleteSlideLayout'; layoutPartPath: string }>
-  | Readonly<{ kind: 'presentation.addLayoutPlaceholder'; layoutPartPath: string; type: string; bounds: PptxDesignBounds }>
+  | Readonly<{ kind: 'presentation.addLayoutPlaceholder'; layoutPartPath: string; type: string; bounds: PptxDesignBounds; vertical?: boolean }>
   | Readonly<{ kind: 'presentation.setLayoutPlaceholder'; layoutPartPath: string; shapeId: string; type?: string; bounds?: PptxDesignBounds }>;
 export type PptxDesignPartRelation = Readonly<{ owner: string; destination: string; id: string }>;

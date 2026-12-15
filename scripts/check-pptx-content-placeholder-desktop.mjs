@@ -3,7 +3,7 @@ import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } fro
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { unzipSync } from 'fflate';
-import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 
 const fixture = 'pptx-17-master-layout-design.pptx';
 const video = 'pptx-55-replacement-local.webm';
@@ -139,7 +139,7 @@ export async function checkPptxContentPlaceholderDesktop(context) {
   const empty = await state();
   assert.equal(await evaluate(`${ui(tableShape)}.getAttribute('aria-label')`), tableSlot.name);
   assert.equal(await evaluate(`Array.from(${ui(tableShape)}.querySelectorAll('button[data-slide-placeholder-insert]'),
-    button => button.dataset.slidePlaceholderInsert).join(',')`), 'table,chart,picture,video,audio');
+    button => button.dataset.slidePlaceholderInsert).join(',')`), 'table,chart,diagram,picture,video,audio');
   await shot('pptx-083-content-placeholder-entries');
   const colors = () => evaluate(`({ button: getComputedStyle(${ui(icon(tableSlide, tableSlot, 'table'))}).backgroundColor,
     ink: getComputedStyle(${ui(icon(tableSlide, tableSlot, 'table'))}).color, paper: getComputedStyle(${ui(page(tableSlide.number))}).backgroundColor })`);
@@ -207,7 +207,7 @@ export async function checkPptxContentPlaceholderDesktop(context) {
   await focus(textBox + slideTextEditor);
   assert.equal(await evaluate(`${ui(textBox + slideTextEditor + ' [data-slide-text-offset="0"]')}.textContent`), 'D');
   await call('Input.insertText', { text: 'raft' });
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await getShape(tableSlide, tableSlot.id)).text === 'Draft', 'keep the typed text on the original placeholder');
   await ready(tableSlide);
   assert.equal(await exists(icon(tableSlide, tableSlot, 'table')), false);
@@ -216,7 +216,7 @@ export async function checkPptxContentPlaceholderDesktop(context) {
   await focus(textBox + slideTextEditor);
   await evaluate(selectSlideText(ui(textBox + slideTextEditor), 0, 5));
   await key('Backspace', 8);
-  await key('Enter', 13);
+  await commitSlideText(context);
   await until(async () => (await getShape(tableSlide, tableSlot.id)).text === '', 'clear the native draft and restore the placeholder');
   await ready(tableSlide);
 
@@ -345,7 +345,7 @@ export async function checkPptxContentPlaceholderDesktop(context) {
   const independentText = 'Independent handover note';
   await focus(page(activeTablePage.number) + ' .office-active-object ' + slideTextEditor);
   await call('Input.insertText', { text: independentText });
-  await key('Enter', 13);
+  await commitSlideText(context);
   const currentTablePage = async () => (await read()).slides.find(slide => slide.id === tableSlide.id);
   const independent = await until(async () => (await currentTablePage()).elements.find(shape => shape.text === independentText),
     'write an independent native text box');

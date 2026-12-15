@@ -201,6 +201,13 @@ export async function checkPptxTextResizeDesktop(context) {
   assert.equal(shrinking.after.bounds.height, shrinking.before.bounds.height);
   await until(selection, 'retain the original native character selection at its new painted coordinates');
   await shot('pptx-081-selection-after-resize');
+  const floating = '#overlays .office-slide-quick-tools[aria-label="幻灯片选区格式栏"]';
+  if (await evaluate('Boolean(' + ui(floating) + ')')) {
+    await key('Escape', 27);
+    await until(() => evaluate(`!${ui(floating)} && document.activeElement === ${ui(editor)}`),
+      'dismiss the selection toolbar without losing the focused editor');
+    assert.ok(await selection());
+  }
   await key('Escape', 27);
   await until(() => evaluate(`!${ui(editor)}`), 'leave the text editor for native history checks');
 

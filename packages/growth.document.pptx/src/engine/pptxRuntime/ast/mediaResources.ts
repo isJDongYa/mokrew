@@ -8,6 +8,7 @@ export type PptxMediaChanges = Readonly<{
   source?: PptxMediaSourceLink;
   poster?: PptxMediaLink | null;
   captions?: readonly PptxMediaCaptionLink[];
+  captionOrder?: readonly string[];
   captionMediaRelationshipId?: string;
 }>;
 

@@ -159,6 +159,7 @@ export async function checkPptxAttachmentsDesktop(context) {
   })()`);
   assert.equal(prior, '17');
   await evaluate(ui(valueSelector) + '.value = "28"');
+  await shot('pptx-266-embedded-data-panel');
   await mouseClick(panel + ' ' + caption('应用数据'));
   await until(async () => (await drawing('4')).embeddedObject.pendingWorkbook, 'apply the edited child workbook');
   const raster = shape('4') + ' .office-slide-object-preview img';

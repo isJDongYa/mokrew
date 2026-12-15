@@ -40,6 +40,7 @@ export function parsePptxDrawingAction(node: Syntax, context: ActionContext = {}
     kind,
     ...(external ? { target: relation.target } : slide ? { target: relation.resolvedTarget } : {}),
     ...(slide && relation.targetSlideId ? { targetSlideId: relation.targetSlideId } : {}),
+    ...(kind === 'unresolved' && actionSetting?.kind === 'slide' ? { requiresRebind: true as const } : {}),
     ...(relative ? { jump: actionSetting.jump } : {}),
     ...(rawAction !== undefined ? { rawAction } : {}),
     ...(actionSetting ? { actionSetting } : {}),

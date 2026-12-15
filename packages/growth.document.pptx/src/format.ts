@@ -41,13 +41,18 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'pptx-agent-page' || request.view === 'selection-reference') return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-print-page') return native?.preview?.({ ...request, signal, deferred: true });
       if (request.view === 'presentation-delivery-plan' || request.view === 'presentation-export-copy') return native?.preview?.({ ...request, signal });
+      if (request.view === 'presentation-compression' || request.view === 'presentation-assembly' && typeof request.publish === 'function') {
+        return native?.preview?.({ ...request, signal });
+      }
+      if (request.view === 'presentation-save-copy' && typeof request.publish === 'function')
+        return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-export-pictures') return native?.preview?.(request);
       if (request.view === 'presentation-attachment') return native?.preview?.(request);
       if (request.view === 'presentation-shape-merge') return native?.preview?.(request);
       if (request.view === 'presentation-package') return presentation?.inspectPackage(request, signal);
       if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
       if (request.view === 'presentation-timing-structure') return native?.preview?.(request);
-      if (request.view === 'presentation-import-source') return native?.preview?.(request);
+      if (request.view === 'presentation-import-source' || request.view === 'presentation-theme-preview') return native?.preview?.(request);
       if (request.view === 'presentation-revision' || request.view === 'search') return native?.preview?.(request);
       if (request.view === 'screenshot-ocr') {
         if (!ocr) throw new Error('Local image recognition is unavailable');
@@ -57,7 +62,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
         if (!png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) throw new TypeError('PPTX OCR requires a PNG image');
         return ocr.recognize(png, request.languages ?? [], [0, 0, 1, 1], signal).then(lines => ({ lines }));
       }
-      if (typeof request.view === 'string' && ['shape-clipboard','slide-clipboard','svg-paint','presentation-dependencies','presentation-dependency-bundle'].includes(request.view)) return native?.preview?.(request);
+      if (typeof request.view === 'string' && ['shape-clipboard','slide-clipboard','svg-paint','presentation-dependencies','presentation-dependency-bundle','presentation-handoff'].includes(request.view)) return native?.preview?.(request);
       return native?.preview?.({ resourceUrlBuilder: resourceUrl });
     },
   });

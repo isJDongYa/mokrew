@@ -1,3 +1,5 @@
+export const pptxIdentityExtension = '{AD3F1B77-4B8E-4380-A8D3-1A1C91765B30}';
+export const pptxIdentityNamespace = 'urn:mokrew:pptx:node-identity:1';
 export const PPTX_MAX_SLIDE_ID = 2_147_483_647;
 export const PPTX_MAX_SHAPE_ID = 4_294_967_295;
 

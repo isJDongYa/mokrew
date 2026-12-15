@@ -1,7 +1,10 @@
 import { drawingShapeHandleAxes, editDrawingCustomPath, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit, Guide } from '@mokrew/document/drawing/shape-geometry-core';
 
+import { pptxInsertableShapePresets, pptxInsertableConnectorPresets } from '@mokrew/document/drawing/pptx-drawing-presets';
+
 type Shape = {
+  type?: string;
   bounds: { width: number; height: number };
   geometry?: DrawingGeometrySource;
   locks?: Record<string, boolean>;
@@ -9,16 +12,31 @@ type Shape = {
 type Adjustment = { kind: 'presentation.setShapeAdjustment'; handle: number; values: Record<string, number> };
 type PathPoint = { kind: 'presentation.setShapePathPoint'; path: number; step: number; point: number; x?: number; y?: number };
 type PathEdit = { kind: 'presentation.editShapePath' } & DrawingPathEdit;
-type Change = Adjustment | PathPoint | PathEdit;
+type Change = Adjustment | PathPoint | PathEdit | { kind: 'presentation.setShapePreset'; preset: string };
 
 const editableSteps = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
 
 export function isPptxShapeGeometryEdit(kind: string): boolean {
-  return kind === 'presentation.setShapeAdjustment' || kind === 'presentation.setShapePathPoint' || kind === 'presentation.editShapePath';
+  return kind === 'presentation.setShapePreset' || kind === 'presentation.setShapeAdjustment' || kind === 'presentation.setShapePathPoint' || kind === 'presentation.editShapePath';
 }
 
 /** Change the authored geometry definitions and resolve the same data for the canvas. */
 export function editPptxShapeGeometry(shape: Shape, command: Change) {
+  if (command.kind === 'presentation.setShapePreset') {
+    if (shape.locks?.noChangeShapeType) throw new Error('PPTX shape type is locked (noChangeShapeType)');
+    if (shape.type === 'image' && shape.locks?.noCrop) throw new Error('Picture cropping is locked (noCrop)');
+    if ((shape.type !== 'shape' && shape.type !== 'image') || !shape.geometry || !shape.bounds.width || !shape.bounds.height) {
+      throw new TypeError('A native shape with a two-dimensional drawing frame is required');
+    }
+    const { preset } = command;
+    if (!pptxInsertableShapePresets.includes(preset) || pptxInsertableConnectorPresets.includes(preset)) {
+      throw new RangeError('Invalid PPTX shape preset');
+    }
+    if (shape.geometry.kind === 'preset' && shape.geometry.preset === preset) return;
+    const geometry = resolveDrawingShapeGeometry({ kind: 'preset', preset, adjustments: [] }, shape.bounds.width, shape.bounds.height);
+    if (!('paths' in geometry) || !geometry.paths.length) throw new RangeError('Missing PPTX shape outline');
+    return { field: 'geometryPreset', geometry };
+  }
   const adjustment = command.kind === 'presentation.setShapeAdjustment';
   const lock = adjustment ? 'noAdjustHandles' : 'noEditPoints';
   if (shape.locks?.[lock]) throw new Error('PPTX shape geometry is locked (' + lock + ')');

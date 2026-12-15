@@ -46,8 +46,11 @@ with ZipFile(argv[1]) as deck:
         ext=picture.find('./p:spPr/a:xfrm/a:ext',ns).attrib
         with Image.open(BytesIO(bitmap)) as image:
             px=image.convert('RGB').getpixel((image.width//2,image.height*3//4))
+            blank=image.convert('RGB').crop((0,0,image.width,round(image.height*.16)))
+            assert len(blank.getcolors() or [])==1
+        text=[label.text for label in slide.findall('./p:cSld/p:spTree/p:sp/p:txBody/a:p/a:r/a:t',ns)]
         slides.append({'bounds':[int(loc['x']),int(loc['y']),int(ext['cx']),int(ext['cy'])],
-            'bitmapSha256':sha256(bitmap).hexdigest(),'pixel':px})
+            'bitmapSha256':sha256(bitmap).hexdigest(),'pixel':px,'text':text})
 print(dumps({'size':[int(deck_size.attrib['cx']),int(deck_size.attrib['cy'])],'slides':slides}))
 `;
 const signal=new AbortController().signal;
@@ -76,7 +79,9 @@ test('PDF-E215 previews exactly the reopened native PPTX slide shapes and aspect
   assert.deepEqual(converted.slides.map(slide=>[slide.page,slide.bounds]),[[1,{x:0,y:0,width:4826000,height:6350000}],
     [2,{x:0,y:1643673,width:4826000,height:3062654}]]);
   for(const slide of converted.slides) {
-    assert.deepEqual(Buffer.from(slide.image.bytes),Buffer.from((await pdf.render('reopened',slide.page,signal)).bytes));
+    assert.equal(slide.editableLabels,1);
+    assert.notDeepEqual(Buffer.from(slide.image.bytes),Buffer.from((await pdf.render('reopened',slide.page,signal)).bytes));
+    assert.ok(slide.preview?.bytes.length);
     writeFileSync(join(output,'slide-'+slide.page+'-embedded-image.png'),slide.image.bytes);
   }
   const target=join(output,wanted);
@@ -85,7 +90,12 @@ test('PDF-E215 previews exactly the reopened native PPTX slide shapes and aspect
   assert.deepEqual(external.size,[4826000,6350000]);
   assert.deepEqual(external.slides.map(slide=>slide.bounds),[[0,0,4826000,6350000],[0,1643673,4826000,3062654]]);
   assert.deepEqual(external.slides.map(slide=>slide.pixel),[[36,122,176],[184,61,92]]);
+  assert.deepEqual(external.slides.map(slide=>slide.text),[['Harbor north portrait'],['Harbor south landscape']]);
   await pptx.open(open('generated',wanted,readFileSync(target)));
+  for(const slide of converted.slides) {
+    const rendered=await pptx.project('generated',{view:'pptx-agent-page',selector:{page:slide.page,width:1024}},signal);
+    assert.deepEqual(rendered.bytes,slide.preview.bytes);
+  }
   const inspected=await pptx.project('generated',{},signal);
   assert.deepEqual(inspected.presentation.slides.map(slide=>slide.elements.filter(shape=>shape.type==='image').length),[1,1]);
   const second=inspected.presentation.slides[1];

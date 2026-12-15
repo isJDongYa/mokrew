@@ -2,9 +2,10 @@
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxRelationshipsFor } from './package.js';
-import { allDescendants, attribute, firstChild, root } from './editorXmlSupport.js';
+import { attribute, elementChildrenInNamespace, firstChild, firstChildInNamespace, root } from './editorXmlSupport.js';
 
 export const drawingNamespace = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
 export const isDiagram = node => /\/drawingml\/(?:2006\/)?diagram$/u.test(node?.name?.namespaceUri ?? '');
@@ -22,10 +23,22 @@ function readPart(context, records, id, kind, rootName) {
   if (!relation?.type.endsWith('/' + kind) || relation.targetMode !== 'Internal'
     || !context.entries.has(relation.resolvedTarget)) return undefined;
   const partPath = relation.resolvedTarget;
+  if (kind === 'diagramDrawing' && (relation.type !== 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing'
+    || ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) !== 'application/vnd.ms-office.drawingml.diagramDrawing+xml')) return undefined;
   const document = parseOoxmlXml(readArchiveText(context.entries, partPath), partPath);
   const element = root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES));
   if (element?.name.localName !== rootName || (kind === 'diagramDrawing' ? element.name.namespaceUri !== drawingNamespace : !isDiagram(element))) return undefined;
   return { partPath, relation, document, element };
+}
+
+export function diagramDrawingExtension(data) {
+  if (!isDiagram(data)) return undefined;
+  const namespace = data.name.namespaceUri;
+  const list = firstChildInNamespace(data, 'extLst', namespace);
+  const extensions = elementChildrenInNamespace(list, 'ext', namespace.replace(/diagram$/u, 'main'))
+    .filter(node => attribute(node, 'uri') === drawingNamespace)
+    .flatMap(node => elementChildrenInNamespace(node, 'dataModelExt', drawingNamespace));
+  return extensions.length === 1 ? extensions[0] : undefined;
 }
 
 export function diagramSource(graphic, context) {
@@ -36,8 +49,7 @@ export function diagramSource(graphic, context) {
   ]));
   const data = parts.data;
   if (!data) return undefined;
-  const extension = allDescendants(firstChild(data.element, 'extLst')).find(item =>
-    item.name.localName === 'dataModelExt' && item.name.namespaceUri === drawingNamespace);
+  const extension = diagramDrawingExtension(data.element);
   const id = attribute(extension, 'relId');
   const internal = new Map(pptxRelationshipsFor(context.packageModel, data.partPath).map(relation => [relation.id, relation]));
   const slideDrawing = readPart(context, context.relationshipMap, id, 'diagramDrawing', 'drawing');

@@ -1,6 +1,6 @@
-import { slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { unzipSync } from 'fflate';
@@ -224,7 +224,7 @@ export async function checkPptxCompanionSorterDesktop(context) {
   const modifier = process.platform === 'darwin' ? 4 : 2;
   await key('a', modifier);
   await call('Input.insertText', { text: keyText });
-  await key('Enter');
+  await commitSlideText(context);
   await seen(page(1), keyText);
   assert.ok((await status(keyboardId)).dirty);
   await tabTo('.office-quick-actions button[aria-label="保存"]');
@@ -244,4 +244,55 @@ export async function checkPptxCompanionSorterDesktop(context) {
   capture(keyboard, 'pptx-06-keyboard-native-edit-reopened.pptx');
   await shot('checklist-pptx-keyboard-native-save-reopen');
   passed('PPTX-V124');
+}
+export const pptxTileFixtures = [pictures];
+
+export async function checkPptxTilingDesktop(context) {
+  const { activeDocument, host, openOffice, evaluate, hit, mouseClick, resize, ui, until, passed, savedChecklistSamples } = context;
+  await resize(1640, 980);
+  await openOffice(pictures, page(1));
+  await hit('edit slides', mode);
+  const id = await activeDocument();
+  const status = () => host.runtime.dispatch('document.status', { id });
+  const initial = await status();
+  await hit('view', ribbon + ' [role=tab][aria-label="视图"]');
+  const tool = name => hit(name, ribbon + ' button[aria-label="' + name + '"]');
+  await tool('打开第二视图');
+  await hit('go to second page', companion + ' button[aria-label="下一页"]');
+  const unchanged = async () => {
+    await until(() => evaluate(`${ui(page(1))}?.textContent.includes(${JSON.stringify(title)}) &&
+      ${ui(companionPage(2))}?.textContent.includes(${JSON.stringify(secondTitle)})`), 'independent pages');
+    assert.equal((await status()).revision, initial.revision);
+  };
+  const bounds = selector => evaluate(ui(selector) + '.getBoundingClientRect().toJSON()');
+  const evidence = [];
+  for (const [name, layout] of [['水平平铺', 'horizontal'], ['垂直平铺', 'vertical'], ['层叠', 'cascade']]) {
+    await tool('重排窗口');
+    await hit(name, '.menu [role=menuitem][aria-label="' + name + '"]');
+    await until(() => evaluate(ui(companion) + '?.dataset.arrangement==="' + layout + '"'), 'arrange ' + layout);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+    await unchanged();
+    const a = await bounds(main), b = await bounds(companion);
+    const focus = await evaluate(ui(companion) + '.contains(document.activeElement)');
+    evidence.push({ name, a, b, focus });
+    if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'window-layouts.json'), JSON.stringify(evidence));
+    assert.ok(focus && a.width >= 200 && b.width >= 200 && a.height >= 140 && b.height >= 140);
+    if (layout === 'horizontal') assert.ok(a.bottom <= b.top + 1 && Math.abs(a.left - b.left) < 2);
+    if (layout === 'vertical') assert.ok(a.right <= b.left + 1 && Math.abs(a.top - b.top) < 45);
+    if (layout === 'cascade') {
+      const bar = '.office-slide-primary-title';
+      assert.ok((await bounds(bar)).bottom <= b.top && b.left > a.left && a.bottom > b.top);
+      await mouseClick(bar);
+      assert.equal(await evaluate(ui('.office-center') + '.dataset.slideFront'), 'first');
+      const corner = { x: Math.round(b.right - 20), y: Math.round(b.top + b.height / 2) };
+      await context.call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...corner });
+      await context.call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', buttons:0, clickCount:1, ...corner });
+      await until(() => evaluate(ui('.office-center') + '.dataset.slideFront==="second"'), 'raise the companion');
+    }
+  }
+  await hit('close the companion', companion + closeLabel);
+  await until(() => evaluate('!' + ui(companion) + ' && !' + ui('.office-slide-primary-title')), 'restore independent window');
+  assert.equal((await status()).revision, initial.revision);
+  assert.ok(await evaluate(ui(page(1)) + '.textContent.includes(' + JSON.stringify(title) + ')'));
+  passed('U-J12 U-J19–21');
 }

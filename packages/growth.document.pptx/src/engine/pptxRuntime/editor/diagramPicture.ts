@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { picturePlacementElement } from '../presentation/pictureFillMarkup.js';
+import { pptxCropPercentage } from '../presentation/coordinates.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -35,15 +37,14 @@ export function currentPptxDiagramPicture(ast, slide, shape, profile, sourceEntr
   if (fields.includes('crop')) {
     const existing = raw.get(firstChild(projected,'srcRect'));
     const attributes = Object.entries({l:shape.crop.left,t:shape.crop.top,r:shape.crop.right,b:shape.crop.bottom})
-      .filter(([,value])=>value!==0).map(([key,value])=>({name:ooxmlName('',key,''),value:String(Math.round(value*1000))}));
+      .filter(([,value])=>value!==0).map(([key,value])=>({name:ooxmlName('',key,''),value:pptxCropPercentage(value, profile.drawingml)}));
     if (existing) replaceNativeChild(picture,existing,attributes.length ? ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes) : undefined);
     else if (attributes.length) insertBeforeNamedChildren(picture,ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes),['tile','stretch']);
   }
   if (fields.includes('fillMode')) {
     const mode = shape.fillMode;
     const existing = raw.get(firstChild(projected,'tile') ?? firstChild(projected,'stretch'));
-    const replacement = ooxmlElement(ooxmlName('a',mode,profile.drawingml),[],
-      mode === 'stretch' ? [ooxmlElement(ooxmlName('a','fillRect',profile.drawingml))] : []);
+    const replacement = picturePlacementElement(profile,mode==='tile' ? shape.tile : undefined);
     if (existing) replaceNativeChild(picture,existing,replacement);
     else picture.children.push(replacement);
   }

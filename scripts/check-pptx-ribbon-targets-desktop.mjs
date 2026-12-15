@@ -176,7 +176,7 @@ export async function checkRibbonTiming(context) {
   await g.check(current, 'dataset.themePart', before);
   passed('DS-01');
   await g.tab('切换');
-  await g.check(input('切换时长 (秒)'), 'value', '0.50');
+  await g.check(input('切换时长 (秒)'), 'value', '1.50');
   await g.check(action('预览切换'), 'disabled', true);
   await g.check(ribbon + '[data-transition-preset="none"]', 'ariaPressed', 'true');
   await g.tab('动画');
@@ -590,11 +590,14 @@ export async function checkRibbonTransitions(context) {
   await g.page(2);
   await g.tab('切换');
   await effect(2, 'wheel', '--ooxml-slide-wheel-reveal');
-  await g.set(ribbon + 'select[aria-label="辐条数"]', '8');
+  assert.equal((await g.deck()).slides[1].transition.spokes, 8);
+  await g.set(ribbon + 'select[aria-label="辐条数"]', '3');
   await shot('ribbon-wheel');
   const current = async () => (await g.deck()).slides[1].transition;
+  assert.equal((await current()).spokes, 3);
+  await g.undo();
   assert.equal((await current()).spokes, 8);
-  await g.undo(); await g.undo();
+  await g.undo();
   assert.equal((await current())?.type ?? 'none', 'none');
   for (const name of ['blinds', 'comb']) {
     const horizontal = await effect(2, name, 'clipPath');
@@ -631,6 +634,7 @@ export async function checkRibbonReview(context) {
   };
   const add = async text => {
     await start();
+    assert.equal(await g.prop(form+' textarea','value'),'');
     await g.change(() => evaluate('(() => {const f = ' + ui(form) + ';f.querySelector("textarea").value = '
       + JSON.stringify(text) + '; f.requestSubmit()})()'), 'add only one thread');
     await waitForForm();
@@ -639,7 +643,11 @@ export async function checkRibbonReview(context) {
   await g.tab('审阅');
   for (const label of ['上一条批注', '下一条批注', '删除批注']) await g.check(action(label), 'disabled', true);
   await start();
+  await context.call('Input.insertText',{text:'Unsent draft'});
+  await g.check(form+' textarea','value','Unsent draft');
+  await shot('ribbon-review-draft');
   await g.cancel();
+  assert.deepEqual(await list(),[0,0,0]);
   assert.equal((await g.status()).revision, first.revision);
   await g.tab('插入');
   await add('North Pier');
@@ -648,15 +656,27 @@ export async function checkRibbonReview(context) {
   assert.equal((await g.deck()).slides[0].modernComments[0].anchor.shapeId, '2');
   await g.tab('审阅');
   const withComment = await g.status();
+  const detail = n => surface(n) + ' [data-slide-comment-detail]';
+  const bounds = await g.box(shape(2));
   await g.tool('显示批注标记');
   assert.equal(await g.existing(marker(1)), false);
   await g.check(action('显示批注标记'), 'ariaPressed', 'false');
+  await g.tool('显示高级标记');
+  await g.wait(detail(1), 'show a detailed marker while pins remain hidden');
+  assert.match(await g.prop(detail(1),'textContent'), /.+ · North Pier/);
+  assert.equal(await g.existing(marker(1)), false);
+  assert.deepEqual(await g.box(shape(2)),bounds);
   await g.tool('显示批注标记');
   await g.wait(marker(1), 'restore comment marker');
+  assert.ok(await g.existing(detail(1)));
+  await g.tool('显示高级标记');
+  assert.equal(await g.existing(detail(1)), false);
+  assert.deepEqual(await g.box(shape(2)),bounds);
   assert.equal((await g.status()).revision, withComment.revision);
   await g.page(3);
   await g.check(action('删除批注'), 'disabled', true);
   await add('Last slide');
+  assert.equal((await g.deck()).slides[2].modernComments[0].anchor?.shapeId,undefined);
   assert.deepEqual(await list(), [1, 0, 1]);
   await g.tool('上一条批注');
   await g.wait(marker(1) + '[aria-pressed=true]', 'return to the first thread');
@@ -664,27 +684,99 @@ export async function checkRibbonReview(context) {
   await g.tool('下一条批注');
   await g.wait(marker(3) + '[aria-pressed=true]', 'select last thread');
   await shot('ribbon-review');
-  await g.change(() => g.tool('删除批注'), 'remove last thread');
+  await g.tool('下一条批注');
+  await g.wait(marker(1) + '[aria-pressed=true]', 'wrap to the first thread');
+  await g.tool('上一条批注');
+  await g.wait(marker(3) + '[aria-pressed=true]', 'wrap to the last thread');
+  const active = '.slide-comment-card[data-word-comment-active=true]';
+  const menu = label => '.overlay-layer [role="menuitem"][aria-label=' + JSON.stringify(label) + ']';
+  await hit('reply after navigation',active + ' button[aria-label="更多批注操作"]');
+  await hit('write reply',menu('回复批注'));
+  await g.wait(form+' textarea','reply input');
+  await context.call('Input.insertText',{text:'Agreed on slide 3'});
+  await g.change(()=>hit('post reply',form+' button[type=submit]'),'add reply');
+  await waitForForm();
+  const checkReply = async () => {
+    const thread = (await g.deck()).slides[2].modernComments[0];
+    assert.equal(thread.text,'Last slide');
+    assert.equal(thread.replies[0].text,'Agreed on slide 3');
+  };
+  await checkReply();
+  await add('Another thread');
+  assert.deepEqual(await list(),[1,0,2]);
+  const remove = async (name, count, replies, cancel=false) => {
+    const baseline = await g.status();
+    if (name==='删除批注') await g.tool(name);
+    else {
+      await g.tool('批量删除批注');
+      await hit(name,menu(name));
+    }
+    const dlg='.form-popover[aria-label="'+name+'"]';
+    await g.wait(dlg,'confirm correct scope');
+    assert.equal(await g.prop(dlg+' input','value'),count+' 条批注，含 '+replies+' 条回复');
+    if (cancel) {
+      await g.cancel();
+      await waitForForm();
+      assert.equal((await g.status()).revision,baseline.revision);
+      return;
+    }
+    await g.change(()=>hit('confirm removal',dlg+' button[type=submit]'),'remove threads in one revision');
+    await waitForForm();
+  };
+  for(const [label,count,expected] of [
+    ['删除当前幻灯片中所有标记',2,[1,0,0]],
+    ['删除演示文稿中所有标记',3,[0,0,0]]
+  ]){
+    await g.page(3);
+    await remove(label,count,1,true);
+    await checkReply();
+    assert.deepEqual(await list(),[1,0,2]);
+    await remove(label,count,1);
+    assert.deepEqual(await list(),expected);
+    await g.undo();
+    await checkReply();
+    assert.deepEqual(await list(),[1,0,2]);
+    await g.redo();
+    assert.deepEqual(await list(),expected);
+    await g.undo();
+    await checkReply();
+  }
+  await g.undo();
+  assert.deepEqual(await list(),[1,0,1]);
+  await g.page(3);
+  await hit('select the thread with its reply',marker(3));
+  await remove('删除批注',1,1,true);
+  await checkReply();
+  await remove('删除批注',1,1);
+  await g.wait(marker(1) + '[aria-pressed=true]', 'automatically select remaining thread');
   assert.deepEqual(await list(), [1, 0, 0]);
   await g.undo();
   assert.deepEqual(await list(), [1, 0, 1]);
   await g.redo();
   await g.tool('上一条批注');
   await g.wait(marker(1) + '[aria-pressed=true]', 'only first thread remains');
-  await g.change(() => g.tool('删除批注'), 'clear last thread');
+  await remove('删除批注',1,0);
   for (const label of ['上一条批注', '下一条批注', '删除批注']) await g.check(action(label), 'disabled', true);
   assert.deepEqual(await list(), [0, 0, 0]);
   await g.undo();
   const bottom = '.slide-status-tools button[aria-label="批注窗格"]';
   await g.check(bottom, 'ariaPressed', 'true');
+  const stageWidth = () => evaluate(ui(surface(1))+'.closest(".document-body").getBoundingClientRect().width');
+  const compact = await stageWidth();
   await hit('close comments at bottom', bottom);
+  await until(async()=>await stageWidth()>compact,'recover stage space');
   await g.check(bottom, 'ariaPressed', 'false');
   await hit('show comments at bottom', bottom);
   await g.wait('.slide-comment-card', 'reopen the same comment');
+  await until(async()=>await stageWidth()===compact, 'restore the previous pane width');
   await hit('close via comments pane header', '.office-properties .office-side-title button[aria-label="关闭窗格"]');
   await g.check(bottom, 'ariaPressed', 'false');
   assert.ok(!await g.existing('.slide-comment-card'));
-  passed('RV-01', 'RV-02', 'RV-03', 'RV-04', 'VW-08');
+  await context.saveDocument();
+  await context.reopenSavedOffice(ribbonObjects[0],'.slide-surface');
+  assert.deepEqual(await list(),[1,0,0]);
+  assert.equal((await g.deck()).slides[0].modernComments[0].anchor.shapeId,'2');
+  passed('RV-01', 'RV-02', 'RV-03', 'RV-04', 'VW-08', 'U-D17');
 }
 
 export async function checkRibbonInsert(context) {
@@ -768,7 +860,7 @@ export async function checkRibbonInsert(context) {
   await hit('select title for actions', shape(2));
   await g.tab('插入');
   await g.tool('页眉和页脚');
-  await submit(['Document footer', 'yes'], 'apply current footer and numbering');
+  await submit(['Document footer', 'yes', 'none', '', 'current'], 'apply current footer and numbering');
   const footer = s => s.elements.find(item => item.placeholder?.type === 'ftr')?.text;
   const numbered = s => s.elements.some(item => item.placeholder?.type === 'sldNum');
   const updated = await g.deck();
@@ -782,6 +874,19 @@ export async function checkRibbonInsert(context) {
   await g.cancel();
   await g.undo();
   await g.redo();
+  await g.tool('页眉和页脚');
+  await submit(['Field review','yes','fixed','2026-12-16','exceptFirst'],'all slide footers except first');
+  const checkFields = d => {
+    assert.deepEqual(d.slides.map(footer),[undefined,'Field review','Field review']);
+    assert.deepEqual(d.slides.map(numbered),[false,true,true]);
+    assert.deepEqual(d.slides.map(s=>s.elements.find(item=>item.placeholder?.type==='dt')?.text),
+      [undefined,'2026-12-16','2026-12-16']);
+  };
+  checkFields(await g.deck());
+  await g.undo();
+  assert.equal(footer((await g.deck()).slides[0]),'Document footer');
+  await g.redo();
+  checkFields(await g.deck());
   passed('IN-05');
   const targets = original.slides.slice(1).map(s => s.id);
   await hit('select title again', shape(2));
@@ -798,6 +903,7 @@ export async function checkRibbonInsert(context) {
   await saveDocument();
   await reopenSavedOffice(ribbonObjects[0], '.slide-surface');
   await g.edit();
+  checkFields(await g.deck());
   await hit('select saved title', shape(2));
   await g.tab('插入');
   await checkTargets();
@@ -962,8 +1068,10 @@ export async function checkRibbonStyle(context) {
   await g.check(action('组合'), 'disabled', false);
   await g.check(action('拼接所选图片'), 'disabled', false);
   await g.tool('拼接所选图片');
-  await g.wait(form, 'open stitch dialog');
-  await g.cancel();
+  const stitch = 'dialog[open][aria-label="拼接所选图片"]';
+  await g.wait(stitch + ' canvas', 'open stitch preview');
+  await hit('cancel stitch preview', stitch + ' footer button[aria-label="取消"]');
+  await until(() => evaluate('!' + ui(stitch)), 'close stitch preview');
   assert.deepEqual(await order(), initial);
   await click('组合');
   assert.equal((await order()).length, initial.length - 1);
@@ -1072,7 +1180,8 @@ export async function checkRibbonTable(context) {
   const initial = (await g.status()).revision;
   const pen = input('画笔线宽 (磅)');
   await valueOf(pen, '2');
-  await valueOf(ribbon + 'select[aria-label="画笔线型"]', 'dash');
+  await g.tool('画笔线型');
+  await mouseClick('.slide-table-pen-list button[aria-label="虚线"]');
   await g.check(pen, 'value', '2.00');
   assert.equal((await g.status()).revision, initial);
   const overlay = shape(5) + ' .office-slide-table-tool';
@@ -1545,7 +1654,8 @@ export async function checkRibbonShow(context) {
   await g.page(2);
   const start = async seconds => {
     await g.tool('倒计时');
-    await valueOf(dialog + ' input', String(seconds));
+    await valueOf(dialog + ' input[aria-label="分"]', '0');
+    await valueOf(dialog + ' input[aria-label="秒"]', String(seconds));
     await hit('start countdown', dialog + ' button[type=submit]');
     await g.wait(dialog + ' output:not([hidden])', 'display remaining seconds');
   };
@@ -1578,6 +1688,7 @@ export async function checkRibbonShow(context) {
   await g.tab('视图');
   await g.page(1);
   await g.tool('重排窗口');
+  await hit('dock vertically', choice('垂直平铺'));
   const second = '.office-slide-companion[open]';
   const next = second + ' button[aria-label="下一页"]:not(:disabled)';
   await g.wait('.office-workspace .office-slide-docked-view[open]', 'dock second view');
@@ -1738,11 +1849,18 @@ export async function checkRibbonProof(context) {
   const revision = (await g.status()).revision;
   await g.tab('审阅');
   await g.tool('文档比对');
+  await g.wait('.path-picker[open]', 'choose a comparison copy');
+  await g.cancel();
+  assert.equal((await g.status()).revision,revision);
+  await g.tool('文档比对');
   await chooseLocal(context, other);
   const panel = '.office-slide-comparison[open]';
   await g.wait(panel + ' [data-page="2"]', 'show altered slide');
   assert.equal(await g.prop(panel + ' .slide-comparison-body', 'childElementCount'), 1);
   assert.ok((await g.prop(panel, 'textContent')).includes('Updated station'));
+  const colors=await evaluate('Array.from('+ui(panel+' [data-page="2"]')+'.querySelectorAll("span"),n=>getComputedStyle(n).backgroundColor)');
+  assert.equal(colors.length,2);
+  assert.notEqual(colors[0],colors[1]);
   await hit('locate difference', panel + ' [data-page="2"] button');
   await g.wait(surface(2), 'jump to changed title');
   assert.equal((await g.status()).revision, revision);
@@ -1767,7 +1885,12 @@ export async function checkRibbonProof(context) {
   passed('RV-06');
   await g.tab('审阅');
   await g.change(() => g.tool('定稿'), 'mark a test copy final');
-  await g.wait('.office-slide-final:not([hidden])', 'display marked final status');
+  const banner='.office-slide-final:not([hidden])';
+  await g.wait(banner, 'display marked final status');
+  await g.undo();
+  await context.until(async()=>!await g.existing(banner),'undo marked final');
+  await g.redo();
+  await g.wait(banner,'redo marked final');
   await saveDocument();
   await reopenSavedOffice(name, '.slide-surface');
   await g.wait('.office-slide-final:not([hidden])', 'read persisted final flag');
@@ -1777,6 +1900,10 @@ export async function checkRibbonProof(context) {
   await g.tab('开始');
   await g.change(() => g.tool('增大字号'), 'edit after unmarking final');
   assert.equal((await g.drawing('2')).textBody.paragraphs[0].runs[0].fontSize, 36);
+  await saveDocument();
+  await reopenSavedOffice(name,'.slide-surface');
+  assert.equal(await g.existing(banner),false);
+  assert.equal((await g.drawing('2')).textBody.paragraphs[0].runs[0].fontSize,36);
   passed('RV-08');
 }
 
@@ -1798,7 +1925,7 @@ export async function checkRibbonLocal(context) {
   await g.wait(placed, 'focus the new text box');
   await call('Input.insertText', { text: 'Local textbox' });
   await g.change(async () => {
-    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', { type, key:'Enter', code:'Enter', windowsVirtualKeyCode:13 });
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', { type, key:'Enter', code:'Enter', windowsVirtualKeyCode:13, modifiers:2 });
   }, 'commit placed text');
   await g.cancel();
   assert.equal((await elements()).length, original.length + 1);
@@ -2081,4 +2208,458 @@ export async function checkRibbonRoster(context) {
   await g.undo();
   assert.equal((await title()).bounds.width, 185 * 36000);
   passed('HM-04');
+}
+export async function checkPictureBudgetDesktop(context) {
+  const { hit,evaluate,ui,until,saveDocument,reopenSavedOffice,project,savedChecklistSamples,passed } = context;
+  const { unzipSync } = await import('fflate');
+  const { loadImage } = await import('@napi-rs/canvas');
+  const g = await driver(context,ribbonPictures[0]);
+  const file = join(project,ribbonPictures[0]);
+  const original = unzipSync(readFileSync(file));
+  const refs = async ()=>(await g.deck()).slides.flatMap(s=>s.elements.filter(e=>e.type==='image').map(e=>e.resourceId));
+  const before = await refs(), start = await g.status();
+  const panel = '.slide-compress[open] ';
+  const control = name=>panel+'[aria-label="'+name+'"]';
+  const choice = (caption,v) => evaluate('(()=>{const c='+ui(control(caption))+';c.value='+JSON.stringify(v)+';c.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  const row = panel+'.slide-compress-row';
+  const summary = async () => {
+    await until(()=>evaluate('!'+ui(panel+'output')+'?.value.includes("试算中")'),'finish measuring selected pictures');
+    return evaluate('Array.from(document.querySelectorAll('+JSON.stringify(row+':has(input:checked)')+'),n=>[n.dataset.picture,Number(n.dataset.outputBytes)])');
+  };
+  const open = async () => {
+    await hit('select first shared location to split',shape(6));
+    await g.selected('picture');
+    await g.tool('图片压缩');
+    await g.wait(panel+'.slide-compress-preview img[alt=预览]','selected picture preview');
+    assert.equal(await evaluate('document.querySelectorAll('+JSON.stringify(row)+').length'),5);
+    assert.deepEqual((await summary()).map(a=>a[0]),['256:6']);
+  };
+  await open();
+  const dpi = [];
+  for(const rate of ['96','150','220','300']) {
+    await choice('分辨率',rate);
+    await summary();
+    const image = panel+'.slide-compress-preview img[alt=预览]';
+    const size = await until(()=>evaluate(ui(image)+'?.naturalWidth'),'encode '+rate+' dpi preview');
+    assert.ok(size<=576);
+    dpi.push([rate,size]);
+  }
+  await choice('压缩方式','each');
+  await g.check(control('分辨率'),'disabled',true);
+  await choice('目标体积','0.001');
+  assert.equal((await summary())[0][1],3891);
+  await g.check(control('压缩'),'disabled',true);
+  assert.ok((await g.prop(panel+'.slide-compress-settings','textContent')).includes('保留原图'));
+  await choice('目标体积','1.9');
+  const one = await summary();
+  assert.ok(one[0][1]>0 && one[0][1]<1.9*1024,JSON.stringify(one));
+  await hit('select all pictures',control('全部'));
+  const all = await summary();
+  assert.ok((await g.drawing('8')).locks.noCrop);
+  assert.ok(await evaluate(ui(row+'[data-picture="256:8"] input')+'.disabled'));
+  assert.deepEqual(all.map(a=>a[0]),['256:5','256:6','257:5','257:6']);
+  assert.ok(all.length===4 && all.every(([,bytes])=>bytes>0 && bytes<1.9*1024),JSON.stringify(all));
+  await choice('压缩方式','total');
+  await choice('目标体积','6');
+  const total = await summary();
+  assert.ok(total.length===4 && total.reduce((n,v)=>n+v[1],0)<6144,JSON.stringify(total));
+  await choice('体积单位','1048576');
+  await summary();
+  await g.check(control('压缩'),'disabled',true);
+  await g.cancel();
+  await hit('discard compression preview',control('放弃并退出'));
+  assert.deepEqual(await refs(),before);
+  assert.equal((await g.status()).revision,start.revision);
+  await open();
+  await choice('压缩方式','each');
+  await choice('目标体积','1.9');
+  assert.deepEqual(await summary(),one);
+  const result = await evaluate(ui(panel+'.slide-compress-preview img[alt=预览]')+'.src');
+  const message = panel+'.slide-compress-confirm:not([hidden]) strong';
+  await hit('ask to replace selected reference',control('压缩'));
+  assert.match(await g.prop(message,'textContent'),/替换 1 处图片/);
+  await hit('return to preview before committing',control('返回预览'));
+  assert.deepEqual(await refs(),before);
+  assert.equal((await g.status()).revision,start.revision);
+  await hit('compress one picture',control('压缩'));
+  await g.change(()=>hit('commit selected reference',control('确认替换')),'selected image source changes');
+  const after = await refs();
+  assert.notEqual(after[1],before[1]);
+  assert.deepEqual(after.filter((_,i)=>i!==1),before.filter((_,i)=>i!==1));
+  await g.undo();
+  assert.deepEqual(await refs(),before);
+  await g.redo();
+  assert.deepEqual(await refs(),after);
+  await saveDocument();
+  await reopenSavedOffice(ribbonPictures[0],surface(1));
+  assert.deepEqual(await refs(),after);
+  const saved = unzipSync(readFileSync(file));
+  const bytes = Buffer.from(saved[after[1]]);
+  assert.equal(bytes.length,one[0][1]);
+  assert.deepEqual(bytes,Buffer.from(result.split(',')[1],'base64'));
+  for(const path of [before[0],before.at(-1),'ppt/slides/slide2.xml','ppt/slides/_rels/slide2.xml.rels'])
+    assert.deepEqual(saved[path],original[path]);
+  const image = await loadImage(bytes);
+  assert.ok(image.width<=576 && Math.abs(image.height-image.width*312/576)<=1);
+  if(savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples,'picture-budget.json'),JSON.stringify({before,after,one,all,total,dpi,
+      actualBytes:bytes.length,width:image.width,height:image.height}));
+    writeFileSync(join(savedChecklistSamples,'picture-budget.pptx'),readFileSync(file));
+  }
+  await g.edit();
+  await open();
+  await hit('include all unlocked uses',control('全部'));
+  await choice('压缩方式','total');
+  await choice('目标体积','6');
+  const predictions = await summary();
+  await hit('compress selection',control('压缩'));
+  assert.match(await g.prop(message,'textContent'),/替换 4 处图片/);
+  await g.change(()=>hit('apply combined budget',control('确认替换')),'commit all four eligible locations');
+  const compact = await refs();
+  assert.equal(compact[2],after[2]);
+  await g.undo();
+  assert.deepEqual(await refs(),after);
+  await g.redo();
+  assert.deepEqual(await refs(),compact);
+  await saveDocument();
+  await reopenSavedOffice(ribbonPictures[0],surface(1));
+  assert.deepEqual(await refs(),compact);
+  const archive = unzipSync(readFileSync(file));
+  assert.deepEqual(archive[before[2]],original[before[2]]);
+  const lengths = compact.filter((_,i)=>i!==2).map(part=>archive[part].length);
+  assert.deepEqual(lengths,predictions.map(p=>p[1]));
+  assert.ok(lengths.reduce((a,b)=>a+b,0)<6144);
+  if(savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples,'total-budget.json'),JSON.stringify({predictions,compact,lengths}));
+    writeFileSync(join(savedChecklistSamples,'total-budget.pptx'),readFileSync(file));
+  }
+  passed('U-S33 U-S35 U-S36 U-S37 U-S38 actual bytes and shared references');
+}
+export async function checkRibbonSpelling(context) {
+  const { tree, project, hit, passed, saveDocument, reopenSavedOffice, evaluate, ui, until, shot }=context;
+  const name=ribbonObjects[0], path=join(project,name);
+  const {createPptxDocumentSession}=await import(pathToFileURL(join(tree,
+    'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+  const d=createPptxDocumentSession(path,readFileSync(path));
+  const title='Please recieve 123';
+  for(const [slideId,text] of [['256',title],['257','Zzzzonshore']]){
+    d.apply({kind:'presentation.setShapeText',shapeId:'2',slideId,paragraphs:[{runs:[{text,fontSize:34,bold:true}]}]});
+  }
+  writeFileSync(path,d.serialize());d.close();
+  const g=await driver(context,name);
+  await g.tab('审阅');
+  const rev=(await g.status()).revision;
+  const dialog='.office-slide-spelling[open]';
+  const choice=dialog+' select[aria-label="设置拼写检查语言"]';
+  const issue=dialog+' [data-page="1"] button[data-spelling-suggestion="receive"]';
+  const miss=dialog+' [data-page="2"]';
+  const ignore=dialog+' li:has([data-spelling-suggestion="receive"]) button[aria-label="忽略"]';
+  const open=async()=>{
+    await g.tool('当前页拼写检查');
+    await g.wait(issue,'native spelling suggestions');
+    await until(()=>evaluate('CSS.highlights.get("office-slide-spelling")?.size>0'),'underlined misspelling');
+  };
+  await g.tool('设置拼写检查语言');
+  await g.wait(choice,'select proofing language');
+  await context.valueOf(choice,'en-GB');
+  await g.wait(issue,'British English suggestions');
+  assert.equal(await g.existing(miss),false);
+  await context.valueOf(dialog+' select[aria-label="拼写检查范围"]','all');
+  await g.wait(miss,'include slide two');
+  assert.match(await g.prop(dialog,'textContent'),/Zzzzonshore/);
+  await shot('spell-all');
+  await hit('locate the second slide',miss+' button');
+  await g.wait(surface(2),'jump from issue to slide 2');
+  await g.page(1);
+  await g.tab('审阅');
+  await open();
+  assert.equal(await g.prop(choice,'value'),'en-GB');
+  await hit('ignore misspelling',ignore);
+  assert.equal(await g.existing(issue),false);
+  await hit('close without change',dialog+' button[aria-label="关闭"]');
+  await until(()=>evaluate('!CSS.highlights.has("office-slide-spelling")'),'clear the temporary highlight');
+  assert.equal((await g.status()).revision,rev);
+  await open();
+  await shot('spell-suggestions');
+  await g.change(()=>hit('choose native suggestion',issue),'correct one editable run');
+  const verify=async text=>{
+    const shape=await g.drawing('2');
+    assert.equal(shape.text,text);
+    assert.equal(shape.textBody.paragraphs[0].runs[0].bold,true);
+    assert.equal((await g.deck()).slides[1].elements.find(item=>item.id==='2').text,'Zzzzonshore');
+  };
+  await verify('Please receive 123');
+  await g.undo();await verify(title);
+  await g.redo();await verify('Please receive 123');
+  await saveDocument();await reopenSavedOffice(name,'.slide-surface');
+  await verify('Please receive 123');
+  passed('U-I01','U-I02');
+}
+export async function checkRibbonChinese(context) {
+  const { tree,project,hit,passed,saveDocument,reopenSavedOffice,evaluate,ui,call }=context;
+  const name=ribbonObjects[0],path=join(project,name);
+  const {createPptxDocumentSession}=await import(pathToFileURL(join(tree,
+    'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+  const d=createPptxDocumentSession(path,readFileSync(path));
+  const title='漢字臺灣 123 連結', url='https://example.invalid/review';
+  const target={shapeId:'2',slideId:'256'};
+  d.apply({kind:'presentation.setShapeText',...target,paragraphs:[{runs:[{text:title,fontSize:32,bold:true}]}]});
+  d.apply({kind:'presentation.setTextHyperlink',...target,range:{start:9,end:11},hyperlink:{kind:'external',target:url}});
+  d.apply({kind:'presentation.setTableCellCharacters',slideId:'256',shapeId:'5',cellId:'5:cell:1:0',
+    replacements:[{paragraphIndex:0,runIndex:0,expected:'North Pier',text:'圖書館 42'}]});
+  writeFileSync(path,d.serialize());d.close();
+  const g=await driver(context,name);
+  const next=(await g.deck()).slides[1].elements.find(s=>s.id==='2').text;
+  const verify=async (prefix,place='圖書館')=>{
+    const heading=await g.drawing('2');
+    assert.equal(heading.text,prefix+' 123 連結');
+    const runs=heading.textBody.paragraphs[0].runs;
+    assert.ok(runs[0].bold);
+    assert.ok(JSON.stringify(runs.at(-1)).includes(url),JSON.stringify(runs));
+    assert.equal((await g.drawing('5')).rows[1].cells[0].text,place+' 42');
+    assert.equal((await g.deck()).slides[1].elements.find(s=>s.id==='2').text,next);
+  };
+  await verify('漢字臺灣');
+  await g.tab('审阅');
+  await context.mouseClick(shape(2)+' .slide-text-paragraph span');
+  const editor=shape(2)+' '+slideTextEditor;
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'F2',code:'F2',windowsVirtualKeyCode:113});
+  await g.wait(editor,'enter mixed linked text');
+  await evaluate(selectSlideText(ui(editor),0,2));
+  await g.nextFrame();
+  await g.change(()=>g.tool('繁转简'),'convert only the selected run segment');
+  await verify('汉字臺灣');
+  await g.painted();
+  await g.cancel();
+  await g.undo();await verify('漢字臺灣');
+  await g.redo();await verify('汉字臺灣');
+  await hit('select the whole title',shape(2));
+  await g.tab('审阅');
+  await g.change(()=>g.tool('繁转简'),'convert selected object only');
+  await verify('汉字台湾');
+  await g.undo();await verify('汉字臺灣');
+  await g.redo();await verify('汉字台湾');
+  await g.change(()=>g.tool('简转繁'),'convert selected object back');
+  await verify('漢字臺灣');
+  await g.page(2);await g.page(1);
+  await g.tab('审阅');
+  const rect=await g.box(surface(1));
+  const blank={x:rect.left+4,y:rect.top+4};
+  await g.mouse('mousePressed',blank);
+  await g.mouse('mouseReleased',blank);
+  await g.nextFrame();
+  assert.match(await g.prop(action('繁转简'),'dataset.hint'),/当前页/);
+  await g.change(()=>g.tool('繁转简'),'convert slide title and table in a single revision');
+  await verify('汉字台湾','图书馆');
+  await g.undo();await verify('漢字臺灣');
+  await g.redo();await verify('汉字台湾','图书馆');
+  await saveDocument();await reopenSavedOffice(name,'.slide-surface');
+  await verify('汉字台湾','图书馆');
+  passed('U-I06');
+}
+export async function checkRibbonSettings(context) {
+  const {call,evaluate,hit,mouseClick,passed,shot,ui,until,toggleMax}=context;
+  const { applyLiveWorkbenchTheme }=await import('./check-pptx-visual-theme-desktop.mjs');
+  const g=await driver(context,ribbonObjects[0]);
+  const initial=await g.status();
+  const select=tabId('home');
+  const body=ribbon+' .office-ribbon-body';
+  const bar=ribbon+' .office-quick-actions';
+  const quick=label=>bar+' button[aria-label="'+label+'"]';
+  const menu=label=>'.overlay-layer [role^=menuitem][aria-label="'+label+'"]';
+  const names=()=>evaluate('Array.from('+ui(bar)+'.children).filter(el=>el.getClientRects().length).map(n=>n.ariaLabel)');
+  const baseline=['保存','输出为 PDF','打印','打印预览','撤销','重做','自定义快速访问工具栏'];
+  const settings=async(right=false)=>{
+    if(right){
+      const p=await context.mousePoint(select);
+      for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...p,button:'right',clickCount:1});
+    }else await mouseClick(quick(baseline.at(-1)));
+    await g.wait(menu('显示功能区'),'access ribbon preferences');
+  };
+  const choose=async(label,value)=>{
+    await settings();
+    await g.check(menu(label),'ariaChecked',String(value));
+    await hit(label,menu(label));
+    await g.nextFrame();
+  };
+  const visible=body+' .office-group-slot[data-office-group="inline"] .office-group-caption';
+  const groups=body+' .office-ribbon-groups';
+  assert.deepEqual(await names(),baseline);
+  assert.equal(await g.existing(visible),false);
+  const height=(await g.box(body)).height;
+  await settings(true);
+  for(const label of ['显示功能区','功能区按钮居中','功能区自动折叠'])await g.check(menu(label),'ariaChecked','true');
+  await g.check(menu('显示功能区分组名'),'ariaChecked','false');
+  await shot('ribbon-context');
+  await hit('show group labels',menu('显示功能区分组名'));
+  await g.wait(visible,'reserve line for labels');
+  assert.ok((await g.box(body)).height>height);
+  await choose('显示功能区分组名',true);
+  assert.equal((await g.box(body)).height,height);
+  await choose('显示功能区',true);
+  assert.equal(await g.existing(body),false);
+  await choose('显示功能区',false);
+  await g.wait(visible.split(' .office-group-slot')[0],'restore unfolded strip');
+  await g.tab('审阅');
+  const gap=async()=> (await g.box(groups+' .office-group-track')).left-(await g.box(groups)).left;
+  assert.ok(await gap()>3);
+  await choose('功能区按钮居中',true);
+  assert.ok(Math.abs(await gap())<1);
+  await choose('功能区按钮居中',false);
+  assert.ok(await gap()>3);
+  await g.tab('开始');
+  await toggleMax(false);
+  await until(async()=>(await g.box(body)).width<800,'narrow the ribbon');
+  const count=()=>evaluate(ui(body)+'.querySelectorAll(".office-group-slot[data-office-group=inline]").length');
+  await g.nextFrame();
+  await until(async()=>await count()<6,'automatic collapse after width change');
+  const small=await count();
+  await choose('功能区自动折叠',true);
+  assert.ok(await count()>small);
+  assert.ok(await g.prop(groups,'scrollWidth')>await g.prop(groups,'clientWidth'));
+  await choose('功能区自动折叠',false);
+  await until(async()=>await count()===small,'restore the same inline groups');
+  await toggleMax(true);
+  await until(async()=>await count()>small,'restore a wide workbench');
+  const change=async(current)=>{
+    await settings();
+    await hit('select quick commands',menu('快速访问工具栏'));
+    await g.check(menu('输出为 PDF'),'ariaChecked',String(current));
+    await hit('change PDF visibility',menu('输出为 PDF'));
+    assert.equal(await g.existing(quick('输出为 PDF')),!current);
+  };
+  await change(true);
+  await change(false);
+  const modal='.office-slide-quick-editor[open]';
+  const button=label=>modal+' button[aria-label="'+label+'"]';
+  const customize=async()=>{
+    await settings();
+    await hit('customize order',menu('自定义命令'));
+    await g.wait(modal,'open quick commands editor');
+  };
+  const swap=async ok=>{
+    await customize();
+    await hit('move PDF export',button('上移 输出为 PDF'));
+    await hit('confirm or cancel',button(ok?'确定':'取消'));
+  };
+  await swap(false);assert.deepEqual(await names(),baseline);
+  await swap(true);assert.deepEqual(await names(),[baseline[1],baseline[0],...baseline.slice(2)]);
+  await customize();
+  await hit('restore defaults',button('重置'));
+  await hit('apply defaults',button('确定'));
+  assert.deepEqual(await names(),baseline);
+  await mouseClick(quick('输出为 PDF'));
+  await g.wait('.pptx-publish[open]','open the PDF output panel from quick access');
+  await g.cancel();
+  await until(async()=>!await g.existing('.pptx-publish[open]'),'dismiss the output panel');
+  const paint=[];
+  for(const theme of ['light','dark']){
+    await applyLiveWorkbenchTheme(context,theme);
+    await g.tab('开始');
+    await g.nextFrame();
+    const style=await evaluate('getComputedStyle('+ui(body)+').backgroundColor');
+    paint.push(style);
+    assert.equal(await g.existing(visible),false);
+    await shot('ribbon-'+theme);
+  }
+  assert.notEqual(paint[0],paint[1]);
+  assert.equal((await g.status()).revision,initial.revision);
+  await hit('select original bold title',shape(2));
+  await g.tab('开始');
+  const titleStyle=async bold=>{
+    const title=shape(2)+' .slide-text-paragraph span';
+    await g.check(action('加粗'),'ariaPressed',String(bold));
+    await until(()=>evaluate('(+getComputedStyle('+ui(title)+').fontWeight>=600)==='+bold),'synchronize rendered weight');
+    assert.equal(Boolean((await g.drawing('2')).textBody.paragraphs[0].runs[0].bold),bold);
+    assert.equal(await g.existing(shape(2)+'.office-active-object'),true);
+    return evaluate('getComputedStyle('+ui(action('加粗'))+').backgroundColor');
+  };
+  const selected=await titleStyle(true);
+  await g.change(()=>mouseClick(action('加粗')),'toggle bold off');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:5,y:5});
+  const normal=await titleStyle(false);
+  assert.notEqual(normal,selected);
+  await g.undo();await titleStyle(true);
+  await g.redo();await titleStyle(false);
+  await context.saveDocument();
+  await context.reopenSavedOffice(ribbonObjects[0],'.slide-surface');
+  await g.edit();
+  await hit('inspect title after reopen',shape(2));
+  await g.tab('开始');await titleStyle(false);
+  passed('U-A03','U-A07','U-A08','U-A10','U-A21','U-A22','U-A23','U-A24','U-A25','U-A26');
+}
+export async function checkRibbonTools(context){
+  const {evaluate,call,hit,mouseClick,passed,ui,until,project}=context;
+  const {mkdirSync,readdirSync}=await import('node:fs');
+  const {unzipSync}=await import('fflate');
+  const g=await driver(context,ribbonObjects[0]);
+  await g.page(2);
+  await hit('select the chart slide title',shape(2,2));
+  const status=await g.status();
+  const stillSelected=async()=>{
+    await g.wait(shape(2,2)+'.office-active-object','keep title selected on slide two');
+    assert.equal((await g.status()).revision,status.revision);
+  };
+  const pictures=[];
+  const outlines=[];
+  for(const entry of ['工具','文件','查找命令']){
+    const invoke=async label=>{
+      if(entry==='工具'){
+        await g.tab(entry);await g.tool(label);
+      }else if(entry==='文件'){
+        const item=label==='按换页计时导出视频'?'输出为视频':label;
+        await hit('open file menu','.office-file-menu');
+        await hit(item,'[role=menuitem][aria-label="'+item+'"]');
+      }else{
+        await g.tab('开始');
+        const input=ribbon+'.office-command-inline';
+        await mouseClick(input);
+        await call('Input.insertText',{text:label});
+        const match='.office-command-result[aria-label="'+label+'"]';
+        await g.wait(match,'find '+label);
+        await hit(label,match);
+      }
+    };
+    const folder=join(project,'review-'+entry);
+    mkdirSync(folder,{recursive:true});
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
+    const output=async suffix=>until(()=>{
+      const name=readdirSync(folder).find(file=>file.endsWith(suffix));
+      if(!name)return;
+      const bytes=readFileSync(join(folder,name));
+      if(suffix==='.png'?bytes.subarray(-12).includes('IEND'):bytes.subarray(-22).includes(Buffer.from([80,75,5,6])))return bytes;
+    },'finish downloading '+suffix);
+    try{
+      await invoke('导出当前幻灯片图像');
+      pictures.push(await output('.png'));
+      await stillSelected();
+      await invoke('导出备注和页面摘要');
+      const contents=unzipSync(await output('.docx'));
+      outlines.push(Buffer.from(contents['word/document.xml']).toString());
+      await stillSelected();
+    }finally{await call('Page.setDownloadBehavior',{behavior:'default'})}
+    await invoke('按换页计时导出视频');
+    await g.wait(form+' input[aria-label="无计时页的停留毫秒数"]','video timing');
+    await g.cancel();
+    await stillSelected();
+    await invoke('对象清单');
+    const objects='.office-resource-list';
+    await g.wait(objects+' button','list all slides');
+    assert.equal(await g.prop(objects,'childElementCount'),3);
+    await g.cancel();
+    await stillSelected();
+    const pane='.office-properties .office-side-title button[aria-label="关闭窗格"]';
+    if(await g.existing(pane))await hit('start with properties closed',pane);
+    await invoke('属性窗格');
+    await g.wait(pane,'show properties');
+    await hit('return from properties',pane);
+    await stillSelected();
+  }
+  assert.ok(pictures[0].length>1000);
+  assert.match(outlines[0],/页面摘要/);
+  for(let i=1;i<3;i++){
+    assert.equal(Buffer.compare(pictures[i],pictures[0]),0);
+    assert.equal(outlines[i],outlines[0]);
+  }
+  passed('U-I09');
 }

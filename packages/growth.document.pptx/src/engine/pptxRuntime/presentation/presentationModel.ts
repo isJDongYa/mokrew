@@ -1,5 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
+import { pptxThumbnails } from './thumbnails.js';
+import { readPptxCustomXml } from '../parser/customXml.js';
+import { readPptxExtendedProperties } from '../parser/extendedProperties.js';
+import { pptxPackageProperties } from '../parser/customPropertyValue.js';
+import { readPptxLegacyThread } from './commentThread.js';
+import { readPptxSlideCreationId } from './slideCreationId.js';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { masterPlaceholderType, matchPptxSlot } from '../ast/placeholder.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
@@ -36,7 +42,7 @@ import { parsePptxChangesInfo, parsePptxRevisionInfo } from './collaborationMeta
 import { readPptxEmbeddedFont } from './embeddedFonts.js';
 import { readLegacyPptx } from './legacyVml.js';
 import { readPptxAttachedMetadata, readPptxHtmlPublication, readPptxLegacyWebProperties } from './legacyMetadata.js';
-import { DEFAULT_PPTX_PRINT_PROPERTIES, pptxHandoutPrintLayout } from '../ast/printProperties.js';
+import { DEFAULT_PPTX_PRINT_PROPERTIES, PPTX_HANDOUT_EXTENSION, pptxHandoutPrintLayout } from '../ast/printProperties.js';
 
 const DEFAULT_SLIDE_SIZE = Object.freeze({ width: 9_144_000, height: 5_143_500 });
 const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 });
@@ -92,7 +98,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       packageModel,
       profile,
       record,
-      rootName: 'sldMaster',
+      rootName: 'sldMaster', trackChanges: !!changesInfo,
       theme: themeRecord ? themes.get(themeRecord.partPath) : undefined,
       textStylesByPart,
       defaultTextStyle,
@@ -109,7 +115,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       packageModel,
       profile,
       record,
-      rootName: 'sldLayout',
+      rootName: 'sldLayout', trackChanges: !!changesInfo,
       theme: master?.theme,
       masterColorMap: master?.theme?.colorMap,
       textStylesByPart,
@@ -210,9 +216,16 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       strictFirstAndLastCharacters: boolean(attribute(presentationRoot, 'strictFirstAndLastChars'), true),
     }),
     package: Object.freeze({
-      properties: packageModel.properties,
+      properties: {
+        ...pptxPackageProperties(packageModel.properties, () => root(readMarkup(packageModel.propertyParts.custom))),
+        ...(packageModel.propertyParts.extended ? readPptxExtendedProperties(
+          root(readMarkup(packageModel.propertyParts.extended)), profile.conformance) : {}),
+      },
       propertyParts: packageModel.propertyParts,
-      specialParts: packageModel.specialParts,
+      specialParts: Object.freeze({ ...packageModel.specialParts, thumbnails: Object.freeze([...new Set(
+        pptxThumbnails(entries,packageModel).flatMap(ref => ref.partPath && entries.has(ref.partPath) ? [ref.partPath] : []),
+      )]) }),
+      customXml: readPptxCustomXml(entries,packageModel,profile),
     }),
   });
 }
@@ -222,6 +235,7 @@ function parseSlide({ readMarkup, incomingMarkup, slideSize, addResource, commen
   const document = readMarkup(record.partPath);
   const slideRoot = root(document);
   const commonSlide = firstChild(slideRoot, 'cSld');
+  const creationId = readPptxSlideCreationId(commonSlide);
   const shapeTree = firstChild(commonSlide, 'spTree');
   const layout = record.layout ? layoutsByPart.get(record.layout.partPath) : undefined;
   const master = record.master ? mastersByPart.get(record.master.partPath) : undefined;
@@ -291,7 +305,7 @@ function parseSlide({ readMarkup, incomingMarkup, slideSize, addResource, commen
       relationships: record.relationships, packageModel, addResource, theme })[0]) : undefined;
   const notes = parseNotes(entries, readMarkup, packageModel, record, profile, addResource, theme, notesMastersByPart);
   const comments = parseLegacyComments(entries, readMarkup, record, profile, commentAuthors);
-  const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships);
+  const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships, sourcePptxSlideMarkup(slideRoot), packageModel);
   const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot), profile.presentationml, { entries,
     relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
@@ -307,7 +321,9 @@ function parseSlide({ readMarkup, incomingMarkup, slideSize, addResource, commen
     id: record.id,
     relationshipId: record.relationshipId,
     partPath: record.partPath,
+    ...(creationId !== undefined ? { creationId } : {}),
     name: attribute(commonSlide, 'name') ?? `Slide ${index + 1}`,
+    ...(attribute(commonSlide, 'name') == null ? { inferredName: true } : {}),
     hidden: boolean(attribute(slideRoot, 'show'), true) === false,
     showMasterShapes: boolean(attribute(slideRoot, 'showMasterSp'), true),
     showMasterPlaceholderAnimations: boolean(attribute(slideRoot, 'showMasterPhAnim'), true),
@@ -340,7 +356,7 @@ function parseSlide({ readMarkup, incomingMarkup, slideSize, addResource, commen
       })),
     } : {}),
     ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing), timing),
-    customerData: parseRelationshipReferences(firstChild(slideRoot, 'custDataLst')),
+    customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });
 }
@@ -483,7 +499,7 @@ export function pptxPartReference(part) {
 }
 
 function parseInheritedPart({ readMarkup, addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
-  master, defaultTextStyle }) {
+  master, defaultTextStyle, trackChanges }) {
   const document = readMarkup(record.partPath);
   const partRoot = root(document);
   const commonSlide = firstChild(partRoot, 'cSld');
@@ -493,8 +509,10 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
   const defaults = firstChild(partRoot, 'txStyles');
   const placeholders = textStylesByPart ? new Map() : undefined;
   if (placeholders) textStylesByPart.set(record.partPath, { defaults, placeholders });
+  const creationId = trackChanges ? readPptxSlideCreationId(commonSlide) : undefined;
   return Object.freeze({
     ...record,
+    ...(creationId !== undefined ? { creationId } : {}),
     ...(theme ? { theme } : {}),
     themeSource: slideThemeSource(relationships, partRoot, readMarkup, baseTheme?.partPath),
     name: attribute(commonSlide, 'name') ?? ({
@@ -630,6 +648,7 @@ function parseLegacyComments(entries, readMarkup, slideRecord, profile, commentA
         authorInitials: author?.initials,
         authorUserId: author?.userId,
         authorProviderId: author?.providerId,
+        threading: readPptxLegacyThread(comment),
         createdAt: attribute(comment, 'dt'),
         text,
         position: position ? Object.freeze({ x: number(attribute(position, 'x'), 0), y: number(attribute(position, 'y'), 0) }) : undefined,
@@ -743,7 +762,13 @@ function parseShowProperties(show) {
 
 function parsePrintProperties(element) {
   const defaults = DEFAULT_PPTX_PRINT_PROPERTIES;
+  const list = firstChildInNamespace(element, 'extLst', element.name.namespaceUri);
+  const slot = elementChildrenInNamespace(list, 'ext', element.name.namespaceUri)
+    .find(item => getOoxmlAttribute(item, '', 'uri') === PPTX_HANDOUT_EXTENSION);
+  const order = firstChildInNamespace(slot, 'order', PPTX_HANDOUT_EXTENSION);
+  const handoutOrder = order && getOoxmlAttribute(order, '', 'val');
   return Object.freeze({
+    ...(handoutOrder === 'row' || handoutOrder === 'column' ? { handoutOrder } : {}),
     printWhat: attribute(element, 'prnWhat') ?? defaults.printWhat,
     colorMode: attribute(element, 'clrMode') ?? defaults.colorMode,
     frameSlides: boolean(attribute(element, 'frameSlides'), defaults.frameSlides),

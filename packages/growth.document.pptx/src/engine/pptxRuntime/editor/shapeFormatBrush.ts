@@ -10,7 +10,7 @@ import { firstChild } from '../presentation/editorXmlSupport.js';
 import { prepareClipboardGraph } from './clipboardPaste.js';
 import { copyNamespaces, directShapes, remapRelationshipAttributes } from './shapeClipboard.js';
 
-const replacements = new Set(['fill', 'line', 'effects', 'pictureFill', 'drawing3dMarkup']);
+const replacements = new Set(['resetFill', 'resetLine', 'resetTheme', 'fill', 'line', 'effects', 'pictureFill', 'drawing3dMarkup']);
 const brushTargets = new Set(['shape', 'connector', 'group', 'image', 'video', 'audio']);
 
 export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFragment) {
@@ -118,7 +118,7 @@ function replaceDrawing(elements, id, appearance, metadata = false) {
   return changed ? Object.freeze(next) : elements;
 }
 
-function templateAppearance(ast, sources) {
+export function templateAppearance(ast, sources) {
   const shape = (parts, reference) => reference && findDrawing(parts.find(part => part.partPath === reference.partPath)?.elements,
     reference.shapeId);
   const layout = shape(ast.presentation.layouts, sources?.layout);

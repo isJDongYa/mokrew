@@ -16,7 +16,6 @@ import {
   applyPptxImageCropEdit,
   applyPptxImageFillModeEdit,
   applyPptxMediaBookmarksEdit,
-  applyPptxMediaPlaybackEdit,
   applyPptxMediaTrimEdit,
   applyPptxNotesTextEdit,
   applyPptxShapeActionEdit,
@@ -43,6 +42,8 @@ import { writePptxTiming } from './timing.js';
 import { writePptxSlideTransition } from './slideTransition.js';
 import { writePptxTextBody, writeTextRelationships } from './textBody.js';
 import { materializePptxRetiredIdentities } from './identityMarkup.js';
+import { writePptxCustomXml } from './customXml.js';
+import { writePptxExtendedProperties } from './extendedProperties.js';
 import { writePptxCustomProperties } from './customProperties.js';
 import { writePptxShapePictureFill, writePptxSlideBackground } from './shapePictureFill.js';
 import { discardUnreferencedPptxAssets, writePptxMediaInsertion, writePptxMediaResources } from './mediaResources.js';
@@ -50,6 +51,7 @@ import { writePptxGroupCopy } from './duplicateShape.js';
 import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './deletedShape.js';
 import { writePptxMergedShapeGeometry } from './mergeShapes.js';
 import { writePptxModernComments } from './modernComments.js';
+import { writePptxModelCamera } from './modelCamera.js';
 import { writePptxPrintProperties } from './printProperties.js';
 import { writePptxSlideFrames, writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset, writePptxThemeDesign } from './slideDesign.js';
@@ -144,10 +146,15 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation);
   writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
   writePptxCustomProperties(entries, ast);
+  writePptxExtendedProperties(entries, ast);
+  writePptxCustomXml(entries,ast.customXmlEdits,ast.presentation.conformance);
   materializePptxRetiredIdentities(entries, ast.retiredIdentities);
   discardUnreferencedPptxAssets(entries, copiedAssets);
   discardUnreferencedPptxAssets(entries, retiredTransitionParts, { cleanupUnusedDefaults: true });
   retainPptxCompatibilityBranches(sourceEntries, entries);
+  if (ast.packageIdentity) {
+    updateOoxmlContentTypes(entries,{overrides:{[ast.presentation.partPath]:ast.packageIdentity.contentType}});
+  }
   if (ast.signatureRemoval) removeOoxmlDigitalSignatures(entries);
   return entries;
 }
@@ -260,7 +267,7 @@ function materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionPa
     kind: 'presentation.setSlideMasterShapes', slideId: slide.id, showMasterShapes: slide.showMasterShapes,
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('layout')) applyPptxSlideStructureEdit(entries, {
-    kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout.partPath,
+    kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout.partPath, resetColorMap:fields.has('colorMap'),
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
     kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
@@ -282,7 +289,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
   if (fields.has('nativeTextBody')) {
     const body = ast.textBodiesBySlide[slide.id].boxes[element.id];
     writePptxTextBody(entries, slide.id, element.id, body.syntax, ast.textPictureAssets,
-      fields.has('mathFallback') ? body.mathFallback : undefined, ast.textLinks?.[slide.id]);
+      fields.has('mathFallback') ? body.mathFallback : undefined, ast.textLinks?.[slide.id], fields.has('wrapMathShape'));
   }
   if (fields.has('textBody')) applyPptxShapeTextEdit(entries, {
     kind: 'presentation.setShapeText', slideId: slide.id, shapeId: element.id,
@@ -318,14 +325,21 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
     bounds: element.bounds, rotation: element.rotation,
     flipHorizontal: element.flipHorizontal, flipVertical: element.flipVertical,
   }, { validateLocks: false });
-  if (fields.has('geometryAdjustments') || fields.has('geometryPathPoints')) {
+  if (fields.has('geometryPreset') || fields.has('geometryAdjustments') || fields.has('geometryPathPoints')) {
     writePptxShapeGeometry(entries, slide.id, element.id, element.geometry,
-      fields.has('geometryAdjustments'), fields.has('geometryPathPoints'));
+      fields.has('geometryAdjustments'), fields.has('geometryPathPoints'), fields.has('geometryPreset'));
   }
+  if (fields.has('modelCamera')) writePptxModelCamera(entries,slide.id,element.id,
+    slide.models3d.find(model=>model.drawingId===element.id));
   if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, direct.drawing3dMarkup);
   if (fields.has('diagramMarkup') && direct.diagramMarkup) writePptxDiagram(entries, slide.id, element.id, direct.diagramMarkup, direct.diagramChangedSlots);
+  for (const reset of ['theme','fill','line']) {
+    if (!fields.has('reset'+reset[0].toUpperCase()+reset.slice(1)) || fields.has(reset)
+        || reset === 'fill' && fields.has('pictureFill')) continue;
+    applyPptxShapeStyleEdit(entries, { kind:'presentation.setShapeStyle',slideId:slide.id,shapeId:element.id,reset });
+  }
   if (fields.has('pictureFill') && element.fill?.kind === 'image') {
-    writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath]);
+    writePptxShapePictureFill(entries, slide.id, element.id, element.fill, ast.pictureFillAssets?.[element.fill.partPath], fields);
   } else if (fields.has('fill')) applyPptxShapeStyleEdit(entries, {
     kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, fill: direct.fill,
   });
@@ -339,19 +353,17 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
     kind: 'presentation.setImageCrop', slideId: slide.id, shapeId: element.id, crop: element.crop,
   });
   if (fields.has('fillMode')) applyPptxImageFillModeEdit(entries, {
-    kind: 'presentation.setImageFillMode', slideId: slide.id, shapeId: element.id, fillMode: element.fillMode,
+    kind: 'presentation.setImageFillMode', slideId: slide.id, shapeId: element.id, fillMode: element.fillMode, tile: element.tile,
   });
   if (fields.has('pictureEffectMarkup')) writePptxPictureEffects(entries, slide.id, element.id, element.pictureEffectMarkup);
-  if (fields.has('mediaTrim')) applyPptxMediaTrimEdit(entries, {
-    kind: 'presentation.setMediaTrim', slideId: slide.id, shapeId: element.id, trim: element.mediaTrim ?? null,
+  if (fields.has('mediaTrim') || fields.has('mediaFade')) applyPptxMediaTrimEdit(entries, {
+    kind: 'presentation.setMediaTrim', slideId: slide.id, shapeId: element.id,
+    ...(fields.has('mediaTrim') ? { trim: element.mediaTrim ?? null } : {}),
+    ...(fields.has('mediaFade') ? { fade: element.mediaFade ?? null } : {}),
   });
   if (fields.has('mediaBookmarks')) applyPptxMediaBookmarksEdit(entries, {
     kind: 'presentation.setMediaBookmarks', slideId: slide.id, shapeId: element.id,
     bookmarks: element.mediaBookmarks ?? [],
-  });
-  if (fields.has('playback')) applyPptxMediaPlaybackEdit(entries, {
-    kind: 'presentation.setMediaPlayback', slideId: slide.id, shapeId: element.id,
-    playback: element.playback ?? null,
   });
 }
 
@@ -390,7 +402,9 @@ function materializePresentationProperties(entries, ast, dirtyNodeIds) {
   const viewPropertiesId = 'pptx:presentation:view-properties';
   if (dirtyNodeIds.has(viewPropertiesId)) applyPptxViewPropertiesEdit(entries, {
     kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
-  }, { writeGuides: ast.dirtyFields?.[viewPropertiesId]?.includes('guides') ?? true, enforceGuideLocks: false });
+  }, { writeGuides: ast.dirtyFields?.[viewPropertiesId]?.includes('guides') ?? true, enforceGuideLocks: false,
+    writeViewport: ast.dirtyFields?.[viewPropertiesId]?.includes('slideViewport') ?? false,
+    writeSplitters: ast.dirtyFields?.[viewPropertiesId]?.includes('normalView') ?? false });
   if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
     writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE]);
   }

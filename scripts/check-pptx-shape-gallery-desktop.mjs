@@ -80,10 +80,12 @@ export async function checkPptxShapeGalleryDesktop(context) {
       id: tile.dataset.slideShapePreset, paths: tile.querySelectorAll('svg path[d]').length, disabled: tile.disabled,
     })),
   }))`);
-  assert.deepEqual(catalog.map(group => group.label), ['基本形状', '箭头', '星形', '自由路径', '连接线']);
-  assert.ok(catalog.flatMap(group => group.tiles).every(tile => tile.paths > 0));
-  assert.deepEqual(catalog.flatMap(group => group.tiles).filter(tile => tile.disabled).map(tile => tile.id),
-    ['parallelogram', 'leftRightArrow', 'star8']);
+  assert.deepEqual(catalog.map(group => group.label), ['基本形状', '箭头', '星形', '自由路径', '连接线', '线条与括号',
+    '矩形与边框', '符号与立体形状', '标注', '旗帜与卷轴', '流程图', '动作按钮']);
+  const tiles = catalog.flatMap(group => group.tiles);
+  assert.equal(tiles.length, 189, '187 DrawingML presets and two freeform tools');
+  assert.equal(new Set(tiles.map(tile => tile.id)).size, 189);
+  assert.ok(tiles.every(tile => tile.paths > 0 && !tile.disabled));
   const rect = await box(gallery + ' ' + preset('roundRect'));
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
   await until(() => evaluate(`Array.from(document.querySelectorAll('[role=tooltip]')).some(node => node.textContent === '圆角矩形')`),
@@ -94,13 +96,13 @@ export async function checkPptxShapeGalleryDesktop(context) {
   await key('ArrowRight', 39);
   assert.equal(await evaluate('document.activeElement.dataset.slideShapePreset'), 'roundRect');
   const clean = await status();
-  await clickAt(gallery + ' ' + preset('parallelogram'));
-  assert.equal((await status()).revision, clean.revision);
-  assert.equal(await evaluate(`Boolean(${ui(gallery)} && !${ui(tools)})`), true);
-  await select('hexagon');
-  await cancel();
-  await absent(tools);
-  assert.equal((await status()).revision, clean.revision);
+  for (const id of ['parallelogram', 'hexagon', 'upArrow', 'actionButtonMovie']) {
+    if (id !== 'parallelogram') await showGallery();
+    await select(id);
+    await cancel();
+    await absent(tools);
+    assert.equal((await status()).revision, clean.revision);
+  }
 
   await showGallery();
   assert.deepEqual(await recentUse(), []);
@@ -163,6 +165,6 @@ export async function checkPptxShapeGalleryDesktop(context) {
       objects: objects.map(item => ({ id: item.id, preset: item.geometry.preset, bounds: item.bounds })),
     }, null, 2) + '\n');
   }
-  passed('PPTX-060 categorized geometry icons, tooltips, disabled entries, usage history, edge placement and native drawings');
+  passed('PPTX-060 categorized geometry icons, tooltips, 187 enabled presets, usage history, edge placement and native drawings');
   await toggleMax(false);
 }

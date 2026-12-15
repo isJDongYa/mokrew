@@ -1,8 +1,10 @@
+import { visualPositions, shapedClusters } from './shapedText.js';
 import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
 import { createRequire } from 'node:module';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { drawMath, layoutMath } from './mathLayout.js';
 import { effectivePptxRun } from '../ast/textCascade.js';
+import { effectivePptxBodyProperties } from '../ast/textBody.js';
 import { pptxGraphemes as graphemes } from '../ast/textBoundaries.js';
 import { coversText } from './fontCoverage.js';
 import type { PageFonts } from './pageFonts.js';
@@ -30,10 +32,10 @@ export type Props = Readonly<Record<string, any>>;
 export type Point = { x: number; y: number };
 export type Frame = { x: number; y: number; width: number; height: number };
 export type LayoutPage = { frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
-type Piece = { math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
+type Piece = { pictureBullet?:string; math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
   shift: number; tracking: number; kerning: 'none' | 'normal' | 'auto'; index: number; gap?: number;
   ascent: number; descent: number; rtl: boolean; underline: boolean; strike: boolean };
-type Line = { column: number; prefix?: Piece; indent: number; pieces: Piece[]; x: number; y: number; height: number; width: number; ascent: number; paragraph: number; rtl: boolean };
+type Line = { fontAlignment?:string; natural:number; column: number; prefix?: Piece; indent: number; pieces: Piece[]; x: number; y: number; height: number; width: number; ascent: number; paragraph: number; rtl: boolean };
 type Glyph = { start: number; end: number; polygon: Point[]; visible: Point[]; clipped: boolean };
 const spacing = (spec: Props | undefined, base: number, fallback: number) =>
   !spec ? fallback : spec.kind === 'points' ? spec.value : spec.value * base / 100;
@@ -116,7 +118,7 @@ function marker(para: Props, counters: Map<number, { type: string; value: number
   for (const n of counters.keys()) if (n > level) counters.delete(n);
   if (bullet?.kind !== 'number') {
     counters.delete(level);
-    if (bullet?.kind === 'picture') limitations.add('picture-bullet');
+    if (bullet?.kind === 'picture' && !bullet.resourceId) limitations.add('picture-bullet');
     return bullet?.kind === 'character' ? String(bullet.character) : '';
   }
   const type = bullet.type ?? '', last = counters.get(level);
@@ -134,11 +136,12 @@ function marker(para: Props, counters: Map<number, { type: string; value: number
 
 // Measurements are in typographic points, independent of output resolution.
 // Emit page coordinates at the last step, after the shape/group transforms.
-export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props) {
+export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props,
+  paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
   const { GlobalFonts } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
-  const p = body.properties ?? {};
-  const top = cell?.marginTop ?? p.topInset ?? 3.6, bottom = cell?.marginBottom ?? p.bottomInset ?? 3.6;
-  const left = cell?.marginLeft ?? p.leftInset ?? 7.2, right = cell?.marginRight ?? p.rightInset ?? 7.2;
+  const p: Props = effectivePptxBodyProperties(body.properties);
+  const top = cell?.marginTop ?? p.topInset, bottom = cell?.marginBottom ?? p.bottomInset;
+  const left = cell?.marginLeft ?? p.leftInset, right = cell?.marginRight ?? p.rightInset;
   const vertical = cell?.vertical ?? p.vertical;
   const turned = vertical && vertical !== 'horizontal';
   const initialScale = Math.max(0.01, Math.min(1, (p.fontScale ?? 100) / 100));
@@ -262,10 +265,12 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
       const sampleStyle = styleFor(para.runs?.[0] ?? {});
       const sample = measure(sampleStyle, 'M', offset);
       const label = marker(para, counters, limitations);
-      let prefix = label ? measure(sampleStyle, label, offset) : undefined;
-      if (para.rightToLeft || complex.test(para.text)) limitations.add('bidi-selection');
-      const margin = para.marginLeft ?? 0, endMargin = para.marginRight ?? 0;
-      const indent = margin + (para.indent ?? 0);
+      const markerStyle=para.bulletFont?{...sampleStyle,fontRoles:undefined,fontFamily:para.bulletFont}:sampleStyle;
+      const pictureBullet = para.bullet?.kind === 'picture' && para.bullet.resourceId;
+      let prefix: Piece | undefined = pictureBullet ? {...sample, pictureBullet, text:'', width:sample.size*.8}
+        : label ? measure(markerStyle, label, offset) : undefined;
+      const margin = para.marginLeft ?? (prefix ? 20 + 18*(para.level ?? 0) : 0), endMargin = para.marginRight ?? 0;
+      const indent = margin + (para.indent ?? (prefix ? -Math.min(20, margin) : 0));
       const textStart = prefix ? Math.max(margin, indent + prefix.width + sample.size * 0.25) : margin;
       let startX = prefix ? textStart : indent;
       let used = 0, pieces: Piece[] = [];
@@ -288,7 +293,10 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
           }
         } else if (!['left', 'center', 'right', 'justify', 'distributed'].includes(para.alignment ?? 'left')) limitations.add('justification');
         const x = startX + (para.alignment === 'right' ? space : para.alignment === 'center' ? space / 2 : 0);
-        lines.push({ pieces, x, y: cursor, height: lineHeight, width: used, ascent, paragraph, rtl: !!para.rightToLeft,
+        // Line spacing reduces the distance to the following baseline.
+        // The glyphs on the last line of each column still need their full
+        // ascent and descent when fitting text and computing overflow.
+        lines.push({ pieces, fontAlignment:para.fontAlignment, natural, x, y: cursor, height: Math.max(natural, lineHeight), width: used, ascent, paragraph, rtl: !!para.rightToLeft,
           prefix, indent: indent + x - startX, column: 0 });
         // Hanging punctuation retains its glyph box and hit area but may
         // extend outside the text margin without forcing the whole title to shrink.
@@ -433,14 +441,23 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
       ctx.fillStyle = line.prefix.color;
       ctx.letterSpacing = line.prefix.tracking + 'px';
       ctx.direction = 'ltr';
-      ctx.fillText(line.prefix.text, line.indent, baseline);
+      if (line.prefix.pictureBullet) {
+        if (paintBullet) paintBullet(line.prefix.pictureBullet,line.indent,baseline-line.prefix.width,line.prefix.width);
+        else limitations.add('picture-bullet');
+      } else ctx.fillText(line.prefix.text, line.indent, baseline);
     }
-    for (const piece of line.pieces) {
-      if (line.rtl) x -= piece.width + (piece.gap ?? 0);
+    const mixed=line.rtl||line.pieces.some(piece=>piece.rtl);
+    const positions=mixed?visualPositions(ctx,line):undefined;
+    if(mixed&&!positions)limitations.add('bidi-selection');
+    for (const [pieceIndex,piece] of line.pieces.entries()) {
+      if(positions)x=positions[pieceIndex]!;
+      else if (line.rtl) x -= piece.width + (piece.gap ?? 0);
       const lastRange = fontRanges.at(-1);
-      if (lastRange && lastRange.font === piece.index && lastRange.end === piece.start) lastRange.end = piece.end;
+      if (lastRange && lastRange.font === piece.index && lastRange.direction === (piece.rtl?'rtl':'ltr') && lastRange.end === piece.start) lastRange.end = piece.end;
       else fontRanges.push({ start: piece.start, end: piece.end, font: piece.index, direction:piece.rtl ? 'rtl' : 'ltr' });
-      const pen = baseline - piece.shift;
+      const gap=line.natural-piece.ascent-piece.descent;
+      const aligned=line.fontAlignment==='t'?0:line.fontAlignment==='ctr'?gap/2:line.fontAlignment==='b'?gap:undefined;
+      const pen = (aligned===undefined?baseline:y+piece.ascent+aligned)-piece.shift;
       if (piece.text === '\t' && tabs.length < 32) {
         const [start, end] = toPage({ x, y: pen, width: piece.width, height: 0 });
         tabs.push({ offset: piece.start, start: start!, end: end! });
@@ -455,6 +472,8 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
           drawMath(ctx,piece.math,x,pen);
           equations.push({ id:piece.mathId, start:piece.start, end:piece.end,
             baseline:toPage({x,y:pen,width:piece.width,height:0}).slice(0,2),
+            glyphs:piece.math.text.map(atom=>({role:atom.role??'body',
+              polygon:toPage({x:x+atom.x,y:pen+atom.y-atom.ascent,width:atom.advance,height:atom.ascent+atom.descent})})),
             rules:piece.math.rules.map(rule=>({kind:rule.kind,polygon:toPage({...rule,x:x+rule.x,y:pen+rule.y})})) });
         } else if (upright && eastAsian.test(piece.text)) {
           ctx.save();
@@ -470,7 +489,9 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
       // than the complete shaped run. In that case partition the measured
       // advance by grapheme weights, retaining monotonic selection edges.
       const clusters = piece.math ? [{segment:piece.text,index:0}] : [...graphemes.segment(piece.text)];
-      const edges = clusters.map(({segment,index}) => index+segment.length === piece.text.length
+      const actual=(mixed||fonts[piece.index]?.reason==='missing-font-resource')&&!piece.math?shapedClusters(ctx,piece):undefined;
+      if(mixed&&!actual&&!piece.math&&piece.width>0)limitations.add('bidi-selection');
+      const edges = actual?[]:clusters.map(({segment,index}) => index+segment.length === piece.text.length
         ? piece.width : ctx.measureText(piece.text.slice(0,index+segment.length)).width);
       if (piece.width > 0 && edges.some((value,i)=>value <= (edges[i-1] ?? 0))) {
         const weights = clusters.map(({segment})=>Math.max(0.01,ctx.measureText(segment).width));
@@ -480,11 +501,13 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
         limitations.add('estimated-cluster-advances');
       }
       let last = 0;
-      for (const [i,{segment,index}] of clusters.entries()) {
-        const end = index + segment.length;
-        const right = edges[i]!;
-        const gx = x + (piece.rtl ? piece.width - right : last);
-        const box = { x: gx, y: pen - piece.ascent, width: Math.max(0, right - last), height: piece.ascent + piece.descent };
+      for (let i=0;i<(actual?.length??clusters.length);i++) {
+        const atom=actual?.[i],cluster=clusters[i]!;
+        const index=atom?.index??cluster.index;
+        const end=atom?.end??(index+cluster.segment.length);
+        const right=edges[i]??last;
+        const gx=x+(atom?.left??(piece.rtl?piece.width-right:last));
+        const box = { x: gx, y: pen - piece.ascent, width: atom?.width??Math.max(0,right-last), height: piece.ascent + piece.descent };
         const polygon = toPage(box);
         // Intersect in the shared, unrounded local coordinate system. An
         // EMU-rounded rotated edge can otherwise cut off part of a glyph that
@@ -496,7 +519,8 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
         const clipped = rightEdge-leftEdge < box.width-1e-8 || bottomEdge-topEdge < box.height-1e-8;
         const visible = !clipped ? polygon : rightEdge<=leftEdge || bottomEdge<=topEdge ? [] :
           toPage({x:leftEdge,y:topEdge,width:rightEdge-leftEdge,height:bottomEdge-topEdge});
-        glyphs.push({ start: piece.start + index, end: piece.start + end, polygon, visible, clipped });
+        glyphs.push({ start: piece.start + index, end: piece.start + end, polygon, visible, clipped,
+          ...(atom?{glyphIds:atom.glyphIds,family:atom.family}:{}) });
         last = right;
       }
       if (!line.rtl) x += piece.width + (piece.gap ?? 0);

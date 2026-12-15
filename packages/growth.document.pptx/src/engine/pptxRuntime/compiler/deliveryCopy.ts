@@ -63,7 +63,7 @@ function stripNodes(entries: Archive, part: string, ids: Set<string>, fields = n
 }
 
 export function writeDeliveryCopy(entries: Archive, policy: DeliveryPolicy) {
-  const model = parseOoxmlPackageModel(entries);
+  const model = parseOoxmlPackageModel(entries, { allowUnnamedCustomProperties: true, packIri: true });
   const { relationshipSets, contentTypes } = model;
   const propertyParts: { core?: string; extended?: string } = model.propertyParts;
   const removed = new Set<string>(), assets = new Set<string>();

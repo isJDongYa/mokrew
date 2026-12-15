@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { unzipSync } from 'fflate';
+import { unzipSync, strFromU8, strToU8, zipSync } from 'fflate';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { switchDesktopTheme } from './check-pptx-visual-theme-desktop.mjs';
 
 const briefing = 'pptx-01-operations-briefing.pptx';
@@ -75,6 +76,7 @@ function driver(context) {
     }
     await until(() => evaluate('Boolean(' + ui(ribbon) + ' && ' + ui(pane + ' [data-slide-id][draggable="true"]') + ')'),
       'show the live editable thumbnail navigator');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   }
   async function drag(source, use) {
     await evaluate(ui(source) + '.scrollIntoView({ block: "nearest" })');
@@ -259,6 +261,117 @@ export async function checkPptxThumbnailMoveDesktop(context) {
   }
   passed('PPTX-004', 'PPTX-005', 'PPTX-UI-011');
   await toggleMax(false);
+}
+
+const sectionActions = ['重命名分节','删除分节','删除分节和幻灯片','删除所有分节','分节上移','分节下移','全部折叠','全部展开'];
+const enabled = (i,key) => !(i === 0 && [37,40].includes(key) || i === 2 && key === 41);
+const cases = [0,1,2].flatMap(i => [36,37,38,39,40,41].filter(key=>enabled(i,key))
+  .map(key=>({i,key,file:'PPTX-15-R'+key+'-'+(i+1)+'.pptx'})));
+
+export function preparePptxSectionMenuCopies(project) {
+  for (const {file} of cases) copyFileSync(join(project,organized),join(project,file));
+}
+
+export async function checkPptxSectionContextDesktop(context) {
+  const { evaluate,hit,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,ui,until,valueOf }=context;
+  const {status,read,key:press,click,edit,command}=driver(context);
+  await resize(1280,900);
+  const dialog = 'dialog.office-section-dialog[open]';
+  const records=[];
+  for(const {i,key,file} of cases) {
+    await openOffice(file,canvas);
+    await edit();
+    const original=await read(), initial=await status(), sections=roster(original), pages=ids(original);
+    assert.deepEqual(sections.map(s=>s[0]),['Intake','Calibration','Review']);
+    const target=section(original.sections[i].id);
+    const extension = name => Buffer.from(unzipSync(readFileSync(join(project,name)))['ppt/presentation.xml'])
+      .toString().match(/<p:ext uri="[^"]+"><qa:record [^>]+\/><\/p:ext>/u)?.[0];
+    const retained = extension(file);
+    assert.ok(retained?.includes('id="paper-copy"'));
+    const action = code => item(sectionActions[code-36]);
+    const choose=async code => {
+      await click(target,{button:'right'});
+      await until(()=>evaluate('Boolean('+ui(action(code))+')'),'section menu for '+file);
+      for(let k=36;k<=43;k++) assert.equal(await evaluate(ui(action(k))+'?.disabled'),!enabled(i,k),'availability '+k+' at '+i);
+      await hit('choose '+code,action(code));
+    };
+    const inspect = async (expected,order,label) => {
+      await until(async()=>{
+        const doc=await read();
+        return JSON.stringify(roster(doc))===JSON.stringify(expected) && JSON.stringify(ids(doc))===JSON.stringify(order);
+      },file+' '+label).catch(async error=>{throw new Error(JSON.stringify({expected,actual:roster(await read()),order,actualOrder:ids(await read())}),{cause:error})});
+    };
+    const expected=structuredClone(sections);
+    let order=pages;
+    if(key===36){
+      const visible = '.document-body .slide-surface[data-document-page]';
+      const active = pages[i * 2 + 1];
+      await click(row(active));
+      await until(() => evaluate(ui(visible)+'?.dataset.slideId === '+JSON.stringify(active)), 'navigate before folding');
+      const expanded = yes=>evaluate('Array.from(document.querySelectorAll('+JSON.stringify(pane+' [data-slide-section]')+'),h=>[h.ariaExpanded,h.nextElementSibling.hidden,h.querySelector(".office-section-count").textContent])')
+        .then(all=>assert.deepEqual(all,Array(3).fill([String(yes),!yes,'2'])));
+      for(const action of [42,43]) {
+        await choose(action);
+        await expanded(action === 43);
+        assert.equal(await evaluate(ui(visible)+'.dataset.slideId'), active);
+      }
+      assert.equal((await status()).revision,initial.revision);
+      await choose(36);
+      const name=dialog+' input', accept=dialog+' button[aria-label="确定"]';
+      await until(()=>evaluate('Boolean('+ui(name)+')'),'open rename');
+      assert.deepEqual(await evaluate('['+ui(name)+'.selectionStart,'+ui(name)+'.selectionEnd]'),[0,sections[i][0].length]);
+      for(const invalid of ['   ',sections[(i+1)%3][0].toUpperCase()]){
+        await valueOf(name,invalid);
+        await evaluate(ui(name)+'.dispatchEvent(new Event("input",{bubbles:true}))');
+        assert.ok(await evaluate(ui(accept)+'.disabled'));
+      }
+      await press('Escape',27);
+      await until(()=>evaluate('document.activeElement === '+ui(target)),'restore section focus');
+      assert.equal((await status()).revision,initial.revision);
+      await choose(36);
+      expected[i][0]='Station '+(i+1);
+      await valueOf(name,expected[i][0]);
+      await evaluate(ui(name)+'.dispatchEvent(new Event("input",{bubbles:true}))');
+      await hit('set the new section name',accept+':not(:disabled)');
+    }else if(key===37) {
+      expected[i-1][1].push(...expected[i][1]);
+      expected.splice(i,1);
+      await choose(key);
+    }else if(key===38){
+      await choose(key);
+      assert.ok(await evaluate(ui(dialog+' p')+'.textContent.includes("2 张")'));
+      await hit('cancel deleting slides',dialog+' button[aria-label="取消"]');
+      assert.equal((await status()).revision,initial.revision);
+      await inspect(sections,pages,'cancel');
+      await choose(key);
+      await hit('confirm both slides',dialog+' button[aria-label="确认删除"]');
+      expected.splice(i,1);
+      order=expected.flatMap(s=>s[1]);
+    }else if(key===39){
+      expected.length=0;
+      await choose(key);
+    }else {
+      const other=i+(key===40?-1:1);
+      [expected[i],expected[other]]=[expected[other],expected[i]];
+      order=expected.flatMap(s=>s[1]);
+      await choose(key);
+    }
+    await inspect(expected,order,'execute');
+    assert.equal((await status()).cursor,initial.cursor+1,'one native history step');
+    await command('撤销');await inspect(sections,pages,'undo');
+    await command('重做');await inspect(expected,order,'redo');
+    await saveDocument();
+    await reopenSavedOffice(file,canvas);
+    await inspect(expected,order,'cold reopen');
+    assert.equal(extension(file),retained);
+    await edit();
+    assert.equal(await evaluate('document.querySelectorAll('+JSON.stringify(pane+' [data-slide-section]')+').length'), expected.length);
+    if(savedChecklistSamples) copyFileSync(join(project,file),join(savedChecklistSamples,file));
+    records.push({key:'U-R'+key,section:i+1,file,expected,order});
+    if(savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'section-menu.json'),JSON.stringify(records,null,2)+'\n');
+    passed('PPTX '+file);
+    await context.toggleMax(false);
+  }
 }
 
 export async function checkPptxThumbnailSectionsDesktop(context) {
@@ -741,6 +854,9 @@ export async function checkPptxThumbnailSorterDesktop(context) {
   })()`), 'show the native authored outline hierarchy from the minimal presentation');
   assert.deepEqual(levels.map(slide => slide.map(line => line.level)), [[0, 1, 2], [0, 1]]);
   assert.ok(levels[0][0].inset < levels[0][1].inset && levels[0][1].inset < levels[0][2].inset);
+  const titles = await evaluate('Array.from(document.querySelectorAll(".office-slide-outline [data-slide-id]"),e=>e.getAttribute("aria-label"))');
+  assert.equal(titles.length,2);
+  for (const [i,title] of titles.entries()) assert.ok(title && !levels[i].some(p=>title.includes(p.text)));
   const textLine = pane + ' .office-slide-outline [data-slide-outline-level="2"]';
   const words = await evaluate(`(() => {
     const node = ${ui(textLine)}.firstChild;
@@ -758,7 +874,7 @@ export async function checkPptxThumbnailSorterDesktop(context) {
   if (savedChecklistSamples) {
     copyFileSync(join(project, organized), join(savedChecklistSamples, 'pptx-sorter-reordered.pptx'));
     writeFileSync(join(savedChecklistSamples, 'pptx-sorter-proof.json'), JSON.stringify({
-      initial: ids(initial), expected, sections: expectedSections, zoom: '134%', active: first, marquee: [first, second], levels, selectedText,
+      initial: ids(initial), expected, sections: expectedSections, zoom: '134%', active: first, marquee: [first, second], titles, levels, selectedText,
     }, null, 2) + '\n');
   }
   passed('PPTX-011', 'PPTX-108 grid');
@@ -785,7 +901,7 @@ export async function checkPptxThumbnailMarkersDesktop(context) {
       const markers = [];
       if (page.hidden) markers.push('hidden');
       if (page.animations?.length) markers.push('animation');
-      if (page.transition) markers.push('transition');
+      if (page.transition && page.transition.type !== 'none') markers.push('transition');
       if (page.comments?.length || page.modernComments?.length) markers.push('comments');
       const thumbnail = row(page.id);
       const actual = await until(() => evaluate(`(() => {
@@ -1011,4 +1127,1168 @@ export async function checkPptxThumbnailCurrentDesktop(context) {
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'pptx-thumbnail-current-proof.json'),
     JSON.stringify({ dark, light, scrolled, editor: third, slideshow: fourth }, null, 2) + '\n');
   passed('PPTX-003');
+}
+// Native thumbnail commands share selection and undo history with the ribbon.
+const pictureDeck = 'pptx-56-native-background-picture-and-pattern.pptx';
+export const pptxThumbnailBackgroundFixtures = [pictureDeck, organized];
+
+async function thumbnailSession(context, file, summarize) {
+  const { evaluate, hit, openOffice, project, reopenSavedOffice, saveDocument, savedChecklistSamples, ui, until } = context;
+  const { status, read, key, click, checkSelection, edit, command } = driver(context);
+  await openOffice(file, canvas);
+  await edit();
+  const records = [];
+  const saved = savedChecklistSamples ?? project;
+  const select = async (...members) => {
+    for (const [i, id] of members.entries()) await click(row(id), { modifiers: i ? 4 : 0 });
+    await checkSelection(members, members.at(-1));
+  };
+  const right = async (id, single = true) => {
+    await click(row(id), { button: 'right' });
+    await until(() => evaluate('Boolean(' + ui(item('设置背景格式', menu)) + ')'), 'thumbnail menu for ' + id);
+    for (const label of ['新增节', '背景另存为图片']) {
+      assert.equal(await evaluate(ui(item(label, menu)) + '.disabled'), !single, label);
+    }
+  };
+  const choose = label => hit(label, item(label, menu) + ':not(:disabled)');
+  async function change(tag, act, verify, cold = true) {
+    const before = summarize(await read()), start = await status();
+    await act();
+    await until(async () => (await status()).cursor === start.cursor + 1, tag + ' one history entry')
+      .catch(async cause => { throw new Error(tag + ' ' + JSON.stringify({ start: start.cursor, status: await status(),
+        notice: await evaluate(ui('#notice') + '?.textContent'), picker: await evaluate('document.querySelector("dialog[open]")?.className') }), { cause }) });
+    const result = await read();
+    await verify(result);
+    const changed = summarize(result);
+    assert.notDeepEqual(before, changed);
+    const matches = async expected => JSON.stringify(summarize(await read())) === JSON.stringify(expected);
+    await command('撤销');
+    await until(() => matches(before), tag + ' undo');
+    await command('重做');
+    await until(() => matches(changed), tag + ' redo');
+    if (cold) {
+      await saveDocument();
+      await reopenSavedOffice(file, canvas);
+      assert.deepEqual(summarize(await read()), changed, tag + ' reopened');
+      if (savedChecklistSamples) copyFileSync(join(project, file), join(saved, tag + '.pptx'));
+      await edit();
+    } else {
+      await command('撤销');
+      await until(() => matches(before), tag + ' restore source');
+    }
+    records.push({ tag, changed, cold });
+    writeFileSync(join(saved, file + '.json'), JSON.stringify(records, null, 2) + '\n');
+    context.passed(tag);
+  }
+  return { status, read, key, click, checkSelection, select, right, choose, change, saved };
+}
+
+export async function checkPptxThumbnailBackgroundDesktop(context) {
+  const { call, evaluate, hit, project, resize, toggleMax, ui, until, valueOf } = context;
+  await resize(1450, 1020);
+  const alternate = join(project, 'thumbnail-background.png');
+  writeFileSync(alternate, unzipSync(readFileSync(join(project, pictureDeck)))['ppt/media/alternate-background.png']);
+  const backgrounds = deck => deck.slides.map(slide => [slide.id, slide.backgroundOrigin, slide.background.fill.kind,
+    slide.background.fill.color ?? null, slide.background.fill.mode ?? null, slide.background.fill.partPath ?? null]);
+  const work = await thumbnailSession(context, pictureDeck, backgrounds);
+  const source = await work.read();
+  const [a, b, c, d] = ids(source);
+  const initial = backgrounds(source);
+  const swap = async ids => {
+    await work.select(...ids);
+    await work.right(ids[0], ids.length === 1);
+    await work.choose('更换背景图片');
+    const picker = '.path-picker[open]';
+    const address = ui(picker + ' .path-picker-toolbar input');
+    await until(() => evaluate('Boolean(' + address + ')'), 'open native picture picker');
+    await evaluate('(() => {const field=' + address + '; field.value=' + JSON.stringify(project) + ';field.form.requestSubmit()})()');
+    await hit('pick the alternate fixture', picker + ' .path-picker-list[aria-busy="false"] .path-picker-row[data-path=' + JSON.stringify(alternate) + ']');
+    await hit('confirm the bitmap', picker + ' .path-picker-accept:not(:disabled)');
+    await until(() => evaluate('!' + ui(picker)), 'finish selecting alternate background');
+  };
+  await work.change('U-R30-single', () => swap([a]), deck => {
+    const after = backgrounds(deck);
+    assert.notEqual(after[0][5], initial[0][5]);
+    assert.deepEqual(after.slice(1), initial.slice(1));
+  });
+  await work.change('U-R30-multi', () => swap([b, d]), deck => {
+    const after = backgrounds(deck);
+    for (const page of [1, 3]) {
+      assert.equal(after[page][4], 'stretch');
+      assert.notEqual(after[page][5], initial[page][5]);
+    }
+    assert.deepEqual(after[2], initial[2]);
+  });
+  for (const members of [[a], [b, d]]) {
+    const tag = members.length === 1 ? 'U-R31-single' : 'U-R31-multi';
+    const before = backgrounds(await work.read());
+    await work.change(tag, async () => {
+      await work.select(...members);
+      await work.right(members[0], members.length === 1);
+      await work.choose('删除背景图片');
+    }, deck => {
+      for (const [index, slide] of deck.slides.entries()) {
+        if (!members.includes(slide.id)) assert.deepEqual(backgrounds(deck)[index], before[index]);
+        else {
+          assert.equal(slide.directBackground, undefined);
+          assert.notEqual(slide.backgroundOrigin, 'slide');
+          assert.ok(slide.background.fill.kind);
+        }
+      }
+    });
+  }
+  assert.deepEqual(backgrounds(await work.read())[3], initial[3]);
+  await work.select(c);
+  await work.right(c);
+  assert.equal(await evaluate(ui(item('删除背景图片', menu)) + '.disabled'), true);
+  await work.key('Escape', 27);
+  await toggleMax(false);
+  await checkThumbnailBackgroundScope(context, backgrounds);
+}
+async function checkThumbnailBackgroundScope(context, backgrounds) {
+  const { call, evaluate, hit, toggleMax, ui, until, valueOf } = context;
+  const work = await thumbnailSession(context, organized, backgrounds);
+  const doc = await work.read(), [first, second] = ids(doc);
+  assert.ok(doc.slides[0].elements.length >= 3);
+  for (const [scope, color] of [['current', '#38268B'], ['selected', '#239147'], ['all', '#ad3277']]) {
+    const before = backgrounds(await work.read());
+    await work.change('U-R33-' + scope, async () => {
+      const selected = scope === 'current' ? [first] : [first, second];
+      await work.select(...selected);
+      await work.right(first, selected.length === 1);
+      await work.choose('设置背景格式');
+      const panel = '.office-slide-background-picker';
+      const target = panel + ' input[aria-label="背景颜色"]';
+      await until(() => evaluate('Boolean(' + ui(target) + ')'), 'format selected slide backgrounds');
+      if (scope === 'selected') await valueOf(panel + ' select[aria-label="应用范围"]', scope);
+      await valueOf(target, color);
+      await evaluate(ui(target) + '.dispatchEvent(new Event("input",{bubbles:true}))');
+      await hit('apply selected scope', panel + ' button[aria-label="' + (scope === 'all' ? '全部应用' : '应用背景') + '"]');
+    }, deck => {
+      const untilIndex = scope === 'all' ? doc.slides.length : scope === 'current' ? 1 : 2;
+      for (const [i, page] of backgrounds(deck).entries()) {
+        if (i < untilIndex) assert.equal(page[3].toLowerCase(), color.toLowerCase());
+        else assert.deepEqual(page, before[i]);
+      }
+    });
+  }
+  await work.select(first);
+  const beforeExport = await work.status();
+  const output = join(work.saved, 'Slide 1-background.png');
+  await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: work.saved });
+  try {
+    await work.right(first);
+    await work.choose('背景另存为图片');
+    await until(() => existsSync(output), 'background image download');
+  } finally { await call('Page.setDownloadBehavior', { behavior: 'default' }) }
+  const image = await loadImage(readFileSync(output));
+  const ctx = createCanvas(image.width, image.height).getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+  assert.ok(image.width >= 720 && image.height >= 540);
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i] !== 173 || pixels[i+1] !== 50 || pixels[i+2] !== 119 || pixels[i+3] !== 255) {
+      throw new Error('Non-background pixel at ' + i/4);
+    }
+  }
+  assert.equal((await work.status()).revision, beforeExport.revision);
+  context.passed('U-R32', image.width + 'x' + image.height, '#AD3277', 'no ordinary shapes');
+  await toggleMax(false);
+}
+export async function checkPptxThumbnailActionsDesktop(context) {
+  const { hit, evaluate, resize, ui, until, valueOf } = context;
+  await resize(1450, 1020);
+  const contents = slide => [slide.notes?.text, slide.elements.map(e => [e.id, e.text ?? '', e.bounds])];
+  const summarize = deck => ({ sections: roster(deck), slides: deck.slides.map(slide =>
+    [slide.id, slide.layout.partPath, Boolean(slide.hidden), ...contents(slide)]) });
+  const work = await thumbnailSession(context, organized, summarize);
+  const initial = await work.read();
+  const [a, b, c, d, e, f] = ids(initial);
+  const invoke = async (members, caption) => {
+    await work.select(...members);
+    await work.right(members.at(-1), members.length === 1);
+    await work.choose(caption);
+  };
+  const slide = (deck, id) => deck.slides.find(item => item.id === id);
+  const original = id => slide(initial, id);
+  await work.change('U-R29', async () => {
+    await invoke([b], '新增节');
+    const dialog = 'dialog.office-section-dialog[open]';
+    const name = dialog + ' input';
+    await until(() => evaluate('Boolean(' + ui(name) + ')'), 'show the new section form');
+    await valueOf(name, 'Dispatch');
+    await evaluate(ui(name) + '.dispatchEvent(new Event("input",{bubbles:true}))');
+    await hit('name new section', dialog + ' button[aria-label="确定"]:not(:disabled)');
+  }, deck => {
+    assert.deepEqual(ids(deck), ids(initial));
+    assert.deepEqual(roster(deck), [['Intake', [a]], ['Dispatch', [b]], ...roster(initial).slice(1)]);
+  });
+  for (const members of [[a], [b, c]]) {
+    await work.change('U-R35-' + members.length, () => invoke(members, '重设幻灯片'), deck => {
+      for (const id of members) {
+        const current = slide(deck, id);
+        const title = current.elements[0];
+        const layout = deck.layouts.find(entry => entry.partPath === current.layout.partPath);
+        const target = layout.effectiveElements.find(e => e.placeholder?.type === 'title');
+        assert.deepEqual(title.bounds, target.bounds);
+        assert.notDeepEqual(title.bounds, original(id).elements[0].bounds);
+        assert.equal(title.text, original(id).elements[0].text);
+        assert.deepEqual(contents(current)[1].slice(1), contents(original(id))[1].slice(1));
+      }
+      assert.deepEqual(contents(slide(deck, d)), contents(original(d)));
+    });
+    const path = initial.layouts.find(layout => layout.type === 'obj').partPath;
+    await work.change('U-R34-' + members.length, async () => {
+      await invoke(members, '版式');
+      await hit('apply content layout', picker + ' [data-layout-part=' + JSON.stringify(path) + ']');
+    }, deck => {
+      for (const id of members) {
+        assert.equal(slide(deck, id).layout.partPath, path);
+        const nonPlaceholders = page => page.elements.filter(e => !e.placeholder).map(e => [e.id, e.bounds, e.text]);
+        assert.deepEqual(nonPlaceholders(slide(deck, id)), nonPlaceholders(original(id)));
+        const added = slide(deck, id).elements.filter(e => !original(id).elements.some(o => o.id === e.id));
+        assert.ok(added.every(e => e.placeholder));
+      }
+      assert.equal(slide(deck, d).layout.partPath, original(d).layout.partPath);
+    });
+  }
+  for (const members of [[a], [b, c]]) {
+    const before = await work.read();
+    const pos = ids(before).indexOf(members.at(-1)) + 1;
+    await work.change('U-R25-' + members.length, () => invoke(members, '新建幻灯片'), async deck => {
+      const inserted = deck.slides[pos];
+      assert.equal(deck.slides.length, before.slides.length + 1);
+      assert.deepEqual(ids(deck).filter(id => id !== inserted.id), ids(before));
+      assert.equal(inserted.layout.partPath, before.slides[pos - 1].layout.partPath);
+      const group = deck.sections.find(section => section.slideIds.includes(members.at(-1)));
+      assert.ok(group.slideIds.includes(inserted.id));
+      await work.checkSelection([inserted.id], inserted.id);
+    });
+  }
+
+  for (const members of [[a], [b, c]]) {
+    const before = await work.read(), pos = ids(before).indexOf(members.at(-1)) + 1;
+    await work.change('U-R26-' + members.length, () => invoke(members, members.length === 1 ? '复制幻灯片' : '复制所选幻灯片'),
+      async deck => {
+        const copies = deck.slides.slice(pos, pos + members.length);
+        assert.deepEqual(ids(deck).filter(id => ids(before).includes(id)), ids(before));
+        assert.equal(deck.slides.length, before.slides.length + members.length);
+        assert.deepEqual(copies.map(contents), members.map(id => contents(slide(before, id))));
+        await work.checkSelection(copies.map(s => s.id), copies.at(-1).id);
+      });
+  }
+  for (const count of [1, 2]) {
+    const before = await work.read(), members = ids(before).slice(1, count+1);
+    await work.change('U-R28-' + count, () => invoke(members, '隐藏幻灯片'), async deck => {
+      for (const id of ids(deck)) {
+        assert.equal(slide(deck, id).hidden, members.includes(id) || slide(before, id).hidden);
+        if (members.includes(id)) await until(() => evaluate('Boolean(' + ui(row(id) + ' [data-slide-thumbnail-status="hidden"]') + ')'),
+          'show hidden status for ' + id);
+      }
+      const next = deck.slides.slice(1).find(page => !page.hidden);
+      await invoke([a], '从此页放映');
+      const stage = '.office-slideshow[open] .office-slideshow-stage';
+      await until(() => evaluate(ui(stage) + '?.dataset.slideId === ' + JSON.stringify(a)), 'slide show starts on page 1');
+      await hit('advance past hidden pages', '.office-slideshow[open] button[aria-label="下一页"]');
+      await until(() => evaluate(ui(stage) + '?.dataset.slideId === ' + JSON.stringify(next.id)), 'skip hidden pages only');
+      await hit('close slide show', '.office-slideshow[open] button[aria-label="关闭"]');
+    });
+  }
+  for (const members of [[c], [f], [b, e]]) {
+    const before = ids(await work.read()), remain = before.filter(id => !members.includes(id));
+    const cursor = before.slice(0, before.indexOf(members.at(-1))).filter(id => !members.includes(id)).length;
+    const active = remain[Math.min(cursor, remain.length - 1)];
+    await work.change('U-R27-' + members.join('-'), () => invoke(members, '删除幻灯片'), async deck => {
+      assert.deepEqual(ids(deck), remain);
+      await work.checkSelection([active], active);
+    });
+  }
+  await context.toggleMax(false);
+}
+export async function checkPptxThumbnailKeysDesktop(context) {
+  const { call, evaluate, hit, resize, ui, until } = context;
+  await resize(1320, 830);
+  const summary = deck => deck.slides.map(s => [s.id, s.notes?.text, s.layout.partPath, s.elements.map(e => [e.id, e.text ?? ''])]);
+  const work = await thumbnailSession(context, briefing, summary);
+  const before = await work.read(), pages = ids(before), [a, b, c] = pages;
+  assert.equal(pages.length, 12);
+  const statusPage = '.editor-toolbar .slide-status-tools input[aria-label="页码"]';
+  const checkPage = async page => {
+    const id = pages[page-1];
+    await work.checkSelection([id], id);
+    await until(() => evaluate('(() => {const r=' + ui(row(id)) + '.getBoundingClientRect(), p=' + ui(pane) +
+      '.getBoundingClientRect(), top=' + ui(pane + ' .office-side-title') +
+      '.getBoundingClientRect().bottom; return Math.round(r.top) >= Math.round(top) && Math.round(r.bottom) <= Math.round(p.bottom) && ' +
+      ui(statusPage) + '.value === "' + page + '"})()'),
+      'slide and status agree, thumbnail visible for page ' + page).catch(async cause => {
+        const info = await evaluate('[' + ui(row(id)) + '.getBoundingClientRect().toJSON(),' +
+          ui(pane) + '.getBoundingClientRect().toJSON(),' + ui(statusPage) + '?.value]');
+        throw new Error('page ' + page + ' ' + JSON.stringify(info), { cause });
+      });
+  };
+  await work.select(b);
+  for (const [key, code, page] of [['ArrowUp',38,1],['ArrowDown',40,2],['PageDown',34,3],['PageUp',33,2],
+    ['Home',36,1],['End',35,12],['Home',36,1]]) {
+    await work.key(key, code);
+    await checkPage(page);
+  }
+  context.passed('U-R01', 'U-R02 navigation', 'U-R03 bounds');
+  await work.click(row(c), { modifiers: 8 });
+  await work.checkSelection([a,b,c],c);
+  await work.right(b,false);
+  assert.ok(await evaluate('Boolean(' + ui(item('复制所选幻灯片', menu) + ':not(:disabled)') + ')'));
+  await work.key('Escape',27);
+  await work.select(a,c);
+  await work.click(row(c), { modifiers: 4 });
+  await work.checkSelection([a],c);
+  await work.click(row(a), { modifiers: 4 });
+  await work.checkSelection([a],a);
+  context.passed('U-R05 additive and deselection');
+  const invoke = async (members, label) => {
+    await work.select(...members);
+    await work.right(members.at(-1), members.length === 1);
+    await work.choose(label);
+  };
+  await work.change('U-R04', async () => {
+    await work.select(a);
+    await work.click(row(c), { modifiers: 8 });
+    await work.right(b,false);
+    await work.choose('复制所选幻灯片');
+  }, deck => {
+    assert.equal(deck.slides.length,15);
+    assert.deepEqual(summary(deck).slice(3,6).map(p=>p.slice(1)),summary(before).slice(0,3).map(p=>p.slice(1)));
+  });
+  const idsFromRange = ids(await work.read()).slice(3,6);
+  await work.change('restore-12', () => invoke(idsFromRange, '删除幻灯片'), deck => assert.deepEqual(summary(deck),summary(before)));
+  for (const isCopy of [true,false]) {
+    const tag = isCopy ? 'U-R06' : 'U-R07';
+    await work.change(tag, async () => {
+      await work.select(b);
+      if (isCopy) await work.key('d',68,4);
+      else await work.key('Enter',13);
+    }, async deck => {
+      assert.equal(deck.slides.length,13);
+      const newId = deck.slides[2].id;
+      assert.ok(!pages.includes(newId));
+      assert.deepEqual(ids(deck).filter(id => id !== newId), pages);
+      assert.equal(deck.slides[2].layout.partPath, before.slides[1].layout.partPath);
+      if (isCopy) assert.deepEqual(summary(deck)[2].slice(1),summary(before)[1].slice(1));
+      await work.checkSelection([newId],newId);
+    });
+    const added = (await work.read()).slides[2].id;
+    await work.change('restore-' + tag, () => invoke([added], '删除幻灯片'), deck => assert.deepEqual(summary(deck),summary(before)));
+  }
+  await context.toggleMax(false);
+}
+
+export async function checkPptxThumbnailTextKeysDesktop(context) {
+  const { evaluate, call, hit, ui, until } = context;
+  await context.resize(1320, 830);
+  const work = await thumbnailSession(context, briefing, deck => deck.slides.map(s =>
+    [s.id, s.notes?.text, s.elements.map(e => [e.id, e.text ?? ''])]));
+  const before = await work.read();
+  const [a,b] = ids(before);
+  const shape = '.document-body .slide-surface[data-document-page="2"] [data-slide-shape="2"]';
+  const editor = shape + ' [data-slide-inline-editor]';
+  const title = deck => deck.slides[1].elements.find(e => e.id === '2').text;
+  const source = title(before);
+  assert.equal(source,'Handoff checklist');
+  await work.select(b);
+  const enterTitle = async () => {
+    const point = await until(() => evaluate('(() => { const root=' + ui(shape) + '; if (!root) return; ' +
+      'const walker = document.createTreeWalker(root,NodeFilter.SHOW_TEXT); for(let node; node=walker.nextNode();) {' +
+      'if (!node.textContent.includes("Handoff")) continue; const range=document.createRange();' +
+      'range.setStart(node,1);range.setEnd(node,2);const r=range.getBoundingClientRect();' +
+      'if (r.width>0) return {x:r.x+r.width/2,y:r.y+r.height/2}; } })()'), 'title has native visible text');
+    for (const clickCount of [1,2]) for (const type of ['mousePressed','mouseReleased']) {
+      await call('Input.dispatchMouseEvent', { type, ...point, button:'left', buttons:type === 'mousePressed' ? 1 : 0, clickCount });
+    }
+    await until(() => evaluate('document.activeElement === ' + ui(editor)), 'double-click entered Handoff checklist');
+  };
+  const rewrite = async () => {
+    await enterTitle();
+    await call('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'a', code:'KeyA', windowsVirtualKeyCode:65, modifiers:4, commands:['selectAll'] });
+    await call('Input.dispatchKeyEvent', { type:'keyUp', key:'a', code:'KeyA', windowsVirtualKeyCode:65, modifiers:4 });
+    await call('Input.insertText', { text:'Mokrew PPTX 03' });
+    const current = async () => evaluate(ui(editor) + '?.textContent');
+    assert.equal(await current(),'Mokrew PPTX 03');
+    await work.key('z',90,4);
+    assert.equal(await current(),source);
+    await work.key('z',90,12);
+    assert.equal(await current(),'Mokrew PPTX 03');
+  };
+  await rewrite();
+  await work.key('z',90,4);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  assert.equal(await evaluate('window.getSelection().toString()'),source);
+  assert.equal(await evaluate('Boolean('+ui('.office-slide-quick-tools')+')'),false,'undo should not reopen floating controls');
+  await work.key('Escape',27);
+  await until(() => evaluate('!' + ui(editor) + ' && ' + ui(shape) + '?.querySelectorAll(".office-slide-resize-handle").length === 8 && Boolean(' +
+    ui(shape + ' .office-slide-rotate-handle') + ')'), 'return to title handles').catch(async cause => {
+      const info = await evaluate(`(() => {
+        const owner=${ui(shape)};
+        return { active:document.activeElement?.className,text:owner?.textContent,editing:!!${ui(editor)}, shape:owner?.className,
+          handles:owner?.querySelectorAll('.office-slide-resize-handle').length, rotate:!!owner?.querySelector('.office-slide-rotate-handle'),
+          toolbar:[...document.querySelectorAll('.document-ribbon [role=tab]')].map(t=>t.getAttribute('aria-label')) };
+      })()`);
+      throw new Error('First Escape '+JSON.stringify(info),{cause});
+    });
+  await work.key('Escape',27);
+  await until(() => evaluate('!' + ui(shape + '.office-active-object')), 'second Escape deselects title');
+  await until(() => evaluate(`![...document.querySelectorAll('.document-ribbon [role=tab]')].some(t=>
+    ['绘图工具','文本工具'].includes(t.getAttribute('aria-label')) && t.getClientRects().length)`),'hide shape and text context tabs');
+  assert.equal(title(await work.read()), source);
+  context.passed('U-R16 Escape restores handles, second Escape hides contextual tabs');
+  await work.change('U-R15', async () => {
+    await rewrite();
+    await work.key('Enter',13,4);
+  }, deck => assert.equal(title(deck),'Mokrew PPTX 03'));
+  await work.change('U-R07-paragraph', async () => {
+    await work.select(b);
+    await hit('select title',shape);
+    await evaluate(ui(shape) + '.focus()');
+    await work.key('F2',113);
+    await until(() => evaluate('document.activeElement === ' + ui(editor)), 'keyboard edit of title');
+    await work.key('PageDown',34);
+    assert.equal(await evaluate('document.activeElement === ' + ui(editor)),true);
+    await work.key('Enter',13);
+    assert.equal(await evaluate('document.activeElement === ' + ui(editor)),true);
+    await call('Input.insertText', { text:'Paragraph 2' });
+    await work.key('Enter',13,2);
+  }, deck => {
+    assert.equal(deck.slides.length,12);
+    assert.equal(title(deck),'Mokrew PPTX 03\nParagraph 2');
+  });
+  const notes = '.office-notes:not([hidden]) textarea[aria-label="讲者备注"]';
+  const original = before.slides[6].notes.text;
+  const seventh = before.slides[6].id, last = before.slides.at(-1).id;
+  await work.change('U-R21', async () => {
+    await work.select(seventh);
+    if (!await evaluate('Boolean(' + ui(notes) + ')')) await hit('show speaker notes','.slide-status-tools button[aria-label="显示讲者备注"]');
+    await until(() => evaluate(ui(notes)+'?.value === '+JSON.stringify(original)), 'load page 7 notes');
+    await evaluate('(() => { const n=' + ui(notes) + '; n.focus(); n.setSelectionRange(n.value.length,n.value.length) })()');
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await call('Input.insertText',{text:'Local field note'});
+    await work.select(last);
+    await until(() => evaluate(ui(notes)+'?.value === '+JSON.stringify(before.slides.at(-1).notes.text)), 'show only page 12 notes');
+    await work.select(seventh);
+    await until(() => evaluate(ui(notes)+'?.value === '+JSON.stringify(original+'\nLocal field note')), 'page 7 note returns');
+  }, deck => {
+    assert.equal(deck.slides.length,12);
+    assert.equal(deck.slides[6].notes.text,original+'\nLocal field note');
+    assert.equal(title(deck),'Mokrew PPTX 03\nParagraph 2');
+  });
+  await context.toggleMax(false);
+}
+export async function checkPptxStatusNavigationDesktop(context) {
+  const { call, evaluate, hit, mouseClick, openOffice, passed, resize, savedChecklistSamples, ui, until, valueOf } = context;
+  const { status, read, key, edit, point } = driver(context);
+  const bar = '.slide-status-tools:not([hidden]) ';
+  const button = title => bar+'button[aria-label="'+title+'"]';
+  const notes = button('显示讲者备注'), comments = button('批注窗格'), show = button('从当前页放映');
+  const note = '.office-notes:not([hidden]) textarea[aria-label="讲者备注"]';
+  const draft = '.form-popover textarea[aria-label="批注内容"]';
+  const pageInput = bar+'input[aria-label="页码"]';
+  const slider = bar+'.slide-zoom-slider', field = bar+'input[data-zoom]';
+  const view = '.document-body';
+  const present = '.office-slideshow[open]';
+  const stage = present+' .office-slideshow-stage';
+  const see = (selector,yes=true)=>until(()=>evaluate('Boolean('+ui(selector)+')==='+yes),selector+' visibility '+yes);
+  const check = (selector,prop,expected) => until(()=>evaluate(ui(selector)+'?.'+prop+'==='+JSON.stringify(expected)),selector+' '+prop+' '+expected);
+  const go = async page => {
+    await valueOf(pageInput,String(page));
+    await check(pageInput,'value',String(page));
+    await see('.document-body .slide-surface[data-document-page="'+page+'"]:not([hidden])');
+  };
+  const evidence = {};
+  await resize(1520,950);
+  await openOffice(briefing,canvas);
+  await edit();
+  const original = await status(), deck = await read();
+  await go(2);
+  if (await evaluate('Boolean('+ui(note)+')')) await mouseClick(notes);
+  await see(note,false);
+  await mouseClick(notes);
+  await check(note,'value',deck.slides[1].notes.text);
+  await mouseClick(comments);
+  await hit('create local draft','.office-properties:not([hidden]) button[aria-label="新建页批注"]:not(:disabled)');
+  await see(draft);
+  await mouseClick(draft);
+  await call('Input.insertText',{text:'Local only, cancel this draft'});
+  await check(draft,'value','Local only, cancel this draft');
+  await key('F5',116,8);
+  assert.equal(await evaluate('Boolean('+ui(present)+')'),false);
+  await hit('cancel local review draft','.form-popover button[aria-label="取消"]');
+  await see(draft,false);
+  await mouseClick(comments);
+  await check(note,'value',deck.slides[1].notes.text);
+  assert.equal((await status()).revision,original.revision);
+  assert.deepEqual((await read()).slides[1].comments,deck.slides[1].comments);
+  assert.deepEqual((await read()).slides[1].modernComments,deck.slides[1].modernComments);
+  evidence.R22={before:original.revision,after:(await status()).revision,slide:deck.slides[1].id};
+  passed('U-R22 speaker notes, local draft and cancel');
+  const starts = [];
+  for (const mode of ['status','current','first']) {
+    await go(2);
+    if (mode==='status') await mouseClick(show);
+    else { await mouseClick(row(deck.slides[1].id)); await key('F5',116,mode==='first'?0:8) }
+    const id=deck.slides[mode==='first'?0:1].id;
+    await check(stage,'dataset.slideId',id);
+    starts.push([mode,id]);
+    await mouseClick(present+' button[aria-label="关闭"]');
+    await see(present,false);
+  }
+  await go(7);
+  const sliderPoint = f=>point(slider,.5,f);
+  const zoom = value => check(field,'value',String(value)+'%');
+  const measure = () => evaluate(`(() => {
+    const view=${ui(view)}, surface=view.querySelector('.slide-surface[data-document-page="7"]');
+    return { percentage:${ui(field)}.value,slider:${ui(slider)}.valueAsNumber, width:surface.getBoundingClientRect().width,
+      scrollWidth:view.scrollWidth,clientWidth:view.clientWidth,scrollHeight:view.scrollHeight,clientHeight:view.clientHeight,
+      fit:${ui(button('适应整页'))}.ariaPressed };
+  })()`);
+  await valueOf(field,'80%');
+  await zoom(80);
+  await mouseClick(button('放大'));
+  await zoom(90);
+  await mouseClick(button('缩小'));
+  await zoom(80);
+  await valueOf(field,'1%');
+  await zoom(10);
+  await check(button('缩小'),'disabled',true);
+  await valueOf(field,'423%');
+  await zoom(400);
+  await check(button('放大'),'disabled',true);
+  const large = await measure();
+  assert.ok(large.scrollWidth>large.clientWidth && large.scrollHeight>large.clientHeight);
+  await mouseClick(button('适应整页'));
+  await until(async ()=>(await measure()).fit==='true','activate automatic fit');
+  const fitted = await measure();
+  const move = (type,p) => call('Input.dispatchMouseEvent',{type,...p,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  await move('mousePressed',await sliderPoint(.13));
+  const a = await measure();
+  await move('mouseMoved',await sliderPoint(.44));
+  const b = await measure();
+  await move('mouseMoved',await sliderPoint(.81));
+  const c = await measure();
+  await move('mouseReleased',await sliderPoint(.81));
+  assert.ok(a.slider<b.slider && b.slider<c.slider && a.width<b.width && b.width<c.width,JSON.stringify({a,b,c}));
+  for (const item of [a,b,c]) {
+    assert.equal(item.fit,'false');
+    assert.equal(item.percentage,item.slider+'%');
+  }
+  await mouseClick(button('适应整页'));
+  await until(async()=> (await measure()).percentage===fitted.percentage,'restore fit');
+  evidence.R24={fitted,large,drag:[a,b,c]};
+  passed('U-R24 zoom step, limits, pointer drag, automatic fit');
+  await resize(518,720);
+  const compact = button('页面与缩放');
+  await until(()=>evaluate(ui(compact)+'.getClientRects().length>0'),'overflow in small view');
+  await mouseClick(compact);
+  await until(()=>evaluate('!!document.querySelector(".slide-page-view input[data-zoom]")?.getClientRects().length'),'restore compact zoom controls');
+  await key('Escape',27);
+  await resize(1520,950);
+  await check(pageInput,'value','7');
+  assert.equal((await status()).revision,original.revision);
+  evidence.R23={starts,number:7};
+  passed('U-R23 stage, F5, Shift+F5, compact view');
+  if(savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'status-navigation.json'),JSON.stringify(evidence,null,2)+'\n');
+  await context.toggleMax(false);
+}
+export async function checkPptxThumbnailBoundsDesktop(context) {
+  const { openOffice, evaluate, until, resize, ui, passed, reopenSavedOffice, savedChecklistSamples } = context;
+  const { click,edit,key,read,drag,point,status,checkSelection }=driver(context);
+  const field = '.slide-status-tools input[aria-label="页码"]';
+  await resize(1480,1020);
+  await openOffice(briefing,canvas);
+  await edit();
+  const pages = ids(await read()), [a,b,c,d] = pages;
+  const results = [];
+  for (const n of [12,1]) {
+    const tag='U-R03 '+n, id=pages[n-1];
+    await click(row(b));
+    await key(n===1?'Home':'End',n===1?36:35);
+    await checkSelection([id],id);
+    await until(()=>evaluate(`(() => {
+      const nav=${ui(pane)};
+      return ${ui(field)}.value==="${n}" && ${n===1?'nav.scrollTop<=1':'nav.scrollTop>=nav.scrollHeight-nav.clientHeight-1'};
+    })()`),tag+' scroll boundary');
+    await reopenSavedOffice(briefing,'.document-body .slide-surface');
+    await edit();
+    const current=await evaluate(ui(field)+'.value');
+    results.push({expected:n,current});
+    assert.equal(current,String(n),tag+' after reopen');
+    await until(()=>evaluate(ui(row(id))+'?.getAttribute("aria-current")==="page"'),tag+' selected after opening');
+    passed(tag+' limits and current page on reopen');
+  }
+  if(savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'boundaries.json'),JSON.stringify(results,null,2)+'\n');
+  await context.toggleMax(false);
+  const track = await thumbnailSession(context,briefing,deck=>deck.slides.map(s=>[s.id,s.notes?.text,s.elements.map(x=>[x.id,x.text])]));
+  const expected=pages.filter(id=>id!==b);
+  expected.splice(3,0,b);
+  await track.select(b);
+  const start=await status();
+  await drag(row(b),async gesture=>{
+    await gesture.over(await point(row(d),.74));
+    await until(()=>evaluate(ui(row(d))+'.dataset.slideDrop==="after"'),'show drop after original fourth');
+    await gesture.over(await point(canvas.replace('page="1"','page="2"')));
+    await until(()=>evaluate('!document.querySelector("[data-slide-drop]")'),'drag outside of page list cancels the marker');
+  });
+  assert.equal((await status()).revision,start.revision);
+  assert.deepEqual(ids(await read()),pages);
+  await track.change('U-R08',async()=>{
+    await drag(row(b),async gesture=>{
+      await gesture.over(await point(row(d),.74));
+      await until(()=>evaluate(ui(row(d))+'.dataset.slideDrop==="after"'),'drop line after page 4');
+      await gesture.drop();
+    });
+  },async deck=>{
+    assert.deepEqual(ids(deck),expected);
+    assert.ok(deck.slides[3].elements.some(item=>item.text==='Handoff checklist'));
+    await until(()=>evaluate(ui(field)+'.value==="4"'),'page 4 active after reorder');
+  });
+  await context.toggleMax(false);
+}
+export async function checkPptxThumbnailInsertDesktop(context) {
+  const { evaluate, hit, resize, ui, until, passed } = context;
+  await resize(1560,1000);
+  const track = await thumbnailSession(context,organized,deck=>({
+    sections:roster(deck),slides:deck.slides.map(s=>[s.id,s.layout.partPath,s.elements.map(e=>[e.id,e.text])]),
+  }));
+  const { status,read,select,click,key }=track;
+  const source=await read(), initial=await status();
+  const pages=ids(source), active=pages[1];
+  await select(active);
+  const header = section(source.sections[0].id);
+  const all = async (label, open) => {
+    await click(header,{button:'right'});
+    await hit(label,item(label,menu));
+    await until(()=>evaluate('Array.from(document.querySelectorAll('+JSON.stringify(pane+' [data-slide-section]')+'),h=>h.ariaExpanded==="'+open+'" && h.nextElementSibling.hidden!=='+open+').filter(Boolean).length === 3'),label);
+  };
+  await all('全部折叠',false);
+  const sorter='.office-slide-sorter[open]';
+  const titles=sorter+' [data-sorter-section] > button';
+  const start=async expected=>{
+    await hit('open the sorter from status bar','.slide-status-tools [aria-label="幻灯片浏览"]');
+    await until(()=>evaluate('JSON.stringify(Array.from(document.querySelectorAll('+JSON.stringify(titles)+'),h=>h.ariaExpanded))===\''+JSON.stringify(expected.map(String))+'\''),'sorter agrees with thumbnail sections');
+  };
+  const close=async()=>{
+    await hit('close sorter',sorter+' button[aria-label="关闭"]');
+    await until(()=>evaluate('!'+ui(sorter)),'sorter closed');
+  };
+  await start([false,false,false]);
+  assert.equal(await evaluate(ui(sorter+' [aria-selected=true][data-sorter-slide]')+'.dataset.sorterSlide'),active);
+  assert.match(await evaluate(ui(sorter+' [role=status]')+'.textContent'),/1 页已收起/u);
+  await click(titles);
+  await close();
+  assert.equal(await evaluate(ui(header)+'.ariaExpanded'),'true');
+  assert.equal(await evaluate(ui(row(active))+'.getAttribute("aria-current")'),'page');
+  await start([true,false,false]);
+  await close();
+  await all('全部展开',true);
+  await start([true,true,true]);
+  await close();
+  assert.equal((await status()).revision,initial.revision);
+  passed('U-R13 collapsed selection, bidirectional fold, reopen sorter, expand all');
+  await click(pane+' button[aria-label="大纲"]');
+  assert.equal(await evaluate(ui(row(pages[0]))+'.getAttribute("aria-label")'),'Arrival checks');
+  await click(pane+' button[aria-label="缩略图"]');
+  const plus = pane+' .office-slide-nav-add';
+  for(const blank of [true,false]) {
+    await select(active);
+    const layout=source.layouts.find(l=>blank ? l.type==='blank' : l.name==='Section Header');
+    assert.ok(layout);
+    const option=picker+' [data-layout-part='+JSON.stringify(blank?'':layout.partPath)+']';
+    const open=async()=>{
+      await click(plus);
+      await until(()=>evaluate('Boolean('+ui(option)+' && '+ui(item('从文稿插入幻灯片',picker))+')'),'bottom picker '+layout.name);
+    };
+    const start=await status();
+    await open(); await key('Escape',27);
+    await until(()=>evaluate('!'+ui(picker)),'cancel layout picker');
+    assert.equal((await status()).revision,start.revision);
+    const before=await read();
+    await track.change(blank?'U-R09-blank':'U-R09-layout',async()=>{
+      await open();
+      await click(option);
+    },async deck=>{
+      const extra=deck.slides[2];
+      const expected=ids(before);
+      expected.splice(2,0,extra.id);
+      assert.deepEqual(ids(deck),expected);
+      assert.equal(extra.layout.partPath,layout.partPath);
+      assert.deepEqual(deck.sections[0].slideIds,[...pages.slice(0,2),extra.id,...before.sections[0].slideIds.slice(2)]);
+    });
+  }
+  await context.toggleMax(false);
+}
+const copyFixture='pptx-01-U-R18.pptx';
+export function preparePptxTitleCopy(project) {
+  copyFileSync(join(project,briefing),join(project,copyFixture));
+}
+
+export async function checkPptxCanvasKeysDesktop(context) {
+  const {call,evaluate,resize,ui,until,savedChecklistSamples}=context;
+  await resize(1540,1000);
+  const content=deck=>deck.slides[1].elements.map(e=>[e.id,e.text??'',e.bounds]);
+  let work=await thumbnailSession(context,briefing,content);
+  const deck=await work.read(), page=deck.slides[1];
+  const start=content(deck), title=page.elements.find(s=>s.text==='Handoff checklist');
+  assert.equal(title.id,'2');
+  const pageNode='.document-body .slide-surface[data-document-page="2"]';
+  const shape=id=>pageNode+' [data-slide-shape='+JSON.stringify(id)+']';
+  const active=id=>until(()=>evaluate('Boolean('+ui(shape(id)+'.office-active-object')+' && '+ui(shape(id))+'?.contains(document.activeElement))'),'focus object '+id);
+  const mouse=(type,p)=>call('Input.dispatchMouseEvent',{type,...p,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  const pickup=async()=>{
+    await work.select(page.id);
+    const from=await until(()=>evaluate('(() => { const o='+ui(shape(title.id))+'; if(!o)return; '+
+      'const b=o.querySelector("[data-slide-text-offset]")?.getBoundingClientRect(); if(!b?.width)return; '+
+      'const x=b.left+3,y=b.top+b.height/2;if(o.contains(document.elementFromPoint(x,y)))return {x,y}})()'),'select title at first character');
+    await mouse('mousePressed',from);await mouse('mouseReleased',from);
+    if (await evaluate('Boolean('+ui(shape(title.id)+' [data-slide-inline-editor]')+')')) await work.key('Escape',27);
+    await active(title.id);
+    return until(()=>evaluate('(() => {const r='+ui(shape(title.id)+' > .office-slide-move-border rect')+'.getBoundingClientRect();'+
+      'const x=r.left+r.width*.31,y=r.top+1; if(document.elementFromPoint(x,y)?.matches(".office-slide-move-border rect"))return {x,y};})()'),'hit title border, not handle');
+  };
+  const moved=await pickup();
+  const size=await evaluate('(()=>{const b='+ui(pageNode)+'.getBoundingClientRect();return {width:b.width,height:b.height}})()');
+  await work.change('U-R17',async()=>{
+    await mouse('mousePressed',moved);
+    for (const t of [.2,.45,.7,1]) await mouse('mouseMoved',{x:moved.x+size.width*.025*t,y:moved.y+size.height*.1*t});
+    await mouse('mouseReleased',{x:moved.x+size.width*.025,y:moved.y+size.height*.1});
+  },async deck=>{
+    const now=deck.slides[1].elements.find(s=>s.id===title.id).bounds;
+    const sub=deck.slides[1].elements.find(s=>s.id==='3').bounds;
+    assert.ok(now.x>title.bounds.x && now.y>title.bounds.y);
+    assert.equal(now.width,title.bounds.width);
+    assert.equal(now.height,title.bounds.height);
+    assert.ok(now.y<sub.y+sub.height && now.y+now.height>sub.y);
+    assert.deepEqual(content(deck).filter(x=>x[0]!==title.id),start.filter(x=>x[0]!==title.id));
+  });
+  await context.toggleMax(false);
+  work=await thumbnailSession(context,copyFixture,content);
+  const modifier=process.platform==='darwin'?4:2;
+  const copies=[], order=[], states=[start];
+  await pickup();
+  await work.key('F2',113);
+  const editor=shape(title.id)+' [data-slide-inline-editor]';
+  await until(()=>evaluate('document.activeElement==='+ui(editor)),'enter text editor');
+  const revision=(await work.status()).revision;
+  await work.key('d',68,modifier);
+  assert.equal((await work.status()).revision,revision);
+  assert.ok(await evaluate('document.activeElement==='+ui(editor)));
+  await work.key('Escape',27);
+  await active(title.id);
+  const initial=await work.status();
+  const {command}=driver(context);
+  for (const i of [1,2]) {
+    const current=await work.read(), members=content(current).map(s=>s[0]);
+    await work.key('d',68,modifier);
+    await until(async()=>(await work.status()).cursor===initial.cursor+i,'copy title '+i);
+    const deck=await work.read();
+    const shapes=deck.slides[1].elements;
+    assert.deepEqual(ids(deck),ids(current));
+    const added=shapes.filter(s=>!members.includes(s.id));
+    assert.equal(added.length,1);
+    const original=shapes.find(s=>s.id===(copies.at(-1)??title.id)),copy=added[0];
+    assert.equal(copy.text,title.text);
+    assert.deepEqual(copy.bounds,{...original.bounds,x:original.bounds.x+127000,y:original.bounds.y+127000});
+    assert.ok(shapes.indexOf(copy)>shapes.indexOf(original));
+    assert.deepEqual(content(deck).filter(s=>s[0]!==copy.id),content(current));
+    await active(copy.id);
+    copies.push(copy.id);
+    order.push(shapes.map(s=>s.id));
+    states.push(content(deck));
+  }
+  for (const n of [1,0,1,2]) {
+    const before=(await work.status()).cursor;
+    await command(initial.cursor+n<before?'撤销':'重做');
+    await until(async()=>JSON.stringify(content(await work.read()))===JSON.stringify(states[n]),'restore copy history '+n);
+  }
+  await context.saveDocument();
+  await context.reopenSavedOffice(copyFixture,canvas);
+  assert.deepEqual(content(await work.read()),states[2]);
+  if (savedChecklistSamples) copyFileSync(join(context.project,copyFixture),join(savedChecklistSamples,'U-R18.pptx'));
+  if(savedChecklistSamples) writeFileSync(join(savedChecklistSamples,'object-keys.json'),JSON.stringify({moved,size,copies,order,revision},null,2)+'\n');
+  context.passed('U-R18 object layer order, two equal offsets, text editing does not duplicate');
+  await context.toggleMax(false);
+}
+const localTemplate = 'comparison-38-identity.potx';
+export const pptxHomeTemplateFixtures = [organized,localTemplate];
+export const pptxHomeSectionFixtures = [briefing,organized];
+
+export async function checkPptxHomeTemplateDesktop(context) {
+  const { evaluate, hit, pickerButton, pickerRow, project, resize, ui, until, valueOf, waitForFolder }=context;
+  await resize(1620,1000);
+  const input=readFileSync(join(project,localTemplate));
+  const work=await thumbnailSession(context,organized,deck=>deck.slides.map(s=>
+    [s.id,s.master.partPath,s.layout.partPath,s.elements.map(e=>[e.id,e.type,e.text])]));
+  const deck=await work.read();
+  const arrow=ribbon+' button[aria-label="新建幻灯片选项"]';
+  const menuItem=item('从本机模板新建',picker);
+  const keyboardPicker=async()=>{
+    await hit('open new slide options',arrow);
+    await work.key('End',35);
+    await work.key('ArrowLeft',37);
+    await until(()=>evaluate('document.activeElement==='+ui(menuItem)),'focus local template entry');
+  };
+  const previous=await work.status();
+  await keyboardPicker();
+  await work.key('Escape',27);
+  await until(()=>evaluate('document.activeElement==='+ui(arrow)),'restore new slide options focus');
+  assert.equal((await work.status()).revision,previous.revision);
+  const gallery='.office-slide-import-dialog[open]';
+  await work.change('U-B13',async()=>{
+    await keyboardPicker();
+    for (const type of ['keyDown','keyUp']) await context.call('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32});
+    await waitForFolder(project).catch(async cause=>{
+      throw new Error(JSON.stringify(await evaluate('({dialog:document.querySelector("dialog[open]")?.className,focus:document.activeElement?.outerHTML.slice(0,240),notice:document.querySelector("#notice")?.innerText})')),{cause});
+    });
+    const file = pickerRow(join(project,localTemplate));
+    await until(()=>evaluate('Boolean('+file+')'),'local POTX is available');
+    await evaluate(file+'.click(); '+pickerButton('确认')+'.click()');
+    const card=gallery+' [data-import-slide-number="2"]';
+    await until(()=>evaluate('Boolean('+ui(card+' .slide-surface')+')'),'render real local POTX page picker');
+    await valueOf(gallery+' select[aria-label="主题"]','source');
+    await hit('use the second template page',card);
+    await hit('insert a slide from a local template',gallery+' button[aria-label="插入"]:not(:disabled)');
+  },async result=>{
+    assert.equal(result.slides.length,deck.slides.length+1);
+    assert.deepEqual(ids(result).filter(id=>id!==result.slides[1].id),ids(deck));
+    assert.ok(result.slides[1].elements.some(e=>e.text==='Picture size and selection'));
+    assert.ok(result.slides[1].elements.some(e=>e.type==='image'));
+  });
+  assert.ok(input.equals(readFileSync(join(project,localTemplate))));
+  await context.toggleMax(false);
+}
+export async function checkPptxHomeSectionsDesktop(context) {
+  const {evaluate,hit,resize,savedChecklistSamples,ui,until,valueOf}=context;
+  await resize(1660,1000);
+  const actions=['新增节','重命名分节','删除分节','删除所有分节','全部折叠','全部展开'];
+  const form='.form-popover form';
+  const title=form+' input';
+  const manage=ribbon+' button[aria-label="管理分节"]';
+  const deckState=deck=>({ids:ids(deck),sections:roster(deck),layouts:deck.slides.map(s=>s.layout.partPath)});
+  const checks=[];
+  for(const file of [briefing,organized]){
+    const work=await thumbnailSession(context,file,deckState);
+    const original=await work.read(), pages=ids(original);
+    const open=async(label,expected,choice)=>{
+      await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
+      await hit('open Home section actions',manage);
+      await until(()=>evaluate('Boolean('+ui(item(actions[0],menu))+')'),'manage sections '+label);
+      const enabled=[];
+      for(const name of actions)enabled.push(await evaluate('!'+ui(item(name,menu))+'.disabled'));
+      assert.deepEqual(enabled,expected,label);
+      checks.push({file,label,enabled,action:choice===undefined?'Escape':actions[choice]});
+      if(choice===undefined)await work.key('Escape',27);
+      else await hit(label,item(actions[choice],menu)+':not(:disabled)');
+    };
+    const submit=async name=>{
+      await until(()=>evaluate('Boolean('+ui(title)+')'),'open name entry form');
+      await valueOf(title,name);
+      await evaluate(ui(form)+'.requestSubmit()');
+    };
+    const one=[true,true,false,true,true,true], full=one.map(()=>true);
+    const empty=[true,false,false,false,false,false];
+    if(file===briefing) {
+      await work.select(pages[1]);
+      assert.equal(original.sections.length,0);
+      await work.change('U-B16',async()=>{
+        await open('without sections',empty,0);
+        await submit('Intake');
+      },async deck=>{
+        assert.deepEqual(roster(deck),[['Intake',pages.slice(1)]]);
+        assert.deepEqual(ids(deck),pages);
+      });
+      await work.select(pages[1]);
+      await open('only section',one);
+      await context.toggleMax(false);
+      continue;
+    }
+    const [first,second]=original.sections;
+    const count=async open=>until(()=>evaluate('Array.from(document.querySelectorAll('+JSON.stringify(pane+' [data-slide-section]')+'),h=>h.ariaExpanded==="'+open+'" && h.nextElementSibling.hidden!=='+open+
+      ' && h.querySelector(".office-section-count").textContent==="2").filter(Boolean).length===3'),'section counts and bodies '+open);
+    const originalRevision=(await work.status()).revision;
+    await work.select(pages[1]);
+    await open('active slide in first section',one);
+    await work.select(pages[3]);
+    await open('active slide in second section',full,4);
+    await count(false);
+    await open('collapsed',full,5);
+    await count(true);
+    await until(()=>evaluate(ui(row(pages[3]))+'.getAttribute("aria-current")==="page" && '+ui(row(pages[3]))+'.getBoundingClientRect().height>0'),'active slide visible');
+    await work.select(pages[0]);
+    await work.click(section(second.id));
+    await until(()=>evaluate(ui(manage)+'.dataset.slideSectionId==='+JSON.stringify(second.id)),'selected section overrides current slide');
+    await open('selected section header',full,1);
+    await until(()=>evaluate(ui(title)+'?.value==="Calibration"'),'selected section name');
+    await valueOf(title,'Cancelled');
+    await work.key('Escape',27);
+    await until(()=>evaluate('!'+ui(form)),'cancel rename without changes');
+    assert.equal((await work.status()).revision,originalRevision);
+    const changes=async(tag,index,expected)=>{
+      await work.change(tag,async()=>{
+        await open(tag,full,index);
+        if(index===1)await submit('Field calibration');
+      },async deck=>{
+        assert.deepEqual(ids(deck),pages);
+        assert.deepEqual(roster(deck),expected);
+      });
+    };
+    const firstChange=roster(original);
+    firstChange[1][0]='Field calibration';
+    await changes('U-B17',1,firstChange);
+    await work.select(pages[3]);
+    await until(()=>evaluate(ui(manage)+'.dataset.slideSectionId==='+JSON.stringify(second.id)),'updated section menu target after reopening');
+    await changes('U-B18',2,[[first.name,pages.slice(0,4)],['Review',pages.slice(4)]]);
+    await work.select(pages[4]);
+    await until(()=>evaluate(ui(manage)+'.dataset.slideSectionId==='+JSON.stringify(original.sections[2].id)),'last section selected');
+    await changes('U-B19',3,[]);
+    await open('all removed',empty);
+    await context.toggleMax(false);
+  }
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'section-controls.json'),JSON.stringify({actions,checks},null,2)+'\n');
+  context.passed('U-B08 U-B20 U-B21 section ribbon states, counts, current page');
+}
+const donor = 'pptx-16-cross-file-slide-import.pptx';
+export const pptxHomePasteFixtures = [donor,organized];
+
+export async function checkPptxHomePasteDesktop(context) {
+  const {evaluate,hit,mouseClick,resize,ui,until,savedChecklistSamples,valueOf}=context;
+  await resize(1690,1040);
+  const tool=name=>ribbon+' button[aria-label='+JSON.stringify(name)+']';
+  const state=deck=>deck.slides.map(s=>[s.id,s.name,s.theme.colors.accent1,s.master.partPath,
+    s.layout.partPath,s.elements.map(e=>[e.id,e.type,e.text,e.resourceId,e.bounds])]);
+  const source=await thumbnailSession(context,donor,state);
+  const original=await source.read();
+  await source.select(original.slides[0].id);
+  await evaluate('navigator.clipboard.writeText("")');
+  await mouseClick(tool('复制'));
+  await until(()=>evaluate('navigator.clipboard.read().then(items=>items.some(item=>item.types.includes("web application/x-mokrew-presentation-selection")))'),'copy the first donor page');
+  assert.equal((await source.status()).dirty,false);
+  await context.toggleMax(false);
+  const work=await thumbnailSession(context,organized,state);
+  const before=await work.read(), first=ids(before)[0];
+  const menuLabels=['保留源格式','使用目标主题','粘贴为图片','选择性粘贴'];
+  const checks=[];
+  const choose=async n=>{
+    await work.select(first);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+    await mouseClick(tool('粘贴选项'));
+    await until(()=>evaluate('Boolean('+ui(item(menuLabels[3],menu))+')'),'paste list');
+    const available=await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(menu+' [role=menuitem]')+'),item=>[item.ariaLabel,!item.disabled])');
+    checks.push(available);
+    assert.deepEqual(available,menuLabels.map(s=>[s,true]));
+    await hit('choose '+menuLabels[n],item(menuLabels[n],menu));
+  };
+  const special='.form-popover select[aria-label="粘贴格式"]';
+  const show=async()=>{
+    await choose(3);
+    await until(()=>evaluate('Boolean('+ui(special)+')'),'paste special choices');
+    assert.deepEqual(await evaluate('Array.from('+ui(special)+'.options,x=>x.text)'),menuLabels.slice(0,3));
+  };
+  const base=await work.status();
+  await show();
+  await hit('cancel paste special','.form-popover button[aria-label="取消"]');
+  assert.equal((await work.status()).revision,base.revision);
+  for(const theme of ['source','destination']){
+    const current=await work.read();
+    await work.change(theme==='source'?'U-B09':'U-B10-B12',async()=>{
+      if(theme==='source')await choose(0);
+      else {
+        await show();
+        await valueOf(special,'destination');
+        await hit('paste special destination theme','.form-popover button[type="submit"]');
+      }
+    },async deck=>{
+      const page=deck.slides[1];
+      assert.deepEqual(ids(deck).filter(id=>id!==page.id),ids(current));
+      assert.equal(page.name,'Source control desk');
+      assert.equal(page.theme.colors.accent1,theme==='source'?'#156082':'#4F81BD');
+      assert.equal(page.master.partPath===before.slides[0].master.partPath,theme==='destination');
+    });
+  }
+  const current=await work.read();
+  await work.change('U-B11',()=>choose(2),async deck=>{
+    assert.deepEqual(ids(deck),ids(current));
+    const n=current.slides[0].elements.length;
+    assert.equal(deck.slides[0].elements.length,n+1);
+    const picture=deck.slides[0].elements[n];
+    assert.equal(picture.type,'image');
+    assert.ok(picture.resourceId && picture.naturalSize.width>picture.naturalSize.height);
+    const object=canvas+' [data-slide-shape='+JSON.stringify(picture.id)+'].office-active-object img';
+    await until(()=>evaluate(ui(object)+'?.naturalWidth>=640'),'render one selected image from copied slide');
+  });
+  await evaluate('navigator.clipboard.writeText("")');
+  await work.select(first);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  await mouseClick(tool('粘贴选项'));
+  await until(()=>evaluate('Boolean('+ui(item('选择性粘贴',menu)+':disabled')+')'),'empty clipboard disables special paste')
+    .catch(async cause=>{throw new Error(JSON.stringify(await evaluate('Array.from(document.querySelectorAll(".menu [role=menuitem]"),m=>[m.ariaLabel,m.disabled])')),{cause})});
+  for(const label of menuLabels)assert.equal(await evaluate(ui(item(label,menu))+'.disabled'),true);
+  await work.key('Escape',27);
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'clipboard-options.json'),JSON.stringify({checks},null,2)+'\n');
+  context.passed('U-B03 U-B09 U-B10 U-B11 U-B12 page clipboard, themes, picture and special paste');
+  await context.toggleMax(false);
+}
+const brushText='pptx-13-native-text-replacement.pptx';
+export const pptxBrushTextFixtures=[brushText];
+export async function checkPptxBrushTextDesktop(context) {
+  const {evaluate,hit,mouseClick,resize,ui,until}=context;
+  await resize(1710,1020);
+  const first=deck=>deck.slides[0].elements.find(e=>e.id==='2');
+  const cells=deck=>deck.slides[2].elements.find(e=>e.id==='3').rows.flatMap(r=>r.cells);
+  const style=e=>(e.paragraphs??e.textBody.paragraphs).flatMap(p=>p.runs).filter(r=>r.text).map(r=>[r.text,r.bold,r.italic,r.fontSize,r.fontFamily]);
+  const work=await thumbnailSession(context,brushText,deck=>[first(deck),...cells(deck)].map(e=>[e.id,style(e)]));
+  const pages=ids(await work.read());
+  const title=canvas+' [data-slide-shape="2"]';
+  const cell=(r,c)=>'.document-body .slide-surface[data-document-page="3"] [data-slide-cell="3:cell:'+r+':'+c+'"]';
+  const control=name=>ribbon+' [aria-label="'+name+'"]';
+  const armed='.document-body[data-slide-brush="format"]';
+  const restore=async()=>{
+    await work.key('Escape',27);
+    await until(()=>evaluate('!'+ui(armed)),'exit painter with Escape');
+  };
+  const arm=async name=>{
+    await hit('show Home painter',ribbon+' [role=tab][aria-label="开始"]');
+    await until(()=>evaluate('Boolean('+ui(control(name)+':not(:disabled)')+')'),'painter availability '+name);
+    await mouseClick(control(name));
+    await until(()=>evaluate('Boolean('+ui(armed)+')'),'activate format painter');
+  };
+  const page=async n=>{
+    await work.select(pages[n-1]);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  };
+  const input=await work.read();
+  await work.change('U-B01-from-table',async()=>{
+    await page(3);
+    await mouseClick(cell(0,0));
+    await arm('格式刷');
+    await page(1);
+    await mouseClick(title);
+  },async result=>{
+    assert.equal(first(result).text,first(input).text);
+    assert.notDeepEqual(style(first(result)),style(first(input)));
+    assert.deepEqual(cells(result).map(style),cells(input).map(style));
+    await until(()=>evaluate('!'+ui(armed)),'single brush exits');
+  });
+  const current=await work.read();
+  await work.change('U-B01-from-title',async()=>{
+    await page(1);
+    await mouseClick(title);
+    await arm('连续格式刷');
+    await page(3);
+    await mouseClick(cell(1,0));
+    await until(()=>evaluate('Boolean('+ui(armed)+')'),'keep the brush after the first cell');
+  },async result=>{
+    assert.equal(cells(result)[2].text,cells(current)[2].text);
+    assert.notDeepEqual(style(cells(result)[2]),style(cells(current)[2]));
+    assert.deepEqual(style(first(result)),style(first(current)));
+    assert.ok(await evaluate('Boolean('+ui(armed)+')'));
+    await restore();
+  });
+  await context.toggleMax(false);
+}
+const placement = 'pptx-19-U-B06.pptx';
+export const pptxHomeLayoutFixtures = [organized, 'pptx-19-object-clipboard-and-trigger.pptx'];
+
+export function preparePptxLayoutTest(project) {
+  const parts = unzipSync(readFileSync(join(project, pptxHomeLayoutFixtures[1])));
+  const slide = 'ppt/slides/slide1.xml';
+  const rels = 'ppt/slides/_rels/slide1.xml.rels';
+  parts[slide] = strToU8(strFromU8(parts[slide])
+    .replace('<p:nvPr/></p:nvSpPr>', '<p:nvPr><p:ph type="title" idx="0"/></p:nvPr></p:nvSpPr>')
+    .replace('<a:stretch>', '<a:srcRect l="9000" r="2000"/><a:stretch>'));
+  parts[rels] = strToU8(strFromU8(parts[rels]).replace('slideLayout6.xml', 'slideLayout3.xml'));
+  writeFileSync(join(project, placement), zipSync(parts));
+}
+
+export async function checkPptxHomeLayoutDesktop(context) {
+  const { evaluate, hit, project, resize, ui, until } = context;
+  await resize(1680, 1020);
+  const tool = name => hit(name, ribbon + ' button[aria-label="' + name + '"]:not(:disabled)');
+  const state = deck => ({ sections: roster(deck), slides: deck.slides.map(s => [s.id, s.layout.partPath]) });
+  const group = await thumbnailSession(context, organized, state);
+  const input = await group.read();
+  const last = input.sections[0].slideIds.at(-1);
+  const end = ids(input).indexOf(last);
+  assert.equal(ids(input)[end + 1], input.sections[1].slideIds[0]);
+  await group.select(last);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  await group.change('U-B05', () => tool('新建幻灯片'), after => {
+    const inserted = after.slides[end + 1];
+    assert.equal(inserted.layout.partPath, input.slides[end].layout.partPath);
+    assert.deepEqual(after.sections[0].slideIds, [...input.sections[0].slideIds, inserted.id]);
+    assert.deepEqual(roster(after).slice(1), roster(input).slice(1));
+    assert.deepEqual(ids(after).filter(id => id !== inserted.id), ids(input));
+  });
+  const title = slide => slide.elements.find(e => e.name === 'Transfer heading');
+  const ordinary = slide => slide.elements.find(e => e.name === 'Transfer description');
+  const fixed = slide => ({
+    title: title(slide).text, text: ordinary(slide).text, bounds: ordinary(slide).bounds,
+    crop: slide.elements.find(e => e.type === 'image').crop, objects: slide.elements.map(e => e.id),
+    background: slide.background, animations: slide.animations, transition: slide.transition,
+  });
+  const summary = ({ slides:[s] }) => ({ ...fixed(s), heading: title(s).bounds, layout: s.layout.partPath });
+  await context.toggleMax(false);
+  const work = await thumbnailSession(context, placement, summary);
+  const first = (await work.read()).slides[0];
+  assert.equal(title(first).placeholder.type, 'title');
+  assert.ok(!ordinary(first).placeholder && fixed(first).crop && first.animations.length);
+  const xml = () => strFromU8(unzipSync(readFileSync(join(project, placement)))['ppt/slides/slide1.xml']);
+  const font = value => value.match(/<p:txBody>[\s\S]*?<\/p:txBody>/gu);
+  const before = font(xml());
+  assert.ok(before.length > 1);
+  const reset = deck => {
+    const s = deck.slides[0];
+    assert.deepEqual(fixed(s), fixed(first));
+    assert.deepEqual(title(s).bounds, { x:685800, y:533400, width:10820400, height:838200 });
+    assert.notDeepEqual(title(s).bounds, title(first).bounds);
+  };
+  await work.select(first.id);
+  await work.change('U-B07-menu', async () => {
+    await work.right(first.id);
+    await work.choose('重设幻灯片');
+  }, reset, false);
+  await work.select(first.id);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  await work.change('U-B07', () => tool('重置占位符位置'), reset);
+  assert.deepEqual(font(xml()), before);
+  const card = picker + ' [data-layout-part]';
+  await work.change('U-B06', async () => {
+    await tool('版式');
+    await until(() => evaluate('Boolean(' + ui(card + '[aria-current=true]') + ')'), 'current layout');
+    await until(() => evaluate('!' + ui(picker + ' [data-slide-style-loading]')), 'layout previews');
+    const cards = await evaluate(`[...${ui(picker)}.querySelectorAll('[data-layout-part]')].map(c=>{
+      const name=c.querySelector('.office-slide-layout-name');
+      const box=c.getBoundingClientRect();
+      return {x:box.x,y:box.y,part:c.dataset.layoutPart,selected:c.ariaCurrent==='true',
+        name:name.textContent,visible:name.clientHeight>=name.scrollHeight&&name.clientWidth>=name.scrollWidth,
+        placeholders:c.querySelectorAll('[data-layout-placeholder]').length};
+    })`);
+    assert.equal(cards.length, 6);
+    assert.deepEqual(cards.map(c => c.name), ['Title Slide', 'Section Header', 'Title and Body',
+      'Title and Two Column', 'Title and One Column', 'Blank']);
+    assert.equal(new Set(cards.map(c => c.x)).size, 3);
+    assert.equal(new Set(cards.map(c => c.y)).size, 2);
+    assert.equal(cards.find(c => c.selected)?.part, first.layout.partPath);
+    assert.ok(cards.every(c => c.name && c.visible), JSON.stringify(cards));
+    writeFileSync(join(work.saved, 'layout-cards.json'), JSON.stringify(cards));
+    for (const [i, count] of [2, 1, 2, 3, 2, 0].entries()) {
+      assert.equal(cards.find(c => c.part.endsWith('slideLayout' + (i + 1) + '.xml')).placeholders, count, JSON.stringify(cards));
+    }
+    await hit('choose title layout', card + '[data-layout-part="ppt/slideLayouts/slideLayout1.xml"]');
+  }, deck => {
+    const s = deck.slides[0];
+    const added = s.elements.filter(e => !fixed(first).objects.includes(e.id));
+    assert.equal(added.length, 1);
+    assert.equal(added[0].placeholder.type, 'subTitle');
+    assert.ok(!added[0].text);
+    assert.deepEqual(fixed({ ...s, elements: s.elements.filter(e => e.id !== added[0].id) }), fixed(first));
+    assert.equal(s.layout.partPath, 'ppt/slideLayouts/slideLayout1.xml');
+    assert.deepEqual(title(s).bounds, { x:1219200, y:2590800, width:9753600, height:990600 });
+  });
+  assert.deepEqual(font(xml()).slice(0, before.length), before);
 }

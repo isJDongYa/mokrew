@@ -45,6 +45,14 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
   const micLabel = local(['录制麦克风讲解', 'Include microphone']);
   const mic = input(micLabel, '', 'checkbox');
   const audio = field(micLabel, mic);
+  const markLabel = local(['添加文字水印','Add text watermark']);
+  const includeMark = input(markLabel,'','checkbox');
+  const mark = input(local(['水印文字','Watermark text']),'Mokrew','text');
+  mark.maxLength=64;
+  mark.hidden=true;
+  const watermark=element('div','office-row');
+  watermark.append(field(markLabel,includeMark),mark);
+  includeMark.onchange=()=>{mark.hidden=!includeMark.checked};
   const actions = element('div', 'office-row');
   const begin = textButton(local(['开始录制', 'Start recording']), () => { void start() }, 'circle', 'primary-button');
   const share = textButton(local(['选择屏幕与区域', 'Choose display and area']), () => { void choose() }, 'monitor');
@@ -61,7 +69,7 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
   share.hidden = live;
   download.hidden = true;
   actions.append(cancel, share, begin, download);
-  dialog.append(heading, hint, preview, bounds, audio, status, actions);
+  dialog.append(heading, hint, preview, bounds, audio, watermark, status, actions);
 
   let inputStream: MediaStream | undefined, voice: MediaStream | undefined, output: MediaStream | undefined;
   let recorder: MediaRecorder | undefined;
@@ -116,15 +124,15 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
     chunks.length = 0;
     ending = false;
     if (!dialog.open) dialog.showModal();
-    status.textContent = local(reason instanceof DOMException && reason.name === 'NotAllowedError'
-      ? ['未获授权或已取消。请检查系统的屏幕录制与麦克风权限。', 'Access denied or cancelled. Check screen and microphone permissions.']
+    status.textContent = local(reason instanceof DOMException && ['NotAllowedError','AbortError','NotReadableError'].includes(reason.name)
+      ? ['未获授权、已取消或来源不可读。请检查系统的屏幕录制与麦克风权限。', 'Access denied, cancelled or unreadable. Check screen and microphone permissions.']
       : ['当前无法录制，请检查录制来源和系统权限。', 'Recording unavailable. Check the source and system permissions.']);
     preview.hidden = bounds.hidden = true;
     share.hidden = live;
     share.disabled = false;
     begin.hidden = !live;
     begin.disabled = false;
-    audio.hidden = false;
+    watermark.hidden = audio.hidden = false;
   }
   async function choose() {
     share.disabled = begin.disabled = true;
@@ -175,7 +183,9 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
       const scale = Math.min(1, 1920 / width, 1080 / height);
       canvas.width = Math.max(2, Math.round(width * scale / 2) * 2);
       canvas.height = Math.max(2, Math.round(height * scale / 2) * 2);
-      // Let the first painted slide replace the permissions dialog in the video source.
+      // Discard initialization frames. An idle shared screen may stop delivering
+      // updates, so accept the decoded still frame after the initial paint.
+      const caption=includeMark.checked?(mark.value.trim()||'Mokrew'):'';
       const firstFrame = camera.getVideoPlaybackQuality().totalVideoFrames;
       let started: number | undefined;
       const waiting = performance.now();
@@ -184,8 +194,23 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
         if (live && (!stage?.isConnected || !show?.dialog.open)) { finish(); return }
         const [left, top, width, height] = region();
         if (width > 0 && height > 0 && camera.readyState >= 2
-          && (!live || camera.getVideoPlaybackQuality().totalVideoFrames > firstFrame + 1)) {
+          && (started !== undefined || (performance.now()-waiting>=180
+            && (camera.getVideoPlaybackQuality().totalVideoFrames>firstFrame || !live)))) {
           ctx.drawImage(camera, left, top, width, height, 0, 0, canvas.width, canvas.height);
+          if (caption) {
+            const em=Math.max(12,Math.round(canvas.height/25));
+            const pad=Math.ceil(em/2);
+            ctx.save();
+            ctx.font='600 '+em+'px sans-serif';
+            const width=Math.max(1,Math.min(canvas.width*.7,Math.ceil(ctx.measureText(caption).width)));
+            const x=canvas.width-pad*2-width, y=canvas.height-em*2;
+            ctx.fillStyle='rgba(0,0,0,.62)';
+            ctx.fillRect(x-pad,y-pad,width+pad*2,em+pad*2);
+            ctx.textBaseline='middle';
+            ctx.fillStyle='white';
+            ctx.fillText(caption,x,y+em/2,width);
+            ctx.restore();
+          }
           if (started === undefined) {
             try { recorder!.start(1000) } catch (e) { error(e); return }
             started = performance.now();
@@ -212,7 +237,7 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
         camera.src = url;
         camera.muted = false;
         preview.hidden = download.hidden = false;
-        audio.hidden = bounds.hidden = begin.hidden = share.hidden = crop.hidden = true;
+        watermark.hidden = audio.hidden = bounds.hidden = begin.hidden = share.hidden = crop.hidden = true;
         hint.textContent = local(['预览录制。取消将放弃本次视频。', 'Preview recording. Cancel discards the video.']);
         status.textContent = (file.size / 1024).toFixed(1) + ' KB';
         dialog.showModal();

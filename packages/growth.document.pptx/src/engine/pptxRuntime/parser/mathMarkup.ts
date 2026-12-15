@@ -57,16 +57,15 @@ export function createPptxMathFallbackIndex(root: Syntax, profile: Profile): Wea
     if (!fallbackShape || children(fallback).length !== 1) return;
     const shapeId = mathShapeIdentity(fallbackShape, profile);
     const [fallbackBody] = children(fallbackShape, profile.presentationml, 'txBody');
-    const plainText = mathFallbackTextNode(fallbackBody, profile);
-    if (!shapeId || !fallbackBody || !plainText) return;
-    const expected = textValue(plainText);
+    if (!shapeId || !fallbackBody) return;
     for (const choice of children(alternate, mc, 'Choice')) {
       const [shape] = children(choice, profile.presentationml, 'sp');
       if (!shape || children(choice).length !== 1 || mathShapeIdentity(shape, profile) !== shapeId) continue;
       const [body] = children(shape, profile.presentationml, 'txBody');
       const math = children(body, profile.drawingml, 'p')
         .flatMap(paragraph => children(paragraph).flatMap(node => pptxOfficeMathRoot(node) ?? []));
-      if (body && math.length === 1 && officeMathLinearSource(math[0]!) === expected) byBody.set(body, fallbackBody);
+      const plainText = body && mathFallbackTextNode(fallbackBody,profile,body);
+      if (body && plainText && math.length === 1 && officeMathLinearSource(math[0]!) === textValue(plainText)) byBody.set(body, fallbackBody);
     }
   }
   register(root);
@@ -74,13 +73,32 @@ export function createPptxMathFallbackIndex(root: Syntax, profile: Profile): Wea
   return byBody;
 }
 
-export function mathFallbackTextNode(body: Syntax | undefined, profile: Profile): Syntax | undefined {
-  const paragraphs = children(body, profile.drawingml, 'p');
-  if (paragraphs.length !== 1) return undefined;
-  const runs = children(paragraphs[0]).filter(({ name }) =>
-    !(name.namespaceUri === profile.drawingml && ['pPr', 'endParaRPr'].includes(name.localName)));
-  if (runs.length !== 1 || runs[0]?.name.namespaceUri !== profile.drawingml || runs[0].name.localName !== 'r') return undefined;
-  return children(runs[0], profile.drawingml, 't')[0];
+// Locate the exact corresponding run. A reader-authored drawing with
+// different text, run structure or multiple equations is preserved verbatim.
+export function mathFallbackTextNode(body: Syntax | undefined, profile: Profile, active: Syntax): Syntax | undefined {
+  const paragraphs = children(body,profile.drawingml,'p');
+  const source = children(active,profile.drawingml,'p');
+  if (source.length !== paragraphs.length) return undefined;
+  const runs = (paragraph: Syntax) => children(paragraph).filter(({name}) =>
+    !(name.namespaceUri === profile.drawingml && ['pPr','endParaRPr'].includes(name.localName)));
+  let target: Syntax | undefined;
+  for (const [index,original] of source.entries()) {
+    const left = runs(original), right = runs(paragraphs[index]!);
+    if (left.length !== right.length) return undefined;
+    for (const [offset,run] of left.entries()) {
+      const pair = right[offset]!;
+      const text = children(pair,profile.drawingml,'t')[0];
+      if (pptxOfficeMathRoot(run)) {
+        if (target || !text || pair.name.namespaceUri !== profile.drawingml || pair.name.localName !== 'r') return undefined;
+        target = text;
+      } else {
+        if (pair.name.namespaceUri !== run.name.namespaceUri || pair.name.localName !== run.name.localName) return undefined;
+        const originalText = children(run,profile.drawingml,'t')[0];
+        if ((originalText && textValue(originalText)) !== (text && textValue(text))) return undefined;
+      }
+    }
+  }
+  return target;
 }
 
 function mathShapeIdentity(shape: Syntax, profile: Profile): string | undefined {

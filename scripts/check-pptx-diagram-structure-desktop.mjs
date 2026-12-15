@@ -152,7 +152,7 @@ export async function checkPptxDiagramNodePaneDesktop(context) {
   const savedZip = unzipSync(readFileSync(file));
   const changed = Object.keys(sourceZip).filter(part => !Buffer.from(savedZip[part]).equals(Buffer.from(sourceZip[part])));
   assert.deepEqual(changed.sort(), ['ppt/diagrams/data1.xml', 'ppt/diagrams/data2.xml', 'ppt/diagrams/drawing1.xml', 'ppt/diagrams/drawing2.xml']);
-  await reopenSavedOffice(name, '.document-body .slide-surface');
+  await reopenSavedOffice(name, '.document-body .slide-surface[data-document-page="1"]');
   assert.deepEqual((await deck()).slides.map(item => item.layout.partPath), layouts);
   assert.equal((await node(1, 'Collect pressure readings')).id, added.id);
   assert.equal((await level(2, child.id)).parentId, intake.id);

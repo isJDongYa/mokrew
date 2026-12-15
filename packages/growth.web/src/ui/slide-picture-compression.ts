@@ -1,3 +1,4 @@
+import { pictureExportNames } from '@mokrew/document/drawing/pptx-picture-export';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { button, element, field, input } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
@@ -11,7 +12,7 @@ type Original = { hash: string; url: string; bytes: number; width: number; heigh
 type Result = { url: string; width: number; height: number; bytes: number; erase: boolean };
 type Entry = {
   page: number; slideId: string; shape: Fields; resource: string; name: string; size: number;
-  selected: boolean; reason: string; original?: Original; result?: Result;
+  selected: boolean; reason: string; failed?: boolean; original?: Original; result?: Result;
   row: HTMLElement; toggle: HTMLInputElement; detail: HTMLElement; pending: boolean;
 };
 
@@ -43,8 +44,39 @@ function encode(bitmap: ImageBitmap, shape: Fields, dpi: number, longest: number
   return { url, width, height, bytes, erase };
 }
 
+// Encode real candidates with the same encoder used for the final image. PNG
+// size is not proportional to its pixel count, especially for flat artwork.
+function encodeToLimit(bitmap: ImageBitmap, shape: Fields, limit: number, quality: number, erase: boolean, mime: string) {
+  let low = 1, high = Math.max(bitmap.width, bitmap.height);
+  let best: Result | undefined;
+  while (low <= high) {
+    const side = Math.floor((low + high) / 2);
+    const result = encode(bitmap, shape, 0, side, quality, erase, mime);
+    if (result.bytes <= limit) {
+      best = result;
+      low = side + 1;
+    } else high = side - 1;
+  }
+  return best;
+}
+
+function shareBudget(selected: Entry[], total: number) {
+  // Small originals that already fit stay unchanged. Divide the remaining
+  // bytes between the other selected uses, even if they share a media part.
+  const ordered = [...selected].sort((a,b) => a.size - b.size);
+  const limits = new Map<Entry, number>();
+  for (const [index, entry] of ordered.entries()) {
+    const available = Math.floor(total / (ordered.length - index));
+    const limit = entry.size ? Math.min(entry.size, available) : available;
+    limits.set(entry,limit);
+    total -= limit;
+  }
+  return limits;
+}
+
 export function openSlidePictureCompression(app: Workbench, slides: Fields[], slideId: string, ids: string[], signal: AbortSignal,
-  load: (resource: string) => Promise<Asset>, save: (commands: Fields[]) => Promise<void>) {
+  load: (resource: string) => Promise<Asset>, save: (commands: Fields[]) => Promise<void>,
+  exportImages: (files: Record<string, Uint8Array>) => Promise<void>, bySize = false) {
   const label = (caption: Caption) => officeLabel(app, caption);
   const dialog = element('dialog', 'mcp-dialog slide-compress');
   const header = element('header');
@@ -63,8 +95,26 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
   const preview = element('div', 'slide-compress-preview');
   const dpi = element('select');
   dpi.append(new Option(label(['150 dpi · 网页 / 屏幕', '150 dpi · Web / screen']), '150'),
-    new Option('96 dpi', '96'), new Option('220 dpi', '220'), new Option('330 dpi', '330'),
+    new Option('96 dpi', '96'), new Option('220 dpi', '220'), new Option('300 dpi', '300'), new Option('330 dpi', '330'),
     new Option(label(['指定最长边', 'Maximum dimension']), '0'));
+  dpi.setAttribute('aria-label', label(['分辨率','Resolution']));
+  const mode = element('select');
+  mode.setAttribute('aria-label', label(['压缩方式','Compression mode']));
+  mode.append(new Option(label(['指定分辨率','Resolution']), 'resolution'),
+    new Option(label(['每张图片小于','Each picture under']), 'each'),
+    new Option(label(['选中图片合计小于','Selection total under']), 'total'));
+  const targetSize = input(label(['目标体积','Target size']), '100', 'number');
+  targetSize.required = true;
+  targetSize.min = '0.001';
+  targetSize.max = '1048576';
+  targetSize.step = 'any';
+  const unit = element('select');
+  unit.setAttribute('aria-label', label(['体积单位','Size unit']));
+  unit.append(new Option('KB','1024'),new Option('MB','1048576'));
+  const budget = () => Math.max(0,Math.ceil(targetSize.valueAsNumber * Number(unit.value))-1);
+  const sizeField = field(targetSize.placeholder, targetSize);
+  const unitField = field(unit.getAttribute('aria-label')!,unit);
+  sizeField.hidden = unitField.hidden = true;
   const length = input(label(['最长边（像素）', 'Maximum side (pixels)']), '1280', 'number');
   length.min = '64'; length.max = '4096'; length.required = true;
   const lengthField = field(length.placeholder, length);
@@ -78,8 +128,28 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
   const summary = element('output');
   const error = element('p', 'form-popover-error');
   error.setAttribute('role', 'alert');
-  const apply = button(label(['压缩', 'Compress']), () => void commit(), undefined, 'primary-button');
+  const apply = button(label(['压缩', 'Compress']), () => {
+    if (mode.value === 'resolution') { void commit(); return }
+    const count = entries.filter(entry => entry.toggle.checked && entry.result).length;
+    message.textContent = label(['即将替换 ' + count + ' 处图片，未选位置不变。可以撤销。',
+      'Replace ' + count + ' pictures? Unselected references will not change. You can undo this action.']);
+    main.inert = footer.inert = true;
+    replace.hidden = false;
+    back.focus();
+  }, undefined, 'primary-button');
   const cancel = button(label(['取消', 'Cancel']), () => exit(), undefined, 'flat-button');
+  const replace = element('div', 'slide-compress-confirm');
+  replace.hidden = true;
+  const message = element('strong');
+  const back = button(label(['返回预览', 'Back to preview']), () => {
+    replace.hidden = true;
+    main.inert = footer.inert = false;
+    apply.focus();
+  }, undefined, 'flat-button');
+  replace.append(message, back, button(label(['确认替换','Replace pictures']), () => {
+    back.click();
+    void commit();
+  }, undefined, 'primary-button'));
   const confirm = element('div', 'slide-compress-confirm');
   const keep = button(label(['继续编辑', 'Keep editing']), () => { confirm.hidden = true; main.inert = footer.inert = false; cancel.focus() }, undefined, 'primary-button');
   confirm.append(element('strong', '', label(['图片未保存', 'Unsaved picture changes'])),
@@ -111,12 +181,21 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
       const focus = button(name, () => { current = entry; render(); void calculate() }, undefined, 'slide-compress-item');
       focus.append(detail);
       row.dataset.picture = String(slide.id) + ':' + String(shape.id);
-      row.append(toggle, focus);
+      const retry = button(label(['重试', 'Retry']), () => {
+        entry.reason = '';
+        entry.failed = false;
+        entry.toggle.disabled = false;
+        entry.toggle.checked = true;
+        current = entry;
+        void calculate();
+      }, 'refresh-cw');
+      retry.hidden = true;
+      row.append(toggle, focus, retry);
       list.append(row);
       entries.push(entry);
     }
   }
-  current = entries[0];
+  current = entries.find(item => item.toggle.checked) ?? entries[0];
   const choose = (caption: Caption, accept: (item: Entry) => boolean) =>
     button(label(caption), () => {
       for (const entry of entries) entry.toggle.checked = !entry.reason && accept(entry);
@@ -127,14 +206,65 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     }, undefined, 'flat-button');
   choices.append(choose(['仅选中图片', 'Selection'], item => item.selected),
     choose(['本页', 'This slide'], item => item.slideId === slideId), choose(['全部', 'All'], () => true));
-  rail.append(filter, list, choices);
+  const tools = element('div', 'slide-compress-choices');
+  const tiles = button(label(['图块视图','Tile view']), () => {
+    const active = list.classList.toggle('slide-compress-tiles');
+    tiles.setAttribute('aria-pressed', String(active));
+    render();
+  }, 'layout-grid');
+  const reset = button(label(['重置', 'Reset']), () => {
+    mode.value = bySize ? 'each' : 'resolution';
+    filter.value = '0';
+    for (const entry of entries) {
+      entry.toggle.checked = entry.selected && !entry.reason;
+      entry.row.hidden = false;
+    }
+    current = entries.find(item => item.toggle.checked) ?? entries[0];
+    targetSize.value = '100'; unit.value = '1024'; quality.value = '82'; dpi.value = '150';
+    length.value = '1280'; discard.checked = false;
+    mode.dispatchEvent(new Event('input'));
+    changed = false;
+  }, undefined, 'flat-button');
+  const level = element('select');
+  level.setAttribute('aria-label', label(['压缩程度', 'Compression level']));
+  level.append(new Option(label(['自定义', 'Custom']), ''), new Option(label(['轻度 · 高品质', 'Light · High quality']), '88'),
+    new Option(label(['中度 · 品质均衡', 'Medium · Balanced']), '65'), new Option(label(['强力 · 小体积', 'Strong · Smaller']), '40'));
+  level.onchange = () => {
+    if (!level.value) return;
+    const value = level.value;
+    quality.value = value;
+    mode.value = 'resolution';
+    dpi.value = value === '88' ? '220' : value === '65' ? '150' : '96';
+    mode.dispatchEvent(new Event('input'));
+    level.value = value;
+  };
+  tools.append(tiles, choose(['清空队列','Clear queue'], () => false), reset);
+  rail.append(filter, list, choices, tools);
   const settings = element('div', 'slide-compress-inputs');
   settings.append(field(label(['分辨率', 'Resolution']), dpi), lengthField, field(quality.placeholder, quality));
-  box.append(preview, settings, field(discard.placeholder, discard), warning,
+  const budgetSettings = element('div', 'slide-compress-inputs');
+  budgetSettings.append(field(mode.getAttribute('aria-label')!, mode),sizeField,unitField);
+  const valid = () => quality.validity.valid && (mode.value === 'resolution'
+    ? lengthField.hidden || length.validity.valid : targetSize.validity.valid && budget() > 0);
+  if (bySize) box.append(level);
+  box.append(preview, settings, budgetSettings, field(discard.placeholder, discard), warning,
     element('span', 'muted', label(['仅处理嵌入的静态 PNG 和 JPEG。GIF、SVG、链接及锁定图片保留原样。', 'Only embedded static PNG and JPEG are supported. GIF, SVG, linked and locked pictures stay intact.'])));
   main.append(rail, box);
-  footer.append(summary, cancel, apply);
-  dialog.append(header, main, error, footer, confirm);
+  const download = button(label(['导出副本', 'Export copies']), () => app.act(async () => {
+    if (download.disabled) return;
+    const selected = entries.filter(item => item.toggle.checked);
+    const names = pictureExportNames(selected.map(item => ({
+      name: stringValue(item.shape.name), part: item.resource,
+    })), {});
+    const files: Record<string, Uint8Array> = Object.create(null);
+    selected.forEach((item, i) => {
+      files[names[i]!] = decodePictureData((item.result ?? item.original!).url.split(',')[1]!);
+    });
+    download.disabled = true;
+    try { await exportImages(files) } finally { render() }
+  }), undefined, 'flat-button');
+  footer.append(summary, cancel, download, apply);
+  dialog.append(header, main, error, footer, confirm, replace);
 
   function render() {
     const chosen = entries.filter(item => item.toggle.checked);
@@ -147,11 +277,34 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     const pending = chosen.some(item => item.pending);
     summary.value = label(['已选 ' + chosen.length + ' 项', chosen.length + ' selected']) + ' · '
       + (pending ? label(['试算中…', 'Calculating…']) : label(['图片资源 ', 'Picture resources ']) + kb(before) + ' → ' + kb(after));
-    apply.disabled = saving || pending || !ready.length || !quality.validity.valid || (!lengthField.hidden && !length.validity.valid);
-    warning.textContent = discard.checked ? label(['仅删除勾选图片中裁剪框外的像素。应用后无法再扩大裁剪范围。', 'Pixels outside the selected crops will be discarded.']) : '';
+    const limited = mode.value !== 'resolution';
+    const actual = chosen.reduce((sum,item)=>sum+(item.result?.bytes ?? item.size),0);
+    const over = limited && !pending && valid() && (mode.value === 'total' ? actual > budget()
+      : chosen.some(item => (item.result?.bytes ?? item.size) > budget()));
+    if (limited && !pending && valid()) {
+      summary.value += ' · ' + label(['选中合计 ', 'Selection total ']) + actual + ' B';
+    }
+    const failed = chosen.some(item => item.failed);
+    apply.disabled = saving || pending || failed || !ready.length || !valid() || over;
+    download.disabled = saving || pending || failed || !valid() || over || !chosen.length || chosen.some(item => !item.original);
+    if (pending) summary.value += ' · ' + chosen.filter(entry => !entry.pending).length + ' / ' + chosen.length;
+    warning.textContent = failed ? label(['请重试失败的图片，或取消勾选该位置。','Retry or uncheck failed pictures.']) : over ? label(['无法达到目标体积，保留原图。请提高上限。', 'Cannot meet the limit. Original images are retained.'])
+      : discard.checked ? label(['仅删除勾选图片中裁剪框外的像素。应用后无法再扩大裁剪范围。', 'Pixels outside the selected crops will be discarded.']) : '';
     for (const item of entries) {
       item.row.classList.toggle('current', item === current);
-      item.detail.textContent = (item.original ? describe(item.original) : kb(item.size)) + (item.reason ? ' · ' + item.reason : '');
+      const status = item.reason || (item.pending ? label(['处理中…','Processing…']) : !item.toggle.checked ? ''
+        : !valid() ? label(['等待参数','Set parameters']) : item.result ? '→ ' + kb(item.result.bytes) : label(['保留原图','Original']));
+      item.detail.textContent = (item.original ? describe(item.original) : kb(item.size)) + (status ? ' · ' + status : '');
+      item.row.lastElementChild!.toggleAttribute('hidden', !item.failed);
+      const thumbnail = item.row.querySelector('img');
+      if (list.classList.contains('slide-compress-tiles') && item.original) {
+        const tile = thumbnail ?? element('img');
+        tile.alt = '';
+        tile.src = (item.result ?? item.original).url;
+        if (!thumbnail) item.detail.before(tile);
+      } else thumbnail?.remove();
+      if (!item.pending && item.original && item.toggle.checked) item.row.dataset.outputBytes = String(item.result?.bytes ?? item.original.bytes);
+      else delete item.row.dataset.outputBytes;
     }
     counter.textContent = current ? (entries.indexOf(current) + 1) + ' / ' + entries.length : '0 / ' + entries.length;
     preview.replaceChildren();
@@ -160,7 +313,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     const metadata = element('strong', '', item.name);
     metadata.title = item.resource;
     preview.append(metadata);
-    if (!item.original || item.pending) { preview.append(item.reason || label(['正在加载…', 'Loading…'])); return }
+    if (item.failed || !item.original || item.pending) { preview.append(item.reason || label(['正在加载…', 'Loading…'])); return }
     const first = item.original, last = item.result ?? first;
     for (const [name, data] of [[label(['原图', 'Original']), first], [label(['预览', 'Preview']), last]] as const) {
       const figure = element('figure');
@@ -178,7 +331,13 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
 
   async function calculate() {
     const token = ++generation;
+    if (!valid()) {
+      for (const item of entries) item.pending = false;
+      render();
+      return;
+    }
     const targets = entries.filter(item => !item.reason && (item === current || item.toggle.checked));
+    const shared = mode.value === 'total' ? shareBudget(targets.filter(item=>item.toggle.checked), budget()) : undefined;
     for (const item of entries) item.pending = targets.includes(item);
     render();
     const fetched = new Map<string, Asset>();
@@ -194,15 +353,19 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
           item.size = data.byteLength;
           item.original = { hash: sha256Hex(data), url: 'data:' + asset.mime + ';base64,' + asset.base64,
             bytes: item.size, width: bitmap.width, height: bitmap.height };
-          const result = encode(bitmap, item.shape, Number(dpi.value), Number(length.value), Number(quality.value), discard.checked, asset.mime);
-          item.result = result.bytes < data.byteLength || result.erase ? result : undefined;
+          const limit = mode.value === 'resolution' ? undefined : shared?.get(item) ?? budget();
+          const result = limit === undefined
+            ? encode(bitmap, item.shape, Number(dpi.value), Number(length.value), Number(quality.value), discard.checked, asset.mime)
+            : data.byteLength <= limit && !discard.checked ? undefined
+              : encodeToLimit(bitmap, item.shape, limit, Number(quality.value), discard.checked, asset.mime);
+          item.result = result && (result.bytes < data.byteLength || result.erase) ? result : undefined;
         } finally { bitmap.close() }
       } catch {
         if (token !== generation) return;
         item.result = undefined;
+        item.failed = true;
         item.reason = label(['无法处理此图片', 'Cannot process picture']);
-        item.toggle.checked = false;
-        item.toggle.disabled = true;
+        item.toggle.disabled = false;
       }
       item.pending = false;
       render();
@@ -242,21 +405,25 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     if (!current || current.row.hidden) current = entries.find(item => !item.row.hidden);
     void calculate();
   };
-  for (const control of [dpi, length, quality, discard]) control.oninput = () => {
+  for (const control of [dpi, length, quality, discard, mode, targetSize, unit]) control.oninput = () => {
     changed = true;
-    lengthField.hidden = dpi.value !== '0';
+    level.value = '';
+    const byResolution = mode.value === 'resolution';
+    lengthField.hidden = !byResolution || dpi.value !== '0';
+    sizeField.hidden = unitField.hidden = byResolution;
+    dpi.disabled = length.disabled = !byResolution;
     for (const item of entries) item.result = undefined;
-    if (quality.validity.valid && (lengthField.hidden || length.validity.valid)) void calculate();
-    else { generation++; render() }
+    void calculate();
   };
   dialog.onkeydown = event => {
     if (event.key !== 'Escape' || event.isComposing) return;
     event.preventDefault();
     event.stopPropagation();
-    if (confirm.hidden) exit();
+    if (!replace.hidden) back.click();
+    else if (confirm.hidden) exit();
     else keep.click();
   };
-  dialog.oncancel = event => { event.preventDefault(); exit() };
+  dialog.oncancel = event => { event.preventDefault(); if (replace.hidden) exit(); else back.click() };
   const close = () => dialog.close();
   signal.addEventListener('abort', close, { once: true });
   dialog.onclose = () => {
@@ -265,6 +432,11 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     dialog.remove();
   };
   document.body.append(dialog);
+  if (bySize) {
+    mode.value = 'each';
+    dpi.disabled = length.disabled = lengthField.hidden = true;
+    sizeField.hidden = unitField.hidden = false;
+  }
   dialog.showModal();
   void calculate();
 }

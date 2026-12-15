@@ -136,9 +136,9 @@ const pptxReadSelectorSchema = {
       properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
         pixelWidth: { type: 'integer', minimum: 1 }, pixelHeight: { type: 'integer', minimum: 1 } },
       required: ['x', 'y', 'width', 'height'], additionalProperties: false },
-    issueKind: { type: 'string', description: 'delivery 汇总交付风险，含字体回退和实测排版。quality 只查结构和几何，默认检查所有页面，也可指定 slideId 或 page。重叠只表示文字框相交，实际字形、字体和外部依赖仍需另行检查。',
+    issueKind: { type: 'string', description: 'delivery 汇总交付风险，含字体回退、实测排版及实际输出包的格式诊断。package-format 复用当前版本显式验证结果，区分输入已有问题与编辑后新增问题。未验证时 format.verdict 为 not-validated。quality 只查结构和几何，默认检查所有页面，也可指定 slideId 或 page。重叠只表示文字框相交，实际字形、字体和外部依赖仍需另行检查。',
       enum: ['hidden-slide', 'comments', 'invalid-frame', 'outside', 'overflow', 'bleed', 'text-overlap', 'missing-resource', 'broken-link', 'unsupported', 'incomplete',
-        'font-fallback', 'text-overflow', 'render-limitation', 'external-dependency', 'unmeasured', 'unavailable-image', 'accessibility', 'unsupported-font'] },
+        'font-fallback', 'text-overflow', 'render-limitation', 'external-dependency', 'unmeasured', 'unavailable-image', 'accessibility', 'unsupported-font', 'package-format'] },
     range: { type: 'object', description: 'text 查询可传文字范围。按整框或单元格的 UTF-16 偏移，含 start、不含 end，段间换行占一位。',
       properties: { start: { type: 'integer', minimum: 0 }, end: { type: 'integer', minimum: 0 } },
       required: ['start', 'end'], additionalProperties: false },
@@ -727,6 +727,29 @@ export class Documents {
       if (request.view !== officeSourceVersionViews[entry.format]) throw new Error('当前文档格式没有可读取的来源版本');
       return { document: this.view(entry), content: this.sourceVersions(entry, this.context(request, signal ?? new AbortController().signal)) };
     }
+    if (request.view==='pptx-backup-page') {
+      if (entry.format!=='pptx' || !entry.path) throw new Error('请选择有本地备份的演示文稿');
+      const backup=this.wordBackups.read(entry.path);
+      if (backup.state!=='available'||backup.file.version!==request.version) throw new Error('备份已变化，请重新打开文件版本');
+      const page=request.page;
+      if (typeof page!=='number'||!Number.isSafeInteger(page)||page<1) throw new Error('请检查备份页码');
+      const engine=await this.engine(entry);
+      const backupId=randomUUID();
+      try {
+        signal?.throwIfAborted();
+        await engine.open({id:backupId,name:entry.name,bytes:backup.bytes,history:[],cursor:0,cleanCursor:0,
+          password:entry.password?this.credentials.get(entry.password):undefined});
+        const overview=record(await engine.project(backupId,{view:'pptx-agent-ast',selector:{scope:'overview',limit:1}},signal));
+        const count=record(record(overview.pptx).slides).total;
+        if (typeof count!=='number'||page>count) throw new Error('备份中没有这一页');
+        const result=record(await engine.project(backupId,{view:'pptx-agent-page',selector:{page,width:800}},signal));
+        if (!(result.bytes instanceof Uint8Array)||result.mimeType!=='image/png') throw new Error('无法绘制备份页');
+        signal?.throwIfAborted();
+        if (this.get(entry.id).revision!==entry.revision) throw new Error('演示文稿已变化，请刷新后重试');
+        return {document:this.view(entry),content:{directory:this.store.paths.wordBackups,page,count,
+          image:Buffer.from(result.bytes).toString('base64'),metadata:result.metadata}};
+      } finally { engine.close(backupId) }
+    }
     if (request.view === 'compare-word-file-version') {
       return this.compareWordFileVersion(entry, request, this.context(request, signal ?? new AbortController().signal));
     }
@@ -826,8 +849,8 @@ export class Documents {
     const {dimensions,slides,bytes}=await convertPdfToPptx(provider,entry.id,target,blank,filename,pages,context.signal);
     verify();
     const deck=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.presentationml.presentation');
-    const images=slides.map(({page,bounds,image})=>({page,bounds,
-      resource:this.resources.create('PDF-page-'+page+'.png',image.bytes,scope,image.mimeType).id}));
+    const images=slides.map(({page,bounds,image,preview,editableLabels})=>({page,bounds,editableLabels,
+      resource:this.resources.create('PDF-page-'+page+'.png',(preview??image).bytes,scope,'image/png').id}));
     return {document:this.view(entry),content:{filename,dimensions,slides:images,resource:deck.id}};
   }
 
@@ -1271,6 +1294,251 @@ export class Documents {
       return { document: this.view(entry),
         reference: { name: basename(entry.path), revision: 0, version: disk.file.version, modifiedAt: disk.file.modifiedAt }, content };
     } finally { engine.close(versionId) }
+  }
+
+  async savePresentationHandoff(id:string,target:string,request:Fields,context:ToolContext,signal:AbortSignal) {
+    const source=this.get(id);
+    const root=source.path;
+    const zip=request.archive===true;
+    if(!root||source.format!=='pptx'||source.revision!==request.revision||!Array.isArray(request.paths)||
+      (zip&&!/\.zip$/i.test(target))||!basename(target))throw new Error('请重新确认打包位置、稿件和相对链接。');
+    const engine=await this.engine(source);
+    const paths=request.paths;
+    const check=()=>{
+      signal.throwIfAborted();
+      const current=this.get(id);
+      if(current.revision!==source.revision||current.path!==root||current.version!==source.version)throw new Error('演示文稿已变更。');
+      if(this.files.existsSync(target))throw new Error('目标已存在，请另选名称。');
+    };
+    check();
+    const files=new Map<string,Buffer>();
+    let archive:Buffer|undefined;
+    await engine.project(id,{view:'presentation-handoff',
+      publish:(bytes:Uint8Array,relative:string[],pack:(entries:Map<string,Buffer>)=>Uint8Array)=>{
+        if(paths.length!==relative.length||relative.some((name,i)=>name!==paths[i]))throw new Error('相对链接清单已变更。');
+        const base=dirname(root);
+        const folder=this.files.realpathSync(base);
+        const names=new Set<string>();
+        const add=(name:string,data:Buffer)=>{
+          const key=name.normalize('NFC').toLowerCase();
+          if(names.has(key))throw new Error('同名目标冲突：'+name);
+          names.add(key);
+          files.set(name,data);
+        };
+        add(basename(root),Buffer.from(bytes));
+        let total=bytes.length;
+        for(const name of relative){
+          const input=this.tools.path(context,join(base,name),{mode:'read',followTargetSymlink:false});
+          if(this.files.realpathSync(input)!==join(folder,name)||!this.files.statSync(input).isFile())
+            throw new Error('相对链接不是本机普通文件：'+name);
+          total+=this.files.statSync(input).size;
+          if(total>512*1024*1024)throw new Error('当前打包总大小超过 512 MiB。');
+          add(name,this.files.readFileSync(input));
+        }
+        if(zip)archive=Buffer.from(pack(files));
+      },
+    },signal);
+    check();
+    if(!files.size)throw new Error('无法编译演示文稿。');
+    if(zip){
+      if(!archive)throw new Error('无法生成压缩文件。');
+      this.files.atomicWriteNew(target,archive);
+    }else{
+      this.files.mkdirSync(target,{mode:0o700});
+      const created:string[]=[];
+      const folders=new Set<string>([target]);
+      try{
+        for(const [name,data] of files){
+          signal.throwIfAborted();
+          let parent=target;
+          for(const part of name.split('/').slice(0,-1)){
+            parent=join(parent,part);
+            if(!folders.has(parent)){this.files.mkdirSync(parent,{mode:0o700});folders.add(parent)}
+          }
+          const file=join(target,name);
+          this.files.atomicWriteNew(file,data);
+          created.push(file);
+        }
+      }catch(error){
+        for(const file of created.reverse())try{this.files.unlinkSync(file)}catch{}
+        for(const dir of [...folders].reverse())try{this.files.rmdirSync(dir)}catch{}
+        throw error;
+      }
+    }
+    return {path:target,items:files.size};
+  }
+
+  async savePresentationOutput(id: string, target: string, request: Fields, signal: AbortSignal) {
+    const source = this.get(id);
+    if (source.format !== 'pptx' || source.revision !== request.revision || target === source.path) {
+      throw new Error('原稿已变更，请重新选择演示页面。');
+    }
+    const extension = extname(target).toLowerCase();
+    let bytes: Buffer;
+    if (extension === '.pptx' && Array.isArray(request.pictures)) {
+      const engine = await this.engine(source);
+      let result: Buffer | undefined;
+      await engine.project(id,{ view:'presentation-assembly', pictures:request.pictures,pages:request.pages,
+        publish:(value:Uint8Array)=>{ result=Buffer.from(value) } },signal);
+      if (!result) throw new Error('无法生成图片演示文稿。');
+      bytes=result;
+    } else {
+      bytes=Buffer.from(string(request.base64,'页面输出'),'base64');
+      if (extension === '.pdf' && bytes.subarray(0,5).toString()==='%PDF-' && bytes.subarray(-64).includes('%%EOF')) {
+        if (request.protection) {
+          const settings=record(request.protection);
+          const protector=this.protector?.();
+          const userPassword=documentPassword(settings.userPassword);
+          const ownerPassword=documentPassword(settings.ownerPassword);
+          const permissions=settings.permissions;
+          if (!protector || !(userPassword || ownerPassword) || !Array.isArray(permissions)
+              || !permissions.every(value=>pdfAccessPermissions.includes(value))) throw new Error('请检查密码和 PDF 输出权限。');
+          bytes=Buffer.from(await protector.protectPdf(bytes,{userPassword,ownerPassword:ownerPassword || randomUUID(),
+            permissions:ownerPassword ? permissions as PdfAccessPermission[] : [...pdfAccessPermissions],encryptMetadata:true}));
+        }
+      } else if (!(extension === '.webm' && bytes.subarray(0,4).toString('hex')==='1a45dfa3'
+          && bytes.subarray(0,128).includes('webm') || extension === '.png' && bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
+          || extension === '.jpg' && bytes.subarray(0,3).toString('hex')==='ffd8ff')) {
+        throw new Error('页面内容与扩展名不匹配。');
+      }
+    }
+    signal.throwIfAborted();
+    const latest=this.get(id);
+    if (latest.revision!==source.revision || latest.version!==source.version || latest.path!==source.path) {
+      throw new Error('演示文稿已变化，请重新输出。');
+    }
+    if (request.byPresentation===true && ['.png','.jpg'].includes(extension)) this.files.mkdirSync(dirname(target),{recursive:true});
+    const original=target.slice(0,-extension.length);
+    let index=1;
+    while (this.files.existsSync(target)) {
+      signal.throwIfAborted();
+      if (++index>10000) throw new Error('目录中重名文件过多，请另选输出目录。');
+      target=original+' ('+index+')'+extension;
+    }
+    this.files.atomicWriteNew(target,bytes);
+    return { path:target,name:basename(target),size:bytes.length,version:versionOf(bytes) };
+  }
+
+  replacePresentationFile(target:string, bytes:Buffer, overwriteVersion:unknown, validate:()=>void) {
+    const result={path:target,name:basename(target),size:bytes.length,version:versionOf(bytes)};
+    const inspect=()=>{
+      validate();
+      const stat=this.files.statSync(target);
+      if (this.files.realpathSync(target)!==target || !stat.isFile() || stat.nlink!==1) throw new Error('请另选常规文件，不能替换链接或文件夹。');
+      for (const doc of this.store.read().documents ?? []) {
+        if (!doc.path) continue;
+        if (doc.path===target) throw new Error('请先关闭目标文档，或使用其他文件名。');
+        if (this.files.existsSync(doc.path)) {
+          const other=this.files.statSync(doc.path);
+          if (other.dev===stat.dev && other.ino===stat.ino) throw new Error('目标文档正在使用，请选择其他文件名。');
+        }
+      }
+      const disk=readWordVersion(target,this.files);
+      if (disk.state!=='available') throw new Error('无法读取目标文件，请重新选择。');
+      if (overwriteVersion!==undefined && disk.file.version!==overwriteVersion)
+        throw new Error('目标文件已更改，请重新确认。');
+      return disk;
+    };
+    const disk=inspect();
+    if (overwriteVersion===undefined) return {...result,existingVersion:disk.file.version};
+    this.files.atomicWrite(target,bytes,disk.mode,()=>{inspect()});
+    return {...result,existingVersion:undefined};
+  }
+
+  async savePresentationPictures(id:string,target:string,request:Fields,signal:AbortSignal) {
+    const source=this.get(id);
+    const validate=()=>{
+      signal.throwIfAborted();
+      const current=this.get(id);
+      if (source.format!=='pptx'||source.path===target||current.revision!==request.revision||
+        current.path!==source.path||source.version!==current.version) throw new Error('演示文稿已变更，请重新选择图片。');
+    };
+    validate();
+    const engine=await this.engine(source);
+    const {picturePositions,format,names,prefix,start,interval}=request;
+    const asset=record(await engine.project(id,{view:'presentation-export-pictures',picturePositions,format,names,prefix,start,interval},signal));
+    const extension=extname(string(asset.filename,'图片名称')).toLowerCase();
+    if (!/^\.(?:zip|png|jpe?g|webp|bmp|gif|svg|tiff?|wmf|emf)$/u.test(extension)||extname(target).toLowerCase()!==extension)
+      throw new Error('文件名扩展名与图片格式不匹配。');
+    const bytes=Buffer.from(string(asset.base64,'图片内容'),'base64');
+    validate();
+    if (this.files.existsSync(target)||request.overwriteVersion!==undefined)
+      return this.replacePresentationFile(target,bytes,request.overwriteVersion,validate);
+    this.files.atomicWriteNew(target,bytes);
+    return {path:target,name:basename(target),size:bytes.length,version:versionOf(bytes)};
+  }
+
+  async copyPresentationFile(id:string,target:string,request:Fields,context:ToolContext,signal:AbortSignal) {
+    const entry=this.get(id);
+    if (entry.format!=='pptx'||entry.path===target||extname(target).toLowerCase()!=='.pptx')
+      throw new Error('请选择独立的 .pptx 演示文稿路径。');
+    const validate=()=>{
+      signal.throwIfAborted();
+      const current=this.get(id);
+      if (current.revision!==request.revision||current.path!==entry.path||current.version!==entry.version)
+        throw new Error('演示文稿已更改，请重新保存。');
+    };
+    validate();
+    const render=async (engine:DocumentEngine,sourceId:string,unchanged:boolean)=>{
+      let converted:Buffer|undefined;
+      const result=record(await engine.project(sourceId,{view:'presentation-save-copy',targetPath:target,
+        publish:(bytes:Uint8Array)=>{ converted=Buffer.from(bytes) }},signal));
+      if (result.converted===false) return Buffer.from(await engine.serialize(sourceId,unchanged));
+      if (!converted) throw new Error('无法按目标类型编译演示文稿。');
+      return converted;
+    };
+    let bytes:Buffer;
+    if (request.template!==undefined) {
+      const path=this.tools.path(context,request.template);
+      if (!/\.(?:pptx|potx)$/iu.test(path)||path===target||this.files.existsSync(target))
+        throw new Error('请选用本地 .potx 模板或 .pptx 演示文稿以及未使用的目标文件名。');
+      bytes=await this.withSavedDocument(path,signal,async(source,engine)=>{
+        if (source.format!=='pptx') throw new Error('所选模板不是演示文稿。');
+        return render(engine,source.id,true);
+      });
+    } else {
+      const engine=await this.engine(entry);
+      bytes=await render(engine,id,this.historyLength(entry)===0);
+    }
+    validate();
+    if (request.template===undefined && (request.overwriteVersion!==undefined || this.files.existsSync(target)))
+      return this.replacePresentationFile(target,bytes,request.overwriteVersion,validate);
+    this.files.atomicWriteNew(target,bytes,0o644);
+    return {path:target,name:basename(target),size:bytes.length,version:versionOf(bytes)};
+  }
+
+  async savePresentationAssembly(id: string, target: string, request: Fields, context: ToolContext, signal: AbortSignal) {
+    if (extname(target).toLowerCase() !== '.pptx' || this.get(id).format !== 'pptx'
+      || !Array.isArray(request.sources) || !request.sources.length) throw new Error('请选择 PPTX 来源与输出路径。');
+    const inputs = request.sources.map(item => {
+      const source = record(item);
+      const input = this.get(this.documentInScope(string(source.id,'演示文稿 ID'),context));
+      if (input.format !== 'pptx' || input.revision !== source.revision || input.path === target) {
+        throw new Error('请检查原稿的版本和副本路径。');
+      }
+      return { input, pages:source.pages };
+    });
+    const groups: unknown[] = [];
+    for (const { input, pages } of inputs) {
+      signal.throwIfAborted();
+      const engine = await this.engine(input);
+      await engine.project(input.id,{ view:'presentation-assembly',pages,publish:(value: unknown)=>groups.push(value) },signal);
+    }
+    if (groups.length !== inputs.length) throw new Error('无法取得所选页面。');
+    const engine = await this.engine(inputs[0]!.input);
+    let bytes: Buffer | undefined;
+    await engine.project(inputs[0]!.input.id,{view:'presentation-assembly',groups,
+      publish:(value: Uint8Array)=>{ bytes=Buffer.from(value) }},signal);
+    signal.throwIfAborted();
+    if (!bytes) throw new Error('无法生成演示文稿副本。');
+    for (const { input } of inputs) {
+      const current = this.get(input.id);
+      if (current.revision !== input.revision || current.path !== input.path || current.version !== input.version) {
+        throw new Error('原稿已修改，请重新选择页面。');
+      }
+    }
+    this.files.atomicWriteNew(target,bytes);
+    return {path:target,name:basename(target),size:bytes.length,version:versionOf(bytes)};
   }
 
   async saveOfficeCopy(id: string, target: string, kind: 'word-backup' | 'word-reviewed' | 'word-conformance' | 'xlsx-backup' | 'pptx-backup',
@@ -1829,6 +2097,25 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if (args.copy === 'pptx-pictures') {
+      const context=owner.context(args,signal);
+      return owner.savePresentationPictures(id,owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false}),args,signal);
+    }
+    if (args.copy === 'pptx-copy') {
+      const context=owner.context(args,signal);
+      return owner.copyPresentationFile(id,owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false}),args,context,signal);
+    }
+    if(args.copy==='pptx-handoff'){
+      const context=owner.context(args,signal);
+      return owner.savePresentationHandoff(id,owner.tools.path(context,args.path,{mode:'write',followTargetSymlink:false}),args,context,signal);
+    }
+    if (args.copy === 'pptx-output') {
+      return owner.savePresentationOutput(id,owner.tools.path(owner.context(args,signal),args.path),args,signal);
+    }
+    if (args.copy === 'pptx-assembly') {
+      const context = owner.context(args,signal);
+      return owner.savePresentationAssembly(id,owner.tools.path(context,args.path),args,context,signal);
+    }
     if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-conformance'
       || args.copy === 'xlsx-backup' || args.copy === 'pptx-backup') {
       if (args.path === undefined) throw new Error('请先选择保存副本的位置');

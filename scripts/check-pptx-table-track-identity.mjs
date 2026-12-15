@@ -1,0 +1,200 @@
+// OX-071 / OX-075. All edits run on the live AST. XML is only used to build
+// additional hostile inputs and to check neighboring part bytes after save.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {test} from 'node:test';
+import {pathToFileURL} from 'node:url';
+import {unzipSync,zipSync} from 'fflate';
+
+const fixtures = resolve(process.argv[2]), out = resolve(process.argv[3]);
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+const load = name => import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime',name+'.js')));
+const {createPptxDocumentSession:open} = await load('session');
+const {readPptxAgentView} = await load('ast/agentView');
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const sources = {
+  P052:'pptx-07-tables-and-charts.pptx',
+  P075:'pptx-28-native-table-valve-handover.pptx',
+  P076:'pptx-29-native-table-selection-and-margins.pptx',
+  P077:'pptx-30-native-table-borders-fills-and-style-presets.pptx',
+  P091:'pptx-44-native-table-conflicting-borders.pptx',
+  P182:'regressions/table-style-audit/table-fill-matrix-and-fonts.pptx',
+  P183:'regressions/table-style-audit/table-regions-and-fill-cases.pptx',
+  P184:'regressions/table-styles/pptx-76-rtl-table-style-layers.pptx',
+  P185:'regressions/table-styles/pptx-87-style-presence-colored-default.pptx',
+  P186:'regressions/table-styles/pptx-87-style-presence-empty-default.pptx',
+  P188:'regressions/text-layout/p163-table-tab-alignment.pptx',
+  P201:'regressions/xsd-declarations/pptx-v004-44-native-table-conflicting-borders.pptx',
+};
+mkdirSync(out,{recursive:true});
+
+const slide = doc => doc.ast().presentation.slides[0];
+const table = doc => slide(doc).elements.find(item=>item.type==='table');
+const target = doc => ({slideId:slide(doc).id, shapeId:table(doc).id});
+const read = (doc,cellId) => readPptxAgentView(doc.ast(),{...target(doc),scope:'table',cellId,limit:100}).pptx;
+const ids = items => items.map(item=>item.nativeId);
+const uniq = values => {
+  assert.equal(new Set(values).size,values.length);
+  assert.ok(values.every(v=>Number.isSafeInteger(v) && v>=0 && v<=0xffffffff));
+};
+const snapshot = doc => ({
+  rows:ids(table(doc).rows),columns:ids(table(doc).columns),cells:read(doc).cells.items,
+  dimensions:[table(doc).bounds.width,table(doc).bounds.height],
+});
+
+function verify(doc,initial) {
+  const state = snapshot(doc), n = initial.rows.length;
+  uniq(state.rows);
+  uniq(state.columns);
+  assert.equal(state.rows.length,n+1);
+  assert.equal(state.columns.length,initial.columns.length+1);
+  for (const original of initial.cells) {
+    const cell = read(doc,original.cellKey).cell;
+    assert.equal(cell.row,original.row===0 ? n : original.row);
+    assert.equal(cell.column,original.column+1);
+    for (const prop of ['text','cellKey','ownerCellKey','covered','rowSpan','columnSpan']) assert.equal(cell[prop],original[prop]);
+    if (original.row===0) {
+      const copy = read(doc,table(doc).rows[0].cells[cell.column].id).cell;
+      assert.notEqual(copy.cellKey,cell.cellKey);
+      for (const prop of ['text','covered','rowSpan','columnSpan']) assert.equal(copy[prop],cell[prop]);
+    }
+  }
+  assert.equal(state.cells.length,(n+1)*state.columns.length);
+  return state;
+}
+
+function change(doc,command) {
+  const before = doc.ast();
+  doc.preflight(command);
+  assert.strictEqual(doc.ast(),before);
+  const edit = doc.apply(command);
+  assert.equal(edit.changed,true);
+  const after = doc.ast();
+  assert.ok(doc.undo());
+  assert.strictEqual(doc.ast(),before);
+  assert.ok(doc.redo());
+  assert.strictEqual(doc.ast(),after);
+  assert.equal(doc.state().legacyFallbackCount,0);
+  return edit.replayCommand ?? command;
+}
+
+const part = 'ppt/slides/slide1.xml';
+function derived(name,transform) {
+  const parts = unzipSync(readFileSync(join(fixtures,sources.P075)));
+  const original = Buffer.from(parts[part]).toString();
+  const xml = transform(original);
+  assert.notEqual(xml,original);
+  parts[part] = Buffer.from(xml);
+  const path = join(out,name+'.pptx');
+  writeFileSync(path,zipSync(parts));
+  return path;
+}
+
+function commands(doc) {
+  const {rows,columns} = table(doc);
+  const cmd = (kind,fields) => ({kind:'presentation.'+kind,...target(doc),...fields});
+  return [
+    cmd('moveTableRow',{rowId:rows[0].id,referenceRowId:rows.at(-1).id,position:'after'}),
+    cmd('duplicateTableRow',{rowId:rows.at(-1).id,referenceRowId:rows[0].id,position:'before'}),
+    cmd('insertTableColumn',{referenceColumnId:columns[0].id,position:'before'}),
+  ];
+}
+
+async function exercise(id,input) {
+  const bytes = readFileSync(input), original = unzipSync(bytes);
+  const doc = open(input,bytes), recovery = open(input,bytes);
+  try {
+    assert.equal(slide(doc).partPath,part);
+    const start = snapshot(doc);
+    assert.equal(start.cells.length,start.rows.length*start.columns.length);
+    if (id.startsWith('P') && id!=='P052') { uniq(start.rows); uniq(start.columns); }
+    const [move,copy,column] = commands(doc);
+    if (id==='P075') {
+      const before = doc.ast();
+      for(const command of [move,copy]){
+        for(const changed of [{rowId:'6:row:1'},{referenceRowId:'6:row:1',position:'after'}]){
+          assert.throws(()=>doc.apply({...command,...changed}),/vertically merged/u);
+          assert.strictEqual(doc.ast(),before);
+        }
+      }
+    }
+    const records = [];
+    if (id==='P201') {
+      // This source intentionally carries every drawing lock. Only unlock
+      // the fixture copy, through the public AST command.
+      const unlock = locks => change(doc,{kind:'presentation.setShapeLocks',...target(doc),locks});
+      for (const operation of [move,copy,column]) assert.throws(()=>doc.preflight(operation),/noSelect/u);
+      records.push(unlock({noSelect:false}));
+      assert.throws(()=>doc.preflight(copy),/noResize/u);
+      records.push(unlock({noResize:false}));
+    }
+    for (const command of [move,copy,column]) records.push(change(doc,command));
+    for(const record of records) recovery.replay(JSON.parse(JSON.stringify(record)));
+    const expected = verify(doc,start);
+    assert.deepEqual(verify(recovery,start),expected);
+    const first = table(doc).rows[0], last = table(doc).rows.at(-1);
+    assert.notEqual(first.nativeId,last.nativeId);
+    const writes=[];
+    for(const archiveMode of ['full','incremental']){
+      const file = id+'-'+archiveMode+'.pptx', output = join(out,file);
+      writeFileSync(output,doc.serialize({archiveMode}));
+      const disk = readFileSync(output), parts = unzipSync(disk);
+      assert.deepEqual(Object.keys(parts).sort(),Object.keys(original).sort());
+      assert.deepEqual(Object.keys(parts).filter(path=>!Buffer.from(parts[path]).equals(original[path])),[part]);
+      const cold = open(output,disk);
+      try{
+        assert.deepEqual(verify(cold,start),expected);
+        const validation = await cold.validateSchema({});
+        assert.equal(validation.invalidParts,0,JSON.stringify(validation.issues));
+        writes.push({file,sha256:sha(disk),checked:validation.checkedParts});
+      }finally{cold.close()}
+    }
+    assert.deepEqual(readFileSync(input),bytes);
+    const compact = ({rows,columns}) => ({rows,columns});
+    writeFileSync(join(out,id+'.json'),JSON.stringify({id,source:sources[id]??(id+'.pptx'),input:sha(bytes),...target(doc),
+      before:compact(start),after:compact(expected),trackedCells:start.cells.length,writes},null,2)+'\n');
+  }finally{doc.close();recovery.close()}
+}
+
+for(const [id,file] of Object.entries(sources))test(id+' preserves every original cell key after reorder, copy and insertion',
+  ()=>exercise(id,join(fixtures,file)));
+
+test('Partially tagged table accepts explicit +, zero, max, and missing track IDs without collision',()=>{
+  const id='mixed';
+  return exercise(id,derived(id,xml=>xml.replace('val="3810301"','val=" +0000 "')
+    .replace('val="3810303"','val="4294967295"')
+    .replace(/<a:extLst><a:ext uri="[^"]+"><a16:rowId [^>]+val="3810302"\/><\/a:ext><\/a:extLst>/u,'')
+    .replace('val="4821401"','val="4294967295"')
+    .replace(/<a:extLst><a:ext uri="[^"]+"><a16:colId [^>]+val="4821403"\/><\/a:ext><\/a:extLst>/u,'')));
+});
+
+for (const axis of ['row','column']) for(const bad of ['duplicate','negative','overflow','decimal','missing','repeated','namespace']){
+  test(axis+' '+bad+' rejects ambiguous address before editing and keeps coordinate reads',()=>{
+    const id=axis+'-'+bad, isRow=axis==='row';
+    const name=isRow?'rowId':'colId', value=isRow?'3810301':'4821401';
+    const input=derived(id,xml=>xml.replace(new RegExp('<a16:'+name+' [^>]+val="'+value+'"/>','u'),marker=>{
+      if(bad==='namespace')return marker.replace('/2014/main','/2014/wrong');
+      if(bad==='missing')return marker.replace(' val="'+value+'"','');
+      if(bad==='repeated')return marker+marker;
+      return marker.replace(value,({duplicate:String(Number(value)+1),negative:'-1',overflow:'4294967296',decimal:'1.5'})[bad]);
+    }));
+    const bytes=readFileSync(input),doc=open(input,bytes);
+    try{
+      const before=doc.ast(), cell=read(doc,'6:cell:0:0').cell;
+      assert.equal(cell.text,'Asset');
+      assert.equal(cell.cellKey,undefined);
+      assert.match(cell.identityIssue,/身份(重复|无效)/u);
+      assert.throws(()=>read(doc,'pptx:cell:'+slide(doc).id+':6:3810301:4821401'),/身份/u);
+      const cases=commands(doc);
+      for (const command of isRow ? cases.slice(0,2) : cases.slice(2)) {
+        assert.throws(()=>doc.preflight(command),/身份/u);
+        assert.throws(()=>doc.apply(command),/身份/u);
+        assert.strictEqual(doc.ast(),before);
+      }
+      assert.equal(doc.undo(),false);
+      assert.deepEqual(readFileSync(input),bytes);
+    }finally{doc.close()}
+  });
+}

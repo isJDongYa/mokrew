@@ -16,8 +16,16 @@ const typingGroupInterval = 750;
 export const slideRunIsProtected = (run: Fields): boolean => Boolean(run.math || run.break || run.field || run.fieldId
   || run.fieldType || run.href || run.hyperlink || run.action || run.clickAction || run.hoverAction);
 
+export function slideListIndent(paragraph: Fields, increase: boolean) {
+  const level = typeof paragraph.level === 'number' ? paragraph.level : 0;
+  const next = level + (increase ? 1 : -1);
+  if (next < 0 || next > 8) return;
+  const margin = typeof paragraph.marginLeft === 'number' ? paragraph.marginLeft : 20 + 18 * level;
+  return { level: next, marginLeft: Math.max(0,margin + (increase ? 18 : -18)) };
+}
+
 export function slideTextNeedsNativeEdit(paragraphs: Fields[]): boolean {
-  return paragraphs.some(paragraph => object(paragraph.bullet).kind === 'picture' || records(paragraph.runs).some(slideRunIsProtected));
+  return paragraphs.some(paragraph => object(paragraph.bullet).kind === 'picture' || records(paragraph.runs).some(run=>!run.break&&slideRunIsProtected(run)));
 }
 
 function patchRun(run: Fields, style: Fields): Fields {
@@ -102,6 +110,16 @@ function locateRun(paragraph: Fields, offset: number) {
   return { index, start, run: runs[index] ?? {} };
 }
 
+// A break owns character properties but is not a text container. At the
+// paragraph boundary prefer the explicit insertion style; otherwise keep
+// the adjacent run. Never turn a following keystroke into another break.
+function insertionRun(paragraph:Fields,run:Fields,atEnd:boolean) {
+  const copy={...run};
+  if(copy.break){delete copy.break;delete copy.id;delete copy.text}
+  const end=atEnd?object(paragraph.endParagraphRunProperties):{};
+  return Object.keys(end).length?patchRun(copy,end):copy;
+}
+
 function slideRunFormat(paragraph: Fields, run: Fields, inherited?: Fields): Fields {
   const defaults = { ...inherited, ...object(paragraph.defaultRunProperties) };
   const authored = { ...run, ...object(run.format), ...object(run.style) };
@@ -115,7 +133,8 @@ export function slideTextFormats(paragraphs: Fields[], range?: SlideTextOffsets,
   const lines = locateParagraphs(slideEditableParagraphs(paragraphs, ''));
   const caret = range?.start ?? 0;
   const line = lines.find(line => caret <= line.end) ?? lines.at(-1)!;
-  const insertion = () => slideRunFormat(line.paragraph, locateRun(line.paragraph, caret - line.start).run, inherited);
+  const insertion = () => slideRunFormat(line.paragraph,
+    insertionRun(line.paragraph,locateRun(line.paragraph,caret-line.start).run,caret===line.end),inherited);
   if (range && range.start === range.end) return [insertion()];
   const formats = lines.flatMap(({ paragraph, start }) => {
     let offset = start;
@@ -139,8 +158,12 @@ function replaceText(paragraphs: Fields[], range: SlideTextOffsets, value: strin
   const lastRuns = paragraphRuns(last.paragraph);
   const { index: source, start, run: template } = locateRun(first.paragraph, left);
   const inserted = value.split('\n');
-  const changesStyle = style && Object.entries(style).some(([key, value]) => !Object.is(template[key], value));
-  if (!pasted && !changesStyle && first === last && inserted.length === 1 && right <= start + runText(template).length) {
+  const soft=value==='\v'&&!pasted;
+  const base=insertionRun(first.paragraph,template,range.start===range.end&&range.start===first.end);
+  const insertionFormat=style?patchRun(base,style):base;
+  const changesStyle=template.break||Object.entries(insertionFormat).some(([key,item])=>
+    !Object.is(template[key],item)&&JSON.stringify(template[key])!==JSON.stringify(item));
+  if (!pasted && !soft && !changesStyle && first === last && inserted.length === 1 && right <= start + runText(template).length) {
     const content = runText(template);
     const runs = [...firstRuns];
     runs[source] = { ...template, text: content.slice(0, left - start) + value + content.slice(right - start) };
@@ -158,18 +181,17 @@ function replaceText(paragraphs: Fields[], range: SlideTextOffsets, value: strin
   };
   const prefix = sliceRuns(firstRuns, left, true);
   const suffix = sliceRuns(lastRuns, right, false);
-  const insertionFormat = style ? patchRun(template, style) : template;
   const changed = inserted.map((text, index) => {
     const isFirst = index === 0;
     const isLast = index === inserted.length - 1;
-    const additions = pasted ? pasted[index]!.map(run => patchRun(insertionFormat, run)) : text ? [{ ...insertionFormat, text }] : [];
+    const additions = soft ? [{...insertionFormat,break:true,text:'\n'}] : pasted ? pasted[index]!.map(run => patchRun(insertionFormat, run)) : text ? [{ ...insertionFormat, text }] : [];
     const runs = [...(isFirst ? prefix : []), ...additions,
       ...(isLast ? suffix : [])];
     const base = !isFirst && isLast ? last.paragraph : first.paragraph;
     const bullet = base.bullet as Fields | undefined;
     const continues = !isFirst && (!isLast || first === last) && bullet?.kind === 'number';
     return { ...base, ...(continues ? { bullet: { ...bullet, explicitStart: undefined, startAt: undefined } } : {}),
-      runs: runs.length ? runs : [{ ...template, text: '' }] };
+      runs: runs.length ? runs : [{ ...insertionFormat, text: '' }] };
   });
   return [...paragraphs.slice(0, first.index), ...changed, ...paragraphs.slice(last.index + 1)];
 }
@@ -194,7 +216,7 @@ function writableRuns(paragraphs: Fields[], range: SlideTextOffsets) {
 
 function replacePlainCharacters(paragraphs: Fields[], range: SlideTextOffsets, value: string): Fields[] {
   const target = writableRuns(paragraphs, range);
-  if (!target || value.includes('\n')) return paragraphs;
+  if (!target || /[\n\v]/u.test(value)) return paragraphs;
   const runs = [...target.runs];
   for (const [index, { start, run, index: runIndex }] of target.selected.entries()) {
     const old = runText(run);
@@ -211,6 +233,22 @@ export function replaceSlideText(paragraphs: Fields[], range: SlideTextOffsets, 
   pasted?: Fields[][]): Fields[] {
   if (range.start < 0 || range.end < range.start || range.end > bodyText(paragraphs).length) return paragraphs;
   return protectedRuns ? replacePlainCharacters(paragraphs, range, value) : replaceText(paragraphs, range, value, style, pasted);
+}
+
+// Keep XML character properties, language-specific fonts and inherited
+// paragraph defaults when editing only the contents of existing text runs.
+export function sameSlideTextFormatting(original: Fields[], updated: Fields[]): boolean {
+  if (original.length !== updated.length || !original.length) return false;
+  const withoutText = (run: Fields) => ({ ...run, text: undefined });
+  return original.every((paragraph, i) => {
+    const next = updated[i]!;
+    if (paragraph === next) return true;
+    const left = paragraphRuns(paragraph), right = paragraphRuns(next);
+    if (!left.length || left.length !== right.length ||
+        left.some((r, index) => typeof r.text !== 'string' || typeof right[index]?.text !== 'string' ||
+          /[\r\n]/u.test(String(right[index]?.text)))) return false;
+    return JSON.stringify({ ...paragraph, runs: left.map(withoutText) }) === JSON.stringify({ ...next, runs: right.map(withoutText) });
+  });
 }
 
 export function slideCharacterEdits(original: Fields[], updated: Fields[]) {
@@ -319,7 +357,7 @@ type Options = {
   shouldCommit?(draft: SlideInlineDraft): boolean;
   onError(error: unknown): void;
   onDiscard?(): void;
-  select?(range: SlideTextOffsets): void;
+  select?(range: SlideTextOffsets, showToolbar?: boolean): void;
   close?(cancelled: boolean): void;
   retainFocus?(target: EventTarget | null): boolean;
   nextCell?(backward: boolean): (() => void) | undefined;
@@ -347,23 +385,24 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
   root.setAttribute('aria-label', options.label);
   root.setAttribute('role', 'textbox');
   root.setAttribute('aria-multiline', 'true');
+  root.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter Escape');
 
   function closePaste(): void {
     pasteResult?.dismiss?.();
     pasteResult = undefined;
   }
-  function remember(range = slideInlineSelection(root)): void {
+  function remember(range = slideInlineSelection(root), showToolbar = true): void {
     if (!range || composition || range.start === selected.start && range.end === selected.end) return;
     if (pasteResult && (range.start !== pasteResult.end || range.end !== pasteResult.end)) closePaste();
     if (insertion && (range.start !== range.end || range.end !== insertion.position)) insertion = undefined;
     if (typing && (range.start !== range.end || range.end !== typing.end)) typing = undefined;
     selected = range;
-    options.select?.(range);
+    options.select?.(range, showToolbar);
   }
-  function refresh(range: SlideTextOffsets): void {
+  function refresh(range: SlideTextOffsets, showToolbar = true): void {
     options.render(draft);
     setSlideInlineSelection(root, range);
-    remember(range);
+    remember(range, showToolbar);
   }
   function replace(value: string, range = slideInlineSelection(root) ?? selected, typed = false): void {
     value = value.replace(/\r\n?/gu, '\n');
@@ -486,7 +525,9 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     if (!entry) return;
     (backward ? redo : undo).push({ draft, selection: selected });
     draft = entry.draft;
-    refresh(entry.selection);
+    // Undo restores a range for continued typing. Reopening the floating
+    // toolbar here would consume the editor's next Escape.
+    refresh(entry.selection, false);
   }
   function finish(reason: 'commit' | 'cancel' | 'retain' = 'commit'): Promise<void> | undefined {
     if (lifetime.signal.aborted) return;
@@ -497,6 +538,7 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     root.removeAttribute('data-slide-inline-editor');
     root.removeAttribute('data-slide-text-composing');
     root.removeAttribute('aria-multiline');
+    root.removeAttribute('aria-keyshortcuts');
     if (role === null) root.removeAttribute('role'); else root.setAttribute('role', role);
     if (label === null) root.removeAttribute('aria-label'); else root.setAttribute('aria-label', label);
     if (slideInlineSelection(root)) root.ownerDocument.getSelection()?.removeAllRanges();
@@ -548,7 +590,7 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
       const value = event.data ?? event.dataTransfer?.getData('text/plain');
       if (value) replace(value, range, type === 'insertText');
     } else if (type === 'insertParagraph' || type === 'insertLineBreak') {
-      replace('\n', range);
+      replace(type==='insertLineBreak'?'\v':'\n',range);
     } else if (type.startsWith('delete')) {
       if (range.start === range.end && /(?:Backward|Forward)$/u.test(type)) {
         const backward = type.endsWith('Backward');
@@ -587,6 +629,25 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
       return;
     }
     if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (!options.nextCell && !options.protectedRuns) {
+        const range = selection();
+        const lines = locateParagraphs(draft);
+        const selected = lines.filter(({start,end})=>range.start === range.end ? start === range.start
+          : start < range.end && end >= range.start);
+        if (selected.length && selected.every(({paragraph})=>{
+          const kind = object(paragraph.bullet).kind;
+          return kind && kind !== 'none';
+        })) {
+          event.preventDefault();
+          event.stopPropagation();
+          const indices = new Set(selected);
+          if (selected.every(({paragraph})=>slideListIndent(paragraph,!event.shiftKey))) {
+            applyDraftFormat(lines.map(line=>indices.has(line)
+              ? {...line.paragraph,...slideListIndent(line.paragraph,!event.shiftKey)} : line.paragraph),range);
+          }
+          return;
+        }
+      }
       const next = options.nextCell?.(event.shiftKey);
       if (!next && (options.nextCell || event.shiftKey)) return;
       event.preventDefault();
@@ -600,8 +661,8 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     if (event.key !== 'Escape' && event.key !== 'Enter') return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === 'Enter' && event.shiftKey) {
-      replace('\n');
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
+      replace(event.shiftKey?'\v':'\n');
       return;
     }
     const cancelled = event.key === 'Escape';

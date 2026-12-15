@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
-import { selectSlideText } from './check-pptx-text-input.mjs';
+import { commitSlideText, selectSlideText } from './check-pptx-text-input.mjs';
 
 const geometry = 'pptx-18-canvas-geometry-and-groups.pptx';
 const cropFixture = 'pptx-23-picture-editing-and-shared-assets.pptx';
@@ -35,7 +35,9 @@ function slideSwitchDriver(context) {
   const focus = selector => evaluate(`${ui(selector)}.focus({ preventScroll: true })`);
   const navigate = async page => {
     await focus(nav(page));
-    await key('Enter', 13);
+    // Enter on the current thumbnail inserts a page. Only activate another
+    // thumbnail when the scenario actually navigates away.
+    if (!await evaluate(ui(nav(page)) + '.getAttribute("aria-current") === "page"')) await key('Enter', 13);
     await ready(page);
   };
   const mouse = (type, at) => call('Input.dispatchMouseEvent', {
@@ -353,7 +355,7 @@ export async function checkPptxModeSwitchDesktop(context) {
   await key('F2', 113);
   await until(() => evaluate(`document.activeElement === ${ui(editor)}`), 'edit the shape in place');
   await call('Input.insertText', { text: ' ✓' });
-  await key('Enter', 13);
+  await commitSlideText(context);
   const value = original.text + ' ✓';
   await until(async () => (await item()).text === value, 'commit the first unsaved native text change');
   await ready(1);

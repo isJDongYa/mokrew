@@ -1,0 +1,350 @@
+// MS-PPTX §5.3 and MS-ODRAWXML §5.27. References in a change log are
+// historical. Editing the exhibit must neither edit nor transfer its history.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
+const fixtures = resolve(process.argv[2] ?? join(process.env.MOKREW_TEST1_DIR, '__echoink_document_fixtures__/pptx'));
+const out = resolve(process.argv[3] ?? 'dist/test-results/pptx-change-targets');
+const load = path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
+const {createPptxDocumentSession:open} = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
+const {readOoxmlArchive,writeOoxmlArchive,readArchiveText,writeArchiveText} = await load('document/dist/opc/opc/package.js');
+const {updateOoxmlRelationships} = await load('document/dist/opc/ooxml/relationships.js');
+const {updateOoxmlContentTypes} = await load('document/dist/opc/ooxml/contentTypes.js');
+const original = 'regressions/xsd-comment-extensions/pptx-comment-change-moniker-owners.pptx';
+const sourcePart = 'ppt/changesInfo/comment-owner-changes.xml';
+const originalBytes = readFileSync(join(fixtures,original));
+const archive = readOoxmlArchive(originalBytes);
+const log = readArchiveText(archive,sourcePart);
+const sha = bytes=>createHash('sha256').update(bytes).digest('hex');
+const section = 'change-targets';
+const inspect = (doc,query={})=>doc.inspectPackage({section,...query});
+const records = doc=>inspect(doc).rows.map(entry=>entry.detail);
+const info = (rows,kind)=>rows.find(item=>item.kind===kind);
+const pc = 'http://schemas.microsoft.com/office/powerpoint/2013/main/command';
+const ac = 'http://schemas.microsoft.com/office/drawing/2013/main/command';
+const docMk = '<pc:docMk/>';
+const side = 'ppt/changesInfo/test-references.xml';
+mkdirSync(out,{recursive:true});
+
+function edited(doc,command) {
+  const before = doc.ast(), prior = records(doc);
+  const result = doc.apply({kind:'presentation.'+command.operation,...command});
+  assert.equal(result.changed,true);
+  const after = doc.ast(), next = records(doc);
+  assert.ok(doc.undo());
+  assert.strictEqual(doc.ast(),before);
+  assert.deepEqual(records(doc),prior);
+  assert.ok(doc.redo());
+  assert.strictEqual(doc.ast(),after);
+  assert.deepEqual(records(doc),next);
+  return next;
+}
+
+function supplier(name,xml,part=side) {
+  const source = readOoxmlArchive(readFileSync(join(fixtures,name)));
+  writeArchiveText(source,part,xml);
+  if (part===side) {
+    updateOoxmlRelationships(source,'ppt/presentation.xml',{upsert:[{ id:'rChangesTest',
+      type:'http://schemas.microsoft.com/office/2016/11/relationships/changesInfo',
+      target:'changesInfo/test-references.xml',targetMode:'Internal' }]});
+    updateOoxmlContentTypes(source,{overrides:{[part]:'application/vnd.ms-powerpoint.changesinfo+xml'}});
+  }
+  return writeOoxmlArchive(source);
+}
+
+function scenario(id,name,bytes,part,body) {
+  const path = join(out,id+'-source.pptx');
+  writeFileSync(path,bytes);
+  const doc = open(path,readFileSync(path));
+  try {
+    const trace = {id,name,part,parent:sha(readFileSync(join(fixtures,name))),source:sha(bytes),history:sha(readOoxmlArchive(bytes).get(part)),
+      initial:records(doc),writes:[]};
+    assert.equal(inspect(doc).basis,'ast');
+    assert.equal(doc.lastCompilation(),undefined);
+    assert.deepEqual(inspect(doc,{limit:1,offset:1}).rows,[inspect(doc).rows[1]]);
+    assert.throws(()=>inspect(doc,{limit:101}));
+    assert.equal(inspect(doc,{query:'missing'}).total,trace.initial.filter(x=>x.status==='missing').length);
+    const originalHistory = doc.ast().presentation.changesInfo;
+    function save(label) {
+      assert.equal(doc.ast().presentation.changesInfo,originalHistory);
+      assert.equal(doc.state().legacyFallbackCount,0);
+      for (const archiveMode of ['full','incremental']) {
+        const file = id+'-'+label+'-'+archiveMode+'.pptx';
+        const path = join(out,file);
+        writeFileSync(path,doc.serialize({archiveMode}));
+        const saved = readFileSync(path);
+        assert.equal(sha(readOoxmlArchive(saved).get(part)),trace.history);
+        const cold = open(path,saved);
+        try {
+          assert.deepEqual(cold.ast().presentation.changesInfo,originalHistory);
+          assert.deepEqual(records(cold),records(doc));
+          trace.writes.push({label,file,sha256:sha(saved),items:records(cold)});
+        } finally { cold.close() }
+      }
+    }
+    body(doc,save,trace);
+    assert.deepEqual(readFileSync(path),bytes);
+    writeFileSync(join(out,id+'.json'),JSON.stringify(trace)+'\n');
+  } finally { doc.close() }
+}
+
+test('P194 owner migration, comment removal and historical targets',()=>{
+  scenario('owners',original,originalBytes,sourcePart,(doc,save,trace)=>{
+    const order = ['document','slide','comment','modernComment','reply','master','layout','author'];
+    assert.deepEqual(trace.initial.map(x=>x.kind),order);
+    assert.ok(trace.initial.every(x=>x.status==='matched'));
+    const slideId = '256';
+    const first = doc.ast().presentation.slides[0];
+    edited(doc,{operation:'duplicateSlide',slideId});
+    const copyId = doc.ast().presentation.slides.at(-1).id;
+    const moved = edited(doc,{operation:'moveSlide',slideId:copyId,position:0});
+    assert.deepEqual(moved,trace.initial.map(row=>row.page?{...row,page:2}:row));
+    assert.ok(moved.filter(row=>row.page).every(row=>row.slideId===slideId));
+    save('move');
+    const afterComment = edited(doc,{operation:'deleteComment',slideId,commentId:'1',authorId:'0'});
+    assert.equal(info(afterComment,'comment').status,'missing');
+    assert.equal(info(afterComment,'modernComment').status,'matched');
+    save('legacy');
+    const afterThread = edited(doc,{operation:'deleteModernComment',slideId,commentId:first.modernComments[0].id});
+    for (const kind of ['modernComment','reply']) assert.equal(info(afterThread,kind).status,'missing');
+    save('thread');
+    const removed = edited(doc,{operation:'deleteSlide',slideId});
+    for (const kind of ['slide','comment','modernComment','reply']) assert.equal(info(removed,kind).status,'missing');
+    assert.equal(info(removed,'layout').status,'matched');
+    save('deleted');
+  });
+});
+
+const missing = [
+  ['author','<pc:cmAuthorMk ', 'id="0"','id="52"','missing'],
+  ['comment','<pc:cmMk ', 'idx="1"','idx="89"','missing'],
+  ['layout','<pc:sldLayoutMk ', '2104248530','2104248531','stale'],
+  ['reply','<pc2:cmRplyMk ', 'AA185}','AA186}','missing'],
+  ['master',null,'2104248529','2104248531','stale'],
+  ['slide',null,'2104248528','2104248531','stale'],
+  ['modernComment',null,'AA182}','AA181}','missing'],
+];
+for (const [kind,prefix,from,to,status] of missing) test('Stale or removed '+kind,()=>{
+  const xml = prefix ? log.slice(0,log.indexOf(prefix))+log.slice(log.indexOf(prefix)).replace(from,to) : log.replaceAll(from,to);
+  assert.notEqual(xml,log);
+  scenario('bad-'+kind,original,supplier(original,xml,sourcePart),sourcePart,(doc,save,trace)=>{
+    assert.equal(info(trace.initial,kind).status,status);
+    if (kind==='master') assert.equal(info(trace.initial,'layout').status,'stale');
+    if (kind==='modernComment') assert.equal(info(trace.initial,'reply').status,'missing');
+    const next = edited(doc,{operation:'moveSlide',slideId:'256',position:1});
+    assert.equal(info(next,kind).status,status);
+    save('move');
+  });
+});
+
+test('Owner sequences reject swapped, missing and mismatched parent identifiers',()=>{
+  const rejected = [];
+  for (const [tag,mutate] of [
+    ['pc:docMkLst',s=>s.replace('docMk ','sldMk ')],
+    ['pc:sldMkLst',s=>s.replace('docMk ','cmMk ')],
+    ['pc:sldMasterMkLst',s=>s.replace('docMk ','sldMk ')],
+    ['pc:sldLayoutMkLst',s=>s.replace('2147483648','2147483649')],
+    ['pc:cmMkLst',s=>s.replace('256','257')],
+    ['pc:cmAuthorMkLst',s=>s.replace('docMk ','cmMk ')],
+    ['pc2:cmMkLst',s=>s.replace('256','257')],
+    ['pc2:cmRplyMkLst',s=>s.replace('AA182}','AA180}')],
+  ]) {
+    const begin = log.indexOf('<'+tag+'>'), end = log.indexOf('</'+tag+'>',begin);
+    assert.ok(begin>0&&end>begin);
+    const xml = log.slice(0,begin)+mutate(log.slice(begin,end))+log.slice(end);
+    assert.notEqual(xml,log);
+    const bytes = supplier(original,xml,sourcePart);
+    assert.throws(()=>open(original,bytes),error=>{
+      rejected.push({tag,message:error.message,sha256:sha(bytes)});
+      return /moniker/u.test(error.message);
+    });
+  }
+  writeFileSync(join(out,'invalid.json'),JSON.stringify(rejected)+'\n');
+});
+
+const sets = [
+  ['shape','sp','sp','06-embedded-pictures-and-links','256','2','{43E915BD-D56F-4FFC-92E9-DCEE75F6A4EF}'],
+  ['picture','pic','pic','06-embedded-pictures-and-links','256','5','{441E494A-67E7-4D6B-BBC8-FAAFC91131F7}'],
+  ['group','grp','grpSp','02-shapes-groups-and-layering','258','8'],
+  ['graphicFrame','graphicFrame','graphicFrame','07-tables-and-charts','256','5'],
+  ['connector','cxn','cxnSp','85-nested-connected-drawing-groups','258','73'],
+  ['ink','ink','ink','68-editable-ink-and-show-annotations','256','70'],
+];
+for (const [kind,outer,mark,stem,slideId,id,creationId] of sets) test('Drawing moniker '+kind,()=>{
+  const file = 'pptx-'+stem+'.pptx';
+  const slide = '<pc:sldMk sldId="'+slideId+'"/>';
+  const pair = docMk+slide;
+  const xml = '<pc:chgInfo xmlns:pc="'+pc+'" xmlns:ac="'+ac+'" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'+
+    '<pc:docChgLst><pc:docChg chg="modSld"><pc:docMkLst>'+docMk+'</pc:docMkLst><pc:sldChg chg="modSp">'+
+    '<pc:sldMkLst>'+pair+'</pc:sldMkLst><pc:'+outer+'Chg chg="mod"><ac:'+mark+'MkLst>'+pair+
+    '<ac:'+mark+'Mk id="'+id+'"'+(creationId?' creationId="'+creationId+'"':'')+'/></ac:'+mark+'MkLst>'+
+    '<ac:extLst><a:ext uri="urn:test1:future"><future xmlns="urn:test1:unknown">Tagged witness</future></a:ext></ac:extLst>'+
+    '</pc:'+outer+'Chg></pc:sldChg></pc:docChg></pc:docChgLst></pc:chgInfo>';
+  const bad = xml.replace('<ac:'+mark+'MkLst>'+pair, '<ac:'+mark+'MkLst>'+slide+docMk);
+  assert.notEqual(bad,xml);
+  assert.throws(()=>open(file,supplier(file,bad)),/moniker/);
+  scenario('object-'+kind,file,supplier(file,xml),side,(doc,save,trace)=>{
+    const owner = info(trace.initial,kind);
+    assert.equal(owner.status,'matched');
+    assert.ok(owner.hasExtensions);
+    assert.equal(owner.objectPath,kind==='connector'?'79/78/73':id);
+    const position = owner.page===1 ? 1:0;
+    const next = edited(doc,{operation:'moveSlide',slideId,position});
+    assert.deepEqual(info(next,kind),{...owner,page:position+1});
+    save('move');
+    if (kind==='shape'||kind==='picture') {
+      const before = doc.ast();
+      assert.throws(()=>doc.apply({kind:'presentation.groupShapes',slideId,shapeIds:['2','5']}),/noGrp/);
+      assert.strictEqual(doc.ast(),before);
+      edited(doc,{operation:'setShapeLocks',slideId,shapeId:'2',locks:{noGrp:false}});
+      const grouped = edited(doc,{operation:'groupShapes',slideId,shapeIds:['2','5'],name:'Moniker test'});
+      const reparented = info(grouped,kind);
+      assert.equal(reparented.status,'matched');
+      assert.ok(reparented.objectPath.endsWith('/'+id));
+      save('group');
+    }
+  });
+  const missing = xml.replace('Mk id="'+id+'"','Mk id="8188"');
+  assert.notEqual(missing,xml);
+  scenario('absent-'+kind,file,supplier(file,missing),side,(doc,save,trace)=>{
+    assert.equal(info(trace.initial,kind).status,'missing');
+    const next = edited(doc,{operation:'setSlideHidden',slideId,hidden:true});
+    assert.equal(info(next,kind).status,'missing');
+    save('hidden');
+  });
+  if (kind==='shape') for (const [status,wrong] of [
+    ['stale',xml.replace('A4EF}','A4E0}')],['wrong-kind',xml.replace('Mk id="2"','Mk id="5"')],
+  ]) {
+    const doc = open(file,supplier(file,wrong));
+    try { assert.equal(info(records(doc),kind).status,status) } finally { doc.close() }
+  }
+});
+
+const legacy = doc=>inspect(doc,{section:'legacy-comment-targets'}).rows.map(row=>row.detail);
+test('MX-042 MX-045 original sender, renamed sender, thread text and detached parent',()=>{
+  const doc = open(original,originalBytes);
+  const trace = {name:original,sha256:sha(originalBytes),writes:[],rejected:[]};
+  const slideId = '256';
+  function initial() {
+    const report = legacy(doc);
+    assert.equal(report.find(row=>row.authorId==='0').presence,true);
+    assert.equal(report.find(row=>row.authorId==='1'&&row.kind==='author').presence,false);
+    assert.deepEqual(info(report,'thread'),{kind:'thread',slideId,authorId:'1',index:'1',parentAuthorId:0,parentIndex:1,status:'matched',timeZoneBias:0});
+    assert.ok(!JSON.stringify(report).includes('mira-quay'));
+  }
+  function save(label) {
+    const model = doc.ast().presentation;
+    for (const archiveMode of ['full','incremental']) {
+      const file = 'legacy-'+label+'-'+archiveMode+'.pptx';
+      const path = join(out,file);
+      writeFileSync(path,doc.serialize({archiveMode}));
+      const data = readFileSync(path), cold = open(path,data);
+      try {
+        assert.deepEqual(legacy(cold),legacy(doc));
+        const compare = deck=>deck.slides.flatMap(s=>s.comments.map(({id,authorId,text,authorName,authorUserId,authorProviderId,threading})=>
+          ({id,authorId,text,authorName,authorUserId,authorProviderId,threading})));
+        assert.deepEqual(compare(cold.ast().presentation),compare(model));
+        const archive = readOoxmlArchive(data);
+        const comment = readArchiveText(archive,'ppt/comments/legacy-checks.xml');
+        assert.ok(comment.includes('timeZoneBias="0"'));
+        assert.ok(comment.includes('<p15:parentCm authorId="0" idx="1"'));
+        trace.writes.push({label,file,sha256:sha(data),items:legacy(cold)});
+      } finally {cold.close()}
+    }
+  }
+  try {
+    initial();
+    edited(doc,{operation:'updateCommentAuthor',authorId:'0',name:'Updated narrator',initials:'UN'});
+    edited(doc,{operation:'updateComment',slideId,commentId:'1',authorId:'1',text:'Reply retained after editing.'});
+    initial();
+    save('preserved');
+    edited(doc,{operation:'updateCommentAuthor',authorId:'0',name:'Updated narrator',initials:'UN',
+      userId:'synthetic-local-id',providerId:'test-fixture'});
+    assert.ok(!JSON.stringify(legacy(doc)).includes('synthetic-local-id'));
+    save('presence');
+    edited(doc,{operation:'deleteComment',slideId,commentId:'1',authorId:'0'});
+    assert.equal(info(legacy(doc),'thread').status,'missing');
+    save('orphan');
+  } finally {doc.close()}
+  for (const [label,part,from,to,kind,state] of [
+    ['missing-author','ppt/comments/legacy-checks.xml','<p:cm authorId="0"','<p:cm authorId="70"','author','missing'],
+    ['wrong-parent','ppt/comments/legacy-checks.xml','parentCm authorId="0"','parentCm authorId="70"','thread','missing'],
+    ['self-parent','ppt/comments/legacy-checks.xml','parentCm authorId="0"','parentCm authorId="1"','thread','malformed'],
+    ['bad-bias','ppt/comments/legacy-checks.xml','timeZoneBias="0"','timeZoneBias="2147483648"','thread','malformed'],
+    ['missing-pair','ppt/comments/legacy-checks.xml','parentCm authorId="0"','parentCm','thread','malformed'],
+  ]) {
+    const current = readOoxmlArchive(originalBytes);
+    const xml = readArchiveText(current,part);
+    assert.ok(xml.includes(from));
+    writeArchiveText(current,part,xml.replace(from,to));
+    const bytes = writeOoxmlArchive(current);
+    const damaged = open(original,bytes);
+    try {
+      const observed = legacy(damaged);
+      assert.equal(info(observed,kind).status,state);
+      trace.rejected.push({label,sha256:sha(bytes),items:observed});
+    } finally { damaged.close() }
+  }
+  writeFileSync(join(out,'legacy.json'),JSON.stringify(trace)+'\n');
+});
+
+test('OX-080 OX-086 ordered drawing and text anchors move to the duplicate slide',()=>{
+  const name = 'regressions/modern-comments/pptx-52-optional-body-multi-monikers.pptx';
+  const bytes = readFileSync(join(fixtures,name));
+  const part = 'ppt/comments/thread2.xml';
+  const trace = {name,sha256:sha(bytes),rejected:[],writes:[]};
+  const source = readOoxmlArchive(bytes);
+  const xml = readArchiveText(source,part);
+  for (const [tag,from,to] of [
+    ['deMkLst','sldId="257"','sldId="256"'],['txMkLst','sldId="257"','sldId="256"'],
+    ['deMkLst','<pc:docMk />',''],['txMkLst','<pc:docMk />',''],
+    ['deMkLst','id="2"','id="700"'],['txMkLst','hash="838292189"','hash="1"'],
+  ]) {
+    const start = xml.indexOf('<ac:'+tag+'>');
+    assert.ok(start>0);
+    const next = xml.slice(0,start)+xml.slice(start).replace(from,to);
+    assert.notEqual(next,xml);
+    writeArchiveText(source,part,next);
+    const damaged = writeOoxmlArchive(source);
+    assert.throws(()=>open(name,damaged),error=>{
+      trace.rejected.push({tag,from,message:error.message,sha256:sha(damaged)});
+      return /anchor|moniker|slide/i.test(error.message);
+    });
+  }
+  const doc = open(name,bytes);
+  try {
+    const slideId = '257', model = session=>session.ast().presentation.slides;
+    function anchors(session,id) {
+      const comments = model(session).find(page=>page.id===id).modernComments;
+      const pairs = comments.filter(item=>item.anchor.kind==='multiple').map(item=>item.anchor.targets);
+      assert.deepEqual(pairs.map(group=>group.map(item=>[item.kind,item.shapeId])),[
+        [['drawing','2'],['drawing','5']],[['text','2'],['text','3'],['text',undefined]],
+      ]);
+      assert.ok(pairs.flat().every(item=>item.slideId===id));
+      return pairs;
+    }
+    const original = anchors(doc,slideId);
+    edited(doc,{operation:'duplicateSlide',slideId});
+    const duplicate = model(doc).at(-1).id;
+    edited(doc,{operation:'moveSlide',slideId:duplicate,position:0});
+    const copy = anchors(doc,duplicate);
+    assert.deepEqual(copy.flat(),original.flat().map(item=>({...item,slideId:duplicate})));
+    for (const archiveMode of ['full','incremental']) {
+      const file = 'anchors-'+archiveMode+'.pptx', path=join(out,file);
+      writeFileSync(path,doc.serialize({archiveMode}));
+      const data = readFileSync(path),cold=open(path,data);
+      try {
+        assert.equal(model(cold)[0].id,duplicate);
+        assert.deepEqual(anchors(cold,slideId),original);
+        assert.deepEqual(anchors(cold,duplicate),copy);
+        trace.writes.push({file,sha256:sha(data),slideId,duplicate,original,copy});
+      } finally {cold.close()}
+    }
+  } finally {doc.close()}
+  writeFileSync(join(out,'anchors.json'),JSON.stringify(trace)+'\n');
+});

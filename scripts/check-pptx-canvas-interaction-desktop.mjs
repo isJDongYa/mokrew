@@ -347,6 +347,25 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   const selectedWord = await until(() => evaluate('window.getSelection()?.toString()'), 'select a whole word with two real clicks in the editor');
   assert.equal(selectedWord, 'Intake');
   await shot('pptx-ui-006-double-click-word-selection');
+  const selectedPoint = await intakeGlyph();
+  await down(selectedPoint,1,0,'right');
+  await up(selectedPoint,1,0,'right');
+  const wordMenu = '#overlays .menu[role=menu]';
+  await until(()=>visible(wordMenu+' [aria-label="清除文字格式"]'), 'U-R19 selected text context');
+  assert.ok(await visible(quick));
+  const menuSelection = await evaluate('window.getSelection().toString()');
+  assert.equal(menuSelection,selectedWord);
+  await esc();
+  await until(async()=>!await visible(wordMenu),'U-R19 Esc dismisses only the topmost popover');
+  await focused(editor(textShape));
+  assert.equal(await evaluate('window.getSelection().toString()'),selectedWord);
+  assert.deepEqual(await rev(),textRev);
+  passed('U-R19 selected word, context menu, restore caret and selection');
+  await click(await intakeGlyph());
+  await until(()=>evaluate('window.getSelection()?.isCollapsed'), 'place a caret before selecting again');
+  await settle();
+  await click(await intakeGlyph(),2);
+  await until(()=>evaluate('window.getSelection()?.toString() === "Intake"'),'select the same word again after a caret change');
   await until(() => visible(quick), 'show the floating format tools for the selected word');
   await esc();
   await until(async () => !await visible(quick), 'close the floating tools before leaving text editing');
@@ -359,7 +378,7 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   await focused(textShape);
   assert.deepEqual(await rev(), textRev);
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'canvas-interaction-proof.json'),
-    JSON.stringify({ darkHover, lightHover, groupOutlines, inactiveOutline, selectedWord, layerRev, groupRev, tableRev, textRev }, null, 2) + '\n');
+    JSON.stringify({ darkHover, lightHover, groupOutlines, inactiveOutline, selectedWord, menuSelection, layerRev, groupRev, tableRev, textRev }, null, 2) + '\n');
   passed('PPTX-UI-003', 'PPTX-UI-004', 'PPTX-UI-006', 'PPTX-017', 'PPTX-030');
 
   const tab = id => '.document-ribbon [data-office-tab="' + id + '"]';
@@ -439,7 +458,7 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   assert.deepEqual(after, { ...before, text: before.text.map(([text, , bounds]) => [text, false, bounds]) });
   assert.equal((await rev()).cursor, textRev.cursor + 1);
   for (const [label, expected] of [['撤销', before], ['重做', after]]) {
-    await click(await point('.office-quick-actions button[aria-label="' + label + '"]'));
+    await click(await point('.office-quick-actions button[aria-label="' + label + '"]:not(:disabled)'));
     await until(async () => JSON.stringify(await shapeText()) === JSON.stringify(expected), label + ' both native font changes together');
     await active(1, '4', '5');
   }
@@ -466,7 +485,7 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   await toggleMax(false);
   await open(tables);
   await selectShape(1, '5');
-  await expectTabs('shape', 'table');
+  await expectTabs('shape', 'table', 'table-style');
   await click(await point(tab('table')));
   await click(await point(nav(2)));
   await click(await point(nav(3)));
@@ -474,7 +493,7 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   await until(() => visible(nav(3) + '[aria-current=page]'), 'keep the most recent slide after two page changes');
   await click(await point(nav(1)));
   await selectShape(1, '5');
-  await expectTabs('shape', 'table');
+  await expectTabs('shape', 'table', 'table-style');
   await click(await point(tab('table')));
   const tableDocument = await activeDocument();
   const [tableSlide, chartSlide] = (await projection()).slides;
@@ -519,7 +538,7 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   }
   await click(await point(nav(1)));
   await active(1, '5');
-  await expectTabs('shape', 'table');
+  await expectTabs('shape', 'table', 'table-style');
   await until(() => visible(tab('home') + '[aria-selected=true]'), 'return the ribbon to Home after leaving the chart slide');
 
   await toggleMax(false);
@@ -528,15 +547,15 @@ export async function checkPptxCanvasInteractionDesktop(context) {
   await expectTabs('shape', 'picture');
   await click(await point(tab('picture')));
   await click(await point(shape(1, '2') + ' [data-slide-text-offset]'));
-  await expectTabs('shape');
+  await expectTabs('shape', 'text');
 
   await toggleMax(false);
   await open(media);
   await hit('select the native video drawing', shape(1, '90'));
-  await expectTabs('shape', 'media');
+  await expectTabs('shape', 'picture', 'media');
   await click(await point(tab('media')));
   await click(await point(shape(1, '6') + ' [data-slide-text-offset]'));
-  await expectTabs('shape');
+  await expectTabs('shape', 'text');
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'context-ribbon-proof.json'),
     JSON.stringify({ shared, before, after, shown, lateContext }, null, 2) + '\n');
   passed('PPTX-UI-013 object contexts and shared and mixed character properties');

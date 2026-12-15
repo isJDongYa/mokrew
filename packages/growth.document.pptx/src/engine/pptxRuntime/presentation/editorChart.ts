@@ -19,7 +19,6 @@ import { chartWorkbook, writeChartWorkbook } from '@mokrew/document/drawing/char
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
 import { createPptxTableGraphicFrame } from './tableCreation.js';
-import { createPptxChart } from './chartCreation.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
@@ -52,7 +51,8 @@ export function applyPptxChartDataEdit(entries, command) {
   const chart = firstDescendant(chartSpace, 'chart');
   const plotArea = firstDescendant(chart, 'plotArea');
   const chartNode = elementChildren(plotArea).find(({ name }) => /Chart$/u.test(name.localName));
-  if (!chartNode || !CATEGORY_VALUE_CHARTS.has(chartNode.name.localName)) {
+  const xy = ['scatterChart', 'bubbleChart'].includes(chartNode?.name.localName);
+  if (!chartNode || !xy && !CATEGORY_VALUE_CHARTS.has(chartNode.name.localName)) {
     throw new TypeError(`PPTX chart family does not use category/value series: ${chartNode?.name.localName ?? 'unknown'}`);
   }
   const existingSeries = pptxChartSeriesNodes(chartNode);
@@ -71,13 +71,11 @@ export function applyPptxChartDataEdit(entries, command) {
       if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, 'tx'), [item.name]);
       setChartSeriesName(seriesNode, item.name, chartSpace);
     }
-    if (item.categories !== undefined) {
-      if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, 'cat'), item.categories);
-      setChartSeriesValues(seriesNode, 'cat', item.categories, 'string', chartSpace);
-    }
-    if (item.values !== undefined) {
-      if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, 'val'), item.values);
-      setChartSeriesValues(seriesNode, 'val', item.values, 'number', chartSpace);
+    const fields = xy ? [['xValues','xVal'], ['values','yVal'], ['bubbleSizes','bubbleSize']]
+      : [['categories','cat'], ['values','val']];
+    for (const [key, node] of fields) if (item[key] !== undefined) {
+      if (workbook) assignWorkbookCells(assignments, firstChild(seriesNode, node), item[key]);
+      setChartSeriesValues(seriesNode, node, item[key], node === 'cat' ? 'string' : 'number', chartSpace);
     }
   }
   if (command.title !== undefined) {
@@ -92,7 +90,7 @@ export function applyPptxChartDataEdit(entries, command) {
   }
   if (markup === originalMarkup && !cells.length) return;
   const output = isolateChartDataTarget(context, chartReference, reference, relationship, workbook, cells.length > 0);
-  if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart), cells));
+  if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart), cells, { simpleText: true }));
   writeArchiveText(entries, output.chartPart, markup);
 }
 
@@ -156,7 +154,7 @@ function assignWorkbookCells(assignments, source, values) {
   const points = new Map(descendants(reference, 'pt').map(point =>
     [Number(attribute(point, 'idx')), elementText(firstChild(point, 'v'))]));
   for (const [index, entry] of values.entries()) {
-    const value = reference.name.localName === 'numRef' ? Number(entry) : entry;
+    const value = reference.name.localName === 'numRef' && entry !== '' ? Number(entry) : entry;
     if (typeof value === 'number' && (!Number.isFinite(value) || String(entry).trim() === '')) {
       throw new Error('PPTX chart source requires a number: ' + formula);
     }
@@ -177,10 +175,23 @@ export function validateChartSeries(value) {
     if (seen.has(index)) throw new TypeError(`PPTX chart series index is duplicated: ${index}`);
     seen.add(index);
     const categories = item.categories === undefined ? undefined : item.categories.map((entry, valueIndex) => string(entry, `series[${position}].categories[${valueIndex}]`));
-    const values = item.values === undefined ? undefined : item.values.map((entry, valueIndex) => finite(entry, `series[${position}].values[${valueIndex}]`));
-    if (categories && values && categories.length !== values.length) throw new TypeError('PPTX chart categories and values must have the same length');
-    if (item.name === undefined && categories === undefined && values === undefined) throw new TypeError(`PPTX chart series ${position} has no edit`);
-    return { index, ...(item.name === undefined ? {} : { name: string(item.name, `series[${position}].name`) }), ...(categories === undefined ? {} : { categories }), ...(values === undefined ? {} : { values }) };
+    const result = { index, ...(item.name === undefined ? {} : { name: string(item.name, 'name') }) };
+    if (categories) result.categories = categories;
+    for (const field of ['values', 'xValues', 'bubbleSizes']) {
+      const data = item[field] ?? (field === 'values' ? item.yValues : undefined);
+      if (data === undefined) continue;
+      if (!Array.isArray(data)) throw new TypeError('PPTX chart data must be an array');
+      result[field] = Array.from(data, (entry, i) => {
+        if (entry === null || entry === '') return '';
+        const value = finite(entry, 'series[' + position + '].' + field + '[' + i + ']');
+        if (field === 'bubbleSizes' && value < 0) throw new RangeError('Bubble sizes cannot be negative');
+        return value;
+      });
+    }
+    const lengths = new Set(Object.values(result).filter(Array.isArray).map(values => values.length));
+    if (lengths.size > 1) throw new TypeError('PPTX chart categories and values must have the same length');
+    if (Object.keys(result).length === 1) throw new TypeError('PPTX chart series has no edit');
+    return result;
   });
 }
 
@@ -247,7 +258,7 @@ export function chartCacheElement(localName, values, dataKind, prefix, namespace
   const children = [];
   if (dataKind === 'number') children.push(ooxmlElement(ooxmlName(prefix, 'formatCode', namespace), [], [{ kind: 'text', value: 'General' }]));
   children.push(ooxmlElement(ooxmlName(prefix, 'ptCount', namespace), [{ name: ooxmlName('', 'val', ''), value: String(values.length) }]));
-  children.push(...values.map((value, index) => ooxmlElement(ooxmlName(prefix, 'pt', namespace), [
+  children.push(...values.flatMap((value, index) => value === '' && dataKind === 'number' ? [] : ooxmlElement(ooxmlName(prefix, 'pt', namespace), [
     { name: ooxmlName('', 'idx', ''), value: String(index) },
   ], [ooxmlElement(ooxmlName(prefix, 'v', namespace), [], [{ kind: 'text', value: String(value) }])])));
   return ooxmlElement(ooxmlName(prefix, localName, namespace), [], children);

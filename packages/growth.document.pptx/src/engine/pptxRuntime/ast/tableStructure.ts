@@ -7,6 +7,8 @@ import { allocatePptxTableTrackId, distributePptxTableTracks, resizedPptxTableHe
 const TABLE_STRUCTURE_KINDS = new Set([
   'presentation.insertTableRow',
   'presentation.deleteTableRow',
+  'presentation.moveTableRow',
+  'presentation.duplicateTableRow',
   'presentation.insertTableColumn',
   'presentation.deleteTableColumn',
   'presentation.mergeTableCells',
@@ -30,7 +32,36 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
   let structuralChange;
   let mergedText;
 
-  if (command.kind === 'presentation.insertTableRow') {
+  if (command.kind === 'presentation.moveTableRow' || command.kind === 'presentation.duplicateTableRow') {
+    const copying = command.kind === 'presentation.duplicateTableRow';
+    const source = tableMemberIndex(command.rowId, previousTable.id, 'row', rows.length);
+    const reference = tableMemberIndex(command.referenceRowId, previousTable.id, 'row', rows.length);
+    const gap = reference + (insertionPosition(command.position) === 'after' ? 1 : 0);
+    const position = gap - Number(!copying && source < gap);
+    if (!copying && position === source) {
+      return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
+    }
+    if (copying && previousTable.locks?.noResize) throw new Error('PPTX table resize is locked (noResize)');
+    if (previousTable.locks?.noTextEdit) throw new Error('PPTX table text editing is locked (noTextEdit)');
+    if (copying && (rows.length + 1) * columns.length > 1_000_000) throw new RangeError('The resulting PPTX table grid is too large');
+    // Remap by original row identity, including every horizontal merge. A
+    // single-row operation must never bisect a vertically merged region.
+    const order = rows.map((_, index) => index);
+    if (!copying) order.splice(source, 1);
+    order.splice(position, 0, copying ? -1 : source);
+    const destination = new Map(order.map((id, index) => [id, index]));
+    ranges = ranges.flatMap(range => {
+      const end = range.top + range.height;
+      if (range.height > 1 && ((range.top <= source && source < end) || (range.top < gap && gap < end))) {
+        throw new Error('PPTX row operation would split a vertically merged range');
+      }
+      const mapped = { ...range, top: destination.get(range.top) };
+      return copying && range.top === source ? [mapped, { ...range, top: position }] : [mapped];
+    });
+    const nativeTrackId = copying ? allocateTrack(rows.map(row => row.nativeId)) : rows[source].nativeId;
+    rows = order.map(index => index < 0 ? { ...rows[source], nativeId: nativeTrackId } : rows[index]);
+    structuralChange = { kind: copying ? 'duplicate' : 'move', collection: 'rows', position, template: source, nativeTrackId };
+  } else if (command.kind === 'presentation.insertTableRow') {
     const index = tableMemberIndex(command.referenceRowId, previousTable.id, 'row', rows.length);
     const position = insertionPosition(command.position);
     const insertedAt = index + (position === 'after' ? 1 : 0);
@@ -164,7 +195,7 @@ export function editPptxAstTableStructure(ast, command, allocateTrack = allocate
     row: top, column: left, fromRow: origin.row, fromColumn: origin.column,
   })));
   const delta = pptxTableGridDelta(context.slide.id, table, { mergedText, promotions, clearedCells: Object.freeze(clearedCells),
-    gridChange: ['insert', 'delete'].includes(structuralChange.kind) ? Object.freeze({ ...structuralChange }) : undefined,
+    gridChange: ['insert', 'delete', 'move', 'duplicate'].includes(structuralChange.kind) ? Object.freeze({ ...structuralChange }) : undefined,
     mergeChanged: true,
     frameHeight: table.bounds.height === previousTable.bounds.height ? undefined : table.bounds.height,
   });
@@ -457,7 +488,7 @@ function tableMemberIndex(value, shapeId, kind, length) {
   const prefix = `${shapeId}:${kind}:`;
   const index = typeof value === 'string' && value.startsWith(prefix)
     ? Number(value.slice(prefix.length)) : Number.NaN;
-  if (!Number.isSafeInteger(index) || index < 0 || index >= length) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= length || value !== prefix + index) {
     throw new Error(`PPTX table ${kind} was not found: ${value}`);
   }
   return index;

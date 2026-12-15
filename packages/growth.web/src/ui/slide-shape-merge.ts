@@ -4,8 +4,9 @@ import type { Caption } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 type Frame = { x: number; y: number; width: number; height: number };
-export type SlideMergeOperation = 'union' | 'intersect' | 'subtract';
-export type SlideMergePreview = { bounds: Frame; view: Pick<Frame, 'width' | 'height'>; paths: string[]; revision: number };
+export type SlideMergeOperation = 'union' | 'intersect' | 'subtract' | 'combine' | 'fragment';
+type Outline = { bounds:Frame; view:Pick<Frame,'width'|'height'>; paths:string[] };
+export type SlideMergePreview = Outline & { revision:number; fragments?:Outline[] };
 
 export function openSlideShapeMerge(app: Workbench, anchor: HTMLElement, operation: Caption, parent: HTMLElement, frame: Frame,
   signal: AbortSignal, request: () => Promise<SlideMergePreview>, commit: (revision: number) => Promise<void>, close: () => void): void {
@@ -51,14 +52,19 @@ export function openSlideShapeMerge(app: Workbench, anchor: HTMLElement, operati
   void request().then(preview => {
     if (signal.aborted || !parent.isConnected) return;
     result = preview;
-    const { x,y,width,height } = preview.bounds;
-    outline.setAttribute('transform', `translate(${x} ${y}) scale(${width / preview.view.width} ${height / preview.view.height})`);
-    for (const d of preview.paths) {
-      const path = document.createElementNS(namespace, 'path');
-      path.setAttribute('d', d);
-      path.setAttribute('vector-effect', 'non-scaling-stroke');
-      outline.append(path);
+    for (const [index,piece] of [preview,...(preview.fragments ?? [])].entries()) {
+      const { x,y,width,height } = piece.bounds;
+      const group = index ? document.createElementNS(namespace,'g') : outline;
+      group.setAttribute('transform', `translate(${x} ${y}) scale(${width / piece.view.width} ${height / piece.view.height})`);
+      for (const d of piece.paths) {
+        const path = document.createElementNS(namespace, 'path');
+        path.setAttribute('d', d);
+        path.setAttribute('vector-effect', 'non-scaling-stroke');
+        group.append(path);
+      }
+      if (index) overlay.append(group);
     }
+    if (preview.fragments) heading.textContent += ' · '+local([String(preview.fragments.length+1)+' 个对象',String(preview.fragments.length+1)+' objects']);
     parent.append(overlay);
     status.hidden = true;
     apply.disabled = false;

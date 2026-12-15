@@ -1,4 +1,4 @@
-import { slideTextEditor } from './check-pptx-text-input.mjs';
+import { commitSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -75,9 +75,7 @@ export async function checkPptxNewAndViewDesktop(context) {
   const inline = slideTextEditor;
   await wait(inline, 'enter the original blank presentation’s newly drawn shape');
   await call('Input.insertText', { text: title });
-  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+  await commitSlideText(context);
   await seen(page(1), title);
   assert.deepEqual(readFileSync(path), initial);
   passed('PPTX-E030');
@@ -106,8 +104,7 @@ export async function checkPptxNewAndViewDesktop(context) {
   await mouseClick(firstTitle);
   await until(() => evaluate(`document.activeElement === ${ui(firstTitle + slideTextEditor)}`), 'place the caret in the first slide title');
   await call('Input.insertText', { text: placeholderTitle });
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+  await commitSlideText(context);
   await until(async () => (await projection(editingId)).slides[0].elements.find(node => node.id === titleId).text === placeholderTitle,
     'write the title to the first slide placeholder');
   await seen(firstTitle, placeholderTitle);

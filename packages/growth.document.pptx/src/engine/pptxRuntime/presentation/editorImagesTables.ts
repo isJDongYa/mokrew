@@ -1,9 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorImagesTables.mjs
 import * as path from 'node:path';
+import { picturePlacementElement } from './pictureFillMarkup.js';
+import { reconcilePptxTextRelationships } from './editorTextTransition.js';
+import { preparePptxPictureFill } from '../compiler/shapePictureFill.js';
+import { pptxCropPercentage } from './coordinates.js';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { replaceTextBodyCharacters, referencedPptxRelationshipIds } from './editorXmlSupport.js';
+import { replaceTextBodyCharacters, referencedPptxRelationshipIds, textPaintElement } from './editorXmlSupport.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -62,7 +66,7 @@ export function applyPptxImageCropEdit(entries, command) {
   else {
     const attributes = Object.entries({ l: crop.left, t: crop.top, r: crop.right, b: crop.bottom })
       .filter(([, value]) => value !== 0)
-      .map(([localName, value]) => ({ name: ooxmlName('', localName, ''), value: String(Math.round(value * 1000)) }));
+      .map(([localName, value]) => ({ name: ooxmlName('', localName, ''), value: pptxCropPercentage(value, context.inspection.profile.drawingml) }));
     const drawing = context.inspection.profile.drawingml;
     const sourceRectangle = ooxmlElement(ooxmlName('a', 'srcRect', drawing), [
       { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: drawing }, ...attributes,
@@ -86,10 +90,7 @@ export function applyPptxImageFillModeEdit(entries, command) {
   const existingModes = elementChildren(blipFill).filter(({ name }) => name.localName === 'tile' || name.localName === 'stretch');
   const firstExistingIndex = existingModes.length > 0 ? blipFill.children.indexOf(existingModes[0]) : -1;
   for (const existing of existingModes) removeNode(blipFill, existing);
-  const drawing = context.inspection.profile.drawingml;
-  const fillMode = command.fillMode === 'tile'
-    ? ooxmlElement(ooxmlName('a', 'tile', drawing))
-    : ooxmlElement(ooxmlName('a', 'stretch', drawing), [], [ooxmlElement(ooxmlName('a', 'fillRect', drawing))]);
+  const fillMode = picturePlacementElement(context.inspection.profile,command.fillMode==='tile' ? command.tile : undefined);
   if (firstExistingIndex >= 0) blipFill.children.splice(Math.min(firstExistingIndex, blipFill.children.length), 0, fillMode);
   else insertBeforeNamedChildren(blipFill, fillMode, ['extLst']);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
@@ -213,7 +214,7 @@ export function applyPptxTablePaintEdit(entries, command) {
     verticalMerge: ['1', 'true'].includes(attribute(cell, 'vMerge')),
   })));
   const rtl = ['1', 'true'].includes(attribute(firstChild(table, 'tblPr'), 'rtl'));
-  const cells = pptxTablePaintRegion(structure, row, column, paint.border?.target, command.borderSegment === true, rtl).map(slot => ({
+  const cells = pptxTablePaintRegion(structure, row, column, paint.border?.target, command.borderSegment === true, rtl, paint.border?.range).map(slot => ({
     row: slot.row, column: slot.column, fill: paint.fill,
     borders: Object.fromEntries(slot.sides.map(side => [side, paint.border.line])),
   }));
@@ -222,7 +223,7 @@ export function applyPptxTablePaintEdit(entries, command) {
 
 export function writePptxTableCellPaint(entries, edit) {
   const { context, matrix } = tablePaintContext(entries, edit.slideId, edit.shapeId);
-  writeTablePaintCells(context, matrix, edit.cellPatches);
+  writeTablePaintCells(context, matrix, edit.cellPatches, edit.imageAsset);
 }
 
 function tablePaintContext(entries, slideId, shapeId) {
@@ -236,7 +237,9 @@ function tablePaintContext(entries, slideId, shapeId) {
   return { context, matrix: tableCellMatrix(table), table };
 }
 
-function writeTablePaintCells(context, matrix, cells) {
+function writeTablePaintCells(context, matrix, cells, asset) {
+  const previousIds = new Set(), relationships = [];
+  let picture;
   const { profile } = context.inspection;
   const drawing = profile.drawingml;
   const borderNames = Object.values(PPTX_TABLE_CELL_LINES);
@@ -252,6 +255,7 @@ function writeTablePaintCells(context, matrix, cells) {
     }
   };
   const fillElement = fill => {
+    if (fill.kind === 'gradient' || fill.kind === 'pattern') return textPaintElement(fill, profile);
     if (fill.kind === 'none') return ooxmlElement(name('noFill'));
     if (!fill.scheme) return solidFillElement(fill.color, fill.transparency, profile);
     const transforms = fill.transparency === undefined ? [] : [
@@ -269,8 +273,19 @@ function writeTablePaintCells(context, matrix, cells) {
       insertBeforeNamedChildren(cell, properties, ['extLst']);
     }
     if (fill !== undefined) {
+      const previous = firstChildInNamespace(properties, 'blipFill', drawing);
+      // Imported pictures can also be referenced by opaque compatibility data.
+      // Retire only relationships allocated by our table editor.
+      if (previous) for (const id of referencedPptxRelationshipIds(previous)) {
+        if (id.startsWith('rIdMokrewTable')) previousIds.add(id);
+      }
+      if (fill?.kind === 'image' && !picture) {
+        picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
+        setOoxmlAttribute(picture, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+      }
       remove(properties, PPTX_TABLE_FILLS);
-      if (fill) insertBeforeNamedChildren(properties, declareDrawing(fillElement(fill)), ['extLst']);
+      if (fill) insertBeforeNamedChildren(properties, declareDrawing(
+        fill.kind === 'image' ? cloneOoxmlNode(picture) : fillElement(fill)), ['extLst']);
     }
     for (const [side, line] of lines) {
       const local = PPTX_TABLE_CELL_LINES[side];
@@ -287,6 +302,7 @@ function writeTablePaintCells(context, matrix, cells) {
     }
   }
   writeArchiveText(context.entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  if (previousIds.size || relationships.length) reconcilePptxTextRelationships(context, previousIds, relationships);
 }
 
 export function applyPptxTableStyleEdit(entries, command) {
