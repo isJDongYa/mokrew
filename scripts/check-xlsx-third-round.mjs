@@ -502,13 +502,21 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
  assert.throws(()=>blank('history.xlsx',{historyBudgets:{objects:-1}}),RangeError);
  assert.throws(()=>blank('history.xlsx',{historyBudgets:{unknown:0}}),TypeError);
  for(const key of ['strings','objects','calculation','resources']){
-   const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+AvzZVQAAAABJRU5ErkJggg==';
+   const image='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
    const inputs={
      strings:set('A1','跨表😀'),objects:set('A1',1),calculation:formula('B1','A1+1'),
      resources:{kind:'sheet.addImage',sheetId:sid,name:'one',anchor:{kind:'oneCell',from:{row:2,column:3},width:60,height:36},mimeType:'image/png',dataBase64:image},
    };
    for(const limited of [false,true]){
      const s=blank('history.xlsx',{...options,historyBudgets:limited?{[key]:0}:{}});
+     if (key === 'resources') {
+       // The previous history fixture has a corrupt IDAT checksum. It must
+       // neither create a drawing nor consume the history resource budget.
+       const corrupted='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+AvzZVQAAAABJRU5ErkJggg==';
+       assert.throws(()=>s.apply({...inputs.resources,dataBase64:corrupted}),/picture content/);
+       assert.equal(s.state().revision,0);
+       assert.equal(s.historyInfo({breakdown:true}).usage.resources,0);
+     }
      s.apply(inputs[key]);
      const info=s.historyInfo({breakdown:true});
      assert.equal(info.undo,limited?0:1,key);

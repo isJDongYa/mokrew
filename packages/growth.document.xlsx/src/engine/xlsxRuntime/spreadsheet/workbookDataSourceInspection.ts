@@ -48,7 +48,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
   const internal = (rel: Relationship) => rel.mode === 'Internal' && !rel.issue;
   const workbookLinks = bySource.get(layout.workbook) ?? [];
   const sheetByPart = new Map(layout.sheets.map(sheet => [sheet.partPath,sheet.name]));
-  const modelParts = new Map(parts.filter(part => part.contentType === modelContent).map(part => [part.path,part]));
+  const modelParts = new Map(parts.filter(part => part.contentType?.toLowerCase() === modelContent).map(part => [part.path,part]));
   const powerQueryConnections = new Set<string>();
   const foundTables = new Map(relationships.flatMap(rel => {
     const sheet = sheetByPart.get(rel.source);
@@ -153,6 +153,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     const part = link.resolved;
     const resourceLinks = bySource.get(part) ?? [];
     const target = (node: XmlElement) => resourceLinks.find(relationship =>
+      relationship.type === profile.documentRelationships+'/externalLinkPath' &&
       relationship.id === attr(node,'id',profile.relationshipAttributes) && relationship.mode === 'External')?.target;
     const book = child(owner,'externalBook');
     const dde = child(owner,'ddeLink');
@@ -173,7 +174,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         for (const row of kids(sheet,'row')) {
           for (const cell of kids(row,'cell')) {
             signal?.throwIfAborted();
-            rows.push({ kind:'external-cell',part,title,sheet:sheetName,reference:attr(cell,'r') ?? attr(row,'r'),
+            rows.push({ kind:'external-cell',part,title,sheet:sheetName,reference:attr(cell,'r'),
               dataType:attr(cell,'t') ?? 'n',value:raw(child(cell,'v')) });
           }
         }
@@ -225,7 +226,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       }
       continue;
     }
-    if (![role('connections'),role('externalLink'),role('volatileDependencies')].includes(link.type)) continue;
+    if (![role('connections'),role('externalLink')].includes(link.type)) continue;
     const contents = root(part);
     if (!contents) continue;
     if (link.type === role('connections') && contents.name.localName === 'connections') {
@@ -240,19 +241,6 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       }
     }
     if (link.type === role('externalLink') && contents.name.localName === 'externalLink') bookLink(link,contents);
-    if (link.type === role('volatileDependencies') && contents.name.localName === 'volTypes') {
-      for (const group of kids(contents,'volType')) {
-        for (const source of kids(group,'main')) {
-          const title = attr(source,'first') ?? link.id;
-          for (const topic of kids(source,'tp')) {
-            signal?.throwIfAborted();
-            const bindings = kids(topic,'tr').map(item => [attr(item,'s'),attr(item,'r')].filter(Boolean).join(':'));
-            rows.push({ kind:'volatile',part,title,dataType:attr(group,'type'),value:raw(child(topic,'v')),
-              reference:bindings.join(' · '),detail:kids(topic,'stp').map(item => raw(item) ?? '') });
-          }
-        }
-      }
-    }
   }
 
   for (const link of relationships) {

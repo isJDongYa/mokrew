@@ -2,26 +2,37 @@ import { parseXlsxCellRangeReference } from './cellReference.js';
 import { xlsxDateTimeToSerial } from './dateSerial.js';
 
 type PivotValue = string | number | boolean | null;
-type CacheField = { name: string; sharedItems: unknown[]; sharedItemTypes?: string[];
+type CacheField = { name: string; databaseField?:boolean; formula?:string; sharedItems: unknown[]; sharedItemTypes?: string[];
   group?: { items: unknown[]; itemTypes?: string[] } };
-type TableField = { name?: string; items?: { cacheIndex?: number; kind: string; hidden: boolean; caption?: string }[] };
+type TableField = { name?: string; axis?:string; dataField?:boolean; items?: { cacheIndex?: number; kind: string; hidden: boolean; caption?: string }[] };
 type AxisEntry = { kind: string; dataField?: number; repeat: number; indexes: number[] };
-type Axis = { fields: (number | undefined)[]; items: AxisEntry[] };
+type Axis = { missingItems?:boolean; fields: (number | undefined)[]; items: AxisEntry[] };
 type Area = { sheetId: string; top: number; left: number; bottom: number; right: number };
 type Table = {
   cacheId: number;
   cachePartPath?: string;
   sourcePart: string;
-  location?: { reference: string; firstDataRow: number; firstDataColumn: number; rowPageCount?: number; columnPageCount?: number };
+  layout?:{mode:string};
+  rowGrandTotals?:boolean;
+  columnGrandTotals?:boolean;
+  grandTotalCaption?:string;
+  hasFilters?:boolean;
+  showHeaders?:boolean;
+  refreshDataOnOpen?:boolean;
+  location?: { firstHeaderRow?:number; reference: string; firstDataRow: number; firstDataColumn: number; rowPageCount?: number; columnPageCount?: number };
   fields: TableField[];
-  dataFields: { name: string; field: number }[];
+  dataFields: { name: string; field: number; subtotal?:string; showDataAs?:string }[];
   rowAxis: Axis;
   columnAxis: Axis;
   dataOnRows?: boolean;
   pageFields?: { field?: number; selected?: number; caption?: string }[];
 };
 type Sheet = { sheet: { id: string }; model: { partPath: string } };
-type Catalog = { pivotTables?: Table[]; pivotCacheDefinitions?: { cacheId: number; partPath: string; fields: CacheField[] }[] };
+type Cache = { cacheId:number; partPath:string; fields:CacheField[]; invalid?:boolean; refreshOnLoad?:boolean;
+  source?:{kind:string;relationshipId?:string}; recordCount?:number; calculatedItems?:unknown[];
+  records?:{rows:readonly (readonly unknown[])[]} };
+type Catalog = { pivotTables?: Table[]; pivotCacheDefinitions?: Cache[] };
+type Literal = (sheetId:string,row:number,column:number)=>number|string|undefined;
 type DataSystem = '1900' | '1904';
 type Criteria = { field: string; value: PivotValue };
 type BoundTable = { table: Table & { location: NonNullable<Table['location']> }; sheetId: string;
@@ -102,15 +113,54 @@ function qualifies(values: Map<number, PivotValue[]>, constraints: Map<number, P
     return query !== undefined && variants.some(value => matches(value, query));
   });
 }
+// Some WPS round trips omit rowItems on an otherwise intact compact
+// PivotTable. Without its coordinate map we cannot infer individual items.
+// Only a single, unfiltered sum can be cross-checked independently against
+// the bound native cache, the declared layout and the literal report labels.
+function verifiedCompactTotal(bound:BoundTable,cache:Cache,read:Literal) {
+  const {table,range,sheetId}=bound;
+  const {location,rowAxis,columnAxis}=table;
+  if(!rowAxis.missingItems||rowAxis.items.length||!rowAxis.fields.length||table.layout?.mode!=='compact'
+    ||!table.rowGrandTotals||!table.columnGrandTotals||!table.showHeaders||table.dataOnRows||table.hasFilters
+    ||table.refreshDataOnOpen||table.pageFields?.length||table.dataFields.length!==1)return;
+  if(!table.cachePartPath||cache.source?.kind!=='worksheet'||cache.source.relationshipId!==undefined
+    ||cache.invalid||cache.refreshOnLoad||cache.calculatedItems?.length)return;
+  const measure=table.dataFields[0]!;
+  if(!measure.name||measure.subtotal!=='sum'||measure.showDataAs!=='normal'||!table.fields[measure.field]?.dataField
+    ||!cache.fields[measure.field]?.databaseField||cache.fields[measure.field]?.formula!==undefined)return;
+  if(new Set(rowAxis.fields).size!==rowAxis.fields.length||rowAxis.fields.some(index=>
+    index===undefined||index<0||!cache.fields[index]||table.fields[index]?.axis!=='axisRow'
+    ||table.fields[index]?.items?.some(item=>item.hidden)))return;
+  const column=columnAxis.items[0];
+  if(columnAxis.fields.length||columnAxis.items.length!==1||column?.kind!=='data'||column.repeat
+    ||(column.dataField??0)!==0||column.indexes.some(index=>index!==0))return;
+  const {start,end}=range;
+  if(location.firstHeaderRow!==0||location.firstDataRow!==1||location.firstDataColumn!==1
+    ||start.column+1!==end.column||end.row<start.row+2)return;
+  const caption=table.grandTotalCaption??'Grand Total';
+  if(!caption||read(sheetId,start.row,end.column)!==measure.name||read(sheetId,end.row,start.column)!==caption)return;
+  const total=read(sheetId,end.row,end.column);
+  const rows=cache.records?.rows;
+  if(typeof total!=='number'||!Number.isFinite(total)||!rows?.length||rows.length!==cache.recordCount)return;
+  let sum=0;
+  for(const row of rows){
+    const value=row[measure.field];
+    if(typeof value!=='number'||!Number.isFinite(value))return;
+    sum+=value;
+  }
+  if(sum===total)return {sheetId,row:end.row,column:end.column};
+}
+
 export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Iterable<Sheet>, areas: Area[], dataName: string,
-  fieldFilters: Criteria[], dateSystem: DataSystem): { sheetId: string; row: number; column: number } | undefined {
+  fieldFilters: Criteria[], dateSystem: DataSystem, readLiteral?:Literal): { sheetId: string; row: number; column: number } | undefined {
   if (!catalog) return;
   const bound = findTable(catalog, sheets, areas);
   if (!bound) return;
   const { table, range, sheetId } = bound;
-  const cache = catalog.pivotCacheDefinitions?.find(item => item.cacheId === table.cacheId
-    && (!table.cachePartPath || table.cachePartPath === item.partPath))?.fields;
-  if (!cache) return;
+  const definition = catalog.pivotCacheDefinitions?.find(item => item.cacheId === table.cacheId
+    && (!table.cachePartPath || table.cachePartPath === item.partPath));
+  if (!definition) return;
+  const cache=definition.fields;
   const data = term(dataName);
   let measure = table.dataFields.findIndex(field => term(field.name) === data);
   if (measure < 0) measure = table.dataFields.findIndex(field => term(cache[field.field]?.name ?? '') === data);
@@ -128,6 +178,7 @@ export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Ite
   }
   const rows = decodeAxis(table.rowAxis, table.fields, cache, dateSystem);
   const columns = decodeAxis(table.columnAxis, table.fields, cache, dateSystem);
+  if (!rows && columns && !fieldFilters.length && readLiteral) return verifiedCompactTotal(bound,definition,readLiteral);
   if (!rows || !columns) return;
   const fieldOnRows = table.rowAxis.fields.includes(-2) || table.dataOnRows === true;
   const rowFields = new Set(table.rowAxis.fields);

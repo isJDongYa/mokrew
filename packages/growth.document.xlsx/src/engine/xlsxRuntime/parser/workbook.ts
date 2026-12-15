@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
+import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
+import { wpsImageLink, wpsCalculatedImage } from '../spreadsheet/wpsCellImages.js';
 import { indexedGrid } from '../spreadsheet/gridSource.js';
 import { XlsxRowPages } from '../ast/rowPages.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';
@@ -7,6 +9,7 @@ import { readXlsxPackageSource } from './package.js';
 import { bindSpecialSheets } from './specialSheets.js';
 import { readXlsxXmlPart } from './xmlPart.js';
 import { deriveUncachedXlsxSpillErrors } from '../ast/calculation.js';
+import { bindXlsxControlRanges } from '../ast/formControlLinks.js';
 import { xlsxTextResources } from '../preview/spreadsheet.js';
 import { parseXlsxPreviewArchive } from '../preview/index.js';
 import { parseXlsxMetadataModel } from '../spreadsheet/metadata.js';
@@ -36,7 +39,7 @@ function affectedParts(previous, next, changedParts) {
   for (const source of [previous, next]) {
     for (const link of source.relationships) {
       const target = link.mode === 'Internal' && link.resolved?.split('#')[0].replace(/^\//u, '');
-      if (target && /\/(?:styles|theme|sheetMetadata|sharedStrings|person|persons|connections|pivotCacheDefinition|pivotCacheRecords)$/u.test(link.type))
+      if (target && (link.type === wpsImageLink || /\/(?:styles|theme|sheetMetadata|sharedStrings|person|persons|connections|pivotCacheDefinition|pivotCacheRecords)$/u.test(link.type)))
         shared.add(target);
       if (!link.source) continue;
       for (const part of [target, link.part]) {
@@ -88,7 +91,8 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       reuse.set(sheet.id, prior);
       for (const diagnostic of previous.parseDiagnostics) {
         if (diagnostic.partPath === sheet.partPath || diagnostic.sourceNodeId &&
-            previous.worksheets.get(sheet.id).drawings?.some(d => d.id === diagnostic.sourceNodeId))
+            (previous.worksheets.get(sheet.id).background?.id === diagnostic.sourceNodeId ||
+              previous.worksheets.get(sheet.id).drawings?.some(d => d.id === diagnostic.sourceNodeId)))
           parseDiagnostics.push(diagnostic);
       }
     }
@@ -106,6 +110,11 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       let worksheet;
       try {
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, { workbook: workbookModel, readXmlPart });
+        if (worksheet.background?.resourceDiagnostic) {
+          const issue = worksheet.background.resourceDiagnostic;
+          parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: worksheet.background.id,
+            partPath: issue.partPath ?? sheet.partPath }));
+        }
         for (const drawing of worksheet.drawings ?? []) {
           if (!drawing.resourceDiagnostic) continue;
           parseDiagnostics.push(Object.freeze({ ...drawing.resourceDiagnostic, sourceNodeId: drawing.id,
@@ -164,6 +173,38 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'sharedStrings', message: error.message }));
   }
+  // Only derive indirect pictures when the actual formula evaluates to
+  // the same display token. Never turn a stale cached string into a picture.
+  if (workbook.wpsCellImages?.partPath && !grids.size) {
+    const references=[];
+    for (const [id,model] of worksheets) for (const cell of model.cells??[]) {
+      if (cell.formula && !cell.wpsImage && cell.content?.kind==='formulaString' &&
+        cell.content.value.startsWith('=DISPIMG(')) references.push([id,cell.reference]);
+    }
+    if (references.length) {
+      const result=calculateXlsxModel(workbook,worksheets,sharedStrings,{
+        references,skipDataTables:true,preserveUnavailable:true,snapshot:true,signal:options.signal,
+      });
+      for (const [id,model] of worksheets) {
+        let changed=false;
+        const cells=model.cells?.map(cell=>{
+          if (!cell.formula || cell.wpsImage || cell.content?.kind!=='formulaString') return cell;
+          const key=id+'!'+cell.reference;
+          const value=result.results.get(key);
+          if (result.unavailableDetails.has(key) || cell.content.value!==value?.value) return cell;
+          const binding=wpsCalculatedImage(workbook.wpsCellImages,value);
+          if (!binding) return cell;
+          changed=true;
+          return Object.freeze({...cell,wpsImage:binding});
+        });
+        if (changed) {
+          worksheets.set(id,Object.freeze({...model,cells:Object.freeze(cells)}));
+          reuse.delete(id);
+        }
+      }
+    }
+  }
+  bindXlsxControlRanges({workbook,worksheets,sharedStrings,conditionalStyles},worksheets);
   let preview;
   let textResources;
   try {
@@ -172,7 +213,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       ? freezeXlsxTree({...minimalPreview(filePath,workbookModel),warnings:[],deferred:true})
       : freezeXlsxTree(parseXlsxPreviewArchive(filePath, entries, {
       resourceUrlBuilder: () => '',
-      parsed: { workbookModel, worksheets, sharedStrings, textResources, readXmlPart, reuse },
+      parsed: { workbookModel:workbook, worksheets, sharedStrings, textResources, readXmlPart, reuse },
     }));
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'preview', message: error.message }));

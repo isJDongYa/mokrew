@@ -2240,6 +2240,12 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .pdf-presentation-counter { min-inline-size: 62px; text-align: center; font-variant-numeric: tabular-nums }
 .sheet-document { overflow: hidden; padding: 0; scrollbar-gutter: auto }
 .worksheet { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0; overflow: hidden }
+.worksheet-final {
+  flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: 0 12px 6px; padding: 5px 10px; background: var(--accent-fill); border-radius: 5px;
+}
+.worksheet-final strong { color: var(--accent) }
+.worksheet-final .text-button { margin-inline-start: auto }
 .worksheet {
   --sheet-surface: #fff;
   --sheet-ink: #202126;
@@ -2545,6 +2551,11 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .worksheet-error-check:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px }
 .worksheet-sparkline { position: absolute; inset: 2px 3px; inline-size: calc(100% - 6px); block-size: calc(100% - 4px); pointer-events: none }
 .worksheet-window td[data-pivot-group] .worksheet-cell-content { inset-inline-start: 16px }
+.worksheet-data-type-icon { position:absolute; inset-inline-start:2px; inset-block:0; display:flex; align-items:center; color:var(--accent); overflow:hidden }
+.worksheet-data-type-icon > .icon { width:12px; height:12px; flex:0 0 12px }
+.worksheet-window td:has(> .worksheet-data-type-icon) .worksheet-cell-content { inset-inline-start:16px }
+.worksheet-window td[data-pivot-group] .worksheet-data-type-icon { inset-inline-start:18px }
+.worksheet-window td[data-pivot-group]:has(> .worksheet-data-type-icon) .worksheet-cell-content { inset-inline-start:32px }
 .worksheet-pivot-group { position: absolute; display: grid; place-items: center; inset-inline-start: 4px; inset-block-start: 50%;
   translate: 0 -50%; inline-size: 10px; block-size: 10px; font: 10px/1 sans-serif; background: #f8fbff; color: #315477; border: 1px solid #9bb1c8 }
 .worksheet-pivot-group[data-expanded="true"]::before { content: "−" }
@@ -2611,6 +2622,11 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
 .worksheet-table-boundary { position: absolute; inset: 2px; z-index: 3; border: 0 solid var(--sheet-active-outline); pointer-events: none }
 .worksheet-table-boundary[data-preview] { border-style: dashed }
 .worksheet-table-boundary[data-blocked] { border-color: var(--sheet-error-ink) }
+.worksheet-grid[data-camera-placement] td[data-cell] { cursor: crosshair }
+.worksheet-camera-source {
+  position: absolute; inset: 1px; z-index: 3; pointer-events: none;
+  border: 0 dashed var(--sheet-active-outline); filter: drop-shadow(0 0 1px var(--sheet-contrast-halo));
+}
 .worksheet-copy-outline {
   position: absolute; inset: 1px; z-index: 3; pointer-events: none;
   border: 0 dashed var(--sheet-copy-stroke); filter: drop-shadow(0 0 1px var(--sheet-contrast-halo));
@@ -3101,21 +3117,20 @@ p[data-word-vertical-flow] { margin-inline: 0; margin-inline-start: auto; white-
 .worksheet-review-marker::before {
   content: '';
   position: absolute;
-  inset: 0;
-  background: var(--sheet-note-mark);
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: 6px;
+  height: 6px;
+  background: #d72624;
   clip-path: polygon(0 0, 100% 0, 100% 100%);
 }
-.worksheet-review-marker[data-annotation="thread"]::before { background: var(--sheet-comment-mark); clip-path: polygon(0 0, 100% 0, 100% 100%, 62% 100%) }
-.worksheet-review-marker:hover::before, .worksheet-review-marker:focus-visible::before {
-  clip-path: none;
-}
+.worksheet-review-marker:focus-visible { outline: 1px solid var(--sheet-active-outline); }
 .worksheet-note-layer { position: absolute; inset: 0; z-index: 6; pointer-events: none }
 .worksheet-note-line { position: absolute; height: 1px; background: var(--sheet-note-mark); transform-origin: left center }
 .worksheet-note-bubble {
-  position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 6px; color: var(--text); background: var(--raised);
-  border: 1px solid var(--line); border-inline-start: 2px solid var(--sheet-note-mark); border-radius: 3px; box-shadow: var(--shadow);
+  position: absolute; display: flex; flex-direction: column; gap: 3px; padding: 6px;
+  color: #222; background: #ffffe1; border: 1px solid #333; border-radius: 1px;
 }
-.worksheet-note-bubble[data-annotation="thread"] { border-inline-start-color: var(--sheet-comment-mark) }
 .worksheet-note-bubble[hidden], .worksheet-note-line[hidden] { display: none }
 .worksheet-note-bubble[data-layout] { pointer-events: auto; outline: 1px solid var(--sheet-active-outline); }
 .worksheet-note-bubble .worksheet-note-heading { padding: 0; min-block-size: 0; text-align: start; color: inherit; font-weight: 600; }
@@ -3152,6 +3167,20 @@ p[data-word-vertical-flow] { margin-inline: 0; margin-inline-start: auto; white-
 .sheet-review-body p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sheet-review-editor label { display: grid; gap: 7px; margin-block-end: 8px; }
 .sheet-review-editor textarea { width: 100%; resize: vertical; }
+.sheet-review[data-note-editor] {
+  width: min(292px, calc(100vw - 16px)); min-width: 0; padding: 7px;
+  background: #ffffe1; color: #222; border: 1px solid #333; border-radius: 1px;
+  gap: 0; color-scheme: light;
+}
+.sheet-review[data-note-editor] :is(.sheet-review-navigation, .sheet-review-header) { display: none; }
+.sheet-review[data-note-editor] .sheet-review-body { min-block-size: 0; }
+.sheet-review[data-note-editor] .sheet-note-author { overflow-wrap: anywhere; }
+.sheet-review[data-note-editor] textarea {
+  font: inherit; color: inherit; background: transparent; padding: 0; outline-offset: 1px;
+  border: none; box-shadow: none; min-height: 68px;
+}
+.sheet-review[data-note-editor] .sheet-review-actions button { color: #333; background: #fffdef; border: 1px solid #bcbba8; }
+.sheet-review[data-note-editor] .sheet-review-actions button.primary-button { color: #fff; background: #24734a; border-color: #24734a; }
 
 .sheet-find-dialog {
   position: absolute;
@@ -3423,7 +3452,7 @@ p[data-word-vertical-flow] { margin-inline: 0; margin-inline-start: auto; white-
 .sheet-pivot-filter-members:empty { display:none; }
 .sheet-pivot-filter-members input { inline-size:15px; block-size:15px; flex:none; margin:0; padding:0; }
 .sheet-pivot-filter-members span { overflow-wrap:anywhere; }
-.sheet-pivot-slicer-editor { width:min(430px,calc(100vw - 18px)); }
+
 .worksheet-slicer-header { display:flex; align-items:center; gap:3px; }
 .worksheet-slicer-header .worksheet-slicer-caption { flex:1; min-width:0; }
 .worksheet-slicer-clear { min-width:22px; min-height:20px; }
@@ -3886,9 +3915,7 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-table-gallery button[data-variant=Light] i { opacity: .57 }
 .sheet-table-gallery button[data-variant=Dark] { background: #323737 }
 .sheet-table-gallery button:is([aria-pressed=true],:hover) { outline: 2px solid var(--focus) }
-.sheet-table-slicers { display: grid; padding: 10px; gap: 8px; min-width: 200px }
-.sheet-table-slicers .field { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center }
-.sheet-table-slicers input { width: 16px; min-width: 16px; height: 16px; min-height: 16px }
+
 
 
 .worksheet-view-switches:not([hidden]) { display: inline-flex; align-items: center; gap: 1px }
@@ -3935,7 +3962,27 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 
 /* Worksheet overlays, including the validation picker, stay below application menus. */
 .worksheet-grid { isolation: isolate }
-.sheet-table-slicers { background: var(--chrome) }
+.menu.sheet-slicer-dialog { inline-size:min(332px,calc(100vw - 20px)); min-inline-size:0; display:grid; gap:10px; background:var(--chrome); padding:0 15px 14px; overflow:auto }
+.sheet-slicer-dialog .sheet-slicer-title { min-block-size:30px; margin:0 -15px; display:block; padding:7px 14px; text-align:center; background:var(--accent-fill); font-weight:600; overflow-wrap:anywhere }
+.sheet-slicer-fields { min-width:0; block-size:min(192px,45vh); border:1px solid var(--line); border-radius:6px; overflow:auto; padding:3px; background:var(--surface) }
+.sheet-slicer-fields label,.sheet-slicer-columns { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px; align-items:center; min-block-size:30px; padding:3px 8px; border-radius:4px; cursor:pointer }
+.sheet-slicer-fields label:is(:hover,:focus-within) { background:var(--accent-fill) }
+.sheet-slicer-fields span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.sheet-slicer-fields input[type=checkbox] { width:15px; height:15px; min-width:15px; min-height:15px; margin:0; padding:0 }
+.sheet-slicer-actions { display:flex; gap:8px; justify-content:flex-end }
+.sheet-slicer-actions button { min-inline-size:72px; min-block-size:28px }
+.sheet-slicer-actions button:not(.primary-button) { background:var(--accent-fill) }
+.sheet-slicer-note,.sheet-slicer-error,.sheet-slicer-position summary { font-size:var(--ui-font-small); color:var(--muted); overflow-wrap:anywhere }
+.sheet-slicer-error { color:var(--danger) }
+.sheet-slicer-note:empty,.sheet-slicer-error:empty { display:none }
+.sheet-slicer-context { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+.sheet-slicer-position summary { cursor:pointer }
+.sheet-slicer-position .field { display:grid; grid-template-columns:100px minmax(0,1fr); align-items:center; margin-top:5px }
+.sheet-slicer-position input { width:100%; min-width:0 }
+.sheet-slicer-dialog:is(.slicer-reports,.pivot-connections) { inline-size:min(435px,calc(100vw - 20px)) }
+.sheet-slicer-dialog:is(.slicer-reports,.pivot-connections) .sheet-slicer-fields { block-size:min(264px,45vh) }
+.sheet-slicer-dialog:is(.slicer-reports,.pivot-connections) label { grid-template-columns:auto minmax(0,1fr) minmax(0,1fr) }
+.sheet-slicer-columns { grid-template-columns:repeat(2,minmax(0,1fr)); padding-inline-start:29px; border-bottom:1px solid var(--line); cursor:default }
 
 
 .worksheet:has(> .sheet-pivot-dock) { position:relative; padding-inline-end:min(365px,40%) }
@@ -4090,7 +4137,12 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-rule-visuals [data-visual-rule=colorScale] span { background: linear-gradient(to right, #fee68c, #4bb389) }
 .sheet-rule-visuals [data-visual-rule=iconSet] span { background: linear-gradient(to right, #d3503e 34%, #e7af28 34% 66%, #249864 66%); background-clip: text; color: transparent; font-size: 11px }
 
+.form-popover.sheet-protection { inline-size: min(332px, calc(100vw - 12px)) }
+.form-popover.sheet-protection:is([data-kind="book"],[data-kind="confirm"]) { inline-size: min(280px, calc(100vw - 12px)) }
 .sheet-protection form { display: grid; gap: 10px }
+.sheet-protection .muted { white-space: normal; overflow-wrap: anywhere }
+.sheet-protection fieldset { max-block-size: min(310px, 48vh); overflow-y: auto; margin: 0 }
+.sheet-protection fieldset label { min-block-size: 24px; cursor: pointer }
 .sheet-protection fieldset { display: grid; gap: 6px; min-inline-size: 0; border: 1px solid var(--line); border-radius: 5px }
 .sheet-protection fieldset label { display: flex; align-items: center; gap: 6px }
 .sheet-protection fieldset input { width: 14px; height: 14px; margin: 0; accent-color: var(--accent) }
@@ -4252,6 +4304,17 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-local-body td { padding: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-local-dialog .sheet-settings-actions { justify-content: flex-end; }
 .sheet-local-body .sheet-table-style-preview { border-spacing: 0; }
+.menu.sheet-book-output { inline-size:min(456px,94vw); grid-template-rows:auto minmax(0,1fr) auto auto; gap:9px; }
+.sheet-book-output > .sheet-local-body { overflow:auto; padding:2px 4px 2px 2px; }
+.sheet-book-output .field { grid-template-columns:minmax(90px,36%) minmax(0,1fr); align-items:center; overflow-wrap:anywhere; }
+.sheet-book-output .field:has(input[type=checkbox]) { display:flex; flex-direction:row-reverse; justify-content:flex-end; gap:8px; }
+.sheet-book-output .field input[type=checkbox] { inline-size:15px; block-size:15px; flex:none; }
+.sheet-book-output .sheet-local-body { gap:7px; }
+.sheet-book-output .sheet-book-preview:not(:empty) { border:1px solid var(--line); border-radius:6px; padding:10px; background:var(--canvas); gap:4px; }
+.sheet-book-output .sheet-book-preview strong:not(:first-child) { border-top:1px solid var(--line); padding-top:6px; }
+.sheet-book-output .sheet-book-preview div { color:var(--secondary); font-size:var(--ui-font-secondary); }
+.sheet-book-output > [role=status] { overflow-wrap:anywhere; }
+.sheet-book-output > .sheet-settings-actions { margin:0; }
 
 .sheet-local-dialog.sheet-diagram { width: min(496px, 96vw); }
 .sheet-diagram-board { position: relative; width: 460px; height: 300px; background: radial-gradient(#cfdae3 .7px, transparent 1px) 0 0/16px 16px white; border: 1px solid #c5d2dc; overflow: hidden; }
@@ -4464,6 +4527,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   block-size:24px; min-height:0; border:0; padding:0 4px; font-size:12px; background:transparent;
   outline:0; text-overflow:ellipsis;
 }
+.sheet-command-field.office-command-search > input[type=search] { min-inline-size:min(180px,22cqw) }
+.office-command-result[role=option] { align-items:center; text-align:start }
+.office-command-result[role=option] small { margin-inline-start:auto; overflow-wrap:anywhere }
+.office-command-result[aria-haspopup=menu] > .icon { pointer-events:auto; flex:none }
 .office-command-result[data-active] { background:var(--accent-fill); color:var(--focus) }
 .sheet-ribbon .sheet-quick-overflow { display:none }
 .sheet-ribbon .office-font-family { inline-size:153px }
@@ -4496,8 +4563,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   .sheet-ribbon [data-sheet-home=data] .office-action-label { font-size:12px }
 }
 @container sheetRibbon (max-width:1120px) {
-  .sheet-ribbon .sheet-command-field { background:transparent; box-shadow:none }
-  .sheet-command-field > input[type=search] { display:none }
+  .sheet-ribbon .sheet-command-field:not(.office-command-search) { background:transparent; box-shadow:none }
+  .sheet-command-field:not(.office-command-search) > input[type=search] { display:none }
   .sheet-ribbon .document-ribbon-tab { padding-inline:7px }
 }
 @container sheetRibbon (max-width:930px) {

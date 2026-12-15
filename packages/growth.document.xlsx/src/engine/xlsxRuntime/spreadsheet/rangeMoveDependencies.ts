@@ -1,6 +1,7 @@
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { relatedFormulaOwners, rewriteFormulaHost } from './formulaHosts.js';
-import { getOoxmlAttribute,visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { relatedFormulaOwners, rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
+import { syncCameraReferences } from './cameraLegacy.js';
+import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
 import type { XlsxRangeMovement } from './rangeMoveRules.js';
 
@@ -10,9 +11,12 @@ export function rewriteMovedXlsxPackageFormulas(entries:Map<string,Uint8Array>,s
   for (const [part,owner] of owners) {
     const xml=readXlsxPartTree(entries, part);
     let changed=false;
-    visitOoxmlElements(xml,(node:Parameters<typeof getOoxmlAttribute>[0])=>{
+    visitFormulaElements(xml,(node:Parameters<typeof getOoxmlAttribute>[0])=>{
       changed=rewriteFormulaHost(node,text=>rewriteXlsxMovedFormulaReferences(text,move,owner,owner)) || changed;
     });
-    if (changed) writeXlsxPartTree(entries, part, xml);
+    if (changed) {
+      syncCameraReferences(entries,part,xml);
+      writeXlsxPartTree(entries, part, xml);
+    }
   }
 }

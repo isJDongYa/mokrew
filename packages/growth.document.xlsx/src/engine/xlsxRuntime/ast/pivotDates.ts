@@ -8,12 +8,14 @@ const calendarKinds=new Set(['calendar']);
 export const pivotDateUnits=new Set(['months','quarters','years']);
 
 export function findPivotDateFields(source,range,fields,lastRow=range.end.row) {
+  const typedDates=new Set(source.cells.filter(cell=>cell.content?.kind==='date').map(cell=>cell.reference));
   return fields.flatMap((field,index)=>{
     const column=range.start.column+index;
     for(let row=range.start.row+1;row<=lastRow;row++){
       const cell=formatXlsxCellReference({row,column});
       const temporal=source.cellPresentations.get(cell)?.temporal;
-      if(!calendarKinds.has(temporal?.value?.kind)&&!calendarKinds.has(temporal?.kind)) return [];
+      if(!calendarKinds.has(temporal?.value?.kind)&&!calendarKinds.has(temporal?.kind) &&
+          !typedDates.has(cell)) return [];
     }
     return [field.index];
   });

@@ -1,10 +1,13 @@
 // @ts-nocheck
 import { inspectXlsxPartTree, readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { ooxmlSchemaProfile, validateOoxmlSchema } from '@mokrew/document/opc/ooxml/schemaValidation';
+import { customDataPropsType,isCustomDataRelationship } from './customData.js';
+import { packageThumbnail } from './mediaResources.js';
+import { sharedXmlSchema } from './xmlStorage.js';
 import { convertXlsxIsoCell } from './cellContent.js';
 import { convertDynamicFilter, convertSpreadsheetAliases, convertStrictDrawingPercentages } from './conformanceLexicals.js';
 import { applyXlsxRangeStyleEdit } from './styleEditor.js';
@@ -21,6 +24,10 @@ const propertyRoles = new Map([
     ['extended-properties','extendedProperties'],
     ['custom-properties','customProperties'],
 ]);
+const diagramRoots = new Map([
+    ['diagramColors','colorsDef'], ['diagramData','dataModel'],
+    ['diagramLayout','layoutDef'], ['diagramQuickStyle','styleDef'],
+]);
 const roleSchema = new Map([
     ...['officeDocument','worksheet','chartsheet','dialogsheet','sharedStrings','styles','calcChain','sheetMetadata',
         'table','tableSingleCells','comments','pivotTable','pivotCacheDefinition','pivotCacheRecords','connections',
@@ -30,12 +37,13 @@ const roleSchema = new Map([
     ['theme','dml-main.xsd'], ['themeOverride','dml-main.xsd'],
     ['extendedProperties','shared-documentPropertiesExtended.xsd'], ['customProperties','shared-documentPropertiesCustom.xsd'],
     ['customXmlProps','shared-customXmlDataProperties.xsd'],
-    ...['diagramColors','diagramData','diagramLayout','diagramQuickStyle'].map(role => [role,'dml-diagram.xsd']),
+    ...[...diagramRoots.keys()].map(role => [role,'dml-diagram.xsd']),
 ]);
 
 function relationshipType(type, source, target) {
-    if (!type.startsWith(source+'/')) return type;
+    if (!type.startsWith(source+'/')||isCustomDataRelationship(type)) return type;
     const role = type.slice(source.length+1);
+    if(role==='metadata/thumbnail')return packageThumbnail;
     const replacement = target === ns.strictRelationshipAttributes
         ? propertyRoles.get(role) : [...propertyRoles].find(([,strict]) => strict === role)?.[0];
     return target+'/'+(replacement ?? role);
@@ -57,7 +65,7 @@ function reachableParts(entries, model, profile, issues) {
         for (const link of set.relationships) {
             const {type,id} = link;
             const fail = detail => issues.push({part:set.relationshipPart,detail:id+' '+detail});
-            if (type.startsWith(opposite+'/')) fail('relationship namespace conflicts with workbook: '+type);
+            if (type.startsWith(opposite+'/')&&!isCustomDataRelationship(type)) fail('relationship namespace conflicts with workbook: '+type);
             if (link.diagnostic) fail(link.diagnostic);
             if (link.targetMode!=='Internal') continue;
             const path = link.resolvedTarget.split('#',1)[0];
@@ -74,6 +82,16 @@ function reachableParts(entries, model, profile, issues) {
                 if (schemas.has(path) && schemas.get(path)!==schema) fail('incompatible roles for '+path);
                 schemas.set(path,schema);
             }
+            // A legacy gallery header is not a substitute for a referenced
+            // diagram definition, even if the source XSD declares both roots.
+            if (diagramRoots.has(role)) {
+                const expectedRoot = diagramRoots.get(role);
+                try {
+                    const root = childOoxmlElements(inspectXlsxPartTree(entries,path))[0];
+                    if (root?.name.localName!==expectedRoot)
+                        fail(role+' requires '+expectedRoot+' at '+path+', found '+root?.name.localName);
+                } catch { fail('unreadable diagram part '+path) }
+            }
             if (role==='vmlDrawing' || contentType?.endsWith('.vmlDrawing') || /\.vml$/iu.test(path)) {
                 fail('VML drawing cannot be migrated: '+path);
             }
@@ -86,7 +104,12 @@ function reachableParts(entries, model, profile, issues) {
     for (const [path,schema] of schemas) parts.get(path).schema = schema;
     for (const path of custom) {
         if (schemas.has(path)) issues.push({part:path,detail:'customXml also used as a standard Office part'});
-        else parts.get(path).custom = true;
+        else {
+            const root = childOoxmlElements(inspectXlsxPartTree(entries,path))[0];
+            const shared = sharedXmlSchema(root?.name.namespaceUri ?? '');
+            if (shared) parts.get(path).schema = shared;
+            else parts.get(path).custom = true;
+        }
     }
     return parts;
 }
@@ -134,6 +157,40 @@ function rejectMigration(target, issues) {
         {code:'XLSX_CONFORMANCE_UNSUPPORTED', issues});
 }
 
+// P1 §18.3.1.29–31, P4 §15.4.1.3. Both alias spellings are allowed in
+// Transitional. Never resolve two contradictory aliases or choose between
+// two different consolidation sources on the author's behalf.
+function convertConsolidation(element, strict) {
+    const read = (node, name) => getOoxmlAttribute(node, '', name);
+    const left = element.attributes.find(a=>!a.name.namespaceUri && a.name.localName==='leftLabels');
+    if (strict && left) {
+        const start = read(element, 'startLabels');
+        if (start===undefined) left.name = ooxmlName('','startLabels','');
+        else {
+            const boolean = value => {
+                if (['true','1'].includes(value.trim())) return true;
+                if (['false','0'].includes(value.trim())) return false;
+                throw new Error('Invalid dataConsolidate label switch: '+value);
+            };
+            if (boolean(start)!==boolean(left.value))
+                throw new Error('Conflicting dataConsolidate leftLabels and startLabels');
+            element.attributes.splice(element.attributes.indexOf(left),1);
+        }
+    }
+    const namespace = element.name.namespaceUri;
+    for (const collection of childOoxmlElements(element,namespace,'dataRefs')) {
+        const refs = childOoxmlElements(collection,namespace,'dataRef');
+        const count = read(collection,'count');
+        if (count!==undefined && Number(count)!==refs.length)
+            throw new Error('dataRefs count does not match the number of references');
+        for (const [i,ref] of refs.entries()) {
+            const name = read(ref,'name'), sheet = read(ref,'sheet'), range = read(ref,'ref');
+            if (name!==undefined ? !name || sheet!==undefined || range!==undefined : !sheet || !range)
+                throw new Error('dataRef['+(i+1)+'] must use either name or both sheet and ref');
+        }
+    }
+}
+
 export function convertXlsxConformance(entries, target, ast) {
     if (target !== 'strict' && target !== 'transitional') {
         throw new TypeError('XLSX conformance must be strict or transitional: '+target);
@@ -172,6 +229,8 @@ export function convertXlsxConformance(entries, target, ast) {
             if (schema && root.name.namespaceUri!==schemas.get(schema)) {
                 throw new Error('expected '+schemas.get(schema)+', found '+root.name.namespaceUri);
             }
+            // The x14 property vocabulary and its x:CT_ExtensionList payload stay in their own namespaces.
+            if (contentType?.toLowerCase()===customDataPropsType) continue;
             if (!relationships && !rename.has(root.name.namespaceUri)) {
                 if (contentType?.startsWith('application/vnd.openxmlformats-officedocument.')) {
                     throw new Error('unrecognized Office part namespace '+root.name.namespaceUri);
@@ -180,6 +239,8 @@ export function convertXlsxConformance(entries, target, ast) {
             }
             if (contentType?.endsWith('.revisionLog+xml')) dateParts.add(path);
             visitOoxmlElements(tree, element => {
+                if (root.name.localName==='worksheet' && element.name.namespaceUri===profile.spreadsheetml
+                    && element.name.localName==='dataConsolidate') convertConsolidation(element,strict);
                 if (strict && element.name.namespaceUri===profile.spreadsheetml) {
                     if (['legacyDrawing','legacyDrawingHF'].includes(element.name.localName)) {
                         issues.push({part:path,detail:element.name.localName+' has no Strict equivalent'});

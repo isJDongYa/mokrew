@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -17,6 +18,10 @@ export async function checkXlsxProtection(context) {
   const original=unzipSync(readFileSync(join(project,filename)));
   const contains=(selector,value)=>until(()=>evaluate(ui(selector)+'?.textContent.includes('+JSON.stringify(value)+')'),'display '+value);
   const button=caption=>'.document-ribbon button[aria-label='+JSON.stringify(caption)+']';
+  async function capturePopup(name) {
+    await evaluate('Promise.all([...document.querySelectorAll(".popup-enter")].flatMap(el=>el.getAnimations()).map(a=>a.finished.catch(()=>{})))');
+    await shot(name);
+  }
   const review=()=>hit('open workbook Review ribbon','[role=tab][aria-label="审阅"]');
   const edit=async()=>{
     if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('enable workbook editing','.document-mode[aria-label="编辑"]');
@@ -54,30 +59,86 @@ export async function checkXlsxProtection(context) {
   await click(form+' button[aria-label=更新列表]');
   await click(form+' button[aria-label=确定]');
   await waitForForm();
-  await command('保护工作表');
-  await click('.sheet-protection button[type=submit]');
+  await until(async()=> {
+    const status=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+    return status.dirty && await evaluate('Boolean('+ui(button('保护工作表'))+'?.getClientRects().length)');
+  },'apply editable areas and redraw the Review ribbon');
+  const protect=async(book)=>{
+    const kind=book?'book':'sheet';
+    const panel='.sheet-protection[data-kind='+kind+']';
+    const secret=panel+' input[type=password]';
+    const submit=panel+' button[type=submit]';
+    const confirm='.sheet-protection[data-kind=confirm]';
+    const check=confirm+' input[type=password]';
+    const id=await activeDocument();
+    const rev=async()=>(await host.runtime.dispatch('document.status',{id})).revision;
+    const before=await rev();
+    const open=async()=>{
+      const target=button(book?'保护工作簿结构':'保护工作表')+':not(:disabled)';
+      await until(()=>evaluate('Boolean('+ui(target)+'?.getClientRects().length)'),'protection action visible');
+      await mouseClick(target);
+    };
+    await open();
+    await until(()=>evaluate('Boolean('+ui(secret)+')'),'show single optional password');
+    assert.equal(await evaluate(ui(panel)+'.getAttribute("aria-label")'),book?'保护工作簿':'保护工作表');
+    assert.equal(await evaluate(ui(panel)+'.querySelectorAll("input[type=password]").length'),1);
+    if(!book){
+      const flags=await evaluate('[...'+ui(panel)+'.querySelectorAll("input[type=checkbox]")].map(b=>[b.name,b.checked])');
+      assert.deepEqual(flags.map(([name])=>name),['selectLockedCells','selectUnlockedCells','formatCells','formatColumns','formatRows','insertColumns','insertRows','insertHyperlinks','deleteColumns','deleteRows','sort','autoFilter','pivotTables','objects']);
+      assert.deepEqual(flags.filter(([,checked])=>checked).map(([name])=>name),['selectLockedCells','selectUnlockedCells']);
+    }
+    await capturePopup('xlsx-53-'+kind+'-first');
+    if(!book){
+      await evaluate(ui(panel+' fieldset')+'.scrollTop=900');
+      await shot('xlsx-53-sheet-last');
+    }
+    await valueOf(secret,'test only');
+    await mouseClick(submit);
+    await until(()=>evaluate('Boolean('+ui(check)+')'),'password confirmation is a separate step');
+    await capturePopup('xlsx-53-'+kind+'-confirm');
+    await valueOf(check,'different');
+    await mouseClick(confirm+' button[type=submit]');
+    await contains(confirm+' [role=alert]','不一致');
+    await mouseClick(confirm+' button[type=button]');
+    await until(()=>evaluate('!'+ui(check)+' && '+ui(secret)+'?.value === "test only"'),'return to the same first step');
+    await mouseClick(panel+' .sheet-data-actions button[type=button]');
+    await waitForForm();
+    assert.equal(await rev(),before);
+    await open();
+    await mouseClick(submit);
+  };
+  await protect(false);
   await waitForForm();
   await review();
   await permission('允许编辑区域',true);
   await permission('取消工作表保护',false);
-  await command('保护工作簿结构');
-  await click('.sheet-protection button[type=submit]');
+  await protect(true);
   await waitForForm();
   await review();
   await permission('取消工作簿结构保护',false);
   await shot('checklist-xlsx-53-review-allowed-actions');
   await hit('view locked sheet management operations','[role=tab][aria-label="开始"]');
-  await permission('新建工作表',true);
-  await permission('重命名工作表',true);
-  await until(()=>evaluate('!'+ui('button.worksheet-new-tab')),'tab strip also disables structural changes');
-  const protectedTab = await until(()=>mousePoint('.worksheet-tab[aria-label="Intake Ledger"]'),'the protected worksheet tab remains reachable');
-  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...protectedTab});
-  await call('Input.dispatchMouseEvent',{type:'mousePressed',...protectedTab,button:'right',buttons:2,clickCount:1});
-  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...protectedTab,button:'right',clickCount:1});
-  await until(()=>evaluate('Boolean('+ui('[role=menuitem][aria-label="工作簿结构受保护"]:disabled')+') && '
-    +ui('[role=menuitem][aria-label="复制到其他工作簿"]')+'?.disabled === true'),'the protected tab menu explains its structural restriction');
-  await shot('xlsx-visual-082-structure-protection-tab-menu');
-  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  const pressKey=async(key,windowsVirtualKeyCode)=>{
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode});
+  };
+  const assertStructure=async locked=>{
+    await until(()=>evaluate(ui('button.worksheet-new-tab')+'?.disabled === '+locked),'new sheet button lock follows workbook structure');
+    const tab = await until(()=>mousePoint('.worksheet-tab[aria-label="Intake Ledger"]'),'the worksheet tab remains reachable');
+    for (const type of ['mousePressed','mouseReleased']) await call('Input.dispatchMouseEvent',{type,...tab,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1});
+    const action=label=>'[role=menuitem][aria-label='+JSON.stringify(label)+']';
+    await until(()=>evaluate('Boolean('+ui(action('新建工作表'))+')'),'show sheet actions under protection');
+    for (const label of ['新建工作表','重命名','复制工作表','复制到其他工作簿','工作表标签颜色'])
+      assert.equal(await evaluate(ui(action(label))+'?.disabled'),locked,label);
+    for (const label of ['删除工作表','向右移动工作表','向左移动工作表','隐藏工作表']) {
+      assert.equal(await evaluate('Boolean('+ui(action(label))+')'),true,label);
+      // The first tab cannot move further left even after unprotecting.
+      assert.equal(await evaluate(ui(action(label))+'.disabled'),locked || label==='向左移动工作表',label);
+    }
+    assert.equal(await evaluate('Boolean('+ui(action('工作簿结构受保护'))+')'),locked);
+    await capturePopup(locked?'xlsx-visual-082-structure-protection-tab-menu':'xlsx-53-structure-unlocked');
+    await pressKey('Escape',27);
+  };
+  await assertStructure(true);
   await locate('A1');
   await isReadOnly(true);
   await gridValue('Intake Ledger','A1','CANAL INTAKE INSPECTION');
@@ -160,6 +221,80 @@ export async function checkXlsxProtection(context) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(join(project,filename),join(savedChecklistSamples,'xlsx-53-desktop-protected-reopened.xlsm'));
   }
+  await review();
+  await command('取消工作簿结构保护');
+  await assertStructure(false);
+  await review();
+  await command('取消工作表保护');
+  await locate('A1');
+  await isReadOnly(false);
+  await review();
+  const cjk=async(name)=>{
+    await until(()=>evaluate('Boolean('+ui(button(name)+':not(:disabled)')+'?.getClientRects().length)'),'Chinese conversion available for the active range');
+    return mousePoint(button(name));
+  };
+  const top=await cjk('繁转简'), bottom=await cjk('简转繁');
+  assert.ok(Math.abs(top.x-bottom.x)<3 && top.y<bottom.y,JSON.stringify({top,bottom}));
+  await shot('xlsx-53-chinese-actions');
+  await locate('E5');
+  await pressEnter(formula,'繁體漢字');
+  await gridValue('Intake Ledger','E5','繁體漢字');
+  await pressEnter(sheetAddress,'B5:E5');
+  await review();
+  await mouseClick(button('繁转简'));
+  await gridValue('Intake Ledger','E5','繁体汉字');
+  await gridValue('Intake Ledger','B5','33');
+  await gridValue('Intake Ledger','D9','115');
+  await shot('xlsx-53-chinese-simplified');
+  await mouseClick(button('简转繁'));
+  await gridValue('Intake Ledger','E5','繁體漢字');
+  await mouseClick('.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await gridValue('Intake Ledger','E5','繁体汉字');
+  await shot('xlsx-53-chinese-undo');
+  await review();
+  const secret=randomUUID().slice(0,12);
+  for (const [protect,release] of [['保护工作表','取消工作表保护'],['保护工作簿结构','取消工作簿结构保护']]) {
+    await command(protect);
+    const input='.sheet-protection input[type=password]';
+    const submit='.sheet-protection button[type=submit]';
+    const confirm='.sheet-protection[data-kind=confirm]';
+    await valueOf(input,secret);
+    await mouseClick(submit);
+    await valueOf(confirm+' input[type=password]',secret);
+    await mouseClick(confirm+' button[type=submit]');
+    await waitForForm();
+    await review();
+    await permission(release,false);
+    await command(release);
+    await valueOf(input,secret);
+    await mouseClick(submit);
+    await waitForForm();
+    await review();
+    await permission(protect,false);
+  }
+  const mark='.worksheet-final';
+  await command('标记为最终状态');
+  await hit('confirm mark as final','.form-popover button[type=submit]');
+  await contains(mark,'已定稿');
+  await until(()=>evaluate('!'+ui('.worksheet-formula-editing')),'the finalized workbook has no live editor');
+  await saveDocument();
+  await reopenSavedOffice(filename,paper);
+  await contains(mark,'已定稿');
+  await gridValue('Intake Ledger','D9','115');
+  await shot('xlsx-53-final-reopened');
+  if (!await evaluate('Boolean('+ui(mark+' button')+')')) await hit('open the review tools for this read-only workbook','.document-mode[aria-label="编辑"]');
+  await until(()=>evaluate('Boolean('+ui(mark+' button[aria-label="仍然编辑"]')+')'),'offer explicit resume after reopening');
+  await shot('xlsx-53-final-resume');
+  await mouseClick(mark+' button');
+  await until(()=>evaluate('!'+ui(mark)+' && Boolean('+ui('.worksheet-formula-editing')+')'),'clear final flag and re-enable the editor');
+  await locate('B5');
+  await pressEnter(formula,'35');
+  await gridValue('Intake Ledger','B5','35');
+  await shot('xlsx-53-final-resumed-edit');
+  await saveDocument();
+  await reopenSavedOffice(filename,paper);
+  await gridValue('Intake Ledger','B5','35');
+  assert.equal(await evaluate('Boolean('+ui(mark)+')'),false);
   await toggleMax(false);
 
   await openOffice(priorFile,paper);

@@ -121,7 +121,7 @@ export function applyXlsxWorksheetOutline(entries: Map<string,Uint8Array>, comma
     || !Number.isSafeInteger(last) || first<1 || last<first || last>lastIndex(axis) || last-first>=1_000)) {
     throw new Error('请输入 1000 项以内的连续行或列。');
   }
-  const sheet: Worksheet & {partPath: string} = parseXlsxWorksheetModel(entries,sheetId,{});
+  const sheet: Worksheet & {partPath: string} = parseXlsxWorksheetModel(entries,sheetId,undefined);
   const segments = axisSegments(sheet,axis);
   const groups = axisGroups(sheet,axis);
   let dimensions = new Map<number,DimensionEdit>();

@@ -8,7 +8,8 @@ import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel'
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
-import { EXCEL_VML_NAMESPACE, OFFICE_VML_NAMESPACE, VML_NAMESPACE, findXlsxVmlNoteClients, getXlsxVmlShapeId, xlsxThreadPlaceholderId } from './comments.js';
+import { EXCEL_VML_NAMESPACE, OFFICE_VML_NAMESPACE, VML_NAMESPACE, findXlsxVmlNoteClients, getXlsxVmlShapeId, validXlsxVmlAnchorSpan, xlsxThreadPlaceholderId } from './comments.js';
+import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
 import { inspectXlsxPackage } from './package.js';
 import { createXlsxRichStringElement, validateXlsxRichStringEdit } from './richText.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -30,7 +31,12 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId, layoutOnly = fa
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
     const existing = context.model.comments.find(({ reference }) => reference === cell);
     assertNoteIdentity(edit.noteId, existing);
-    if (existing && xlsxThreadPlaceholderId(existing.author.name) !== threadId) {
+    const placeholder = existing && xlsxThreadPlaceholderId(existing.author.name);
+    // A thread can own a VML box. Only its presentation is editable through
+    // note layout commands. Orphaned compatibility text remains read-only.
+    if (existing && placeholder !== threadId && !(layoutOnly && placeholder &&
+        context.model.reviewConversations.some(thread => thread.reference === cell &&
+            thread.messages[0]?.id.toUpperCase() === placeholder))) {
         throw new Error('This cell already contains a different type of worksheet annotation');
     }
     if (layoutOnly) {
@@ -206,17 +212,21 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
         const shape = findVmlNoteShape(vmlRoot, cell);
         if (shape)
             removeDescendant(vmlRoot, shape);
-        const noteShapes = allVmlNoteShapes(vmlRoot);
-        const allShapes = findOoxmlElements(vmlRoot, VML_NAMESPACE, 'shape');
-        if (remainingComments.length === 0 && noteShapes.length > 0) {
-            for (const note of [...noteShapes])
-                removeDescendant(vmlRoot, note);
-        }
-        const remainingShapes = findOoxmlElements(vmlRoot, VML_NAMESPACE, 'shape');
-        if (remainingShapes.length > 0)
+        // Rectangles, groups, controls, extension branches and image links may
+        // share a legacy part. Remove only an empty note drawing we own.
+        const otherObjects = childOoxmlElements(vmlRoot).some(({name}) =>
+            !(name.namespaceUri === OFFICE_VML_NAMESPACE && name.localName === 'shapelayout')
+            && !(name.namespaceUri === VML_NAMESPACE && name.localName === 'shapetype'));
+        const graph = readXlsxPackageGraph(entries);
+        const shared = graph.relationshipSets.some(set => set.sourcePart === vmlPart ||
+            set.relationships.some(link => link.resolvedTarget === vmlPart &&
+                (set.sourcePart !== context.sheet.partPath || link.id !== vmlRelationship?.id)));
+        if (otherObjects || shared)
             writeXlsxPartTree(entries, vmlPart, vmlDocument);
         else {
             entries.delete(vmlPart);
+            if (graph.contentTypes.overrides['/' + vmlPart])
+                updateOoxmlContentTypes(entries, { overrides: { [vmlPart]: null } }, xlsxPartDrafts(entries));
             if (vmlRelationship)
                 updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [vmlRelationship.id] }, xlsxPartDrafts(entries));
             removeLegacyDrawingReference(entries, context, vmlRelationship?.id);
@@ -224,7 +234,6 @@ export function applyXlsxDeleteCommentEdit(entries, edit, threadId) {
                 updateOoxmlContentTypes(entries, { defaults: { vml: null } }, xlsxPartDrafts(entries));
             }
         }
-        void allShapes;
     }
     removeEmptyRelationshipPart(entries, context.sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
@@ -280,6 +289,14 @@ function createVmlNoteShape(root, cell, anchor, visible, moveWithCells, sizeWith
     const vmlPrefix = ensureNamespace(root, 'v', VML_NAMESPACE);
     const officePrefix = ensureNamespace(root, 'o', OFFICE_VML_NAMESPACE);
     const excelPrefix = ensureNamespace(root, 'x', EXCEL_VML_NAMESPACE);
+    if (!findOoxmlElements(root, VML_NAMESPACE, 'shapetype').some(type => getOoxmlAttribute(type, '', 'id') === '_x0000_t202')) {
+        const template = createVmlDocument('comment-template.vml');
+        const type = findOoxmlElements(template, VML_NAMESPACE, 'shapetype')[0];
+        // Bind locally so a file using v/o for unrelated namespaces remains valid.
+        setOoxmlAttribute(type, ooxmlName('xmlns', 'v', OOXML_NAMESPACE.xmlns), VML_NAMESPACE);
+        setOoxmlAttribute(type, ooxmlName('xmlns', 'o', OOXML_NAMESPACE.xmlns), OFFICE_VML_NAMESPACE);
+        root.children.push(type);
+    }
     const shape = ooxmlElement(ooxmlName(vmlPrefix, 'shape', VML_NAMESPACE), [
         { name: ooxmlName('', 'id', ''), value: shapeId },
         { name: ooxmlName('', 'type', ''), value: '#_x0000_t202' },
@@ -290,10 +307,10 @@ function createVmlNoteShape(root, cell, anchor, visible, moveWithCells, sizeWith
     shape.children.push(ooxmlElement(ooxmlName(vmlPrefix, 'textbox', VML_NAMESPACE), [
         { name: ooxmlName('', 'style', ''), value: 'mso-direction-alt:auto' },
     ], [ooxmlElement(ooxmlName('', 'div', ''), [{ name: ooxmlName('', 'style', ''), value: 'text-align:left' }])]));
-    shape.children.push(createClientData(excelPrefix, cell, anchor, moveWithCells, sizeWithCells));
+    shape.children.push(createClientData(excelPrefix, cell, anchor, moveWithCells, sizeWithCells, visible));
     return shape;
 }
-function createClientData(prefix, cell, anchor, moveWithCells, sizeWithCells) {
+function createClientData(prefix, cell, anchor, moveWithCells, sizeWithCells, visible) {
     const reference = parseXlsxCellReference(cell);
     return ooxmlElement(ooxmlName(prefix, 'ClientData', EXCEL_VML_NAMESPACE), [
         { name: ooxmlName('', 'ObjectType', ''), value: 'Note' },
@@ -304,6 +321,7 @@ function createClientData(prefix, cell, anchor, moveWithCells, sizeWithCells) {
         textElement(prefix, 'AutoFill', EXCEL_VML_NAMESPACE, 'False'),
         textElement(prefix, 'Row', EXCEL_VML_NAMESPACE, String(reference.row - 1)),
         textElement(prefix, 'Column', EXCEL_VML_NAMESPACE, String(reference.column - 1)),
+        ...(visible ? [ooxmlElement(ooxmlName(prefix, 'Visible', EXCEL_VML_NAMESPACE))] : []),
     ]);
 }
 function updateVmlNoteShape(shape, cell, anchor, visible) {
@@ -316,6 +334,7 @@ function updateVmlNoteShape(shape, cell, anchor, visible) {
     }
     const client = noteClientData(shape);
     const reference = parseXlsxCellReference(cell);
+    if (visible !== undefined) setPresenceChild(client, 'Visible', visible);
     setChildText(client, 'Row', String(reference.row - 1));
     setChildText(client, 'Column', String(reference.column - 1));
     if (!anchor)
@@ -339,9 +358,7 @@ function defaultAnchor(cell) {
 function validateAnchor(anchor) {
     const from = validateAnchorPoint(anchor.from, 'from');
     const to = validateAnchorPoint(anchor.to, 'to');
-    if (to.column < from.column || to.row < from.row
-        || (to.column === from.column && to.row === from.row
-            && to.columnOffset <= from.columnOffset && to.rowOffset <= from.rowOffset)) {
+    if (!validXlsxVmlAnchorSpan(from, to)) {
         throw new TypeError('XLSX comment anchor end must follow its start');
     }
     for (const [name, value] of [['moveWithCells', anchor.moveWithCells], ['sizeWithCells', anchor.sizeWithCells]]) {
@@ -353,8 +370,8 @@ function validateAnchorPoint(point, label) {
     if (!point || typeof point !== 'object')
         throw new TypeError(`XLSX comment anchor ${label} is required`);
     for (const [name, value, maximum] of [
-        ['column', point.column, 16_383], ['columnOffset', point.columnOffset, 1_023],
-        ['row', point.row, 1_048_575], ['rowOffset', point.rowOffset, 255],
+        ['column', point.column, 16_383], ['columnOffset', point.columnOffset, Number.MAX_SAFE_INTEGER],
+        ['row', point.row, 1_048_575], ['rowOffset', point.rowOffset, Number.MAX_SAFE_INTEGER],
     ]) {
         if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
             throw new TypeError(`XLSX comment anchor ${label}.${name} is out of range`);
@@ -377,7 +394,7 @@ function findVmlNoteShape(root, cell) {
     });
 }
 function allVmlNoteShapes(root) {
-    return findOoxmlElements(root, VML_NAMESPACE, 'shape').filter((shape) => Boolean(noteClientData(shape)));
+    return selectedXlsxVmlShapes(root).filter((shape) => Boolean(noteClientData(shape)));
 }
 function noteClientData(shape) {
     return findXlsxVmlNoteClients(shape)[0];
@@ -399,7 +416,8 @@ function setChildText(parent, localName, value) {
 function setPresenceChild(parent, localName, present) {
     const { prefix, namespaceUri } = parent.name;
     const existing = childOoxmlElements(parent, namespaceUri, localName)[0];
-    if (present && !existing) {
+    if (present && existing) existing.children = [];
+    else if (present) {
         const anchor = childOoxmlElements(parent, namespaceUri, 'Anchor')[0];
         const index = anchor ? parent.children.indexOf(anchor) : 0;
         parent.children.splice(index, 0, ooxmlElement(ooxmlName(prefix, localName, namespaceUri)));
@@ -494,7 +512,7 @@ function requiredRoot(document, namespaceUri, localName, partPath) {
 }
 function requiredVmlRoot(document, partPath) {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.localName !== 'xml')
+    if (roots.length !== 1 || roots[0].name.localName !== 'xml' || roots[0].name.namespaceUri !== '')
         throw new Error(`XLSX VML drawing root is invalid: ${partPath}`);
     return roots[0];
 }

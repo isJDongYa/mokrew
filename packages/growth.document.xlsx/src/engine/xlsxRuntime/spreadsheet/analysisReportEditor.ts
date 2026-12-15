@@ -5,6 +5,7 @@ import { parseXlsxCellReference } from './cellReference.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent } from './cellContent.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { writeConsolidation } from './consolidation.js';
 import { ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
@@ -31,6 +32,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
     if(xlsxCellHasNoSemanticContent(cell)) row.children.splice(row.children.indexOf(cell),1);
   }
   for(const row of touched) if(xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
-  updateXlsxWorksheetDimension(root,sheetData,ns);
+  if (edit.writes.length) updateXlsxWorksheetDimension(root,sheetData,ns);
+  if (edit.dataConsolidate) writeConsolidation(root,edit.dataConsolidate);
   writeXlsxPartTree(entries, sheet.partPath, document);
 }

@@ -90,11 +90,11 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       const note=input(local('备注','Comment')+' · '+name,stringValue(record.comment));
       note.maxLength=255;
       const referenceControls = element('div','sheet-name-reference');
-      const newReference = () => reference.value.trim().replace(/^=/u,'');
+      const newReference = () => reference.value.replace(/^=/u,'');
       const applyReference = button(local('更新引用','Update reference'),() => void run({
         kind:'workbook.upsertDefinedName',name,scopeSheetId:current || undefined,formula:newReference(),comment:note.value,
       }),'check','flat-button');
-      const updateReferenceState = () => { applyReference.disabled = !newReference() || newReference()===expression && note.value===stringValue(record.comment) };
+      const updateReferenceState = () => { applyReference.disabled = !newReference().trim() || newReference()===expression && note.value===stringValue(record.comment) };
       note.oninput=updateReferenceState;
       reference.addEventListener('input',updateReferenceState);
       reference.addEventListener('change',updateReferenceState);
@@ -113,7 +113,24 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       updateReferenceState();
       referenceControls.append(reference,applyReference);
       const value=element('output','sheet-name-value',local('值 ','Value ')+String(record.value??'')+(record.multiple?' …':''));
-      caption.append(element('strong','',name),value,referenceControls,note);
+      const nameControls=element('div','sheet-name-reference');
+      const updatedName=input(local('名称','Name')+' · '+name,name);
+      updatedName.maxLength=255;
+      const rename=button(local('重命名','Rename')+' · '+name,()=>void run({
+        kind:'workbook.renameDefinedName',name,newName:updatedName.value.trim(),
+        ...(current?{scopeSheetId:current}:{}),
+      }),'pencil','flat-button');
+      rename.disabled=true;
+      updatedName.oninput=()=>{rename.disabled=!updatedName.value.trim()||updatedName.value.trim()===name};
+      updatedName.onkeydown=event=>{
+        if (event.isComposing) return;
+        if (event.key==='Enter') {event.preventDefault();rename.click()}
+        if (event.key==='Escape' && updatedName.value!==name) {
+          event.preventDefault();event.stopPropagation();updatedName.value=name;rename.disabled=true;
+        }
+      };
+      nameControls.append(updatedName,rename);
+      caption.append(nameControls,value,referenceControls,note);
       caption.title=expression;
       const next = scope(current,local('作用域','Scope')+' · '+name);
       const update = button(local('更改作用域','Change scope'),() => void run({
@@ -151,7 +168,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       status.textContent=local('此作用域中已有同名名称。','A name in this scope already uses that spelling.');
       return;
     }
-    void run({kind:'workbook.upsertDefinedName',name,formula:formulaField.value.trim().replace(/^=/u,''),
+    void run({kind:'workbook.upsertDefinedName',name,formula:formulaField.value.replace(/^=/u,''),
       comment:comment.value,scopeSheetId:scopeSheetId || undefined},() => {sourceName.value='';comment.value=''});
   });
   render();

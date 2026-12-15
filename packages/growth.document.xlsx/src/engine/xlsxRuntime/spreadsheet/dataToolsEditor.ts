@@ -1,12 +1,16 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataToolsEditor.mjs
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
-import { applyXlsxWorksheetEdit } from './editor.js';
+import { xlsxIsoDateSerial } from './dateSerial.js';
 import { applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
 import { parseXlsxStylesModel } from './styles.js';
-import { appendXlsxConditionalStyle } from './styleEditor.js';
+import { appendXlsxConditionalStyle, applyXlsxRangeStyleEdit } from './styleEditor.js';
+import { planTextToColumns } from '../ast/dataToolsView.js';
+import { checkDelimitedTarget } from '../ast/delimitedTarget.js';
+import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { xlsxFilterRgb } from '../ast/worksheetFilters.js';
-import { parseXlsxSharedStringTable } from './sharedStrings.js';
+import { parseXlsxSharedStringTable, synchronizeSharedStringCounts } from './sharedStrings.js';
+import { planRowCompaction } from '../ast/deduplicateRows.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { remapXlsxNotes } from './cellAxisEditor.js';
@@ -71,7 +75,10 @@ export function applyXlsxSortRangeEdit(entries, edit) {
                 const rgb=xlsxFilterRgb(model.cellPresentations.get(reference)?.resolvedStyle,key.sortBy==='cellColor');
                 return rgb===key.color.slice(1).toUpperCase()?0:1;
             }
-            return scalarValue(index.get(reference)?.content, sharedStrings, true);
+            const content = index.get(reference)?.content;
+            if (content?.kind === 'error') return sortError;
+            if (content?.kind === 'date') return xlsxIsoDateSerial(content.iso, context.workbook.properties.dateSystem);
+            return scalarValue(content, sharedStrings, true);
         }),
     }));
     order.sort((left, right) => {
@@ -157,46 +164,45 @@ export function applyXlsxFilterRangeEdit(entries, edit) {
     return Object.freeze([...changed].sort());
 }
 
-export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
-    const context = dataContext(entries, edit);
-    const matrix = scalarMatrix(context);
-    const width = context.range.end.column - context.range.start.column + 1;
-    const columns = edit.columns ?? Array.from({ length: width }, (_, index) => index + 1);
-    if (!Array.isArray(columns) || columns.length < 1 || columns.some((column) => !Number.isSafeInteger(column) || column < 1 || column > width))
-        throw new RangeError(`XLSX duplicate columns must be within 1:${width}`);
-    const output = edit.hasHeader === true ? [matrix.shift()] : [];
-    const seen = new Set();
-    for (const row of matrix) {
-        const identity = JSON.stringify(columns.map((column) => normalizedKey(row[column - 1])));
-        if (seen.has(identity))
-            continue;
-        seen.add(identity);
-        output.push(row);
+export function dataToolAst(entries, edit) {
+    const { workbook, sheet, model, sharedStrings } = dataContext(entries, edit, true);
+    const worksheets = new Map([[sheet.id,model]]);
+    if (model.cells.some(cell => cell.formula) || model.conditionalFormattingRules.some(rule => rule.differentialStyle?.numberFormat)) {
+        for (const peer of workbook.sheets) if (peer.kind === 'worksheet' && peer.id !== sheet.id)
+            worksheets.set(peer.id, parseXlsxWorksheetModel(entries, peer.id));
     }
-    while (output.length < context.height)
-        output.push(Array.from({ length: width }, () => null));
-    return applyXlsxWorksheetEdit(entries, {
-        kind: 'setRange', sheet: context.sheet.id, startCell: context.range.startCell, values: output,
-    });
+    return { workbook, worksheets, sharedStrings };
 }
 
-import {fixedWidthColumns} from '../ast/columnBreaks.js';
+export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
+    const ast=dataToolAst(entries,edit);
+    const sheet=ast.worksheets.get(edit.sheetId);
+    const plan = planRowCompaction(ast, edit);
+    if (!plan) return Object.freeze([]);
+    compactXlsxNativeRows(entries, plan.edit);
+    if (!plan.active.some(cell => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row)))
+        return Object.freeze([sheet.partPath]);
+    synchronizeSharedStringCounts(entries);
+    return Object.freeze([sheet.partPath, inspectXlsxPackage(entries).parts.sharedStrings].sort());
+}
 
 export function applyXlsxTextToColumnsEdit(entries, edit) {
-    const context = dataContext(entries, edit);
-    if (context.range.start.column !== context.range.end.column)
-        throw new Error('XLSX text-to-columns source must contain exactly one column');
-    const fixed=edit.breaks===undefined?undefined:fixedWidthColumns(edit.breaks);
-    if (!fixed && (typeof edit.delimiter !== 'string' || edit.delimiter.length !== 1))
-        throw new TypeError('XLSX text-to-columns delimiter must be one character');
-    const rows = scalarMatrix(context).map(([value]) => fixed?fixed(String(value??'')):String(value ?? '').split(edit.delimiter));
-    const maximum = Math.max(...rows.map((row) => row.length));
-    if (context.range.start.column + maximum - 1 > 16_384)
-        throw new RangeError('XLSX text-to-columns output exceeds the worksheet');
-    return applyXlsxWorksheetEdit(entries, {
-        kind: 'setRange', sheet: context.sheet.id, startCell: context.range.startCell,
-        values: rows.map((row) => [...row, ...Array.from({ length: maximum - row.length }, () => null)]),
-    });
+    const plan=planTextToColumns(dataToolAst(entries,edit),edit);
+    checkDelimitedTarget(plan,edit,'split');
+    const {sheet,dateRanges}=plan;
+    const writes=plan.rows.flatMap(row=>row.fields);
+    applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
+    const changed=new Set([sheet.partPath]);
+    if(dateRanges.length){
+        const [range,...additionalRanges]=dateRanges;
+        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat:'yyyy-mm-dd'}}))
+            changed.add(part);
+    }
+    if(sheet.cells.some(cell=>cell.content?.kind==='sharedString')){
+        synchronizeSharedStringCounts(entries);
+        changed.add(inspectXlsxPackage(entries).parts.sharedStrings);
+    }
+    return Object.freeze([...changed].sort());
 }
 
 function dataContext(entries, edit, allowFormulas = false) {
@@ -260,13 +266,20 @@ function inside(range, cell) {
 }
 // Keep native sort commands independent of the desktop/agent process locale.
 const rowCollator = new Intl.Collator('zh-CN-u-co-pinyin', { numeric: true, sensitivity: 'base' });
+// Match SORT's type order. All errors tie, distinct from literal strings such as "#N/A".
+const sortError = Symbol('error');
+function sortRank(value) {
+    if (typeof value === 'number') return 0;
+    if (typeof value === 'string') return 1;
+    return value === sortError ? 3 : 2;
+}
 function compareValues(left, right) {
     if (left === right) return 0;
     if (left === null || left === undefined) return 1;
     if (right === null || right === undefined) return -1;
-    if (typeof left === 'number' && typeof right === 'number') return left - right;
-    if (typeof left === 'number' || typeof right === 'number') return typeof left === 'number' ? -1 : 1;
-    return rowCollator.compare(String(left), String(right));
+    const rank = sortRank(left) - sortRank(right);
+    if (rank) return rank;
+    return typeof left === 'string' ? rowCollator.compare(left, right) : Number(left) - Number(right);
 }
 function normalizedKey(value) {
     return typeof value === 'string' ? value.toLocaleLowerCase('und') : JSON.stringify(value);

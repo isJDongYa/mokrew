@@ -1,7 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customSheetViewEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { setDataTypeIcons } from './viewDataIcons.js';
 import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { parseXlsxCustomSheetViews } from './customSheetView.js';
 import { buildXlsxAutoFilterElement } from './filterEditor.js';
@@ -35,8 +37,14 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
         for (const view of childOoxmlElements(existing, inspection.profile.spreadsheetml, 'customSheetView')) {
             const guid = view.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'guid')?.value;
             const extension = firstOoxmlElement(view, inspection.profile.spreadsheetml, 'extLst');
-            if (guid && extension)
-                extensions.set(guid.toUpperCase(), extension);
+            if (guid && extension && !edit.append) {
+                // The replacement view may use the worksheet prefix. Rebind only
+                // inherited declarations on the detached subtree, nearest first.
+                const copy = cloneOoxmlNode(extension);
+                inheritNamespaces(copy, view);
+                inheritNamespaces(copy, existing);
+                extensions.set(guid.toUpperCase(), copy);
+            }
         }
         root.children.splice(root.children.indexOf(existing), 1);
     }
@@ -50,7 +58,13 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
             documentRelationshipNamespace: inspection.profile.documentRelationships,
             extension: extensions.get(view.guid.toUpperCase()),
         }));
-        if(edit.append===true&&existing)container.children.unshift(...existing.children);
+        if (edit.append === true && existing) {
+            // Leave any prefix bindings on the retained views. New views
+            // must not inherit a prefix locally redefined by the old container.
+            for (const view of childOoxmlElements(existing, inspection.profile.spreadsheetml, 'customSheetView'))
+                inheritNamespaces(view, existing);
+            container.children.unshift(...existing.children);
+        }
         parseXlsxCustomSheetViews(entries, container, {
             namespaceUri: inspection.profile.spreadsheetml,
             stableSheetId: edit.sheetId,
@@ -64,6 +78,13 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
     if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
+}
+function inheritNamespaces(target, ancestor) {
+    for (const {name, value} of ancestor.attributes) {
+        if (name.namespaceUri === OOXML_NAMESPACE.xmlns &&
+            !target.attributes.some(a => a.name.qualifiedName === name.qualifiedName))
+            setOoxmlAttribute(target, name, value);
+    }
 }
 function buildCustomView(entries, edit, context) {
     if (!edit || typeof edit !== 'object')
@@ -113,6 +134,8 @@ function buildCustomView(entries, edit, context) {
         element.children.push(buildXlsxAutoFilterElement(context.prefix, context.namespaceUri, edit.autoFilter));
     if (context.extension)
         element.children.push(context.extension);
+    if (edit.showDataTypeIcons !== undefined)
+        setDataTypeIcons(element, edit.showDataTypeIcons);
     return element;
 }
 function setValue(element, name, value) {

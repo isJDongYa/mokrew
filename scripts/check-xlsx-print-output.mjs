@@ -50,7 +50,8 @@ try {
     if(message.method!=='Runtime.bindingCalled')return;
     const {id,body}=JSON.parse(message.params.payload);
     try{
-      const value=body.print?(await call('Page.printToPDF',{printBackground:true,preferCSSPageSize:true})).data:session.readWorkbookView(body);
+      const value=body.print?(await call('Page.printToPDF',{printBackground:true,preferCSSPageSize:true})).data:
+        body.imageResource?session.readPreviewResource(body.imageResource).bytes.toString('base64'):session.readWorkbookView(body);
       void evaluate('pending.get('+id+').resolve('+JSON.stringify(value)+')');
     }catch(error){void evaluate('pending.get('+id+').reject('+JSON.stringify(error.message)+')')}
   });
@@ -139,18 +140,20 @@ try {
     await task.destroy();
     return pages;
   }
-  await run('',false);assert.equal(await evaluate('saved.length'),0);
-  const normal=await run('fill("水印设置","custom")');
+  assert.equal((await run('',false)).length,1);
+  assert.equal(await evaluate('saved.length'),0);
+  const workbook='fill("输出范围","workbook");';
+  const normal=await run(workbook+'fill("水印设置","custom")');
   const originals=await inspect();
   console.log('V101/V105',normal,originals);
   assert.equal(originals.length,2);assert.match(originals[0].text,/Review/u);assert.match(originals[1].text,/Remarks/u);
   for(const p of originals)assert.match(p.text,/严禁复制/u);
-  const scan=await run('fill("输出类型","scan")');
+  const scan=await run(workbook+'fill("输出类型","scan")');
   const raster=await inspect();
   console.log('V104',scan,raster);
   assert.deepEqual(raster.map(p=>p.size),originals.map(p=>p.size));
   assert.deepEqual(raster.map(p=>p.text),['','']);assert.ok(raster.every(p=>p.bitmaps>0));
-  await run('fill("输出类型","png")');
+  await run(workbook+'fill("输出类型","png")');
   const batch=unzipSync(await file());
   assert.equal(Object.keys(batch).length,2);assert.match(Object.keys(batch)[1],/Notes/u);
   const plain='fill("输出类型","png");fill("输出范围","sheet");';
@@ -171,6 +174,55 @@ try {
   assert.equal((await sizes()).height*3,full.height);
   console.log('V102/V106–108',Object.keys(batch),full,grey);
   assert.deepEqual(stamp(),before);session.close();
+
+  // A single image crosses both manual page breaks. Sample the middle of
+  // each visible quadrant in the actual paper surface rendered by Chromium.
+  const paperCode=(await build({entryPoints:[join(web,'dist/ui/sheet-print-view.js')],globalName:'paper',bundle:true,write:false})).outputFiles[0].text;
+  await evaluate(paperCode+';void 0');
+  const image=await evaluate(`(()=>{
+    const canvas=document.createElement('canvas');canvas.width=110;canvas.height=65;
+    const ctx=canvas.getContext('2d');
+    for(const [x,y,w,h,color] of [[0,0,61,20,'#ff0000'],[0,20,61,45,'#00ff00'],[61,0,49,20,'#0000ff'],[61,20,49,45,'#ffff00']]){
+      ctx.fillStyle=color;ctx.fillRect(x,y,w,h);
+    }
+    return canvas.toDataURL();
+  })()`);
+  session=blank(name,{preview:false});
+  try{
+    const values=Array.from({length:8},(_,i)=>[i===0?'quoted, "line"':'line '+i,'next','last',i+1]);
+    session.apply({kind:'sheet.setRange',sheet,startCell:'A1',values});
+    session.apply({kind:'sheet.addImage',sheetId:sheet,name:'clip',anchor:{kind:'oneCell',from:{row:3,column:2},width:110,height:65},
+      mimeType:'image/png',dataBase64:image.split(',')[1]});
+    session.apply({kind:'sheet.setPrintSettings',sheetId:sheet,pageSetup:{paperSize:9},
+      rowBreaks:[{id:3,manual:true}],columnBreaks:[{id:2,manual:true}]});
+    const expected=session.state(),initial=stamp(),history=session.historyInfo();
+    assert.equal(session.exportDelimited({sheetId:sheet,range:'A1',expected}).bytes.toString(),'"quoted, ""line"""\r\n');
+    const seen=[];
+    for(let n=1;n<=4;n++){
+      const body={view:'print',sheet,page:n,expected};
+      const point=await evaluate(`(async()=>{
+        const page=await request(${JSON.stringify(body)});
+        const surface=await paper.resolveSheetPaper(page,async imageResource=>'data:image/png;base64,'+await request({imageResource}));
+        Object.assign(surface.style,{position:'fixed',left:'0px',top:'0px'});
+        document.body.replaceChildren(surface);
+        const clip=surface.querySelector('[data-drawing-id]');
+        await clip.querySelector('img').decode();
+        const r=clip.getBoundingClientRect();
+        return {x:Math.floor(r.x+r.width/2),y:Math.floor(r.y+r.height/2),width:r.width,height:r.height,overflow:getComputedStyle(clip).overflow};
+      })()`);
+      assert.equal(point.overflow,'hidden');
+      assert.deepEqual([point.width,point.height],[n<=2?61:49,n%2?20:45]);
+      const screenshot=await call('Page.captureScreenshot',{format:'png',clip:{x:point.x,y:point.y,width:1,height:1,scale:1}});
+      seen.push(await evaluate(`(async()=>{
+        const img=new Image();img.src='data:image/png;base64,${screenshot.data}';await img.decode();
+        const ctx=document.createElement('canvas').getContext('2d');ctx.drawImage(img,0,0);
+        return Array.from(ctx.getImageData(0,0,1,1).data.slice(0,3));
+      })()`));
+    }
+    assert.deepEqual(seen,[[255,0,0],[0,255,0],[0,0,255],[255,255,0]]);
+    assert.deepEqual(stamp(),initial);assert.deepEqual(session.state(),expected);assert.deepEqual(session.historyInfo(),history);
+    console.log('C-113 clipped page pixels',seen);
+  }finally{session.close()}
 }finally{
   socket?.close();
   if(proc.exitCode===null){const exited=once(proc,'exit');proc.kill();await exited}

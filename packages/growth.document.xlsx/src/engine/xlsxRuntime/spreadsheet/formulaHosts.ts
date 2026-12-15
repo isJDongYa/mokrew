@@ -12,6 +12,29 @@ const formulaNames = new Set(['f','formula','formula1','formula2','definedName',
 const xm='http://schemas.microsoft.com/office/excel/2006/main';
 const attribute=(node:Element,name:string)=>node.attributes.find(a=>!a.name.namespaceUri && a.name.localName===name)?.value;
 
+// Unknown extension data can embed a sample worksheet or an x:f element.
+// Descend only through formula-bearing OOXML vocabularies and known extension
+// containers. A matching leaf namespace alone does not prove ownership.
+const containers=new Set<string>([...sheetNamespaces,...chartNamespaces,xm,ns.markupCompatibility,
+  ns.drawingml,ns.strictDrawingml,ns.spreadsheetDrawing,ns.strictSpreadsheetDrawing,ns.drawing2010]);
+const extensionData=new Set(['dataValidations','conditionalFormattings','sparklineGroups']);
+type XmlName=Name & {prefix:string;qualifiedName:string};
+type XmlNode={kind:'element';name:XmlName;attributes:{name:XmlName;value:string}[];
+  children:(XmlNode | {kind:'text'|'cdata'|'comment'|'processingInstruction';value:string})[]};
+export function visitFormulaElements(parent:{children:Text[];name?:Name},visit:(node:XmlNode)=>void) {
+  const extension=parent.name?.localName==='ext';
+  for (const child of parent.children) {
+    if(child.kind!=='element')continue;
+    const node=child as XmlNode;
+    const {namespaceUri,localName}=node.name;
+    if(!containers.has(namespaceUri))continue;
+    if(extension && !(namespaceUri===ns.spreadsheet2010DataValidation&&extensionData.has(localName)
+        || namespaceUri===ns.drawing2010&&localName==='cameraTool'))continue;
+    visit(node);
+    visitFormulaElements(node,visit);
+  }
+}
+
 export function internalHyperlinkLocation(element:Element, field:Attribute) {
   return element.name.localName==='hyperlink' && field.name.localName==='location'
     && !element.attributes.some(item=>item.name.localName==='id');
@@ -22,6 +45,14 @@ export function internalHyperlinkLocation(element:Element, field:Attribute) {
 export function rewriteFormulaHost(element:Element | undefined, rewrite:(formula:string)=>string):boolean {
   if (!element) return false;
   const {namespaceUri,localName}=element.name;
+  if (namespaceUri===ns.drawing2010 && localName==='cameraTool') {
+    const range=element.attributes.find(a=>!a.name.namespaceUri && a.name.localName==='cellRange');
+    if (!range) return false;
+    const next=rewrite(range.value);
+    if (next===range.value) return false;
+    range.value=next;
+    return true;
+  }
   const sheet=sheetNamespaces.has(namespaceUri);
   const chart=chartNamespaces.has(namespaceUri);
   if (!sheet && !chart && namespaceUri!==xm) return false;
@@ -50,6 +81,18 @@ export function rewriteFormulaHost(element:Element | undefined, rewrite:(formula
   return changed;
 }
 
+// The vocabulary inside custom XML data, an external workbook or a revision
+// history is independent of the live grid. A payload can be valid sheet XML
+// at any OPC location. Resolve the part's role before looking at its tags.
+export function detachedFormulaParts(entries:Parameters<typeof readXlsxPackageGraph>[0]) {
+  const passive=new Set<string>();
+  for(const set of readXlsxPackageGraph(entries).relationshipSets)for(const link of set.relationships) {
+    if(link.targetMode==='Internal' && /\/(?:customXml|externalLink|revisionLog)$/u.test(link.type))
+      passive.add(link.resolvedTarget);
+  }
+  return passive;
+}
+
 // Resolve unqualified chart and table formulas through package relationships,
 // never by guessing a sheet from the part filename or ordinal.
 export function relatedFormulaOwners(entries:Parameters<typeof readXlsxPackageGraph>[0],sheets:ReadonlyMap<string,string>) {
@@ -65,6 +108,8 @@ export function relatedFormulaOwners(entries:Parameters<typeof readXlsxPackageGr
     for (const related of sets.get(sheet) ?? []) {
       if (related.type.endsWith('/table')) link(related.resolvedTarget,owner);
       if (!related.type.endsWith('/drawing')) continue;
+      // A camera on the same sheet stores its source without a qualifier.
+      link(related.resolvedTarget,owner);
       for (const nested of sets.get(related.resolvedTarget) ?? []) {
         if (nested.type.endsWith('/chart') || nested.type.endsWith('/chartEx')) link(nested.resolvedTarget,owner);
       }

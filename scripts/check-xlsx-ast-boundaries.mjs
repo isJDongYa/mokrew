@@ -24,7 +24,8 @@ let action = '';
 globalThis.traceXlsxBoundary = name => {
   trace.push([phase,action,name]);
   if (phase === 'read' && !['readXlsxAgentView','readXlsxAgentSelection','compatibilityPage','sheetDependencies'].includes(name) ||
-      phase === 'edit' && name !== 'applyXlsxTransaction') {
+      phase === 'edit' && name !== 'applyXlsxTransaction' ||
+      phase === 'derive' && !['readWorkbookView','writeXlsxPartTree'].includes(name)) {
     throw new Error([phase,action,name].join(' / '));
   }
 };
@@ -90,6 +91,15 @@ test('XLSX-K-006/007/009/151 reads and domain edits cannot reparse, render or em
     {kind:'sheet.setHyperlink',sheetId:first,range:'J4',location:'Inputs!B8'},
     {kind:'sheet.setHyperlink',sheetId:first,range:'J5',target:'https://example.com/book'},
     {kind:'workbook.renameSheet',sheetId:second,name:'Data Notes'},
+    {kind:'sheet.setRange',sheet:first,startCell:'L2',values:[[1,'keep'],[1,'drop'],[1,'different display']]},
+    {kind:'sheet.setRangeStyle',sheetId:first,range:'L4',style:{numberFormat:'0.00'}},
+    {kind:'sheet.removeDuplicates',sheetId:first,range:'L2:M4',columns:[1],hasHeader:false},
+    {kind:'sheet.setRange',sheet:first,startCell:'P1',values:[['Key','Amount'],['a',2],['a',4],['b',5]]},
+    {kind:'sheet.categorizedSubtotal',sheetId:first,range:'P1:Q4',groupColumn:1,columns:[2],destination:'S24',operation:'SUM'},
+    {kind:'sheet.consolidateRanges',sheetId:first,destination:'U2',operation:'SUM',
+      sources:[{sheetId:first,range:'Q2'},{sheetId:first,range:'Q3'}]},
+    {kind:'sheet.setCell',sheet:first,cell:'W1',value:'"East,1",002'},
+    {kind:'sheet.textToColumns',sheetId:first,range:'W1',destination:'X1',delimiter:',',qualifier:'"',columns:['text','auto']},
   ];
   action='preflight';
   await format.project(source.id,{view:'validateInput',command:commands[0]});
@@ -131,6 +141,25 @@ test('XLSX-K-006/007/009/151 reads and domain edits cannot reparse, render or em
   action='reopened cell';
   const check=await format.project(cleanId,{view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:first,cell:'C4'}});
   assert.equal(check.xlsx.cell.value,49);
+  action='reopened duplicate rows';
+  const record=await format.project(cleanId,{view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:first,cell:'M3'}});
+  assert.equal(record.xlsx.cell.value,'different display');
+  action='reopened reports and split fields';
+  for(const [cell,expected] of [['T27',6],['T30',11],['U2',6],['X1','East,1'],['Y1','002']]){
+    const result=await format.project(cleanId,{view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:first,cell}});
+    assert.equal(result.xlsx.cell.value,expected);
+  }
   format.close(cleanId);
-  t.diagnostic(JSON.stringify(trace.filter(([phase])=>phase==='edit'||phase==='read')));
+  phase='open';
+  const {createEmptyXlsxDocumentSession}=await import(new URL('engine/xlsxRuntime/session.js',base));
+  const book=createEmptyXlsxDocumentSession('output.xlsx',{preview:false});
+  try{
+    book.apply({kind:'sheet.setCell',sheet:first,cell:'A2',value:'printed'});
+    phase='derive';action='C-113 deferred print and delimited output';
+    const expected=book.state();
+    const page=book.readWorkbookView({view:'print',sheet:first,page:1,expected});
+    assert.equal(page.cells.flatMap(row=>row.cells).find(c=>c.ref==='A2').value,'printed');
+    assert.equal(book.exportDelimited({sheetId:first,range:'A2',expected}).bytes.toString(),'"printed"\r\n');
+  }finally{book.close()}
+  t.diagnostic(JSON.stringify(trace.filter(([phase])=>phase==='edit'||phase==='read'||phase==='derive')));
 });

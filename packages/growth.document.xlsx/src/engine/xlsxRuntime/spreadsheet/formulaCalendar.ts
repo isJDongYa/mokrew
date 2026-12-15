@@ -1,6 +1,6 @@
-import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
+import { xlsxMinimumSerial, xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
 
-export type DateSystem = '1900' | '1904';
+export type DateSystem = '1900' | '1904' | 'strict1900';
 type Value = { kind: 'blank' } | { kind: 'number'; value: number } | { kind: 'boolean'; value: boolean }
   | { kind: 'text'; value: string } | { kind: 'error' } | { kind: 'array'; rows: readonly (readonly Value[])[] };
 export type CivilDate = { year: number; month: number; day: number };
@@ -17,7 +17,7 @@ const isLeap = (year: number) => year % 4 === 0 && (year % 100 !== 0 || year % 4
 const scalar = (value?: Value): Exclude<Value, { kind: 'array' }> => value?.kind === 'array' ? scalar(value.rows[0]?.[0]) : value ?? { kind: 'blank' };
 
 function maxSerial(system: DateSystem): number {
-  return system === '1900' ? 2_958_465 : 2_957_003;
+  return system === '1904' ? 2_957_003 : 2_958_465;
 }
 
 export function monthLength(year: number, month: number, system: DateSystem): number {
@@ -69,7 +69,7 @@ function toSerial(value: Value | undefined, system: DateSystem, year: () => numb
   const cell = scalar(value);
   const serial = numericValue(cell) ?? (cell.kind === 'text' ? parseDateText(cell.value, system, year) : undefined);
   if (serial === undefined) return '#VALUE!';
-  return Number.isFinite(serial) && serial >= 0 && serial < maxSerial(system) + 1 ? serial : '#NUM!';
+  return Number.isFinite(serial) && serial >= xlsxMinimumSerial(system) && serial < maxSerial(system) + 1 ? serial : '#NUM!';
 }
 
 function civil(serial: number, system: DateSystem): CivilDate {
@@ -86,14 +86,14 @@ function datePart(part: keyof typeof parts, serial: number, system: DateSystem):
   if (part === 'YEAR' || part === 'MONTH' || part === 'DAY') return civil(serial, system)[parts[part]];
   const fraction = (serial - Math.floor(serial)) * secondsPerDay;
   const nearest = Math.round(fraction);
-  const seconds = (Math.abs(nearest - fraction) <= Math.max(serial, 1) * Number.EPSILON * secondsPerDay ? nearest : Math.floor(fraction)) % secondsPerDay;
+  const seconds = (Math.abs(nearest - fraction) <= Math.max(Math.abs(serial), 1) * Number.EPSILON * secondsPerDay ? nearest : Math.floor(fraction)) % secondsPerDay;
   if (part === 'HOUR') return Math.floor(seconds / 3600);
   if (part === 'MINUTE') return Math.floor(seconds / 60) % 60;
   return seconds % 60;
 }
 
 function weekday(serial: number, system: DateSystem): number {
-  return mod(serial + (system === '1900' ? -2 : 4), 7);
+  return mod(serial + (system === '1904' ? 4 : -2), 7);
 }
 
 function firstWeekday(flag: number, day: boolean): number | undefined {
@@ -104,9 +104,13 @@ function firstWeekday(flag: number, day: boolean): number | undefined {
 
 function isoWeek(date: CivilDate): number {
   const oneDay = 86_400_000;
-  const thursday = new Date(Date.UTC(date.year, date.month - 1, date.day));
+  // Date.UTC maps 0..99 to 1900..1999; setUTCFullYear keeps the actual year.
+  const thursday = new Date(0);
+  thursday.setUTCFullYear(date.year,date.month-1,date.day);
   thursday.setUTCDate(thursday.getUTCDate() + 3 - mod(thursday.getUTCDay() - 1, 7));
-  return 1 + Math.floor((thursday.valueOf() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / (7 * oneDay));
+  const first = new Date(0);
+  first.setUTCFullYear(thursday.getUTCFullYear(),0,1);
+  return 1 + Math.floor((thursday.valueOf() - first.valueOf()) / (7 * oneDay));
 }
 
 export function days360(left: CivilDate, right: CivilDate, european: boolean, yearFraction = false): number {
@@ -212,12 +216,12 @@ function workdays(name: string, args: readonly Value[], system: DateSystem, year
     }
     return date;
   }
-  if (Math.abs(offset) > maxSerial(system)) return '#NUM!';
+  if (Math.abs(offset) > maxSerial(system) - xlsxMinimumSerial(system)) return '#NUM!';
   let end = advance(start, Math.abs(offset));
   for (const holiday of [...holidays].sort((a, b) => direction * (a - b))) {
     if (direction * (holiday - start) > 0 && direction * (end - holiday) >= 0) end = advance(end, 1);
   }
-  return end >= 0 && end <= maxSerial(system) ? end : '#NUM!';
+  return end >= xlsxMinimumSerial(system) && end <= maxSerial(system) ? end : '#NUM!';
 }
 
 export function evaluateXlsxCalendar(name: string, args: readonly Value[], system: DateSystem, currentYear: () => number): CalendarResult | undefined {
@@ -227,7 +231,7 @@ export function evaluateXlsxCalendar(name: string, args: readonly Value[], syste
     if (args.length !== 1 || input.kind !== 'text' || name === 'TIMEVALUE' && !input.value.includes(':')) return '#VALUE!';
     const dateOnly = name === 'DATEVALUE';
     const parsed = parseDateText(input.value, system, currentYear, dateOnly);
-    return parsed === undefined ? '#VALUE!' : dateOnly ? Math.floor(parsed) : parsed % 1;
+    return parsed === undefined ? '#VALUE!' : dateOnly ? Math.floor(parsed) : parsed - Math.floor(parsed);
   }
   if (!(Object.hasOwn(parts, name) || pairedDates.has(name))) return undefined;
   if (!args.length) return '#VALUE!';

@@ -1,8 +1,11 @@
 // @ts-nocheck
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
 import { collectXlsxReferenceAreas, createXlsxReferenceContext, resolveXlsxName } from '../spreadsheet/formulaAreas.js';
-import { inspectXlsxFormula } from '../spreadsheet/formulaLanguage.js';
+import { inspectXlsxFormula, xlsxFormulaDiagnostic } from '../spreadsheet/formulaLanguage.js';
+import { readXlsxCellFormulaSyntax } from './formulaSyntax.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
+
+import { formulaReferenceFindings } from './referenceOwners.js';
 
 const graphs = new WeakMap();
 
@@ -20,7 +23,7 @@ export function readXlsxFormulaAudit(ast, request, formulaEnvironment) {
             if (!item.formula || item.content?.kind !== 'error') continue;
             problems.push(describe({ sheetId: sheet.id, top: item.row, bottom: item.row, left: item.column, right: item.column }, { error: item.content.code }));
         }
-        return { targets: problems };
+        return { targets: problems, referenceIssues: [...formulaReferenceFindings(ast)] };
     }
     if (typeof request.name === 'string') return readDefinedNameAudit(ast, request, describe);
     const worksheet = ast.worksheets.get(request.sheet);
@@ -42,13 +45,15 @@ export function readXlsxFormulaAudit(ast, request, formulaEnvironment) {
     }
     const source = worksheet.cells.find(item => item.reference === cell && item.formula);
     const formula = source ? formulaText(source) : undefined;
+    const { syntax, issue } = formula === undefined ? {} : readXlsxCellFormulaSyntax(source, formula);
     const diagnostic = graph.diagnostics.find(item => item.sheetId === request.sheet && item.cell === cell);
     const spill = source?.formula.kind === 'dynamicArray' || source?.formula.kind === 'array'
         ? readSpillAudit(ast, request.sheet, source, formulaEnvironment) : undefined;
     return { targets: (graph.dependencyAreas.get(key) ?? []).map(area => describe(area)),
         ...(source ? { source: { kind: 'cell', id: source.id, sheetId: request.sheet, cell, partPath: worksheet.partPath } } : {}),
         ...(spill ? { spill } : {}),
-        ...(formula === undefined ? {} : { formula, ...(diagnostic ? { diagnostic } : { syntax: inspectXlsxFormula(formula) }) }) };
+        ...(formula === undefined ? {} : { formula, ...(diagnostic || issue
+            ? { diagnostic: { ...diagnostic, ...issue } } : { syntax }) }) };
 }
 
 function readSpillAudit(ast, sheetId, source, formulaEnvironment) {
@@ -78,7 +83,7 @@ function readDefinedNameAudit(ast, request, describe) {
     const source = { kind: 'defined-name', id, name: definition.name, scope, partPath: ast.workbook.partPath };
     let syntax;
     try { syntax = inspectXlsxFormula(formula); } catch (error) {
-        return { source, formula, diagnostic: { kind: 'parse-error', message: error.message }, targets: [] };
+        return { source, formula, diagnostic: { kind: 'parse-error', ...xlsxFormulaDiagnostic(formula,error) }, targets: [] };
     }
     const cell = request.cell ? parseXlsxCellReference(String(request.cell).replaceAll('$', '')) : undefined;
     const targets = collectXlsxReferenceAreas(syntax.expression, current, cell, context).map(area => describe(area));

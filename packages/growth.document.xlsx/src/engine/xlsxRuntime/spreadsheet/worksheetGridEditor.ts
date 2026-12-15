@@ -1,34 +1,19 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetGridEditor.mjs
+import { xlsxCalendarSystem } from './dateSerial.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference, parseXlsxCellReference, } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { ensureXlsxCell, ensureXlsxRow, pruneEmptyCell, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent, } from './cellContent.js';
 import { countXlsxSharedStrings } from './sharedStrings.js';
 import { cleanupUnusedXlsxDynamicArrayMetadata, ensureXlsxDynamicArrayMetadata, } from './formulaMetadata.js';
 import { applyXlsxFormulaMetadataAssignment, applyXlsxMetadataCellOperation, writeXlsxPlannedMetadata, } from './metadataEditor.js';
 import { parseXlsxMetadataModel } from './metadata.js';
-// Removal must not renumber the next implicit coordinate. Its predecessor
-// may be the only reason that <row> or <c> originally acquired its address.
-function pruneEmptyCell(sheetData, row, cell, reference, namespace) {
-    const drop = (parent, node, name, address) => {
-        const index = parent.children.indexOf(node);
-        if (index < 0) return;
-        parent.children.splice(index, 1);
-        const next = parent.children.slice(index).find(child => child.kind === 'element'
-            && child.name.namespaceUri === namespace && child.name.localName === name);
-        if (next && getOoxmlAttribute(next, undefined, 'r') === undefined)
-            setOoxmlAttribute(next, ooxmlName('', 'r', ''), address());
-    };
-    if (xlsxCellHasNoSemanticContent(cell))
-        drop(row, cell, 'c', () => formatXlsxCellReference({...reference, column:reference.column + 1}));
-    if (xlsxRowHasNoSemanticContent(row))
-        drop(sheetData, row, 'row', () => String(reference.row + 1));
-}
+import { expandXlsxSharedFollowers, addXlsxSharedFollowers } from './formulaGroupEditor.js';
 export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
     validateCellPropertiesEdit(edit);
     if (edit.styleIndex === undefined
@@ -70,10 +55,11 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const reference = parseXlsxCellReference(edit.cell);
+    edit={...edit,cell:formatXlsxCellReference(reference)};
     const inspection = inspectXlsxPackage(entries);
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
     const workbook = parseXlsxWorkbookModel(entries);
-    validateXlsxTypedCellContent(edit.content, edit.formula, sharedStringCount, workbook.properties.dateSystem, edit.cell);
+    validateXlsxTypedCellContent(edit.content, edit.formula, sharedStringCount, xlsxCalendarSystem(workbook), edit.cell);
     const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
@@ -90,7 +76,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, reference);
     const existingCell = existingModel.cells.find(({ reference: candidate }) => candidate === edit.cell);
     if (existingCell?.formula?.kind === 'shared' && existingCell.formula.role === 'master') {
-        removeSharedFormulaFollowers(sheetData, inspection.profile.spreadsheetml, existingCell.formula.sharedIndex, edit.cell);
+        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]));
     }
     if (edit.formula?.kind === 'dynamicArray') {
         const metadata = ensureXlsxDynamicArrayMetadata(entries, inspection);
@@ -111,15 +97,15 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
             for (const follower of childOoxmlElements(spillRow, namespace, 'c')) {
                 const reference = getOoxmlAttribute(follower, undefined, 'r');
                 if (!released.has(reference)) continue;
-                writeXlsxTypedCellContent(follower, namespace, { kind:'blank' }, undefined, workbook.properties.dateSystem, reference);
+                writeXlsxTypedCellContent(follower, namespace, { kind:'blank' }, undefined, xlsxCalendarSystem(workbook), reference);
                 if (xlsxCellHasNoSemanticContent(follower)) spillRow.children.splice(spillRow.children.indexOf(follower),1);
             }
             if (spillRow !== row && xlsxRowHasNoSemanticContent(spillRow)) sheetData.children.splice(sheetData.children.indexOf(spillRow),1);
         }
     }
-    writeXlsxTypedCellContent(cell, inspection.profile.spreadsheetml, edit.content, edit.formula, workbook.properties.dateSystem, edit.cell);
+    writeXlsxTypedCellContent(cell, inspection.profile.spreadsheetml, edit.content, edit.formula, xlsxCalendarSystem(workbook), edit.cell);
     if (edit.formula?.kind === 'shared') {
-        synchronizeSharedFormulaFollowers(sheetData, inspection.profile.spreadsheetml, edit.cell, edit.formula.sharedIndex, edit.formula.range);
+        addXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,edit.cell,edit.formula);
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, inspection.profile.spreadsheetml, nativeMetadata);
     pruneEmptyCell(sheetData, row, cell, reference, inspection.profile.spreadsheetml);
@@ -139,66 +125,6 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     }
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
-}
-const MAX_FORMULA_GROUP_CELLS = 100_000;
-function synchronizeSharedFormulaFollowers(sheetData, namespaceUri, masterCell, sharedIndex, rawRange) {
-    const range = parseXlsxCellRangeReference(rawRange);
-    const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
-    if (size > MAX_FORMULA_GROUP_CELLS) {
-        throw new RangeError(`XLSX shared formula range exceeds ${MAX_FORMULA_GROUP_CELLS} cells: ${range.reference}`);
-    }
-    for (let rowIndex = range.start.row; rowIndex <= range.end.row; rowIndex += 1) {
-        const row = ensureXlsxRow(sheetData, namespaceUri, rowIndex);
-        for (let column = range.start.column; column <= range.end.column; column += 1) {
-            const reference = Object.freeze({ row: rowIndex, column });
-            const address = formatXlsxCellReference(reference);
-            if (address === masterCell)
-                continue;
-            const cell = ensureXlsxCell(row, namespaceUri, reference);
-            removeFormulaElement(cell, namespaceUri);
-            const storageType = getOoxmlAttribute(cell, undefined, 't');
-            if (storageType === 'inlineStr') {
-                removeCellChildren(cell, namespaceUri, new Set(['is']));
-                setOoxmlAttribute(cell, ooxmlName('', 't', ''), undefined);
-            }
-            else if (storageType === 's') {
-                removeCellChildren(cell, namespaceUri, new Set(['v']));
-                setOoxmlAttribute(cell, ooxmlName('', 't', ''), undefined);
-            }
-            const follower = ooxmlElement(ooxmlName(cell.name.prefix, 'f', namespaceUri), [
-                { name: ooxmlName('', 't', ''), value: 'shared' },
-                { name: ooxmlName('', 'si', ''), value: String(sharedIndex) },
-            ]);
-            const insertion = cell.children.findIndex((node) => node.kind === 'element'
-                && node.name.namespaceUri === namespaceUri
-                && (node.name.localName === 'v' || node.name.localName === 'is' || node.name.localName === 'extLst'));
-            cell.children.splice(insertion < 0 ? cell.children.length : insertion, 0, follower);
-        }
-    }
-}
-function removeSharedFormulaFollowers(sheetData, namespaceUri, sharedIndex, masterCell) {
-    for (const row of childOoxmlElements(sheetData, namespaceUri, 'row')) {
-        for (const cell of childOoxmlElements(row, namespaceUri, 'c')) {
-            if (getOoxmlAttribute(cell, undefined, 'r') === masterCell)
-                continue;
-            const formula = childOoxmlElements(cell, namespaceUri, 'f')[0];
-            if (!formula || getOoxmlAttribute(formula, undefined, 't') !== 'shared'
-                || getOoxmlAttribute(formula, undefined, 'si') !== String(sharedIndex))
-                continue;
-            removeFormulaElement(cell, namespaceUri);
-            if (xlsxCellHasNoSemanticContent(cell))
-                row.children.splice(row.children.indexOf(cell), 1);
-        }
-        if (xlsxRowHasNoSemanticContent(row))
-            sheetData.children.splice(sheetData.children.indexOf(row), 1);
-    }
-}
-function removeFormulaElement(cell, namespaceUri) {
-    removeCellChildren(cell, namespaceUri, new Set(['f']));
-}
-function removeCellChildren(cell, namespaceUri, names) {
-    cell.children = cell.children.filter((node) => !(node.kind === 'element'
-        && node.name.namespaceUri === namespaceUri && names.has(node.name.localName)));
 }
 function validateCellPropertiesEdit(edit) {
     if (!edit.sheetId)

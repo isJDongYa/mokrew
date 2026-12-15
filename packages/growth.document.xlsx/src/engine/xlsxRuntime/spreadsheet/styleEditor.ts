@@ -6,7 +6,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { XLSX_BUILTIN_NUMBER_FORMATS, parseXlsxNumberFormat } from './numberFormat.js';
@@ -240,6 +240,7 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
         ...optionalProperty('applyBorder', input.border !== undefined ? true : base.applyBorder),
         ...optionalProperty('applyAlignment', input.alignment !== undefined ? true : base.applyAlignment),
         ...optionalProperty('applyProtection', input.protection !== undefined ? true : base.applyProtection),
+        ...(sourceBase.cellControl?{cellControl:sourceBase.cellControl}:{}),
         quotePrefix: input.quotePrefix ?? base.quotePrefix, pivotButton: input.pivotButton ?? base.pivotButton,
         ...(alignment ? { alignment } : {}),
         ...(protection ? { protection } : {}),
@@ -253,7 +254,13 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
     const latestDocument = readXlsxPartTree(entries, partPath);
     const latestRoot = latestDocument.children.find((node) => node.kind === 'element');
     const cellXfs = ensureContainer(latestRoot, namespaceUri, 'cellXfs');
-    cellXfs.children.push(createFormat(prefix, namespaceUri, candidate));
+    const xf=createFormat(prefix,namespaceUri,candidate);
+    if (sourceBase.cellControl) {
+        const original=childOoxmlElements(cellXfs,namespaceUri,'xf')[baseStyleIndex];
+        const list=firstOoxmlElement(original,namespaceUri,'extLst');
+        if (list) xf.children.push(cloneOoxmlNode(list));
+    }
+    cellXfs.children.push(xf);
     synchronizeCount(cellXfs, namespaceUri, 'xf');
     writeXlsxPartTree(entries, partPath, latestDocument);
     return styles.cellFormats.length;
@@ -534,7 +541,7 @@ function normalizedColor(color) {
         return { kind: color.kind, index: integerInRange(color.index, 0, 0xFFFF_FFFF, `${color.kind} color index`),
             ...(color.tint !== undefined ? { tint: numberInRange(color.tint, -1, 1, 'color tint') } : {}) };
     if (color.kind === 'auto')
-        return { kind: 'auto' };
+        return { kind: 'auto', ...(color.tint !== undefined ? { tint: numberInRange(color.tint, -1, 1, 'color tint') } : {}) };
     throw new TypeError(`XLSX style color kind is invalid: ${color.kind}`);
 }
 
@@ -620,14 +627,11 @@ function createFormat(prefix, namespaceUri, format) {
 }
 
 function createColor(prefix, namespaceUri, localName, color) {
-    if (color.kind === 'rgb')
-        return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [
-            attribute('rgb', color.rgb),
-            ...(color.tint !== undefined ? [attribute('tint', String(color.tint))] : []),
-        ]);
-    if (color.kind === 'auto')
-        return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [attribute('auto', '1')]);
-    return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [attribute(color.kind, String(color.index)), ...(color.tint !== undefined ? [attribute('tint', String(color.tint))] : [])]);
+    const value = color.kind === 'auto' ? '1' : color.kind === 'rgb' ? color.rgb : String(color.index);
+    return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [
+        attribute(color.kind, value),
+        ...(color.tint !== undefined ? [attribute('tint', String(color.tint))] : []),
+    ]);
 }
 
 function valueElement(prefix, namespaceUri, localName, value) {

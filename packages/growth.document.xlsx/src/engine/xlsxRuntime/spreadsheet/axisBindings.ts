@@ -6,7 +6,7 @@ import { transformXlsxGridCoordinate, transformXlsxCellRange } from './reference
 type AxisEdit = {axis:'row'|'column'; mutation:'insert'|'delete'|'move'; start:number; count:number; before?:number; overwrite?:boolean;
   orthogonal?:{first:number;last:number}};
 type Binding = {id:string;partPath:string;cacheId?:number};
-type Cache = Binding & {source?:{sheetName?:string;reference?:string;definedName?:string}};
+type Cache = Binding & {source?:{sheetName?:string;reference?:string;definedName?:string;relationshipId?:string}};
 type Report = Binding & {sourcePart:string;cachePartPath?:string;location?:{reference?:string}};
 type Catalog = {pivotTables:readonly Report[];pivotCacheDefinitions:readonly Cache[];
   pivotLinks?:{charts?:readonly unknown[];slicers?:readonly unknown[];timelines?:readonly unknown[]}};
@@ -34,8 +34,9 @@ export function translatedAxisRange(reference:string,edit:AxisEdit):string|undef
   return transformXlsxCellRange(reference,edit)?.reference;
 }
 
-// Only direct, single-consumer worksheet caches can move without rebuilding
-// the report. A partial shift, shared cache or linked consumer is atomic.
+// A source belongs to the cache, not to any individual report. Keep the
+// stored rows as one snapshot until refresh. Resizing the output itself or
+// splitting a field must still abort the whole structural command.
 export function rewriteXlsxAxisPivots(entries:Map<string,Uint8Array>,data:Catalog,model:Sheet,edit:AxisEdit,ns:string) {
   const links=data.pivotLinks;
   const hasLinks=!!(links?.charts?.length || links?.slicers?.length || links?.timelines?.length);
@@ -43,25 +44,37 @@ export function rewriteXlsxAxisPivots(entries:Map<string,Uint8Array>,data:Catalo
     const reject=()=>Object.assign(new Error('无法安全移动数据透视表绑定 · '+owner.id),{
       code:'XLSX_BOUND_OBJECT',objectId:owner.id,partPath:owner.partPath,range});
     if (!range) throw reject();
-    const shifted=translatedAxisRange(range,edit);
+    const wholeRows=source&&edit.axis==='row'&&!edit.orthogonal&&!edit.overwrite&&edit.mutation!=='move';
+    const {start,end}=parseXlsxCellRangeReference(range.replaceAll('$',''));
+    if(wholeRows&&edit.mutation==='delete'&&edit.start<=start.row&&edit.start+edit.count>start.row)throw reject();
+    const resized=wholeRows&&edit.start>start.row&&edit.start<=end.row;
+    const shifted=wholeRows?transformXlsxCellRange(range,edit)?.reference:translatedAxisRange(range,edit);
     if (shifted===range) return;
-    if (!shifted || !cache || hasLinks || data.pivotTables.filter(table=>table.cachePartPath
-      ? table.cachePartPath===cache.partPath : table.cacheId===cache.cacheId).length!==1) throw reject();
-    if (named) return; // The named table carries its own range.
+    if (!shifted || !cache) throw reject();
+    if(wholeRows){
+      const next=parseXlsxCellRangeReference(shifted);
+      if(next.end.row>MAX_XLSX_ROW||next.end.row<=next.start.row)throw reject();
+    }else if(hasLinks || data.pivotTables.filter(table=>table.cachePartPath
+      ? table.cachePartPath===cache.partPath : table.cacheId===cache.cacheId).length!==1)throw reject();
+    if (named&&!resized) return;
     const tree=readXlsxPartTree(entries,owner.partPath);
     const root=firstOoxmlElement(tree,ns,source?'pivotCacheDefinition':'pivotTableDefinition');
     const parent=source && root ? firstOoxmlElement(root,ns,'cacheSource') : root;
     const binding=parent && firstOoxmlElement(parent,ns,source?'worksheetSource':'location');
-    if (!binding || getOoxmlAttribute(binding,undefined,'ref')!==range) throw reject();
+    if(!root||!binding)throw reject();
+    const literal=getOoxmlAttribute(binding,undefined,'ref');
+    if((!named||literal!==undefined)&&literal!==range)throw reject();
     // A worksheetSource with a relationship ID points outside this workbook.
     if (source && binding.attributes.some((attr:{name:{localName:string;namespaceUri:string}})=>
       attr.name.localName==='id' && attr.name.namespaceUri)) return;
-    setOoxmlAttribute(binding,ooxmlName('','ref',''),shifted);
+    if(resized)setOoxmlAttribute(root,ooxmlName('','invalid',''),'1');
+    if(literal!==undefined)setOoxmlAttribute(binding,ooxmlName('','ref',''),shifted);
     writeXlsxPartTree(entries,owner.partPath,tree);
   }
   for (const cache of data.pivotCacheDefinitions) {
     const src=cache.source;
-    const table=src?.definedName && model.tables.find(t=>t.name===src.definedName);
+    if(src?.relationshipId)continue;
+    const table=src?.definedName && model.tables.find(t=>t.name.toLowerCase()===src.definedName!.toLowerCase());
     if (table) relocate(cache,cache,table.range,true,true);
     else if (src?.sheetName?.toLowerCase()===model.name.toLowerCase()) relocate(cache,cache,src.reference,true);
   }

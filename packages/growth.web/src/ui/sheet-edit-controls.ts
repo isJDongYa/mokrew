@@ -234,9 +234,9 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
   clipboard: Clipboard, format: () => void, palette:SheetPalette, reference?: MenuAction, picture?:MenuAction): void {
   const single = (selection.ranges?.length ?? 1) === 1;
   const writable = !protection.readOnly && selection.writable!==false;
-  const structure = single && !protection.readOnly && protection.sheet !== true;
+  const permits = (kind:string) => single && !protection.readOnly && (protection.sheet !== true || protection[kind]===false);
   const {start, end} = sheetRange(selection.range)!;
-  const command = (kind: string, properties: Fields) => structure ? { kind: 'sheet.' + kind, sheetId: selection.sheet, ...properties } : undefined;
+  const command = (kind: string, properties: Fields) => permits(kind) ? { kind: 'sheet.' + kind, sheetId: selection.sheet, ...properties } : undefined;
   const cells = (kind: string, direction: string) => command(kind, { range: selection.range, direction });
   const label = (zh: string, en: string) => tools.label([zh, en]);
   const scope = (selection.ranges ?? [selection.range]).join(', ');
@@ -250,13 +250,13 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
     { label: label('粘贴', 'Paste'), icon: 'clipboard-paste', shortcut:shortcut+'V', disabled: !single || !writable, run: () => tools.app.act(() => clipboard.paste('all')) },
     { label: label('选择性粘贴', 'Paste special'), icon: 'clipboard-list', disabled: !single || !writable,
       children: sheetPasteItems(tools,clipboard), run: () => {} },
-    { label: label('插入', 'Insert'), icon: 'plus', disabled: !structure, separated: true, run: () => {}, children: [
+    { label: label('插入', 'Insert'), icon: 'plus', disabled: !permits('insertRows') && !permits('insertColumns'), separated: true, run: () => {}, children: [
       tools.item(['插入行', 'Insert rows'], command('insertRows', { beforeRow:start.row,count:end.row-start.row+1 })),
       tools.item(['插入列', 'Insert columns'], command('insertColumns', { beforeColumn:start.column,count:end.column-start.column+1 })),
       tools.item(['插入单元格，右移','Insert cells, shift right'], cells('insertCells','right')),
       tools.item(['插入单元格，下移','Insert cells, shift down'], cells('insertCells','down')),
     ] },
-    { label: label('删除', 'Delete'), icon: 'trash-2', disabled: !structure, run: () => {}, children: [
+    { label: label('删除', 'Delete'), icon: 'trash-2', disabled: !permits('deleteRows') && !permits('deleteColumns'), run: () => {}, children: [
       tools.item(['删除行', 'Delete rows'], command('deleteRows', { startRow:start.row,count:end.row-start.row+1 })),
       tools.item(['删除列', 'Delete columns'], command('deleteColumns', { startColumn:start.column,count:end.column-start.column+1 })),
       tools.item(['删除单元格，左移','Delete cells, shift left'], cells('deleteCells','left')),

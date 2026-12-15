@@ -5,6 +5,7 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { requireUnusedConnection } from './dataSourceBindings.js';
 import { validateWebScreenSize } from './workbookResources.js';
 import { patchWebPublishRecords } from './webPublish.js';
 import { inspectXlsxPackage } from './package.js';
@@ -37,6 +38,7 @@ function editConnection(entries, edit) {
     if (!connection)
         throw new Error(`XLSX connection was not found: ${edit.connectionId}`);
     if (edit.kind === 'removeConnection') {
+        requireUnusedConnection(entries, packageModel, inspection, edit.connectionId);
         root.children.splice(root.children.indexOf(connection), 1);
         if (childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').length === 0) {
             updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));

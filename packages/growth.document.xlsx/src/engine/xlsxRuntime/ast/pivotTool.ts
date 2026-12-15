@@ -1,5 +1,8 @@
 // @ts-nocheck
+import { pivotDateValue } from './pivotDates.js';
+import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { dataToolContext } from './dataToolsView.js';
+import { assertPivotWrites, pivotLocked } from './protectionView.js';
 import { xlsxPivotPartPaths } from '../spreadsheet/pivotDefinitionEditor.js';
 import { formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { evaluateNumericAggregate } from '../spreadsheet/formulaCalculation.js';
@@ -8,8 +11,18 @@ const ref=(row,column)=>formatXlsxCellReference({row,column});
 const overlap=(a,b)=>a.start.row<=b.end.row && b.start.row<=a.end.row && a.start.column<=b.end.column && b.start.column<=a.end.column;
 const label=value=>({kind:'text',value});
 const addressValue=value=>value.kind==='error' ? value.code : value.value ?? null;
-const key=value=>JSON.stringify([value.kind,addressValue(value)]);
+export const pivotKey=value=>JSON.stringify([value.kind,addressValue(value)]);
+const key=pivotKey;
+// MS-OI29500 §2.1.752 f. These two values reference adjacent visible items.
+export const pivotRelativeBase=index=>index===1048828?-1:index===1048829?1:0;
 const caption=value=>value.kind==='blank' ? '(blank)' : addressValue(value);
+const collator=new Intl.Collator('und',{numeric:true});
+const compare=(a,b)=>a.kind==='number'&&b.kind==='number' ? a.value-b.value
+  : collator.compare(String(caption(a)),String(caption(b)));
+const sortedValues=indices=>[...indices.values()].sort(compare);
+export function pivotMembers(records,index) {
+  return sortedValues(new Map(records.map(row=>[key(row[index]),row[index]])));
+}
 const axisLabel=value=>value.kind==='blank'?label('(blank)'):value.kind==='date'?label(value.value):value;
 const functions=new Map([['sum',['Sum','SUM']],['average',['Average','AVERAGE']],['count',['Count','COUNTA']],
   ['countNums',['Count Numbers','COUNT']],['max',['Max','MAX']],['min',['Min','MIN']]]);
@@ -36,7 +49,13 @@ export function captureXlsxPivotSource(ast,command) {
   if(new Set(headers.map(item=>item.toLocaleLowerCase('und'))).size!==headers.length) throw new Error('Pivot fields must have distinct labels');
   const records=[];
   for(let row=range.start.row+1;row<=range.end.row;row+=1) {
-    records.push(headers.map((_,offset)=>value(ref(row,range.start.column+offset))));
+    records.push(headers.map((_,offset)=>{
+      const cell=ref(row,range.start.column+offset),raw=value(cell);
+      // Keep the actual worksheet calendar when a date becomes a cache member.
+      // Number-formatted measures remain numeric unless a date is explicitly stored.
+      return input.cells.get(cell)?.content?.kind==='date'&&raw.kind==='number'
+        ? pivotDateValue(raw,xlsxCalendarSystem(ast.workbook)):raw;
+    }));
   }
   return {source,range,headers,records};
 }
@@ -51,18 +70,23 @@ export function planNativeXlsxPivot(ast,command,editing) {
     throw new Error('Select different fields for pivot rows, columns, and values');
   }
   const sheet=ast.worksheets.get(command.sheetId);
-  if(!sheet || sheet.opaqueSource || sheet.protection?.sheet) throw new Error('Pivot destination worksheet cannot be edited');
+  if(!sheet || sheet.opaqueSource || pivotLocked(sheet.protection)) throw new Error('Pivot destination worksheet cannot be edited');
   const at=parseXlsxCellReference(command.destination);
   const grouping=editing?.grouping;
   const indexSets=headers.map((_,index)=>new Map(records.map(values=>[key(values[index]),values[index]])));
-  const sortedValues=indices=>[...indices.values()].sort((a,b)=>String(caption(a)).localeCompare(String(caption(b)),'und',{numeric:true}));
   const axis=(index)=>{
-    if(grouping?.field!==index) return sortedValues(indexSets[index]);
+    const sort=index===rowField?editing?.presentation?.rowSort:editing?.presentation?.columnSort;
+    if(grouping?.field!==index) {
+      const ordered=sortedValues(indexSets[index]);
+      if(sort==='descending')ordered.reverse();
+      return ordered;
+    }
     const groupItems=new Map(records.map(row=>{
       const value=grouping.label(row[index]);
       return [key(value),value];
     }));
-    return [...groupItems.values()].sort((first,second)=>grouping.position(first)-grouping.position(second));
+    return [...groupItems.values()].sort((first,second)=>
+      (sort==='descending'?-1:1)*(grouping.position(first)-grouping.position(second)));
   };
   // A report filter can remove all records for a member. Show the label only when
   // requested and never reintroduce members explicitly hidden by the row filter.
@@ -95,7 +119,8 @@ export function planNativeXlsxPivot(ast,command,editing) {
   const blank={kind:'blank'};
   const returned={
     name:editing?.table.name ?? nextPivotName(ast,command.name),cacheId:editing?.table.cacheId ?? nextCacheId(ast),sourceSheetId:source.id,sourceSheet:source.name,sourceRange:range.reference,
-    headers,records,shared:indexSets.map((items,index)=>editing || index===rowField || index===columnField ? sortedValues(items) : []),
+    headers,records,shared:editing?.shared??indexSets.map((items,index)=>editing || index===rowField || index===columnField ||
+      [...items.values()].some(v=>v.kind==='date') ? sortedValues(items) : []),
     rowField,columnField,valueField,subtotal,fieldCaption,dataCaption,sheetId:sheet.id,
     ...(grouping?{grouping,axisCacheIndexes:{
       ...(rowField===grouping.field?{[rowField]:rowValues.map(grouping.position)}:{}),
@@ -104,15 +129,17 @@ export function planNativeXlsxPivot(ast,command,editing) {
   };
   const filter=editing?.scope;
   if(filter) {
+    const members=(field,values)=>values.map(value=>grouping?.field===field?
+      grouping.position(value):filter.cacheIndex(field,value));
     returned.axisCacheIndexes={
-      [rowField]:rowValues.map(value=>filter.cacheIndex(rowField,value)),
-      ...(columnField===null?{}:{[columnField]:colValues.map(value=>filter.cacheIndex(columnField,value))}),
+      [rowField]:members(rowField,rowValues),
+      ...(columnField===null?{}:{[columnField]:members(columnField,colValues)}),
     };
     returned.hiddenAxisMembers={};
     returned.unusedAxisMembers={};
     const filteredFields=filter.axisSelections ?? new Map([[filter.field,new Set(returned.axisCacheIndexes[filter.field])]]);
     for(const [field,selected] of filteredFields) {
-      if(!returned.axisCacheIndexes[field])continue;
+      if(!returned.axisCacheIndexes[field]||field===grouping?.field)continue;
       const drawn=new Set(returned.axisCacheIndexes[field]);
       returned.unusedAxisMembers[field]=[...selected].filter(index=>!drawn.has(index));
       returned.hiddenAxisMembers[field]=Array.from({length:filter.cacheSize(field)},(_,index)=>index)
@@ -136,15 +163,23 @@ export function planNativeXlsxPivot(ast,command,editing) {
     const first=columnField===null?1:2, last=report.length-1, end=columnCount-1;
     const raw=report.map(row=>row.map(v=>v.kind==='number'?v.value:undefined));
     const grand=raw[last][end];
-    const {showDataAs:mode,baseField,baseItem}=presentation;
+    const {showDataAs:mode,baseField}=presentation;
+    const members=returned.axisCacheIndexes?.[baseField];
+    const compares=['difference','percent','percentDiff'].includes(mode);
+    const relative=compares?pivotRelativeBase(presentation.baseItem):0;
+    const baseItem=members&&!relative?members.indexOf(presentation.baseItem):presentation.baseItem;
     const vertical=baseField===rowField;
-    if (['difference','percent','percentDiff'].includes(mode)&&(!Number.isInteger(baseItem)||baseItem<0||
-        baseItem>=(vertical?rowValues:colValues).length))throw new Error('请选择有效的透视基准项。');
+    const size=(vertical?rowValues:colValues).length;
+    if (compares&&!relative&&(!Number.isInteger(baseItem)||baseItem<0||baseItem>=size))
+      throw new Error('请选择有效的透视基准项。');
+    if(compares)returned.baseItem=baseItem;
     const running=new Map();
     for(let i=first;i<=last;i++)for(let j=1;j<=end;j++){
       const value=raw[i][j];
       if(value===undefined)continue;
-      const base=vertical?raw[first+baseItem]?.[j]:raw[i][1+baseItem];
+      const position=relative?(vertical?i-first:j-1)+relative:baseItem;
+      if(relative&&(position<0||position>=size)){report[i][j]=blank;continue}
+      const base=vertical?raw[first+position]?.[j]:raw[i][1+position];
       const label=vertical?j:i;
       running.set(label,(running.get(label)??0)+value);
       if (['difference','percent','percentDiff','runTotal'].includes(mode)&&(vertical?i===last:j===end)){
@@ -188,6 +223,7 @@ export function planNativeXlsxPivot(ast,command,editing) {
     content:value.kind==='text' ? {kind:'inlineString',value:{kind:'plain',text:value.value}} : value,
   }))}));
   const collisions=rows.flatMap(row=>row.fields.map(field=>field.cell).filter(cell=>occupied.has(cell)));
+  if(!editing&&sheet.protection?.sheet)assertPivotWrites(ast,sheet,rows.flatMap(row=>row.fields));
   return {sheet,rows,collisions,blockers,definition:{...returned,location},destination:location};
 }
 
@@ -234,7 +270,8 @@ export function stageXlsxPivotDefinition(ast,plan) {
     source:Object.freeze({kind:'worksheet',sheetName:edit.sourceSheet,reference:edit.sourceRange}),
     recordCount:edit.records.length,saveData:true,refreshOnLoad:false,calculatedItems:Object.freeze([]),
     fields:Object.freeze(edit.headers.map((name,index)=>Object.freeze({index,name,databaseField:true,
-      sharedItems:Object.freeze(edit.shared[index].map(primitive))}))),
+      sharedItems:Object.freeze(edit.shared[index].map(primitive)),
+      sharedItemTypes:Object.freeze(edit.shared[index].map(v=>({blank:'m',text:'s',number:'n',boolean:'b',date:'d',error:'e'})[v.kind]))}))),
     records:Object.freeze({partPath:recordsPart,count:edit.records.length,rows:Object.freeze(edit.records.map(row=>Object.freeze(row.map(primitive))))}),
   });
   const axes = index => {
@@ -256,6 +293,7 @@ export function stageXlsxPivotDefinition(ast,plan) {
     dataFields:Object.freeze([Object.freeze({name:edit.fieldCaption,field:edit.valueField,subtotal:edit.subtotal,
       showDataAs:'normal',baseField:-1,baseItem:1048832,numberFormatId:0})]),
     dataOnRows:false, rowAxis:axes(edit.rowField), columnAxis:axes(edit.columnField), pageFields:Object.freeze([]),
+    rowGrandTotals:true,columnGrandTotals:true,showDrill:true,showHeaders:true,
   });
   const advancedData=Object.freeze({...ast.workbook.advancedData,
     pivotCacheDefinitions:Object.freeze([...(ast.workbook.advancedData?.pivotCacheDefinitions ?? []),definition]),

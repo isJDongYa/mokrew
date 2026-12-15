@@ -53,7 +53,7 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
   applyXlsxRangeStyleEdit(entries, { sheetId: destination.id, range: 'B1', style: { font: {
     bold: true, size: 18, color: { kind: 'rgb', rgb: 'FF234760' },
   }, alignment: { vertical: 'center' } } });
-  applyXlsxSetHyperlinkEdit(entries, { sheetId: destination.id, range: 'B3', location: prefix });
+  applyXlsxSetHyperlinkEdit(entries, { sheetId: destination.id, range: 'B3', location: prefix, display: sourceDescription });
   applyXlsxWorksheetViewStateEdit(entries, { sheetId: destination.id, workbookViewId: 0, showGridLines: false });
   for (const [index, metric] of metrics.entries()) {
     const row = 5 + 13 * Math.floor(index / 2);

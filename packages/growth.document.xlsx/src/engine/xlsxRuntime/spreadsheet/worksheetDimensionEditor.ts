@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetDimensionEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { ensureExtensionNamespace } from './layoutAttributes.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
@@ -84,7 +85,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries, edits) {
         setNullableBoolean(row, 'thickTop', edit.thickTop);
         setNullableBoolean(row, 'thickBot', edit.thickBottom);
         setNullableBoolean(row, 'ph', edit.phonetic);
-        setNamespacedNumber(root, row, 'dyDescent', edit.dyDescent);
+        setNamespacedNumber(root, row, 'dyDescent', edit.dyDescent, sheetData);
         if (xlsxRowHasNoSemanticContent(row)) rowsByIndex.delete(edit.row);
     }
     updateRowChildren(sheetData, originalRows, rowsByIndex, target.namespaceUri);
@@ -97,7 +98,7 @@ export function validateFormatEdit(edit) {
     validateNullableNumber('defaultColumnWidth', edit.defaultColumnWidth, 0, 65_535.999_999);
     validateOptionalNumber('defaultRowHeight', edit.defaultRowHeight, 0, 409.5);
     validateNullableBooleans(edit, ['customHeight', 'zeroHeight', 'thickTop', 'thickBottom']);
-    validateNullableNumber('dyDescent', edit.dyDescent, 0, Number.MAX_VALUE);
+    validateNullableNumber('dyDescent', edit.dyDescent, -Number.MAX_VALUE, Number.MAX_VALUE);
 }
 export function validateColumnEdit(edit) {
     validateSheetId(edit.sheetId);
@@ -116,7 +117,7 @@ export function validateRowEdit(edit) {
     validateNullableInteger('row styleIndex', edit.styleIndex, 0, 65_490);
     validateNullableNumber('row height', edit.height, 0, 409.5);
     validateNullableInteger('row outlineLevel', edit.outlineLevel, 0, 7);
-    validateNullableNumber('row dyDescent', edit.dyDescent, 0, Number.MAX_VALUE);
+    validateNullableNumber('row dyDescent', edit.dyDescent, -Number.MAX_VALUE, Number.MAX_VALUE);
     validateNullableBooleans(edit, [
         'customFormat', 'hidden', 'customHeight', 'collapsed', 'thickTop', 'thickBottom', 'phonetic',
     ]);
@@ -298,7 +299,7 @@ function ensureWorksheetChild(root, namespaceUri, localName) {
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }
-function setNamespacedNumber(root, element, localName, value) {
+function setNamespacedNumber(root, element, localName, value, parent) {
     if (value === undefined)
         return;
     const existing = element.attributes.find(({ name }) => name.namespaceUri === ADDITIONAL_CHARACTERISTICS_NAMESPACE && name.localName === localName);
@@ -307,7 +308,8 @@ function setNamespacedNumber(root, element, localName, value) {
             element.attributes.splice(element.attributes.indexOf(existing), 1);
         return;
     }
-    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root);
+    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, ADDITIONAL_CHARACTERISTICS_NAMESPACE,
+        'x14ac', parent ? [parent, element] : [element]);
     setOoxmlAttribute(element, ooxmlName(prefix, localName, ADDITIONAL_CHARACTERISTICS_NAMESPACE), String(value));
 }
 function setOutlineManualHidden(root, dimension, edit) {
@@ -322,38 +324,6 @@ function setOutlineManualHidden(root, dimension, edit) {
     }
     const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, xlsxOutlineVisibilityNamespace, 'mkOutline');
     setOoxmlAttribute(dimension, ooxmlName(prefix, 'manualHidden', xlsxOutlineVisibilityNamespace), '1');
-}
-function ensureExtensionNamespace(root, namespace = ADDITIONAL_CHARACTERISTICS_NAMESPACE, preferred = 'x14ac') {
-    const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === namespace);
-    if (existing)
-        return existing.name.localName;
-    let prefix = preferred;
-    let suffix = 2;
-    while (root.attributes.some(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === prefix)) {
-        prefix = `${preferred}${suffix}`;
-        suffix += 1;
-    }
-    root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespace });
-    const mcPrefix = ensureMarkupCompatibilityNamespace(root);
-    const ignorableName = ooxmlName(mcPrefix, 'Ignorable', OOXML_NAMESPACE.markupCompatibility);
-    const raw = getOoxmlAttribute(root, OOXML_NAMESPACE.markupCompatibility, 'Ignorable') ?? '';
-    const prefixes = new Set(raw.trim().split(/\s+/u).filter(Boolean));
-    prefixes.add(prefix);
-    setOoxmlAttribute(root, ignorableName, [...prefixes].join(' '));
-    return prefix;
-}
-function ensureMarkupCompatibilityNamespace(root) {
-    const existing = root.attributes.find(({ name, value }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && value === OOXML_NAMESPACE.markupCompatibility);
-    if (existing)
-        return existing.name.localName;
-    let prefix = 'mc';
-    let suffix = 2;
-    while (root.attributes.some(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === prefix)) {
-        prefix = `mc${suffix}`;
-        suffix += 1;
-    }
-    root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: OOXML_NAMESPACE.markupCompatibility });
-    return prefix;
 }
 function setNullableAttribute(element, name, value) {
     if (value === undefined)

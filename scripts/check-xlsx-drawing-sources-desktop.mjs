@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { strFromU8,unzipSync } from 'fflate';
 import { drawingSourceRows, drawingSourcesFixture, updatedChartTitle, verifyDrawingSourceArchive } from './check-xlsx-drawing-sources.mjs';
 
 export const drawingSourceFixtures = [drawingSourcesFixture];
@@ -18,6 +19,7 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
     await gridValue('Drawings','A1');
     const image = drawing('Four-band tile') + ' img';
     await until(() => evaluate(ui(image) + '?.naturalWidth === 80'), 'load the true local native picture resource');
+    await until(()=>evaluate('Boolean('+ui(cell('J11'))+' && '+ui(shape('Inspection patch'))+')'),'mount the two-cell endpoint and nested shape');
     const shapes = await evaluate(`(() => {
       const rect = item => item?.getBoundingClientRect();
       const picture=${ui(drawing('Four-band tile'))}, key=${ui(drawing('Calibration key'))}, group=${ui(drawing('Assembly group'))};
@@ -95,7 +97,10 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
     const date = ui(chart('Native time axis chart'));
     await until(() => evaluate(date + '?.dataset.categoryAxis === "date"'),'paint native calendar axis');
     const color = await evaluate('[...' + date + '.getContext("2d").getImageData(193,91,1,1).data].slice(0,3).join(",")');
-    assert.equal(color,'66,121,181');
+    // This chart has no color style of its own. It inherits accent1 from the workbook.
+    const theme=strFromU8(unzipSync(original)['xl/theme/theme1.xml']);
+    assert.match(theme,/<a:accent1>\s*<a:srgbClr val="156082"/u);
+    assert.equal(color,'21,96,130');
     await shot('xlsx-91-native-calendar-axis-' + suffix);
   }
 

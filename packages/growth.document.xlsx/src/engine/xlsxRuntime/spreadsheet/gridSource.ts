@@ -1,6 +1,7 @@
 // Lossless index for the flat, unstyled subset of SpreadsheetML. Every
 // character is consumed by the grammar. Anything outside it, including an
 // extension, style, protected range or relationship, uses the normal reader.
+import { parseXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { isUtf8 } from 'node:buffer';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -121,7 +122,7 @@ function scanGrid(payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined 
       } else if (m[3]==='b') {
         if (m[4] || !['0','1'].includes(m[5]!)) return;
       } else {
-        if (m[5]===undefined || !Number.isFinite(Number(m[5]))) return;
+        if (m[5]===undefined || !Number.isFinite(parseXlsxNumberLiteral(m[5]))) return;
         if (m[4]) {
           if (!rowExpression(m[4],row)) {
             if (terminalRow || !terminalExpression(m[4],row)) return;
@@ -133,7 +134,7 @@ function scanGrid(payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined 
       }
       if(inFilter && c===filterColumn) {
         if (m[3] && m[3]!=='n') return;
-        included=selected.has(String(Number(m[5])));
+        included=selected.has(String(parseXlsxNumberLiteral(m[5]!)));
       }
       count++;
       first=Math.min(first,c);last=Math.max(last,c);
@@ -203,7 +204,7 @@ export class PlainGridSource {
       const reference=m[1]+String(row);
       const content=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
-        :{kind:'number',value:Number(m[5]),lexical:m[5]};
+        :{kind:'number',value:parseXlsxNumberLiteral(m[5]!),lexical:m[5]};
       values.push(Object.freeze({row,column:column(m[1]!),reference,id:id+':cell:'+reference,
         storageType:m[3]??'n',phonetic:false,content:Object.freeze(content),
         ...(m[4] && {formula:Object.freeze({kind:'normal',text:row===this.number(index)?m[4]:translateRow(m[4],row)})})}));

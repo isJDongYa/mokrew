@@ -87,7 +87,7 @@ export function create(drawing?: CanvasEnvironment, files?: Pick<FileEnvironment
       if (request.view === 'selection-locate' || request.view === 'table-style-preview' || request.view === 'conditional-scale' || request.view === 'print-break-preview' || request.view === 'print-band-preview') {
         return value.native?.readWorkbookView?.(request);
       }
-      if (request.view === 'sheet-compressed-copy' || request.view === 'sheet-removable-objects' || request.view === 'sheet-picture-source') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'sheet-wps-copy' || request.view === 'sheet-compressed-copy' || request.view === 'sheet-removable-objects' || request.view === 'sheet-picture-source') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-organization' || request.view === 'blank-rows' || request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {
@@ -98,8 +98,8 @@ export function create(drawing?: CanvasEnvironment, files?: Pick<FileEnvironment
         const sheet = value.native as (NativeSession & { inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): WorkbookPackageView | WorkbookSourceView }) | undefined;
         return sheet?.inspectPackage(request, signal);
       }
-      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'drawing-hit', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'selection-remove', 'spillBlockers', 'formula-preview', 'auto-sum-plan', 'protection-verifier', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
-        return value.native?.readWorkbookView?.(request);
+      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'drawing-hit', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'selection-remove', 'spillBlockers', 'formula-preview', 'auto-sum-plan', 'protection-verifier', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'delimitedTarget', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
+        return value.native?.readWorkbookView?.(request.view==='print' ? {...request,signal} : request);
       }
       const page = request.sheet ? value.native?.readWorkbookPage?.({
         rowStart: 1, columnStart: 1, rowCount: 30, columnCount: 16, ...request, sheetId: request.sheet,

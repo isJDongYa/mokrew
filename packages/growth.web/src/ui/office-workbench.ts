@@ -15,10 +15,11 @@ export type OfficeView = {
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
-  sheetData: (kind:'protection-verifier'|'shareRange'|'surveyIntake'|'selection-sort'|'selection-region'|'table-style-preview'|'grid',request:Fields) => Promise<Fields>;
+  sheetData: (kind:'protection-verifier'|'shareRange'|'surveyIntake'|'selection-sort'|'selection-region'|'table-style-preview'|'grid'|'delimitedTarget',request:Fields) => Promise<Fields>;
   localData:import('./sheet-local-data.js').DataContext;
   openSheetWindow?:()=>Promise<void>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
+  placeSheetCamera: (selection: SheetSelection, control: HTMLElement) => void;
   sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
   sheetMerge: (anchor:HTMLElement,selection:SheetSelection,variant?:'all'|'rows'|'center'|'join'|'equal') => Promise<void>;
   sheetRtd: (anchor: HTMLElement) => void;

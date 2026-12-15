@@ -1,7 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetViewEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { viewCell, worksheetSelection } from './worksheetSelection.js';
@@ -9,7 +8,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel, } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-import { XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE } from './metadata.js';
+import { setDataTypeIcons } from './viewDataIcons.js';
 export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
     validatePropertiesEdit(edit);
     const target = worksheetEditTarget(entries, edit.sheetId);
@@ -89,7 +88,7 @@ export function applyXlsxWorksheetViewStateEdit(entries, edit) {
     if (edit.selections !== undefined)
         setSelections(view, target.namespaceUri, edit.selections);
     if (edit.showDataTypeIcons !== undefined) {
-        setShowDataTypeIcons(root, view, target.namespaceUri, edit.showDataTypeIcons);
+        setDataTypeIcons(view, edit.showDataTypeIcons);
     }
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
@@ -117,39 +116,6 @@ const VIEW_BOOLEAN_ATTRIBUTES = Object.freeze([
     ['defaultGridColor', 'defaultGridColor'],
     ['showWhiteSpace', 'showWhiteSpace'],
 ]);
-function setShowDataTypeIcons(worksheet, view, spreadsheetNamespace, visible) {
-    let extensionList = childOoxmlElements(view, spreadsheetNamespace, 'extLst')[0];
-    if (!extensionList) {
-        extensionList = ooxmlElement(ooxmlName(view.name.prefix, 'extLst', spreadsheetNamespace));
-        view.children.push(extensionList);
-    }
-    const matching = childOoxmlElements(extensionList, spreadsheetNamespace, 'ext').filter((extension) => childOoxmlElements(extension, XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE, 'showDataTypeIcons').length > 0);
-    if (matching.length > 1)
-        throw new Error('XLSX sheet view contains duplicate showDataTypeIcons extensions');
-    let extension = matching[0];
-    if (!extension) {
-        extension = ooxmlElement(ooxmlName(extensionList.name.prefix, 'ext', spreadsheetNamespace), [
-            { name: ooxmlName('', 'uri', ''), value: XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE },
-        ]);
-        extensionList.children.push(extension);
-    }
-    const declarations = childOoxmlElements(extension, XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE, 'showDataTypeIcons');
-    if (declarations.length > 1)
-        throw new Error('XLSX showDataTypeIcons extension is duplicated');
-    const declaration = declarations[0] ?? ooxmlElement(ooxmlName('sdti', 'showDataTypeIcons', XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE));
-    if (!declarations[0])
-        extension.children.push(declaration);
-    setBooleanAttribute(declaration, 'visible', visible);
-    const namespaceAttribute = worksheet.attributes.find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns && name.localName === 'sdti');
-    if (namespaceAttribute && namespaceAttribute.value !== XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE) {
-        throw new Error('XLSX sdti namespace prefix is already assigned to another namespace');
-    }
-    if (!namespaceAttribute)
-        worksheet.attributes.push({
-            name: ooxmlName('xmlns', 'sdti', OOXML_NAMESPACE.xmlns),
-            value: XLSX_SHOW_DATA_TYPE_ICONS_NAMESPACE,
-        });
-}
 function validatePropertiesEdit(edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');

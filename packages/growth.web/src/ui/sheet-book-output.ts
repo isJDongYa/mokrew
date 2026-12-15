@@ -8,14 +8,14 @@ type Mode='split'|'append'|'same'|'combine'|'regroup';
 type Label=(zh:string,en:string)=>string;
 type Source={id:string;revision:number;name:string;sheets:Fields[]};
 type Selection={book:Source;sheet:Fields};
-type Part=Selection&{axes?:Axes;name:string;start:number;height:number;width:number;output:number;range:string};
+type Part=Selection&{name:string;start:number;height:number;width:number;output:number;range:string};
 type Job={file:string;parts:Part[];report?:string;native:boolean};
 type Read=(id:string,request:Fields)=>Promise<Fields>;
 export type OutputTarget={id:string;first:string;send:(commands:Fields[])=>Promise<void>;
   sheets:()=>Promise<Fields[]>;save:()=>Promise<void>;close?:()=>Promise<void>};
 type Services={current:()=>Source;active:()=>string|undefined;read:Read;check:(book:Source)=>Promise<void>;
   add:(next:(books:Source[])=>void)=>void;folder:(next:(dir:PathListing)=>void)=>void;
-  create:(path:string)=>Promise<OutputTarget>};
+  native:(sheets:Fields[],path?:string)=>Promise<void>;create:(path:string)=>Promise<OutputTarget>};
 
 function uniqueTab(value:string,names:Set<string>){
   const root=value.replace(/[\\/:?*\[\]]/gu,'_').replace(/^'+|'+$/gu,'').trim()||'Sheet';
@@ -25,6 +25,7 @@ function uniqueTab(value:string,names:Set<string>){
     if(!names.has(name.toLowerCase())){names.add(name.toLowerCase());return name}
   }
 }
+const outputError=(error:unknown)=>String(error).replace(/^(?:Error:\s*)+/u,'');
 const stem=(file:string)=>file.replace(/\.[^.]+$/u,'');
 const sourceName=({sheet}:Selection)=>String(sheet.name);
 export function outputPlan(mode:Mode,active:Selection[],start:number,prefix:string,t:Label):Job[]{
@@ -76,16 +77,16 @@ export function outputPaths(jobs:Job[],directory:PathListing,t:Label){
   });
 }
 
-async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:Label,sourceColumn=1,destColumn=2){
+async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:Label){
   const {width,height,start,output}=part;
   const rowsPerPage=Math.max(1,Math.floor(500/width));
   for(let y=0;y<height;y+=rowsPerPage)for(let x=0;x<width;x+=500){
-    const range=sheetColumn(sourceColumn+x)+(start+y)+':'+sheetColumn(sourceColumn-1+Math.min(width,x+500))+(start+Math.min(height,y+rowsPerPage)-1);
+    const range=sheetColumn(1+x)+(start+y)+':'+sheetColumn(Math.min(width,x+500))+(start+Math.min(height,y+rowsPerPage)-1);
     const source=(await read(part.book.id,{view:'foreign-clipboard',sheet:part.sheet.id,range})).content;
     if(!source)throw Error(t('无法读取来源区域','Source range unavailable')+' · '+range);
     const commands:Fields[]=[];
     for(const mode of ['values','formats']){
-      const plan=await read(target.id,{view:'foreign-paste',mode,sheet:id,cell:sheetColumn(destColumn+x)+(output+y),source});
+      const plan=await read(target.id,{view:'foreign-paste',mode,sheet:id,cell:sheetColumn(2+x)+(output+y),source});
       const edits=records(plan.commands);
       // Blank output sheets have no pre-existing validation or objects. Keep rich
       // and error cells typed, but send ordinary numeric rectangles in one edit.
@@ -123,7 +124,6 @@ export async function writeOutput(job:Job,target:OutputTarget,read:Read,check:Se
   const commands:Fields[]=[{kind:'workbook.renameSheet',sheetId:target.first,name:temp}];
   if(job.native){
     for(const [i,p] of job.parts.entries()){
-      if(p.axes){commands.push({kind:'workbook.addSheet',name:p.name});continue}
       commands.push({kind:'workbook.copyWorksheetFrom',sourceId:p.book.id,sourceRevision:p.book.revision,
         sheetId:p.sheet.id,name:p.name,state:'visible',position:i+1});
     }
@@ -134,14 +134,9 @@ export async function writeOutput(job:Job,target:OutputTarget,read:Read,check:Se
   for(const part of job.parts){
     const tab=sheets.find(s=>s.name===part.name);
     if(!tab)throw Error(t('未找到输出工作表','Missing output sheet')+' · '+part.name);
-    if(!job.native||part.axes){
+    if(!job.native){
       await check(part.book);
-      if(part.axes){
-        for(const row of bands(part.axes.rows))for(const col of bands(part.axes.columns)){
-          await appendParts({...part,start:row.start,output:row.offset+1,width:col.length,height:row.length},
-            String(tab.id),target,read,t,col.start,col.offset+1);
-        }
-      }else await appendParts(part,String(tab.id),target,read,t);
+      await appendParts(part,String(tab.id),target,read,t);
       await check(part.book);
     }
   }
@@ -155,25 +150,63 @@ export async function writeOutput(job:Job,target:OutputTarget,read:Read,check:Se
   await target.save();
 }
 
+const isHidden=(sheet:Fields)=>sheet.hidden===true||['hidden','veryHidden'].includes(String(sheet.state));
+const usedRange=(sheet:Fields)=>{
+  const end=object(sheet.usedCell);
+  return 'A1:'+sheetColumn(Number(end.column)||1)+(Number(end.row)||1);
+};
+const copies=(job:Job)=>job.parts.map(({book,sheet,name})=>({
+  sourceId:book.id,sourceRevision:book.revision,sheetId:sheet.id,name,
+}));
+function previewJobs(panel:ReturnType<typeof localPanel>,sample:HTMLElement,jobs:Job[],directory:PathListing|undefined,t:Label){
+  sample.replaceChildren();panel.action.disabled=true;
+  for(const job of jobs){
+    const file=element('strong','',job.file);file.style.overflowWrap='anywhere';sample.append(file);
+    for(const p of job.parts){
+      const text=p.book.name+' / '+sourceName(p)+(job.native?'!'+usedRange(p.sheet):'')+
+        (isHidden(p.sheet)?t('（隐藏表导出为可见表）',' (hidden sheet exported as visible)'):'')+' → '+p.name+(job.native?'':'!'+p.range);
+      const row=element('div','',text);row.style.overflowWrap='anywhere';sample.append(row);
+    }
+  }
+  if(!jobs.length)return;
+  panel.body.scrollTop=panel.body.scrollHeight;
+  if(directory)outputPaths(jobs,directory,t);
+  panel.status.textContent=jobs.reduce((sum,job)=>sum+job.parts.length,0)+t(' 张工作表，',' sheets, ')+jobs.length+t(' 个输出文件',' output files');
+  panel.action.disabled=!directory;
+}
+
 async function exportJobs(panel:ReturnType<typeof localPanel>,services:Services,directory:PathListing|undefined,jobs:Job[],t:Label){
   if(!directory||!jobs.length)throw Error(t('请先预览并选择目录','Preview and select a folder'));
   const paths=outputPaths(jobs,directory,t);
   panel.body.inert=true;
-  let done=0;
+  let done=0,file=jobs[0]!.file;
   try{
     for(const book of new Set(jobs.flatMap(j=>j.parts.map(p=>p.book))))await services.check(book);
+    // Preflight the complete selection so a dependency in a later sheet
+    // cannot leave earlier exports or empty placeholder files behind.
+    for(const job of jobs){
+      if(!panel.panel.isConnected)return;
+      if(!job.native||job.report||jobs.length===1)continue;
+      file=job.file;
+      panel.status.textContent=t('检查整表复制 · ','Checking whole sheets · ')+file;
+      await services.native(copies(job));
+    }
     for(const [i,job] of jobs.entries()){
       if(!panel.panel.isConnected)break;
-      panel.status.textContent=job.file+' · '+(i+1)+' / '+jobs.length;
-      const target=await services.create(paths[i]!);
-      directory.entries.push({kind:'file',name:job.file,path:paths[i]!});
-      try{await writeOutput(job,target,services.read,services.check,t)}
-      finally{await target.close?.()}
+      file=job.file;
+      panel.status.textContent=file+' · '+(i+1)+' / '+jobs.length;
+      if(job.native&&!job.report)await services.native(copies(job),paths[i]!);
+      else{
+        const target=await services.create(paths[i]!);
+        try{await writeOutput(job,target,services.read,services.check,t)}
+        finally{await target.close?.()}
+      }
+      directory.entries.push({kind:'file',name:file,path:paths[i]!});
       done++;
     }
     panel.status.textContent=t('已导出 ','Exported ')+done+' / '+jobs.length+' · '+directory.path;
   }catch(e){
-    throw Error(t('已完成 ','Completed ')+done+' / '+jobs.length+' · '+jobs[done]?.file+' · '+String(e));
+    throw Error(t('已完成 ','Completed ')+done+' / '+jobs.length+' · '+file+' · '+outputError(e));
   }finally{panel.body.inert=false}
 }
 
@@ -197,6 +230,8 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
       try{await exportJobs(panel,services,directory,jobs,t)}
       finally{jobs=[]}
     },()=>!!directory&&!!jobs.length);
+    panel.panel.classList.add('sheet-book-output');
+    sample.classList.add('sheet-book-preview');
     const reset=()=>{
       jobs=[];panel.action.disabled=true;sample.replaceChildren();
       const values=['append','same'].includes(mode.value);
@@ -216,7 +251,7 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
       for(const sheet of book.sheets){
         const text=String(sheet.name),box=input(text,'','checkbox'),wrap=field(text,box);
         box.checked=book.id!==source.id||sheet.id===services.active();
-        const hidden=sheet.hidden===true||['hidden','veryHidden'].includes(String(sheet.state));
+        const hidden=isHidden(sheet);
         entries.push({book,sheet,box,wrap,hidden});
         box.onchange=()=>{all.checked=false;all.indeterminate=true;reset()};
         group.append(wrap);
@@ -238,133 +273,83 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
       try{
         const active=entries.filter(e=>e.box.checked&&!e.wrap.hidden);
         jobs=outputPlan(mode.value as Mode,active,Number(first.value),prefix.value,t);
-        for(const job of jobs){
-          sample.append(element('strong','',job.file));
-          for(const p of job.parts){
-            const text=p.book.name+' / '+sourceName(p)+' → '+p.name+'!'+p.range;
-            const row=element('div','',text);row.style.overflowWrap='anywhere';sample.append(row);
-          }
-        }
-        panel.status.textContent=active.length+t(' 张工作表，',' sheets, ')+jobs.length+t(' 个输出文件',' output files');
-        panel.action.disabled=!directory;
-      }catch(error){panel.status.textContent=String(error)}
+        previewJobs(panel,sample,jobs,directory,t);
+      }catch(error){panel.status.textContent=outputError(error)}
     });
     const target=input(t('保存文件夹','Destination folder'));target.readOnly=true;
     const choose=button(t('选择目录','Choose folder'),()=>services.folder(dir=>{
-      directory=dir;target.value=dir.path;panel.action.disabled=!jobs.length;if(!panel.panel.isConnected)panel.open();
+      directory=dir;target.title=target.value=dir.path;if(!panel.panel.isConnected)panel.open();
+      try{previewJobs(panel,sample,jobs,dir,t)}catch(error){panel.status.textContent=outputError(error)}
     }));
     add(source);mode.onchange=change;include.onchange=reset;first.oninput=reset;prefix.oninput=reset;
     panel.body.append(field(mode.ariaLabel!,mode),field(include.placeholder,include),list,books,rowField,fileField,
       show,sample,field(target.placeholder,target),choose);
     change();panel.open();
-  }})),...pageActions(tools,services,anchor,t)];
+  }})),...worksheetActions(tools,services,anchor,t)];
 }
 
-type PageSource={book:Source;tabs:{sheet:Fields;first:number;last:number}[];count:number};
-type PageRange=PageSource&{from:number;to:number};
-type Axes={rows:number[];columns:number[]};
-export async function inspectPages(book:Source,read:Read,t:Label):Promise<PageSource>{
-  const tabs:PageSource['tabs']=[];
-  let count=0;
-  for(const sheet of book.sheets){
-    if(sheet.hidden===true||['hidden','veryHidden'].includes(String(sheet.state)))continue;
-    const page=await read(book.id,{view:'print',sheet:sheet.id,page:1});
-    const n=Number(page.count);
-    if(!Number.isSafeInteger(n)||n<1)throw Error(t('无法取得页数','Page count unavailable')+' · '+sheet.name);
-    tabs.push({sheet,first:count+1,last:count+n});
-    count+=n;
-  }
-  if(!count)throw Error(t('没有可见页','No visible pages'));
-  return {book,tabs,count};
-}
-export async function pagePlan(inputs:PageRange[],split:number|undefined,prefix:string,read:Read,t:Label){
+type WorksheetRange={book:Source;from:number;to:number};
+const available=(book:Source,includeHidden:boolean)=>book.sheets.filter(sheet=>includeHidden||!isHidden(sheet));
+export function worksheetPlan(inputs:WorksheetRange[],split:number|undefined,prefix:string,includeHidden:boolean,t:Label):Job[]{
   if(split===undefined&&new Set(inputs.map(i=>i.book.id)).size<2)throw Error(t('请至少选择两个文件','Select at least two files'));
-  if(split!==undefined&&(!Number.isSafeInteger(split)||split<1||inputs.length!==1))throw Error(t('请检查固定页数','Check pages per file'));
-  const jobs:Job[]=[];
-  const filenames=new Set<string>();
-  let names=new Set<string>(),size=0;
-  for(const {book,tabs,count,from,to} of inputs){
-    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||from>to||to>count)
-      throw Error(t('请检查页码范围','Check page range')+' · '+book.name);
-    for(const {sheet,first,last} of tabs){
-      let start=Math.max(from,first);
-      while(start<=Math.min(last,to)){
-        if(!size){
-          jobs.push({file:'',parts:[],native:true});
-          names=new Set();
-        }
-        const job=jobs.at(-1)!;
-        const end=Math.min(last,to,split?start+split-size-1:Infinity);
-        const whole=start===first&&end===last;
-        for(let n=start;n<=end;n+=whole?last-first+1:1){
-          const page=n-first+1;
-          const name=uniqueTab(String(sheet.name)+(whole?'':' p'+page),names);
-          let axes:Axes|undefined;
-          if(!whole){
-            const data=await read(book.id,{view:'print',sheet:sheet.id,page});
-            const rows=records(data.rows).map(r=>Number(r.index)),columns=records(data.columns).map(r=>Number(r.index));
-            if(!rows.length||!columns.length||data.endNotes||[...rows,...columns].some(i=>!Number.isSafeInteger(i)||i<1))
-              throw Error(t('此页没有可复制的单元格','No cells to copy on page')+' · '+name);
-            axes={rows,columns};
-          }
-          job.parts.push({book,sheet,name,axes,start:1,output:1,height:0,width:0,range:String(n)+(whole&&end>n?'–'+end:'')});
-        }
-        size+=end-start+1;
-        if(size===split)size=0;
-        start=end+1;
-      }
-    }
+  if(split!==undefined&&(!Number.isSafeInteger(split)||split<1||inputs.length!==1))throw Error(t('请检查每个文件的工作表数','Check sheets per file'));
+  const selected:Selection[]=[];
+  const files=new Set<string>();
+  for(const {book,from,to} of inputs){
+    if(files.has(book.id))throw Error(t('来源文件重复','Duplicate workbook')+' · '+book.name);
+    files.add(book.id);
+    const sheets=available(book,includeHidden);
+    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||from>to||to>sheets.length)
+      throw Error(t('请检查工作表序号范围','Check worksheet range')+' · '+book.name);
+    for(const sheet of sheets.slice(from-1,to))selected.push({sheet,book});
   }
-  for(const job of jobs){
-    const base=split?prefix+job.parts[0]!.name:prefix.replace(/\.xlsx$/iu,'');
-    if(!base.trim()||/[\\/:*?"<>|\x00-\x1f]/u.test(base))throw Error(t('请检查文件名','Check file name'));
-    let name=base;
-    for(let i=2;filenames.has(name.toLowerCase());i++)name=base+' ('+i+')';
-    filenames.add(name.toLowerCase());
-    job.file=name+'.xlsx';
+  const size=split??selected.length;
+  const jobs:Job[]=[];
+  for(let i=0;i<selected.length;i+=size){
+    const group=selected.slice(i,i+size);
+    const filename=split?prefix+sourceName(group[0]!):prefix.replace(/\.xlsx$/iu,'');
+    const job=outputPlan('combine',group,1,filename,t)[0]!;
+    jobs.push({file:job.file,native:true,parts:job.parts});
   }
   return jobs;
 }
 
-// Print titles can be disjoint from the body. Copy each contiguous run once.
-function bands(axis:number[]){
-  const runs:{start:number;offset:number;length:number}[]=[];
-  for(const [i,n] of axis.entries()){
-    const prev=runs.at(-1);
-    if(prev&&prev.start+prev.length===n)prev.length++;
-    else runs.push({start:n,offset:i,length:1});
-  }
-  return runs;
-}
-function pageActions(tools:OfficeTools,services:Services,anchor:HTMLElement,t:Label){
+function worksheetActions(tools:OfficeTools,services:Services,anchor:HTMLElement,t:Label){
   return [true,false].map(split=>{
-    const label=split?t('按页拆分文档','Split by page'):t('按页合并文档','Merge by page');
+    const label=split?t('按整表拆分文档','Split document by worksheet'):t('按整表合并文档','Merge whole worksheets');
     return {label,run:()=>{
       const source=services.current();
-      const items:PageRange[]=[];
+      const items:WorksheetRange[]=[];
       const list=element('div','sheet-local-body'),preview=element('div','sheet-local-body');
-      const group=input(t('固定页数','Pages per file'),'1','number');group.min='1';
+      const group=input(t('每个文件的工作表数','Worksheets per file'),'1','number');group.min='1';
+      const include=input(t('包含隐藏工作表','Include hidden sheets'),'','checkbox');
       const filename=input(split?t('文件名前缀','File prefix'):t('输出名称','Output name'),split?'':stem(source.name)+'(1).xlsx');
       const dest=input(t('保存文件夹','Destination folder'));dest.readOnly=true;
-      let directory:PathListing|undefined,jobs:Job[]=[],version=0;
+      let directory:PathListing|undefined,jobs:Job[]=[];
       const panel=localPanel(tools,anchor,label,split?t('开始拆分','Split'):t('开始合并','Merge'),async()=>{
         try{await exportJobs(panel,services,directory,jobs,t)}
         finally{jobs=[]}
       },()=>!!directory&&!!jobs.length);
+      panel.panel.classList.add('sheet-book-output');
+      preview.classList.add('sheet-book-preview');
       const invalidate=()=>{
-        version++;jobs=[];panel.action.disabled=true;preview.replaceChildren();
+        jobs=[];panel.action.disabled=true;preview.replaceChildren();
         const count=items.reduce((sum,i)=>sum+Math.max(0,i.to-i.from+1),0);
         panel.status.textContent=!split&&items.length<2?t('请至少选择两个文件','Select at least two files'):
-          t('可见工作表共选中 ','Selected pages in visible sheets: ')+count+t(' 页','');
+          t('已选 ','Selected ')+count+t(' 张工作表，按整表复制。',' whole worksheets.');
       };
       const paint=()=>{
         invalidate();list.replaceChildren();
         for(const [i,item] of items.entries()){
-          const title=element('strong','',item.book.name+' · '+item.count+t(' 页',' pages'));
+          const sheets=available(item.book,include.checked);
+          const title=element('strong','',item.book.name+' · '+sheets.length+t(' 张工作表',' worksheets'));
           title.style.overflowWrap='anywhere';list.append(title);
+          const summary=element('div','muted',sheets.map((sheet,j)=>(j+1)+' '+sheet.name+
+            (isHidden(sheet)?t('（隐藏）',' (hidden)'):'')).join(' · '));
+          summary.style.overflowWrap='anywhere';list.append(summary);
           for(const key of ['from','to'] as const){
-            const ctrl=input(key==='from'?t('从第几页','From page'):t('到第几页','To page'),String(item[key]),'number');
-            ctrl.min='1';ctrl.max=String(item.count);ctrl.oninput=()=>{item[key]=Number(ctrl.value);invalidate()};
+            const ctrl=input(key==='from'?t('起始工作表序号','First worksheet'):t('结束工作表序号','Last worksheet'),String(item[key]),'number');
+            ctrl.min='1';ctrl.max=String(sheets.length);ctrl.oninput=()=>{item[key]=Number(ctrl.value);invalidate()};
             list.append(field(ctrl.placeholder,ctrl));
           }
           if(!split){
@@ -376,46 +361,31 @@ function pageActions(tools:OfficeTools,services:Services,anchor:HTMLElement,t:La
           }
         }
       };
-      const add=async(books:Source[])=>{
-        if(!panel.panel.isConnected)panel.open();
-        invalidate();panel.body.inert=true;
-        try{
-          for(const book of books)if(!items.some(i=>i.book.id===book.id)){
-            const result=await inspectPages(book,services.read,t);
-            items.push({...result,from:1,to:result.count});
-          }
-          paint();
-        }catch(e){paint();panel.status.textContent=String(e)}
-        finally{panel.body.inert=false}
+      const add=(books:Source[])=>{
+        for(const book of books)if(!items.some(i=>i.book.id===book.id))
+          items.push({book,from:1,to:available(book,include.checked).length});
+        paint();if(!panel.panel.isConnected)panel.open();
       };
       const show=button(t('预览结果','Preview'),()=>{
         invalidate();
-        const token=version;
-        void pagePlan(items,split?Number(group.value):undefined,filename.value,services.read,t).then(plan=>{
-          if(token!==version)return;
-          if(directory)outputPaths(plan,directory,t);
-          for(const job of plan){
-            preview.append(element('strong','',job.file));
-            for(const p of job.parts){
-              const row=element('div','',p.book.name+' · '+p.range+' → '+p.name);
-              row.style.overflowWrap='anywhere';preview.append(row);
-            }
-          }
-          if(plan.some(j=>j.parts.some(p=>p.axes)))preview.append(element('div','muted',
-            t('部分工作表按页分别导出可见值和格式。公式转为结果，图形等对象不随页复制。','Partial sheets export visible values and formats per page, without live formulas or objects.')));
-          jobs=plan;panel.action.disabled=!directory||!jobs.length;
-        }).catch(e=>{if(token===version)panel.status.textContent=String(e)});
+        try{
+          jobs=worksheetPlan(items,split?Number(group.value):undefined,filename.value,include.checked,t);
+          previewJobs(panel,preview,jobs,directory,t);
+        }catch(e){panel.status.textContent=outputError(e)}
       });
       const choose=button(t('选择目录','Choose folder'),()=>services.folder(dir=>{
-        directory=dir;dest.value=dir.path;
+        directory=dir;dest.title=dest.value=dir.path;
         if(!panel.panel.isConnected)panel.open();
-        try{outputPaths(jobs,dir,t);panel.action.disabled=!jobs.length}
-        catch(e){invalidate();panel.status.textContent=String(e)}
+        try{previewJobs(panel,preview,jobs,dir,t)}catch(e){panel.status.textContent=outputError(e)}
       }));
       group.oninput=filename.oninput=invalidate;
-      panel.body.append(list,split?field(group.placeholder,group):button(t('添加文件','Add files'),()=>services.add(items=>void add(items))),
+      include.onchange=()=>{
+        for(const item of items){item.from=1;item.to=available(item.book,include.checked).length}
+        paint();
+      };
+      panel.body.append(field(include.placeholder,include),list,split?field(group.placeholder,group):button(t('添加文件','Add files'),()=>services.add(add)),
         field(filename.placeholder,filename),show,preview,field(dest.placeholder,dest),choose);
-      panel.open();void add([source]);
+      add([source]);
     }};
   });
 }

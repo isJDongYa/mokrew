@@ -80,7 +80,7 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
         records.append(overview(content));
         return;
       }
-      if (content.section === 'object-image') return;
+      if (content.section === 'object-image' || content.section === 'thumbnail') return;
       start = content.offset;
       pageSize = content.pageSize;
       status.textContent = content.total ? '' : local(['没有匹配的记录', 'No matching records']);

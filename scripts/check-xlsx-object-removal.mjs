@@ -142,7 +142,16 @@ function attachmentFile(count=1){
   const s=blank('attachments.xlsx',options);
   s.apply(attachment('B7','First.txt'));
   if(count>1)s.apply(attachment('C14','Second.txt'));
-  const bytes=s.serialize();s.close();return bytes;
+  const parts=unzipSync(s.serialize());s.close();
+  // Keep the historical two-image-edge fixture for deletion compatibility.
+  // New attachments reference the icon from DrawingML only.
+  let index=0;
+  replaceXml(parts,sheetXml,xml=>xml.replace(/<objectPr /gu,()=>'<objectPr r:id="rIdImage'+(index++||'')+'" '));
+  assert.equal(index,count);
+  const images=Buffer.from(parts['xl/drawings/_rels/drawing1.xml.rels']).toString().match(/<Relationship Id="rIdImage[^>]+\/>/gu);
+  assert.equal(images.length,count);
+  replaceXml(parts,sheetRels,xml=>xml.replace('</Relationships>',images.join('')+'</Relationships>'));
+  return zipSync(parts);
 }
 function replaceXml(parts,name,replace){
   const xml=Buffer.from(parts[name]).toString(),next=replace(xml);

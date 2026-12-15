@@ -39,6 +39,7 @@ export type WorkbookDataSourceRecord = {
   part: string; title: string; sheet?: string; reference?: string; dataType?: string; value?: string; target?: string;
   connection?: string; credentials?: string; signOn?: string; cacheState?: 'saved' | 'unavailable'; refresh?: { onLoad: boolean; background: boolean; disabled: boolean };
   detail?: string[]; rows?: number; columns?: number; bytes?: number; xml?: string;
+  valueType?: 'b' | 'n' | 'e' | 's'; dependencies?: { sheetId:string; reference:string }[];
 };
 export type WorkbookCompatibilityLexical = { kind: 'date-storage' | 'calculation-reference' | 'file-sharing' | 'dynamic-filter' | 'pivot-area' | 'text-source';
   part: string; title: string; sheet?: string; reference?: string; details: { key:string; value:string }[] };
@@ -51,7 +52,8 @@ export type WorkbookPackageView = WorkbookPackageOverview |
   WorkbookPackagePage<'signatures', WorkbookSignature> |
   WorkbookPackagePage<'resources', WorkbookCompatibilityResource> |
   WorkbookPackagePage<'objects', WorkbookEmbeddedObject> | WorkbookPackagePage<'unreferenced', WorkbookUnreferencedPart> |
-  WorkbookPackagePage<'extensions', WorkbookAuthoredExtension> | WorkbookPackagePage<'data-sources', WorkbookDataSourceRecord> | WorkbookPackagePage<'compatibility-lexicals', WorkbookCompatibilityLexical> | WorkbookEmbeddedImage;
+  WorkbookPackagePage<'extensions', WorkbookAuthoredExtension> | WorkbookPackagePage<'data-sources', WorkbookDataSourceRecord> | WorkbookPackagePage<'compatibility-lexicals', WorkbookCompatibilityLexical> | WorkbookEmbeddedImage |
+  (Omit<WorkbookEmbeddedImage,'section'> & {section:'thumbnail'});
 
 export type WorkbookSourceSpan = { id: string; start: number; end: number; line: number; column: number };
 export type WorkbookSourceBranch = { requires: { prefix: string; namespace?: string }[]; supported: boolean };

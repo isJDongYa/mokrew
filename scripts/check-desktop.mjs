@@ -287,7 +287,9 @@ try {
       dispatchFill: ['./check-xlsx-fill-series-desktop.mjs', 'dispatchFillFixtures', 'checkDispatchFill'],
       fillSeries: ['./check-xlsx-fill-series-desktop.mjs', 'xlsxFillSeriesFixtures', 'checkXlsxFillSeries'],
       sheetReview: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewFixtures', 'checkXlsxReview'],
-      noteLayout: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewFixtures', 'checkXlsxNoteLayout'],
+      reviewMarker: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewMarkerFixtures', 'checkXlsxReviewMarker'],
+      reviewRibbon: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewRibbonFixtures', 'checkXlsxReviewRibbon'],
+      noteLayout: ['./check-xlsx-review-desktop.mjs', 'xlsxNoteLayoutFixtures', 'checkXlsxNoteLayout'],
       pivotFormulas: ['./check-xlsx-pivot-formulas-desktop.mjs', 'pivotFormulaFixtures', 'checkXlsxPivotFormulas'],
       sourceAttributes: ['./check-xlsx-source-attributes-desktop.mjs', 'xlsxSourceAttributeFixtures', 'checkXlsxSourceAttributes'],
       sourceElements: ['./check-xlsx-source-elements-desktop.mjs', 'xlsxSourceElementFixtures', 'checkXlsxSourceElements'],
@@ -313,6 +315,7 @@ try {
       authoredExtensions: ['./check-xlsx-authored-extensions-desktop.mjs', 'xlsxAuthoredExtensionFixtures', 'checkXlsxAuthoredExtensions'],
       pivotLinked: ['./check-xlsx-pivot-linked-desktop.mjs', 'pivotLinkedFixtures', 'checkXlsxPivotLinked'],
       cutRange: ['./check-xlsx-cut-range-desktop.mjs', 'xlsxCutRangeFixtures', 'checkXlsxCutRange'],
+      dataTypeIcons: ['./check-xlsx-data-icons-desktop.mjs', 'xlsxDataIconFixtures', 'checkXlsxDataIcons'],
       dynamicArrays: ['./check-xlsx-dynamic-arrays-desktop.mjs', 'xlsxDynamicArraysFixtures', 'checkXlsxDynamicArrays'],
       spillInterop: ['./check-xlsx-spill-interop-desktop.mjs', 'xlsxSpillInteropFixtures', 'checkXlsxSpillInterop'],
       externalData: ['./check-xlsx-external-data-desktop.mjs', 'xlsxExternalDataFixtures', 'checkXlsxExternalData'],
@@ -344,6 +347,8 @@ try {
       solver: ['./check-xlsx-solver-desktop.mjs', 'xlsxSolverFixtures', 'checkXlsxSolver'],
       pivotRevision: ['./check-xlsx-pivot-revision-desktop.mjs', 'xlsxPivotRevisionFixtures', 'checkXlsxPivotRevision'],
       pivotDateGroups: ['./check-xlsx-pivot-date-groups-desktop.mjs', 'xlsxPivotDateGroupFixtures', 'checkXlsxPivotDateGroups'],
+      slicerExchange: ['./check-xlsx-slicer-exchange-desktop.mjs', 'slicerExchangeFixtures', 'checkSlicerExchange'],
+      slicerChoices: ['./check-xlsx-slicer-choices-desktop.mjs', 'slicerChoicesFixtures', 'checkSlicerChoices'],
       pivotSlicerInsert: ['./check-xlsx-pivot-slicer-insertion-desktop.mjs', 'xlsxPivotSlicerInsertionFixtures', 'checkXlsxPivotSlicerInsertion'],
       pivotSlicerFilter: ['./check-xlsx-pivot-slicer-filter-desktop.mjs', 'xlsxPivotSlicerFilterFixtures', 'checkXlsxPivotSlicerFilter'],
       pivotTimeline: ['./check-xlsx-pivot-timeline-desktop.mjs', 'xlsxPivotTimelineFixtures', 'checkXlsxPivotTimeline'],
@@ -389,8 +394,15 @@ try {
       assert.ok(Object.hasOwn(modules, scenario), 'Unknown XLSX desktop scenario: ' + scenario);
       const [path, fixtureExport, checkExport] = modules[scenario];
       const module = await import(path);
-      for (const name of module[fixtureExport]) {
-        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'xlsx', name), join(project, name));
+      for (const fixture of module[fixtureExport]) {
+        // A generated fixture belongs to the disposable project only.
+        if (typeof fixture.create === 'function') {
+          await fixture.create(join(project, fixture.name));
+          continue;
+        }
+        // Mutating scenarios can request separate workbooks from the same original.
+        const {source,name}=typeof fixture==='string'?{source:fixture,name:fixture}:fixture;
+        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'xlsx', source), join(project, name));
       }
       xlsxScenarios.push(module[checkExport]);
     }

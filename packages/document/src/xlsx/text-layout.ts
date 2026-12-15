@@ -22,16 +22,27 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const whiteSpace = /^[\t \u3000]+$/u;
 const lineBreak = /\r\n?|\n/gu;
 
+// Share the fallback order between the native column metrics and browser
+// canvas so that a Chinese serif font doesn't fall through to Arial on macOS.
+function sheetFontAlternates(family: string): readonly string[] {
+  switch (family.toLowerCase()) {
+    case 'calibri': return ['Carlito'];
+    case 'carlito': return ['Calibri'];
+    case '宋体': return ['SimSun', 'Songti SC', 'STSong'];
+    case 'simsun': return ['宋体', 'Songti SC', 'STSong'];
+    default: return [];
+  }
+}
+
 export function sheetTextFamily(family = 'Calibri') {
-  const alias = { calibri: 'Carlito', carlito: 'Calibri' }[family.toLowerCase() as 'calibri' | 'carlito'];
-  const names = [family, alias, 'Arial', 'Liberation Sans'].filter((name): name is string => !!name);
+  const names = [family, ...sheetFontAlternates(family), 'Arial', 'Liberation Sans'];
   return Array.from(new Set(names), name => JSON.stringify(name)).join(', ') + ', sans-serif';
 }
 
 // Resolve for this measurement only. Keep the requested family on the
 // document so a machine with the original font can lay it out again.
 export function resolveSheetFont(requested:string, has:(name:string)=>boolean, fallback:readonly string[]=['Arial','Liberation Sans','DejaVu Sans']) {
-  const candidates=[requested,...(requested.toLowerCase()==='calibri'?['Carlito']:[]),...fallback];
+  const candidates=[requested,...sheetFontAlternates(requested),...fallback];
   const family=candidates.find(has)??'sans-serif';
   return Object.freeze({requested,family,substituted:family!==requested});
 }

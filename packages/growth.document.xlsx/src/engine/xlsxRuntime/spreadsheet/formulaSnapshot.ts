@@ -72,14 +72,14 @@ function display(value:Value):string {
 
 // Never create a trial transaction. Arguments are evaluated against the committed snapshot.
 export function previewFormula(snapshot:Result, sheet:string, cell:string, formula:string, args:string[]) {
-  const evaluate = (expression:string) => {
+  const evaluate = (expression:string,asCell=false) => {
     try {
-      const {value,pending} = snapshot.previewAt(sheet,cell,expression) as {value:Value; pending?:Reason};
+      const {value,pending} = snapshot.previewAt(sheet,cell,expression,asCell) as {value:Value; pending?:Reason};
       if (pending) return {pending:pending.name ?? pending.code,volatile:pending.volatile===true};
       return {value:display(value),error:value.code};
     } catch (failure) {
       return {invalid:true, message:failure instanceof Error?failure.message:String(failure)};
     }
   };
-  return {args:args.map(arg=>arg.trim()?evaluate(arg):{}),result:evaluate(formula)};
+  return {args:args.map(arg=>arg.trim()?evaluate(arg):{}),result:evaluate(formula,true)};
 }

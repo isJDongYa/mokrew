@@ -2,6 +2,7 @@
 import { childOoxmlElements,findOoxmlElements,firstOoxmlElement,ooxmlElement,ooxmlName,setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree,writeXlsxPartTree } from '../opc/partTrees.js';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
+import { assertPivotWrites, pivotLocked } from '../ast/protectionView.js';
 import { formatXlsxCellReference,MAX_XLSX_ROW,parseXlsxCellRangeReference } from './cellReference.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { evaluateNumericAggregate } from './formulaCalculation.js';
@@ -235,7 +236,7 @@ function updateLinkedChart(entries,chart,worksheet,range,firstDataColumn,rows,fi
 export function writePivotRows(entries,ast,table,selected,toggle) {
     const catalog=ast.workbook.advancedData,cache=pivotGroupCache(catalog,table);
     const sheet=[...ast.worksheets.values()].find(sheet=>sheet.partPath===table.sourcePart);
-    if (!sheet || sheet.protection?.sheet || sheet.opaqueSource || !canRebuildPivotRows(table,cache))
+    if (!sheet || pivotLocked(sheet.protection) || sheet.opaqueSource || !canRebuildPivotRows(table,cache))
         throw new Error('This PivotTable layout cannot be safely updated.');
     const rows=reportRows(table,cache,selected,toggle);
     const range=parseXlsxCellRangeReference(table.location.reference);
@@ -275,6 +276,7 @@ export function writePivotRows(entries,ast,table,selected,toggle) {
             writes.push({cell,content,...(styleIndex===undefined && !reset ? {} : {styleIndex:styleIndex??0})});
         }
     }
+    assertPivotWrites(ast,sheet,writes);
     writeHierarchy(entries,table,range,end,rows,selected,toggle);
     applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
     if (selected || table.fields.some(field=>field.items.some(item=>item.hidden))) for (const chart of catalog.pivotLinks?.charts??[]) {

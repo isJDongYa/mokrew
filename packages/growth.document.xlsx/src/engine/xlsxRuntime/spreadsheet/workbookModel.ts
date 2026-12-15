@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookModel.mjs
+import { readCalculationFeatures } from './calculationFeatures.js';
+import { readXlsxFormulaSpace } from './formula.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -39,17 +41,19 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
     const properties = childOoxmlElements(root, inspection.profile.spreadsheetml, 'calcPr');
     if (properties.length > 1) throw new Error('Duplicate XLSX calcPr element');
     const calculation = parseCalculationProperties(properties[0]);
+    const calculationFeatures = readCalculationFeatures(root);
     const calculationChain = parseCalculationChain(readXmlPart, inspection, sheets);
     const security = parseWorkbookSecurity(root, inspection.profile.spreadsheetml);
     const resources = parseXlsxWorkbookResourceCatalog(entries, inspection, root, sheets);
     const smartTagProperties = parseXlsxSmartTagProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagPr'));
     const smartTagTypes = parseXlsxSmartTagTypes(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagTypes'), inspection.profile.spreadsheetml);
-    const extensions = inspectXlsxExtensions(entries);
     const advancedData = parseXlsxAdvancedDataCatalog(entries, inspection);
+    const extensions = inspectXlsxExtensions(entries, inspection, sheets, advancedData);
     const revisionHistory = parseXlsxWorkbookRevisionHistory(entries, inspection);
     return Object.freeze({
         partPath: inspection.parts.workbook,
         conformance: inspection.profile.conformance,
+        ...(inspection.wpsCellImages ? {wpsCellImages:inspection.wpsCellImages} : {}),
         identity: inspection.identity,
         documentProperties: inspection.documentProperties,
         ...workbookState(root, inspection.profile.spreadsheetml),
@@ -63,10 +67,12 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
         sheets: Object.freeze(sheets),
         definedNames: Object.freeze(definedNames),
         calculation,
+        ...(calculationFeatures && { calculationFeatures }),
         ...(calculationChain ? { calculationChain } : {}),
         security,
         externalReferences: resources.externalReferences,
         connections: resources.connections,
+        ...(resources.volatileDependencies ? {volatileDependencies: resources.volatileDependencies} : {}),
         localCubes: resources.localCubes,
         pivotCaches: resources.pivotCaches,
         webPublishObjects: resources.webPublishObjects,
@@ -445,11 +451,13 @@ function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
         if (identities.has(identity))
             throw new Error(`Duplicate XLSX defined name in one scope: ${name}`);
         identities.add(identity);
+        const xmlSpace = readXlsxFormulaSpace(element);
         return Object.freeze({
             id: `workbook:defined-name:${encodeURIComponent(identityScope)}:${encodeURIComponent(name)}`,
             name,
             scope,
             formula: elementText(element),
+            ...(xmlSpace !== undefined && { xmlSpace }),
             ...(getOoxmlAttribute(element, undefined, 'comment')!==undefined &&
                 {comment:getOoxmlAttribute(element,undefined,'comment')}),
             hidden: parseBooleanAttribute(element, 'hidden', false),

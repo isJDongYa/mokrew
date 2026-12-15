@@ -2,7 +2,8 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaMetadata.mjs
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -11,18 +12,22 @@ import { ensureXlsxMetadataPart } from './metadataPackage.js';
 export const XLSX_DYNAMIC_ARRAY_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray';
 export const XLSX_DYNAMIC_ARRAY_METADATA_NAME = 'XLDAPR';
 export const XLSX_DYNAMIC_ARRAY_EXTENSION_URI = '{BDBB8CDC-FA1E-496E-A857-3C3F30C029C3}';
+// WPS 12.1.29182 compares the XLDAPR GUID case-sensitively. Accept
+// either spelling on input. Emit its lower-case spelling on authored records.
+const dynamicArrayUri = XLSX_DYNAMIC_ARRAY_EXTENSION_URI.toLowerCase();
+
 /** Resolves the Microsoft XLDAPR metadata indirection used by modern spill formulas. */
 export function parseXlsxDynamicArrayMetadata(entries, partPath, spreadsheetNamespace, indexBase = 1) {
     if (!partPath)
         return new Map();
-    const document = readXlsxPartTree(entries, partPath);
+    const document = processMarkupCompatibility(readXlsxPartTree(entries, partPath), SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== spreadsheetNamespace || root.name.localName !== 'metadata') {
         throw new Error(`XLSX metadata root is invalid: ${partPath}`);
     }
     const metadataTypes = firstOoxmlElement(root, spreadsheetNamespace, 'metadataTypes');
     const cellMetadata = firstOoxmlElement(root, spreadsheetNamespace, 'cellMetadata');
-    if (!metadataTypes || !cellMetadata)
+    if (!metadataTypes)
         return new Map();
     const types = childOoxmlElements(metadataTypes, spreadsheetNamespace, 'metadataType');
     assertDeclaredCount(metadataTypes, types.length, 'metadataTypes');
@@ -41,6 +46,7 @@ export function parseXlsxDynamicArrayMetadata(entries, partPath, spreadsheetName
     const futureBlocks = childOoxmlElements(futureSections[0], spreadsheetNamespace, 'bk');
     assertDeclaredCount(futureSections[0], futureBlocks.length, 'XLDAPR futureMetadata');
     const futureRecords = futureBlocks.map((block, index) => parseDynamicArrayRecord(block, index, spreadsheetNamespace));
+    if (!cellMetadata) return new Map();
     const blocks = childOoxmlElements(cellMetadata, spreadsheetNamespace, 'bk');
     assertDeclaredCount(cellMetadata, blocks.length, 'cellMetadata');
     const result = new Map();
@@ -61,6 +67,7 @@ export function parseXlsxDynamicArrayMetadata(entries, partPath, spreadsheetName
                 cellMetadataIndex,
                 metadataTypeIndex: typeIndex,
                 futureMetadataIndex,
+                sourceUri: dynamic.sourceUri,
                 collapsed: dynamic.collapsed,
             }));
         }
@@ -71,8 +78,11 @@ export function ensureXlsxDynamicArrayMetadata(entries, inspection) {
     const indexBase = parseXlsxMetadataModel(entries)?.indexBase ?? (inspection.profile.conformance === 'strict' ? 0 : 1);
     const existing = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, indexBase);
     const reusable = [...existing.values()][0];
-    if (reusable)
+    if (reusable) {
+        if (needsXlsxDynamicUriEdit(reusable))
+            writeXlsxDynamicArrayUris(entries, inspection.profile.spreadsheetml, [reusable]);
         return reusable;
+    }
     const partPath = ensureXlsxMetadataPart(entries, inspection, 'formulas', 'rFormulaMetadata');
     const document = readXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
@@ -109,7 +119,8 @@ export function ensureXlsxDynamicArrayMetadata(entries, inspection) {
         insertBeforeKinds(root, futureSection, inspection.profile.spreadsheetml, new Set(['cellMetadata', 'valueMetadata', 'extLst']));
     }
     let futureBlocks = childOoxmlElements(futureSection, inspection.profile.spreadsheetml, 'bk');
-    let futureMetadataIndex = futureBlocks.findIndex((block) => findOoxmlElements(block, XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties').some((properties) => optionalBooleanAttribute(properties, 'fDynamic') === true));
+    let futureMetadataIndex = futureBlocks.findIndex((block, index) =>
+        parseDynamicArrayRecord(block, index, inspection.profile.spreadsheetml).enabled);
     if (futureMetadataIndex < 0) {
         futureSection.children.push(dynamicFutureBlock(root.name.prefix, inspection.profile.spreadsheetml));
         futureMetadataIndex = futureBlocks.length;
@@ -178,24 +189,76 @@ export function cleanupUnusedXlsxDynamicArrayMetadata(entries, inspection) {
     }, xlsxPartDrafts(entries));
     return true;
 }
+function unexpectedDynamicContent(element, attributes) {
+    return element.attributes.some(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.xmlns &&
+        (name.namespaceUri || !attributes.includes(name.localName))) ||
+        element.children.some(n => (n.kind === 'text' || n.kind === 'cdata') && n.value.trim());
+}
 function parseDynamicArrayRecord(block, index, spreadsheetNamespace) {
-    const extensionList = firstOoxmlElement(block, spreadsheetNamespace, 'extLst');
+    const lists = childOoxmlElements(block, spreadsheetNamespace, 'extLst');
+    if (lists.length > 1) throw new Error('Duplicate XLSX XLDAPR extLst');
+    const [extensionList] = lists;
     if (!extensionList)
         throw new Error(`XLSX XLDAPR metadata block ${index} is missing extLst`);
     const matching = childOoxmlElements(extensionList, spreadsheetNamespace, 'ext')
-        .filter((extension) => (getOoxmlAttribute(extension, undefined, 'uri') ?? '').toUpperCase()
-        === XLSX_DYNAMIC_ARRAY_EXTENSION_URI);
+        .filter(extension => {
+            const expected = getOoxmlAttribute(extension, '', 'uri')?.toUpperCase() === XLSX_DYNAMIC_ARRAY_EXTENSION_URI;
+            if (!expected && childOoxmlElements(extension, XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties').length)
+                throw new Error('Invalid XLSX XLDAPR extension URI');
+            return expected;
+        });
     if (matching.length !== 1)
         throw new Error(`XLSX XLDAPR metadata block ${index} must contain one dynamic-array extension`);
     const properties = childOoxmlElements(matching[0], XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties');
     if (properties.length !== 1)
         throw new Error(`XLSX XLDAPR metadata block ${index} must contain dynamicArrayProperties`);
-    const enabled = optionalBooleanAttribute(properties[0], 'fDynamic') ?? false;
+    const [element] = properties;
+    const extensions = childOoxmlElements(element);
+    if (childOoxmlElements(matching[0]).length !== 1 ||
+        unexpectedDynamicContent(element, ['fDynamic', 'fCollapsed']) ||
+        extensions.length > 1 || extensions.some(list => list.name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE ||
+            list.name.localName !== 'extLst' || unexpectedDynamicContent(list, []) ||
+            childOoxmlElements(list).some(ext => ext.name.namespaceUri !== spreadsheetNamespace ||
+                ext.name.localName !== 'ext' || unexpectedDynamicContent(ext, ['uri']) ||
+                childOoxmlElements(ext).length !== 1)))
+        throw new Error('Invalid XLSX XLDAPR dynamicArrayProperties content');
+    const enabled = optionalBooleanAttribute(element, 'fDynamic') ?? false;
     const collapsed = optionalBooleanAttribute(properties[0], 'fCollapsed') ?? false;
     if (collapsed)
         throw new Error('XLSX dynamic-array fCollapsed must be false');
-    return Object.freeze({ enabled, collapsed });
+    return Object.freeze({ enabled, collapsed, sourceUri: getOoxmlAttribute(matching[0], undefined, 'uri') });
 }
+export function needsXlsxDynamicUriEdit(metadata) {
+    return metadata?.sourceUri !== undefined && metadata.sourceUri !== dynamicArrayUri;
+}
+
+// Limit changes to the specific XLDAPR blocks used by edited anchors. In
+// particular, leave extension payloads in foreign namespaces alone.
+export function writeXlsxDynamicArrayUris(entries, namespace, records) {
+    if (!records.length) return;
+    const path = records[0].partPath;
+    if (!entries.has(path)) return; // a later edit removed the last array
+    const document = readXlsxPartTree(entries, path);
+    const root = document.children.find(node => node.kind === 'element');
+    const future = childOoxmlElements(root, namespace, 'futureMetadata')
+        .find(element => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
+    if (!future) return;
+    const blocks = childOoxmlElements(future, namespace, 'bk');
+    let changed = false;
+    for (const index of new Set(records.map(record => record.futureMetadataIndex))) {
+        const list = blocks[index] && firstOoxmlElement(blocks[index], namespace, 'extLst');
+        if (!list) continue;
+        for (const ext of childOoxmlElements(list, namespace, 'ext')) {
+            const uri = getOoxmlAttribute(ext, undefined, 'uri');
+            if (uri === dynamicArrayUri || uri?.toLowerCase() !== dynamicArrayUri
+                || !firstOoxmlElement(ext, XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties')) continue;
+            setOoxmlAttribute(ext, ooxmlName('', 'uri', ''), dynamicArrayUri);
+            changed = true;
+        }
+    }
+    if (changed) writeXlsxPartTree(entries, path, document);
+}
+
 function isDynamicOnlyMetadata(root, namespaceUri) {
     const direct = childOoxmlElements(root);
     if (direct.length !== 3 || direct.some(({ name }) => name.namespaceUri !== namespaceUri))
@@ -225,6 +288,7 @@ function isDynamicOnlyMetadata(root, namespaceUri) {
             return true;
         const properties = childOoxmlElements(extensions[0]);
         return properties.length !== 1
+            || childOoxmlElements(properties[0]).length !== 0
             || properties[0].name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE
             || properties[0].name.localName !== 'dynamicArrayProperties';
     }))
@@ -252,7 +316,7 @@ function dynamicFutureBlock(prefix, namespaceUri) {
     return ooxmlElement(ooxmlName(prefix, 'bk', namespaceUri), [], [
         ooxmlElement(ooxmlName(prefix, 'extLst', namespaceUri), [], [
             ooxmlElement(ooxmlName(prefix, 'ext', namespaceUri), [
-                { name: ooxmlName('', 'uri', ''), value: XLSX_DYNAMIC_ARRAY_EXTENSION_URI },
+                { name: ooxmlName('', 'uri', ''), value: dynamicArrayUri },
             ], [
                 ooxmlElement(ooxmlName('xda', 'dynamicArrayProperties', XLSX_DYNAMIC_ARRAY_NAMESPACE), [
                     { name: ooxmlName('', 'fDynamic', ''), value: '1' },
@@ -301,7 +365,7 @@ function unsignedInteger(raw, label) {
     return value;
 }
 function optionalBooleanAttribute(element, name) {
-    const raw = getOoxmlAttribute(element, undefined, name);
+    const raw = getOoxmlAttribute(element, '', name)?.trim();
     if (raw === undefined)
         return undefined;
     if (raw === '1' || raw === 'true')

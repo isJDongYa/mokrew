@@ -10,6 +10,7 @@ import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { compilePivotExpression } from '../ast/pivotExpression.js';
 import { pivotCalculations } from '../ast/pivotMetadataView.js';
+import { assertPivotWrites, pivotLocked } from '../ast/protectionView.js';
 import { inspectXlsxPackage } from './package.js';
 
 const content='application/vnd.openxmlformats-officedocument.spreadsheetml.';
@@ -175,6 +176,41 @@ function nativeChildren(parent,children) {
   return children.map(rebase);
 }
 
+function writePivotControlRefresh(entries,updates) {
+  for(const {control,selection,bounds,ordinals} of updates) {
+    const {document,root}=sourceTree(entries,control.partPath);
+    const ns=root.name.namespaceUri;
+    const child=(parent,local)=>firstOoxmlElement(parent,ns,local);
+    const attr=local=>ooxmlName('',local,'');
+    if(bounds) {
+      if(control.bounds.start===bounds.start&&control.bounds.end===bounds.end)continue;
+      const node=child(child(root,'state'),'bounds');
+      if(!node)throw new Error('时间线缺少日期边界。');
+      setOoxmlAttribute(node,attr('startDate'),bounds.start);
+      setOoxmlAttribute(node,attr('endDate'),bounds.end);
+    }else{
+      if(ordinals.length===control.items.length&&ordinals.every((old,i)=>old===i))continue;
+      const list=child(child(child(root,'data'),'tabular'),'items');
+      const previous=childOoxmlElements(list,ns,'i');
+      const oldByIndex=new Map(previous.map(item=>[Number(getOoxmlAttribute(item,'','x')),item]));
+      const position=new Map(ordinals.map((index,i)=>[index,i]));
+      const order=[...previous.map(item=>position.get(Number(getOoxmlAttribute(item,'','x')))).filter(i=>i!==undefined),
+        ...ordinals.flatMap((old,i)=>old<0?[i]:[])];
+      if(order.length!==ordinals.length||new Set(order).size!==order.length)
+        throw new Error('切片器与透视缓存的成员不一致。');
+      const members=order.map(index=>{
+        const item=oldByIndex.get(ordinals[index])??ooxmlElement(ooxmlName(list.name.prefix,'i',ns));
+        setOoxmlAttribute(item,attr('x'),String(index));
+        setOoxmlAttribute(item,attr('s'),selection.has(index)?'1':'0');
+        return item;
+      });
+      setOoxmlAttribute(list,attr('count'),String(members.length));
+      list.children=[...members,...list.children.filter(item=>!previous.includes(item))];
+    }
+    writeXlsxPartTree(entries,control.partPath,document);
+  }
+}
+
 export function applyXlsxPivotRevisionParts(entries,revision) {
   const {profile}=inspectXlsxPackage(entries);
   const {spreadsheetml:ns,relationshipAttributes:relations}=profile;
@@ -204,6 +240,8 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
         node.kind!=='element'||node.name.namespaceUri!==ns||!keys.has(node.name.localName))];
     }
     setOoxmlAttribute(cacheRoot,attr('recordCount'),String(first.records.length));
+    setOoxmlAttribute(cacheRoot,attr('invalid'),undefined);
+    if(revision.controlUpdates)writePivotControlRefresh(entries,revision.controlUpdates);
     writeXlsxPartTree(entries, cache.partPath, cacheFile);
     writeXlsxTemplatePart(entries,cache.records.partPath,cacheRecords(first,ns));
 
@@ -235,10 +273,15 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     const plannedLocation=firstOoxmlElement(replacement,ns,'location');
     plannedLocation.attributes.push(...originalLocation.attributes.filter(attribute=>
       !['ref','firstHeaderRow','firstDataRow','firstDataCol'].includes(attribute.name.localName)));
+    if(!plan.writePresentation&&plan.baseItem!==undefined&&plan.baseItem!==plan.table.dataFields[0].baseItem)
+      setOoxmlAttribute(plannedMeasure,attr('baseItem'),String(plan.baseItem));
     const settings=plan.writePresentation?plan.presentation:undefined;
     if(settings) {
       const set=(node,key,value)=>setOoxmlAttribute(node,attr(key),value==null?undefined:typeof value==='boolean'?String(Number(value)):String(value));
       const row=plannedFields[plan.rowField];
+      const setSort=(field,sort)=>set(field,'sortType',sort==='manual'?undefined:sort);
+      setSort(row,settings.rowSort);
+      if(plan.columnField!==null)setSort(plannedFields[plan.columnField],settings.columnSort);
       for(const [key,attrName] of [['rowGrandTotals','rowGrandTotals'],['columnGrandTotals','colGrandTotals'],['showHeaders','showHeaders'],['showDrill','showDrill']]){
         if(typeof settings[key]==='boolean')set(root,attrName,settings[key]);
       }
@@ -255,7 +298,7 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
       const needsBase=['difference','percent','percentDiff','runTotal'].includes(settings.showDataAs);
       set(plannedMeasure,'showDataAs',settings.showDataAs);
       set(plannedMeasure,'baseField',needsBase?settings.baseField:undefined);
-      set(plannedMeasure,'baseItem',needsBase&&settings.showDataAs!=='runTotal'?settings.baseItem:undefined);
+      set(plannedMeasure,'baseItem',plan.baseItem);
       set(plannedMeasure,'numFmtId',settings.numberFormatId);
       if(settings.filter!==null||plan.table.pageFields.length) {
         set(plannedLocation,'rowPageCount',settings.filter===null?undefined:1);
@@ -299,7 +342,7 @@ export function applyXlsxPivotOptions(entries,ast,edit){
   const sheet=ast.worksheets.get(edit.sheetId);
   const catalog=ast.workbook.advancedData;
   const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
-  if(!table||sheet.protection?.sheet)throw new Error('无法编辑当前透视表');
+  if(!table||pivotLocked(sheet.protection))throw new Error('无法编辑当前透视表');
   const {document,root}=sourceTree(entries,table.partPath);
   const ns=root.name.namespaceUri;
   const set=(node,k,v)=>setOoxmlAttribute(node,ooxmlName('',k,''),typeof v==='boolean'?String(Number(v)):v);
@@ -316,6 +359,7 @@ export function applyXlsxPivotOptions(entries,ast,edit){
       writes.push({cell:formatXlsxCellReference({row,column}),content:{kind:'blank'}});
     if(table.pageFields.length&&start.row>1)for(const column of [start.column,start.column+1])
       writes.push({cell:formatXlsxCellReference({row:start.row-1,column}),content:{kind:'blank'}});
+    assertPivotWrites(ast,sheet,writes);
     applyXlsxNativeReportCellWrites(entries,{sheetId:edit.sheetId,writes});
     invalidateXlsxCalculationChain(entries);
     if(edit.remove){
@@ -353,7 +397,7 @@ export function applyXlsxPivotCalculation(entries,ast,edit){
   const sheet=ast.worksheets.get(edit.sheetId);
   const catalog=ast.workbook.advancedData;
   const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
-  if(!table||sheet.protection?.sheet||sheet.opaqueSource)throw new Error('无法编辑当前透视表。');
+  if(!table||pivotLocked(sheet.protection)||sheet.opaqueSource)throw new Error('无法编辑当前透视表。');
   const cache=catalog.pivotCacheDefinitions.find(c=>c.cacheId===table.cacheId&&(!table.cachePartPath||table.cachePartPath===c.partPath));
   const state=pivotCalculations(catalog,table,cache);
   if(!state.available)throw new Error(state.reason);
@@ -365,12 +409,16 @@ export function applyXlsxPivotCalculation(entries,ast,edit){
   const row=table.rowAxis.fields[0],column=table.columnAxis.fields[0],measure=table.dataFields[0];
   const {start,end}=parseXlsxCellRangeReference(table.location.reference);
   const top=start.row+table.location.firstDataRow,left=start.column+table.location.firstDataColumn;
+  // A missing cache value is an ordinary group. Keep it distinct from the
+  // grand-total marker and from user text such as "(blank)" or "null".
+  const empty=Symbol('blank pivot member');
+  const memberName=value=>value===null?empty:String(value);
   const members=(axis,field)=>axis.items.map(entry=>{
     if(entry.kind==='grand')return null;
     const idx=table.fields[field].items[entry.indexes[0]].cacheIndex;
     const value=cache.fields[field].sharedItems[idx];
-    if(entry.kind!=='data'||value==null||typeof value==='object')throw new Error('不能覆盖包含小计、空项或错误的报表。');
-    return String(value);
+    if(entry.kind!=='data'||value===undefined||value!==null&&typeof value==='object')throw new Error('不能覆盖包含小计或错误的报表。');
+    return memberName(value);
   });
   const rows=members(table.rowAxis,row),cols=column===undefined?[null]:members(table.columnAxis,column);
   if(left!==start.column+1||rows.length!==end.row-top+1||cols.length!==end.column-left+1||
@@ -401,16 +449,16 @@ export function applyXlsxPivotCalculation(entries,ast,edit){
     available.push(entry.name);
     return {...entry,program};
   });
-  const measures=compile(fields,fieldNames),calculated=compile(items,itemNames.slice(),names[row]);
+  const measures=compile(fields,fieldNames),calculated=compile(items,itemNames.filter(item=>item!==empty),names[row]);
   const measureName=mode==='field'?name:names[measure.field];
   const operands=new Set([measureName,...measures.flatMap(m=>[...m.program.refs])]);
   const indexes=cache.fields.filter(f=>f.databaseField&&operands.has(f.name));
-  const buckets=new Map(),key=(r,c)=>JSON.stringify([r,c]);
+  const buckets=new Map(),key=(r,c)=>JSON.stringify([r===empty,r,c===empty,c]);
   const rowSet=new Set(itemNames),colSet=new Set(cols);
   if(cache.records.rows.length*Math.max(1,indexes.length)>3000000||
      rows.length*cols.length*(fields.length+items.length)>1000000)throw new Error('透视公式计算规模过大。');
   for(const record of cache.records.rows){
-    const r=String(record[row]),c=column===undefined?null:String(record[column]);
+    const r=memberName(record[row]),c=column===undefined?null:memberName(record[column]);
     if(!rowSet.has(r)||!colSet.has(c))throw new Error('报表与缓存成员不一致，请先刷新。');
     for(const x of c!==null&&colSet.has(null)?[c,null]:[c]){
       const id=key(r,x),values=buckets.get(id)??new Map();
@@ -464,6 +512,7 @@ export function applyXlsxPivotCalculation(entries,ast,edit){
   });
   writeCalculations(entries,table,cache,{mode,added,order,name,
     formula:mode==='item'?calculated.find(f=>f.name===name).program.formula:formula,old,row,reference:ref(start.row,start.column)+':'+ref(end.row+1,end.column)});
+  assertPivotWrites(ast,sheet,writes);
   applyXlsxNativeReportCellWrites(entries,{sheetId:edit.sheetId,writes});
   invalidateXlsxCalculationChain(entries);
 }

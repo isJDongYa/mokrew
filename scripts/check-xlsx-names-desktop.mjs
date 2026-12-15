@@ -137,6 +137,24 @@ export async function checkXlsxNames({openOffice,reopenSavedOffice,saveDocument,
   await chooseDefinition('TrialScope · 工作表 Schedule','C4:C5');
   await formulas();
   await names();
+  const renamedTrial=row('RenamedTrial')+'[data-scope='+JSON.stringify(workbook)+']';
+  const typeName=async(field,text)=>{
+    await evaluate('(()=>{const input='+ui(field)+';input.focus();input.select()})()');
+    await call('Input.insertText',{text});
+    await until(()=>evaluate(ui(field)+'.value==='+JSON.stringify(text)), 'rename input reads the typed spelling');
+  };
+  await typeName(uiField(localTrial+' input','名称 · TrialScope'),'RenamedTrial');
+  await changed('rename a local shadow without modifying its global spelling',()=>hit('confirm rename',
+    uiField(localTrial+' button','重命名 · TrialScope')+':not(:disabled)'));
+  await present(renamedTrial,'renamed local definition is visible');
+  await absent(localTrial,'old local spelling removed');
+  await present(row('TrialScope')+'[data-scope=""]','global TrialScope is unchanged');
+  await shot('C062-rename-local');
+  await typeName(uiField(renamedTrial+' input','名称 · RenamedTrial'),'TrialScope');
+  await changed('rename back with Enter',async()=>{
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  });
+  await present(localTrial,'local spelling restored');
   await valueOf(uiField(row('MoveScope')+' select','作用域 · MoveScope'),workbook);
   await changed('move an existing name to one worksheet',()=>hit('change scope of authored name',uiField(row('MoveScope')+' button','更改作用域')));
   await present(row('MoveScope')+'[data-scope='+JSON.stringify(workbook)+']','name manager reflects the native local scope');

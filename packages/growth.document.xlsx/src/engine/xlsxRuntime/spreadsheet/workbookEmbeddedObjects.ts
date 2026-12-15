@@ -1,4 +1,5 @@
 import type { WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
+import { xlsxImageIssue } from './mediaResources.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { EXCEL_VML_NAMESPACE, getXlsxVmlShapeId, OFFICE_VML_NAMESPACE, VML_NAMESPACE } from './comments.js';
@@ -54,7 +55,7 @@ export function workbookObjectImage(entries: Entries, objects: readonly Workbook
 }
 
 export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: readonly Relationship[],
-  layout: Layout, profile: Profile, signal?: AbortSignal): WorkbookEmbeddedObject[] {
+  layout: Layout, profile: Profile, contentTypes:ReadonlyMap<string,string|undefined>, signal?: AbortSignal): WorkbookEmbeddedObject[] {
   const rows: WorkbookEmbeddedObject[] = [];
   const byPart = new Map<string, Relationship[]>();
   const roots = new Map<string, XmlElement | undefined>();
@@ -78,7 +79,10 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
   const fallback = (rels: readonly Relationship[]) => {
     for (const relationship of rels) {
       const path = internal(relationship);
-      if (path && type(relationship, 'image') && rasterMime(entries.get(path)!)) return path;
+      if (!path || !type(relationship,'image'))continue;
+      const bytes=entries.get(path)!;
+      const mime=contentTypes.get(path)?.toLowerCase();
+      if (mime&&rasterMime(bytes)===mime&&!xlsxImageIssue(bytes,mime))return path;
     }
   };
   const relationIds = (element: XmlElement) => element.attributes.filter(a => a.name.namespaceUri === profile.relationshipAttributes)
@@ -129,12 +133,24 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     }
   }
 
-  function inspectDrawing(sheet: string, relationship: Relationship) {
+  function inspectDrawing(sheet: string, relationship: Relationship, known: Map<string, WorkbookEmbeddedObject>) {
     const part = internal(relationship);
     const drawing = part ? root(part) : undefined;
     if (!part || !drawing) return;
     for (const anchor of drawing.children.filter(xmlElement)) {
       const imageRelationships = relationshipsOf(anchor, part).filter(item => type(item, 'image'));
+      const xdr = drawing.name.namespaceUri;
+      const picture = child(anchor, 'pic', xdr);
+      const nonVisual = picture && child(picture, 'nvPicPr', xdr);
+      const info = nonVisual && child(nonVisual, 'cNvPr', xdr);
+      const object = info && known.get(attribute(info,'id')??'');
+      if (object?.kind==='ole' && !object.fallback) {
+        const image = fallback(imageRelationships);
+        if (image) {
+          object.fallback = image;
+          object.relationships.push(relationship,...imageRelationships.filter(edge=>edge.resolved===image));
+        }
+      }
       for (const node of descendants(anchor)) {
         if ((node.name.namespaceUri === diagramNamespace || node.name.namespaceUri === strictDiagramNamespace)
           && node.name.localName === 'relIds') {
@@ -175,7 +191,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
       if (e.name.namespaceUri !== profile.spreadsheetml || !activeContentTags.has(e.name.localName)) continue;
       const relation = byId(part, attribute(e, 'id', profile.relationshipAttributes));
       if (e.name.localName === 'drawing') {
-        if (relation && type(relation, 'drawing')) deferred.push(() => inspectDrawing(sheet.name, relation));
+        if (relation && type(relation, 'drawing')) deferred.push(() => inspectDrawing(sheet.name, relation, known));
         continue;
       }
       if (e.name.localName.startsWith('legacyDrawing')) {
@@ -203,7 +219,11 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
           const binary = internal(binaries[0]);
           if (binary) record.binaryBytes = entries.get(binary)!.length;
         }
-      } else if (source && !control) record.binaryBytes = entries.get(source)!.length;
+      } else if (source && !control) {
+        record.binaryBytes = entries.get(source)!.length;
+        const properties = child(e, 'objectPr', profile.spreadsheetml);
+        record.name ??= (properties && attribute(properties,'altText')) || source.split('/').at(-1);
+      }
       rows.push(record);
       if (shape) known.set(shape, record);
     }

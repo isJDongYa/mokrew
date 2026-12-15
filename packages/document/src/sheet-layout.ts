@@ -13,7 +13,7 @@ export type SheetMerge = { startRow: number; endRow: number; startColumn: number
   reference?: string; topLeftCell?: string };
 export type SheetPaneName = 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
 export type SheetView = {
-  rightToLeft?: boolean; showGridLines?: boolean; showRowColumnHeaders?: boolean; showFormulas?: boolean;
+  rightToLeft?: boolean; showGridLines?: boolean; showRowColumnHeaders?: boolean; showFormulas?: boolean; showDataTypeIcons?: boolean;
   zoomScale?: number;
   topLeftCell?: string;
   pane?: { state?: string; xSplit?: number; ySplit?: number; topLeftCell?: string; activePane?: SheetPaneName };

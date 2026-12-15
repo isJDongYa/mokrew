@@ -278,8 +278,6 @@ function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, desti
             applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, remaining));
         }
     }
-    const rowDelta = destinationReference.row - sourceReference.row;
-    const columnDelta = destinationReference.column - sourceReference.column;
     for (const original of sourceRules) {
         const current = findCurrentDataValidation(entries, edit.sourceSheetId, original, edit.sourceCell);
         if (!current)
@@ -288,7 +286,7 @@ function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, desti
             && xlsxRangesContainCell(current.ranges, destinationReference);
         if (edit.kind === 'copy') {
             if (!destinationAlreadyCovered) {
-                applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, [edit.destinationCell], null, rowDelta, columnDelta));
+                applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, [edit.destinationCell], null));
             }
             continue;
         }
@@ -300,7 +298,7 @@ function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, desti
             applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.sourceSheetId, remaining));
         }
         else if (remaining.length === 0) {
-            applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, [edit.destinationCell], edit.sourceSheetId === edit.destinationSheetId ? current.id : null, rowDelta, columnDelta));
+            applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, [edit.destinationCell], edit.sourceSheetId === edit.destinationSheetId ? current.id : null));
             if (edit.sourceSheetId !== edit.destinationSheetId) {
                 applyXlsxDeleteDataValidationEdit(entries, {
                     sheetId: edit.sourceSheetId,
@@ -310,11 +308,15 @@ function applyAssociatedDataValidationTransfer(entries, edit, sourceModel, desti
         }
         else {
             applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.sourceSheetId, remaining));
-            applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, [edit.destinationCell], null, rowDelta, columnDelta));
+            applyXlsxSetDataValidationEdit(entries, dataValidationEdit(current, edit.destinationSheetId, [edit.destinationCell], null));
         }
     }
 }
-export function dataValidationEdit(model, sheetId, ranges, validationId = model.id, rowDelta = 0, columnDelta = 0) {
+export function dataValidationEdit(model, sheetId, ranges, validationId = model.id) {
+    const anchor = parseXlsxCellRangeReference(model.ranges[0]).start;
+    const destination = parseXlsxCellRangeReference(ranges[0]).start;
+    const rowDelta = destination.row - anchor.row;
+    const columnDelta = destination.column - anchor.column;
     const translate = (formula) => formula === undefined
         ? undefined
         : translateXlsxFormulaA1References(formula, rowDelta, columnDelta);
@@ -357,8 +359,6 @@ function applyAssociatedConditionalFormattingTransfer(entries, edit, sourceModel
         return;
     const sourceReference = parseXlsxCellReference(edit.sourceCell);
     const destinationReference = parseXlsxCellReference(edit.destinationCell);
-    const rowDelta = destinationReference.row - sourceReference.row;
-    const columnDelta = destinationReference.column - sourceReference.column;
     const sourceRules = sourceModel.conditionalFormattingRules
         .filter(({ ranges }) => xlsxRangesContainCell(ranges, sourceReference))
         .sort((left, right) => left.priority - right.priority);
@@ -371,7 +371,7 @@ function applyAssociatedConditionalFormattingTransfer(entries, edit, sourceModel
             && xlsxRangesContainCell(current.ranges, destinationReference);
         if (edit.kind === 'copy') {
             if (!destinationAlreadyCovered) {
-                createTranslatedConditionalFormattingRule(entries, current, edit.destinationSheetId, edit.destinationCell, rowDelta, columnDelta);
+                createTranslatedConditionalFormattingRule(entries, current, edit.sourceSheetId, edit.destinationSheetId, edit.destinationCell);
             }
             continue;
         }
@@ -388,9 +388,10 @@ function applyAssociatedConditionalFormattingTransfer(entries, edit, sourceModel
             }
         }
         else if (remaining.length === 0 && edit.sourceSheetId === edit.destinationSheetId) {
-            applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(current, edit.destinationSheetId, [edit.destinationCell], current.id, rowDelta, columnDelta));
+            applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(current, edit.destinationSheetId, [edit.destinationCell], current.id));
         }
         else {
+            createTranslatedConditionalFormattingRule(entries, current, edit.sourceSheetId, edit.destinationSheetId, edit.destinationCell);
             if (remaining.length === 0) {
                 applyXlsxDeleteConditionalFormattingRuleEdit(entries, {
                     sheetId: edit.sourceSheetId,
@@ -400,18 +401,24 @@ function applyAssociatedConditionalFormattingTransfer(entries, edit, sourceModel
             else {
                 applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(current, edit.sourceSheetId, remaining));
             }
-            createTranslatedConditionalFormattingRule(entries, current, edit.destinationSheetId, edit.destinationCell, rowDelta, columnDelta);
         }
     }
 }
-function createTranslatedConditionalFormattingRule(entries, source, sheetId, destinationCell, rowDelta, columnDelta) {
+function createTranslatedConditionalFormattingRule(entries, source, sourceSheetId, sheetId, destinationCell) {
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const priority = model.conditionalFormattingRules.reduce((maximum, rule) => Math.max(maximum, rule.priority), 0) + 1;
-    applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(source, sheetId, [destinationCell], null, rowDelta, columnDelta, priority));
+    applyXlsxSetConditionalFormattingRuleEdit(entries, conditionalFormattingTransfer(source, sheetId, [destinationCell], null, priority),
+        undefined, undefined, {sheetId: sourceSheetId, rule: source});
 }
-export function conditionalFormattingTransfer(model, sheetId, ranges, ruleId = model.id, rowDelta = 0, columnDelta = 0, priority = model.priority) {
+export function conditionalFormattingTransfer(model, sheetId, ranges, ruleId = model.id, priority = model.priority) {
     if (!model.type)
         throw new Error(`XLSX conditional formatting rule has no transferable type: ${model.id}`);
+    // Relative formulas belong to the first sqref, not to the chosen source
+    // cell. The anchor can change on both a clipped copy and a split move.
+    const anchor = parseXlsxCellRangeReference(model.ranges[0]).start;
+    const destination = parseXlsxCellRangeReference(ranges[0]).start;
+    const rowDelta = destination.row - anchor.row;
+    const columnDelta = destination.column - anchor.column;
     return {
         sheetId,
         ...(ruleId !== null ? { ruleId } : {}),

@@ -1,5 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
+import { parseVolatileDependencies } from './volatileDependencies.js';
+import { sheetAddress, sheetLimits } from '@mokrew/document/sheet-layout';
+import { readExternalLinkExtensions } from './externalLinkExtensions.js';
 import { parseXlsxWebPublishItems } from './webPublish.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -14,6 +17,11 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
     const externalReferencesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'externalReferences');
     const externalReferences = childOoxmlElements(externalReferencesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'externalReference').map((element, index) => parseExternalReference(entries, inspection, packageModel, relationships, element, index));
     const connections = parseConnections(entries, inspection, relationships);
+    const volatileLinks = relationships.filter(link=>link.type===inspection.profile.documentRelationships+'/volatileDependencies');
+    if (volatileLinks.length>1) throw new Error('XLSX workbook has multiple volatileDependencies parts');
+    const volatilePath = volatileLinks.length && requiredInternalTarget(entries,volatileLinks[0],'volatileDependencies');
+    const volatileDependencies = volatilePath && parseVolatileDependencies(
+        semanticPartRoot(entries,volatilePath,inspection,'volTypes'),volatilePath,volatileLinks[0].id,sheets);
     const pivotCachesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'pivotCaches');
     const pivotCaches = childOoxmlElements(pivotCachesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'pivotCache').map((element) => parsePivotCache(entries, inspection, relationships, element));
     const webPublishObjects = parseXlsxWebPublishItems(
@@ -32,6 +40,7 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
     return Object.freeze({
         externalReferences: Object.freeze(externalReferences),
         connections: Object.freeze(connections),
+        ...(volatileDependencies ? {volatileDependencies} : {}),
         localCubes: Object.freeze(parseXlsxLocalCubeDefinitions(entries, packageModel, inspection.parts.workbook, connections)),
         pivotCaches: Object.freeze(pivotCaches),
         webPublishObjects,
@@ -44,27 +53,93 @@ function parseExternalReference(entries, inspection, packageModel, relationships
     const relationship = requiredRelationship(relationships, relationshipId, `${inspection.profile.documentRelationships}/externalLink`, 'external reference');
     const partPath = requiredInternalTarget(entries, relationship, 'external reference');
     const root = semanticPartRoot(entries, partPath, inspection, 'externalLink');
-    const externalBook = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'externalBook');
-    const sheetNamesElement = firstOoxmlElement(externalBook ?? root, inspection.profile.spreadsheetml, 'sheetNames');
-    const sheetNames = childOoxmlElements(sheetNamesElement ?? root, inspection.profile.spreadsheetml, 'sheetName')
-        .map((sheet) => getOoxmlAttribute(sheet, undefined, 'val') ?? '')
-        .filter(Boolean);
+    const ns = inspection.profile.spreadsheetml;
+    const links = childOoxmlElements(root, ns).filter(item => ['externalBook','ddeLink','oleLink'].includes(item.name.localName));
+    if (links.length > 1) throw new Error(`XLSX conflicting external sources: ${partPath}`);
+    const source = links[0];
+    const kind = source?.name.localName ?? 'unknown';
+    const externalBook = kind === 'externalBook' ? source : undefined;
+    const sheetNamesElement = firstOoxmlElement(externalBook ?? root, ns, 'sheetNames');
+    // The position, including an unnamed sheet, is the external zero-based sheetId.
+    const sheetNames = childOoxmlElements(sheetNamesElement ?? root, ns, 'sheetName')
+        .map(sheet => getOoxmlAttribute(sheet, undefined, 'val') ?? '');
     const externalRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath)?.relationships ?? [];
-    const externalPaths = externalRelationships.filter(({ type }) => type === `${inspection.profile.documentRelationships}/externalLinkPath`);
-    if (externalPaths.length > 1)
-        throw new Error(`XLSX external link has multiple external paths: ${partPath}`);
-    const externalPath = externalPaths[0];
-    if (externalPath && externalPath.targetMode !== 'External') {
-        throw new Error(`XLSX external link path must be external: ${partPath}`);
+    const pathType = inspection.profile.documentRelationships + '/externalLinkPath';
+    const externalPaths = externalRelationships.filter(({ type }) => type === pathType);
+    let externalPath;
+    if (externalBook || kind === 'oleLink') {
+        const id = requiredRelationshipId(source, inspection, kind);
+        externalPath = requiredRelationship(externalPaths, id, pathType, partPath);
+        if (externalPath.targetMode !== 'External' || !externalPath.target)
+            throw new Error(`XLSX external link path must be external: ${partPath}#${id}`);
     }
+    const {items:extensions,alternateIds} = readExternalLinkExtensions(entries,partPath,inspection.profile,externalRelationships,kind);
+    if (externalPaths.some(path => path !== externalPath && !alternateIds.has(path.id)))
+        throw new Error(`XLSX unbound external link path: ${partPath}`);
+    if (kind === 'ddeLink') {
+        const items = firstOoxmlElement(source, ns, 'ddeItems');
+        for (const item of childOoxmlElements(items ?? source, ns, 'ddeItem')) {
+            const values = firstOoxmlElement(item, ns, 'values');
+            if (!values) continue;
+            const rows = optionalUnsignedInteger(values, 'rows') ?? 1;
+            const columns = optionalUnsignedInteger(values, 'cols') ?? 1;
+            if (rows * columns !== childOoxmlElements(values, ns, 'value').length)
+                throw new Error(`XLSX DDE value count does not match ${rows} x ${columns}: ${partPath}`);
+        }
+    }
+    const cache = externalBook && externalBookCache(externalBook, ns, sheetNames, partPath);
     return Object.freeze({
         id: `workbook:external-reference:${index}`,
         relationshipId,
         partPath,
-        ...(externalPath ? { externalTarget: externalPath.target } : {}),
+        kind,
+        ...(externalPath ? { externalTarget: externalPath.target, pathRelationshipId: externalPath.id } : {}),
+        ...(cache ? { cache } : {}),
+        ...(extensions.length ? { extensions:Object.freeze(extensions) } : {}),
         sheetNames: Object.freeze(sheetNames),
         policy: 'inert-no-auto-refresh',
     });
+}
+// P1 §18.14. The row number alone cannot recover a missing column in a sparse cache.
+function externalBookCache(book, ns, names, part) {
+    const scopedSheet = (item) => {
+        const id = requiredUnsignedInteger(item, 'sheetId');
+        if (id >= names.length) throw new Error(`XLSX unresolved external sheetId ${id}: ${part}`);
+        return id;
+    };
+    const definitions = firstOoxmlElement(book, ns, 'definedNames');
+    const definedNames = childOoxmlElements(definitions ?? book, ns, 'definedName').map(item => Object.freeze({
+        name: getOoxmlAttribute(item, undefined, 'name'),
+        refersTo: getOoxmlAttribute(item, undefined, 'refersTo'),
+        sheetId: getOoxmlAttribute(item, undefined, 'sheetId') === undefined ? undefined : scopedSheet(item),
+    }));
+    const sheets = firstOoxmlElement(book, ns, 'sheetDataSet');
+    const ids = new Set();
+    let values = 0, unresolvedCells = 0;
+    for (const data of childOoxmlElements(sheets ?? book, ns, 'sheetData')) {
+        const id = scopedSheet(data);
+        if (ids.has(id)) throw new Error(`XLSX duplicate external sheetId ${id}: ${part}`);
+        ids.add(id);
+        const rows = new Set();
+        for (const row of childOoxmlElements(data, ns, 'row')) {
+            const r = requiredUnsignedInteger(row, 'r');
+            if (r < 1 || r > sheetLimits.rows || rows.has(r)) throw new Error(`XLSX invalid external row ${r}: ${part}`);
+            rows.add(r);
+            const seen = new Set();
+            for (const cell of childOoxmlElements(row, ns, 'cell')) {
+                if (getOoxmlAttribute(cell, undefined, 't') === 'inlineStr')
+                    throw new Error(`XLSX inlineStr is forbidden in external cells: ${part}`);
+                if (firstOoxmlElement(cell, ns, 'v')) values++;
+                const address = getOoxmlAttribute(cell, undefined, 'r');
+                if (address === undefined) { unresolvedCells++; continue; }
+                const pos = sheetAddress(address);
+                if (!pos || pos.row !== r || seen.has(pos.column))
+                    throw new Error(`XLSX invalid or repeated external cell ${address} in row ${r}: ${part}`);
+                seen.add(pos.column);
+            }
+        }
+    }
+    return Object.freeze({ definedNames: Object.freeze(definedNames), values, unresolvedCells });
 }
 function parseConnections(entries, inspection, relationships) {
     const matches = relationships.filter(({ type }) => type === `${inspection.profile.documentRelationships}/connections`);
@@ -86,25 +161,31 @@ function parseConnections(entries, inspection, relationships) {
         const database = firstOoxmlElement(element, inspection.profile.spreadsheetml, 'dbPr');
         const type = optionalUnsignedInteger(element, 'type');
         const refreshedVersion = optionalUnsignedInteger(element, 'refreshedVersion');
-        const commandType = optionalUnsignedInteger(database, 'commandType');
+        const commandType = optionalUnsignedInteger(database, 'commandType') ?? 2;
         const connectionString = getOoxmlAttribute(database, undefined, 'connection');
         const command = getOoxmlAttribute(database, undefined, 'command');
+        // P1 §18.13.12. Preserve ambiguous source encodings on older files and
+        // report the conflict instead of picking a charset or contacting the file.
+        const text = firstOoxmlElement(element, inspection.profile.spreadsheetml, 'textPr');
+        const encodings = ['fileType','characterSet','codePage'].filter(key=>getOoxmlAttribute(text,'',key)!==undefined);
         return Object.freeze({
             id: `workbook:connection:${connectionId}`,
             connectionId,
             name,
+            deleted: parseBoolean(element, 'deleted', false),
             ...(type !== undefined ? { type } : {}),
             ...(refreshedVersion !== undefined ? { refreshedVersion } : {}),
             background: parseBoolean(element, 'background', false),
             refreshOnLoad: parseBoolean(element, 'refreshOnLoad', false),
             saveData: parseBoolean(element, 'saveData', false),
             keepAlive: parseBoolean(element, 'keepAlive', false),
+            ...(encodings.length > 1 ? { conflictingTextEncodings: Object.freeze(encodings) } : {}),
             ...(database ? {
                 source: Object.freeze({
                     kind: 'database',
                     ...(connectionString !== undefined ? { connectionString } : {}),
                     ...(command !== undefined ? { command } : {}),
-                    ...(commandType !== undefined ? { commandType } : {}),
+                    commandType,
                 }),
             } : {}),
             policy: 'inert-no-auto-refresh',

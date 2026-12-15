@@ -70,6 +70,93 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
     assert.equal(at(active,'C4').style.backgroundColor,'#F2CF7F');
     assert.deepEqual(active.cameraDrawings,initial.cameraDrawings);
   });
+  const media = readFileSync(join(resolve(fixture,'..'),'xlsx-97-new-cell.png'));
+  const agent = (book,sheetId,query) => book.readWorkbookView({view:'xlsx-agent-ast',
+    selector:{scope:query?'object':'objects',sheetId,query}}).xlsx;
+  const snapshot = (book,drawingId) => book.readWorkbookView({view:'camera',sheet:destination.id,
+    source:cameraRequest,drawingId});
+  const draw = (sheetId,name,source) => ({kind:'sheet.addCamera',sheetId,name,source,dataBase64:media.toString('base64'),
+    anchor:{kind:'oneCell',from:{row:12,column:3},width:220,height:90}});
+  test('C-107 an existing camera follows the current worksheet identity and coordinates, while a snapshot stays fixed', t=>{
+    const live=open(fixture,original);
+    t.after(()=>live.close());
+    live.apply(draw(destination.id,'link',cameraRequest));
+    live.apply({...draw(destination.id,'still',undefined),kind:'sheet.addImage',mimeType:'image/png'});
+    const list=agent(live,destination.id).items;
+    const id=list.find(item=>item.name==='link').id;
+    const still=list.find(item=>item.name==='still').id;
+    const link=agent(live,destination.id,id),fixed=agent(live,destination.id,still);
+    assert.equal(link.camera.source,cameraReference);
+    assert.equal(fixed.kind,'image');
+    assert.equal(fixed.camera,undefined);
+    assert.notEqual(fixed.resourcePartPath,link.resourcePartPath);
+    assert.throws(()=>snapshot(live,still),/linked picture/u);
+    assert.equal(at(snapshot(live,id),'C4').value,'14.0');
+    live.apply({kind:'sheet.setTypedCell',sheetId:source.id,cell:'C3',content:{kind:'number',value:11}});
+    assert.equal(at(snapshot(live,id),'C4').value,'22.0');
+    live.apply({kind:'workbook.renameSheet',sheetId:source.id,name:"Dock's East"});
+    const renamed="'Dock''s East'!$B$2:$D$5";
+    assert.equal(agent(live,destination.id,id).camera.source,renamed);
+    assert.equal(snapshot(live,id).source,renamed);
+    live.apply({kind:'sheet.insertRows',sheetId:source.id,beforeRow:2,count:2});
+    const shifted="'Dock''s East'!$B$4:$D$7";
+    const check=book=>{
+      const reference=agent(book,destination.id,id);
+      assert.equal(reference.camera.source,shifted);
+      assert.deepEqual(reference.anchor,link.anchor);
+      const page=snapshot(book,id);
+      assert.equal(page.source,shifted);
+      assert.equal(at(page,'C5').value,'11.0');
+      assert.equal(at(page,'C6').value,'22.0');
+      assert.equal(at(page,'C6').style.backgroundColor,'#F2CF7F');
+      assert.deepEqual(agent(book,destination.id,still),fixed);
+    };
+    check(live);
+    assert.equal(live.undo(),true);
+    assert.equal(snapshot(live,id).source,renamed);
+    assert.equal(live.redo(),true);
+    check(live);
+    for (const mode of ['incremental','full']) {
+      const {bytes,report}=live.compile({mode});
+      if (mode==='incremental') assert.deepEqual(report.unplanned,[]);
+      const z=unzipSync(bytes);
+      assert.deepEqual(Buffer.from(z[fixed.resourcePartPath]),media);
+      assert.deepEqual(Buffer.from(z[link.resourcePartPath]),media);
+      const next=open('reopened.xlsx',bytes);
+      try { check(next); } finally { next.close(); }
+    }
+    live.apply({kind:'workbook.deleteSheet',sheetId:source.id});
+    assert.equal(agent(live,destination.id,id).camera.source,'#REF!');
+    assert.throws(()=>snapshot(live,id),/in this workbook/u);
+    for (const mode of ['incremental','full']) {
+      const {bytes}=live.compile({mode});
+      const next=open('deleted.xlsx',bytes);
+      try {
+        assert.equal(agent(next,destination.id,id).camera.broken,true);
+        assert.deepEqual(Buffer.from(unzipSync(bytes)[link.resourcePartPath]),media);
+        assert.equal(agent(next,destination.id,still).kind,'image');
+      } finally { next.close(); }
+    }
+    assert.equal(live.undo(),true);
+    check(live);
+  });
+  test('C-107 a same-sheet camera adjusts only when its own source grid changes',t=>{
+    const live=open(fixture,original);
+    t.after(()=>live.close());
+    live.apply(draw(source.id,'same','B2:D5'));
+    const id=agent(live,source.id).items.find(i=>i.name==='same').id;
+    const ref=book=>agent(book,source.id,id).camera.source;
+    assert.equal(ref(live),'$B$2:$D$5');
+    live.apply({kind:'sheet.insertRows',sheetId:destination.id,beforeRow:1,count:1});
+    assert.equal(ref(live),'$B$2:$D$5');
+    live.apply({kind:'sheet.insertRows',sheetId:source.id,beforeRow:2,count:1});
+    assert.equal(ref(live),'$B$3:$D$6');
+    for (const mode of ['incremental','full']) {
+      const next=open('same.xlsx',live.compile({mode}).bytes);
+      try { assert.equal(ref(next),'$B$3:$D$6'); } finally { next.close(); }
+    }
+  });
+  session.close();
   mkdirSync(output,{recursive:true});
   writeFileSync(join(output,cameraFixture),saved);
 }

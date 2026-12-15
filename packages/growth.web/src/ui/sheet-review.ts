@@ -8,7 +8,7 @@ import { object, records, stringValue } from './office-ribbon.js';
 export type SheetReviewRequest = 'view' | 'editThread' | 'newThread' | 'newNote' | 'previous' | 'next';
 type Target = { sheet: string; cell: string };
 type Author = { displayName: string; userId: string; providerId: string };
-type Note = { id?: string; text: string; author: string };
+type Note = { threadFallback?: boolean; id?: string; text: string; author: string };
 type Message = { id: string; text: string; author: string; parent?: string; time?: string };
 type Thread = { done: boolean; root: string; messages: Message[] };
 type Entry = {
@@ -39,7 +39,7 @@ function annotations(sheets: Fields[]): Entry[] {
     }
     for (const note of records(review.classicComments)) {
       const current = entry(stringValue(note.ref));
-      if (current) current.note = { id: stringValue(note.id) || undefined, text: stringValue(note.text), author: stringValue(note.author) };
+      if (current) current.note = { threadFallback:note.threadFallback===true, id: stringValue(note.id) || undefined, text: stringValue(note.text), author: stringValue(note.author) };
     }
     for (const thread of records(review.conversations)) {
       const current = entry(stringValue(thread.reference));
@@ -75,6 +75,7 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
   let editingId:string|undefined;
   let form: 'editThread'|'newThread' | 'note' | 'reply' | undefined = requested==='editThread'?'editThread':requested === 'newNote' ? 'note' : requested === 'newThread' ? 'newThread' : undefined;
   let pending = false;
+  let closeOnSave=false;
 
   const same = (position: Target) => position.sheet === target.sheet && position.cell === target.cell;
   function navigate(direction: -1 | 1) {
@@ -96,12 +97,16 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
     form = undefined;
     render();
   }
-  async function write(command: Fields) {
+  async function write(command: Fields,dismiss=false) {
     if (pending) return;
     pending = true;
     panel.setAttribute('aria-busy', 'true');
     try {
       await options.write(command);
+      if(dismiss){
+        if(panel.isConnected)app.popups.close();
+        return;
+      }
       form = undefined;
       render();
     } finally {
@@ -115,6 +120,10 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
       : type==='editThread'?local('编辑批注','Edit comment'):type === 'reply' ? local('回复批注', 'Reply to comment') : local('新建批注', 'New comment');
     const box = element('form', 'sheet-review-editor');
     const label = element('label', '', title);
+    if (type==='note') {
+      label.replaceChildren(element('strong','sheet-note-author',(note?.author || options.author().displayName)+'：'));
+      panel.dataset.noteEditor='true';
+    }
     const input = element('textarea');
     input.maxLength = 32767;
     input.rows = 4;
@@ -127,6 +136,12 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
     submit.type = 'submit';
     submit.disabled = !input.value.trim();
     input.addEventListener('input', () => { submit.disabled = !input.value.trim() });
+    input.addEventListener('keydown',event=>{
+      if(event.key==='Enter' && (event.metaKey||event.ctrlKey) && !event.isComposing){
+        event.preventDefault();
+        if(!submit.disabled)box.requestSubmit();
+      }
+    });
     actions.append(button(app.tr('cancel'), () => { form = undefined; render() }), submit);
     box.append(label, actions);
     box.addEventListener('submit', event => {
@@ -134,13 +149,14 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
       const value = input.value;
       if (!value.trim() || pending) return;
       const author = options.author();
+      const dismiss = closeOnSave;
       if(type==='editThread'&&original){
         app.act(()=>write({kind:'sheet.setThreadedCommentText',sheetId:target.sheet,commentId:original.id,text:value}));
         return;
       }
       app.act(() => type === 'note'
         ? write({ kind: 'sheet.setComment', sheetId: target.sheet, cell: target.cell, author: note?.author ?? author.displayName,
-          ...(note?.id ? { noteId: note.id } : {}), text: { kind: 'plain', text: value } })
+          ...(note?.id ? { noteId: note.id } : {}), text: { kind: 'plain', text: value } },dismiss)
         : write({ kind: 'sheet.addThreadedComment', sheetId: target.sheet, cell: target.cell, text: value, author,
           createdAt: new Date().toISOString(), ...(type === 'reply' && thread ? { parentId: thread.root } : {}) }));
     });
@@ -157,21 +173,28 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
     const current = entries[index];
     const sheet = sheets.find(item => item.id === target.sheet);
     const protection = object(object(sheet?.review).protection);
-    const canWrite = options.editable() && !current?.readonly && !(protection.sheet === true && protection.objects === true);
+    const canWrite = !current?.note?.threadFallback && options.editable() && !current?.readonly && !(protection.sheet === true && protection.objects === true);
     address.textContent = (current?.sheetName || stringValue(sheet?.name)) + '!' + target.cell;
     nav.dataset.address = target.cell;
     nav.dataset.sheet = target.sheet;
     pager.textContent = index >= 0 ? (index + 1) + ' / ' + entries.length : String(entries.length);
     previous.disabled = next.disabled = !entries.length;
     body.replaceChildren();
+    delete panel.dataset.noteEditor;
     const { note, thread } = current ?? {};
+    if(note?.threadFallback)form=undefined;
     if(form==='editThread'&&(!thread||thread.done))form=undefined;
     if (form === 'newThread' && (note || thread) || form === 'note' && thread && !note
       || form === 'reply' && (!thread || thread.done)) form = undefined;
     const actions = element('div', 'sheet-review-actions');
-    if (note) {
+    if (note && form!=='note') {
       const card = element('article', 'sheet-review-note');
-      card.append(element('strong', '', note.author), element('p', '', note.text));
+      if (note.threadFallback) {
+        card.dataset.threadFallback = 'true';
+        card.append(element('strong', '', local('批注留存文字（只读）','Saved comment text (read-only)')),
+          element('div', 'muted', local('此文件缺少原对话。请从原件查看完整回复。','Thread missing. Open the original workbook for the full conversation.')));
+      } else card.append(element('strong', '', note.author));
+      card.append(element('p', '', note.text));
       body.append(card);
       if (canWrite && !form) actions.append(action(local('编辑备注','Edit note'),'note'),
         button(local('删除备注','Delete note'),()=>app.act(()=>write({kind:'sheet.deleteComment',sheetId:target.sheet,cell:target.cell,noteId:note.id}))));
@@ -210,12 +233,26 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
     }
     if (!note && !thread && !form) {
       body.append(element('p', 'muted', local('当前单元格没有批注或备注', 'No comment or note in this cell')));
-      if (canWrite) actions.append(action(local('新建批注', 'New comment'), 'newThread'), action(local('新建备注', 'New note'), 'note'));
+      if (canWrite) actions.append(action(local('新建批注对话', 'New comment thread'), 'newThread'), action(local('新建备注', 'New note'), 'note'));
     }
     if (form && canWrite) editor(note, thread);
     if (actions.childElementCount) body.append(actions);
   }
-  app.popups.open(anchor, panel);
+  const events=new AbortController();
+  app.popups.open(anchor, panel, true, false, requested==='newNote'?'right':'bottom',()=>events.abort());
+  // Committing by clicking off the note must keep the old target. Escape,
+  // Cancel, a document switch and other programmatic closes never commit.
+  panel.parentElement?.querySelector('.backdrop')?.addEventListener('pointerdown',event=>{
+    if (!panel.dataset.noteEditor || pending) return;
+    const box=panel.querySelector<HTMLFormElement>('form.sheet-review-editor');
+    const text=box?.querySelector('textarea')?.value;
+    const previous=annotations(options.sheets()).find(item=>same(item.target))?.note?.text;
+    if(!box||!text?.trim()||text===previous)return;
+    event.stopImmediatePropagation();
+    closeOnSave=true;
+    box.requestSubmit();
+    closeOnSave=false;
+  },{capture:true,signal:events.signal});
   if (requested === 'previous') navigate(-1);
   else if (requested === 'next') navigate(1);
   else render();

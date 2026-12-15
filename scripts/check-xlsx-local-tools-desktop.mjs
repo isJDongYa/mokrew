@@ -60,7 +60,7 @@ export async function checkLocalTools({resize,openOffice,hit,until,ui,call,host,
   await launch('图片导出','图片转 PDF');
   await launch('批量处理','旋转所有图片');
   await launch('公式助手','条件判断');
-  await launch('拆分与合并','按页合并文档');
+  await launch('拆分与合并','按整表合并文档');
   await launch('文件转换','压缩工作簿');
   await tab('home');
   await launch('清除','删除图片及文本框','删除对象');

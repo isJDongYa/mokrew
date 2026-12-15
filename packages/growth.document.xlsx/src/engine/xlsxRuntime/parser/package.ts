@@ -118,7 +118,8 @@ function relationshipPath(target: string): string {
 
 function representationOf(path: string, contentType: string | undefined, parsed: boolean): XlsxPartRepresentation {
   if (parsed) return 'xml-ast';
-  if (contentType && /^(?:image|audio|video|font)\//u.test(contentType)) return 'deferred-resource';
+  if (contentType && (/^(?:image|audio|video|font)\//iu.test(contentType)||
+      /^application\/(?:x-fontdata|x-font-ttf|vnd\.openxmlformats-officedocument\.obfuscatedFont)$/iu.test(contentType))) return 'deferred-resource';
   if (contentType && (/\+xml$/u.test(contentType) || /\/(?:xml|vnd\.openxmlformats-officedocument\.vmlDrawing)$/u.test(contentType))) {
     return 'xml-source';
   }

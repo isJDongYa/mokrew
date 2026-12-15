@@ -1,0 +1,74 @@
+import {sheetCellWritable,type SheetProtectionRanges} from '@mokrew/document/sheet-layout';
+import {parseXlsxCellReference} from '@mokrew/document/xlsx/cell-reference';
+import {resolveXlsxCellFormat} from '../spreadsheet/styles.js';
+import {XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS} from '../spreadsheet/worksheetReview.js';
+import {rowOffset} from './gridIndex.js';
+import type {Worksheet,XlsxReadAst} from './agentView.js';
+
+export type WorkbookAccess={
+  documentProperties?:{custom?:readonly {name:string;value:unknown}[]};
+  security?:{protection?:{lockStructure?:boolean;lockWindows?:boolean;lockRevision?:boolean}};
+};
+export type ProtectedRanges=readonly (SheetProtectionRanges[number]&{id?:string;name?:string})[];
+
+export const workbookIsFinal=(book:WorkbookAccess)=>
+  !!book.documentProperties?.custom?.some(p=>p.name==='_MarkAsFinal'&&p.value===true);
+
+// Allowlist capability flags. Password records, security descriptors and
+// unrelated custom properties stay in the private workbook representation.
+export function workbookAccess(book:WorkbookAccess){
+  const p=book.security?.protection;
+  return {final:workbookIsFinal(book),protection:{
+    lockStructure:p?.lockStructure===true,lockWindows:p?.lockWindows===true,lockRevision:p?.lockRevision===true,
+  }};
+}
+
+export function sheetProtectionFlags(value:unknown){
+  const flags:Record<string,boolean>={};
+  if(value && typeof value==='object'){
+    for(const name of [...XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS,'content']){
+      const flag=(value as Record<string,unknown>)[name];
+      if(typeof flag==='boolean')flags[name]=flag;
+    }
+  }
+  return flags;
+}
+
+// Each sqref can contain many rectangles. Count references, not just
+// records, against the caller's page limit and avoid expanding coordinates.
+export function* protectedRangeRows(ranges:ProtectedRanges){
+  for(const entry of ranges){
+    const requiresAuthorization=!!entry.verifier||!!entry.securityDescriptors?.length;
+    for(const reference of entry.ranges)yield {id:entry.id,name:entry.name,reference,requiresAuthorization};
+  }
+}
+
+export function cellAccess(ast:XlsxReadAst,sheet:Worksheet,point:{row:number;column:number;reference:string},
+  locked=sheet.cellPresentations?.get(point.reference)?.resolvedStyle?.protection?.locked){
+  const active=!!sheet.protection?.sheet;
+  if(active&&locked===undefined){
+    const row=sheet.rows[rowOffset(sheet.rows,point.row)];
+    const inherited=row?.index===point.row&&row.customFormat ? row.styleIndex : undefined;
+    const column=sheet.columnRanges?.findLast(item=>item.min<=point.column&&item.max>=point.column);
+    locked=resolveXlsxCellFormat(ast.textResources?.styles,inherited??column?.styleIndex??0).protection?.locked!==false;
+  }
+  const protectedCell=!sheetCellWritable(active,sheet.protectedRanges??[],point.row,point.column,locked);
+  const final=workbookIsFinal(ast.workbook);
+  return {protectedCell,final,availability:ast.source?.signatureParts.length?'signed':final?'final':
+    protectedCell?'protected':'requires-command-check'};
+}
+
+export const pivotLocked=(protection?:{sheet?:boolean;pivotTables?:boolean})=>
+  !!protection?.sheet&&protection.pivotTables!==false;
+
+// A shared cache can rewrite several reports, including old output and
+// filter headers beyond the next report's extent. Check each target sheet.
+export function assertPivotWrites(ast:XlsxReadAst,sheet:Worksheet,writes:Iterable<{cell:string}>){
+  if(!sheet.protection?.sheet)return;
+  if(pivotLocked(sheet.protection))
+    throw Object.assign(new Error('工作表受保护，无法修改数据透视表。'),{code:'XLSX_PROTECTED'});
+  for(const {cell} of writes){
+    if(cellAccess(ast,sheet,{reference:cell,...parseXlsxCellReference(cell)}).protectedCell)
+      throw Object.assign(new Error('工作表受保护，单元格 '+cell+' 已锁定。'),{code:'XLSX_PROTECTED'});
+  }
+}

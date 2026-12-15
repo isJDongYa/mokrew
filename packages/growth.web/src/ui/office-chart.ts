@@ -7,6 +7,7 @@ import type { ChartSeries } from './office-chart-special.js';
 import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from './office-chart-presentation.js';
 import { chartCanvasHeight, chartCanvasWidth, chartPoint } from './office-chart-hit.js';
 import type { ChartHitList } from './office-chart-hit.js';
+import { sheetChartScale } from './sheet-chart-scale.js';
 
 const standardColors = ['#4279b5', '#d27645', '#408370', '#8a63a1', '#b79c46', '#6890a1'];
 const dataPoints = (value: unknown): unknown[] => {
@@ -34,12 +35,14 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   const accents=Array.from({length:6},(_,i)=>stringValue(themeColors['accent'+(i+1)])).filter(c=>/^#[0-9a-f]{6}$/iu.test(c));
   const customColors = records(object(chart.colorStyle).colors).flatMap(color => {
     const value = stringValue(color.value);
-    const source = color.kind === 'schemeClr' ? stringValue(theme[value]).replace(/^#/u,'') : color.kind === 'sysClr'
+    const source = color.kind === 'schemeClr' ? stringValue(themeColors[value]??theme[value]).replace(/^#/u,'') : color.kind === 'sysClr'
       ? stringValue(color.lastColor) : color.kind === 'srgbClr' ? value : '';
     return /^[\da-f]{6}$/iu.test(source) ? ['#' + source] : [];
   });
   const baseColors=customColors.length?customColors:accents.length?accents:standardColors;
-  const styleId=Math.max(0,numeric(chart.builtInStyle)-1);
+  // A linked chart color style supplies its own cycle. Rotating or tinting it
+  // by the legacy built-in style changes both series and legend colors.
+  const styleId=customColors.length?0:Math.max(0,numeric(chart.builtInStyle)-1);
   const palette=baseColors.map((_,i)=>{
     const color=baseColors[(styleId+i)%baseColors.length]!;
     if(styleId<baseColors.length)return color;
@@ -174,8 +177,9 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     canvas.setAttribute('aria-description', [canvas.getAttribute('aria-description'), ...titles].filter(Boolean).join(' · '));
   };
   if (plots[0]?.direction === 'bar' || kind.includes('scatter')) {
-    if (plots[0]?.direction === 'bar') horizontalBars(context, width, height, series, !!legend, palette,hits);
-    else equations(scatterPlot(context, width, height, series, !!legend, palette,hits,stringValue(plot.scatterStyle)||'marker'));
+    const axes = chart.workbookDateSystem !== undefined ? records(chart.axes).filter(axis => axis.type === 'value') : [];
+    if (plots[0]?.direction === 'bar') horizontalBars(context, width, height, series, !!legend, palette,hits,axes[0]);
+    else equations(scatterPlot(context, width, height, series, !!legend, palette,hits,stringValue(plot.scatterStyle)||'marker',axes));
     if (legend) plainLegend(context, width, height, series, palette,'bottom',hits);
     return canvas;
   }
@@ -200,6 +204,8 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     }
   }
   const scales = chartValueScales(chart, series, top, bottom);
+  for (const item of series) if (scales.forSeries(item).logarithmicBase)
+    item.values.forEach((value, index) => { if (value <= 0) item.missing.add(index) });
   const right = width - (legend && legendPosition === 'right' ? 115 : 23) - (scales.second ? 36 : 0);
   hits?.push({kind:'plot',box:[left,top,right-left,bottom-top]},
     {kind:'axis',box:[0,top,left,bottom-top],label:'value'},
@@ -219,7 +225,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   context.font = '12px sans-serif';
   for (let index = 0; index <= 4; index++) {
     const { minimum, maximum } = scales.first;
-    const tick = minimum + (maximum - minimum) * index / 4;
+    const tick = scales.first.tick?.(index / 4) ?? minimum + (maximum - minimum) * index / 4;
     const y = scales.first.number(tick);
     context.strokeStyle = '#dbe2eb';
     if(vertical?.majorGridlines!==false){context.beginPath(); context.moveTo(left,y); context.lineTo(right,y); context.stroke();}
@@ -227,7 +233,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     if(!vertical?.hidden)context.fillText(Number(tick.toPrecision(3)).toString(), left - 5, y + 4);
     if (scales.second) {
       const side = scales.second;
-      const alternate = side.minimum + (side.maximum - side.minimum) * index / 4;
+      const alternate = side.tick?.(index / 4) ?? side.minimum + (side.maximum - side.minimum) * index / 4;
       context.fillStyle = '#956459';
       context.textAlign = 'left';
       context.fillText(Number(alternate.toPrecision(3)).toString(), right + 8, side.number(alternate) + 4);
@@ -306,6 +312,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     } else {
       const bar = Math.min(stacked?50:30, step * .76 / (stacked?1:series.length));
       item.values.forEach((value,index)=>{
+        if (scale.logarithmicBase && value <= 0) return;
         const from=starts[line]?.[index]??baseline;
         const x=xAt(item,index)+(stacked?-.5:line-series.length/2)*bar,y=Math.min(mapY(from),mapY(value));
         const height=Math.abs(mapY(value)-mapY(from));
@@ -355,11 +362,13 @@ function plainLegend(context: CanvasRenderingContext2D, width: number, height: n
 }
 
 function horizontalBars(context: CanvasRenderingContext2D, width: number, height: number, series: (ChartSeries & {missing?:ReadonlySet<number>})[], legend: boolean,
-  palette: string[],hits?:ChartHitList): void {
+  palette: string[],hits?:ChartHitList,axis?:Fields): void {
   const left = 110, right = width - 25, top = 46, bottom = height - (legend ? 65 : 43);
   const values = series.flatMap(series => series.values);
   const max = Math.max(1, ...values), min = Math.min(0, ...values);
-  const x = (value: number) => left + (value - min) / (max - min) * (right - left);
+  const scale = sheetChartScale(axis, values, left, right, min, max);
+  const x = scale?.number ?? ((value: number) => left + (value - min) / (max - min) * (right - left));
+  const baseline = x(scale?.baseline ?? 0);
   const count = Math.max(...series.map(item => item.values.length));
   const band = (bottom - top) / count, bar = Math.min(26, band * .82 / series.length);
   hits?.push({kind:'plot',box:[left,top,right-left,bottom-top]},
@@ -368,7 +377,7 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
   context.font = '12px sans-serif';
   context.textAlign = 'center';
   for (let tick = 0; tick < 5; tick++) {
-    const value = min + (max - min) * tick / 4;
+    const value = scale?.tick(tick / 4) ?? min + (max - min) * tick / 4;
     plotGridLine(context, x(value), top, x(value), bottom);
     context.fillStyle = '#5a6878';
     context.fillText(String(Number(value.toPrecision(3))), x(value), bottom + 16);
@@ -376,8 +385,9 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
   for (const [number, item] of series.entries()) {
     item.values.forEach((value,index)=>{
       context.fillStyle=item.pointColor?.(index)||item.fillColor||palette[number%palette.length]!;
-      const left=Math.min(x(0),x(value)),y=top+band*(index+.5)+(number-series.length/2)*bar;
-      const width=Math.abs(x(value)-x(0));
+      if (scale?.logarithmicBase && value <= 0) return;
+      const left=Math.min(baseline,x(value)),y=top+band*(index+.5)+(number-series.length/2)*bar;
+      const width=Math.abs(x(value)-baseline);
       context.fillRect(left,y,width,bar);
       if (!item.missing?.has(index)) chartPoint(hits,item.index,index,item.labels[index],left,y,width,bar);
     });
@@ -388,12 +398,15 @@ function horizontalBars(context: CanvasRenderingContext2D, width: number, height
 }
 
 function scatterPlot(context: CanvasRenderingContext2D, width: number, height: number, series: ChartSeries[], legend: boolean,
-  palette: string[],hits?:ChartHitList,style='marker'): string[] {
+  palette: string[],hits?:ChartHitList,style='marker',axes:Fields[]=[]): string[] {
   const left = 58, top = 45, bottom = height - (legend ? 65 : 47), right = width - 23;
+  const horizontal = axes.find(axis => axis.position === 'bottom' || axis.position === 'top');
+  const vertical = axes.find(axis => axis.position === 'left' || axis.position === 'right');
   const points = series.map(item => item.values.flatMap((value, index) => {
     const input = item.coordinates[index];
     if (typeof input !== 'number' && (typeof input !== 'string' || !input.trim())) return [];
     const x = Number(input);
+    if ((horizontal?.logarithmicBase && x <= 0) || (vertical?.logarithmicBase && value <= 0)) return [];
     return Number.isFinite(x) ? [{ x, y:value,index }] : [];
   }));
   const coordinates = points.flat();
@@ -404,14 +417,17 @@ function scatterPlot(context: CanvasRenderingContext2D, width: number, height: n
     return { min, span: Math.max(...values) - min || 1 };
   };
   const x = bounds('x'), y = bounds('y');
-  const projectX = (value: number) => left + (value - x.min) / x.span * (right - left);
-  const projectY = (value: number) => bottom - (value - y.min) / y.span * (bottom - top);
+  const xScale = sheetChartScale(horizontal, coordinates.map(p=>p.x), left, right, x.min, x.min + x.span);
+  const yScale = sheetChartScale(vertical, coordinates.map(p=>p.y), bottom, top, y.min, y.min + y.span);
+  const projectX = xScale?.number ?? ((value: number) => left + (value - x.min) / x.span * (right - left));
+  const projectY = yScale?.number ?? ((value: number) => bottom - (value - y.min) / y.span * (bottom - top));
   hits?.push({kind:'plot',box:[left,top,right-left,bottom-top]},
     {kind:'axis',box:[0,top,left,bottom-top],label:'value'},
     {kind:'axis',box:[left,bottom,right-left,27],label:'category'});
   context.font = '12px sans-serif';
   for (let tick = 0; tick < 5; tick++) {
-    const xValue = x.min + x.span * tick / 4, yValue = y.min + y.span * tick / 4;
+    const xValue = xScale?.tick(tick / 4) ?? x.min + x.span * tick / 4;
+    const yValue = yScale?.tick(tick / 4) ?? y.min + y.span * tick / 4;
     plotGridLine(context, projectX(xValue), top, projectX(xValue), bottom);
     plotGridLine(context, left, projectY(yValue), right, projectY(yValue));
     context.fillStyle = '#5a6878';

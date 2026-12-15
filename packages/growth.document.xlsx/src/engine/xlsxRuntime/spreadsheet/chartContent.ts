@@ -1,10 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/wordDrawing.mjs
+import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
+import { readChartStyleChoice } from './chartSourceStyles.js';
 import { chart2012,importNativeChartFilter } from './chartFilter.js';
 import { parseXlsxPaperSetup } from './worksheetPrint.js';
+import { readChartLayout } from './chartManualLayout.js';
 import { textParagraphs } from './worksheetDrawingSource.js';
 import { getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
-import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 const CHART_PLOTS = new Map([
     ['areaChart', 'area'],
     ['area3DChart', 'area'],
@@ -29,6 +31,8 @@ const AXIS_TYPES = new Map([
     ['serAx', 'series'],
     ['valAx', 'value'],
 ]);
+const chartExNamespace='http://schemas.microsoft.com/office/drawing/2014/chartex';
+const chartExVocabularies=new Set([chartExNamespace,ns.drawingml,ns.strictDrawingml]);
 const CHARTEX_PLOTS = new Map([
     ['boxWhisker', 'box-whisker'],
     ['clusteredColumn', 'clustered-column'],
@@ -42,7 +46,7 @@ const CHARTEX_PLOTS = new Map([
 export function parseWordChartContent(pkg, partPath) {
     const root = parsePartRoot(pkg, partPath);
     if (!root) return undefined;
-    if (root?.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
+    if (root?.name.namespaceUri === chartExNamespace) {
         return parseChartExContent(root);
     }
     const chart = firstDescendant(root, 'chart') ?? root;
@@ -71,7 +75,8 @@ export function parseWordChartContent(pkg, partPath) {
     const title = drawingText(firstChild(chart, 'title'));
     const titleSource = chartTextSource(firstChild(chart, 'title'));
     const titleRich=firstChild(firstChild(firstChild(chart,'title'),'tx'),'rich');
-    const builtInStyle = integerValue(firstChild(root, 'style'));
+    const choice = readChartStyleChoice(root);
+    const builtInStyle = choice?.style ?? integerValue(firstChild(root, 'style'));
     const legendElement = firstChild(chart, 'legend');
     const legendPosition = chartLegendPosition(valueOf(firstChild(legendElement, 'legendPos')));
     const legendOverlay = booleanValue(firstChild(legendElement, 'overlay'));
@@ -80,8 +85,13 @@ export function parseWordChartContent(pkg, partPath) {
     const displayBlanksAs = valueOf(firstChild(chart, 'dispBlanksAs'));
     const pageSetup = firstChild(firstChild(root, 'printSettings'), 'pageSetup');
     const pivotSource = textValue(firstChild(firstChild(root, 'pivotSource'), 'name'));
+    const manualLayout=readChartLayout(plotArea);
+    const titleLayout=readChartLayout(firstChild(chart,'title'));
+    const legendLayout=readChartLayout(legendElement);
     return {
         format: 'classic',
+        ...(manualLayout&&{manualLayout}),
+        ...(titleLayout&&{titleLayout}),
         ...(pageSetup && {printSettings: {pageSetup: parseXlsxPaperSetup(pageSetup)}}),
         ...(hidden?{hiddenCategories:indices('categories'),hiddenSeries:indices('series')}:native&&{...native,pointIndicesAreVisible:true}),
         ...(title ? { title } : {}),
@@ -90,12 +100,14 @@ export function parseWordChartContent(pkg, partPath) {
         ...(firstChild(plotArea,'dTable')?{dataTable:true}:{}),
         elementAppearance:{chart:chartColors(root),plot:chartColors(plotArea),title:chartColors(firstChild(chart,'title')),legend:chartColors(legendElement)},
         ...(builtInStyle !== undefined ? { builtInStyle } : {}),
+        ...(choice && {styleChoice:choice.info}),
         plots,
         axes,
         ...(pivotSource ? { pivotSource } : {}),
         ...(firstChild(legendElement,'legendEntry')?{explicitLegendEntries:true}:{}),
         ...(legendElement ? {
             legend: {
+                ...(legendLayout&&{manualLayout:legendLayout}),
                 ...(legendPosition ? { position: legendPosition } : {}),
                 ...(legendOverlay === undefined ? {} : { overlay: legendOverlay }),
             },
@@ -294,11 +306,9 @@ export function parseWordDiagramContent(pkg, input) {
     const dataRoot = parsePartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
-    const dataRelationships = parseRelationships(pkg, input.data);
-    const drawing = [...dataRelationships.values()]
-        .find(({ type }) => type.endsWith('/diagramDrawing'))?.target;
-    const nodes = descendants(dataRoot, 'pt').map(parseDiagramNode);
-    const connections = descendants(dataRoot, 'cxn').map(parseDiagramConnection);
+    const drawing = input.drawing;
+    const nodes = input.points.map(parseDiagramNode);
+    const connections = input.edges.map(parseDiagramConnection);
     const layoutRoot = input.layout ? parsePartRoot(pkg, input.layout) : undefined;
     const styleRoot = input.quickStyle ? parsePartRoot(pkg, input.quickStyle) : undefined;
     const colorsRoot = input.colors ? parsePartRoot(pkg, input.colors) : undefined;
@@ -369,6 +379,8 @@ function parseChartSeries(element) {
     const xData = referenceData(xSource, 'number');
     const yData = referenceData(ySource, 'number');
     const bubbleData = referenceData(bubbleSource, 'number');
+    const sparsePoints=Object.fromEntries(Object.entries({categories:categoryData,values:valueData,xValues:xData,yValues:yData,bubbleSizes:bubbleData})
+        .flatMap(([key,data])=>data.sparse?[ [key,data.sparse] ]:[]));
     const smooth = booleanValue(firstChild(element, 'smooth'));
     const marker = valueOf(firstDescendant(firstChild(element, 'marker'), 'symbol'));
     const trendlines = childElements(element, 'trendline').map(line => ({
@@ -401,6 +413,7 @@ function parseChartSeries(element) {
         ...(bubbleData.formula ? { bubbleSizeFormula: bubbleData.formula } : {}),
         categories: categoryData.values.map(String),
         values: valueData.values,
+        ...(Object.keys(sparsePoints).length?{sparsePoints}:{}),
         ...(xData.values.length ? { xValues: xData.values } : {}),
         ...(yData.values.length ? { yValues: yData.values } : {}),
         ...(bubbleData.values.length ? { bubbleSizes: bubbleData.values } : {}),
@@ -472,6 +485,8 @@ function parseDiagramNode(element) {
     return {
         id: valueOf(element, 'modelId') ?? '',
         type: diagramNodeType(rawType),
+        ...stringProperty('connectionId',valueOf(element,'cxnId')),
+        ...optionalBooleanAttribute(properties,'coherent3DOff','coherent3DOff'),
         text: descendants(firstChild(element, 't'), 't').map(textValue).join(''),
         ...stringProperty('presentationAssociationId', valueOf(properties, 'presAssocID')),
         ...stringProperty('styleLabel', valueOf(properties, 'styleLbl')),
@@ -485,7 +500,9 @@ function parseDiagramConnection(element) {
     const destinationOrder = integerAttribute(element, 'destOrd');
     return {
         id: valueOf(element, 'modelId') ?? '',
-        type: diagramConnectionType(valueOf(element, 'type')),
+        type: diagramConnectionType(valueOf(element, 'type') ?? 'parOf'),
+        ...stringProperty('parentTransitionId',valueOf(element,'parTransId')),
+        ...stringProperty('siblingTransitionId',valueOf(element,'sibTransId')),
         sourceId: valueOf(element, 'srcId') ?? '',
         destinationId: valueOf(element, 'destId') ?? '',
         ...(sourceOrder === undefined ? {} : { sourceOrder }),
@@ -522,6 +539,7 @@ function referenceData(element, kind) {
     return {
         ...(formula ? { formula } : {}),
         values,
+        ...(seen.length<count&&{sparse:{count,indices:seen}}),
         ...(numberFormat ? { numberFormat } : {}),
     };
 }
@@ -607,7 +625,8 @@ function firstElement(parent) {
 function childElements(parent, localName) {
     if (!parent)
         return [];
-    return parent.children.filter((node) => (node.kind === 'element' && (!localName || node.name.localName === localName)));
+    return parent.children.filter((node) => (node.kind === 'element' && (!localName || node.name.localName === localName)
+        && (parent.name?.namespaceUri !== chartExNamespace || chartExVocabularies.has(node.name.namespaceUri))));
 }
 function firstChild(parent, localName) {
     return childElements(parent, localName)[0];

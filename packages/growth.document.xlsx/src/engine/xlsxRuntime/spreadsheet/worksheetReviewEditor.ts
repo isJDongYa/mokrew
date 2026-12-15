@@ -1,7 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetReviewEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { partitionReviewEdit } from './worksheetReviewExtensions.js';
+import { ensureExtensionNamespace } from './layoutAttributes.js';
+import { getOoxmlAttribute, childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
 import { validateXlsxPasswordVerifier } from './workbookModel.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -56,12 +59,13 @@ export function applyXlsxSetProtectedRangesEdit(entries, edit) {
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
+    const ranges=partitionReviewEdit(root,'protectedRanges',edit.ranges);
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'protectedRanges');
     if (existing)
         root.children.splice(root.children.indexOf(existing), 1);
-    if (edit.ranges) {
+    if (ranges) {
         const container = insertWorksheetChild(root, inspection.profile.spreadsheetml, 'protectedRanges');
-        container.children = edit.ranges.map((range) => {
+        container.children = ranges.map((range) => {
             const element = ooxmlElement(ooxmlName(container.name.prefix, 'protectedRange', inspection.profile.spreadsheetml), [
                 { name: ooxmlName('', 'sqref', ''), value: parseXlsxSequenceOfReferences(range.ranges.join(' ')).join(' ') },
                 { name: ooxmlName('', 'name', ''), value: range.name },
@@ -152,16 +156,36 @@ export function applyXlsxSetCellWatchesEdit(entries, edit) {
 export function applyXlsxSetIgnoredErrorsEdit(entries, edit) {
     validateIgnoredErrorsEdit(edit);
     const context = openWorksheetForReviewEdit(entries, edit.sheetId, 'ignored errors');
+    const errors=partitionReviewEdit(context.root,'ignoredErrors',edit.errors);
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'ignoredErrors');
     const extensionList = existing
         ? childElement(existing, context.namespaceUri, 'extLst')
         : undefined;
     if (existing)
         context.root.children.splice(context.root.children.indexOf(existing), 1);
-    if (edit.errors) {
+    if (errors) {
         const container = insertWorksheetChild(context.root, context.namespaceUri, 'ignoredErrors');
-        container.children = edit.errors.map((error) => {
-            const element = ooxmlElement(ooxmlName(container.name.prefix, 'ignoredError', context.namespaceUri), [{ name: ooxmlName('', 'sqref', ''), value: parseXlsxSequenceOfReferences(error.ranges.join(' ')).join(' ') }]);
+        // Keep local namespace bindings and foreign attributes attached to
+        // the same range. A changed range must not inherit another rule's flag.
+        if (existing) container.attributes = existing.attributes;
+        const previous = new Map();
+        for (const rule of existing ? childOoxmlElements(existing, context.namespaceUri, 'ignoredError') : []) {
+            const ranges = parseXlsxSequenceOfReferences(getOoxmlAttribute(rule, '', 'sqref')).join(' ');
+            if (!previous.has(ranges)) previous.set(ranges, []);
+            previous.get(ranges).push(rule);
+        }
+        container.children = errors.map((error) => {
+            const ranges = parseXlsxSequenceOfReferences(error.ranges.join(' ')).join(' ');
+            const source = previous.get(ranges)?.shift();
+            const element = ooxmlElement(ooxmlName(container.name.prefix, 'ignoredError', context.namespaceUri),
+                source?.attributes.filter(({ name }) => name.namespaceUri) ?? []);
+            setOoxmlAttribute(element, ooxmlName('', 'sqref', ''), ranges);
+            if (error.misleadingFormat !== undefined) {
+                const uri = OOXML_NAMESPACE.spreadsheetMisleadingFormat;
+                const prefix = element.attributes.find(a => a.name.namespaceUri === uri && a.name.localName === 'misleadingFormat')
+                    ?.name.prefix ?? ensureExtensionNamespace(context.root, uri, 'x19', [container, element]);
+                setOoxmlAttribute(element, ooxmlName(prefix, 'misleadingFormat', uri), error.misleadingFormat ? '1' : '0');
+            }
             for (const field of XLSX_IGNORED_ERROR_BOOLEAN_FIELDS) {
                 if (error[field] !== undefined) {
                     setOoxmlAttribute(element, ooxmlName('', field, ''), error[field] ? '1' : '0');
@@ -244,7 +268,7 @@ function validateProtectedRangesEdit(edit) {
         parseXlsxSequenceOfReferences(range.ranges.join(' '));
         if (range.verifier) {
             validateXlsxPasswordVerifier(range.verifier, `protected range ${range.name} password verifier`);
-            if (range.verifier.kind !== 'modern') {
+            if (range.verifier.kind !== 'modern' && range.source!=='x14') {
                 throw new TypeError('XLSX protected ranges only support the standard modern password verifier');
             }
         }
@@ -359,7 +383,7 @@ function validateIgnoredErrorsEdit(edit) {
             throw new TypeError('XLSX ignored error must contain at least one cell range');
         }
         parseXlsxSequenceOfReferences(error.ranges.join(' '));
-        for (const field of XLSX_IGNORED_ERROR_BOOLEAN_FIELDS) {
+        for (const field of [...XLSX_IGNORED_ERROR_BOOLEAN_FIELDS, 'misleadingFormat']) {
             if (error[field] !== undefined && typeof error[field] !== 'boolean') {
                 throw new TypeError(`XLSX ignored error ${field} must be a boolean`);
             }

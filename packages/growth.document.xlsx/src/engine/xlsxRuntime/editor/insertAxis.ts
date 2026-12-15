@@ -12,7 +12,7 @@ import { formatXlsxCellReference, MAX_XLSX_ROW, MAX_XLSX_COLUMN } from '../sprea
 // Never publish a partial move of such a workbook.
 function supported(ast, target, axis) {
   const book = ast.workbook;
-  if (ast.metadataCatalog || ast.sheetOrderDirty || book.calculationChain || book.revisionHistory ||
+  if (book.volatileDependencies || ast.metadataCatalog || ast.sheetOrderDirty || book.calculationChain || book.revisionHistory ||
       book.calculation?.referenceMode === 'R1C1' || book.pivotCaches?.length || book.advancedData?.pivotTables?.length ||
       book.advancedData?.pivotCacheDefinitions?.length || book.externalReferences?.length ||
       book.customWorkbookViews?.length || book.advancedData?.artifacts?.length || book.extensions?.activeContent?.length ||
@@ -205,11 +205,21 @@ function applyTransform(ast,edit,transform,normalizeColumns) {
   const worksheets = new Map();
   const changedNodeIds = [];
   for (const [id,sheet] of ast.worksheets) {
-    if(sheet.pages && id!==sheetId && !sheet.pages.formulas) {
+    if(sheet.pages && id!==sheetId && !sheet.pages.formulas && !sheet.dataConsolidate) {
       worksheets.set(id,sheet);
       continue;
     }
     let updated = updateSheet(sheet,axis && id===sheetId,transform,normalizeColumns);
+    if (sheet.dataConsolidate) {
+      const refs = transformList(sheet.dataConsolidate.refs,source => {
+        if (source.relationshipId!==undefined || source.sheet?.toLowerCase()!==target.name.toLowerCase()) return source;
+        if (name) return Object.freeze({...source,sheet:name});
+        const ref=source.ref && transform.range(source.ref).reference;
+        return ref===source.ref ? source : Object.freeze({...source,ref});
+      });
+      if (refs!==sheet.dataConsolidate.refs) updated=Object.freeze({...updated,
+        dataConsolidate:Object.freeze({...sheet.dataConsolidate,refs}),meta:markXlsxNodeEdited(sheet.meta)});
+    }
     if (name && id === sheetId) updated = Object.freeze({...updated,name,meta:markXlsxNodeEdited(sheet.meta)});
     worksheets.set(id,updated);
     if (updated !== sheet) changedNodeIds.push(sheet.meta.nodeId);

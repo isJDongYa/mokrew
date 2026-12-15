@@ -345,8 +345,9 @@ assert.equal(analyze('PROPER("ß")',undefined,new Set(['REPLACE'])).proposal,und
  const b=open('extended.xlsx',Buffer.from(zipSync(parts)),options);
  const expected={B1:'#FIELD!',C1:'#FIELD!',D1:'#VALUE!'};
  check(b,expected);
- assert.deepEqual(cell(b,'B1').errorEncoding,{legacy:'#VALUE!',type:12,propagated:true});
+ assert.deepEqual(cell(b,'B1').errorEncoding,{legacy:'#VALUE!',type:12,propagated:true,propagatedPresent:true});
  assert.equal(cell(b,'C1').errorEncoding.propagated,false);
+ assert.equal(cell(b,'C1').errorEncoding.propagatedPresent,false);
  assert.equal(cell(b,'D1').errorEncoding,undefined);
  b.apply(set('A1',0));
  const verify=s=>{check(s,{...expected,B1:'#VALUE!'});assert.equal(cell(s,'B1').valueMetadataIndex,undefined);};
@@ -357,6 +358,11 @@ assert.equal(analyze('PROPER("ß")',undefined,new Set(['REPLACE'])).proposal,und
  }
  assert.ok(b.undo());check(b,expected);b.close();
  parts['xl/richData/x.xml']=Buffer.from(Buffer.from(parts['xl/richData/x.xml']).toString().replaceAll('<v>12</v>','<v>13</v>'));
+ const calc=open('calc.xlsx',Buffer.from(zipSync(parts)),options);
+ check(calc,{B1:'#CALC!',C1:'#CALC!',D1:'#VALUE!'});
+ assert.deepEqual(cell(calc,'B1').errorEncoding,{legacy:'#VALUE!',type:13,propagated:true,propagatedPresent:true});
+ calc.close();
+ parts['xl/richData/x.xml']=Buffer.from(Buffer.from(parts['xl/richData/x.xml']).toString().replaceAll('<v>13</v>','<v>404</v>'));
  const negative=open('unknown.xlsx',Buffer.from(zipSync(parts)),options);
  check(negative,{B1:'#VALUE!',C1:'#VALUE!',D1:'#VALUE!'});negative.close();
  console.log('Rich errors, untouched #VALUE!, binding removal, undo and full roundtrip OK');

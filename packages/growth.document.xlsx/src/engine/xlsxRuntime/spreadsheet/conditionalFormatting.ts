@@ -1,8 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/conditionalFormatting.mjs
+import { parseXlsxStyleColor } from './styleColor.js';
 import { importedXlsxObjectIdentity, readXlsxConditionalRuleIdentity } from './objectIdentity.js';
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
+import { linkedDataBars, dataBarBinding, effectiveDataBar } from './linkedDataBars.js';
 const TYPES = [
     'expression', 'cellIs', 'colorScale', 'dataBar', 'iconSet', 'top10', 'uniqueValues',
     'duplicateValues', 'containsText', 'notContainsText', 'beginsWith', 'endsWith',
@@ -32,6 +34,8 @@ export function parseXlsxWorksheetConditionalFormatting(root, stableSheetId, spr
     const formattings = [];
     const rules = [];
     const priorities = new Set();
+    const reserved = new Set();
+    const dataBars = linkedDataBars(root, reserved);
     for (const [formattingIndex, element] of childOoxmlElements(root, spreadsheetNamespace, 'conditionalFormatting').entries()) {
         const formattingId = `${stableSheetId}:conditional-formatting:${formattingIndex}`;
         const ranges = parseSqref(getOoxmlAttribute(element, undefined, 'sqref'));
@@ -57,7 +61,9 @@ export function parseXlsxWorksheetConditionalFormatting(root, stableSheetId, spr
                 throw new Error(`Duplicate XLSX conditional formatting priority: ${rule.priority}`);
             }
             priorities.add(rule.priority);
-            rules.push(rule);
+            const linked = rule.visual?.kind === 'dataBar' && dataBarBinding(ruleElement, dataBars);
+            rules.push(linked ? Object.freeze({ ...rule, linkedDataBarId: linked.id,
+                visual: effectiveDataBar(linked, rule.visual) }) : rule);
             formattingRuleIds.push(rule.id);
         }
         formattings.push(Object.freeze({
@@ -70,16 +76,27 @@ export function parseXlsxWorksheetConditionalFormatting(root, stableSheetId, spr
     }
     return Object.freeze({
         formattings: Object.freeze(formattings),
+        reservedPriorities: Object.freeze([...reserved]),
         rules: Object.freeze(rules.sort((left, right) => left.priority - right.priority)),
     });
 }
+// Older SpreadsheetML schemas allowed cfRule without a type. Keep the rule
+// addressable for repair, but never infer a type from its rank or payload.
+export function missingConditionalType(rule, sheet) {
+    return {
+        code: 'XLSX_CF_RULE_TYPE_MISSING', sheetId: sheet.id, partPath: sheet.partPath,
+        sourceNodeId: rule.id, priority: rule.priority, ranges: rule.ranges,
+        message: `XLSX ${sheet.partPath ?? sheet.id} conditionalFormatting[${rule.formattingIndex + 1}]/cfRule[${rule.index + 1}]/@type is missing (priority ${rule.priority}, ${rule.ranges.join(' ')})`,
+    };
+}
+
 export function validateXlsxConditionalFormattingRule(rule) {
     parseSqrefFromArray(rule.ranges);
     if (!TYPES.includes(rule.type))
         throw new TypeError(`XLSX conditional formatting type is invalid: ${rule.type}`);
     validatePositivePriority(rule.priority);
-    optionalUint32(rule.dxfId, 'dxfId', true);
-    optionalUint32(rule.rank, 'rank', false);
+    optionalUint32(rule.dxfId, 'dxfId');
+    optionalUint32(rule.rank, 'rank');
     if (rule.stdDev !== undefined && rule.stdDev !== null
         && (!Number.isSafeInteger(rule.stdDev) || rule.stdDev < 0 || rule.stdDev > 2_147_483_647)) {
         throw new RangeError('XLSX conditional formatting stdDev must be a non-negative 32-bit integer');
@@ -100,7 +117,7 @@ export function validateXlsxConditionalFormattingRule(rule) {
     if (formulas.length > 3)
         throw new RangeError('XLSX conditional formatting permits at most three formulas');
     formulas.forEach((formula, index) => validateFormula(formula, index));
-    validateRuleSemantics(rule.type, rule.operator ?? undefined, rule.text ?? undefined, rule.timePeriod ?? undefined, rule.rank ?? undefined, formulas);
+    validateRuleSemantics(rule.type, rule.operator ?? undefined, rule.text ?? undefined, rule.timePeriod ?? undefined, formulas);
     validateVisualPayload(rule.type, rule.visual);
 }
 function parseRule(element, context) {
@@ -139,12 +156,12 @@ function parseRule(element, context) {
         if (visualRuleKind !== type)
             throw new Error(`XLSX conditional formatting ${type} rule has a mismatched visual payload`);
     }
-    else if (visualRuleKind !== undefined) {
+    else if (type !== undefined && visualRuleKind !== undefined) {
         throw new Error('XLSX non-visual conditional formatting rule has a visual payload');
     }
     if (type)
-        validateRuleSemantics(type, operator, text, timePeriod, rank, formulas);
-    optionalUint32(dxfId, 'dxfId', true);
+        validateRuleSemantics(type, operator, text, timePeriod, formulas);
+    optionalUint32(dxfId, 'dxfId');
     if (stdDev !== undefined && (stdDev < 0 || stdDev > 2_147_483_647)) {
         throw new RangeError('XLSX conditional formatting stdDev must be a non-negative 32-bit integer');
     }
@@ -228,24 +245,7 @@ function parseThreshold(element) {
 }
 
 function parseVisualColor(element) {
-    const candidates = ['auto', 'rgb', 'indexed', 'theme'].filter((name) => getOoxmlAttribute(element, undefined, name) !== undefined);
-    if (candidates.length !== 1)
-        throw new Error('XLSX conditional formatting color must specify exactly one source');
-    const kind = candidates[0];
-    const tint = optionalNumberAttribute(element, 'tint', -1, 1);
-    if (kind === 'auto') {
-        if (!booleanAttribute(element, 'auto', false))
-            throw new Error('XLSX conditional formatting auto color must be true');
-        return Object.freeze({ kind: 'auto' });
-    }
-    if (kind === 'rgb') {
-        const rgb = getOoxmlAttribute(element, undefined, 'rgb');
-        if (!/^[0-9A-Fa-f]{8}$/u.test(rgb ?? ''))
-            throw new Error(`XLSX conditional formatting ARGB color is invalid: ${rgb ?? '<missing>'}`);
-        return Object.freeze({ kind, rgb: rgb.toUpperCase(), ...(tint !== undefined ? { tint } : {}) });
-    }
-    const index = unsignedIntegerAttribute(element, kind, 0, 0xFFFF_FFFF);
-    return Object.freeze({ kind, index, ...(tint !== undefined ? { tint } : {}) });
+    return parseXlsxStyleColor(element, 'conditional formatting color');
 }
 
 function validateVisualPayload(type, visual) {
@@ -332,16 +332,6 @@ function unsignedIntegerAttribute(element, name, minimum, maximum, fallback) {
     return value;
 }
 
-function optionalNumberAttribute(element, name, minimum, maximum) {
-    const raw = getOoxmlAttribute(element, undefined, name);
-    if (raw === undefined)
-        return undefined;
-    const value = Number(raw);
-    if (!raw.trim() || !Number.isFinite(value) || value < minimum || value > maximum)
-        throw new RangeError(`XLSX conditional formatting ${name} is outside ${minimum}:${maximum}`);
-    return value;
-}
-
 function validateIntegerRange(value, minimum, maximum, label) {
     if (!Number.isSafeInteger(value) || value < minimum || value > maximum)
         throw new RangeError(`XLSX conditional formatting ${label} is outside ${minimum}:${maximum}`);
@@ -351,7 +341,7 @@ function validateOptionalBoolean(value, label) {
     if (value !== undefined && typeof value !== 'boolean')
         throw new TypeError(`XLSX conditional formatting ${label} must be boolean`);
 }
-function validateRuleSemantics(type, operator, text, timePeriod, rank, formulas) {
+function validateRuleSemantics(type, operator, text, timePeriod, formulas) {
     if (type === 'expression' && formulas.length !== 1) {
         throw new Error('XLSX expression conditional formatting requires exactly one formula');
     }
@@ -362,9 +352,6 @@ function validateRuleSemantics(type, operator, text, timePeriod, rank, formulas)
         if (formulas.length !== expected) {
             throw new Error(`XLSX ${operator} conditional formatting requires ${expected} formula${expected === 1 ? '' : 's'}`);
         }
-    }
-    if (type === 'top10' && (rank === undefined || rank < 1)) {
-        throw new Error('XLSX top10 conditional formatting rank must be at least one');
     }
     if (TEXT_TYPES.has(type) && (text === undefined || !text.length)) {
         throw new Error(`XLSX ${type} conditional formatting requires text`);
@@ -392,10 +379,10 @@ function validatePositivePriority(value) {
         throw new RangeError('XLSX conditional formatting priority must be a positive 32-bit integer');
     }
 }
-function optionalUint32(value, label, allowZero) {
+function optionalUint32(value, label) {
     if (value === undefined || value === null)
         return;
-    if (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1) || value > UINT32_MAX) {
+    if (!Number.isSafeInteger(value) || value < 0 || value > UINT32_MAX) {
         throw new RangeError(`XLSX conditional formatting ${label} is outside its unsigned integer range`);
     }
 }

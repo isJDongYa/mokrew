@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetReview.mjs
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { layoutBoolean } from './layoutAttributes.js';
 import { validateXlsxPasswordVerifier, } from './workbookModel.js';
 import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, } from './cellReference.js';
 export const XLSX_IGNORED_ERROR_BOOLEAN_FIELDS = Object.freeze([
@@ -197,6 +198,7 @@ export function parseXlsxIgnoredErrors(container, namespaceUri, stableSheetId) {
             throw new Error('XLSX ignoredError sqref is required');
         return Object.freeze({
             id: `${stableSheetId}:ignored-error:${index}`,
+            ...layoutBoolean(element, 'misleadingFormat'),
             index,
             ranges: Object.freeze(parseXlsxSequenceOfReferences(rawRanges)),
             ...Object.fromEntries(XLSX_IGNORED_ERROR_BOOLEAN_FIELDS.map((field) => [

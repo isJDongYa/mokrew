@@ -1,3 +1,4 @@
+import { downloadSheetCopy } from './sheet-copy-download.js';
 import {button,element,field,input,type MenuAction} from './dom.js';
 import {records,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
 import {selectField} from './sheet-local-panels.js';
@@ -33,10 +34,7 @@ export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
       void read({...job,export:true}).then(output=>{
         if(!dialog.open)return;
         if(!output.base64)throw Error(t('请重新预览','Preview again'));
-        const data=decodePictureData(String(output.base64));
-        const url=URL.createObjectURL(new Blob([data],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-        const link=element('a');link.download=String(output.filename);link.href=url;link.click();
-        window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+        downloadSheetCopy(String(output.filename),String(output.base64));
         dialog.close();
       }).catch(e=>{status.textContent=String(e);body.inert=false});
     },undefined,'primary-button');

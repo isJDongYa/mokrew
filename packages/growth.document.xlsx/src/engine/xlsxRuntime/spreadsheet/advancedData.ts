@@ -3,6 +3,7 @@
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { workbookPivotGroups, workbookReportValues, pivotCacheFeatures } from './pivotWorkbookExtensions.js';
 import { parseXlsxPivotLinkedParts, readXlsxPivotCacheExtensions, xlsxTimelineCacheDeclarations } from './pivotLinkedParts.js';
 
 const DATA_MODEL_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.model+data';
@@ -14,17 +15,22 @@ export function parseXlsxAdvancedDataCatalog(entries, inspection) {
     const ns = inspection.profile.spreadsheetml;
     const declarations = childOoxmlElements(firstOoxmlElement(workbookRoot, ns, 'pivotCaches') ?? workbookRoot, ns, 'pivotCache');
     const timelineDeclarations = xlsxTimelineCacheDeclarations(workbookRoot, ns);
-    const cacheIdByRelationship = new Map([...timelineDeclarations, ...declarations].map((element) => [
+    const extended = workbookPivotGroups(workbookRoot,inspection.profile);
+    const cacheGroups = new Map();
+    for (const [group,nodes] of [['olapSlicer',extended.olap],['workbookReport',extended.external]])
+        for (const node of nodes) cacheGroups.set(getOoxmlAttribute(node,inspection.profile.relationshipAttributes,'id'),group);
+    const cacheIdByRelationship = new Map([...extended.olap, ...extended.external, ...timelineDeclarations, ...declarations].map((element) => [
         getOoxmlAttribute(element, inspection.profile.relationshipAttributes, 'id'),
         requiredUnsigned(element, 'cacheId'),
     ]));
-    const pivotCacheDefinitions = workbookRelationships.filter((relationship) => relationshipKind(relationship) === 'pivotCacheDefinition')
+    const pivotCacheDefinitions = workbookRelationships.filter((relationship) => relationship.type === inspection.profile.documentRelationships + '/pivotCacheDefinition')
         .map((relationship) => parsePivotCacheDefinition(entries, packageModel, inspection, relationship,
-        cacheIdByRelationship.get(relationship.id)));
-    const pivotTables = internalRelationships(packageModel, 'pivotTable')
+        cacheIdByRelationship.get(relationship.id), cacheGroups.get(relationship.id)));
+    const pivotTables = internalRelationships(packageModel, 'pivotTable', inspection.profile.documentRelationships)
         .map(({ sourcePart, relationship }) => parsePivotTable(entries, packageModel, inspection, sourcePart, relationship));
     const pivotLinks = parseXlsxPivotLinkedParts(entries, inspection, packageModel, workbookRoot);
     const queryTables = internalRelationships(packageModel, 'queryTable')
+        .filter(({ relationship }) => relationship.type === inspection.profile.documentRelationships + '/queryTable')
         .map(({ sourcePart, relationship }) => parseQueryTable(entries, inspection, sourcePart, relationship));
     const artifacts = [...entries.keys()].flatMap((partPath) => {
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath) ?? '';
@@ -50,17 +56,22 @@ export function parseXlsxAdvancedDataCatalog(entries, inspection) {
     });
 }
 
-function parsePivotCacheDefinition(entries, packageModel, inspection, relationship, declaredCacheId) {
+function parsePivotCacheDefinition(entries, packageModel, inspection, relationship, declaredCacheId, cacheGroup) {
     assertInternal(entries, relationship, 'pivot cache definition');
     const root = spreadsheetRoot(entries, relationship.resolvedTarget, inspection, 'pivotCacheDefinition');
     const cacheFieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cacheFields');
+    if (!cacheFieldsElement || childOoxmlElements(cacheFieldsElement, inspection.profile.spreadsheetml)
+        .some(child => child.name.localName !== 'cacheField')) throw new Error('Invalid XLSX cacheFields member');
     const fields = childOoxmlElements(cacheFieldsElement ?? root, inspection.profile.spreadsheetml, 'cacheField')
         .map((element, index) => parseCacheField(element, index, inspection.profile.spreadsheetml));
     assertCount(cacheFieldsElement, fields.length, 'pivot cache fields');
     const recordsRelationship = relationshipsFrom(packageModel, relationship.resolvedTarget)
-        .filter((candidate) => relationshipKind(candidate) === 'pivotCacheRecords');
+        .filter((candidate) => candidate.type === inspection.profile.documentRelationships + '/pivotCacheRecords');
     if (recordsRelationship.length > 1)
         throw new Error(`XLSX pivot cache has multiple records parts: ${relationship.resolvedTarget}`);
+    const recordsId = getOoxmlAttribute(root, inspection.profile.relationshipAttributes, 'id');
+    if (recordsId !== recordsRelationship[0]?.id)
+        throw new Error(`XLSX pivot records relationship does not match r:id ${recordsId}: ${relationship.resolvedTarget}`);
     const records = recordsRelationship[0]
         ? parsePivotCacheRecords(entries, inspection, recordsRelationship[0], fields)
         : undefined;
@@ -73,30 +84,67 @@ function parsePivotCacheDefinition(entries, packageModel, inspection, relationsh
     assertCount(itemsElement, calculatedItems.length, 'pivot calculated items');
     const source = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cacheSource');
     const worksheetSource = firstOoxmlElement(source ?? root, inspection.profile.spreadsheetml, 'worksheetSource');
+    const sourceId = getOoxmlAttribute(worksheetSource, inspection.profile.relationshipAttributes, 'id');
     return Object.freeze({
         id: `workbook:pivot-cache-definition:${declaredCacheId ?? relationship.id}`,
         cacheId: declaredCacheId,
         ...readXlsxPivotCacheExtensions(root, ns),
+        ...pivotCacheFeatures(root),
+        ...(cacheGroup && {cacheGroup}),
         relationshipId: relationship.id,
         partPath: relationship.resolvedTarget,
         source: Object.freeze({
             kind: getOoxmlAttribute(source, undefined, 'type') ?? 'unknown',
             ...(worksheetSource ? {
+                ...(sourceId !== undefined && { relationshipId: sourceId }),
                 sheetName: getOoxmlAttribute(worksheetSource, undefined, 'sheet'),
                 reference: getOoxmlAttribute(worksheetSource, undefined, 'ref'),
                 definedName: getOoxmlAttribute(worksheetSource, undefined, 'name'),
             } : {}),
             ...(optionalUnsigned(source, 'connectionId') !== undefined ? { connectionId: optionalUnsigned(source, 'connectionId') } : {}),
         }),
+        ...(booleanAttribute(root,'invalid',false)&&{invalid:true}),
         saveData: booleanAttribute(root, 'saveData', true),
         refreshOnLoad: booleanAttribute(root, 'refreshOnLoad', false),
         recordCount: optionalUnsigned(root, 'recordCount'),
         fields: Object.freeze(fields),
         calculatedItems: Object.freeze(calculatedItems),
+        ...parsePivotDimensions(root, ns),
         ...(records ? { records } : {}),
         execution: 'blocked',
         refresh: 'manual-authorization-required',
     });
+}
+
+function parsePivotDimensions(root, ns) {
+    const collection = (groupName, childName, parse) => {
+        const group = firstOoxmlElement(root, ns, groupName);
+        if (!group) return;
+        const values = childOoxmlElements(group, ns, childName).map(element => Object.freeze(parse(element)));
+        assertCount(group, values.length, 'pivot ' + groupName);
+        return Object.freeze(values);
+    };
+    const dimensions = collection('dimensions', 'dimension', element => ({
+        name: requiredText(element, 'name'), uniqueName: requiredText(element, 'uniqueName'),
+        caption: requiredText(element, 'caption'), measure: booleanAttribute(element, 'measure', false),
+    }));
+    const measureGroups = collection('measureGroups', 'measureGroup', element => ({
+        name: requiredText(element, 'name'), caption: requiredText(element, 'caption'),
+    }));
+    // Both attributes are optional in ECMA-376. Do not assume index zero for
+    // an omitted link, or follow an index outside its own collection.
+    const measureDimensionMaps = collection('maps', 'map', element => {
+        const links = {};
+        for (const [key, targets] of [['measureGroup', measureGroups], ['dimension', dimensions]]) {
+            const index = optionalUnsigned(element, key);
+            if (index === undefined) continue;
+            if (index >= (targets?.length ?? 0)) throw new Error(`XLSX pivot ${key} index out of range: ${index}`);
+            links[key] = index;
+        }
+        return links;
+    });
+    return { ...(dimensions && { dimensions }), ...(measureGroups && { measureGroups }),
+        ...(measureDimensionMaps && { measureDimensionMaps }) };
 }
 
 function parseCacheField(element, index, namespaceUri) {
@@ -165,13 +213,19 @@ function parseCalculatedPivotArea(area, namespace) {
 function parsePivotCacheRecords(entries, inspection, relationship, fields) {
     assertInternal(entries, relationship, 'pivot cache records');
     const root = spreadsheetRoot(entries, relationship.resolvedTarget, inspection, 'pivotCacheRecords');
-    const rows = childOoxmlElements(root, inspection.profile.spreadsheetml, 'r').map((record) => (
+    const ns = inspection.profile.spreadsheetml;
+    const members = childOoxmlElements(root, ns);
+    if (members.at(-1)?.name.localName === 'extLst') members.pop();
+    if (members.some(node => node.name.localName !== 'r'))
+        throw new Error(`Invalid XLSX pivotCacheRecords child order: ${relationship.resolvedTarget}`);
+    const rows = members.map((record, row) => (
         childOoxmlElements(record).map((element, column) => {
+            if (element.name.namespaceUri !== ns) throw new Error('Invalid XLSX pivot record namespace');
             const value = parsePivotValue(element);
             if (value?.kind === 'shared-index') {
                 const resolved = fields[column]?.sharedItems[value.index];
                 if (resolved === undefined)
-                    throw new Error(`XLSX pivot record shared item index is out of range: ${value.index}`);
+                    throw new Error(`XLSX pivot record shared item index is out of range: ${value.index} in ${relationship.resolvedTarget} record ${row+1} column ${column+1}`);
                 return resolved;
             }
             return value;
@@ -184,9 +238,13 @@ function parsePivotCacheRecords(entries, inspection, relationship, fields) {
 function parsePivotTable(entries, packageModel, inspection, sourcePart, relationship) {
     assertInternal(entries, relationship, 'pivot table');
     const root = spreadsheetRoot(entries, relationship.resolvedTarget, inspection, 'pivotTableDefinition');
-    const location = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'location');
+    const locations = childOoxmlElements(root, inspection.profile.spreadsheetml, 'location');
+    if (locations.length !== 1) throw new Error(`XLSX pivot table requires one location: ${relationship.resolvedTarget}`);
+    const location = locations[0];
     const fieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'pivotFields');
     const ns = inspection.profile.spreadsheetml;
+    if (fieldsElement && childOoxmlElements(fieldsElement, ns).some(child => child.name.localName !== 'pivotField'))
+        throw new Error('Invalid XLSX pivotFields member');
     const fields = childOoxmlElements(fieldsElement ?? root, ns, 'pivotField').map((field, index) => {
         const itemsElement = firstOoxmlElement(field, ns, 'items');
         const items = childOoxmlElements(itemsElement ?? field, ns, 'item').map(item => Object.freeze({
@@ -197,8 +255,12 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
         assertCount(itemsElement, items.length, 'pivot field items');
         const subtotals = ['sum', 'countA', 'avg', 'max', 'min', 'product', 'count', 'stdDev', 'stdDevP', 'var', 'varP'];
         return Object.freeze({
+            ...(optionalUnsigned(field, 'numFmtId') !== undefined ? { numberFormatId: optionalUnsigned(field, 'numFmtId') } : {}),
             index, axis: getOoxmlAttribute(field, undefined, 'axis'), name: getOoxmlAttribute(field, undefined, 'name'),
             compact: booleanAttribute(field, 'compact', true), outline: booleanAttribute(field, 'outline', true),
+            ...(getOoxmlAttribute(field, '', 'sortType')!==undefined?{sortType:getOoxmlAttribute(field, '', 'sortType')}:{}),
+            ...(getOoxmlAttribute(field, '', 'includeNewItemsInFilter')!==undefined?
+                {includeNewItemsInFilter:booleanAttribute(field,'includeNewItemsInFilter',false)}:{}),
             defaultSubtotal: booleanAttribute(field, 'defaultSubtotal', true),
             subtotalTop: booleanAttribute(field,'subtotalTop',true), repeatLabels:childOoxmlElements(field,ns,'extLst').some(exts=>childOoxmlElements(exts,ns,'ext').some(ext=>
                 ext.children.some(x=>x.kind==='element' && x.name.localName==='pivotField' && booleanAttribute(x,'fillDownLabels',false)))),
@@ -209,6 +271,7 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
             items: Object.freeze(items),
         });
     });
+    if (fieldsElement && !fields.length) throw new Error('XLSX pivotFields cannot be empty');
     assertCount(fieldsElement, fields.length, 'pivot table fields');
     const dataFieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'dataFields');
     const dataFields = childOoxmlElements(dataFieldsElement ?? root, inspection.profile.spreadsheetml, 'dataField').map((field) => Object.freeze({
@@ -223,10 +286,11 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
     const compact = booleanAttribute(root, 'compact', true);
     const outline = booleanAttribute(root, 'outline', false);
     const cacheLink = relationshipsFrom(packageModel, relationship.resolvedTarget)
-        .find(item => item.targetMode === 'Internal' && relationshipKind(item) === 'pivotCacheDefinition');
+        .find(item => item.targetMode === 'Internal' && item.type === inspection.profile.documentRelationships + '/pivotCacheDefinition');
     const chartFormats = firstOoxmlElement(root, ns, 'chartFormats');
     return Object.freeze({
-        id: `worksheet:pivot-table:${encodeURIComponent(relationship.resolvedTarget)}`,
+        id: `${sourcePart===inspection.parts.workbook?'workbook':'worksheet'}:pivot-table:${encodeURIComponent(relationship.resolvedTarget)}`,
+        ...(sourcePart===inspection.parts.workbook && {nonWorksheet:true,...workbookReportValues(root)}),
         sourcePart,
         relationshipId: relationship.id,
         partPath: relationship.resolvedTarget,
@@ -236,12 +300,15 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
             compactData: booleanAttribute(root, 'compactData', true), outlineData: booleanAttribute(root, 'outlineData', false),
             indent: optionalUnsigned(root, 'indent') ?? 1 }),
         dataCaption: requiredText(root, 'dataCaption'),
+        ...(getOoxmlAttribute(root,'','grandTotalCaption')!==undefined &&
+            {grandTotalCaption:getOoxmlAttribute(root,'','grandTotalCaption')}),
+        ...(firstOoxmlElement(root,ns,'filters') && {hasFilters:true}),
         showDrill: booleanAttribute(root, 'showDrill', true),showHeaders:booleanAttribute(root,'showHeaders',true),
         refreshDataOnOpen: booleanAttribute(root, 'refreshDataOnOpen', false),
         ...(location ? { location: Object.freeze({ reference: requiredText(location, 'ref'),
             firstHeaderRow: requiredUnsigned(location, 'firstHeaderRow'), firstDataRow: requiredUnsigned(location, 'firstDataRow'),
-            firstDataColumn: requiredUnsigned(location, 'firstDataCol'), rowPageCount: optionalUnsigned(location, 'rowPageCount'),
-            columnPageCount: optionalUnsigned(location, 'colPageCount') }) } : {}),
+            firstDataColumn: requiredUnsigned(location, 'firstDataCol'), rowPageCount: optionalUnsigned(location, 'rowPageCount') ?? 0,
+            columnPageCount: optionalUnsigned(location, 'colPageCount') ?? 0 }) } : {}),
         fields: Object.freeze(fields),
         dataFields: Object.freeze(dataFields),
         chartFormats: Object.freeze(childOoxmlElements(chartFormats ?? root, ns, 'chartFormat').map(item => Object.freeze({
@@ -281,6 +348,8 @@ function signedPivotField(raw) {
 function parsePivotFormulaAxis(root, prefix, ns) {
     const fields = firstOoxmlElement(root, ns, prefix + 'Fields');
     const items = firstOoxmlElement(root, ns, prefix + 'Items');
+    if (fields && childOoxmlElements(fields, ns).some(child => child.name.localName !== 'field'))
+        throw new Error('Invalid XLSX '+prefix+'Fields member');
     const assignments = childOoxmlElements(fields ?? root, ns, 'field')
         .map(field => signedPivotField(getOoxmlAttribute(field, undefined, 'x')));
     const displayed = childOoxmlElements(items ?? root, ns, 'i').map(item => Object.freeze({
@@ -288,9 +357,11 @@ function parsePivotFormulaAxis(root, prefix, ns) {
         dataField: optionalUnsigned(item, 'i'), repeat: optionalUnsigned(item, 'r') ?? 0,
         indexes: Object.freeze(childOoxmlElements(item, ns, 'x').map(index => optionalUnsigned(index, 'v') ?? 0)),
     }));
+    if (fields && !assignments.length) throw new Error('XLSX '+prefix+'Fields cannot be empty');
     assertCount(fields, assignments.length, 'pivot axis fields');
     assertCount(items, displayed.length, 'pivot axis items');
-    return Object.freeze({ fields: Object.freeze(assignments), items: Object.freeze(displayed) });
+    return Object.freeze({ fields: Object.freeze(assignments), items: Object.freeze(displayed),
+        ...(assignments.length && !items ? {missingItems:true} : {}) });
 }
 
 function parseQueryTable(entries, inspection, sourcePart, relationship) {
@@ -299,10 +370,18 @@ function parseQueryTable(entries, inspection, sourcePart, relationship) {
     const refresh = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'queryTableRefresh');
     const fieldsElement = firstOoxmlElement(refresh ?? root, inspection.profile.spreadsheetml, 'queryTableFields');
     const fields = childOoxmlElements(fieldsElement ?? root, inspection.profile.spreadsheetml, 'queryTableField').map((field) => Object.freeze({
-        id: requiredUnsigned(field, 'id'), name: requiredText(field, 'name'),
+        id: requiredUnsigned(field, 'id'), name: getOoxmlAttribute(field, undefined, 'name'),
+        dataBound: booleanAttribute(field, 'dataBound', true),
+        rowNumbers: booleanAttribute(field, 'rowNumbers', false),
+        clipped: booleanAttribute(field, 'clipped', false),
+        fillFormulas: booleanAttribute(field, 'fillFormulas', false),
         ...(optionalUnsigned(field, 'tableColumnId') !== undefined ? { tableColumnId: optionalUnsigned(field, 'tableColumnId') } : {}),
     }));
     assertCount(fieldsElement, fields.length, 'query table fields');
+    const deleted = firstOoxmlElement(refresh ?? root, inspection.profile.spreadsheetml, 'queryTableDeletedFields');
+    const deletedFields = childOoxmlElements(deleted ?? root, inspection.profile.spreadsheetml, 'deletedField')
+        .map(field => requiredText(field, 'name'));
+    assertCount(deleted, deletedFields.length, 'deleted query table fields');
     return Object.freeze({
         id: `worksheet:query-table:${encodeURIComponent(relationship.resolvedTarget)}`,
         sourcePart,
@@ -312,6 +391,8 @@ function parseQueryTable(entries, inspection, sourcePart, relationship) {
         connectionId: requiredUnsigned(root, 'connectionId'),
         refreshOnLoad: booleanAttribute(root, 'refreshOnLoad', false),
         backgroundRefresh: booleanAttribute(root, 'backgroundRefresh', true),
+        disableRefresh: booleanAttribute(root, 'disableRefresh', false),
+        deletedFields: Object.freeze(deletedFields),
         fields: Object.freeze(fields),
         execution: 'blocked',
         cachedDataState: 'preserved-may-be-stale',
@@ -321,17 +402,25 @@ function parseQueryTable(entries, inspection, sourcePart, relationship) {
 function parsePivotValue(element) {
     const raw = getOoxmlAttribute(element, undefined, 'v');
     if (element.name.localName === 'm') return null;
-    if (element.name.localName === 's') return raw ?? '';
+    if (raw === undefined) throw new Error(`XLSX pivot cache ${element.name.localName} requires v`);
+    if (element.name.localName === 's') return raw;
     if (element.name.localName === 'n') return numberValue(raw);
-    if (element.name.localName === 'b') return raw === '1' || raw === 'true';
-    if (element.name.localName === 'd') return raw ?? '';
-    if (element.name.localName === 'e') return Object.freeze({ kind: 'error', code: raw ?? '#VALUE!' });
+    if (element.name.localName === 'b') {
+        if (!['0','1','false','true'].includes(raw.trim())) throw new Error('Invalid XLSX pivot boolean: ' + raw);
+        return raw.trim() === '1' || raw.trim() === 'true';
+    }
+    if (element.name.localName === 'd') {
+        if (!/^\d{4,}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?$/u.test(raw.trim()) || !Number.isFinite(Date.parse(raw.trim())))
+            throw new Error('Invalid XLSX pivot date: ' + raw);
+        return raw.trim();
+    }
+    if (element.name.localName === 'e') return Object.freeze({ kind: 'error', code: raw });
     if (element.name.localName === 'x') return Object.freeze({ kind: 'shared-index', index: unsignedValue(raw, 'pivot shared item index') });
     throw new Error(`Unsupported XLSX pivot cache value: ${element.name.qualifiedName}`);
 }
 
 function artifactKind(contentType, packageModel, partPath) {
-    if (contentType === DATA_MODEL_CONTENT_TYPE)
+    if (contentType.toLowerCase() === DATA_MODEL_CONTENT_TYPE)
         return 'data-model';
     const lower = contentType.toLowerCase();
     if (lower.includes('datamashup') || lower.includes('powerquery') || lower.includes('querydefinition'))
@@ -339,14 +428,14 @@ function artifactKind(contentType, packageModel, partPath) {
     const relationships = packageModel.relationshipSets.flatMap(({ relationships }) => relationships)
         .filter(({ targetMode, resolvedTarget }) => targetMode === 'Internal' && resolvedTarget === partPath)
         .map(({ type }) => type.toLowerCase());
-    if (relationships.some((type) => type.endsWith('/model'))) return 'data-model';
-    if (relationships.some((type) => type.includes('mashup') || type.includes('customdata'))) return 'query-definition';
+    // MS-XLSX customData is opaque add-in storage, not a query definition.
+    if (relationships.some((type) => type.includes('mashup'))) return 'query-definition';
     return undefined;
 }
 
-function internalRelationships(packageModel, kind) {
+function internalRelationships(packageModel, kind, namespace) {
     return packageModel.relationshipSets.flatMap(({ sourcePart, relationships }) => relationships
-        .filter((relationship) => relationshipKind(relationship) === kind)
+        .filter((relationship) => namespace ? relationship.type === namespace + '/' + kind : relationshipKind(relationship) === kind)
         .map((relationship) => {
             if (relationship.targetMode !== 'Internal') throw new Error(`XLSX ${kind} relationship must be internal: ${sourcePart}#${relationship.id}`);
             return { sourcePart, relationship };
@@ -359,7 +448,7 @@ function assertInternal(entries, relationship, label) { if (relationship.targetM
 function requiredText(element, name) { const value = getOoxmlAttribute(element, undefined, name); if (!value) throw new Error(`XLSX ${name} is required`); return value; }
 function requiredUnsigned(element, name) { const value = optionalUnsigned(element, name); if (value === undefined) throw new Error(`XLSX ${name} is required`); return value; }
 function optionalUnsigned(element, name) { if (!element) return undefined; const raw = getOoxmlAttribute(element, undefined, name); return raw === undefined ? undefined : unsignedValue(raw, name); }
-function unsignedValue(raw, name) { if (!/^\d+$/u.test(raw ?? '')) throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`); const value = Number(raw); if (!Number.isSafeInteger(value)) throw new Error(`XLSX ${name} is out of range: ${raw}`); return value; }
-function numberValue(raw) { const value = Number(raw); if (!Number.isFinite(value)) throw new Error(`XLSX pivot numeric value is invalid: ${raw}`); return value; }
+function unsignedValue(raw, name) { if (!/^\d+$/u.test(raw ?? '')) throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`); const value = Number(raw); if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) throw new Error(`XLSX ${name} is out of range: ${raw}`); return value; }
+function numberValue(raw) { const value = Number(raw); if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw.trim()) || !Number.isFinite(value)) throw new Error(`XLSX pivot numeric value is invalid: ${raw}`); return value; }
 function booleanAttribute(element, name, fallback) { const raw = getOoxmlAttribute(element, undefined, name); if (raw === undefined) return fallback; if (['1', 'true', 'on'].includes(raw)) return true; if (['0', 'false', 'off'].includes(raw)) return false; throw new Error(`XLSX ${name} boolean is invalid: ${raw}`); }
 function assertCount(element, actual, label) { const expected = optionalUnsigned(element, 'count'); if (expected !== undefined && expected !== actual) throw new Error(`XLSX ${label} count ${expected} does not match ${actual}`); }

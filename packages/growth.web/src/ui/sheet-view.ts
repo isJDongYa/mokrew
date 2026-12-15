@@ -1,7 +1,7 @@
 import {openSheetPivotFieldFilter} from './sheet-pivot-field-filter.js';
 import {calculationDescription} from './sheet-function-catalog.js';
 import type { SheetParticipant } from '@mokrew/contracts/document-engine';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetColumnWidth, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetCellWritable, sheetLimits, sheetRange, sheetRangeAxis, sheetSplitPanes } from '@mokrew/document/sheet-layout';
 import type { SheetLayout, SheetMerge, SheetPageBoundary, SheetPaneName, SheetPrintPage, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
 import { cycleXlsxFormulaReference, xlsxFormulaPointSpan } from '@mokrew/document/xlsx/formula-entry';
 import type { FormulaSpan } from '@mokrew/document/xlsx/formula-entry';
@@ -23,7 +23,7 @@ import { installSheetFormulaBarResize } from './sheet-formula-bar.js';
 import { mountSheetNoteBubbles } from './sheet-note-bubble.js';
 import type { SheetNoteAnchor, SheetNoteBox, SheetReviewHint } from './sheet-note-bubble.js';
 import { readR1C1Address, readR1C1Formula, r1c1Address, r1c1FormulaReferences, showR1C1Formula } from './sheet-reference-notation.js';
-import { sheetAxisFit, sheetAxisSizes, sheetAxisVisibility, sheetDimensionDrag } from './sheet-dimensions.js';
+import { sheetAxisFit, sheetAxisSizes, sheetAxisVisibility, sheetColumnFieldWidth, sheetDimensionDrag } from './sheet-dimensions.js';
 import type { SheetAxisCommand, SheetAxisSpan } from './sheet-dimensions.js';
 import { mountWorksheetPageBoundaries, moveWorksheetPageBreak, positionWorksheetPageBoundaries } from './sheet-page-boundaries.js';
 import type { WorksheetPageBreaks } from './sheet-page-boundaries.js';
@@ -38,7 +38,7 @@ import { worksheetTabInteractions } from './sheet-tab-interactions.js';
 import { worksheetTabStrip } from './sheet-tab-strip.js';
 import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
 import type { DrawingBox } from './sheet-drawing-edit.js';
-import type { SheetValidationRule, SheetValidationCollection } from './sheet-validation.js';
+import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
 import { numeric, object, stringValue } from './office-ribbon.js';
 import { renderOfficeChart } from './office-chart.js';
@@ -76,7 +76,7 @@ type Sheet = { id: string; name: string; kind?: string; maxRow: number; maxColum
   ignoredErrors?: IgnoredSheetError[];
   pivotReports?: {name:string;reference?:string;showHeaders?:boolean;location?:Fields;rowField?:number;columnField?:number|null}[];
   manualHiddenRows?: number[]; unattributedHiddenRows?: number[]; tables?: SheetTable[];
-  protection?: { sheet?: boolean; objects?: boolean; formatColumns?: boolean; formatRows?: boolean; sort?: boolean; autoFilter?: boolean }; protectedRanges?: SheetProtectionRanges };
+  protection?: { sheet?: boolean; objects?: boolean; selectLockedCells?:boolean; selectUnlockedCells?:boolean; formatColumns?: boolean; formatRows?: boolean; sort?: boolean; autoFilter?: boolean }; protectedRanges?: SheetProtectionRanges };
 type Address = { row: number; column: number };
 type SelectionRange = NonNullable<ReturnType<typeof sheetRange>>;
 export type SheetGestureFill = { sheet: string; range: string; source: string; mode: 'repeat'|'series'|'shrink'|'formats'|'unformatted';
@@ -137,6 +137,8 @@ export type SheetTrace = {
   source: { sheetId:string; cell:string };
 };
 type SheetOptions = {
+  finalized?: boolean;
+  resumeEditing?: () => Promise<void>;
   referenceMode?: 'A1' | 'R1C1';
   calculation?: Fields;
   auditFormula?: (direction:'errors'|'precedents',anchor:HTMLElement)=>void;
@@ -440,6 +442,16 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   const resizeGrip = changeAxis && sheetDimensionDrag(grid, options.signal, app.language, command => app.act(() => changeAxis(command())));
   tabs.setAttribute('role', 'tablist');
   tabs.setAttribute('aria-label', app.tr('worksheet'));
+  if (options.finalized) {
+    const notice=element('div','worksheet-final');
+    notice.setAttribute('role','status');
+    notice.append(element('strong','',label('已定稿','Marked as final')),
+      element('span','',options.resumeEditing ? label('工作簿当前为只读。','This workbook is read-only.')
+        : label('此工作簿只读。进入编辑模式后可取消定稿。','Read-only. Enter edit mode to remove this mark.')));
+    const resume=options.resumeEditing;
+    if (resume) notice.append(button(label('仍然编辑','Edit anyway'),()=>app.act(resume),undefined,'text-button'));
+    wrapper.append(notice);
+  }
   wrapper.append(formula, grid, printViewport, special);
   root.append(wrapper);
 
@@ -529,7 +541,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if(!current)return false;
     const key=current.sheet.id;
     if(toggle){
-      showReviews.set(key,!showReviews.get(key));
+      if(showReviews.get(key))showReviews.delete(key);
+      else showReviews.set(key,true);
       paintReviews();
     }
     return showReviews.get(key)===true;
@@ -703,6 +716,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           const state=effectiveView();
           const captured={guid,scale:Math.max(10,Math.min(400,Math.round(singleScale*100))),
             showGridLines:state?.showGridLines!==false,showRowColumnHeaders:state?.showRowColumnHeaders!==false,
+            showDataTypeIcons:state?.showDataTypeIcons!==false,
             showPageBreaks,pane:state?.pane,topLeftCell:state?.topLeftCell,
             selection:{activeCell:address(active),pane:activePane?.name,ranges:[latestSelection?.range??address(active)]}};
           await options.axisCommand?.({kind:'document.batch',commands:[
@@ -1060,8 +1074,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
     changeSheet(index);
   }
-  const addTab = options.sheetTools && options.tabCommands ? button(label('新建工作表','New sheet'),
+  const addTab = options.sheetTools ? button(label('新建工作表','New sheet'),
     event => options.sheetTools?.(event.currentTarget as HTMLElement),'plus','worksheet-new-tab') : undefined;
+  if (addTab) addTab.disabled=!options.tabCommands;
   const tabStrip = worksheetTabStrip(app,tabs,{
     tabs:available.map(({index},i)=>({control:tabButtons[i]!,index})),
     choose:index=>{ if (!writing && !composing) changeSheet(index) },
@@ -1148,9 +1163,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const merge = mergeAt(target);
     return merge ? { row: merge.startRow, column: merge.startColumn } : target;
   }
+  function selectable(point: Address) {
+    const protection=current?.sheet.protection;
+    if (!protection?.sheet || !protection.selectLockedCells && !protection.selectUnlockedCells) return true;
+    const locked = cells.get(address(anchorOf(point)))?.style?.locked !== false;
+    return !(locked ? protection.selectLockedCells : protection.selectUnlockedCells);
+  }
   function writable() {
     const spill = currentSpill();
-    return options.editable && !pivotOwner(active) && (!spill || spill.anchor === address(active)) && sheetCellWritable(current?.sheet.protection?.sheet === true, current?.sheet.protectedRanges ?? [],
+    return options.editable && selectable(active) && !pivotOwner(active) && (!spill || spill.anchor === address(active)) && sheetCellWritable(current?.sheet.protection?.sheet === true, current?.sheet.protectedRanges ?? [],
       active.row, active.column, cells.get(address(active))?.style?.locked !== false);
   }
   function pivotOwner(position:Address) {
@@ -1269,9 +1290,45 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     return edges.map(edge => edge ? '2px' : '0').join(' ');
   }
   let paintSource: SheetFormatPainter | undefined;
+  type CameraDrop = (target:Pick<SheetSelection,'sheet'|'row'|'column'>,source:string)=>Promise<void>;
+  let cameraPlacement: {sheet:string;name:string;range:string;drop:CameraDrop;controller:AbortController} | undefined;
+  function cancelCameraPlacement() {
+    if (!cameraPlacement) return;
+    cameraPlacement.controller.abort();
+    cameraPlacement=undefined;
+    delete grid.dataset.cameraPlacement;
+    refreshClipboard();
+    positionFillHandle(extent);
+  }
+  function beginCameraPlacement(selection:SheetSelection,control:HTMLElement,drop:CameraDrop) {
+    if (cameraPlacement) { cancelCameraPlacement(); return }
+    if (!current || current.sheet.id!==selection.sheet || !options.editable || current.sheet.protection?.sheet ||
+        (selection.ranges?.length ?? 1)!==1 || print || entry || writing || composing) return;
+    if (options.painter?.active()) options.painter.cancel();
+    closeQuickFormat?.();
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,options.signal]);
+    cameraPlacement={sheet:selection.sheet,name:current.sheet.name,range:selection.range,drop,controller};
+    grid.dataset.cameraPlacement='true';
+    refreshClipboard();
+    positionFillHandle(extent);
+    focusGrid();
+    document.addEventListener('pointerdown',event=>{
+      const target=event.target;
+      if (!(target instanceof Node) || (!grid.contains(target) && !tabs.contains(target) && !control.contains(target))) cancelCameraPlacement();
+    },{capture:true,signal});
+    document.addEventListener('keydown',event=>{
+      if (event.key==='Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelCameraPlacement();
+      } else if (!['Shift','Control','Alt','Meta'].includes(event.key)) cancelCameraPlacement();
+    },{capture:true,signal});
+  }
   function refreshClipboard(): void {
     const copy = options.clipboardSource?.();
-    const range = copy?.sheet === current?.sheet.id ? copy?.range : undefined;
+    const range = !cameraPlacement && copy?.sheet === current?.sheet.id ? copy?.range : undefined;
+    const camera = cameraPlacement && cameraPlacement.sheet===current?.sheet.id ? sheetRange(cameraPlacement.range) : undefined;
     const painted = paintSource && paintSource.sheetId===current?.sheet.id ? sheetRange(paintSource.range) : undefined;
     function outline(cell: HTMLTableCellElement, box: SelectionRange | undefined, css:string) {
       const old = cell.querySelector<HTMLElement>('.'+css);
@@ -1293,6 +1350,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const line = outline(cell,range,'worksheet-copy-outline');
       if (line) line.dataset.sheetCopy = copy?.cut ? 'cut' : 'copy';
       outline(cell,painted,'worksheet-paint-source');
+      outline(cell,camera,'worksheet-camera-source');
     }
   }
   function refreshFormulaAssistance(): void {
@@ -1373,6 +1431,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
   }
   function editableText(cell:Cell|undefined):string {
+    if(cell?.cellImage && !cell.formula)return '';
     const raw=cell?.formulaBarValue??scalar(cell?.value);
     if(!cell||cell.formula||cell.textKind==='string'||!cell.style?.numberFormat?.match(/^[0#,.]+%/u))return raw;
     // Move the decimal point in the original numeric text, preserving all round-trip digits.
@@ -1419,7 +1478,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     resultButton.setAttribute('aria-pressed',String(!!resultTarget));
     resultButton.title=resultTarget?label('显示公式','Show formula'):label('显示计算结果','Show result');
     resultButton.setAttribute('aria-label',resultButton.title);
-    const error = cell?.textKind==='error' ? scalar(cell.value) : '';
+    const error = cell?.textKind==='error' && !cell.cellImage ? scalar(cell.value) : '';
     cellErrorStatus.hidden = !error || print;
     if (error && !print) {
       const caption = label('错误 ','Error ')+id+' · '+error;
@@ -1577,7 +1636,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   function positionFillHandle(end: Address): void {
     fillHandle.hidden = fillOptions.hidden = pasteOptions.hidden = true;
     if (print || entry || !activePane || selectedRanges.length !== 1) return;
-    if (paintSource) return;
+    if (paintSource || cameraPlacement) return;
     const canPaste = pasteChoice?.revision===options.revision && pasteChoice.sheet===current?.sheet.id && pasteChoice.range===selectedRanges[0];
     const axis = sheetRangeAxis(selectionBox(origin,extent));
     const canFill = Boolean(!axis && options.fill && writable() && !currentSpill());
@@ -1970,9 +2029,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       ...(prompt.prompt ? [element('p', '', prompt.prompt)] : []));
     validationPrompt.dataset.cell = id;
     validationPrompt.hidden = false;
-    validationPrompt.style.left = Math.min(left, Math.max(0, grid.clientWidth - validationPrompt.offsetWidth)) + 'px';
-    validationPrompt.style.top = (bottom + validationPrompt.offsetHeight < grid.clientHeight ? bottom + 2
-      : Math.max(0, top - validationPrompt.offsetHeight - 2)) + 'px';
+    positionValidationPrompt(validationPrompt,grid,current.sheet.dataValidationCollections?.[prompt.source],{left,top,bottom});
   }
   function openValidationChoices(): void {
     const target = currentEntry();
@@ -2097,6 +2154,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
   }
   function choose(target: Address, reveal = false, extend = false, append = false): void {
+    if (!selectable(target)) return;
     initializePanePositions();
     const nextActive = extend ? active : anchorOf(target);
     const nextOrigin = extend ? origin : nextActive;
@@ -2706,7 +2764,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const caption = (horizontal ? label('列 ','Columns ') : label('行 ','Rows '))+scope
           +(protectedSheet ? label(' · 工作表受保护',' · Worksheet is protected') : '');
         const width = horizontal ? label('列宽','Column width') : label('行高','Row height');
-        const size = horizontal ? sheetColumnWidth(item.size,sheet.layout?.columnDigitWidth ?? 7) : sheetRowPoints(item.size);
+        const size = horizontal ? sheetColumnFieldWidth(sheet.layout,item.index) : Number(sheetRowPoints(item.size).toFixed(2));
         const sizeLabel = horizontal ? ['列宽','Column width'] as const : ['行高','Row height'] as const;
         const structural = (operation: 'insert'|'delete') => app.act(() => changeAxis(combine(selected.slice().reverse().map(({min,max}) => ({
           kind: 'sheet.' + operation + (horizontal ? 'Columns' : 'Rows'), sheetId:sheet.id,
@@ -2721,7 +2779,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           disabled: protectedSheet, run: () => structural('delete'),
         }, {
           icon: horizontal ? 'move-horizontal' : 'move-vertical', label: width, disabled: !mayFormat, separated:true,
-          run: () => app.form(anchor,[{...sheetNumberField(app,'size',sizeLabel,Number(size.toFixed(2)),{
+          run: () => app.form(anchor,[{...sheetNumberField(app,'size',sizeLabel,size,{
             minimum:0,maximum:horizontal?255:409.5,increment:horizontal?.25:1,unit:horizontal?['字符','char']:['磅','pt'],
           }),label:width,step:'any'}],
             values => changeAxis(sheetAxisSizes(sheet.id,kind,selected,Number(values.size)))),
@@ -2771,10 +2829,12 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     cell.dataset.column = String(begin.column);
     const source = cells.get(id);
     const model = effectiveView()?.showFormulas && source?.formulaBarValue?.startsWith('=')
-      ? { ...source, value: source.formulaBarValue, textKind: 'string', richText: undefined } : source;
+      ? { ...source, value: source.formulaBarValue, textKind: 'string', richText: undefined, cellImage: undefined } : source;
     const name = useR1C1 ? r1c1Address(begin) : id;
     const messages = describeCell(begin,source);
-    cell.setAttribute('aria-label',[current?.sheet.name,name,scalar(model?.value) || label('空白','Blank')].filter(Boolean).join(' · '));
+    const description = model?.cellImage ? model.cellImage.alt || label('单元格图片','Cell image')
+      : scalar(model?.value) || label('空白','Blank');
+    cell.setAttribute('aria-label',[current?.sheet.name,name,description].filter(Boolean).join(' · '));
     paintCell(cell, model, begin, size);
     if (!merged) resolveSharedGridBorders(cell,model,begin);
     const difference = differences.get(id);
@@ -2797,7 +2857,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const result = [];
     const merge = mergeAt(position);
     const sheet = current?.sheet;
-    if (source?.textKind==='error') result.push(label('计算错误','Calculation error'));
+    if (source?.textKind==='error' && !source.cellImage) result.push(label('计算错误','Calculation error'));
     else if (source?.formula) result.push(calculationPending ? label('公式，待重算','Formula, calculation pending') : label('公式','Formula'));
     if (pivotOwner(position)) result.push(label('透视表结果，使用透视表工具修改','PivotTable result. Use the PivotTable tools to edit.'));
     if (merge) result.push(label('合并区域 ','Merged range ')+formatRange(
@@ -2854,7 +2914,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const group = paintSheetPivotCell(td,position,pivotPresentation,label,sheet && changeAxis && !sheet.protection?.sheet
       ? (source,collapsed)=>app.act(()=>changeAxis({kind:'sheet.setPivotGroupCollapsed',sheetId:sheet.id,
         pivotId:source.pivotId,rowIndex:source.rowIndex,collapsed})) : undefined);
-    const reserved = (control ? 20 : 0) + (group ? 16 : 0);
+    const named = model?.dataType?.icon;
+    const typeIcon = named && !model?.cellImage && (effectiveView()?.showDataTypeIcons ?? named.visible);
+    const reserved = (control ? 20 : 0) + (group ? 16 : 0) + (typeIcon ? 16 : 0);
     let textWidth=Math.max(1,size.width-reserved);
     if(model?.style?.horizontalMode==='centerContinuous'&&model.occupied&&!effectiveView()?.showFormulas){
       for(let col=position.column+1;col<=sheetLimits.columns;col++){
@@ -2866,7 +2928,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
     applySheetCell(td,model,{...size,width:textWidth});
     if (group) td.append(group);
-    if (sheet && model?.textKind==='error') paintErrorIndicator(td,sheet,model,position);
+    if (typeIcon) {
+      const badge = element('span','worksheet-data-type-icon');
+      badge.title = [label('数据类型','Data type'),model?.dataType?.type,named.value].filter(Boolean).join(' · ');
+      badge.setAttribute('role','img');
+      badge.setAttribute('aria-label',badge.title);
+      badge.append(icon(/geography|location|country|city/i.test(named.value) ? 'globe' : 'table-2'));
+      td.append(badge);
+    }
+    if (sheet && model?.textKind==='error' && !model.cellImage) paintErrorIndicator(td,sheet,model,position);
     if (model?.temporal) td.dataset.temporalKind = model.temporal.kind;
     const diagnostic = model?.styleDiagnostic;
     if (diagnostic) {
@@ -2912,6 +2982,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const image = options.picture(model.cellImage.resourceId);
       image.classList.add('worksheet-cell-image');
       image.setAttribute('alt',model.cellImage.alt ?? '');
+      if (model.cellImage.wpsMode!==undefined) image.style.objectFit = model.cellImage.wpsMode===0 ? 'none' : 'scale-down';
       td.querySelector('.worksheet-cell-content')?.replaceChildren(image);
     }
     if (model?.hyperlink) {
@@ -2985,7 +3056,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         reviewBubbles.hover();
         const read = {label:label(note ? '查看备注' : '查看批注',note ? 'Show note details' : 'Show comment details'),icon:'message-square',
           run:()=>{ choose(position,true); options.openAnnotation?.(marker,sheet.id,reference) }};
-        const canChange = note && changeAxis && (!sheet.protection?.sheet || sheet.protection.objects===false);
+        const canChange = note && !review.readOnly && changeAxis && (!sheet.protection?.sheet || sheet.protection.objects===false);
         app.popups.menu(cursor(event),canChange ? [read,{
           label:review.visible ? label('隐藏备注','Hide note') : label('显示备注','Show note'),icon:review.visible ? 'eye-off' : 'eye',
           run:()=>app.act(()=>changeAxis({kind:'sheet.setCommentLayout',sheetId:sheet.id,cell:reference,noteId:review.id,visible:!review.visible})),
@@ -3847,7 +3918,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       else if (drawing.tree) node.append(paintWorksheetShape({...tree,transform:{...transform,rotation:0}},undefined,{width,height}));
       else continue;
       if (drawing.camera && current) paintCamera(node,drawing,Math.max(18,width || 280),Math.max(18,height || 170),current.sheet);
-      if (options.editable) {
+      if (options.editable&&!drawing.lockedCanvas) {
         const sheet = current!.sheet;
         const isPivotControl=Boolean(drawing.slicer || drawing.timeline);
         node.toggleAttribute('data-pivot-control',isPivotControl);
@@ -3902,7 +3973,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         });
         const copyChart = drawing.chart && options.copyChart && width>0 && height>0
           ? () => app.act(() => options.copyChart!(sheet.id,stringValue(drawing.id),width,height)) : undefined;
-        const textEditable=drawing.kind==='shape'&&tree.storage==='sp'&&!!changeAxis&&!sheet.protection?.sheet&&!isPivotControl;
+        const editObjects=!sheet.protection?.sheet || sheet.protection.objects===false;
+        const textEditable=drawing.kind==='shape'&&tree.storage==='sp'&&!!changeAxis&&editObjects&&!isPivotControl;
         const beginText=(letter?:string)=>{
           if(!textEditable||!changeAxis||node.querySelector('textarea')||!select())return;
           const draft=element('textarea','sheet-shape-edit');
@@ -3961,7 +4033,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             clearDrawingSelection();
             focusGrid();
           } else if ((event.key==='Delete' || mac && event.key==='Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey
-              && changeAxis && !sheet.protection?.sheet && !drawing.control && !isPivotControl) {
+              && changeAxis && editObjects && !drawing.control && !isPivotControl) {
             event.preventDefault();
             app.act(()=>changeAxis({kind:'sheet.deleteDrawing',sheetId:sheet.id,drawingId:drawing.id}));
           }
@@ -3971,7 +4043,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           event.stopPropagation();
           if (select()) app.popups.menu(cursor(event),[{label:label('复制图表','Copy chart'),icon:'copy',shortcut:mac?'⌘C':'Ctrl+C',run:copyChart}]);
         });
-        if (changeAxis && !sheet.protection?.sheet && !drawing.control && width > 0 && height > 0) {
+        if (changeAxis && editObjects && !drawing.control && width > 0 && height > 0) {
           editor = installSheetDrawingEditor(app,node,drawing,{...start,width,height},{
             rtl:rtl(),limit:{width:axes.columns.total,height:axes.rows.total},signal:options.signal,
             overlay:grid,scale:()=>pane.scroller.getBoundingClientRect().width/Math.max(1,pane.scroller.offsetWidth) || 1,
@@ -4056,13 +4128,16 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const review = object(current?.sheet.review);
     const notes = Array.isArray(review.classicComments) ? review.classicComments.map(value=>{
       const note = object(value);
-      return [stringValue(note.ref),{kind:'note',id:stringValue(note.id) || undefined,text:stringValue(note.text),author:stringValue(note.author),
+      return [stringValue(note.ref),{kind:'note',id:stringValue(note.id) || undefined,text:stringValue(note.text),
+        readOnly:review.layoutReadOnly===true||note.readOnly===true,author:note.threadFallback ? label('批注留存文字（只读）','Saved comment text (read-only)') : stringValue(note.author),
         visible:note.visible===true,anchor:note.anchor as SheetNoteAnchor|undefined}] as const;
     }) : [];
     const threads = Array.isArray(review.conversations) ? review.conversations.map(value=>{
       const thread = object(value);
       const first = Array.isArray(thread.messages) ? object(thread.messages[0]) : {};
-      return [stringValue(thread.reference),{kind:'thread',text:stringValue(first.text),author:stringValue(object(first.author).displayName)}] as const;
+      const layout=object(thread.noteLayout);
+      return [stringValue(thread.reference),{kind:'thread',text:stringValue(first.text),author:stringValue(object(first.author).displayName),
+        visible:layout.visible===true,anchor:layout.anchor as SheetNoteAnchor|undefined}] as const;
     }) : [];
     reviewMarks = new Map<string,SheetReviewHint>([...notes,...threads]);
     paintReviews();
@@ -4269,6 +4344,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!node || !start || !end) return false;
     changeSheet(node.index);
     setPrint(false);
+    if (!selectable(start) || !selectable(end)) return false;
     choose(start, true);
     if (firstActive) selectBounds(start,end);
     else if (reference !== last) {
@@ -4435,7 +4511,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   function applyDraggedCell(target: Address): void {
     if (formulaDrag) {
       adjustFormulaPoint(formulaDrag,target);
-    } else if (address(target) !== address(extent)) {
+    } else if (address(target) !== address(extent) && selectable(target)) {
       if (supplemental.length && combineSheetSelections([...supplemental, selectionBox(origin,target)]).length > 64) return;
       extent = target;
       updateFormula();
@@ -4825,6 +4901,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     event.preventDefault();
     closeQuickFormat?.();
     activatePane(pane);
+    if (!selectable(cellPosition(cell))) return;
     if (cell.getAttribute('aria-selected') !== 'true') choose(cellPosition(cell));
     focusGrid();
     if (latestSelection) options.cellMenu(cursor(event),cell,latestSelection);
@@ -4836,6 +4913,17 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       || (event.target as Element).closest('input, textarea, button, .worksheet-review-marker, .worksheet-link')) return;
     if (writing || composing || cellDrag || rangeDrag || fillDrag) { event.preventDefault(); return }
     const target = anchorOf(cellPosition(cell));
+    if (!entry && !selectable(target)) { event.preventDefault(); return }
+    if (cameraPlacement) {
+      event.preventDefault();
+      const source=cameraPlacement;
+      cancelCameraPlacement();
+      if (!current || current.sheet.protection?.sheet || entry || print) return;
+      const sheet=current.sheet.id;
+      const qualifier=source.sheet===sheet ? '' : "'" + source.name.replaceAll("'","''") + "'!";
+      app.act(()=>source.drop({sheet,...target},qualifier+source.range));
+      return;
+    }
     if (entry && current) {
       if (beginReferenceAdjustment(event,pane,target)) return;
       const control = entry.input;
@@ -5301,7 +5389,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       if (match) changeSheet(match.index);
     },
     refreshComparison() { if (!options.signal.aborted) schedule() },
-    refreshClipboard,
+    refreshClipboard,beginCameraPlacement,
     refreshLiveValues() { lastWindow = ''; if (!options.signal.aborted) schedule() },
     selectionAnchor,
     setParticipants(next: SheetParticipant[]) {

@@ -49,8 +49,8 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
       throw new Error('完整粘贴需要可编辑的工作表。');
     }
   }
-  const origin = parseXlsxWorksheetModel(entries,sourceSheetId,{});
-  const target = same ? origin : parseXlsxWorksheetModel(entries,destinationSheetId,{});
+  const origin = parseXlsxWorksheetModel(entries,sourceSheetId,undefined,{workbook});
+  const target = same ? origin : parseXlsxWorksheetModel(entries,destinationSheetId,undefined,{workbook});
   const before = snapshotXlsxPartState(entries);
   const shift = (address: Address) => formatXlsxCellReference({row:address.row+rowDelta,column:address.column+columnDelta});
   const shiftRange = ({start,end}: Rectangle) => rangeText({start:{row:start.row+rowDelta,column:start.column+columnDelta},
@@ -109,12 +109,10 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
     const original: Rectangle[] = rule.ranges.map(parseXlsxCellRangeReference);
     const clipped = original.map(area=>intersection(source,area)).filter((part): part is Rectangle=>Boolean(part));
     if (!clipped.length) continue;
-    const start = clipped[0]!.start;
-    const anchor = original[0]!.start;
     const shifted = clipped.map(shiftRange);
     if (same && shifted.every(range=>rule.ranges.includes(range))) continue;
     applyXlsxSetConditionalFormattingRuleEdit(entries,conditionalFormattingTransfer(rule,destinationSheetId,
-      shifted,null,start.row+rowDelta-anchor.row,start.column+columnDelta-anchor.column,++priority),undefined);
+      shifted,null,++priority),undefined,undefined,{sheetId:sourceSheetId,rule});
   }
   return diffXlsxPartState(before, entries);
 }
@@ -180,24 +178,18 @@ function copyAxisProperties(entries:Map<string,Uint8Array>,origin:Worksheet,targ
 function copyRangeValidation(entries:Map<string,Uint8Array>,origin:Worksheet,target:Worksheet,transfer:Transfer,
   shiftRange:(range:Rectangle)=>string): void {
   const {source,destination,destinationSheetId} = transfer;
-  const rowDelta = destination.start.row-source.start.row;
-  const columnDelta = destination.start.column-source.start.column;
   for (const rule of target.dataValidations) {
     const bounds:Rectangle[] = rule.ranges.map(parseXlsxCellRangeReference);
     if (!bounds.some(area=>intersection(destination,area))) continue;
     const remaining = bounds.flatMap(area=>subtractXlsxRectangle(area,destination));
     if (remaining.length) {
-      const first = remaining[0]!.start, anchor = bounds[0]!.start;
-      applyXlsxSetDataValidationEdit(entries,dataValidationEdit(rule,destinationSheetId,remaining.map(rangeText),rule.id,
-        first.row-anchor.row,first.column-anchor.column),undefined);
+      applyXlsxSetDataValidationEdit(entries,dataValidationEdit(rule,destinationSheetId,remaining.map(rangeText)),undefined);
     } else applyXlsxDeleteDataValidationEdit(entries,{sheetId:destinationSheetId,validationId:rule.id});
   }
   for (const rule of origin.dataValidations) {
     const bounds:Rectangle[] = rule.ranges.map(parseXlsxCellRangeReference);
     const clipped = bounds.map(area=>intersection(source,area)).filter((part):part is Rectangle=>Boolean(part));
     if (!clipped.length) continue;
-    const first = clipped[0]!.start, anchor = bounds[0]!.start;
-    applyXlsxSetDataValidationEdit(entries,dataValidationEdit(rule,destinationSheetId,clipped.map(shiftRange),null,
-      first.row+rowDelta-anchor.row,first.column+columnDelta-anchor.column),undefined);
+    applyXlsxSetDataValidationEdit(entries,dataValidationEdit(rule,destinationSheetId,clipped.map(shiftRange),null),undefined);
   }
 }

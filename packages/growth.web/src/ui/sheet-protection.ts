@@ -3,8 +3,14 @@ import type { Caption, Fields } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
 
 const permissions: [string, Caption][] = [
+  ['selectLockedCells',['选定锁定单元格','Select locked cells']],
+  ['selectUnlockedCells',['选定未锁定单元格','Select unlocked cells']],
   ['formatCells',['设置单元格格式','Format cells']], ['formatColumns',['设置列格式','Format columns']],
-  ['formatRows',['设置行格式','Format rows']], ['sort',['排序','Sort']], ['autoFilter',['使用自动筛选','Use AutoFilter']],
+  ['formatRows',['设置行格式','Format rows']], ['insertColumns',['插入列','Insert columns']],
+  ['insertRows',['插入行','Insert rows']], ['insertHyperlinks',['插入超链接','Insert hyperlinks']],
+  ['deleteColumns',['删除列','Delete columns']], ['deleteRows',['删除行','Delete rows']],
+  ['sort',['排序','Sort']], ['autoFilter',['使用自动筛选','Use AutoFilter']],
+  ['pivotTables',['使用数据透视表','Use PivotTables']], ['objects',['编辑对象','Edit objects']],
 ];
 
 function encoded(bytes:Uint8Array):string {
@@ -37,25 +43,26 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
   const glyph=book ? unlock?'shield-off':'shield' : unlock?'lock-open':'lock';
   if(unlock && !prior) return tools.command(caption,glyph,protectedNow ? remove : undefined);
   return tools.action(caption,glyph,anchor=>{
+    // The ribbon can replace the clicked button as the selection is refreshed.
+    const position=anchor.getBoundingClientRect();
     const panel=element('div','menu form-popover sheet-protection');
     panel.setAttribute('role','dialog');
-    panel.setAttribute('aria-label',tools.label(caption));
     const form=element('form');
-    form.append(element('strong','',tools.label(caption)));
-    if(book) form.append(element('span','muted',local('结构保护限制工作表的增删、移动和重命名。文件加密需单独设置。',
-      'Structure protection restricts worksheet creation, deletion, moving and renaming. File encryption is separate.')));
-    const secret=(caption:string)=>{
+    const title=book && !unlock ? local('保护工作簿','Protect workbook') : tools.label(caption);
+    panel.dataset.kind=book?'book':'sheet';
+    panel.setAttribute('aria-label',title);
+    form.append(element('strong','',title));
+    const secret=(caption:string,parent=form)=>{
       const control=element('input');
       control.type='password';
       control.maxLength=255;
       control.autocomplete=unlock?'current-password':'new-password';
       control.setAttribute('aria-label',caption);
-      form.append(field(caption,control));
+      parent.append(field(caption,control));
       return control;
     };
     const password=secret(unlock ? local('密码','Password') : local('密码（可选）','Password (optional)'));
     password.required=unlock;
-    const confirm=unlock ? undefined : secret(local('确认密码','Confirm password'));
     const choices=new Map<string,HTMLInputElement>();
     if(!book && !unlock) {
       const list=element('fieldset');
@@ -64,6 +71,7 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
         const box=element('input');
         box.type='checkbox';
         box.name=key;
+        box.checked=key==='selectLockedCells'||key==='selectUnlockedCells';
         choices.set(key,box);
         const item=element('label');
         item.append(box,document.createTextNode(tools.label(label)));
@@ -79,14 +87,8 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
     actions.append(button(local('取消','Cancel'),()=>app.popups.close(true)),apply);
     form.append(error,actions);
     panel.append(form);
-    form.onsubmit=event=>{
-      event.preventDefault();
-      if(apply.disabled) return;
-      if(confirm && password.value!==confirm.value) {
-        error.textContent=local('两次输入的密码不一致。','The passwords do not match.');
-        confirm.focus();
-        return;
-      }
+    const submit=()=>{
+      if(apply.disabled || !panel.isConnected) return;
       error.textContent='';
       apply.disabled=true;
       const flags=Object.fromEntries([...choices].map(([key,box])=>[key,!box.checked]));
@@ -108,13 +110,49 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
       })().catch(reason=>{
         apply.disabled=false;
         error.textContent=reason instanceof Error ? reason.message : String(reason);
-        password.select();
+        if(panel.isConnected) password.select();
       });
     };
-    app.popups.open(anchor,panel,true,false,'bottom',()=>{
-      password.value='';
-      if(confirm) confirm.value='';
-    });
+    form.onsubmit=event=>{
+      event.preventDefault();
+      if(apply.disabled) return;
+      if(unlock || !password.value) { submit(); return }
+      const popup=element('div','menu form-popover sheet-protection');
+      const heading=local('确认密码','Confirm password');
+      popup.dataset.kind='confirm';
+      popup.setAttribute('role','dialog');
+      popup.setAttribute('aria-label',heading);
+      const verify=element('form');
+      verify.append(element('strong','',heading));
+      const repeated=secret(local('重新输入密码','Re-enter password'),verify);
+      repeated.required=true;
+      const warning=element('span','muted',local('密码区分大小写。请妥善保管，遗忘后无法恢复。',
+        'Passwords are case sensitive. Keep a copy in a safe place. Lost passwords cannot be recovered.'));
+      const mismatch=element('span','sheet-protection-error');
+      mismatch.setAttribute('role','alert');
+      const footer=element('div','sheet-data-actions');
+      const ok=element('button','primary-button',local('确定','OK'));
+      ok.type='submit';
+      footer.append(button(local('取消','Cancel'),()=>app.popups.close(true)),ok);
+      verify.append(warning,mismatch,footer);
+      popup.append(verify);
+      verify.onsubmit=e=>{
+        e.preventDefault();
+        if(password.value!==repeated.value) {
+          mismatch.textContent=local('两次输入的密码不一致。','The passwords do not match.');
+          repeated.select();
+          return;
+        }
+        app.popups.close(false);
+        submit();
+      };
+      app.popups.open(position,popup,false,true,'bottom',()=>{
+        repeated.value='';
+        if(panel.isConnected) password.select();
+      });
+      repeated.focus();
+    };
+    app.popups.open(position,panel,true,true,'bottom',()=>{ password.value='' });
     password.focus();
   },{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
 }

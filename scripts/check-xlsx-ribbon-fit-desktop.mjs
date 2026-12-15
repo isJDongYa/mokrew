@@ -24,13 +24,14 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
     await delay(120);
   };
   const key = async (key,windowsVirtualKeyCode) => {
-    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode});
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode,
+      ...(key==='Enter' && type==='keyDown' ? {text:'\r',unmodifiedText:'\r'} : {})});
     await delay(90);
   };
   const escape = () => key('Escape',27);
   const inspect = async () => {
     await delay(100);
-    const clipped = await evaluate(`Array.from(document.querySelectorAll('${popups},.sheet-format-options,.sheet-format-choice'),node=>{
+    const clipped = await evaluate(`Array.from(document.querySelectorAll('${popups},.sheet-format-options,.sheet-format-choice,.office-command-results'),node=>{
       const b=node.getBoundingClientRect();
       if (node.scrollWidth>node.clientWidth+1 || b.left<0 || b.right>innerWidth+1 ||
         (node.matches('.menu') && (b.top<0 || b.bottom>innerHeight+1)))
@@ -70,13 +71,18 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
         compact:groups.filter(n=>n.dataset.officeGroup==='compact').map(n=>n.dataset.sheetHome),
         hidden:groups.filter(n=>n.inert).length,
         rows:new Set(Array.from(node('.office-tool-group[data-sheet-home=data]').querySelectorAll('.sheet-split'),n=>n.offsetTop)).size,
-        search:rect('.sheet-command-field input').width>0, overflow:rect('.office-group-overflow').width,
+        search:rect('.sheet-command-field input').width>0,
+        prompt:node('.sheet-command-field input').placeholder,
+        clipped:['.sheet-ribbon','.office-ribbon-head','.office-ribbon-body'].filter(s=>node(s).scrollWidth>node(s).clientWidth+1),
+        overflow:rect('.office-group-overflow').width,
       };
     })()`);
     assert.equal(layout.width,width);
     assert.deepEqual(layout.vertical,[74,150,156,191]);
     assert.deepEqual(layout.fonts,[['Carlito',153,true],['11',61,true]]);
     assert.equal(layout.search,width>=1382);
+    assert.equal(layout.prompt,'查找命令');
+    assert.deepEqual(layout.clipped,[]);
     assert.equal(layout.hidden+layout.overflow,0);
     assert.deepEqual(layout.compact,[
       ...(width<=886?['alignment']:[]), ...(width<=1052?['numbers','cells','styles','data']:[]), 'sheets','edit',
@@ -147,22 +153,132 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
     await wait('.office-command-result[aria-label="冻结窗格"]');
     const hits=await label('.office-command-results');
     assert.match(hits,/开始.*视图/);
+    assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".office-command-result"),item=>item.getAttribute("aria-label"))'),
+      ['冻结','冻结首列','冻结表头','冻结窗格']);
     await inspect();
     await shot('xlsx-fit-search-'+width);
     await key('ArrowDown',40);await key('Enter',13);
     await wait(item('冻结首行'));await escape();
     await invoke(tool('查找命令'));await type('字体');
+    await key('ArrowDown',40);
+    await key('ArrowRight',39);
+    await wait(item('Office · 等线'));
+    await inspect();
+    if (width===886) await shot('xlsx-fit-theme-fonts');
+    await escape();
+    await until(()=>evaluate('document.activeElement.value==="字体"'),'return from themes with search intact');
     await invoke('.office-command-result[aria-label="字体"]');
     await wait('.sheet-font-list');await escape();
     await invoke(tool('查找命令'));await type('取消合并');
     await wait('.office-command-result[aria-label="取消合并"]:disabled');
     await key('Enter',13);
-    await wait('.office-command-results');await escape();
+    await wait('.office-command-results');
+    if (width===1685) await shot('xlsx-fit-disabled');
+    await escape();
     await gone('.office-command-results');
     await until(()=>evaluate('document.activeElement.matches(".worksheet-cell-input")'),'focus returns to the worksheet');
   }
+  // Changing dock width must keep the active query and keyboard selection.
+  await setWidth(1685);
+  await invoke('.sheet-command-field input');
+  await type('冻结');
+  await key('ArrowUp',38);
+  for (const width of [1685,886,470,1382]) {
+    await setWidth(width);
+    await until(()=>evaluate(`(()=>{
+      const popup=document.querySelector('.menu.office-command-search')?.getBoundingClientRect();
+      return popup && popup.right<=innerWidth && popup.left>=0;
+    })()`),'search panel follows the resized dock '+width);
+    const query = await evaluate(`(()=>{
+      const head=document.querySelector('.sheet-ribbon .office-ribbon-head');
+      const input=head.querySelector('.sheet-command-field input');
+      const result=document.getElementById(input.getAttribute('aria-activedescendant'));
+      return {value:input.value,focused:document.activeElement===input,
+        expanded:input.getAttribute('aria-expanded'), selected:result?.textContent,
+        clipped:head.scrollWidth>head.clientWidth+1};
+    })()`);
+    assert.deepEqual(query,{value:'冻结',focused:true,expanded:'true',selected:'冻结窗格视图 · 窗格',clipped:false});
+    await inspect();
+    if (width===470) await shot('xlsx-fit-active-470');
+  }
+  await key('Enter',13);
+  await wait('[data-office-tab=view][aria-selected=true]');
+  await wait(item('冻结首行'));
+  await escape();
+  await invoke('[data-office-tab=home]');
+  await invoke(tool('查找命令'));
+  await type('没有这条本机命令');
+  await wait('.office-command-empty');
+  await key('Enter',13);
+  await wait('.office-command-empty');
+  await escape();
+  await gone('.office-command-results');
+  assert.equal(await evaluate(ui(name)+'.value'),'H4');
   assert.equal((await state()).revision,initial.revision);
-  passed('U-A21');
+  await setWidth(1685);
+  await select('H4');
+  await invoke('.sheet-command-field input');
+  await type('冻结');
+  await key('ArrowDown',40);
+  await key('ArrowRight',39);
+  await wait(item('冻结至第 3 行'));
+  await wait(item('冻结至 G 列'));
+  await inspect();
+  await shot('xlsx-fit-freeze-menu');
+  await key('Enter',13);
+  const moving = grid+' .worksheet-window:not([data-fixed-rows]):not([data-fixed-columns])';
+  const freezeAt = (row,column) => wait(moving+'[data-start-row="'+row+'"][data-start-column="'+column+'"]');
+  await freezeAt(4,8);
+  await wait(grid+' td[data-cell="H4"].worksheet-active-cell');
+  await shot('xlsx-fit-freeze');
+  await until(()=>evaluate('document.activeElement.matches(".worksheet-cell-input,.worksheet-scroll")'),'focus restored after freeze');
+  await key('ArrowRight',39);
+  await wait(grid+' td[data-cell="I4"].worksheet-active-cell');
+  await shot('xlsx-fit-move-right');
+  const scroller = grid+' .worksheet-scroll';
+  const unfreeze = async () => {
+    await invoke(tool('冻结窗格'));
+    await wait(item('取消冻结'));
+    assert.equal(await evaluate(ui('[role=menu] button')+'.getAttribute("aria-label")'),'取消冻结');
+    await invoke(item('取消冻结'));
+    await gone(grid+' .worksheet-window[data-fixed-rows]');
+    await gone(grid+' .worksheet-window[data-fixed-columns]');
+  };
+  await unfreeze();
+  await select('C5');
+  await invoke(tool('查找命令'));
+  await type('冻结');
+  await invoke('.office-command-result[aria-label="冻结首列"]');
+  await freezeAt(1,2);
+  await unfreeze();
+  for (const [command,row,column] of [
+    ['冻结活动格上方和左侧',5,3],['冻结至第 4 行',5,1],['冻结至 B 列',1,3],
+    ['冻结表头（第 3 行）',4,1],['冻结首行',2,1],['冻结首列',1,2],
+  ]) {
+    await select('C5');
+    await invoke(tool('冻结窗格'));
+    await wait(item(command));
+    if (row===5 && column===3) await shot('xlsx-fit-freeze-c5');
+    await invoke(item(command));
+    await freezeAt(row,column);
+    const top = row > 1;
+    const edge = top ? row===2 ? 'G1' : 'A'+(row-1) : (column===3?'B':'A')+'4';
+    const cell = grid+' .worksheet-window[data-fixed-'+(top?'rows':'columns')+'] td[data-cell="'+edge+'"]';
+    const axis = top ? 'y':'x';
+    const before = (await until(()=>mousePoint(cell),'visible edge '+edge))[axis];
+    await evaluate(ui(scroller)+'.scrollTo('+(top?'0,440':'360,0')+')');
+    await until(()=>evaluate(ui(scroller)+(top?'.scrollTop':'.scrollLeft')+'>200'),'scroll past '+edge);
+    await until(async()=>Math.abs((await mousePoint(cell))[axis]-before)<1,command+' keeps '+edge+' fixed');
+    if (command==='冻结至第 4 行' || command==='冻结至 B 列') {
+      await shot('xlsx-fit-fixed-'+axis);
+      await mouseClick(cell);
+      await wait(cell+'.worksheet-active-cell');
+    }
+    await evaluate(ui(scroller)+'.scrollTo(0,0)');
+    await until(()=>evaluate(ui(scroller)+'.scrollTop===0 && '+ui(scroller)+'.scrollLeft===0'),'scroll reset');
+    await unfreeze();
+  }
+  passed('U-A21','U-I15','U-I19','U-I21','U-I22');
 
   const value=ref=>label(grid+' td[data-cell='+ref+']');
   for(const width of [1685,1382,1052,886]) {

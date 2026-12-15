@@ -98,12 +98,19 @@ export function updateXlsxWorksheetDimension(root, sheetData, namespaceUri, acti
     if (!dimension) {
         dimension = ooxmlElement(ooxmlName(root.name.prefix, 'dimension', namespaceUri));
         const order = xlsxWorksheetChildOrder('dimension');
-        const semanticParent = findElementParent(root, sheetData) ?? root;
+        // sheetData may live in mc:Choice while cols or sheetViews precede
+        // that choice. Insert by the active grammar order, retaining the
+        // physical parent of the first successor (and the untouched fallback).
+        const following = active?.root.children.find(node => node.kind === 'element'
+            && node.name.namespaceUri === namespaceUri
+            && xlsxWorksheetChildOrder(node.name.localName) > order);
+        const anchor = following ? active.original(following) : sheetData;
+        const semanticParent = findElementParent(root, anchor) ?? root;
         let insertion = semanticParent.children.findIndex((node) => node.kind === 'element'
             && node.name.namespaceUri === namespaceUri
             && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
         if (insertion < 0 && semanticParent !== root)
-            insertion = semanticParent.children.indexOf(sheetData);
+            insertion = semanticParent.children.indexOf(anchor);
         semanticParent.children.splice(insertion >= 0 ? insertion : semanticParent.children.length, 0, dimension);
     }
     setOoxmlAttribute(dimension, ooxmlName('', 'ref', ''), start === end ? start : `${start}:${end}`);
@@ -156,4 +163,22 @@ function parseRowIndex(raw) {
 }
 function isTrue(value) {
     return value === '1' || value === 'true' || value === 'on';
+}
+
+// Removal must not renumber the next implicit coordinate. Its predecessor
+// may be the only reason that <row> or <c> originally acquired its address.
+export function pruneEmptyCell(sheetData, row, cell, reference, namespace) {
+    const drop = (parent, node, name, address) => {
+        const index = parent.children.indexOf(node);
+        if (index < 0) return;
+        parent.children.splice(index, 1);
+        const next = parent.children.slice(index).find(child => child.kind === 'element'
+            && child.name.namespaceUri === namespace && child.name.localName === name);
+        if (next && getOoxmlAttribute(next, undefined, 'r') === undefined)
+            setOoxmlAttribute(next, ooxmlName('', 'r', ''), address());
+    };
+    if (xlsxCellHasNoSemanticContent(cell))
+        drop(row, cell, 'c', () => formatXlsxCellReference({...reference, column:reference.column + 1}));
+    if (xlsxRowHasNoSemanticContent(row))
+        drop(sheetData, row, 'row', () => String(reference.row + 1));
 }

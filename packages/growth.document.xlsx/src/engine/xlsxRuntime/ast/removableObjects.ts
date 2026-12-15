@@ -22,7 +22,7 @@ export function embeddedShapes(tree?:Node){
 export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawingTree:Node|undefined,
   target:Node,objects:Node[],relations:Relation[],contentType:(path:string)=>string|undefined){
   const {numericId,attachmentPartPath:payload,resourcePartPath:image,drawingPartPath:part}=target;
-  if(target.kind!=='attachment'||target.indirectObject||target.resourceDiagnostic||target.external||target.camera||
+  if(target.kind!=='attachment'||target.attachment?.unavailable||target.indirectObject||target.resourceDiagnostic||target.external||target.camera||
     objects.length!==1||!payload||!image||!part||!/(?:^|\/)embeddings\/[^/]+\.bin$/iu.test(payload)||
     !/(?:^|\/)media\/[^/]+$/iu.test(image)||contentType(payload)!=='application/vnd.openxmlformats-officedocument.oleObject'||
     !contentType(image)?.startsWith('image/')||relations.some(rel=>rel.source===payload||rel.source===image))return;
@@ -42,7 +42,10 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
     const rel=edges[0];
     return key&&edges.length===1&&rel?.mode==='Internal'&&rel.type===r+'/'+type&&rel.resolved===path;
   };
-  if(!local(sheetPart,id,'oleObject',payload)||!local(sheetPart,preview,'image',image)||
+  // Legacy files may reference their preview twice. The optional objectPr
+  // persistence reference may also identify the same payload as oleObject.
+  if(!local(sheetPart,id,'oleObject',payload)||
+    (preview!==undefined&&!local(sheetPart,preview,'image',image)&&!local(sheetPart,preview,'oleObject',payload))||
     !local(sheetPart,ref,'drawing',part)||!local(part,target.relationshipId,'image',image)||
     relations.filter(edge=>edge.mode==='Internal'&&edge.resolved===part).length!==1)return;
   const refs=(tree:Node)=>{
@@ -53,7 +56,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:Node,drawi
     });
     return values;
   };
-  if(refs(object).length!==2||refs(root).filter(value=>value===ref).length!==1)return;
+  if(refs(object).length!==(preview===undefined?1:2)||refs(root).filter(value=>value===ref).length!==1)return;
   // A reopened workbook may retain only the semantic drawing model. The edit
   // always supplies the native DrawingML tree, including indirect anchors.
   if(drawingTree){
@@ -118,12 +121,12 @@ export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[
       const cell=sheet.cells[index];
       if(cell.row>end.row)break;
       if(cell.column<start.column||cell.column>end.column||visited.has(cell.reference))continue;
-      const image=cell.metadata?.richValue?.localImage;
+      const image=cell.metadata?.richValue?.localImage??cell.wpsImage?.picture;
       if(!image)continue;
       visited.add(cell.reference);
-      const reason=cell.formula?'unsupported':sheet.protection?.sheet?'locked':undefined;
+      const reason=cell.formula&&(!cell.wpsImage?.picture||cell.wpsImage.derived)?'unsupported':sheet.protection?.sheet?'locked':undefined;
       items.push({id:cell.id,category:'cellImage',cell:cell.reference,name:image.alt||cell.reference,media:image.partPath,mime:image.contentType,
-        clearFallback:cell.content?.kind==='error'&&cell.content.code==='#VALUE!',...(reason&&{protected:reason})});
+        ...(cell.wpsImage?.picture&&{storage:'wps'}),clearFallback:cell.content?.kind==='error'&&cell.content.code==='#VALUE!',...(reason&&{protected:reason})});
     }
   }
   return items;

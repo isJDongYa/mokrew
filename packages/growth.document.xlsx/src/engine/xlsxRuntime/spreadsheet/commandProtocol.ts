@@ -35,7 +35,8 @@ import { applyXlsxSetSmartTagRegistryEdit, applyXlsxSetWorksheetSmartTagsEdit } 
 import { applyXlsxSetWebPublishItemsEdit } from './webPublishEditor.js';
 import { applyXlsxRangeStyleEdit } from './styleEditor.js';
 import { recalculateXlsxWorkbook } from './calculationEditor.js';
-import { applyXlsxFilterRangeEdit, applyXlsxRemoveDuplicatesEdit, applyXlsxSortRangeEdit, applyXlsxTextToColumnsEdit } from './dataToolsEditor.js';
+import { applyXlsxFilterRangeEdit, applyXlsxRemoveDuplicatesEdit, applyXlsxSortRangeEdit, applyXlsxTextToColumnsEdit, dataToolAst } from './dataToolsEditor.js';
+import { checkDelimitedTarget, delimitedTarget } from '../ast/delimitedTarget.js';
 import { applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEdit } from './tableEditor.js';
 import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCopyChartEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
     applyXlsxSetChartCategoryAxisEdit, applyXlsxSetChartTrendlineEdit, applyXlsxSetChartTypeEdit, applyXlsxSetDrawingAnchorEdit,
@@ -45,7 +46,8 @@ import { applyXlsxAddThreadedCommentEdit, applyXlsxDeleteThreadedCommentEdit, ap
 import { disableXlsxExternalRefresh } from './advancedDataEditor.js';
 import { applyXlsxAutoFitColumnsEdit, applyXlsxAutoFitRowsEdit } from './layoutMetrics.js';
 import { applyXlsxWorksheetOutline } from './worksheetOutline.js';
-import { editXlsxCheckbox } from './worksheetFormControls.js';
+import { setXlsxCellCheckbox } from './cellControls.js';
+import { deleteXlsxFormControl,editXlsxCheckbox } from './worksheetFormControls.js';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 
 const handlers = new Map();
@@ -131,7 +133,9 @@ register('workbook.importDelimitedSheet', (entries, command) => {
     const styles = applyXlsxRangeStyleEdit(entries,{ sheetId:sheet.id,range,additionalRanges,style:{numberFormat:format.numberFormat} });
     return [...structure, ...cells, ...styles];
 }, { invalidatesCalculation: true });
-register('workbook.renameSheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, { kind: 'renameSheet', sheetId: command.sheetId, name: command.name }), { invalidatesCalculation: true });
+register('workbook.renameSheet', (entries, command, options) => applyXlsxWorkbookStructureEdit(entries, {
+    kind: 'renameSheet', sheetId: command.sheetId, name: command.name, workbookName: options.workbookName,
+}), { invalidatesCalculation: true });
 register('workbook.copySheet', (entries, command) => applyXlsxWorkbookStructureEdit(entries, {
     kind: 'copySheet', sheetId: command.sheetId, name: command.name,
     ...(command.position !== undefined ? { position: command.position } : {}),
@@ -219,9 +223,15 @@ register('sheet.setCell', (entries, command) => applyXlsxWorksheetEdit(entries, 
     kind: 'setCell', sheet: command.sheet, cell: command.cell, value: command.value,
     ...(command.formula !== undefined ? { formula: command.formula } : {}),
 }), { invalidatesCalculation: true });
-register('sheet.setRange', (entries, command) => applyXlsxWorksheetEdit(entries, {
-    kind: 'setRange', sheet: command.sheet, startCell: command.startCell, values: command.values,
-}), { invalidatesCalculation: true });
+register('sheet.setRange', (entries, command) => {
+    if (command.delimitedTarget!==undefined) {
+        const {sheet:sheetId,startCell,values}=command;
+        const ast=dataToolAst(entries,{sheetId,range:startCell});
+        checkDelimitedTarget(delimitedTarget(ast,{sheetId,startCell,rowCount:values.length,columnCount:values[0].length}),
+            command.delimitedTarget,'import');
+    }
+    return applyXlsxWorksheetEdit(entries,{kind:'setRange',sheet:command.sheet,startCell:command.startCell,values:command.values});
+}, { invalidatesCalculation: true });
 register('sheet.sortRange', direct(applyXlsxSortRangeEdit), { invalidatesCalculation: true });
 register('sheet.filterRange', direct(applyXlsxFilterRangeEdit));
 register('sheet.removeDuplicates', direct(applyXlsxRemoveDuplicatesEdit), { invalidatesCalculation: true });
@@ -234,6 +244,8 @@ register('sheet.addImage', direct(applyXlsxAddImageEdit));
 register('sheet.addFileAttachment', direct(applyXlsxAddAttachmentEdit));
 register('sheet.addCamera', direct(applyXlsxAddCameraEdit));
 register('sheet.addFormControl',direct(applyXlsxAddCheckboxEdit));
+register('sheet.setCellCheckbox',direct(setXlsxCellCheckbox),{invalidatesCalculation:true});
+register('sheet.deleteFormControl',(entries,edit)=>deleteXlsxFormControl(entries,edit,applyXlsxDeleteDrawingEdit));
 register('sheet.setFormControlProperties',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.setFormControlValue',direct(editXlsxCheckbox),{invalidatesCalculation:true});
 register('sheet.addFormCheckbox',direct(applyXlsxAddCheckboxEdit));

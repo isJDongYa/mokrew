@@ -36,10 +36,11 @@ export async function checkXlsxPivotSlicerFilter(context){
   await hit('select the Insert ribbon','[role=tab][aria-label="插入"]');
   await hit('open native slicer insertion','button[aria-label="插入透视表切片器"]:not(:disabled)');
   await text(dialog+' [role=status]','PortTotals');
-  await valueOf(dialog+' select[aria-label="切片器字段"]','0');
+  await hit('choose Port',dialog+' input[aria-label="Port"]');
+  await hit('customize location and caption',dialog+' details summary');
   await valueOf(dialog+' input[aria-label="锚定单元格"]','D3');
   await valueOf(dialog+' input[aria-label="切片器标题"]','Harbor location');
-  await hit('insert the chosen PivotTable slicer',dialog+' button[aria-label="插入切片器"]:not(:disabled)');
+  await hit('insert the chosen PivotTable slicer',dialog+' button.primary-button:not(:disabled)');
   await until(()=>evaluate('!'+ui(dialog)),'the native slicer appears');
   await exists(slicer+' [role=listbox][aria-readonly="false"]','native slicer choices are interactive in edit mode');
   await selected(0,true);

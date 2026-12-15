@@ -19,6 +19,9 @@ export function prepareOoxmlSchemaXml(source: XmlDocument, supported: ReadonlySe
   const projected: XmlDocument = processMarkupCompatibility(source, supported, {
     ignorePreservation: true,
     validateOrder: true,
+    // SpreadsheetML extLst is opaque to MCE even under an XSD profile.
+    // Its own extension payload is still checked against the host schema.
+    opaqueSpreadsheetExtensions: true,
     onElement(_original: XmlNode, element: XmlNode, namespaces: ReadonlyMap<string, string>) {
       scopes.set(element, namespaces);
     },

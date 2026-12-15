@@ -10,7 +10,12 @@ function applyEffects(node:HTMLElement,source:Fields) {
   const filter=[];
   for(const item of records(source.effects)){
     const size=Math.max(0,Math.min(100,numeric(item.amount))),color=stringValue(item.color)||'#31465b';
-    if(item.kind==='outerShdw')filter.push('drop-shadow('+size+'px '+size+'px '+size+'px '+color+'80)');
+    if(item.kind==='outerShdw'){
+      const angle=numeric(item.angle)*Math.PI/180;
+      const blur=typeof item.blur==='number'?item.blur:size;
+      const alpha=Math.round(Number(item.opacity??50000)*255/100000).toString(16).padStart(2,'0');
+      filter.push('drop-shadow('+size*Math.cos(angle)+'px '+size*Math.sin(angle)+'px '+blur+'px '+color+alpha+')');
+    }
     if(item.kind==='glow')filter.push('drop-shadow(0 0 '+size+'px '+color+')');
     if(item.kind==='softEdge')filter.push('blur('+Math.min(size/4,6)+'px)');
     if(item.kind==='reflection')node.style.setProperty('-webkit-box-reflect','below '+size+'px linear-gradient(transparent 30%,#0007)');
@@ -63,7 +68,9 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
   } else {
     const color = stringValue(tree.fill);
     const line = stringValue(tree.stroke);
-    if (color) visual.style.backgroundColor = color;
+    const appearance=object(tree.appearance);
+    const strokeOpacity=object(object(appearance.line).color).opacity;
+    if(color)visual.style.backgroundColor=color+Math.round(Number(tree.opacity??100000)*255/100000).toString(16).padStart(2,'0');
     if (line) visual.style.borderColor = line;
     if (visual.dataset.preset === 'line' && line) visual.style.setProperty('--sheet-native-line', line);
     const width = numeric(geometry.width) || bounds?.width || 300;
@@ -77,6 +84,17 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
       visual.style.flexDirection='column';
       visual.style.justifyContent=tree.valign==='ctr'?'center':tree.valign==='b'?'end':'start';
       if (tree.vertical===true) visual.style.writingMode='vertical-rl';
+      const body=object(tree.body);
+      if(tree.body){
+        visual.style.padding=['tIns','rIns','bIns','lIns'].map(k=>numeric(body[k])/9525+'px').join(' ');
+        if(body.wrap==='none')visual.style.whiteSpace='pre';
+        if(body.vert==='vert'||body.vert==='vert270')visual.style.writingMode='vertical-rl';
+        if(numeric(body.numCol)>1){
+          visual.style.display='block';visual.style.columnCount=String(body.numCol);
+          visual.style.columnGap=numeric(body.spcCol)/9525+'px';
+          if(body.rtlCol)visual.style.direction='rtl';
+        }
+      }
       visual.classList.add('sheet-drawing-text-box');
       for (const paragraph of records(tree.paragraphs)) {
         const row = element('div','sheet-drawing-paragraph');
@@ -88,6 +106,7 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
           if (stringValue(run.fontFamily)) text.style.fontFamily = stringValue(run.fontFamily);
           if (numeric(run.fontSize)) text.style.fontSize = numeric(run.fontSize) + 'pt';
           if (stringValue(run.color)) text.style.color = stringValue(run.color);
+          if(typeof run.opacity==='number')text.style.opacity=String(run.opacity/100000);
           if (run.bold === true) text.style.fontWeight = '700';
           if (run.italic === true) text.style.fontStyle = 'italic';
           text.style.textDecorationLine=[run.underline?'underline':'',run.strike?'line-through':''].filter(Boolean).join(' ');
@@ -99,7 +118,7 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
       }
       if (!visual.firstChild) visual.textContent = stringValue(tree.text);
     } else {
-      const vector=shapePreview(visual.dataset.preset,width,height,{...tree,paths:object(tree.custom).paths,
+      const vector=shapePreview(visual.dataset.preset,width,height,{...tree,paths:object(tree.custom).paths,strokeOpacity,
         fill:color||'none',stroke:line||'none'});
       if (vector.querySelector('path')) {
         visual.dataset.vector='true';

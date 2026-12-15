@@ -10,6 +10,41 @@ import {negativeControls} from './xlsx-interop-gate.mjs';
 import {xlsxCommands} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/contract.js';
 import {xlsxFunctionInventory as inventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
 
+// Validate declarations independently of the evidence directory. A source
+// trace for the transaction envelope is not a second edit implementation.
+function readSourceContract(){
+  const [header,...lines]=readFileSync(new URL('xlsx-source-contract.tsv',import.meta.url),'utf8').replace(/\r?\n$/u,'').split(/\r?\n/u);
+  assert.equal(header,'command\troutes\towner\tselector\tpreservation\treason\treplay');
+  const contract=new Map();
+  for(const line of lines){
+    const [kind,...fields]=line.split('\t');
+    assert.ok(kind&&fields.length===6&&fields.every(field=>field.trim()),'Incomplete source contract '+kind);
+    assert.ok(!contract.has(kind),'Duplicate source contract '+kind);
+    for(const replay of fields[5].split(',')){
+      const file=replay==='checklists.log'?'check-document-checklists.mjs':
+        replay.endsWith('.log')?'check-xlsx-'+replay.slice(0,-4)+'.mjs':replay;
+      assert.match(file,/^check-(?:document-checklists|xlsx-[a-z-]+)\.mjs$/u,kind);
+      assert.ok(existsSync(new URL(file,import.meta.url)),'Unknown source replay '+kind+' '+file);
+    }
+    contract.set(kind,fields);
+  }
+  assert.deepEqual(xlsxCommands.find(c=>c.kind==='document.batch')?.routes,['source','transaction']);
+  const expected=xlsxCommands.filter(c=>c.kind!=='document.batch'&&c.routes.includes('source'));
+  assert.deepEqual([...contract.keys()].sort(),expected.map(c=>c.kind).sort(),'Source contract differs from registered commands');
+  assert.equal(contract.size,147);
+  for(const {kind,routes} of expected){
+    assert.equal(contract.get(kind)[0],routes.join(','),kind);
+    assert.ok(['source','domain,source'].includes(routes.join(',')),kind);
+  }
+  assert.equal(expected.filter(c=>c.routes.includes('domain')).length,10);
+  return contract;
+}
+const currentContract=readSourceContract();
+if(process.argv[2]==='--check-source-contract'){
+  assert.equal(process.argv.length,3,'Contract-only mode cannot review, index or certify a run');
+  console.log('Declarations only. Registered commands',xlsxCommands.length,'source and mixed',currentContract.size);
+  process.exit(0);
+}
 if(!process.argv[2])throw Error('Provide a local evidence directory');
 const dir=resolve(process.argv[2]);
 const release=process.argv.includes('--release');
@@ -66,9 +101,6 @@ assert.match(read('second.log'),/ℹ fail 0/u);
 assert.ok(Number(read('second.log').match(/ℹ pass (\d+)/u)?.[1])>=20);
 const trace=[...lines('transactions.tsv'),...lines('专项轨迹.tsv')].map(line=>line.split('\t'));
 const observed=checkTrace(trace,inventory,legacy);
-const contract=new Map(readFileSync(new URL('xlsx-source-contract.tsv',import.meta.url),'utf8').trim().split('\n').slice(1)
-  .map(line=>{const [kind,...rest]=line.split('\t');return [kind,rest]}));
-assert.equal(contract.size,123);
 const compiled=lines('编译对照.jsonl').map(JSON.parse);
 assert.ok(compiled.length>=231);
 for(const row of compiled){
@@ -95,18 +127,26 @@ for(const row of actors){
   }
 }
 const index=[['命令','路径','读取策略','语义归属','读取出口','变更影响','保留理由','逆操作','实参分支','拒绝','无变化','三入口行','双编译行','测试文件']];
-// K2 declared the five pivot commands as checkpoints. Reconstruct the path
-// index using the historical policy column in the pinned archive.
-// New runs always take this field from the current command implementation.
-const previousPolicy=legacy?new Map(table('命令路径与覆盖.tsv').map(r=>[r[0],r[2]])):null;
+// The hash-verified K2 archive predates 22 commands, the source routes for
+// moveSheet and setProperties and the current pivot read policies. Still reconstruct every
+// archived route from traces and check the entire index against its digest.
+const archived=legacy?new Map(table('命令路径与覆盖.tsv').map(([kind,route,policy])=>[kind,{route,policy}])):null;
+const commands=legacy?xlsxCommands.filter(c=>archived.has(c.kind)):xlsxCommands;
+const contract=legacy?new Map([...currentContract].filter(([kind])=>archived.get(kind)?.route.split(',').includes('source'))):currentContract;
+if(legacy){
+  assert.equal(archived.size,157);
+  assert.equal(commands.length,archived.size);
+  assert.equal(contract.size,123);
+}
 const sources=new Set();
 const replay=(items,name)=>items.flatMap((r,i)=>r.kinds.includes(name)?[i+1]:[]).join(',');
-for(const c of xlsxCommands){
+for(const c of commands){
   const rows=trace.filter(r=>r[1]===c.kind);
   const paths=[...new Set(rows.filter(r=>r[3]==='change'&&['domain','source'].includes(r[2])).map(r=>r[2]))].sort();
   if(c.kind==='document.batch')paths.push('transaction');
   if(!c.headless&&rows.some(r=>r[2]==='service'))paths.push('service');
   assert.ok(paths.length,c.kind);
+  assert.equal(paths.join(','),legacy?archived.get(c.kind).route:c.routes.join(','),c.kind);
   if(paths.includes('source')&&c.kind!=='document.batch'){
     sources.add(c.kind);
     assert.equal(contract.get(c.kind)?.[0],paths.join(','),c.kind);
@@ -116,15 +156,15 @@ for(const c of xlsxCommands){
   if(c.headless&&c.agent)assert.ok(entry,c.kind);
   const [_,owner,selector,impact,reason]=contract.get(c.kind)??[];
   const count=tag=>rows.filter(r=>r[3]===tag).reduce((sum,r)=>sum+Number(r[4]),0);
-  index.push([c.kind,paths.join(','),legacy?previousPolicy.get(c.kind):c.readPolicy,owner??'AST',selector??'changes',impact??'nodes / parts / references',
+  index.push([c.kind,paths.join(','),legacy?archived.get(c.kind).policy:c.readPolicy,owner??'AST',selector??'changes',impact??'nodes / parts / references',
     reason??'领域节点或事务入口','同一事务前后快照',
     [...new Set(rows.filter(r=>r[2].startsWith('branch-')).map(r=>r[3]))].join(' | ')||'未采集独立参数分支',
     count('reject'),count('noop'),entry,output,[...new Set(rows.map(r=>r[0]))].join(',')]);
 }
 assert.deepEqual([...sources].sort(),[...contract.keys()].sort());
 for(const row of trace)if(row[2]==='source'&&row[3]==='change')
-  assert.ok(xlsxCommands.some(c=>c.kind===row[1]),'Unregistered source handler '+row[1]);
-console.log('commands',xlsxCommands.length,'source and mixed',sources.size,'compiled',compiled.length,'replays',actors.length);
+  assert.ok(commands.some(c=>c.kind===row[1]),'Unregistered source handler '+row[1]);
+console.log('commands',commands.length,'source and mixed',sources.size,'compiled',compiled.length,'replays',actors.length);
 const matrix=json('参数矩阵.json');
 checkMatrix(matrix,local,{legacy});
 const ref=json('本轮对照.json');
@@ -189,7 +229,7 @@ assert.equal(table('数组与文本-逐格.tsv').length,60);
 assert.ok(json('数值结果.json').length>=198);
 assert.match(read('独立数值.log'),/198 failed 0/u);
 const routes=[...contract].filter(([,row])=>row[0]==='domain,source').map(([kind])=>kind).sort();
-assert.equal(routes.length,8);
+assert.equal(routes.length,legacy?8:10);
 assert.ok(routes.includes('sheet.sortRange'));
 const samples=new Map();
 for(const path of ['domain','source']){

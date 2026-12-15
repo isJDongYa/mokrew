@@ -343,7 +343,9 @@ export function compactXlsxCellMetadata(entries) {
         else
             mapping.set(previous, next++);
     }
-    setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(mapping.size));
+    // CT_MetadataBlocks requires at least one bk when the optional container is present.
+    if (!mapping.size && childOoxmlElements(container).length===0) root.children.splice(root.children.indexOf(container),1);
+    else setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(mapping.size));
     writeXlsxPartTree(entries, metadata.partPath, document);
     rewriteWorksheetMetadataIndexes(entries, 'cm', mapping, inspection.profile.spreadsheetml);
 }

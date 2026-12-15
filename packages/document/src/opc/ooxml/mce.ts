@@ -27,7 +27,8 @@ function processNodes(nodes, inherited, supportedNamespaces, options) {
         }
         // ECMA-376-3 §9.4. The SpreadsheetML extension list is opaque to
         // MCE. It may itself contain directives for a different consumer.
-        if (supportedNamespaces === SUPPORTED_XLSX_NAMESPACES && node.name.localName === 'extLst'
+        if ((supportedNamespaces === SUPPORTED_XLSX_NAMESPACES || options.opaqueSpreadsheetExtensions)
+            && node.name.localName === 'extLst'
             && (node.name.namespaceUri === OOXML_NAMESPACE.spreadsheetml
                 || node.name.namespaceUri === OOXML_NAMESPACE.strictSpreadsheetml)) {
             const copy = cloneOoxmlNode(node);
@@ -74,6 +75,7 @@ function compatibleElement(node, context, supportedNamespaces, options) {
     const attributes = filterIgnorableAttributes(node.attributes, context, supportedNamespaces, options.ignorePreservation);
     for (const attribute of attributes) {
         const { name } = attribute;
+        if (name.prefix) options.onExtensionAttribute?.(node, attribute, context.ignorable);
         if (options.onPreserve && !supportedNamespaces.has(name.namespaceUri) && context.ignorable.has(name.namespaceUri)
             && matchesQualifiedName(context.preserveAttributes, attribute)) options.onPreserve(node, attribute);
         if (name.namespaceUri && name.namespaceUri !== OOXML_NAMESPACE.xml && name.namespaceUri !== OOXML_NAMESPACE.xmlns

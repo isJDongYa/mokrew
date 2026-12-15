@@ -1,7 +1,7 @@
-import { rewriteFormulaHost } from './formulaHosts.js';
+import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE,
   XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
@@ -154,7 +154,7 @@ function rewriteFormulas(group: Element, move: XlsxRangeMovement, previousSheet:
   let changed = false;
   const translate = (formula: string) => rewriteXlsxMovedFormulaReferences(translateXlsxFormulaA1References(formula,
     newSourceAnchor.row-oldAnchor.row,newSourceAnchor.column-oldAnchor.column),move,previousSheet,currentSheet);
-  visitOoxmlElements(group,(node: Element) => {
+  visitFormulaElements(group,(node: Element) => {
     const { namespaceUri,localName } = node.name;
     if (namespaceUri===group.name.namespaceUri || namespaceUri===xm && localName==='f')
       changed=rewriteFormulaHost(node,translate) || changed;
@@ -163,7 +163,7 @@ function rewriteFormulas(group: Element, move: XlsxRangeMovement, previousSheet:
 }
 function conditionalUsesFormula(group: Element): boolean {
   let present = false;
-  visitOoxmlElements(group,(node: Element) => {
+  visitFormulaElements(group,(node: Element) => {
     const { namespaceUri,localName } = node.name;
     if (namespaceUri === xm && localName === 'f' || namespaceUri === group.name.namespaceUri
       && (localName === 'formula' || localName === 'cfvo' && attr(node,'type') === 'formula')) present = true;
@@ -183,7 +183,7 @@ function adjustCloneIds(group: Element, generated: Map<string,string>, allocateI
     if (!value) { value = allocateIdentity(); generated.set(old.toUpperCase(),value); }
     return value;
   };
-  visitOoxmlElements({ children:[group] },(node: Element) => {
+  visitFormulaElements({ children:[group] },(node: Element) => {
     if (node.name.localName === 'dataValidation') {
       const uid = node.attributes.find(item => item.name.namespaceUri === XLSX_DATA_VALIDATION_REVISION_NAMESPACE && item.name.localName === 'uid');
       if (uid) setOoxmlAttribute(node,uid.name,newId(uid.value));
@@ -341,7 +341,7 @@ export function rebaseDeletedRuleOrigins(root: Element, edit: Omit<BandedShift,'
     const next=ranges.flatMap(range=>shiftXlsxScopeRectangles(range,{...edit,orthogonal:band}))[0]?.start;
     if (!next) continue;
     const source=inBand(next) && next[axis]>=start ? {...next,[axis]:next[axis]+count} : next;
-    visitOoxmlElements(element,(node:Element)=>{
+    visitFormulaElements(element,(node:Element)=>{
       if (node.name.namespaceUri===element.name.namespaceUri || node.name.namespaceUri===xm && node.name.localName==='f')
         rewriteFormulaHost(node,(text:string)=>translateXlsxFormulaA1References(text,source.row-prior.row,source.column-prior.column));
     });

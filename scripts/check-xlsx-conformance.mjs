@@ -303,6 +303,48 @@ test('CT_LegacyDrawing, Transitional edits keep the page and note owners intact'
   }
 });
 
+test('S-14 · consolidate label aliases, source exclusivity and dataRefs counts',async()=>{
+  for(const file of ['xlsx-73-harbor-analysis-and-model.xlsx','xlsx-81-harbor-xml-maps.xlsx']) {
+    const source=read(file);
+    reject(source,[/dataRef\[1\]/u,/sheet and ref/u]);
+    edit(source,path,/(<x:dataRef )name="[^"]+" /gu,'$1');
+    await roundTrip(source,(after,out)=>{
+      const xml=strFromU8(out[path]);
+      assert.ok(xml.includes('startLabels="1"'));
+      assert.ok(!xml.includes('leftLabels='));
+      assert.ok(xml.includes('ref="B5:B7"'));
+      assert.ok(xml.includes('ref="A4:A5"'));
+      const item=after.inspectPackage({view:'workbook-package',section:'data-sources'}).rows.find(r=>r.kind==='consolidation');
+      assert.deepEqual(item.detail,['Intake Ledger · B5:B7','Field Notes · A4:A5']);
+    });
+  }
+  const make=(flags,refs='<dataRefs count="0"/>')=>{
+    const parts=empty();
+    edit(parts,path,'<sheetData/>','<sheetData/><dataConsolidate '+flags+'>'+refs+'</dataConsolidate>');
+    return parts;
+  };
+  for(const [left,start] of [['1','true'],['false','0']]) {
+    await roundTrip(make('leftLabels="'+left+'" startLabels="'+start+'"'),(_,out)=>{
+      const xml=strFromU8(out[path]);
+      assert.ok(xml.includes('startLabels="'+start+'"'));
+      assert.ok(!xml.includes('leftLabels='));
+    });
+  }
+  for (const [flags,refs,reason] of [
+    ['leftLabels="0" startLabels="true"',undefined,/Conflicting dataConsolidate/u],
+    ['leftLabels="invalid" startLabels="0"',undefined,/Invalid dataConsolidate/u],
+    ['','<dataRefs count="1"/>',/dataRefs count/u],
+    ['','<dataRefs><dataRef sheet="S"/></dataRefs>',/dataRef\[1\]/u],
+    ['','<dataRefs><dataRef ref="A1:B3"/></dataRefs>',/dataRef\[1\]/u],
+    ['','<dataRefs><dataRef/></dataRefs>',/dataRef\[1\]/u],
+  ]) reject(make(flags,refs),[reason]);
+  for (const fn of ['average','count','countNums','max','min','product','stdDev','stdDevp','sum','var','varp']) {
+    await roundTrip(make('function="'+fn+'" startLabels="0" topLabels="0" link="0"'),(_,out)=>{
+      assert.ok(strFromU8(out[path]).includes('function="'+fn+'"'));
+    });
+  }
+});
+
 if (process.argv.includes('--corpus')) test('S-14 migration inventory for the 169 local samples',async()=>{
   const files=readdirSync(fixtures).filter(name=>name.endsWith('.xlsx')).sort();
   assert.equal(files.length,169);
@@ -352,5 +394,5 @@ if (process.argv.includes('--corpus')) test('S-14 migration inventory for the 16
   console.log('S-14 inventory',totals);
   assert.equal(totals.encrypted,2);
   assert.equal(totals.signed,1);
-  assert.ok(totals.both>=127);
+  assert.ok(totals.both>=140);
 });

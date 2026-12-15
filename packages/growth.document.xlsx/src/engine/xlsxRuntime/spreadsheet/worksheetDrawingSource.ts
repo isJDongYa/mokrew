@@ -1,5 +1,6 @@
+import { resolveShapeStyle,textBodyStyle,type DrawingTheme } from './drawingTheme.js';
 import { readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
-import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Element = { kind: 'element'; name: { namespaceUri: string; localName: string }; children: { kind: string; value?: string }[] };
 const supported = new Set(['sp', 'cxnSp', 'pic', 'graphicFrame', 'grpSp']);
@@ -10,6 +11,7 @@ function children(owner: Element | undefined, namespace?: string, local?: string
   return owner ? childOoxmlElements(owner, namespace, local) as Element[] : [];
 }
 function child(owner: Element | undefined, local: string): Element | undefined {
+  if (owner?.name.localName==='lockedCanvas')return art(owner,local);
   return owner && firstOoxmlElement(owner, owner.name.namespaceUri, local) as Element | undefined;
 }
 function art(owner: Element | undefined, local: string) {
@@ -21,7 +23,7 @@ function integer(value: string | undefined) {
   const number = Number(value);
   if (Number.isSafeInteger(number)) return number;
 }
-function text(element?: Element) { return element?.children.map(child => child.kind === 'text' ? child.value : '').join('') }
+function text(element?: Element) { return element?.children.map(child => child.kind === 'text' || child.kind === 'cdata' ? child.value : '').join('') }
 function emu(value: number | undefined) { return value === undefined ? undefined : value / ratio }
 function on(value: string | undefined) { return value === '1' || value === 'true' || value === 'on' }
 function percentage(value: string | undefined) {
@@ -38,23 +40,60 @@ export function drawingObjectProperties(object: Element): Element | undefined {
   return child(container, 'cNvPr');
 }
 
+// ECMA-376 Part 1 §20.5.2, CT_Marker and a:ST_Coordinate. Keep the
+// source offsets in EMU for the AST and derive display pixels from them once.
+const unitEmu = new Map([['mm',36000], ['cm',360000], ['in',914400], ['pt',12700], ['pc',152400], ['pi',152400]]);
+function anchorNumber(raw: string | undefined, kind: 'index' | 'extent' | 'offset', field: string) {
+  const token = raw?.trim() ?? '';
+  const number = integer(token);
+  if (number !== undefined) {
+    const min = kind === 'offset' ? -27273042329600 : 0;
+    if (number >= min && number <= (kind === 'index' ? 2147483647 : 27273042316900)) return number;
+  }
+  if (kind === 'offset') {
+    const measure = /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/u.exec(token);
+    if (measure) {
+      const emu = Number(measure[1]) * unitEmu.get(measure[2]!)!;
+      if (Number.isFinite(emu) && Math.abs(emu) <= Number.MAX_SAFE_INTEGER) return emu;
+    }
+  }
+  throw new Error('XLSX drawing ' + field + ' is missing or invalid');
+}
+
 export function readWorksheetAnchorSource(anchor: Element) {
   const name = anchor.name.localName;
-  const declared = attr(anchor, 'editAs');
-  const editAs = declared === 'oneCell' || declared === 'absolute' || declared === 'twoCell' ? declared
-    : name === 'absoluteAnchor' ? 'absolute' : name === 'oneCellAnchor' ? 'oneCell' : 'twoCell';
+  const ns = anchor.name.namespaceUri;
+  const declared = attr(anchor, 'editAs')?.trim();
+  if (declared !== undefined && (name !== 'twoCellAnchor' || !['twoCell','oneCell','absolute'].includes(declared)))
+    throw new Error('XLSX drawing editAs is invalid');
+  const editAs = declared ?? (name === 'absoluteAnchor' ? 'absolute' : name === 'oneCellAnchor' ? 'oneCell' : 'twoCell');
+  const layout = name === 'twoCellAnchor' ? ['from','to'] : name === 'oneCellAnchor' ? ['from','ext'] : ['pos','ext'];
+  const parts = children(anchor);
+  if (parts.length !== 4 || [...layout, undefined, 'clientData'].some((field,i) => field !== undefined
+      && (parts[i]?.name.localName !== field || parts[i]?.name.namespaceUri !== ns))) {
+    throw new Error('XLSX drawing anchor structure is invalid');
+  }
   const marker = (local: string) => {
     const target = child(anchor, local);
     if (!target) return;
-    return { row: integer(text(child(target, 'row'))), column: integer(text(child(target, 'col'))),
-      rowOffsetEmu: integer(text(child(target, 'rowOff'))), columnOffsetEmu: integer(text(child(target, 'colOff'))) };
+    const fields = children(target);
+    if (fields.length !== 4 || ['col','colOff','row','rowOff'].some((key,i) => fields[i]?.name.localName !== key
+        || fields[i]?.name.namespaceUri !== ns || children(fields[i]).length))
+      throw new Error('XLSX drawing marker fields are invalid');
+    return { row: anchorNumber(text(fields[2]),'index','row'), column: anchorNumber(text(fields[0]),'index','column'),
+      rowOffsetEmu: anchorNumber(text(fields[3]),'offset','rowOff'), columnOffsetEmu: anchorNumber(text(fields[1]),'offset','colOff') };
   };
   const position = child(anchor, 'pos'), extent = child(anchor, 'ext'), client = child(anchor, 'clientData');
+  const flag = (key: string) => {
+    const value = attr(client,key)?.trim();
+    if (value === undefined || value === '1' || value === 'true') return true;
+    if (value === '0' || value === 'false') return false;
+    throw new Error('XLSX drawing ' + key + ' is invalid');
+  };
   return { editAs, moveWithCells: editAs !== 'absolute', resizeWithCells: editAs === 'twoCell', from: marker('from'), to: marker('to'),
-    xEmu: integer(attr(position, 'x')), yEmu: integer(attr(position, 'y')),
-    widthEmu: integer(attr(extent, 'cx')), heightEmu: integer(attr(extent, 'cy')),
-    locksWithSheet: attr(client, 'fLocksWithSheet') === undefined || on(attr(client, 'fLocksWithSheet')),
-    printsWithSheet: attr(client, 'fPrintsWithSheet') === undefined || on(attr(client, 'fPrintsWithSheet')) };
+    xEmu: position && anchorNumber(attr(position,'x'),'offset','x'), yEmu: position && anchorNumber(attr(position,'y'),'offset','y'),
+    widthEmu: extent && anchorNumber(attr(extent,'cx'),'extent','cx'), heightEmu: extent && anchorNumber(attr(extent,'cy'),'extent','cy'),
+    locksWithSheet: flag('fLocksWithSheet'), printsWithSheet: flag('fPrintsWithSheet') };
 }
 
 function fill(shape: Element | undefined) {
@@ -67,11 +106,34 @@ function transform(body: Element | undefined) {
   const xfrm = art(body, 'xfrm');
   if (!xfrm) return;
   const offset = art(xfrm, 'off'), extent = art(xfrm, 'ext'), childOffset = art(xfrm, 'chOff'), childExtent = art(xfrm, 'chExt');
-  const original = { x: integer(attr(offset, 'x')), y: integer(attr(offset, 'y')), width: integer(attr(extent, 'cx')),
-    height: integer(attr(extent, 'cy')), childX: integer(attr(childOffset, 'x')), childY: integer(attr(childOffset, 'y')),
+  const offsetValue=(owner:Element|undefined,key:string)=>{
+    const raw=attr(owner,key);
+    return raw===undefined?undefined:anchorNumber(raw,'offset',key);
+  };
+  const original = { x: offsetValue(offset,'x'), y: offsetValue(offset,'y'), width: integer(attr(extent, 'cx')),
+    height: integer(attr(extent, 'cy')), childX: offsetValue(childOffset,'x'), childY: offsetValue(childOffset,'y'),
     childWidth: integer(attr(childExtent, 'cx')), childHeight: integer(attr(childExtent, 'cy')), rotation: integer(attr(xfrm, 'rot')) };
   return { ...Object.fromEntries(Object.entries(original).map(([key, value]) => [key, key === 'rotation' ? (value ?? 0) / 60000 : emu(value)])),
     flipX: on(attr(xfrm, 'flipH')), flipY: on(attr(xfrm, 'flipV')), emu: original };
+}
+
+type Affine=[number,number,number,number,number,number];
+function compose([a,b,c,d,e,f]:Affine,[g,h,i,j,k,l]:Affine):Affine{
+  return [a*g+c*h,b*g+d*h,a*i+c*j,b*i+d*j,a*k+c*l+e,b*k+d*l+f];
+}
+// A group maps its child's coordinate system into ext, then flips about
+// the centre and rotates clockwise. Keep native EMUs separately for writes.
+function resolvedTransform(value:ReturnType<typeof transform>,parent:Affine):Affine{
+  if(!value)return parent;
+  const box=value.emu;
+  const w=emu(box.width)??0,h=emu(box.height)??0;
+  const rotation=(box.rotation??0)*Math.PI/10800000;
+  const c=Math.cos(rotation),s=Math.sin(rotation);
+  const fx=value.flipX?-1:1,fy=value.flipY?-1:1;
+  const x=emu(box.x)??0,y=emu(box.y)??0;
+  const sx=box.childWidth?w/(box.childWidth/ratio):1,sy=box.childHeight?h/(box.childHeight/ratio):1;
+  return compose(compose(parent,[c*fx,s*fx,-s*fy,c*fy,x+w/2,y+h/2]),
+    [sx,0,0,sy,-w/2-sx*(emu(box.childX)??0),-h/2-sy*(emu(box.childY)??0)]);
 }
 
 export function readWorksheetCrop(picture: Element | undefined) {
@@ -115,7 +177,7 @@ function paintSource(node:Element|undefined,lookup?:Lookup) {
   }
   if(art(node,'noFill'))return {kind:'none'};
 }
-export function textParagraphs(contents: Element,lookup?:Lookup) {
+export function textParagraphs(contents: Element,lookup?:Lookup,resolve?:ReturnType<typeof resolveShapeStyle>) {
   return children(contents).filter(item => item.name.localName === 'p' && drawingml.has(item.name.namespaceUri)).map(part => {
     const runs = children(part,part.name.namespaceUri).flatMap(item => {
       if (item.name.localName === 'br') return [{ text:'\n' }];
@@ -124,8 +186,10 @@ export function textParagraphs(contents: Element,lookup?:Lookup) {
       const properties = art(item,'rPr');
       const size = integer(attr(properties,'sz'));
       const paint=paintSource(properties,lookup);
-      return [{...effects(properties),...(paint?{paint}:{}),text:value ?? '', fontFamily:attr(art(properties,'latin'),'typeface'),
-        fontSize:size === undefined ? undefined : size / 100, color:fill(properties),
+      const resolved=resolve?.run(properties,art(art(part,'pPr'),'defRPr'));
+      return [{...effects(properties),...(paint?{paint}:{}),text:value ?? '', fontFamily:resolved?.fontFamily??attr(art(properties,'latin'),'typeface'),
+        noProof:resolved?.noProof??false,opacity:resolved?.opacity,
+        fontSize:size === undefined ? undefined : size / 100, color:resolved?.color??fill(properties),
         bold:on(attr(properties,'b')), italic:on(attr(properties,'i')),
         underline:['sng','dbl'].includes(attr(properties,'u')??''),strike:['sngStrike','dblStrike'].includes(attr(properties,'strike')??''),
         outline:fill(art(properties,'ln')),outlineWidth:emu(integer(attr(art(properties,'ln'),'w'))),
@@ -136,6 +200,8 @@ export function textParagraphs(contents: Element,lookup?:Lookup) {
 }
 
 export type DrawingSourceTree = { id?: string; name?: string; alt?: string; title?: string; storage: string;
+  appearance?:ReturnType<typeof resolveShapeStyle>['fmt'];body?:ReturnType<typeof textBodyStyle>;
+  adjustments?:{name:string;formula:string}[];matrix?:Affine;
   transform?: ReturnType<typeof transform>; shape?: string; fill?: string; stroke?: string; text?: string;
   custom?:ReturnType<typeof readDrawingShapeGeometry>;marker?:string;vertical?:boolean; hidden?:boolean;
   effects?:ReturnType<typeof effects>['effects'];rotation3d?:string;textRotation3d?:string;
@@ -143,29 +209,44 @@ export type DrawingSourceTree = { id?: string; name?: string; alt?: string; titl
   textBox?: boolean; wordArtPreset?: string; paragraphs?: ReturnType<typeof textParagraphs>;
   children?: DrawingSourceTree[] };
 
-export function readWorksheetShapeTree(object: Element,lookup?:Lookup): DrawingSourceTree {
+export function readWorksheetShapeTree(object: Element,lookup?:Lookup,theme?:DrawingTheme,
+    parent:Affine=[1,0,0,1,0,0]): DrawingSourceTree {
   const properties = drawingObjectProperties(object);
   const style = child(object, 'grpSpPr') ?? child(object, 'spPr');
-  const contents = child(object, 'txBody');
+  const contents = child(object, 'txBody')??art(art(object,'txSp'),'txBody');
+  const local=transform(style);
+  const matrix=resolvedTransform(local,parent);
+  const resolved=resolveShapeStyle(style,child(object,'style'),theme);
+  const paragraphs=contents?textParagraphs(contents,lookup,resolved):undefined;
+  const appearance=resolved.finish();
+  const adjustments=children(art(art(style,'prstGeom'),'avLst')).flatMap(g=>{
+    const name=attr(g,'name'),formula=attr(g,'fmla');
+    return g.name.localName==='gd'&&name&&formula?[{name,formula}]:[];
+  });
   const preset = attr(art(art(contents,'bodyPr'),'prstTxWarp'),'prst');
   const textBox = on(attr(child(child(object,'nvSpPr'),'cNvSpPr'),'txBox'));
 
   return { id: attr(properties, 'id'), name: attr(properties, 'name'), alt: attr(properties, 'descr'), title: attr(properties, 'title'),
     ...effects(style),textRotation3d:effects(art(contents,'bodyPr')).rotation3d,
-    storage: object.name.localName, transform: transform(style), shape: attr(art(style, 'prstGeom'), 'prst'),
+    storage: object.name.localName==='lockedCanvas'?'grpSp':object.name.localName, transform: local, matrix, appearance,
+    ...(appearance.effects.length?{effects:appearance.effects}:{}),
+    shape: attr(art(style, 'prstGeom'), 'prst'),...(adjustments.length?{adjustments}:{}),
+    ...(contents?{body:textBodyStyle(art(contents,'bodyPr'))}:{}),
     ...(art(style,'custGeom') && {custom:readDrawingShapeGeometry(style,100,100)}),
     ...(on(attr(properties,'hidden')) && {hidden:true}),
     ...(attr(art(contents,'bodyPr'),'vert')==='eaVert' && {vertical:true}),
     valign:attr(art(contents,'bodyPr'),'anchor'),
-    lineWidth:emu(integer(attr(art(style,'ln'),'w'))),
-    opacity:integer(attr(art(art(art(style,'solidFill'),'srgbClr'),'alpha'),'val')),
-    dash:attr(art(art(style,'ln'),'prstDash'),'val'),
-    ...(art(art(style,'ln'),'tailEnd') && {marker:art(art(style,'ln'),'headEnd')?'double':'arrow'}),
-    fill: fill(style), stroke: fill(art(style, 'ln')),
-    text: contents && [...drawingml].flatMap(namespace => findOoxmlElements(contents, namespace, 't') as Element[]).map(text).join(''),
+    lineWidth:appearance.line?.width,
+    opacity:appearance.fill?.color?.opacity,
+    dash:appearance.line?.dash,
+    ...(appearance.line?.tail&&appearance.line.tail.type!=='none'&&
+      {marker:appearance.line.head&&appearance.line.head.type!=='none'?'double':'arrow'}),
+    fill: appearance.fill?.color?.rgb??fill(style), stroke: appearance.line?.color?.rgb??fill(art(style,'ln')),
+    text:paragraphs?.map(p=>p.text).join('\n'),
     ...(textBox ? {textBox:true} : {}), ...(preset ? {wordArtPreset:preset} : {}),
-    ...(contents ? {paragraphs:textParagraphs(contents,lookup)} : {}),
-    ...(object.name.localName === 'grpSp' ? {
-      children: children(object, object.name.namespaceUri).filter(item => supported.has(item.name.localName)).map(n=>readWorksheetShapeTree(n,lookup)),
+    ...(paragraphs ? {paragraphs} : {}),
+    ...(object.name.localName === 'grpSp'||object.name.localName==='lockedCanvas' ? {
+      children: children(object).filter(item=>(item.name.namespaceUri===object.name.namespaceUri||drawingml.has(item.name.namespaceUri))
+        &&(supported.has(item.name.localName)||item.name.localName==='txSp')).map(n=>readWorksheetShapeTree(n,lookup,theme,matrix)),
     } : {}) };
 }

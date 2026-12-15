@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createEmptyXlsxDocumentSession as blank,createXlsxDocumentSession as open}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {pagePlan,inspectPages,outputPlan,outputPaths,writeOutput} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-book-output.js';
+import {worksheetPlan,outputPlan,outputPaths,writeOutput} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-book-output.js';
 const sheet='workbook:sheet:1',zh=s=>s,options={preview:false};
 function source(id,names,width,height){
   const native=blank(id+'.xlsx',options);
@@ -131,50 +131,89 @@ if(process.env.XLSX_TEST_CHROME)test('V010–012 V014–015 actual controls, gro
       click('取消');check(!panel()&&!written);
     }
     const settle=()=>new Promise(resolve=>setTimeout(resolve,5));
+    actions[5].run();await settle();
+    check(!panel().innerText.includes('固定页数'));
+    click('预览结果');
+    check(panel().innerText.includes('Cases!A1:J17')&&panel().innerText.includes('Alpha.xlsx'));
+    const per=panel().querySelector('[aria-label="每个文件的工作表数"]');
+    per.value='3';per.dispatchEvent(new Event('input'));
+    check(!panel().innerText.includes('Cases.xlsx'));
+    click('预览结果');check(panel().innerText.includes('1 个输出文件'));
+    check(panel().scrollWidth<=panel().clientWidth);
+    click('取消');
     actions[6].run();await settle();
     const disabled=()=>panel().querySelector('.primary-button').disabled;
     check(disabled());click('选择目录');click('预览结果');await settle();check(disabled());
     click('添加文件');await settle();click('下移');click('预览结果');await settle();
-    check(!disabled()&&panel().innerText.includes('Cases (2)')&&panel().innerText.includes('6 页'));
+    check(!disabled()&&panel().innerText.includes('Cases (2)')&&panel().innerText.includes('6 张工作表'));
     check(panel().innerText.indexOf('Two.xlsx')<panel().innerText.indexOf('One.xlsx'));
     click('移除');check(disabled());click('取消');check(!written);
+    const hidden=make('Hidden');
+    hidden.sheets[1].state='veryHidden';
+    const alternate=tools.bookOutputMenu({app,label:p=>p[0]},{current:()=>hidden,active:()=>'Cases',
+      folder:cb=>cb({entries:[{name:'zINC.xlsx'}],path:'/tmp',separator:'/'})})(document.body);
+    alternate[5].run();click('预览结果');check(!panel().innerText.includes('Zinc.xlsx'));
+    click('包含隐藏工作表');check(disabled());click('预览结果');
+    check(panel().innerText.includes('Zinc.xlsx')&&panel().innerText.includes('隐藏表导出为可见表'));
+    click('选择目录');check(disabled()&&panel().innerText.includes('文件已存在'));
+    click('取消');check(!written);
     document.body.textContent='UI_OK';
   });
 });
-test('V099 V100 split visible print pages and merge whole worksheets without a report tab',async()=>{
+test('V099 V100 count whole worksheets, check ranges, handle hidden sheets and preserve duplicate names in source order',async()=>{
   const books=['One','Two'].map(id=>source(id,['Cases','Zinc','Alpha'],3,15));
-  const tall=source('Tall',['North'],3,93);
-  const read=async(id,r)=>[tall,...books].find(b=>b.id===id).native.readWorkbookView(r);
-  const pages=async book=>{const info=await inspectPages(book,read,zh);return {...info,from:1,to:info.count}};
   try{
-    const [one,two]=await Promise.all(books.map(pages));
-    assert.equal(one.count,3);
-    const jobs=await pagePlan([one],1,'',read,zh);
+    const [one,two]=books.map(book=>({book,from:1,to:3}));
+    const plan=(inputs,split,prefix='',hidden=false)=>worksheetPlan(inputs,split,prefix,hidden,zh);
+    const jobs=plan([one],1);
     assert.deepEqual(jobs.map(j=>j.file),['Cases.xlsx','Zinc.xlsx','Alpha.xlsx']);
-    const group=await pagePlan([{...one,from:2}],2,'',read,zh);
+    const group=plan([{...one,from:2}],2);
     await run(group[0],b=>assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['Zinc','Alpha']));
-    await assert.rejects(pagePlan([one],undefined,'demo',read,zh));
-    await assert.rejects(pagePlan([one,one],undefined,'demo',read,zh));
-    await assert.rejects(pagePlan([{...one,to:4}],1,'',read,zh));
-    const [merged]=await pagePlan([two,one],undefined,'Result.xlsx',read,zh);
+    assert.throws(()=>plan([one],undefined,'demo'));
+    assert.throws(()=>plan([one,one],undefined,'demo'));
+    for(const changes of [{to:4},{from:0},{from:1.5},{from:2,to:1}])assert.throws(()=>plan([{...one,...changes}],1));
+    for(const n of [0,-1,1.5])assert.throws(()=>plan([one],n));
+    assert.throws(()=>plan([one],1,'../'));
+    const [merged]=plan([two,one],undefined,'Result.xlsx');
     assert.equal(merged.file,'Result.xlsx');
     assert.equal(merged.parts[0].book.id,'Two');
     await run(merged,b=>{
       assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['Cases','Zinc','Alpha','Cases (2)','Zinc (2)','Alpha (2)']);
       for(const name of ['Cases','Cases (2)'])assert.equal(cell(at(b,name),'C15').formula.text,'SUM(B2:B5)');
     });
-    const north=await pages(tall);
-    assert.ok(north.count>1);
-    const parts=await pagePlan([north],1,'file-',read,zh);
-    assert.equal(parts.length,north.count);
-    for(const job of parts)await run(job,b=>{
-      const tab=at(b,job.parts[0].name),{rows,columns}=job.parts[0].axes;
-      assert.equal(columns[0],1);
-      const top=cell(tab,'A1').content.value;
-      assert.equal(top.text??top,rows[0]===1?'H0':rows[0]-1);
-      assert.equal(cell(tab,'B'+rows.length).content.value,rows.at(-1));
+    one.book.sheets[1].state='veryHidden';
+    assert.deepEqual(plan([{...one,to:2}],1).map(j=>j.file),['Cases.xlsx','Alpha.xlsx']);
+    assert.deepEqual(plan([one],1,'',true).map(j=>j.file),['Cases.xlsx','Zinc.xlsx','Alpha.xlsx']);
+    assert.throws(()=>outputPaths(jobs,{path:'/demo',separator:'/',entries:[{name:'ALPHA.xlsx'}]},zh));
+  }finally{books.forEach(b=>b.native.close())}
+});
+
+test('V099 a 93-row sheet spanning multiple print pages keeps its formulas, formats, local name, link and shape',async()=>{
+  const tall=source('Tall',['North'],3,93);
+  const original=tall.native;
+  try{
+    original.apply({kind:'workbook.upsertDefinedName',name:'QuarterValues',scopeSheetId:sheet,formula:"'North'!$B$2:$B$5"});
+    original.apply({kind:'sheet.setCell',sheet,cell:'C93',value:null,formula:{kind:'normal',text:'SUM(QuarterValues)'}});
+    original.apply({kind:'sheet.setHyperlink',sheetId:sheet,range:'A1',location:"'North'!B93",display:'Last reading'});
+    original.apply({kind:'sheet.addShape',sheetId:sheet,name:'Last section',text:'End',geometry:'rect',
+      anchor:{kind:'oneCell',from:{row:72,column:3},width:110,height:42}});
+    assert.ok(original.readWorkbookView({view:'print',sheet,page:1}).count>1);
+    const jobs=worksheetPlan([{book:tall,from:1,to:1}],1,'file-',false,zh);
+    assert.deepEqual(jobs.map(job=>job.file),['file-North.xlsx']);
+    await run(jobs[0],out=>{
+      assert.equal(out.ast().workbook.sheets.length,1);
+      const tab=at(out,'North');
+      assert.equal(cell(tab,'C15').formula.text,'SUM(B2:B5)');
+      assert.equal(cell(tab,'C93').formula.text,'SUM(QuarterValues)');
+      assert.equal(cell(tab,'C93').content.value,14);
+      assert.equal(cell(tab,'B93').content.value,93);
+      assert.equal(out.readWorkbookView({view:'foreign-clipboard',sheet:tab.id,range:'B2'}).content.cells[0].style.numberFormat,'0.0000');
+      assert.equal(tab.drawings[0].name,'Last section');
+      assert.equal(tab.drawings[0].anchor.from.row,72);
+      assert.match(tab.hyperlinks[0].location,/North'?!B93$/u);
+      const local=out.ast().workbook.definedNames.find(item=>item.name==='QuarterValues');
+      assert.equal(local.scope.sheetId,tab.id);
+      assert.match(local.formula,/North'?!\$B\$2:\$B\$5$/u);
     });
-    const [mixed]=await pagePlan([{...north,from:2,to:2},{...one,to:1}],undefined,'mix',read,zh);
-    await run(mixed,b=>assert.deepEqual(b.ast().workbook.sheets.map(s=>s.name),['North p2','Cases']));
-  }finally{for(const b of [tall,...books])b.native.close()}
+  }finally{original.close()}
 });

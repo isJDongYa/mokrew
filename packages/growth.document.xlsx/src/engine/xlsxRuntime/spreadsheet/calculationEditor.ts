@@ -1,9 +1,11 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationEditor.mjs
+import { serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
+import { ensureXlsxDynamicArrayMetadata, writeXlsxDynamicArrayUris } from './formulaMetadata.js';
 import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {
-    firstOoxmlElement,
+    firstOoxmlElement, getOoxmlAttribute,
     ooxmlElement,
     ooxmlName,
     parseOoxmlXml,
@@ -12,7 +14,7 @@ import {
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
 import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
-import { calculateXlsxWorkbook } from './formulaCalculation.js';
+import { calculateXlsxWorkbook, requiresSpillRecalculation } from './formulaCalculation.js';
 import { inspectXlsxPackage } from './package.js';
 import { rebuildXlsxCalculationChain } from './calculationChain.js';
 import { applyXlsxCalculationPropertiesEdit, parseXlsxWorkbookModel } from './workbookModel.js';
@@ -90,8 +92,12 @@ function writeFormulaCache(cell, namespaceUri, result, arrayFollower = false) {
 
 export function writeXlsxFormulaCaches(entries, workbook, edits) {
     if (!edits.length) return;
-    const namespace = inspectXlsxPackage(entries).profile.spreadsheetml;
+    const inspection = inspectXlsxPackage(entries);
+    const namespace = inspection.profile.spreadsheetml;
+    const restored = edits.some(edit => edit.restoreDynamic)
+        ? ensureXlsxDynamicArrayMetadata(entries, inspection) : undefined;
     let omittedSpill = false;
+    writeXlsxDynamicArrayUris(entries, namespace, edits.filter(edit => edit.dynamicUriEdit).map(edit => edit.dynamicUriEdit));
     for (const [sheetId, updates] of Map.groupBy(edits, edit => edit.sheetId)) {
         const sheet = workbook.sheets.find(sheet => sheet.id === sheetId);
         if (!sheet) continue;
@@ -104,6 +110,15 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
                 const update = results.get(reference);
                 if (!update) continue;
                 const formula = firstOoxmlElement(cell, namespace, 'f');
+                if (update.restoreDynamic && formula) {
+                    if (getOoxmlAttribute(cell, undefined, 'cm') !== undefined)
+                        throw new Error('Cannot replace existing cell metadata on a recovered dynamic array');
+                    setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), String(restored.cellMetadataIndex));
+                    if (update.metadataOnly) {
+                        results.delete(reference);
+                        continue;
+                    }
+                }
                 if (update.dynamicRange && formula) setOoxmlAttribute(formula, ooxmlName('', 'ref', ''), update.dynamicRange);
                 if (update.arrayFollower || formula) {
                     omittedSpill ||= requiresSpillRecalculation(update.result);
@@ -127,13 +142,9 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
     });
 }
 
-function requiresSpillRecalculation(result) {
-    return result.kind === 'error' && result.code === '#SPILL!';
-}
-
 function cacheEncoding(result) {
     if (result.kind === 'number')
-        return { value: String(result.value) };
+        return { value: serializeXlsxNumberLiteral(result.value) };
     if (result.kind === 'boolean')
         return { type: 'b', value: result.value ? '1' : '0' };
     if (result.kind === 'text')

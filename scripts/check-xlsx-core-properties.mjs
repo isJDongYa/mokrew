@@ -527,7 +527,11 @@ test('K078 K096 shared pivot cache detects source changes and blocks unsafe axis
   const status=book=>query(book,{scope:'references'}).items.filter(r=>r.kind.startsWith('pivot-')).map(r=>r.address.cache);
   const current=['current','current','current'],stale=['stale','stale','stale'];
   assert.deepEqual(status(s),current);
-  for(const index of [1,2,3]){
+  s.apply({kind:'sheet.insertRows',sheetId:'workbook:sheet:1',beforeRow:1,count:1});
+  assert.equal(s.ast().workbook.advancedData.pivotCacheDefinitions[0].source.reference,'A2:E8');
+  assert.deepEqual(status(s),current);
+  assert.ok(s.undo());
+  for(const index of [2,3]){
     assert.throws(()=>s.apply({kind:'sheet.insertRows',sheetId:'workbook:sheet:'+index,beforeRow:1,count:1}),
       error=>error.code==='XLSX_BOUND_OBJECT' && !!error.objectId && !!error.partPath);
   }

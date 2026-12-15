@@ -56,7 +56,7 @@ function styleKeys(element:Tree):string[] {
 function checkFormula(formula:string, siblings:string[]):void {
   if (/\[(?:\d+|[^\]]+\.(?:xlsx|xlsm|xltx|xltm|xlsb))\]/iu.test(formula)
       || siblings.some(name=>rewriteXlsxFormulaSheetReference(formula,name,null)!==formula)) {
-    throw new Error('所选工作表引用了其他工作表或工作簿，请先移除跨表依赖。');
+    throw new Error('无法保留跨表依赖。请将引用的工作表一起复制到同一文件，或检查外部工作簿引用。');
   }
 }
 
@@ -93,7 +93,11 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   // source AST draft. Resolve indices against that same draft, not the prior snapshot.
   const sourceStyle=parseXlsxStylesModel(entries);
   const theme=ast.textResources?.theme;
-  const worksheet= parseXlsxWorksheetModel(entries,sheet.id,undefined);
+  const worksheet=parseXlsxWorksheetModel(entries,sheet.id,undefined);
+  // DISPIMG refers to a workbook-wide catalogue outside the worksheet's
+  // relationships. Copying only the formula would orphan its image ID.
+  for(const cell of worksheet.cells)if(cell.wpsImage)
+    throw new Error('工作表 '+sheet.name+'!'+cell.reference+' 含工作簿级单元格图片，无法完整复制。');
   const styleRoot=inspection.parts.styles ? root(readXlsxPartTree(entries, inspection.parts.styles)) : undefined;
   const sourceDxfs=children(children(styleRoot,ns,'dxfs')[0],ns,'dxf');
   const strings=inspection.parts.sharedStrings
@@ -175,7 +179,11 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
               setOoxmlAttribute(element,rawAttr('s'),key);
             }
           }
-          if (key!==undefined && styles[key]===undefined) styles[key]=xlsxPortableCellStyle(resolveXlsxStyle(sourceStyle,theme,Number(key)));
+          if (key!==undefined && styles[key]===undefined) {
+            const resolved=resolveXlsxStyle(sourceStyle,theme,Number(key));
+            if(resolved.cellControl)throw new Error('工作表 '+sheet.name+' 含单元格复选框，无法完整复制其控件属性。');
+            styles[key]=xlsxPortableCellStyle(resolved);
+          }
         }
         for (const key of styleKeys(element)) if (differentials[key]===undefined) {
           const dxf=sourceDxfs[Number(key)];

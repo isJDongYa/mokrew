@@ -1,3 +1,4 @@
+import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/document/xlsx/validation-list';
 import type { RangePicker } from './sheet-page-setup.js';
 import { gridPickButton } from './sheet-tool-controls.js';
 import { button, element, field, icon, input } from './dom.js';
@@ -10,7 +11,23 @@ export type SheetValidationRule = {
   promptTitle?: string; prompt?: string; errorTitle?: string; error?: string;
   formula1?: string; formula2?: string; listText?: string; imeMode?: string; referenceState?: Record<string, boolean>;
 };
-export type SheetValidationCollection = Partial<Record<SheetValidationRule['source'], { disablePrompts?: boolean }>>;
+type PromptSettings = { disablePrompts?: boolean; xWindow?: number; yWindow?: number };
+export type SheetValidationCollection = Partial<Record<SheetValidationRule['source'], PromptSettings>>;
+
+// OOXML stores worksheet-wide coordinates in application-window pixels.
+// At the default (0, 0) keep the prompt next to the current selection.
+export function positionValidationPrompt(prompt: HTMLElement, grid: HTMLElement, settings: PromptSettings | undefined,
+  cell: { left:number; top:number; bottom:number }) {
+  const {xWindow=0,yWindow=0}=settings??{};
+  const viewport=grid.getBoundingClientRect();
+  const scale=viewport.width/grid.offsetWidth || 1;
+  const x=xWindow || yWindow ? (xWindow-viewport.left)/scale : cell.left;
+  const y=xWindow || yWindow ? (yWindow-viewport.top)/scale
+    : cell.bottom+2+prompt.offsetHeight<=grid.clientHeight ? cell.bottom+2 : cell.top-prompt.offsetHeight-2;
+  prompt.style.left=Math.max(0,Math.min(x,grid.clientWidth-prompt.offsetWidth))+'px';
+  prompt.style.top=Math.max(0,Math.min(y,grid.clientHeight-prompt.offsetHeight))+'px';
+}
+
 type ValidationIssue = { cell?: string; title?: string; message?: string; severity?: string; related?: string[] };
 type Fields = Record<string, unknown>;
 
@@ -64,14 +81,15 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     ['time', localized('时间', 'Time')], ['textLength', localized('文本长度', 'Text length')],
   ], rule?.type ?? 'list', typeLabel);
   const currentFormula = rule?.listText ?? rule?.formula1 ?? '';
-  const inline = currentFormula.startsWith('"') && currentFormula.endsWith('"');
+  const quoted=rule?.source==='x14'&&rule.type==='list'&&!!rule.listText?.includes('"');
+  const inline = quoted || currentFormula.startsWith('"') && currentFormula.endsWith('"');
   const listModeLabel = localized('来源类型', 'List source type');
   const listMode = options([
     ['items', localized('输入候选项', 'Literal items')], ['reference', localized('区域或名称', 'Range or name')],
   ], inline || !currentFormula ? 'items' : 'reference', listModeLabel);
   const listModeField = field(listModeLabel, listMode);
   const listSource = textField(localized('列表来源', 'List source'), rule?.type === 'list'
-    ? inline ? currentFormula.slice(1, -1).replaceAll('""', '"') : currentFormula : '');
+    ? inline && !quoted ? currentFormula.slice(1, -1).replaceAll('""', '"') : currentFormula : '');
   const listHelp = element('p', 'muted sheet-validation-help');
   const dropdown = check(localized('显示单元格下拉列表', 'Show in-cell dropdown'), !rule?.showDropDown);
   const blank = check(localized('忽略空白', 'Ignore blank'), rule?.allowBlank ?? true);
@@ -99,12 +117,14 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
   const settings = element('div', 'sheet-validation-tab');
   const items=element('div','sheet-validation-items');
   const redraw=()=>{
-    const choices=listSource.node.value?listSource.node.value.split(','):[];
-    const commit=()=>{listSource.node.value=choices.join(',');redraw()};
+    const raw=listSource.node.value;
+    const choices=raw?(quoted?xlsxQuotedItems(raw)??[]:raw.split(',')):[];
+    const encode=()=>quoted?formatXlsxQuotedItems(choices):choices.join(',');
+    const commit=()=>{listSource.node.value=encode();redraw()};
     const rows=choices.map((v,i)=>{
       const entry=element('div','sheet-validation-item');
       const node=input(localized('候选项 ','Choice ')+(i+1),v);
-      node.oninput=()=>{choices[i]=node.value;listSource.node.value=choices.join(',')};
+      node.oninput=()=>{choices[i]=node.value;listSource.node.value=encode()};
       const move=(to:number)=>{choices.splice(i,1);choices.splice(to,0,node.value);commit()};
       const up=button(localized('上移 ','Up ')+(i+1),()=>move(i-1),'arrow-up');
       const down=button(localized('下移 ','Down ')+(i+1),()=>move(i+1),'arrow-down');
@@ -230,8 +250,8 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     const content = (node: HTMLInputElement | HTMLTextAreaElement) => node.value.trim().replace(/^=/u, '');
     const isList = category === 'list';
     const source = content(listSource.node);
-    const unchangedListExtension = Boolean(rule?.listText && isList && (source === currentFormula||
-      inline&&source===currentFormula.slice(1,-1).replaceAll('""','"')));
+    const keepQuoted=quoted&&isList&&listMode.value==='items';
+    const preserveList=rule?.listText&&isList&&source===currentFormula;
     const formula1 = isList ? listMode.value === 'items'
       ? '"' + source.split(',').map(item => item.trim().replaceAll('"', '""')).join(',') + '"'
       : source : category === 'custom' ? content(formula.node) : category === 'none' ? undefined : content(first.node);
@@ -242,14 +262,15 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
       return;
     }
     if (isList && listMode.value==='items') {
-      const items=source.split(',').map(value=>value.trim());
+      const items=keepQuoted?xlsxQuotedItems(source):source.split(',').map(value=>value.trim());
+      if (!items){status.textContent=localized('请检查候选项的引号。','Check quotation marks in the choices.');chooseTab(0);return;}
       if (items.includes('')||new Set(items).size!==items.length) {
         status.textContent=localized('请删除空项或重复项。','Remove blank or duplicate items.');
         chooseTab(0);
         return;
       }
     }
-    if (formula1 && isList && listMode.value === 'items' && formula1.length > 257) {
+    if (!keepQuoted && formula1 && isList && listMode.value === 'items' && formula1.length > 257) {
       status.textContent = localized('候选项超过 255 字符，请使用区域来源。', 'Use a range source for lists longer than 255 characters.');
       chooseTab(0);
       return;
@@ -263,7 +284,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
       showInputMessage: showPrompt.node.checked, promptTitle: promptTitle.node.value,
       prompt: prompt.node.value, showErrorMessage: showError.node.checked, errorStyle: errorStyle.value,
       errorTitle: errorTitle.node.value, error: error.node.value,
-      ...(unchangedListExtension ? { listText: currentFormula } : { formula1 }), formula2,
+      ...(keepQuoted||preserveList ? { listText: source } : { formula1 }), formula2,
     };
     const related=all.node.checked?same.map(item=>({...command,validationId:item.id,
       ...(category==='none'?{}:{ranges:item.ranges,referenceState:item.referenceState,imeMode:item.imeMode})})):[];

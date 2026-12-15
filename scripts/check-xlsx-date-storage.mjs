@@ -39,7 +39,10 @@ for(const strict of [true,false]) for(const system of ['1900','1904']) {
     const expected=[45351-shift,46023.5-shift,46023.5-shift,46023.5-shift+123456/86400e9];
     if (!shift) {
       iso.push('1900-02-28','1900-03-01T12:00:00','1900-03-01T01:00:00+02:00');
-      expected.push(59,61.5,59+23/24);
+      // P1 §18.17.4.1 dates start on 1899-12-30. The compatibility gap
+      // for 1900-02-29 only applies to the Transitional 1900 system.
+      const feb28=59;
+      expected.push(feb28,61.5,feb28+23/24);
     } else {
       iso.push('1904-01-01');
       expected.push(0);
@@ -51,7 +54,8 @@ for(const strict of [true,false]) for(const system of ['1900','1904']) {
       for (const [i,value] of iso.entries()) {
         const v=get(doc,'A'+(i+1));
         assert.deepEqual([v.storageType,v.valueKind,v.value],[physical?'d':'n','date',value]);
-        assert.ok(Math.abs(get(doc,'B'+(i+1)).value-expected[i])<1e-11,'calendar '+value);
+        const serial=expected[i]+Number(physical && !shift && (i===4||i===6));
+        assert.ok(Math.abs(get(doc,'B'+(i+1)).value-serial)<1e-11,'calendar '+value);
       }
       assert.deepEqual(diagnostics(doc),[]);
     }
@@ -86,8 +90,15 @@ for(const strict of [true,false]) for(const system of ['1900','1904']) {
       verify(again,false);
       again.close();
     } else {
+      if (shift) {
+        // P4 §15.3.4 explicitly permits negative 1904 serials.
+        s.apply(typed('E2','1898-01-02'));
+        assert.equal(get(s,'E2').value,'1898-01-02');
+        assert.match(strFromU8(unzipSync(s.serialize())[path]),/<c r="E2"[^>]*><v>-2189<\/v>/u);
+        assert.ok(s.undo());
+      }
       const state=s.state();
-      assert.throws(()=>s.apply(typed('E2','1898-01-02')),/outside/iu);
+      assert.throws(()=>s.apply(typed('E2',shift?'0001-01-01T00:00:00+01:00':'1898-01-02')),/outside|invalid|date year/iu);
       assert.deepEqual(s.state(),state);
     }
     s.close();

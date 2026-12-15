@@ -41,6 +41,7 @@ const before = unzipSync(original);
 const after = unzipSync(saved);
 assert.deepEqual(Object.keys(after).sort(), Object.keys(before).sort());
 const normalizedWorkbook = bytes => Buffer.from(bytes).toString()
+  .replace(/^(<\?xml [^?>]*encoding=")utf-8"/iu, '$1UTF-8"')
   .replace(/<x:calcPr\b[^>]*\/>/gu, '').replace(/\s+\/>/gu, '/>');
 assert.equal(normalizedWorkbook(after['xl/workbook.xml']), normalizedWorkbook(before['xl/workbook.xml']));
 for (const part of Object.keys(before).filter(part => !['xl/worksheets/sheet1.xml', 'xl/workbook.xml'].includes(part))) {

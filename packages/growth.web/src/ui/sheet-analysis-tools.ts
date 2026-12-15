@@ -31,6 +31,7 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
   const withHeader=check(local('跳过表头','Skip header'),true);
   const top=check(local('使用首行标签','Use top-row labels'),false);
   const left=check(local('使用首列标签','Use left-column labels'),false);
+  const excludeHidden=check(local('忽略手动隐藏的行','Exclude manually hidden rows'),false);
   const overwrite=check(local('覆盖已有目标单元格','Overwrite occupied output cells'),false);
   overwrite.item.hidden=true;
   const source=textField(local('源范围','Source range'),range);
@@ -83,7 +84,7 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
   } else {
     options.append(field(source.label,source.control));
     if (mode==='subtotal') options.append(field(destination.label,destination.control),field(grouping.label,grouping.control),
-      field(operation.label,operation.control),keys);
+      field(operation.label,operation.control),keys,excludeHidden.item);
     else {
       const ruleList=element('fieldset','sheet-data-keys');
       ruleList.append(element('legend','',local('按顺序预览规则','Rules in preview order')),...rules.map(rule=>rule.item));
@@ -179,7 +180,7 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
     }
     const target={...base,destination:destination.control.value.trim().toUpperCase(),operation:operation.control.value};
     if (mode==='subtotal') return {...target,range:sourceRange,groupColumn:Number(grouping.control.value),
-      ...(schema.length ? {columns:[...groups]} : {})};
+      ...(schema.length ? {columns:[...groups]} : {}),...(excludeHidden.control.checked ? {excludeHidden:true} : {})};
     return {...target,useTopRow:top.control.checked,useLeftColumn:left.control.checked,
       sources:entries.map(entry=>({sheetId:entry.sheet.value,range:entry.range.value.trim().toUpperCase()}))};
   };
@@ -229,6 +230,8 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
     pending=request;
     command=undefined;
     current=undefined;
+    overwrite.control.checked=false;
+    overwrite.item.hidden=true;
     submit.disabled=true;
     const fields=query();
     output.replaceChildren();
@@ -243,6 +246,15 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
       if(!request.signal.aborted) status.textContent=error instanceof Error ? error.message : String(error);
     }
   }
+  // Do not submit stale output coordinates when Enter precedes change.
+  form.addEventListener('input',event=>{
+    if (!(event.target instanceof HTMLInputElement) || event.target.type==='checkbox') return;
+    pending?.abort();
+    command=undefined;
+    current=undefined;
+    overwrite.control.checked=false;
+    submit.disabled=true;
+  });
   form.addEventListener('change',event=>{
     if(event.target===overwrite.control) {
       submit.disabled=!current || Boolean(current.blockers?.length || current.collisionCount && !overwrite.control.checked);

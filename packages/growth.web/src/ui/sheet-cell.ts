@@ -18,11 +18,12 @@ type ConditionalVisual =
 export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
   temporal?: { kind: string };
+  dataType?: { type: string; icon?: { value: string; visible: boolean } };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
   calculationIssue?: {state:'cached'|'pending'; name:string; code:string; source:string; dependency?:string};
   offlineFormula?: {state:'cached'|'pending'; sources: string[] };
   hyperlink?: { ref?:string; kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
-  cellImage?: { resourceId: string; alt?: string };
+  cellImage?: { resourceId: string; alt?: string; wpsMode?: number };
   conditionalFormatting?: { ruleIds: string[]; matchedRuleIds: string[]; style?: CellStyle; visuals?: ConditionalVisual[] } };
 export type SheetRows = { index: number; cells: Cell[] }[];
 export type SheetCellSize = { width: number; height: number };
@@ -256,7 +257,7 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
     }
     const natural = { width: Math.max(1, size.width / pageScale - inset), height: size.height / pageScale };
     const layout = layoutSheetCell(td.ownerDocument, cell, natural.width);
-    if (cell.textKind === 'error') td.dataset.cellDisplay = 'error';
+    if (cell.textKind === 'error' && !cell.cellImage) td.dataset.cellDisplay = 'error';
     const isNumber = cell.textKind === 'number' || cell.textKind === 'date';
     const available = natural.width - 2 * sheetTextPadding.horizontal - layout.indent;
     if(style.horizontalMode==='fill'&&layout.boxWidth>0&&layout.angle===0&&layout.boxWidth*2<=available){
@@ -267,8 +268,11 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
     } else if (isNumber && layout.angle === 0 && style.whiteSpace !== 'pre-wrap' && layout.boxWidth > available + .25) {
       const measure = browserMeasure(td.ownerDocument);
       const source = Number(cell.rawValue);
+      // Right-aligned General numbers can use the leading margin up to
+      // the gridline. Keep the trailing inset and any explicit indent intact.
+      const numericWidth = available + (sheetCellAlignment(cell) === 'right' ? sheetTextPadding.horizontal - 1 : 0);
       const compact = style.numberFormat?.toLocaleLowerCase('und') === 'general' && Number.isFinite(source)
-        ? compactSheetNumber(source, available, style, measure) : undefined;
+        ? compactSheetNumber(source, numericWidth, style, measure) : undefined;
       const markerWidth = Math.max(1, measure('#', style).width);
       const value = compact ?? '#'.repeat(Math.max(1, Math.floor(available / markerWidth)));
       if (!compact) td.dataset.cellDisplay = 'width-overflow';

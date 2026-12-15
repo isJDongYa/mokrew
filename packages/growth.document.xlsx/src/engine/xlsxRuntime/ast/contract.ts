@@ -8,7 +8,7 @@ const additions = [
   'sheet.editFormulaGroup','sheet.filterPivotField','sheet.filterPivotSlicer','sheet.filterPivotTimeline',
   'sheet.insertPivotSlicer','sheet.insertTableSlicer','sheet.editSlicer','sheet.manageStructuredTable','sheet.recalculate','sheet.refreshPivotCache',
   'sheet.revisePivotFields','sheet.saveWhatIfScenario','sheet.setAutoFilterColumn',
-  'sheet.setPivotCalculation','sheet.setPivotConnections','sheet.setPivotOptions','sheet.setPivotGroupCollapsed','sheet.setQueryTableRange','workbook.captureRtd','workbook.moveDefinedNameScope',
+  'sheet.setPivotCalculation','sheet.setPivotConnections','sheet.setPivotOptions','sheet.setPivotGroupCollapsed','sheet.setQueryTableRange','workbook.captureRtd','workbook.moveDefinedNameScope','workbook.renameDefinedName',
   'workbook.refreshLinkedWorkbook','workbook.replaceLinkedWorkbook','workbook.setThemeColors','workbook.setFinal','workbook.copyWorksheetFrom',
 ];
 
@@ -94,8 +94,13 @@ function validateFields(command:Record<string,unknown>) {
       text('range');if(!object(command.style))fail('style');break;
     case 'sheet.setComment':
       text('cell');if(!object(command.text))fail('text');break;
+    case 'workbook.renameDefinedName':
+      text('name');text('newName');if(command.scopeSheetId!==undefined)text('scopeSheetId');break;
     case 'workbook.upsertDefinedName':
       text('formula');text('name');break;
+    case 'workbook.setProperties':
+      if (command.dateSystem!==undefined && command.dateSystem!=='1900' && command.dateSystem!=='1904') fail('dateSystem');
+      break;
     case 'workbook.addSheet':case 'workbook.renameSheet':
       text('name');break;
     case 'sheet.insertRows':case 'sheet.insertColumns':case 'sheet.deleteRows':case 'sheet.deleteColumns':

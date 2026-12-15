@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/richText.mjs
+import { parseXlsxStyleColor } from './styleColor.js';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -406,53 +407,24 @@ function validatePhoneticRuns(runs, textLength) {
     }
 }
 function parseColor(element) {
-    const auto = getOoxmlAttribute(element, undefined, 'auto');
-    const rgb = getOoxmlAttribute(element, undefined, 'rgb');
-    const indexed = getOoxmlAttribute(element, undefined, 'indexed');
-    const theme = getOoxmlAttribute(element, undefined, 'theme');
-    const tint = getOoxmlAttribute(element, undefined, 'tint');
-    const specified = [auto, rgb, indexed, theme].filter((value) => value !== undefined).length;
-    if (specified !== 1)
-        throw new Error('XLSX rich text color must specify exactly one color source');
-    let value;
-    if (auto !== undefined) {
-        if (!parseBoolean(auto, 'rich text color auto'))
-            throw new Error('XLSX rich text auto color must be true');
-        value = Object.freeze({ kind: 'auto' });
-    }
-    else if (rgb !== undefined) {
-        if (!/^[0-9A-Fa-f]{8}$/u.test(rgb))
-            throw new Error(`XLSX rich text RGB color is invalid: ${rgb}`);
-        value = Object.freeze({ kind: 'rgb', argb: rgb.toUpperCase() });
-    }
-    else if (indexed !== undefined) {
-        value = Object.freeze({ kind: 'indexed', index: parseUnsigned(indexed, 'rich text indexed color') });
-    }
-    else {
-        const index = parseUnsigned(theme, 'rich text theme color');
-        const parsedTint = tint === undefined ? undefined : parseFinite(tint, -1, 1, 'rich text color tint');
-        value = Object.freeze({ kind: 'theme', index, ...(parsedTint !== undefined ? { tint: parsedTint } : {}) });
-    }
-    if (tint !== undefined && value.kind !== 'theme')
-        throw new Error('XLSX rich text color tint requires a theme color');
-    return value;
+    const color = parseXlsxStyleColor(element, 'rich text color');
+    if (color.kind !== 'rgb') return color;
+    const { rgb, ...source } = color;
+    return Object.freeze({ ...source, argb: rgb });
 }
 function createColor(prefix, namespaceUri, color) {
     validateColor(color);
-    if (color.kind === 'auto')
-        return propertyElement(prefix, namespaceUri, 'color', '1', 'auto');
-    if (color.kind === 'rgb')
-        return propertyElement(prefix, namespaceUri, 'color', color.argb, 'rgb');
-    if (color.kind === 'indexed')
-        return propertyElement(prefix, namespaceUri, 'color', String(color.index), 'indexed');
+    const value = color.kind === 'auto' ? '1' : color.kind === 'rgb' ? color.argb : String(color.index);
     return ooxmlElement(ooxmlName(prefix, 'color', namespaceUri), [
-        { name: ooxmlName('', 'theme', ''), value: String(color.index) },
+        { name: ooxmlName('', color.kind, ''), value },
         ...(color.tint !== undefined ? [{ name: ooxmlName('', 'tint', ''), value: String(color.tint) }] : []),
     ]);
 }
 function validateColor(color) {
     if (!color || typeof color !== 'object')
         throw new TypeError('XLSX rich text color must be an object');
+    if (color.tint !== undefined)
+        finiteNumber(color.tint, -1, 1, 'rich text color tint');
     if (color.kind === 'auto')
         return;
     if (color.kind === 'rgb') {
@@ -466,8 +438,6 @@ function validateColor(color) {
     }
     if (color.kind === 'theme') {
         boundedInteger(color.index, 0, 0xFFFF_FFFF, 'rich text theme color');
-        if (color.tint !== undefined)
-            finiteNumber(color.tint, -1, 1, 'rich text color tint');
         return;
     }
     throw new TypeError(`XLSX rich text color kind is invalid: ${color.kind}`);

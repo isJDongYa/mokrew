@@ -14,6 +14,7 @@ import { countXlsxSharedStrings } from './sharedStrings.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxFormulaMetadataAssignment, applyXlsxMetadataCellOperation, writeXlsxPlannedMetadata, } from './metadataEditor.js';
 import { enforceXlsxDataValidationInputs } from './dataSemantics.js';
+import { expandXlsxSharedFollowers, addXlsxSharedFollowers } from './formulaGroupEditor.js';
 export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated = false) {
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
@@ -24,8 +25,8 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
         throw new Error(`XLSX ${worksheet.kind} ${worksheet.name} does not expose an editable cell grid`);
     }
     const mutations = worksheetMutations(edit);
-    if (!validated) {
-        const model = parseXlsxWorksheetModel(entries, worksheet.id);
+    const model=validated ? undefined : parseXlsxWorksheetModel(entries,worksheet.id);
+    if (model) {
         enforceXlsxDataValidationInputs(model, mutations.map(mutation => ({
             reference: mutation.reference, value: mutationValue(mutation.content), formula: mutation.formula,
         })));
@@ -45,11 +46,20 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
     const compatible = usesAlternateGrid(root);
     const active = compatible ? activeGrid(root, namespace) : undefined;
     const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
+    if (model && model.cells.some(c=>c.formula?.kind==='shared' && c.formula.role==='master')) {
+        const targets=new Set(mutations.map(change=>formatXlsxCellReference(change.reference)));
+        expandXlsxSharedFollowers(sheetData,namespace,model,targets,active);
+    }
     let changedCoordinates = false;
     if (validated && !compatible && !nativeMetadata) {
         changedCoordinates = writeScalarGrid(sheetData, namespace, mutations, workbook.properties.dateSystem);
     } else for (const mutation of mutations) {
         if (applyCellMutation(sheetData, namespace, mutation, workbook.properties.dateSystem, active)) changedCoordinates = true;
+    }
+    if (model && edit.formula?.kind==='shared') {
+        if (active) throw new Error('不能在兼容分支内创建共享公式组。');
+        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(mutations[0].reference),edit.formula);
+        changedCoordinates=true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
     if (changedCoordinates || nativeMetadata?.patches.length) {

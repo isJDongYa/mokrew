@@ -88,6 +88,24 @@ export function readOoxmlSchemaDefinition(path: string): string {
   return strFromU8(bytes);
 }
 
+// CT_Schema embeds an XSD via an xs:any with strict processing. Compile the
+// bundled grammar only for MapInfo. Never dereference locations in workbook XML.
+function mapInfoSchema(sml: string): string {
+  const path = sml.replace(/sml\.xsd$/u, 'sml-maps.xsd');
+  if (schemaFiles.has(path)) return path;
+  const prefix = path.slice(0, path.lastIndexOf('/') + 1);
+  const w3c = unzipSync(readFileSync(new URL('W3C-XMLSchema.zip', assetRoot)));
+  const grammar = strFromU8(w3c['XMLSchema.xsd']!)
+    .replace(/<!DOCTYPE[^]*?\]>/u, '')
+    .replace('schemaLocation="http://www.w3.org/2001/xml.xsd"', 'schemaLocation="maps-xml.xsd"');
+  const xml = readOoxmlSchemaDefinition(sml).replace('<xsd:import ',
+    '<xsd:import namespace="http://www.w3.org/2001/XMLSchema" schemaLocation="XMLSchema.xsd"/><xsd:import ');
+  schemaFiles.set(prefix + 'maps-xml.xsd', w3c['xml.xsd']!);
+  schemaFiles.set(prefix + 'XMLSchema.xsd', strToU8(grammar));
+  schemaFiles.set(path, strToU8(xml));
+  return path;
+}
+
 function validatorFor(profile: SchemaProfile, path: string): XsdValidator {
   const cached = profile.validators.get(path);
   if (cached) return cached;
@@ -117,12 +135,13 @@ export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, pa
       const bytes = entries.get(path);
       if (!bytes) throw new Error(`OOXML part is missing: ${path}`);
       source = parseOoxmlXml(decodeOoxmlXmlSource(bytes), path);
-      const root = source.children.find((node: { kind: string }) => node.kind === 'element') as { name?: { namespaceUri?: string } } | undefined;
+      const root = source.children.find((node: { kind: string }) => node.kind === 'element') as { name?: { namespaceUri?: string; localName?: string } } | undefined;
       schema = root?.name?.namespaceUri ? profile.paths.get(root.name.namespaceUri) : undefined;
       if (!schema) {
         skippedParts += 1;
         continue;
       }
+      if (root?.name?.localName === 'MapInfo' && schema.endsWith('/sml.xsd')) schema = mapInfoSchema(schema);
       prepared = prepareOoxmlSchemaXml(source, profile.namespaces);
     } catch (error) {
       invalidParts += 1;

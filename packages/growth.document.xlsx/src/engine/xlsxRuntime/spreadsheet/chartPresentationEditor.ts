@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type XmlName = { localName: string; namespaceUri: string; qualifiedName: string; prefix: string };
@@ -5,14 +6,14 @@ type Element = { kind: 'element'; name: XmlName; attributes: { name: XmlName; va
 type XmlNode = Element | { kind: 'text' | 'cdata' | 'comment' | 'processing-instruction'; value?: string };
 type ChartContext = { ns: string; prefix: string; root: Element; area: Element };
 type Edit = { kind: string; visibleOnly?:boolean; blanks?:string; axisId?: string; seriesIndex?: number; secondary?: boolean;
-  minimum?: number | null; maximum?: number | null; position?: string; showValue?: boolean;
+  minimum?: number | null; maximum?: number | null; logarithmicBase?: number | null; position?: string; showValue?: boolean;
   showCategory?: boolean; amount?: number; endCaps?: boolean };
 
 const valueAxes = ['catAx', 'dateAx', 'valAx', 'serAx'];
 const dualAxisPlots = new Set(['barChart', 'lineChart', 'areaChart']);
 const labelPlots = new Set([...dualAxisPlots, 'scatterChart', 'radarChart', 'stockChart', 'pieChart']);
 const errorPlots = new Set([...dualAxisPlots, 'scatterChart', 'bubbleChart']);
-const labelPositions = new Set(['ctr', 'inEnd', 'outEnd', 't', 'b', 'l', 'r', 'bestFit']);
+const labelPositions = new Set(['ctr', 'inBase', 'inEnd', 'outEnd', 't', 'b', 'l', 'r', 'bestFit']);
 const legendPositions = new Set(['b', 't', 'l', 'r']);
 
 export function editChartPresentation(chart: ChartContext, edit: Edit): void {
@@ -50,11 +51,19 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     const bound = children(plot, 'axId');
     if (bound.length !== 2) throw new Error('XLSX chart series needs two bound axes');
     const binding = new Set(bound.map(axis => attr(axis)));
+    const cross = (axis: Element | undefined) => axes.find(item => ['catAx', 'dateAx'].includes(item.name.localName)
+      && value(item, 'axId') === value(axis, 'crossAx'));
     const current = axes.find(axis => axis.name.localName === 'valAx' && binding.has(value(axis, 'axId')));
+    const category = cross(current);
     const currentPosition = value(current, 'axPos');
+    if (!category || !current || !['l', 'r'].includes(currentPosition ?? '') || !binding.has(value(category, 'axId'))
+      || new Set(axes.map(axis => value(axis, 'axId'))).size !== axes.length)
+      throw new Error('XLSX series has an ambiguous or missing axis crossing');
     if (currentPosition === (edit.secondary ? 'r' : 'l')) return;
-    const find = (position: string) => axes.find(axis => axis.name.localName === 'valAx' && value(axis, 'axPos') === position);
-    const selected = find(edit.secondary ? 'r' : 'l');
+    const candidates = axes.filter(axis => axis.name.localName === 'valAx' && value(axis, 'axPos') === (edit.secondary ? 'r' : 'l'));
+    const [selected] = candidates;
+    if (candidates.length > 1 || (selected && (!cross(selected) || !value(selected, 'axId'))))
+      throw new Error('XLSX target value axis does not have a unique category axis');
     let categoryId = value(selected, 'crossAx');
     let valueId = value(selected, 'axId');
     if (!valueId || !categoryId) {
@@ -69,10 +78,26 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       ]);
       const following = children(area).find(element => ['dTable', 'spPr', 'extLst'].includes(element.name.localName));
       area.children.splice(following ? area.children.indexOf(following) : area.children.length, 0,
-        axis('catAx', categoryId, valueId, 'b', true), axis('valAx', valueId, categoryId, 'r', false));
+        axis(category.name.localName, categoryId, valueId, 'b', true), axis('valAx', valueId, categoryId, 'r', false));
     }
+    const settings = (plot: Element) => ({...plot, children:plot.children.filter(item =>
+      item.kind !== 'element' || item.name.namespaceUri !== ns || !['ser','axId'].includes(item.name.localName))});
+    const compatible = children(area, plot.name.localName).filter(candidate => {
+      const ids = children(candidate, 'axId').map(id => attr(id));
+      return candidate !== plot && ids.length === 2 && ids[0] === categoryId && ids[1] === valueId &&
+        children(candidate, 'ser').length && isDeepStrictEqual(settings(candidate), settings(plot));
+    });
     let target = plot;
-    if (children(plot, 'ser').length > 1) {
+    // Rejoin a plot split by this edit only if it still has the same formatting.
+    if (compatible.length === 1) {
+      target = compatible[0]!;
+      const group = children(target, 'ser');
+      const next = group.find(item => Number(value(item, 'order')) > Number(value(series, 'order')));
+      const slot = next ? target.children.indexOf(next) : target.children.indexOf(group[group.length - 1]!) + 1;
+      target.children.splice(slot, 0, series);
+      plot.children.splice(plot.children.indexOf(series), 1);
+      if (!children(plot, 'ser').length) area.children.splice(area.children.indexOf(plot), 1);
+    } else if (children(plot, 'ser').length > 1) {
       const copy = structuredClone(plot);
       copy.children = copy.children.filter(item => item.kind !== 'element' || item.name.localName !== 'ser'
         || Number(value(item, 'idx')) === edit.seriesIndex);
@@ -83,12 +108,23 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     const [first, second] = children(target, 'axId');
     set(first!, categoryId);
     set(second!, valueId);
+    if (!edit.secondary) {
+      // A second plot or a shared category axis can still own either reference.
+      const used = new Set(children(area).flatMap(plot => plot.name.localName.endsWith('Chart')
+        ? children(plot, 'axId').map(axis => attr(axis)) : []));
+      const unused = axes.filter(axis => binding.has(value(axis, 'axId')) && !used.has(value(axis, 'axId')));
+      if (axes.some(axis => !unused.includes(axis) && unused.some(old => value(old, 'axId') === value(axis, 'crossAx'))))
+        throw new Error('XLSX chart cannot leave a dangling axis crossing');
+      area.children = area.children.filter(item => item.kind !== 'element' || !unused.includes(item));
+    }
     return;
   }
   if (edit.kind === 'sheet.setChartAxisScale') {
-    const axis = axes.find(item => item.name.localName === 'valAx' && value(item, 'axId') === edit.axisId);
-    const scaling = child(axis, 'scaling');
+    const matches = axes.filter(item => item.name.localName === 'valAx' && value(item, 'axId') === edit.axisId);
+    const scaling = matches.length === 1 && child(matches[0], 'scaling');
     if (!scaling) throw new Error('XLSX value axis scale was not found');
+    if (edit.minimum === undefined && edit.maximum === undefined && edit.logarithmicBase === undefined)
+      throw new Error('XLSX value axis requires a bound or a logarithmic base');
     for (const value of [edit.minimum, edit.maximum]) {
       if (value !== null && value !== undefined && !Number.isFinite(value)) throw new Error('XLSX value axis bound must be finite');
     }
@@ -96,6 +132,16 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     const maximum = edit.maximum === null ? undefined : edit.maximum ?? value(scaling, 'max');
     if (minimum !== undefined && maximum !== undefined && Number(minimum) >= Number(maximum))
       throw new Error('XLSX value axis maximum must be greater than its minimum');
+    const prior = value(scaling, 'logBase');
+    const base = edit.logarithmicBase === undefined && prior !== undefined ? Number(prior) : edit.logarithmicBase;
+    if (base != null) {
+      if (!Number.isFinite(base) || base < 2 || base > 1000)
+        throw new Error('XLSX logarithmic base must be between 2 and 1000');
+      if ([minimum, maximum].some(bound => bound !== undefined && !(Number(bound) > 0)))
+        throw new Error('XLSX logarithmic bounds must be positive');
+    }
+    if (edit.logarithmicBase !== undefined)
+      replace(scaling, 'logBase', edit.logarithmicBase === null ? undefined : node('logBase', edit.logarithmicBase), ['orientation', 'max', 'min', 'extLst']);
     if (edit.maximum !== undefined) replace(scaling, 'max', edit.maximum === null ? undefined : node('max', edit.maximum), ['min', 'extLst']);
     if (edit.minimum !== undefined) replace(scaling, 'min', edit.minimum === null ? undefined : node('min', edit.minimum), ['extLst']);
     return;
@@ -119,7 +165,9 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     return;
   }
   if (edit.kind === 'sheet.setChartDataLabels') {
-    const { series } = requireSeries(labelPlots);
+    const { series, plot } = requireSeries(labelPlots);
+    if (edit.position === 'inBase' && plot.name.localName !== 'barChart')
+      throw new Error('XLSX inside-base labels require a bar chart');
     if (!edit.position || !labelPositions.has(edit.position) || typeof edit.showValue !== 'boolean' || typeof edit.showCategory !== 'boolean')
       throw new Error('XLSX chart data-label settings are invalid');
     let labels = child(series, 'dLbls');
@@ -136,9 +184,14 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   if (edit.kind !== 'sheet.setChartErrorBars') throw new Error('XLSX chart presentation edit is unavailable');
   const { series } = requireSeries(errorPlots);
   if (!Number.isFinite(edit.amount) || edit.amount! < 0) throw new Error('XLSX fixed error-bar value must be a nonnegative finite number');
-  const current = children(series, 'errBars').find(item => value(item, 'errDir') !== 'x');
+  if (edit.endCaps !== undefined && typeof edit.endCaps !== 'boolean') throw new Error('Invalid XLSX error-bar end caps');
+  const bars = children(series, 'errBars').filter(item => value(item, 'errDir') !== 'x');
+  const [current] = bars;
+  if (bars.length > 1 || child(current, 'plus') || child(current, 'minus'))
+    throw new Error('XLSX custom error-bar references cannot be replaced with a fixed amount');
   const error = node('errBars', undefined, [node('errDir', 'y'), node('errBarType', 'both'), node('errValType', 'fixedVal'),
-    node('noEndCap', Number(edit.endCaps === false)), node('val', edit.amount)]);
+    node('noEndCap', Number(edit.endCaps === false)), node('val', edit.amount),
+    ...(current ? children(current).filter(item => ['spPr', 'extLst'].includes(item.name.localName)) : [])]);
   if (current) series.children.splice(series.children.indexOf(current), 1, error);
   else {
     const tail = children(series).find(element => ['cat', 'val', 'xVal', 'yVal', 'bubbleSize', 'smooth', 'shape', 'extLst'].includes(element.name.localName));

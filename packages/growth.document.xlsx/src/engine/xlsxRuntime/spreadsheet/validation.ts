@@ -1,12 +1,23 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/validation.mjs
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { validateXlsxPivotBindings } from './pivotBindings.js';
+import { validateXlsxLegacyDrawingParts } from './legacyDrawingValidation.js';
+import { validateFeaturePropertyBags } from './featurePropertyBags.js';
+import { validateLinkedParts } from './linkedExtension.js';
+import { validateSurveyBindings } from './surveyBindings.js';
+import { validateXlsxCustomData } from './customData.js';
+import { validateXlsxThumbnailRelationships } from './mediaResources.js';
+import { validateXlsxXmlStores } from './xmlStorage.js';
+import { validateXlsxDataSources } from './dataSourceBindings.js';
+import { collectXlsxDrawingOwners, validateXlsxDrawingOwners } from './spreadsheetDrawing.js';
 import { indexedGrid } from './gridSource.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, } from '@mokrew/document/opc/ooxml/packageModel';
 import { inspectOoxmlRelationshipGraph } from '@mokrew/document/opc/ooxml/relationships';
 import { inspectXlsxPackage, XLSX_MACROSHEET_CONTENT_TYPES } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxStylesModel } from './styles.js';
+import { parseXlsxMetadataModel, validateXlsxRichParts } from './metadata.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 const WORKSHEET_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
@@ -24,19 +35,48 @@ export function validateXlsxPackageForSave(entries) {
         const model = parseOoxmlPackageModel(entries);
         const inspection = inspectXlsxPackage(entries);
         const workbook = parseXlsxWorkbookModel(entries);
+        // Check the owner's declared type before looking for a second part with
+        // that type. A mislabeled shared string table is not a spare stylesheet.
+        if (inspection.parts.sharedStrings) {
+            assertPartContentType(model.contentTypes, inspection.parts.sharedStrings, SHARED_STRINGS_CONTENT_TYPE, 'shared strings');
+        }
+        if (inspection.parts.styles) {
+            assertPartContentType(model.contentTypes, inspection.parts.styles, STYLES_CONTENT_TYPE, 'styles');
+        }
         validateWorkbookParts(model, inspection, entries);
         parseXlsxSharedStringTable(entries);
-        const dangling = parseXlsxStylesModel(entries)?.diagnostics?.find(item => item.code === 'XLSX_INVALID_STYLE_REFERENCE');
+        const dangling = parseXlsxStylesModel(entries, {validateLayout:true})?.diagnostics?.find(item => item.code === 'XLSX_INVALID_STYLE_REFERENCE');
         if (dangling) throw new Error(dangling.partPath + ': ' + dangling.message);
+        const drawingOwners = collectXlsxDrawingOwners(model, inspection, entries);
+        const metadata = parseXlsxMetadataModel(entries);
+        validateXlsxRichParts(entries, model, inspection, metadata);
+        const boundTables = new Map();
         for (const sheet of workbook.sheets) {
             if (sheet.kind === 'worksheet') {
                 const grid=indexedGrid(entries.get(sheet.partPath));
                 // Check grid order and cardinality on the selected MCE branch in the worksheet parser.
-                parseXlsxWorksheetModel(entries, sheet.id, undefined, {workbook,...(grid && {
+                const worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadata, {workbook,validateLayout:true,...(grid && {
                     readXmlPart: path => path===sheet.partPath ? grid.header() : inspectXlsxPartTree(entries,path),
                 })});
+                validateXlsxDrawingOwners(drawingOwners, sheet.partPath, worksheet.drawingReferences ?? []);
+                for (const table of worksheet.tables) {
+                    if (boundTables.has(table.partPath))
+                        throw new Error('Duplicate XLSX table binding: ' + table.partPath);
+                    boundTables.set(table.partPath, { owner: sheet.partPath, id: table.relationshipId });
+                }
             }
         }
+        validateXlsxLegacyDrawingParts(entries, model, inspection);
+        validateXlsxDataSources(entries, model, inspection, workbook, boundTables);
+        validateXlsxXmlStores(entries,workbook.extensions.xmlStorage,inspection.profile);
+        validateXlsxThumbnailRelationships(workbook.extensions.media);
+        validateXlsxCustomData(workbook.extensions.customData);
+        validateSurveyBindings(workbook.extensions.surveys);
+        validateLinkedParts(workbook.extensions.sources,'source extension');
+        validateLinkedParts(workbook.extensions.namedViews,'namedSheetViews');
+        validateLinkedParts(workbook.extensions.python,'Python');
+        validateFeaturePropertyBags(workbook.extensions.featureBags);
+        validateXlsxPivotBindings(entries, model, inspection, workbook, boundTables);
         const relationshipGraph = inspectOoxmlRelationshipGraph(entries);
         if (relationshipGraph.issues.length > 0) {
             const issues = relationshipGraph.issues.map((issue) => issue.kind === 'cycle'
@@ -66,12 +106,6 @@ export function validateXlsxPackageForSave(entries) {
                         ? DIALOGSHEET_CONTENT_TYPE
                         : XLSX_MACROSHEET_CONTENT_TYPES[sheet.macroLocale];
             assertPartContentType(model.contentTypes, sheet.partPath, expected, `${sheet.kind} ${sheet.name}`);
-        }
-        if (inspection.parts.sharedStrings) {
-            assertPartContentType(model.contentTypes, inspection.parts.sharedStrings, SHARED_STRINGS_CONTENT_TYPE, 'shared strings');
-        }
-        if (inspection.parts.styles) {
-            assertPartContentType(model.contentTypes, inspection.parts.styles, STYLES_CONTENT_TYPE, 'styles');
         }
         if (inspection.parts.theme) {
             assertPartContentType(model.contentTypes, inspection.parts.theme, THEME_CONTENT_TYPE, 'theme');
@@ -112,10 +146,11 @@ function assertPartContentType(contentTypes, partPath, expected, label) {
     }
 }
 
-// ECMA-376 §12.3.1, .2, .7, .23, .24. Resolving a named target alone
+// ECMA-376 §12.3.1, .2, .7, .20, .23, .24. Resolving a named target alone
 // does not detect a second workbook, an orphan sheet or a misplaced chain.
 function validateWorkbookParts(model, {parts, profile, contentType}, entries) {
     const expected = new Map([[contentType, new Set([parts.workbook])],
+        [STYLES_CONTENT_TYPE, new Set(parts.styles ? [parts.styles] : [])],
         [SHARED_STRINGS_CONTENT_TYPE, new Set(parts.sharedStrings ? [parts.sharedStrings] : [])],
         [CALC_CHAIN_CONTENT_TYPE, new Set(parts.calcChain ? [parts.calcChain] : [])]]);
     const sheetRoles = new Map([['worksheet', WORKSHEET_CONTENT_TYPE],
@@ -134,6 +169,10 @@ function validateWorkbookParts(model, {parts, profile, contentType}, entries) {
             const match = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u.exec(type);
             if (!match) continue;
             const role = match[1];
+            if (parts.styles && sourcePart === parts.styles)
+                throw new Error(`XLSX styles must not reference another Office part: ${id}`);
+            if (role === 'styles' && sourcePart !== parts.workbook)
+                throw new Error(`XLSX styles relationship must originate at workbook: ${id}`);
             if (parts.sharedStrings && sourcePart === parts.sharedStrings)
                 throw new Error(`XLSX shared strings must not reference another Office part: ${id}`);
             if (role === 'sharedStrings' && sourcePart !== parts.workbook)

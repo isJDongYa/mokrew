@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/cellContent.mjs
+import { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -8,7 +9,7 @@ import { createXlsxRichStringElement, parseXlsxRichString, validateXlsxRichStrin
 import { createXlsxCellFormulaElement, parseXlsxCellFormula, validateXlsxFormulaEdit, } from './formula.js';
 export const XLSX_CELL_ERROR_CODES = Object.freeze([
     '#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#GETTING_DATA',
-    '#SPILL!', '#CALC!', '#CONNECT!', '#BLOCKED!', '#UNKNOWN!', '#FIELD!', '#PYTHON!',
+    '#SPILL!', '#CALC!', '#CONNECT!', '#BLOCKED!', '#UNKNOWN!', '#FIELD!', '#PYTHON!', '#BUSY!', '#TIMEOUT!',
 ]);
 const CELL_CHILD_ORDER = new Map([['f', 0], ['v', 1], ['is', 2], ['extLst', 3]]);
 export function parseXlsxCellContent(cell, namespaceUri, sharedStringCount, stableInlineStringId, cellReference, dynamicMetadata, dateSystem) {
@@ -238,7 +239,7 @@ export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, 
     }
     let storageType;
     if (content.kind === 'number')
-        nodes.push(textElement(cell.name.prefix, namespaceUri, 'v', String(content.value)));
+        nodes.push(textElement(cell.name.prefix, namespaceUri, 'v', serializeXlsxNumberLiteral(content.value)));
     else if (content.kind === 'sharedString') {
         storageType = 's';
         nodes.push(textElement(cell.name.prefix, namespaceUri, 'v', String(content.index)));
@@ -278,9 +279,11 @@ export function writeXlsxTypedCellContent(cell, namespaceUri, content, formula, 
 }
 function parseLexicalContent(storageType, lexical, sharedStringCount) {
     if (storageType === 'n') {
-        const value = Number(lexical);
-        if (!lexical.trim() || !Number.isFinite(value))
+        const value = parseXlsxNumberLiteral(lexical);
+        if (Number.isNaN(value))
             throw new Error(`XLSX cell number is invalid: ${lexical}`);
+        if (!Number.isFinite(value))
+            return Object.freeze({ kind: 'error', code: '#NUM!', lexical });
         return Object.freeze({ kind: 'number', value, lexical });
     }
     if (storageType === 's') {
@@ -334,7 +337,7 @@ function isIso8601Date(value) {
     const year = Number(match[1]);
     const month = Number(match[2]);
     const day = Number(match[3]);
-    if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month))
+    if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month))
         return false;
     if (match[4] !== undefined) {
         const hour = Number(match[4]);

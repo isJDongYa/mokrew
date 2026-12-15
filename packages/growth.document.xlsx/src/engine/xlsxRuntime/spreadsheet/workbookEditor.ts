@@ -1,5 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookEditor.mjs
+import { renamePivotSheetLinks } from './chartSheetLinks.js';
+import { shiftVolatileDependencies } from './volatileDependencies.js';
+import { parseXlsxSharedStringTable,synchronizeSharedStringCounts } from './sharedStrings.js';
 import { copyXlsxPackagePart, diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -126,6 +129,7 @@ function renameSheet(entries, context, edit) {
         setOoxmlAttribute(element, ooxmlName('', 'name', ''), edit.name);
     }
     writeWorkbook(entries, context);
+    renamePivotSheetLinks(entries, context.model.advancedData, sheet, edit.name, edit.workbookName);
     rewriteXlsxSheetReferences(entries, sheet.name, edit.name);
 }
 function copySheet(entries, context, edit) {
@@ -232,6 +236,7 @@ function moveSheet(entries, context, edit) {
     remapDefinedNameScopes(context, (value) => movedIndex(value, sheet.position, position));
     remapWorkbookViews(context, (value) => movedIndex(value, sheet.position, position));
     writeWorkbook(entries, context);
+    rewriteXlsxSheetReferences(entries, sheet.name, sheet.name, undefined, { sheets:context.model.sheets, move:true, position });
 }
 function setSheetState(entries, context, edit) {
     const sheet = requiredSheet(context, edit.sheetId);
@@ -259,6 +264,7 @@ function deleteSheet(entries, context, edit) {
     if (sheet.state === 'visible' && context.model.sheets.filter(({ state }) => state === 'visible').length === 1) {
         throw new Error('XLSX workbook must retain at least one visible sheet');
     }
+    shiftVolatileDependencies(entries,context.model,sheet);
     const previousCeiling = xlsxSheetIdCeiling(context.root);
     for (const container of context.sheetsContainers) {
         removeSheetElement(container, context, sheet.relationshipId);
@@ -270,7 +276,12 @@ function deleteSheet(entries, context, edit) {
     updateOoxmlRelationships(entries, context.partPath, { removeIds: [sheet.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, sheet.partPath);
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
-    rewriteXlsxSheetReferences(entries, sheet.name, null);
+    rewriteXlsxSheetReferences(entries, sheet.name, null, undefined, { sheets:context.model.sheets });
+    if (sheet.kind === 'worksheet' && context.inspection.parts.sharedStrings) {
+        const strings=parseXlsxSharedStringTable(entries);
+        if (strings?.declaredCount!==undefined && strings.declaredCount!==strings.referenceCount)
+            synchronizeSharedStringCounts(entries,strings.items);
+    }
 }
 function workbookEditContext(entries) {
     const inspection = inspectXlsxPackage(entries);

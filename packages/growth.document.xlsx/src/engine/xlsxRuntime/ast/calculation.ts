@@ -1,11 +1,14 @@
 // @ts-nocheck
+import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
+import { wpsCalculatedImage, wpsImagePreview } from '../spreadsheet/wpsCellImages.js';
 import { independentPages, recalculatePages } from './pagedWorkbook.js';
 import { cellOffset, rowOffset, inheritGroups } from './gridIndex.js';
 import { createMetadataBindingPlanner } from './metadataBindings.js';
+import { needsXlsxDynamicUriEdit } from '../spreadsheet/formulaMetadata.js';
 import { XLSX_RICH_VALUE_METADATA_NAME } from '../spreadsheet/metadata.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
-import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
+import { calculateXlsxModel, requiresSpillRecalculation } from '../spreadsheet/formulaCalculation.js';
 import { recalculateXlsxWhatIfTables } from './whatIfAnalysis.js';
 import { applyXlsxNumberFormatToPreviewCell } from './numberFormatView.js';
 
@@ -101,6 +104,13 @@ export function recalculateXlsxAst(ast, selection, options) {
   const pending = new Map(ast.formulaCacheEdits.map(edit => [edit.sheetId + '!' + edit.reference, edit]));
   const structuralChanges = [];
   const changedParts = [];
+  let omittedSpill = false;
+  let dynamicMetadataPart;
+  // WPS can drop the whole XLDAPR section on import. Only repair this
+  // producer's file when a catalog survived, the original cell has no cm
+  // binding and a verified spill actually resized or hit a blocker.
+  const missingDynamicSection = metadataCatalog && !metadataCatalog.types.some(type => type.name === 'XLDAPR')
+    && /^WPS(?:\s|$)/iu.test(ast.workbook.documentProperties?.extended?.Application ?? '');
   const dirty = meta => meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
   for (const [sheetId, sheet] of worksheets) {
     if (selection.sheetId && selection.sheetId !== sheetId) continue;
@@ -131,24 +141,45 @@ export function recalculateXlsxAst(ast, selection, options) {
       const result = follower ? followerEdits.get(cell.reference) : calculation.results.get(key);
       const content = result.kind === 'text' ? { kind: 'formulaString', value: result.value } : result;
       const oldRange = cell.formula?.range?.reference;
-      const changedRange = dynamicRange && dynamicRange !== oldRange;
+      const range = dynamicRange && dynamicRange !== oldRange ? parseXlsxCellRangeReference(dynamicRange) : undefined;
+      const original = cell.formula?.range;
+      const changedRange = range && (!original || range.start.row !== original.start.row ||
+        range.start.column !== original.start.column || range.end.row !== original.end.row || range.end.column !== original.end.column);
       const sameCache = (!cell.content && content.kind === 'blank')
         || cell.content?.kind === content.kind && cell.content.value === content.value && cell.content.code === content.code;
       const member=calculation.arrayFollowers.get(key);
       const changedMembership=!!member && (member.membership?.masterCell!==cell.formulaMembership?.masterCell ||
         member.membership?.range!==cell.formulaMembership?.range || member.membership?.kind!==cell.formulaMembership?.kind);
-      if (!changedRange && !changedMembership && sameCache) continue;
+      // A propagated error alone does not establish a blocker at this
+      // anchor. Neither do spelling changes such as E10:E10 -> E10.
+      const restore = missingDynamicSection && dynamicRange && cell.formula?.kind === 'array'
+        && cell.cellMetadataIndex === undefined && (calculation.spillSources.get(key)?.blocked ||
+          (changedRange && result.kind !== 'error'));
+      if (!restore && !changedRange && !changedMembership && sameCache) continue;
       const nodeId = `xlsx:cell:${sheetId}:${cell.reference}`;
       const savedRange = dynamicRange ?? pending.get(key)?.dynamicRange;
-      pending.set(key, { sheetId, reference: cell.reference, result, ...(follower ? { arrayFollower: true } : {}),
+      const metadata = cell.formula?.dynamicMetadata;
+      const normalize = needsXlsxDynamicUriEdit(metadata);
+      if (normalize) dynamicMetadataPart = metadata.partPath;
+      // For an imported t=array the evaluator only emits dynamicRange for
+      // a spill-capable call with an explicit # / ANCHORARRAY consumer.
+      const restoreDynamic = restore || pending.get(key)?.restoreDynamic;
+      if (restore) structuralChanges.push(Object.freeze({kind:'property',nodeId,property:'formulaKind',
+        before:'array',after:'dynamicArray'}));
+      const metadataOnly = restore && !changedRange && sameCache && !pending.has(key);
+      if (restoreDynamic) dynamicMetadataPart = metadataCatalog.partPath;
+      pending.set(key, { sheetId, reference: cell.reference, result,
+        ...(normalize ? {dynamicUriEdit:metadata} : {}), ...(restoreDynamic ? {restoreDynamic:true} : {}),
+        ...(metadataOnly ? {metadataOnly:true} : {}), ...(follower ? { arrayFollower: true } : {}),
         ...(savedRange ? { dynamicRange: savedRange } : {}) });
-      cells.set(cell.reference, result);
+      omittedSpill ||= !metadataOnly && requiresSpillRecalculation(result);
+      cells.set(cell.reference, sameCache && cell.content?.fallbackCode ? cell.content : result);
       if (changedRange) {
-        ranges.set(cell.reference, parseXlsxCellRangeReference(dynamicRange));
+        ranges.set(cell.reference, range);
         structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'spillRange', before: oldRange, after: dynamicRange }));
       }
       // Replacing an extended error with a genuine #VALUE! must not
-      // resurrect #FIELD! on reopen. Retain unrelated cm and vm records.
+      // resurrect the previous rich error on reopen. Retain unrelated cm and vm records.
       if (!sameCache && cell.content?.fallbackCode && metadataCatalog) {
         bindings??=createMetadataBindingPlanner(metadataCatalog);
         const records=bindings.filter(cell,()=>true);
@@ -173,10 +204,17 @@ export function recalculateXlsxAst(ast, selection, options) {
           : value.kind === 'blank' ? undefined : value;
         cell=binding?.cells.get(cell.reference)??cell;
         const range = ranges.get(cell.reference);
-        const formula = range ? Object.freeze({ ...cell.formula, range }) : cell.formula;
+        const restore = pending.get(sheetId+'!'+cell.reference)?.restoreDynamic;
+        const formula = restore || range ? Object.freeze({ ...cell.formula,
+          ...(restore ? { kind:'dynamicArray' } : {}), ...(range ? {range} : {}) }) : cell.formula;
         const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
         const member=calculation.arrayFollowers.get(sheetId+'!'+cell.reference);
         const next={...cell,content,storageType,formulaResultSource:'calculated',...(formula?{formula}:{})};
+        if (cell.formula && (!cell.wpsImage || cell.wpsImage.derived)) {
+          const image = wpsCalculatedImage(ast.workbook.wpsCellImages,value);
+          if (image) next.wpsImage = image;
+          else if (cell.wpsImage?.derived) delete next.wpsImage;
+        }
         if(member?.membership)next.formulaMembership=member.membership;
         else if(member)delete next.formulaMembership;
         return Object.freeze(next);
@@ -190,9 +228,13 @@ export function recalculateXlsxAst(ast, selection, options) {
     inheritGroups(sheet.cells, updated);
     worksheets.set(sheetId, Object.freeze({ ...sheet, meta:dirty(sheet.meta), cells:updated }));
   }
+  // The cache writer omits #SPILL! and requests recalculation in calcPr.
+  // The workbook is part of this edit even for a standalone recalculate.
+  if (omittedSpill) changedParts.push(ast.source.workbookPart);
+  if (dynamicMetadataPart) changedParts.push(dynamicMetadataPart);
   const calculationFinished = unavailable.size === 0;
   if (!changes.size) return { ast, changed: false, changedParts: [], calculationFinished, metrics };
-  const dateSystem = ast.workbook.properties.dateSystem;
+  const dateSystem = xlsxCalendarSystem(ast.workbook);
   const projectCell = (cell, result, model) => {
     let value = result.value ?? result.code ?? '';
     let rawValue = String(value);
@@ -202,6 +244,12 @@ export function recalculateXlsxAst(ast, selection, options) {
     }
     const next = { ...cell, value, rawValue, occupied: result.kind !== 'blank', textKind: result.kind,
       ...(calculation.arrayFollowers.has(model.id + '!' + cell.ref) ? { formulaBarValue: String(value), richText: undefined, ...(result.kind === 'blank' ? { hyperlink: undefined, cellImage: undefined } : {}) } : {}) };
+    if (ast.workbook.wpsCellImages && (cell.cellImage?.wpsMode!==undefined || result.kind==='text')) {
+      const slot=cellOffset(model.cells,parseXlsxCellReference(cell.ref));
+      const binding=model.cells[slot]?.wpsImage;
+      if (binding?.picture) next.cellImage=wpsImagePreview(binding);
+      else if (cell.cellImage?.wpsMode!==undefined) delete next.cellImage;
+    }
     if (result.kind !== 'number' && result.kind !== 'text') return Object.freeze(next);
     const source = model.cellPresentations.get(cell.ref)?.resolvedStyle;
     return Object.freeze(applyXlsxNumberFormatToPreviewCell(next, value, cell.style?.numberFormat ?? 'General', dateSystem, source));

@@ -1,4 +1,5 @@
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
+import { sheetRange } from '@mokrew/document/sheet-layout';
 import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -22,7 +23,9 @@ type Cell = { reference: string; row: number; column: number; content?: {kind: s
   index?: number; iso?: string; code?: string} };
 type Sheet = { id: string; name: string; partPath: string; cells: readonly Cell[]; opaqueSource?: boolean;
   tables?: readonly { id: string; partPath: string }[] };
-type SourceWorkbook = { worksheets: ReadonlyMap<string,Sheet>; sharedStrings: readonly {text?:string}[] };
+type SourceWorkbook = { worksheets: ReadonlyMap<string,Sheet>; sharedStrings: readonly {text?:string}[];
+  definedNames:readonly {name:string;formula:string;scope:{sheetId?:string}}[] };
+const normalized = (name:string) => name.toLocaleLowerCase('und');
 type CurrentWorkbook = { workbook: { externalReferences: readonly { partPath: string }[] };
   worksheets: ReadonlyMap<string,Sheet> };
 const maxWorkbookBytes = 20 * 1024 * 1024;
@@ -40,13 +43,14 @@ const links = (sets: readonly LinkSet[],owner: string) => sets.find(set=>set.sou
 
 function accessibleWorkbook(command: Record<string,unknown>, destinationPath: string) {
   const {path,base64} = command;
-  if (typeof path!=='string'||!isAbsolute(path)||! /\.(xlsx|xlsm|xltx|xltm)$/iu.test(path)
+  if (typeof path!=='string'||!isAbsolute(path)||path.includes('\0')||! /\.(xlsx|xlsm|xltx|xltm)$/iu.test(path)
       ||typeof base64!=='string'||base64.length>Math.ceil(maxWorkbookBytes/3)*4
       ||! /^[A-Za-z0-9+/]*={0,2}$/u.test(base64)) {
     throw new Error('Choose an authorized local OOXML workbook');
   }
   if (isAbsolute(destinationPath)&&sameFile(path,destinationPath)) throw new Error('A workbook cannot link to itself');
   const bytes = Buffer.from(base64,'base64');
+  if (!bytes.length || bytes.toString('base64')!==base64) throw new Error('Invalid authorized workbook snapshot');
   if (bytes.length>maxWorkbookBytes) throw new Error('The source workbook must be at most 20 MiB');
   const entries = readOoxmlArchive(bytes);
   // This only checks the selected package. Source relationships are never followed outside it.
@@ -78,21 +82,49 @@ function refreshWorkbookCache(book: XmlElement,upstream: SourceWorkbook,strict:b
   const ns = book.name.namespaceUri;
   const declarations = children(first(book,ns,'sheetNames'),ns,'sheetName').map(item=>attr(item,'val'));
   if (!declarations.some(Boolean)) throw new Error('No worksheet names are registered on this external link');
-  const upstreamSheets = new Map<string,Sheet>([...upstream.worksheets.values()].map(item=>[item.name,item]));
+  const upstreamSheets=upstream.worksheets;
   const base = first(book,ns,'sheetDataSet');
   const current = base ?? make(book,'sheetDataSet');
+  for (const sheet of children(current,ns,'sheetData')) {
+    for (const row of children(sheet,ns,'row')) {
+      if (children(row,ns,'cell').some(cell=>!attr(cell,'r')))
+        throw new Error('Cannot refresh external cache without a cell address in sheet '+attr(sheet,'sheetId')+', row '+attr(row,'r'));
+    }
+  }
   let changed = false;
+  // Refresh only names already declared by the consumer. A local name on
+  // one sheet must never shadow a workbook name or another sheet's name.
+  const names=new Map(upstream.definedNames.map(item=>[(item.scope.sheetId??'')+'\0'+normalized(item.name),item]));
+  for(const entry of children(first(book,ns,'definedNames'),ns,'definedName')) {
+    const scope=attr(entry,'sheetId');
+    const id=scope===undefined?'':upstreamSheets.get(normalized(declarations[Number(scope)]??''))?.id;
+    if(id===undefined)throw new Error('Cannot resolve the external defined name scope');
+    const match=names.get(id+'\0'+normalized(attr(entry,'name')??''));
+    if(!match)continue; // A partial delivery need not contain all earlier names.
+    const prior=attr(entry,'refersTo');
+    const formula=match.formula.replace(/^=/u,'');
+    if(prior?.replace(/^=/u,'')===formula)continue;
+    const target=sheetRange(formula);
+    if(!target?.sheet||!upstreamSheets.has(normalized(target.sheet)))
+      throw new Error('Cannot safely cache the changed external name '+match.name);
+    put(entry,'refersTo',(prior?.startsWith('=')?'=':'')+formula);
+    changed=true;
+  }
   let proposed = 0;
   for (const [index,name] of declarations.entries()) {
-    const sheet = name ? upstreamSheets.get(name) : undefined;
-    if (!sheet || sheet.opaqueSource) continue;
-    const saved = children(current,ns,'sheetData').find(item=>attr(item,'sheetId')===String(index));
+    const sheet = name ? upstreamSheets.get(normalized(name)) : undefined;
+    if (!sheet || sheet.opaqueSource) throw new Error('Missing or unreadable linked worksheet '+(name??index));
+    const saved = children(current,ns,'sheetData').find(item=>Number(attr(item,'sheetId'))===index);
+    if(saved&&['true','1'].includes(attr(saved,'refreshError')??'')){
+      put(saved,'refreshError','0');
+      changed=true;
+    }
     const records = children(saved,ns,'row').flatMap(row=>children(row,ns,'cell'));
     if (records.length) {
       const cells = new Map(sheet.cells.map(cell=>[cell.reference,cell]));
       for (const record of records) {
         const address = attr(record,'r');
-        const source = address ? cells.get(address) : undefined;
+        const source = address ? cells.get(address.trim().replace(/\$/gu,'').toUpperCase()) : undefined;
         const value = source && nativeCacheValue(source,upstream.sharedStrings,strict);
         if (!value) continue;
         const currentValue = first(record,ns,'v')?.children
@@ -121,6 +153,10 @@ function refreshWorkbookCache(book: XmlElement,upstream: SourceWorkbook,strict:b
       replaceCacheValue(record,value);
       row.children.push(record);
     }
+    // An empty cache can still declare rows. Replace those placeholders
+    // instead of appending a second row with the same index.
+    const emptyRows=new Set(children(data,ns,'row'));
+    data.children=data.children.filter(node=>node.kind!=='element'||!emptyRows.has(node));
     for (const [,row] of [...byRow].sort(([a],[b])=>a-b)) {
       row.children.sort((a,b)=>a.kind==='element'&&b.kind==='element'
         ? parseXlsxCellReference(attr(a,'r')!).column - parseXlsxCellReference(attr(b,'r')!).column : 0);
@@ -148,7 +184,13 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const relationship = links(pkg.relationshipSets,part).find(item=>item.id===id&&item.type===type&&item.targetMode==='External');
   if (!book||!relationship) throw new Error('This link does not point to an external workbook');
   const upstream = accessibleWorkbook(command,destinationPath);
+  const model = parseXlsxWorkbookModel(upstream.entries);
+  const labels = children(first(book,ns,'sheetNames'),ns,'sheetName').map(item=>normalized(attr(item,'val')??''));
+  const names = new Set(labels);
+  if(names.size!==labels.length||names.has(''))throw new Error('Ambiguous linked worksheet name');
+  const selected=model.sheets.filter((sheet:{name:string;kind:string})=>sheet.kind==='worksheet'&&names.has(normalized(sheet.name)));
   if (command.kind==='workbook.replaceLinkedWorkbook') {
+    if(selected.length!==names.size)throw new Error('Missing linked worksheet in replacement workbook');
     const target = pathToFileURL(upstream.path).href;
     updateOoxmlRelationships(entries,part,{upsert:[{ id,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
     return;
@@ -159,15 +201,12 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
     throw new Error('Select the current local link target, or replace the source first');
   // Only bind the selected upstream worksheets. This cache refresh never
   // opens a second editing session or follows a link from the source.
-  const names = new Set(children(first(book,book.name.namespaceUri,'sheetNames'),book.name.namespaceUri,'sheetName')
-    .map(item=>attr(item,'val')));
-  const model = parseXlsxWorkbookModel(upstream.entries);
   const worksheets = new Map<string,Sheet>();
-  for (const sheet of model.sheets) {
-    if (sheet.kind==='worksheet' && names.has(sheet.name))
-      worksheets.set(sheet.id,parseXlsxWorksheetModel(upstream.entries,sheet.id,undefined,{workbook:model}) as Sheet);
+  for (const sheet of selected) {
+    worksheets.set(normalized(sheet.name),parseXlsxWorksheetModel(upstream.entries,sheet.id,undefined,{workbook:model}) as Sheet);
   }
-  const rendered:SourceWorkbook={worksheets,sharedStrings:parseXlsxSharedStringTable(upstream.entries)?.items ?? []};
+  const rendered:SourceWorkbook={worksheets,definedNames:model.definedNames,
+    sharedStrings:parseXlsxSharedStringTable(upstream.entries)?.items ?? []};
   if (refreshWorkbookCache(book,rendered,profile.conformance==='strict')) writeXlsxPartTree(entries, part, document);
 }
 

@@ -47,7 +47,11 @@ export function assertVendorSparklinePackage(source, saved) {
   const bookPart = 'xl/workbook.xml';
   assert.deepEqual(changedParts(before, after), [bookPart,worksheet]);
   const withoutCalculation = bytes => strFromU8(bytes).replace(/\r\n/gu,'\n').replace(/<calcPr\b[^>]*\/>/u,'').replace(/\s+\/>/gu,'/>');
-  assert.ok(withoutCalculation(after[bookPart])===withoutCalculation(before[bookPart]), 'only the calculation properties change in the workbook XML');
+  const pointer=/<xr:revisionPtr\b[^>]*\/>/u;
+  assert.match(strFromU8(before[bookPart]),pointer);
+  assert.doesNotMatch(strFromU8(after[bookPart]),pointer);
+  assert.equal(withoutCalculation(after[bookPart]),withoutCalculation(before[bookPart]).replace(pointer,''),
+    'only the calculation properties and removal of the Excel runtime pointer may change in the workbook XML');
   assert.match(strFromU8(after[bookPart]),/<calcPr\b[^>]*\bfullCalcOnLoad="1"/u);
   const dimension = bytes => /<dimension\b[^>]*\bref="([^"]+)"/u.exec(strFromU8(bytes))?.[1];
   assert.equal(dimension(before[worksheet]), 'B1:M3');

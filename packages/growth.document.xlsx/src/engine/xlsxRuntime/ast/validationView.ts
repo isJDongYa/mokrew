@@ -75,7 +75,9 @@ export function inspectXlsxDataValidationInputs(ast, mutations, options) {
     const proposed = scalar(values.readAt(sheet.id, cell));
     for (const rule of rules) {
       const verdict = validationVerdict(proposed,values,rule,sheet.id,cell);
-      if (verdict.valid || unavailable.has(verdict.reason)) continue;
+      // A missing list or unevaluable constraint is not a valid write.
+      // Only rules that explicitly enable an error alert reach this point.
+      if (verdict.valid) continue;
       issues.push(Object.freeze({
         cell, sheetId: sheet.id, ruleId: rule.id, severity: rule.errorStyle,
         title: rule.errorTitle, message: rule.error, reason: verdict.reason,
@@ -150,7 +152,8 @@ export function readXlsxValidationOptions(ast, request, options) {
   const offset = Number.isSafeInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
   const count = Number.isSafeInteger(request.count) && request.count > 0 ? Math.min(200, request.count) : 35;
   const values = calculation(ast, options);
-  const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell)) ?? [];
+  const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell));
+  if (!choices) return { options: [], total: 0, issue: 'list-source-unavailable' };
   return { options: choices.slice(offset, offset + count), total: choices.length };
 }
 

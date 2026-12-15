@@ -101,7 +101,8 @@ export function xlsxRecordInputs(form, values) {
   let offset=0;
   return form.fields.map(field => {
     const cell = address(form.row,field.column);
-    if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:field.formula.replace(/^=/u,'')}};
+    if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
+      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table.headerRowCount,0)}};
     try {
       const content = splitContent(values[offset++],field.type);
       if (field.calendar && content.kind === 'date') {
@@ -155,7 +156,13 @@ export function prepareXlsxRecordAppend(ast, form) {
     references.add(ref);
   }
   const nextRange = table ? `${range.startCell}:${address(expansion,range.end.column)}` : undefined;
-  const tables = !table ? sheet.tables : Object.freeze(sheet.tables.map(item => item === table ? Object.freeze({...item,range:nextRange}) : item));
+  const filterRange = table ? range.startCell+':'+address(row,range.end.column) : undefined;
+  const expandTable = item => {
+    if (!item.filter) return Object.freeze({...item,range:nextRange});
+    const {missingReference,...filter} = item.filter;
+    return Object.freeze({...item,range:nextRange,filter:Object.freeze({...filter,reference:filterRange})});
+  };
+  const tables = !table ? sheet.tables : Object.freeze(sheet.tables.map(item => item === table ? expandTable(item) : item));
   if (table) changes.push(Object.freeze({kind:'property',nodeId:`xlsx:table:${table.id}`,property:'range',before:table.range,after:nextRange}));
   const worksheets = new Map(ast.worksheets);
   const meta = createNodeMeta({...ast.meta,dirtyState:'modified'});
@@ -180,7 +187,7 @@ export function prepareXlsxRecordAppend(ast, form) {
         Object.freeze({...entry,cells:Object.freeze(entry.cells.sort((a,b)=>a.column-b.column))}))),
       tables:!table ? item.tables : Object.freeze(item.tables.map(candidate =>
         candidate.id === table.id || candidate.name === table.displayName || candidate.name === table.name
-          ? Object.freeze({...candidate,range:nextRange}) : candidate)),
+          ? expandTable(candidate) : candidate)),
     });
   });
   const edit = Object.freeze({kind:'sheet.appendRecordGrid',sheetId:sheet.id,row,expansion,startColumn:range.start.column,
@@ -189,7 +196,7 @@ export function prepareXlsxRecordAppend(ast, form) {
       return style === undefined ? [] : [[address(cell.row+1,cell.column),style]];
     }))),
     ...(table ? {tablePart:table.partPath,previousRange:table.range,nextRange,
-      filterRange:`${range.startCell}:${address(row,range.end.column)}`} : {}),
+      filterRange} : {}),
   });
   const changedNodeIds = Object.freeze([...references].map(ref => `xlsx:cell:${sheet.id}:${ref}`));
   return {changes,changedNodeIds,ast:Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,

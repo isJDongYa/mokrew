@@ -28,6 +28,8 @@ const columnTypes: readonly (readonly [ColumnType, Caption])[] = [
 ];
 
 export function readDelimited(source: string, delimiter: string, quote: string): string[][] {
+  if(delimiter.length!==1||/[\r\n]/u.test(delimiter)||delimiter===quote||!['','"',"'"].includes(quote))
+    throw new Error('Invalid delimiter or quote rule');
   if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(source)) throw new Error('Unsupported control character');
   const rows: string[][] = [];
   let row: string[] = [];
@@ -85,7 +87,8 @@ function coerce(source: string, type: ColumnType, dateSystem: DateSystem): Cell 
   const normalized = source.trim();
   const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(normalized) && Number.isFinite(Number(normalized));
   if (type === 'number' && !numeric) throw new Error('The value is not a number');
-  if (type === 'number' || type === 'auto' && numeric && !/^[+-]?0\d/u.test(normalized)) return Number(normalized);
+  const digits = normalized.split(/[Ee]/u)[0]!.replace(/\D/gu,'').replace(/^0+/u,'');
+  if (type === 'number' || type === 'auto' && numeric && digits.length<=15 && !/^[+-]?0\d/u.test(normalized)) return Number(normalized);
   if (type === 'boolean') {
     if (/^(true|1)$/iu.test(normalized)) return true;
     if (/^(false|0)$/iu.test(normalized)) return false;
@@ -97,9 +100,10 @@ function coerce(source: string, type: ColumnType, dateSystem: DateSystem): Cell 
 
 export function openSheetCsvImport(view: OfficeView, anchor: HTMLElement, selection: SheetSelection, sheetNames: string[], locked: boolean,
   workbookDateSystem: () => DateSystem): void {
-  view.file(['选择 CSV 或 TSV 文件','Select a CSV or TSV file'],anchor,['csv','tsv'],async data => {
+  view.file(['选择文本、CSV 或 TSV 文件','Select a text, CSV or TSV file'],anchor,['txt','csv','tsv'],async data => {
     if (data.base64.length > 7_000_000) throw new Error(view.tools.label(['CSV 文件不能超过 5 MiB','The CSV file must be at most 5 MiB']));
     const bytes = Uint8Array.from(atob(data.base64),value => value.charCodeAt(0));
+    if (bytes.length > 5*1024*1024) throw new Error(view.tools.label(['文本文件不能超过 5 MiB','The text file must be at most 5 MiB']));
     showImport(view,bytes,data.name,selection,sheetNames,locked,workbookDateSystem);
   });
 }
@@ -124,7 +128,7 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   }
 
   const encoding = select(['编码','Encoding'],encodings,'auto');
-  const delimiter = select(['分隔符','Delimiter'],delimiters,/\.tsv$/iu.test(filename) ? '\t' : ',');
+  const delimiter = select(['分隔符','Delimiter'],delimiters,/\.(?:tsv|txt)$/iu.test(filename) ? '\t' : ',');
   const quote = select(['引号规则','Quote rule'],quotes,'"');
   const headerRow = element('input');
   headerRow.type = 'checkbox';
@@ -156,11 +160,16 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   status.setAttribute('role','status');
   const extent = element('p','worksheet-csv-extent');
   extent.hidden = true;
+  const review = element('p','worksheet-csv-review');
+  review.setAttribute('aria-live','polite');
+  const overwrite = input(local(['覆盖目标中的已有值','Overwrite existing destination values']),'','checkbox');
+  const permission = field(overwrite.getAttribute('aria-label')!,overwrite);
+  permission.hidden = true;
   const preview = element('div','worksheet-csv-table');
   const actions = element('footer','pdf-signing-actions');
   const accept = textButton(local(['导入','Import']),() => void apply(),'file-input');
   actions.append(accept);
-  body.append(controls,target,extent,status,preview,actions);
+  body.append(controls,target,extent,status,review,permission,preview,actions);
   dialog.append(header,body);
   dialog.addEventListener('close',() => dialog.remove(),{once:true});
   document.body.append(dialog);
@@ -171,6 +180,11 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   let dateSystem = workbookDateSystem();
   let tableBody: HTMLTableSectionElement | undefined;
   let busy = false;
+  let targetDigest:string|undefined;
+  let generation=0;
+  overwrite.addEventListener('change',()=>{
+    accept.disabled=busy || !targetDigest || !overwrite.checked;
+  });
   for (const control of [cell,name]) {
     control.addEventListener('input',showExtent);
     control.addEventListener('change',showExtent);
@@ -179,16 +193,42 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
   refresh();
 
   function showExtent(): void {
+    const revision=++generation;
+    targetDigest=undefined;
+    overwrite.checked=false;
+    permission.hidden=true;
+    review.textContent='';
+    accept.disabled=true;
     const newSheet = destination.value==='sheet';
     const start = newSheet ? 'A1' : cell.value.trim().toUpperCase();
     const position = sheetAddress(start);
     const lastRow = position ? position.row+matrix.length-1 : 0;
     const lastColumn = position ? position.column+types.length-1 : 0;
     extent.hidden = !position || !matrix.length || lastRow>1_048_576 || lastColumn>16_384;
-    if (extent.hidden) return;
+    if (extent.hidden) {
+      if(matrix.length)review.textContent=local(['导入区域超出工作表范围','The import extends beyond the worksheet']);
+      return;
+    }
     const end = sheetColumn(lastColumn)+lastRow;
     const range = (newSheet && name.value.trim() ? name.value.trim()+'!' : '')+(start===end ? start : start+':'+end);
     extent.textContent = local(['写入范围 '+range,'Destination '+range]);
+    if(newSheet){accept.disabled=busy;return}
+    void view.sheetData('delimitedTarget',{sheetId:selection.sheet,startCell:start,rowCount:matrix.length,columnCount:types.length})
+      .then(result=>{
+        if(revision!==generation||!dialog.open)return;
+        if(typeof result.targetDigest!=='string')throw new Error(local(['无法确认目标范围','Cannot verify the destination']));
+        targetDigest=result.targetDigest;
+        const count=Number(result.collisionCount);
+        if(count){
+          const addresses=Array.isArray(result.collisions)?result.collisions.slice(0,10).join(', '):'';
+          review.textContent=local(['将覆盖 '+count+' 个单元格','Will overwrite '+count+' cells'])+' · '+addresses;
+          permission.hidden=false;
+        }
+        accept.disabled=busy||!!count;
+      }).catch(error=>{
+        if(revision!==generation||!dialog.open)return;
+        review.textContent=error instanceof Error?error.message:String(error);
+      });
   }
 
   function refresh() {
@@ -261,9 +301,10 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
 
   async function apply() {
     if (busy) return;
-    if (dateSystem!==workbookDateSystem()) renderRows();
+    if (dateSystem!==workbookDateSystem()) {renderRows();return}
     if (!matrix.length) return;
     const newSheet = destination.value === 'sheet';
+    if(!newSheet&&(!targetDigest||!permission.hidden&&!overwrite.checked))return;
     const nameValue = name.value.trim();
     const start = newSheet ? 'A1' : cell.value.trim().toUpperCase();
     const point = sheetAddress(start);
@@ -275,7 +316,8 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
       status.textContent = local(['请输入唯一且有效的工作表名','Enter a unique valid worksheet name']);
       return;
     }
-    const write = { kind:'sheet.setRange',sheet:newSheet?nameValue:selection.sheet,startCell:start,values:matrix };
+    const write = { kind:'sheet.setRange',sheet:selection.sheet,startCell:start,values:matrix,
+      delimitedTarget:{targetDigest,allowOverwrite:overwrite.checked} };
     const firstDataRow = point.row + Number(headerRow.checked);
     const lastDataRow = point.row + matrix.length - 1;
     const dateRanges = firstDataRow>lastDataRow ? [] : types.flatMap((type,index) => {
@@ -284,7 +326,7 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
       return [column+firstDataRow+':'+column+lastDataRow];
     });
     const [range,...additionalRanges] = dateRanges;
-    const command = newSheet ? { kind:'workbook.importDelimitedSheet',name:nameValue,values:matrix,
+    const command = newSheet ? { kind:'workbook.importDelimitedSheet',name:nameValue,values:matrix,expectedColumns:types.length,
       ...(range ? {dateFormat:{ranges:dateRanges,numberFormat:dateFormat}} : {}) }
       : range ? {kind:'document.batch',commands:[write,
         {kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,additionalRanges,style:{numberFormat:dateFormat}},
@@ -295,8 +337,9 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
       await view.tools.dispatch(command);
       dialog.close();
     } catch (error) {
+      busy=false;
+      showExtent();
       status.textContent = error instanceof Error ? error.message : String(error);
-      accept.disabled = false;
     } finally { busy = false }
   }
 }

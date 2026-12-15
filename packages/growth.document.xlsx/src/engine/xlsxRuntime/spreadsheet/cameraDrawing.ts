@@ -1,4 +1,4 @@
-import { firstOoxmlElement,getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements,firstOoxmlElement,getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 
@@ -18,9 +18,37 @@ export function readWorksheetCamera(picture:Element) {
         const uri=getOoxmlAttribute(item,'','uri')?.replaceAll(/[{}]/gu,'').toUpperCase();
         if(uri!==cameraExtensionUri.slice(1,-1).toUpperCase()) continue;
         const camera=firstOoxmlElement(item,OOXML_NAMESPACE.drawing2010,'cameraTool');
-        const source=getOoxmlAttribute(camera,'','cellRange');
-        if(source && sheetRange(source)) return {source,legacyShapeId:getOoxmlAttribute(camera,'','spid')??'0'};
+        // WPS stores the formula marker in DrawingML but omits it from the
+        // matching VML FmlaPict. Keep both original spellings in source XML.
+        const source=getOoxmlAttribute(camera,'','cellRange')?.replace(/^=/u,'');
+        if (source && (sheetRange(source) || source==='#REF!')) {
+            return {source,legacyShapeId:getOoxmlAttribute(camera,'','spid')??'0',...(source==='#REF!' && {broken:true})};
+        }
     }
+}
+
+// WPS wraps the entire anchor, unlike the AlternateContent inside an
+// ordinary anchor. Select only the supported first branch. For structural
+// writes, never discard a competing choice or a populated fallback.
+export function cameraChoice(root:Element,owner:Element,editing=false) {
+    const mc=OOXML_NAMESPACE.markupCompatibility;
+    if(owner.name.namespaceUri!==mc || owner.name.localName!=='AlternateContent')return;
+    const branches=childOoxmlElements(owner,undefined,undefined) as Element[];
+    const [choice,fallback]=branches;
+    if(choice?.name.namespaceUri!==mc||choice.name.localName!=='Choice')return;
+    const requires=getOoxmlAttribute(choice,'','Requires')?.trim();
+    if(!requires||/\s/u.test(requires))return;
+    const ns=[choice,owner,root].map(node=>getOoxmlAttribute(node,OOXML_NAMESPACE.xmlns,requires)).find(value=>value!==undefined);
+    if(ns!==OOXML_NAMESPACE.drawing2010)return;
+    const anchors=childOoxmlElements(choice,undefined,undefined) as Element[];
+    const anchor=anchors[0];
+    if(anchors.length!==1||anchor?.name.namespaceUri!==root.name.namespaceUri)return;
+    const picture=firstOoxmlElement(anchor,root.name.namespaceUri,'pic');
+    if(!picture||!readWorksheetCamera(picture))return;
+    if(editing && (branches.length>2 || fallback && (fallback.name.namespaceUri!==mc||
+        fallback.name.localName!=='Fallback'||childOoxmlElements(fallback,undefined,undefined).length)))
+        throw new Error('照相机存在其他兼容分支，不能安全更改。');
+    return {choice,anchor};
 }
 
 export function cameraSourceRange(sheets:readonly Worksheet[], destination:Worksheet, value:unknown) {

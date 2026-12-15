@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { applyXlsxWhatIf } from '../ast/whatIfAnalysis.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
@@ -17,7 +18,7 @@ import { nativeProtectionEdits } from '../spreadsheet/protection.js';
 import { applyXlsxStructuredTableCommand } from '../spreadsheet/structuredTableCommands.js';
 import { applyXlsxRangeStyleEdit } from '../spreadsheet/styleEditor.js';
 import {applyOoxmlCustomPropertyCommand} from '@mokrew/document/opc/ooxml/properties';
-import {xlsxPartDrafts} from '../opc/partTrees.js';
+import {readXlsxPackageGraph,xlsxPartDrafts} from '../opc/partTrees.js';
 import { applyXlsxThemeColors } from '../spreadsheet/theme.js';
 import { applyXlsxWorksheetPrintSettingsEdit } from '../spreadsheet/worksheetPrint.js';
 
@@ -132,7 +133,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   };
   if (command.kind === 'workbook.renameSheet') return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'name',
-    apply: entries => applyXlsxCommand(entries, command),
+    apply: entries => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
   };
   if (['workbook.importDelimitedSheet', 'workbook.importWorksheet', 'workbook.createChartDashboard'].includes(command.kind)) return {
     nodeId: 'xlsx:workbook:structure', property: 'worksheets',
@@ -166,8 +167,9 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   if(command.kind==='workbook.setFinal')return {
     nodeId:'xlsx:workbook:document-properties',property:'final',apply:entries=>{
       if(typeof command.final!=='boolean')throw new TypeError('定稿状态无效');
+      // Resolve relationships from the current trees, including unsaved changes to content types.
       return applyOoxmlCustomPropertyCommand(entries,{name:'_MarkAsFinal',valueType:'bool',value:true,remove:!command.final},
-        {xmlParts:xlsxPartDrafts(entries)});
+        {model:readXlsxPackageGraph(entries),xmlParts:xlsxPartDrafts(entries)});
     },
   };
   if (command.kind === 'workbook.setThemeColors') return {
@@ -177,13 +179,19 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     nodeId: `xlsx:worksheet:${command.sheetId}:print`, property: 'printSettings',
     apply: entries => applyXlsxWorksheetPrintSettingsEdit(entries, command),
   };
+  if (command.kind === 'sheet.setCellCheckbox') return {
+    nodeId: 'xlsx:cell:'+command.sheetId+':'+command.cell, property:'control',
+    apply: entries => applyXlsxCommand(entries, command),
+  };
   if (command.kind === 'sheet.insertCellImage') return {
     nodeId: `xlsx:cell:${command.sheetId}:${command.cell}`, property: 'cellImage',
     apply: entries => applyXlsxCommand(entries, command),
   };
-  if (['sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(command.kind)) return {
+  if (['sheet.deleteFormControl','sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:control:${command.controlId}`,
-    property: command.kind === 'sheet.setFormControlLink' ? 'linkedCell' : 'checked', apply: entries => applyXlsxCommand(entries,command),
+    property: command.kind === 'sheet.setFormControlLink' ? 'linkedCell' :
+      command.kind === 'sheet.setFormCheckboxState' ? 'checked' : 'control',
+    apply: entries => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command)),
   };
   if (['sheet.setHyperlink','sheet.deleteHyperlink'].includes(command.kind)) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: entries=>applyXlsxCommand(entries,command),
@@ -230,13 +238,13 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
       apply: entries => applyXlsxDefinedNameEdit(entries, { ...command, kind }),
     };
   }
-  if (['workbook.upsertDefinedName','workbook.moveDefinedNameScope','workbook.deleteDefinedName'].includes(command.kind)) {
+  if (['workbook.upsertDefinedName','workbook.moveDefinedNameScope','workbook.renameDefinedName','workbook.deleteDefinedName'].includes(command.kind)) {
     return {
       nodeId: `xlsx:defined-name:${command.scopeSheetId ?? 'workbook'}:${command.name}`,
       property: 'definedName',
       apply: entries => {
-        if (command.kind !== 'workbook.moveDefinedNameScope') return applyXlsxCommand(entries,command);
-        const parts = applyXlsxDefinedNameEdit(entries,{ ...command,kind:'moveDefinedNameScope' });
+        if (!['workbook.moveDefinedNameScope','workbook.renameDefinedName'].includes(command.kind)) return applyXlsxCommand(entries,command);
+        const parts = applyXlsxDefinedNameEdit(entries,{ ...command,kind:command.kind.slice('workbook.'.length) });
         if (parts.length) invalidateXlsxCalculationChain(entries);
       },
     };

@@ -1,9 +1,18 @@
-import { sheetColumn, sheetColumnPixels, sheetColumnWidth, sheetRowPixels, sheetRowPoints } from '@mokrew/document/sheet-layout';
+import { sheetColumn, sheetColumnPixels, sheetColumnWidth, sheetRowPixels, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { element } from './dom.js';
 import type { Fields } from './office-ribbon.js';
 
 export type SheetAxis = 'row' | 'column';
 export type SheetAxisCommand = (command: Fields) => Promise<void>;
+
+// Width input uses the stored character units. Inverting rounded pixels
+// loses precision and can shrink a column when the user just confirms.
+export function sheetColumnFieldWidth(layout: SheetLayout = {}, column?: number): number {
+  const range = column === undefined ? undefined : layout.columns?.find(item => item.min <= column && column <= item.max);
+  if (range?.hidden) return 0;
+  return range?.width ?? layout.defaultColumnWidth
+    ?? Math.floor(((layout.baseColumnWidth ?? 8) + 5 / (layout.columnDigitWidth ?? 7)) * 256) / 256;
+}
 
 export function sheetAxisFit(sheetId: string, axis: SheetAxis, min: number, max: number): Fields {
   return { kind: axis === 'column' ? 'sheet.autoFitColumns' : 'sheet.autoFitRows', sheetId, min, max };

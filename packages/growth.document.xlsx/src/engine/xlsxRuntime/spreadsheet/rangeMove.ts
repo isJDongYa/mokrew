@@ -1,7 +1,7 @@
-import { rewriteFormulaHost } from './formulaHosts.js';
+import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
-  setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';
@@ -60,7 +60,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const spill = sheet.cells.find((cell: { formula?: { kind: string; range?: ReturnType<typeof parseXlsxCellRangeReference> } }) =>
       cell.formula?.kind === 'dynamicArray' && cell.formula.range && overlaps(bounds, cell.formula.range));
     if (spill) throw new Error('剪切选区不能与动态数组的溢出区域相交。');
-    const ranges = [...sheet.mergedRanges.map(item => item.reference), ...sheet.tables.map((item: {range:string}) => item.range)];
+    const ranges = [...sheet.mergedRanges.map((item:{reference:string}) => item.reference), ...sheet.tables.map((item: {range:string}) => item.range)];
     for (const reference of ranges) {
       if (overlaps(bounds, parseXlsxCellRangeReference(reference))) {
         throw new Error('剪切选区不能与合并单元格或表格相交。');
@@ -115,7 +115,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const rewrite = (formula: ReturnType<typeof firstOoxmlElement>, previous?: string) => {
       changed=rewriteFormulaHost(formula,text=>rewriteXlsxMovedFormulaReferences(text,movement,previous,sheetName ?? previous)) || changed;
     };
-    visitOoxmlElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
+    visitFormulaElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
       if (sheetName && element.name.namespaceUri===XLSX_DATA_VALIDATION_X14_NAMESPACE) {
         const xm=XLSX_DATA_VALIDATION_XM_NAMESPACE;
         if (element.name.localName==='sparkline') {

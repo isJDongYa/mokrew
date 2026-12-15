@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/tableEditor.mjs
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
+import { editTableAlternative } from './cacheTableExtensions.js';
 import { identifyXlsxTable } from './objectIdentity.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -9,8 +10,10 @@ import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel'
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
+import { rewriteFormulaHost } from './formulaHosts.js';
 import { inspectXlsxPackage } from './package.js';
-import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { rewriteTableNames } from './tableReferenceEditor.js';
+import { parseXlsxWorkbookModel, validateXlsxDefinedName } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 
@@ -22,7 +25,7 @@ const TOTALS_ROW_FUNCTIONS = new Set([
 export function applyXlsxAddTableEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
-    validateTableName(edit.name);
+    validateTableName(edit.name, context.workbook);
     const range = parseXlsxCellRangeReference(edit.range);
     const width = range.end.column - range.start.column + 1;
     if (!Array.isArray(edit.columns) || edit.columns.length !== width)
@@ -45,6 +48,7 @@ export function applyXlsxAddTableEdit(entries, edit) {
     const tablePart = allocateTablePart(entries, context.inspection.parts.workbook);
     const relationshipId = allocateRelationshipId(context.relationships);
     const tableTree = tableDocument(context, { ...edit, columns, ...rowSettings }, range, numericId);
+    editTableAlternative(tableTree.children[0],edit);
     identifyXlsxTable(entries, tableTree.children[0]);
     writeXlsxPartTree(entries, tablePart, tableTree);
     updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
@@ -74,6 +78,9 @@ export function applyXlsxDeleteTableEdit(entries, edit) {
     const table = model.tables.find(({ id }) => id === edit.tableId);
     if (!table)
         throw new Error(`XLSX table was not found: ${edit.tableId}`);
+    const outgoing = readXlsxPackageGraph(entries).relationshipSets.find(item=>item.sourcePart===table.partPath);
+    if (outgoing?.relationships.length || table.columns.some(column=>column.xmlColumn))
+        throw new Error('Cannot delete a table with XML bindings or dependent relationships');
     const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
     const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'tableParts');
@@ -103,11 +110,18 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
     if (!table || !table.id.startsWith(`${context.sheet.id}:table:`))
         throw new Error(`XLSX table was not found: ${edit.tableId}`);
     if (['name', 'range', 'columns', 'headerRowCount', 'totalsRowCount', 'totalsRowShown', 'autoFilter', 'style']
-        .every((field) => edit[field] === undefined))
-        throw new TypeError('XLSX table update must contain at least one change');
+        .every((field) => edit[field] === undefined)) {
+        if (edit.altText===undefined && edit.altTextSummary===undefined)
+            throw new TypeError('XLSX table update must contain at least one change');
+        const document = readXlsxPartTree(entries, table.partPath);
+        editTableAlternative(requiredTableRoot(document,context,table.partPath),edit);
+        writeXlsxPartTree(entries,table.partPath,document);
+        parseXlsxWorksheetModel(entries,edit.sheetId);
+        return Object.freeze(diffXlsxPartState(before,entries));
+    }
 
     const name = edit.name ?? table.name;
-    validateTableName(name);
+    if (edit.name!==undefined) validateTableName(name,context.workbook);
     const range = parseXlsxCellRangeReference(edit.range ?? table.range);
     const width = range.end.column - range.start.column + 1;
     const columns = edit.columns === undefined
@@ -130,16 +144,24 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
     if (edit.autoFilter !== undefined && typeof edit.autoFilter !== 'boolean')
         throw new TypeError('XLSX table autoFilter must be boolean');
 
+    if (table.columns.slice(width).some(column=>column.xmlColumn || column.queryTableFieldId!==undefined))
+        throw new Error('Cannot remove a bound XML or query table column by resizing the table');
+    if (edit.autoFilter!==false && table.filter?.columns.some(item=>item.columnId>=width))
+        throw new Error('Cannot remove an active filter column by resizing the table');
+    const renamed = rewriteTableNames(entries,context.workbook,context.sheet,table,name,columns);
     const document = readXlsxPartTree(entries, table.partPath);
     const root = requiredTableRoot(document, context, table.partPath);
-    setOoxmlAttribute(root, ooxmlName('', 'name', ''), name);
-    setOoxmlAttribute(root, ooxmlName('', 'displayName', ''), name);
+    if (edit.name!==undefined) {
+        setOoxmlAttribute(root, ooxmlName('', 'name', ''), name);
+        setOoxmlAttribute(root, ooxmlName('', 'displayName', ''), name);
+    }
     setOoxmlAttribute(root, ooxmlName('', 'ref', ''), range.reference);
     updateTableRows(root, rowSettings);
-    if (edit.columns !== undefined)
+    if (edit.columns !== undefined || renamed)
         updateTableColumns(root, context.inspection.profile.spreadsheetml, columns);
     updateTableAutoFilter(root, context.inspection.profile.spreadsheetml, edit.autoFilter, tableFilterReference(range, rowSettings));
     updateTableStyle(root, context.inspection.profile.spreadsheetml, edit.style);
+    editTableAlternative(root,edit);
     writeXlsxPartTree(entries, table.partPath, document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
@@ -259,8 +281,12 @@ function updateTableFormula(column, namespaceUri, localName, formula) {
         column.children.splice(insertion < 0 ? column.children.length : insertion, 0, element);
         return;
     }
-    setOoxmlAttribute(element, ooxmlName('', 'array', ''), formula.array ? '1' : '0');
-    element.children = [{ kind: 'text', value: formula.text }];
+    const array = getOoxmlAttribute(element, undefined, 'array');
+    if ((array==='true' || array==='1') !== !!formula.array)
+        setOoxmlAttribute(element, ooxmlName('', 'array', ''), formula.array ? '1' : '0');
+    if (element.children.some(node=>node.kind==='text'||node.kind==='cdata'))
+        rewriteFormulaHost(element,()=>formula.text);
+    else element.children.push({kind:'text',value:formula.text});
 }
 function tableFormulaElement(prefix, namespaceUri, localName, formula) {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [
@@ -286,7 +312,8 @@ function updateTableAutoFilter(root, namespaceUri, requested, range) {
     if (requested === true && !element) {
         element = ooxmlElement(ooxmlName(root.name.prefix, 'autoFilter', namespaceUri));
         const columns = firstOoxmlElement(root, namespaceUri, 'tableColumns');
-        const insertion = columns ? root.children.indexOf(columns) : root.children.length;
+        const first = firstOoxmlElement(root, namespaceUri, 'sortState') ?? columns;
+        const insertion = first ? root.children.indexOf(first) : root.children.length;
         root.children.splice(insertion, 0, element);
     }
     if (element)
@@ -400,10 +427,11 @@ function updateTableStyle(root, namespaceUri, style) {
             setOoxmlAttribute(element, ooxmlName('', field, ''), style[field] ? '1' : '0');
     }
 }
-function validateTableName(value) {
-    if (typeof value !== 'string' || !/^[A-Za-z_\\][A-Za-z0-9_.\\]{0,254}$/u.test(value)
-        || /^\$?[A-Za-z]{1,3}\$?[1-9]\d*$/u.test(value))
-        throw new TypeError(`XLSX table name is invalid: ${value}`);
+function validateTableName(value, workbook) {
+    if (typeof value!=='string') throw new TypeError('XLSX table name must be a string');
+    validateXlsxDefinedName(value);
+    if (workbook.definedNames.some(item=>item.scope.kind==='workbook' && item.name.toLowerCase()===value.toLowerCase()))
+        throw new Error('XLSX table name conflicts with a defined name: '+value);
 }
 function validateColumnName(value) {
     if (typeof value !== 'string' || !value || value.length > 255)

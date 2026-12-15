@@ -1,6 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataValidation.mjs
-import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { xlsxQuotedItems } from '@mokrew/document/xlsx/validation-list';
+import { decodeSpreadsheetText } from './spreadsheetText.js';
+import { worksheetRulePayloads } from './worksheetRuleExtensions.js';
+import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
 import { importedXlsxObjectIdentity } from './objectIdentity.js';
 export const XLSX_DATA_VALIDATION_X14_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
@@ -24,7 +27,7 @@ export function parseXlsxWorksheetDataValidations(root, stableSheetId, spreadshe
     const baseContainers = childOoxmlElements(root, spreadsheetNamespace, 'dataValidations');
     if (baseContainers.length > 1)
         throw new Error('Duplicate XLSX dataValidations element');
-    const x14Containers = findOoxmlElements(root, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidations');
+    const x14Containers = worksheetRulePayloads(root, 'dataValidations');
     if (x14Containers.length > 1)
         throw new Error('Duplicate XLSX x14 dataValidations extension');
     const validations = [];
@@ -36,6 +39,13 @@ export function parseXlsxWorksheetDataValidations(root, stableSheetId, spreadshe
     if (x14Containers[0]) {
         collections.x14 = parseCollection(x14Containers[0], 'x14');
         validations.push(...parseValidationChildren(x14Containers[0], 'x14', stableSheetId, spreadsheetNamespace));
+    }
+    const uids = new Set();
+    for (const rule of validations) {
+        // Base and extension rules have separate lookup tables. Never
+        // alias two records addressed by the same source and identifier.
+        if (uids.has(rule.id)) throw new Error('Duplicate XLSX data validation UID');
+        uids.add(rule.id);
     }
     return Object.freeze({
         collections: Object.freeze(collections),
@@ -75,6 +85,8 @@ export function validateXlsxDataValidationRule(rule) {
     if (rule.source === 'base' && listText !== undefined) {
         throw new Error('XLSX base data validation does not support x12ac:list');
     }
+    if (rule.type==='list' && listText?.includes('"') && !xlsxQuotedItems(listText))
+        throw new Error('Invalid quoted XLSX validation list');
     validateFormulaArity(rule.type, rule.operator ?? 'between', formula1, formula2, listText);
     if (rule.referenceState)
         validateReferenceState(rule.referenceState);
@@ -94,11 +106,18 @@ function parseCollection(container, source) {
     if ((xWindow ?? 0) > 65_535 || (yWindow ?? 0) > 65_535) {
         throw new Error(`XLSX ${source} data validation prompt window is outside 0:65535`);
     }
+    return dataValidationCollection(source, booleanAttribute(container, 'disablePrompts', false),
+        xWindow, yWindow, count, children.length);
+}
+
+// Keep the schema defaults separate from attribute presence. Missing count
+// does not mean a legacy collection is empty, and editing a sibling should
+// not materialise an omitted window coordinate.
+export function dataValidationCollection(source, disablePrompts, xWindow, yWindow, count, actualCount) {
     return Object.freeze({
-        source,
-        disablePrompts: booleanAttribute(container, 'disablePrompts', false),
-        ...(xWindow !== undefined ? { xWindow } : {}),
-        ...(yWindow !== undefined ? { yWindow } : {}),
+        source, disablePrompts, count: count ?? 0, actualCount,
+        xWindow: xWindow ?? 0, yWindow: yWindow ?? 0,
+        explicitXWindow: xWindow !== undefined, explicitYWindow: yWindow !== undefined,
     });
 }
 function parseValidationChildren(container, source, stableSheetId, spreadsheetNamespace) {
@@ -114,7 +133,8 @@ function parseValidationChildren(container, source, stableSheetId, spreadsheetNa
         const formula2 = source === 'base'
             ? optionalSingleChildText(element, spreadsheetNamespace, 'formula2')
             : optionalX14Formula(element, 'formula2');
-        const listText = optionalSingleChildText(element, XLSX_DATA_VALIDATION_LIST_NAMESPACE, 'list');
+        const rawList = optionalSingleChildText(element, XLSX_DATA_VALIDATION_LIST_NAMESPACE, 'list');
+        const listText = rawList===undefined?undefined:decodeSpreadsheetText(rawList);
         const referenceState = source === 'x14' ? parseX14ReferenceState(element) : undefined;
         const ranges = source === 'base'
             ? parseSqref(getOoxmlAttribute(element, undefined, 'sqref'))

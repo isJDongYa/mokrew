@@ -62,7 +62,9 @@ const source=local('104-worksheet-copy-source'),target=local('104-worksheet-copy
       assert.equal(b.exportDelimited({sheetId:id,range:'E4',formatted:true}).bytes.toString(),'"2026-01-01"\r\n');
       const series=[1,2,3,4,5,6,7].map(i=>cell(b,'L'+i,id));
       assert.deepEqual(series.map(c=>c.value),[59,60,61,-1,1.5,leap,leap-60]);
-      const text=[...dates,'-1','36:00','2024-02-29','2023-12-31'];
+      // P4 §15.3.4 allows negative serials in the 1904 system. The
+      // stored value stays -1 in both books, only the display changes.
+      const text=[...dates,system==='1904'?'1903-12-31':'-1','36:00','2024-02-29','2023-12-31'];
       assert.deepEqual(series.map(c=>c.formattedValue),text);
       assert.equal(b.exportDelimited({sheetId:id,range:'L1:L7',formatted:true}).bytes.toString(),text.map(t=>'"'+t+'"\r\n').join(''));
     }
@@ -155,8 +157,13 @@ test('K2-046 pivot source, fields, filter, cancelled refresh and shared snapshot
     });
   }
   const pivotId=reports(s,'current')[0].id, args={sheetId:ids[0],pivotId},pin=s.state();
-  assert.throws(()=>s.apply({kind:'sheet.insertRows',sheetId:sid,beforeRow:3,count:1}),{code:'XLSX_BOUND_OBJECT'});
+  assert.throws(()=>s.apply({kind:'sheet.deleteRows',sheetId:sid,startRow:1,count:1}),{code:'XLSX_BOUND_OBJECT'});
   assert.deepEqual(s.state(),pin);
+  s.apply({kind:'sheet.insertRows',sheetId:sid,beforeRow:3,count:1});
+  assert.equal(s.ast().workbook.advancedData.pivotCacheDefinitions[0].source.reference,'A1:E8');
+  reports(s,'stale');
+  assert.ok(s.undo());
+  reports(s,'current');
   s.apply({kind:'sheet.filterPivotField',...args,filters:[{field:0,items:[0]}]});
   reports(s,'current');
   s.undo();

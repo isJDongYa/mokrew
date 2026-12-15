@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataSemantics.mjs
+import { xlsxQuotedItems } from '@mokrew/document/xlsx/validation-list';
 import { xlsxSerialToDateTime } from './dateSerial.js';
 import { parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 
@@ -57,14 +58,16 @@ export function evaluateXlsxDataValidation(rule, value, context = {}) {
     if (rule.type === 'custom') {
         if (typeof context.evaluateFormula !== 'function')
             return Object.freeze({ valid: false, reason: 'formula-not-calculated' });
-        const result = context.evaluateFormula(rule.formula1, value);
+        const result = context.evaluateFormula(rule.formula1 ?? rule.listText, value);
         return result === undefined ? verdict(false, 'formula-not-calculated') : verdict(Boolean(result), 'custom-formula-false');
     }
     let candidate;
     if (rule.type === 'textLength')
         candidate = String(value).length;
     else {
-        candidate = typeof value === 'number' ? value : Number(value);
+        // Do not let JS coerce a Boolean or whitespace into an integer.
+        candidate = typeof value === 'number' ? value
+            : typeof value === 'string' && value.trim() ? Number(value) : NaN;
         if (!Number.isFinite(candidate))
             return Object.freeze({ valid: false, reason: 'not-numeric' });
         if (rule.type === 'whole' && !Number.isInteger(candidate))
@@ -118,22 +121,21 @@ export function evaluateXlsxConditionalFormatting(rule, value, context = {}) {
     if (rule.type === 'timePeriod')
         return evaluateTimePeriod(rule.timePeriod, value, context);
     if (rule.type === 'top10') {
-        const numbers = values.map(Number).filter(Number.isFinite).sort((left, right) => left - right);
-        if (numbers.length === 0 || !Number.isFinite(Number(value)))
-            return false;
-        const count = Math.max(1, Math.min(numbers.length, rule.percent
-            ? Math.ceil(numbers.length * Number(rule.rank ?? 10) / 100)
-            : Number(rule.rank ?? 10)));
-        return rule.bottom
-            ? Number(value) <= numbers[count - 1]
-            : Number(value) >= numbers[numbers.length - count];
+        // CT_CfRule defaults rank to zero. An absent rank does not select
+        // ten cells implicitly. Only numeric cells participate in ranking.
+        const rank = rule.rank ?? 0;
+        if (!rank || !Number.isFinite(value)) return false;
+        const numbers = values.filter(Number.isFinite).sort((left, right) => left - right);
+        if (!numbers.length) return false;
+        const count = Math.min(numbers.length, rule.percent ? Math.ceil(numbers.length * rank / 100) : rank);
+        return rule.bottom ? value <= numbers[count - 1] : value >= numbers[numbers.length - count];
     }
     return false;
 }
 
 function evaluateAverageRule(rule, value, values) {
-    const numbers = values.map(Number).filter(Number.isFinite);
-    const candidate = Number(value);
+    const numbers = values.filter(Number.isFinite);
+    const candidate = value;
     if (numbers.length === 0 || !Number.isFinite(candidate))
         return false;
     const average = numbers.reduce((total, item) => total + item, 0) / numbers.length;
@@ -204,6 +206,7 @@ export function validationList(rule, context) {
     const source = rule.listText ?? rule.formula1;
     if (typeof source !== 'string')
         return undefined;
+    if (rule.listText!==undefined&&source.includes('"'))return xlsxQuotedItems(source);
     if (source.startsWith('"') && source.endsWith('"'))
         return source.slice(1, -1).replaceAll('""', '"').split(',');
     return typeof context.resolveList === 'function' ? context.resolveList(source) : undefined;

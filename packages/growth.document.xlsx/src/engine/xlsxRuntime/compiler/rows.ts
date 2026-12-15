@@ -1,3 +1,4 @@
+import { serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { encodeSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
 import type { XlsxRowPages } from '../ast/rowPages.js';
 
@@ -43,7 +44,7 @@ export function compileGrid(pages:XlsxRowPages, signal?:AbortSignal) {
       } else if(content?.kind==='boolean'){
         text+=head+' t="b"><v>'+(content.value?'1':'0')+'</v></c>';
       } else if(content?.kind==='number'){
-        text+=head+'>'+formula+'<v>'+(content.lexical??String(content.value))+'</v></c>';
+        text+=head+'>'+formula+'<v>'+(content.lexical??serializeXlsxNumberLiteral(content.value as number))+'</v></c>';
       } else if(!content && formula){
         text+=head+'>'+formula+'</c>';
       } else throw new TypeError('Unsupported XLSX grid content at '+cell.reference);

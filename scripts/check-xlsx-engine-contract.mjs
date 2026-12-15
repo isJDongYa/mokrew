@@ -82,7 +82,8 @@ test('K010 K012 K020 unversioned replay, required feature rejection and paginate
   } while(offset!==undefined);
   assert.deepEqual(commands,s.capabilities().commands);
   assert.equal(commands.length,new Set(commands.map(x=>x.kind)).size);
-  assert.equal(commands.filter(x=>x.agent).length,175);
+  assert.equal(commands.length,179);
+  assert.equal(commands.filter(x=>x.agent).length,178);
   assert.deepEqual(commands.filter(x=>!x.agent).map(x=>x.kind),['workbook.importWorksheet']);
   for(const kind of ['sheet.setPivotCalculation','sheet.setPivotConnections','sheet.setPivotOptions']){
     const command=commands.find(x=>x.kind===kind);
@@ -196,7 +197,7 @@ test('K014 K020 K142 every engine entry is denied before work with missing capab
     assert.throws(()=>locked.apply(input),{code:'XLSX_FORBIDDEN'});
     assert.throws(()=>before.apply({...input,requires:['unknown-capability']}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
   }
-  assert.equal(used.length,175);
+  assert.equal(used.length,178);
   assert.deepEqual(before.capabilities().commands.filter(c=>!c.headless).map(c=>c.kind),['workbook.copyWorksheetFrom']);
   assert.deepEqual(locked.state(),base);
   assert.equal(locked.ast(),snapshot);
@@ -261,4 +262,168 @@ test('K031 K132 S6 extreme corner, whole-column formatting, enormous declared ex
       elapsed:performance.now()-start,peakKiB:process.resourceUsage().maxRSS}));
     session.close();reopened.close();
   }
+});
+
+// Keep the registered source handlers in the transaction, three-entry and
+// compiler replays. Use public commands throughout so every change is traced.
+const sample=name=>open(readFileSync(join(fixtures,'xlsx-'+name+'.xlsx')));
+const sheetEdit=(s,kind,fields)=>assert.ok(s.apply({kind:'sheet.'+kind,sheetId:first,...fields}).changed,kind);
+const drawings=s=>s.ast().worksheets.get(first).drawings;
+function roundTrip(s,check){
+  check(s);
+  for(const mode of ['incremental','full']){
+    const {bytes,report}=s.compile({mode});
+    if(mode==='incremental')assert.deepEqual(report.unplanned,[]);
+    const again=open(bytes);
+    try{check(again)}finally{again.close()}
+  }
+}
+
+test('Source contract: cell checkbox, floating control edits and deletion',t=>{
+  const s=open(createBlankXlsx());t.after(()=>s.close());
+  sheetEdit(s,'setCellCheckbox',{cell:'A1',checked:true});
+  sheetEdit(s,'addFormControl',{cell:'B3',controlType:'spin',name:'Count'});
+  const control=doc=>drawings(doc).find(d=>d.control)?.control;
+  const controlId=control(s).id;
+  sheetEdit(s,'setFormControlProperties',{controlId,name:'Units'});
+  sheetEdit(s,'setFormControlValue',{controlId,value:7});
+  roundTrip(s,doc=>{
+    assert.equal(control(doc).name,'Units');
+    assert.equal(control(doc).value,7);
+  });
+  sheetEdit(s,'deleteFormControl',{controlId});
+  roundTrip(s,doc=>{
+    assert.equal(control(doc),undefined);
+    assert.equal(read(doc,{scope:'cell',sheetId:first,cell:'A1'}).cell.cellControl.checked,true);
+  });
+});
+
+test('Source contract: final flag reads pending thread and relationship edits from their ASTs',t=>{
+  const s=open(createBlankXlsx());t.after(()=>s.close());
+  const threads=doc=>read(doc,{scope:'objects',sheetId:first}).items.filter(x=>x.kind==='threadedComment');
+  const final=flag=>({kind:'workbook.setFinal',final:flag});
+  sheetEdit(s,'addThreadedComment',{cell:'B3',text:'Draft',createdAt:'2026-12-15T12:00:00.000Z',
+    author:{displayName:'Reader',providerId:'None',userId:'local.reader'}});
+  const commentId=threads(s)[0].id;
+  sheetEdit(s,'setThreadedCommentText',{commentId,text:'Reviewed'});
+  const verify=(doc,flag)=>{
+    assert.equal(read(doc,{scope:'overview'}).final,flag);
+    assert.deepEqual(threads(doc).map(c=>[c.id,c.text]),[[commentId,'Reviewed']]);
+  };
+  const before=s.ast();
+  assert.throws(()=>s.apply({kind:'document.batch',commands:[final(true),
+    {kind:'sheet.setCell',sheet:first,cell:'B3',value:5}]}),{code:'XLSX_FINAL'});
+  assert.equal(s.ast(),before);
+  assert.ok(s.apply(final(true)).changed);
+  roundTrip(s,doc=>verify(doc,true));
+  assert.ok(s.undo());verify(s,false);
+  assert.ok(s.redo());verify(s,true);
+  assert.deepEqual(s.apply(final(false)).changedParts,['docProps/custom.xml']);
+  roundTrip(s,doc=>verify(doc,false));
+});
+
+test('Source contract: shape text and appearance survive grouping',t=>{
+  const s=open(createBlankXlsx());t.after(()=>s.close());
+  for(const column of [2,5])sheetEdit(s,'addShape',{name:'Shape '+column,geometry:'rect',text:'Initial',
+    anchor:{kind:'oneCell',from:{row:2,column},width:120,height:80}});
+  const drawingIds=drawings(s).map(d=>d.id),drawingId=drawingIds[0];
+  sheetEdit(s,'setShapeText',{drawingId,text:'Reviewed'});
+  sheetEdit(s,'setDrawingAppearance',{drawingId,appearance:{fill:'#AA4422'}});
+  sheetEdit(s,'groupDrawings',{drawingIds});
+  roundTrip(s,doc=>{
+    const [group]=doc.readWorkbookView({view:'workbench'}).workbook.sheets[0].drawings;
+    assert.equal(group.kind,'group');
+    assert.equal(group.tree.children.length,2);
+    assert.equal(group.tree.children[0].text,'Reviewed');
+    assert.equal(group.tree.children[0].fill,'#AA4422');
+  });
+});
+
+test('Source contract: chart source, title, layout, point visibility, style and selection',t=>{
+  const s=sample('46-retention-grid-workbench');t.after(()=>s.close());
+  const drawing=doc=>doc.readWorkbookView({view:'workbench'}).workbook.sheets[0].drawings.find(d=>d.chart);
+  const edit=(kind,args)=>sheetEdit(s,kind,{drawingId:drawing(s).id,...args});
+  edit('setChartSource',{source:"='Dispatch shifts'!$A$2:$C$3",rows:false});
+  edit('setChartTitle',{title:'Volume'});
+  edit('setChartElements',{manualLayout:{x:0.1,y:0.2,w:0.8,h:0.7}});
+  edit('setChartDisplay',{visibleOnly:false,blanks:'gap'});
+  edit('setChartAppearance',{seriesIndex:1,color:'#AA1213'});
+  edit('setChartSelection',{series:[0],categories:[],seriesOrder:[1,0]});
+  roundTrip(s,doc=>{
+    const chart=drawing(doc).chart;
+    assert.equal(chart.title,'Volume');
+    const series=chart.plots[0].series;
+    assert.deepEqual(series.map(x=>x.index),[1,0]);
+    assert.equal(series[1].hidden,true);
+    assert.deepEqual(series[0].values,[20,80]);
+  });
+});
+
+test('Source contract: insert and edit a table slicer',t=>{
+  const s=sample('04-tables-validation-review');t.after(()=>s.close());
+  const view=doc=>doc.readWorkbookView({view:'workbench'}).workbook.sheets[0];
+  const get=doc=>view(doc).drawings.find(d=>d.slicer).slicer;
+  const {id:tableId,filter}=view(s).tables[0];
+  if(!filter)sheetEdit(s,'updateTable',{tableId,autoFilter:true});
+  sheetEdit(s,'insertTableSlicer',{tableId,field:3,caption:'Status',cell:'H3'});
+  const {name,cachePart}=get(s);
+  sheetEdit(s,'editSlicer',{name,cachePart,caption:'Progress',style:'SlicerStyleDark2',missingMode:'hide',
+    showCaption:false,columns:2,descending:true,height:0.7,buttonWidth:2.1});
+  roundTrip(s,doc=>{
+    const item=get(doc);
+    assert.deepEqual([item.name,item.cachePart,item.caption,item.columnCount],[name,cachePart,'Progress',2]);
+  });
+});
+
+test('Source contract: pivot calculation and options persist with the changed report',t=>{
+  const s=open(createBlankXlsx());t.after(()=>s.close());
+  const pivot=doc=>doc.ast().workbook.advancedData.pivotTables[0];
+  s.apply({kind:'sheet.setRange',sheet:first,startCell:'A1',values:[['Port','Count','Shift'],['East',5,'AM'],['West',9,'PM']]});
+  sheetEdit(s,'createPivotTable',{sourceSheetId:first,range:'A1:C3',destination:'H2',rowField:0,columnField:2,
+    valueField:1,subtotal:'sum',name:'Ports'});
+  const pivotId=pivot(s).id;
+  sheetEdit(s,'setPivotCalculation',{pivotId,mode:'field',name:'Twice',formula:'=Count*2'});
+  sheetEdit(s,'setPivotOptions',{pivotId,name:'Report'});
+  roundTrip(s,doc=>{
+    assert.equal(pivot(doc).name,'Report');
+    assert.equal(value(doc,'K6',first),28);
+  });
+});
+
+test('Source contract: connect a second report to a slicer and detach only that report',t=>{
+  const s=sample('121-harbor-pivot-linked-filter');t.after(()=>s.close());
+  const catalog=doc=>doc.ast().workbook.advancedData;
+  const slicer=doc=>catalog(doc).pivotLinks.slicers[0];
+  const references=doc=>slicer(doc).references.map(r=>[r.sheetId,r.name]);
+  const [ports,shifts]=catalog(s).pivotTables;
+  sheetEdit(s,'insertPivotSlicer',{sheetId,pivotId:ports.id,field:0,cell:'D3',caption:'Location'});
+  const cachePart=slicer(s).partPath;
+  const command=(connected,part=cachePart)=>({kind:'sheet.setPivotConnections',sheetId:'workbook:sheet:3',
+    pivotId:shifts.id,connections:[{cachePart:part,connected}]});
+  const before=s.serialize();
+  assert.throws(()=>s.apply(command(true,'xl/unknown.xml')),/切片器连接/u);
+  assert.deepEqual(s.serialize(),before);
+  assert.deepEqual(s.apply(command(true)).changedParts,[cachePart]);
+  const both=[[2,'PortTotals'],[3,'ShiftTotals']];
+  roundTrip(s,doc=>assert.deepEqual(references(doc),both));
+  assert.ok(s.undo());assert.deepEqual(s.serialize(),before);
+  assert.ok(s.redo());assert.deepEqual(references(s),both);
+  assert.deepEqual(s.apply(command(false)).changedParts,[cachePart]);
+  roundTrip(s,doc=>assert.deepEqual(references(doc),[[2,'PortTotals']]));
+});
+
+test('Source contract: moving a sheet out of a named 3D reference updates dependents',t=>{
+  const s=open(createBlankXlsx());t.after(()=>s.close());
+  for(const name of ['East','Center','West'])s.apply({kind:'workbook.addSheet',name});
+  for(const i of [2,3,4])s.apply({kind:'sheet.setCell',sheet:'workbook:sheet:'+i,cell:'A1',value:10*i});
+  s.apply({kind:'workbook.upsertDefinedName',name:'Across',formula:'SUM(East:West!A1)'});
+  s.apply({kind:'sheet.setCell',sheet:first,cell:'A1',value:null,formula:{kind:'normal',text:'Across'}});
+  assert.equal(value(s,'A1',first),90);
+  assert.ok(s.apply({kind:'workbook.renameDefinedName',name:'Across',newName:'Regions'}).changed);
+  assert.ok(s.apply({kind:'workbook.moveSheet',sheetId:'workbook:sheet:3',position:3}).changed);
+  roundTrip(s,doc=>{
+    const cell=read(doc,{scope:'cell',sheetId:first,cell:'A1'}).cell;
+    assert.equal(cell.formula.text,'Regions');
+    assert.equal(cell.value,60);
+  });
 });

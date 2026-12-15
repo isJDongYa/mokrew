@@ -4,7 +4,8 @@ import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
-import { applyConditionalFormattingToCells } from '../spreadsheet/cellPresentation.js';
+import { cellAt } from './gridIndex.js';
+import { applyConditionalFormattingToCells, conditionalVisualPresentation, orderedVisualValues } from '../spreadsheet/cellPresentation.js';
 
 const decisions=new WeakMap();
 function conditionContext(ast,sheet) {
@@ -13,7 +14,7 @@ function conditionContext(ast,sheet) {
   let cached=sheets.get(sheet);
   if(cached) return cached;
   let calculation;
-  const rules=[...sheet.conditionalFormattingRules].sort((a,b)=>a.priority-b.priority);
+  const rules=sheet.conditionalFormattingRules.filter(rule=>rule.type).sort((a,b)=>a.priority-b.priority);
   const bounds=new Map(rules.map(rule=>[rule,rule.ranges.map(parseXlsxCellRangeReference)]));
   const covers=(rule,cell)=>bounds.get(rule).some(({start,end})=>
     cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column);
@@ -25,13 +26,27 @@ function conditionContext(ast,sheet) {
     const value=calculation.evaluateAt(sheet.id,cell.ref??cell.reference,translated);
     if (['boolean','number','text'].includes(value.kind)) return value.value;
   };
-  const lists=new Map();
+  // Always evaluate against AST scalars, including for shared strings,
+  // booleans and cells whose display text is already formatted.
+  const scalar=({content:v})=>v?.kind==='sharedString'?ast.sharedStrings[v.index]?.text:
+    v?.value?.text??v?.value??v?.code??v?.iso??null;
+  const cellValue=point=>scalar(cellAt(sheet.cells,point)??{});
+  const lists=new Map(), sorted=new Map();
   const values=rule=>{
-    if(!lists.has(rule)) lists.set(rule,sheet.cells.filter(c=>covers(rule,c)).map(({content:v})=>
-      v?.kind==='sharedString'?ast.sharedStrings[v.index]?.text:v?.value?.text??v?.value??v?.code??v?.iso??null));
+    if(!lists.has(rule)) lists.set(rule,sheet.cells.filter(c=>covers(rule,c)).map(scalar));
     return lists.get(rule);
   };
-  cached={rules,covers,formula,values,hasNumber:rules.some(rule=>rule.differentialStyle?.numberFormat)};
+  const match=(rule,cell,value)=>{
+    const evaluateFormula=expr=>formula(rule,cell,expr);
+    if(rule.visual){
+      if(!sorted.has(rule))sorted.set(rule,orderedVisualValues(values(rule)));
+      const activeVisual=conditionalVisualPresentation(rule.visual,value,sorted.get(rule),evaluateFormula);
+      return activeVisual && {...rule,activeVisual};
+    }
+    const group=['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type);
+    return evaluateXlsxConditionalFormatting(rule,value,{values:group?values(rule):[],evaluateFormula}) ? rule : undefined;
+  };
+  cached={rules,covers,formula,values,match,cellValue,hasNumber:rules.some(rule=>rule.differentialStyle?.numberFormat)};
   sheets.set(sheet,cached);
   return cached;
 }
@@ -42,9 +57,12 @@ export function conditionalMatches(ast,sheet,cell,value) {
   const matches=[];
   for(const rule of context.rules){
     if(!context.covers(rule,cell))continue;
-    const values=['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type)?context.values(rule):[];
-    if(!evaluateXlsxConditionalFormatting(rule,value,{values,evaluateFormula:expr=>context.formula(rule,cell,expr)}))continue;
-    matches.push(rule);
+    const matched=context.match(rule,cell,value);
+    if(!matched)continue;
+    // A second visual of the same kind still matches and can stop
+    // evaluation, but the higher-priority visual is the one displayed.
+    const shadowed=matched.activeVisual && matches.some(prior=>prior.activeVisual?.kind===matched.activeVisual.kind);
+    matches.push(shadowed ? rule : matched);
     if(rule.stopIfTrue)break;
   }
   return matches;
@@ -57,8 +75,7 @@ export function conditionalNumberCode(ast,sheet,cell,value){
   for(const rule of context.rules){
     const code=rule.differentialStyle?.numberFormat?.code;
     if (!code && !rule.stopIfTrue || !context.covers(rule,cell)) continue;
-    const values=['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type)?context.values(rule):[];
-    if (evaluateXlsxConditionalFormatting(rule,value,{values,evaluateFormula:expr=>context.formula(rule,cell,expr)})) return code;
+    if(context.match(rule,cell,value)) return code;
   }
 }
 
@@ -68,10 +85,9 @@ export function projectXlsxConditionalRows(ast, worksheet, rows) {
   if (!rules.length && !rows.some(row => row.cells.some(cell => cell.conditionalFormatting))) return rows;
   const projected = rows.map(row => ({ ...row, cells: row.cells.map(({ conditionalFormatting, ...cell }) => cell) }));
   const context=conditionContext(ast,worksheet);
-  applyConditionalFormattingToCells(projected,context.rules,context.formula,context.values);
+  applyConditionalFormattingToCells(projected,context.rules,context.formula,context.values,context.cellValue);
   if (context.hasNumber) for (const row of projected) for (const cell of row.cells) {
-    const raw = cell.rawValue ?? cell.value;
-    const scalar = ['number','date'].includes(cell.textKind) && Number.isFinite(Number(raw)) ? Number(raw) : raw;
+    const scalar = context.cellValue(cell);
     const code = conditionalNumberCode(ast,worksheet,cell,scalar);
     if (code && (typeof scalar==='string'||typeof scalar==='number')) {
       cell.value = evaluateXlsxNumberFormat(scalar,code,{dateSystem:ast.workbook.properties.dateSystem}).text;

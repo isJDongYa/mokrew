@@ -6,8 +6,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-import { parseXlsxAutoFilter, parseXlsxSortState, } from './filter.js';
-import { parseXlsxCellRangeReference } from './cellReference.js';
+import { parseXlsxAutoFilter, parseXlsxSortState, parseXlsxFilterRange } from './filter.js';
 
 export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
     const context = openWorksheet(entries, sheetId);
@@ -15,6 +14,10 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
     const tableFilters = new Map();
     const tables = context.model.tables;
     for (const edit of edits) {
+        if ('replacement' in edit) {
+            replaceAutoFilter(context,edit.replacement,sheetId);
+            continue;
+        }
         if (edit.tableId) {
             const table = tables.find(item=>item.id===edit.tableId);
             if (!table?.filter || table.filter.reference!==edit.reference) throw new Error('The table filter range changed');
@@ -32,8 +35,8 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
             continue;
         }
         let filter = directChild(root, namespaceUri, 'autoFilter');
-        const previousRange = filter && getOoxmlAttribute(filter, undefined, 'ref');
-        if (!previousRange || parseXlsxCellRangeReference(previousRange).reference !== edit.reference) {
+        const previousRange = filter && getOoxmlAttribute(filter, '', 'ref');
+        if (!previousRange || parseXlsxFilterRange(previousRange).reference !== edit.reference) {
             if (filter) root.children.splice(root.children.indexOf(filter), 1);
             filter = buildXlsxAutoFilterElement(root.name.prefix, namespaceUri, { reference: edit.reference });
             insertWorksheetElement(root, namespaceUri, filter);
@@ -58,7 +61,7 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
 
 function editFilterColumn(filter,namespaceUri,edit,sheetId) {
     const columns = childOoxmlElements(filter, namespaceUri, 'filterColumn');
-    const previous = columns.find(column => Number(getOoxmlAttribute(column, undefined, 'colId')) === edit.columnId);
+    const previous = columns.find(column => Number(getOoxmlAttribute(column, '', 'colId')) === edit.columnId);
     if (previous) {
         previous.children = edit.criteria ? [buildCriteriaElement(filter.name.prefix, namespaceUri, edit.criteria)] : [];
         if (!edit.criteria && previous.attributes.every(({ name }) => name.localName === 'colId')) {
@@ -69,7 +72,7 @@ function editFilterColumn(filter,namespaceUri,edit,sheetId) {
             reference: edit.reference, columns: [{ columnId: edit.columnId, criteria: edit.criteria }],
         }).children[0];
         const following = childOoxmlElements(filter).find(child => child.name.localName !== 'filterColumn'
-            || Number(getOoxmlAttribute(child, undefined, 'colId')) > edit.columnId);
+            || Number(getOoxmlAttribute(child, '', 'colId')) > edit.columnId);
         filter.children.splice(following ? filter.children.indexOf(following) : filter.children.length, 0, inserted);
     }
     parseXlsxAutoFilter(filter,namespaceUri,`${sheetId}:auto-filter`);
@@ -79,6 +82,8 @@ export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
     const {namespaceUri,model} = openWorksheet(entries,sheetId);
     const table = model.tables.find(item=>item.id===tableId);
     if (!table?.filter || table.filter.reference!==sortState.reference) throw new Error('The table sort range changed');
+    if (table.sortState?.richConditions?.length || table.filter.sortState?.richConditions?.length)
+        throw new Error('XLSX cannot overwrite a rich table sort with ordinary keys');
     const document = readXlsxPartTree(entries,table.partPath);
     const root = document.children.find(node=>node.kind==='element');
     const filter = directChild(root,namespaceUri,'autoFilter');
@@ -96,25 +101,33 @@ export function applyXlsxSetAutoFilterEdit(entries, edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const context = openWorksheet(entries, edit.sheetId);
+    replaceAutoFilter(context,edit.filter,edit.sheetId);
+    return finishWorksheet(entries, context);
+}
+function replaceAutoFilter(context,filter,sheetId) {
+    if (context.model.autoFilter?.columns.some(column=>column.criteria?.kind==='rich')
+        || context.model.autoFilter?.sortState?.richConditions?.length)
+        throw new Error('XLSX cannot overwrite a rich autoFilter with ordinary criteria');
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'autoFilter');
     if (existing)
         context.root.children.splice(context.root.children.indexOf(existing), 1);
-    if (edit.filter !== null) {
-        if (!edit.filter || typeof edit.filter !== 'object')
+    if (filter !== null) {
+        if (!filter || typeof filter !== 'object')
             throw new TypeError('XLSX autoFilter edit must be an object or null');
         const extension = existing ? directChild(existing, context.namespaceUri, 'extLst') : undefined;
         const existingSort = existing ? directChild(existing, context.namespaceUri, 'sortState') : undefined;
         const sortExtension = existingSort ? directChild(existingSort, context.namespaceUri, 'extLst') : undefined;
-        const element = buildXlsxAutoFilterElement(context.root.name.prefix, context.namespaceUri, edit.filter, extension, sortExtension);
-        parseXlsxAutoFilter(element, context.namespaceUri, `${edit.sheetId}:auto-filter`);
+        const element = buildXlsxAutoFilterElement(context.root.name.prefix, context.namespaceUri, filter, extension, sortExtension);
+        parseXlsxAutoFilter(element, context.namespaceUri, `${sheetId}:auto-filter`);
         insertWorksheetElement(context.root, context.namespaceUri, element);
     }
-    return finishWorksheet(entries, context);
 }
 export function applyXlsxSetSortStateEdit(entries, edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
     const context = openWorksheet(entries, edit.sheetId);
+    if (context.model.sortState?.richConditions?.length || context.model.autoFilter?.sortState?.richConditions?.length)
+        throw new Error('XLSX cannot overwrite a rich sort with ordinary keys');
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'sortState');
     if (existing)
         context.root.children.splice(context.root.children.indexOf(existing), 1);
@@ -129,6 +142,8 @@ export function applyXlsxSetSortStateEdit(entries, edit) {
     return finishWorksheet(entries, context);
 }
 export function buildXlsxAutoFilterElement(prefix, namespaceUri, edit, extension, sortExtension) {
+    if (typeof edit.reference!=='string' || !edit.reference.trim())
+        throw new TypeError('XLSX autoFilter requires a reference');
     const element = ooxmlElement(ooxmlName(prefix, 'autoFilter', namespaceUri));
     setOptional(element, 'ref', edit.reference);
     element.children = (edit.columns ?? []).map((column) => {
@@ -167,18 +182,24 @@ export function buildXlsxSortStateElement(prefix, namespaceUri, edit, extension)
         element.children.push(extension);
     return element;
 }
+// A missing old val is unknown. A new empty string or zero is an actual
+// comparison and must be serialized, even when the caller passes numeric 0.
+function criterionValue(value) {
+    if (typeof value==='string' || Number.isFinite(value)) return String(value);
+    throw new TypeError('XLSX filter requires an explicit comparison value');
+}
 function buildCriteriaElement(prefix, namespaceUri, criteria) {
     switch (criteria.kind) {
         case 'values': {
             const element = ooxmlElement(ooxmlName(prefix, 'filters', namespaceUri));
             setOptional(element, 'blank', criteria.blank);
             setOptional(element, 'calendarType', criteria.calendarType);
-            element.children = criteria.values.map((value) => {
+            element.children = (criteria.values ?? []).map((value) => {
                 const filter = ooxmlElement(ooxmlName(prefix, 'filter', namespaceUri));
-                setOptional(filter, 'val', value);
+                setOptional(filter, 'val', criterionValue(value));
                 return filter;
             });
-            element.children.push(...criteria.dateGroups.map((group) => {
+            element.children.push(...(criteria.dateGroups ?? []).map((group) => {
                 const date = ooxmlElement(ooxmlName(prefix, 'dateGroupItem', namespaceUri));
                 setOptional(date, 'year', group.year);
                 setOptional(date, 'month', group.month);
@@ -197,7 +218,7 @@ function buildCriteriaElement(prefix, namespaceUri, criteria) {
             element.children = criteria.conditions.map((condition) => {
                 const child = ooxmlElement(ooxmlName(prefix, 'customFilter', namespaceUri));
                 setOptional(child, 'operator', condition.operator);
-                setOptional(child, 'val', condition.value);
+                setOptional(child, 'val', criterionValue(condition.value));
                 return child;
             });
             return element;
@@ -232,6 +253,7 @@ function buildCriteriaElement(prefix, namespaceUri, criteria) {
             return element;
         }
     }
+    throw new TypeError('Unsupported XLSX filter condition');
 }
 function setOptional(element, name, value) {
     if (value === undefined)

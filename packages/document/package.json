@@ -75,6 +75,10 @@
       "types": "./src/xlsx/formula-language.ts",
       "default": "./dist/xlsx/formula-language.js"
     },
+    "./xlsx/validation-list": {
+      "types": "./src/xlsx/validation-list.ts",
+      "default": "./dist/xlsx/validation-list.js"
+    },
     "./xlsx/date-serial": {
       "types": "./src/xlsx/date-serial.ts",
       "default": "./dist/xlsx/date-serial.js"

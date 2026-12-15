@@ -13,6 +13,7 @@ import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
 import { WorkbookPresence } from './sheet-presence.js';
 import { randomUUID } from 'node:crypto';
+import { compileWorksheetOutput } from './xlsx-output.js';
 import { WorkbookRequests } from './xlsx-requests.js';
 import { readWorkbookAst } from './xlsx-read.js';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
@@ -735,6 +736,10 @@ export class Documents {
       const cancel=signal ?? new AbortController().signal;
       return this.previewPdfOffice(entry,officeConversion,request.pages,this.context(request,cancel));
     }
+    if (request.view === 'worksheet-output') {
+      const content=await this.worksheetOutput(id,request,signal??new AbortController().signal);
+      return {document:this.view(entry),content};
+    }
     if (request.view === 'sheet-copy-package') throw new Error('请使用工作表复制命令。');
     if (Object.values(officeSourceVersionViews).some(view => view === request.view)) {
       if (request.view !== officeSourceVersionViews[entry.format]) throw new Error('当前文档格式没有可读取的来源版本');
@@ -1193,9 +1198,16 @@ export class Documents {
   }
 
   private async copyWorkbookSheet(destination: DocumentEntry, command: Fields, group:Fields[]=[]): Promise<Fields> {
+    if(command.sourceId===destination.id)throw new Error('请选择当前会话内的另一个 Excel 工作簿。');
+    return this.worksheetImport(destination,command,group);
+  }
+
+  // Both ordinary cross-book edits and new output books resolve all content
+  // from an authorized, revision-checked session. Never accept a transfer from a caller.
+  private async worksheetImport(destination: DocumentEntry, command: Fields, group:Fields[]): Promise<Fields> {
     const source = this.get(string(command.sourceId,'来源工作簿 ID'));
     const sheet = string(command.sheetId,'来源工作表 ID');
-    if (source.id===destination.id || source.format!=='xlsx' || destination.format!=='xlsx' || source.workspaceId!==destination.workspaceId
+    if (source.format!=='xlsx' || destination.format!=='xlsx' || source.workspaceId!==destination.workspaceId
         || source.sessionId!==destination.sessionId || source.homeWorkspaceId!==destination.homeWorkspaceId) {
       throw new Error('请选择当前会话内的另一个 Excel 工作簿。');
     }
@@ -1210,6 +1222,37 @@ export class Documents {
       ...(typeof command.name==='string' ? { name:command.name } : {}),
       ...(command.position!==undefined ? { position:command.position } : {}),
       ...(command.state!==undefined ? { state:command.state } : {}) };
+  }
+
+  async worksheetOutput(id:string,request:Fields,signal:AbortSignal,path?:string){
+    const entry=this.get(id);
+    if(entry.format!=='xlsx'||!Array.isArray(request.sheets)||!request.sheets.length||
+       (path!==undefined&&extname(path).toLowerCase()!=='.xlsx'))throw new Error('请指定要导出的工作表和 XLSX 文件。');
+    const sheets=request.sheets.map((row,index)=>{
+      const item=record(row,'工作表');
+      return {sourceId:string(item.sourceId,'来源工作簿 ID'),sourceRevision:item.sourceRevision,
+        sheetId:string(item.sheetId,'来源工作表 ID'),name:string(item.name,'目标工作表名'),state:'visible',position:index+1};
+    });
+    if(new Set(sheets.map(s=>JSON.stringify([s.sourceId,s.sheetId]))).size!==sheets.length)
+      throw new Error('请勿重复指定同一工作表。');
+    signal.throwIfAborted();
+    if(entry.revision!==request.revision)throw new Error('来源工作簿已更改，请重新预览。');
+    const engine=await this.engine(entry);
+    const blank=this.createXlsx?.()?.createBlankXlsx();
+    if(!blank)throw new Error('工作簿引擎不可用。');
+    const imports:Fields[]=[];
+    for(const source of sheets){
+      signal.throwIfAborted();
+      const group=sheets.filter(other=>other.sourceId===source.sourceId);
+      try{imports.push(await this.worksheetImport(entry,source,group))}
+      catch(error){throw new Error(source.name+' · '+(error instanceof Error?error.message:String(error)))}
+    }
+    const {bytes,names}=await compileWorksheetOutput(engine,blank,imports,signal);
+    signal.throwIfAborted();
+    if(this.get(id).revision!==entry.revision||sheets.some(s=>this.get(s.sourceId).revision!==s.sourceRevision))
+      throw new Error('来源工作簿已更改，请重新预览。');
+    if(path!==undefined)this.files.atomicWriteNew(path,Buffer.from(bytes),0o644);
+    return {sheets:names,size:bytes.byteLength};
   }
 
   async serialized(id: string): Promise<Buffer> {
@@ -1811,6 +1854,11 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if(args.copy==='xlsx-worksheets'){
+      if(args.password!==undefined)throw new Error('整表副本不支持同时设置文件密码。');
+      const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
+      return owner.worksheetOutput(id,args,signal,target);
+    }
     if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-conformance'
       || args.copy === 'xlsx-backup' || args.copy === 'pptx-backup') {
       if (args.path === undefined) throw new Error('请先选择保存副本的位置');

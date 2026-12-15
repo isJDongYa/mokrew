@@ -17,6 +17,7 @@ import { button, cursor, element, icon, input, updateIconButton, type MenuAction
 import { invoke } from './panels.js';
 import { openPathPicker } from './path-picker.js';
 import { workbookTools } from './sheet-local-data.js';
+import { sheetWpsCopy } from './sheet-wps-copy.js';
 import { sheetCompressCopy } from './sheet-compress-copy.js';
 import { openSheetPreferences } from './sheet-preferences.js';
 import { chooseWorkbook, newWorkbook, showSheetFiles, type SheetTabAction } from './sheet-file-menu.js';
@@ -910,7 +911,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       let restoredSheet: SheetViewAnchor | undefined;
       if (movedSheetCursor && data.direction === 'undo') restoredSheet = sheetHistory.get(previousCursor)?.before;
       if (movedSheetCursor && data.direction === 'redo') restoredSheet = sheetHistory.get(update.cursor)?.after;
-      if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt'].includes(text(mutation.kind))){
+      if(movedSheetCursor&&['sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addCamera'].includes(text(mutation.kind))){
         const previous=list(sheets().find(item=>item.id===mutation.sheetId)?.drawings).map(item=>text(item.id));
         sheetDrawingRestore={sheet:text(mutation.sheetId),id:'',previous};
       }
@@ -1666,6 +1667,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         run: () => app.popups.menu(anchor, [
           { label: local(['本机备份', 'Local backups']), icon: 'archive-restore', run: () => sheetFileAction('versions') },
         ]),
+      }, {
+        ...sheetWpsCopy(tools, async fields => (await get(fields, request?.signal)).content),
+        icon: 'copy',
       }, {
         ...sheetCompressCopy(tools, async fields => (await get(fields, request?.signal)).content),
         icon: 'archive',
@@ -2426,6 +2430,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     localData:{scope,counts:()=>obj(obj(snapshot.workbook).sources),file:readOfficeFile,current:()=>document,locate:(sheet,ref)=>sheetView?.locate(sheet,ref),authorized:new Map()},
     sheetAttachment:downloadSheetAttachment,
     sheetCamera:addSheetCamera,
+    placeSheetCamera:(selection,control)=>sheetView?.beginCameraPlacement(selection,control,(target,reference)=>{
+      const names=new Set(list(sheets().find(item=>item.id===target.sheet)?.drawings).map(item=>text(item.name).toLowerCase()));
+      const prefix=local(['图片 ','Picture ']);
+      let number=1;
+      while(names.has((prefix+number).toLowerCase())) number++;
+      return addSheetCamera(target,reference,prefix+number);
+    }),
     sheetMerge:openSheetMerge,
     async sheetData(kind,fields) {
       commitInput();
@@ -2722,7 +2733,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function showSheetAnnotations(anchor: HTMLElement, mode: SheetReviewRequest, target: Pick<SheetSelection, 'sheet' | 'cell'> | undefined = sheetTarget): void {
     if (document?.format !== 'xlsx' || !target) return;
-    openSheetReview(app, anchor.getBoundingClientRect(), target, mode, {
+    const active = mode==='newNote' ? documentRoot.querySelector<HTMLElement>(
+      '.worksheet-grid:not([hidden]) td.worksheet-active-cell[data-cell="'+CSS.escape(target.cell)+'"]') : undefined;
+    const rect=active?.getBoundingClientRect();
+    openSheetReview(app, rect?.width ? rect : anchor.getBoundingClientRect(), target, mode, {
       sheets, editable: () => document?.mode === 'edit',
       author: () => {
         const displayName = readWordFieldProfile().name?.slice(0, 255) || 'mokrew';
@@ -4728,7 +4742,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   }
 
-  async function addSheetCamera(selection:SheetSelection,source:string,name:string):Promise<void> {
+  async function addSheetCamera(selection:Pick<SheetSelection,'sheet'|'row'|'column'>,source:string,name:string):Promise<void> {
     if (document?.format!=='xlsx' || !request?.signal) return;
     commitInput();
     await pendingMutation;
@@ -8415,7 +8429,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           auditFormula,
           initial: savedIndex === null ? number(list(obj(snapshot.workbook).views)[0]?.activeTab) || 0 : Number(savedIndex),
           statusTools: sheetStatusTools, ...(editable && !finalized ? { numberFormat: editSheetCellFormat } : {}),
-          editable: editable && !finalized, signal: controller.signal,
+          editable: editable && !finalized, signal: controller.signal, finalized,
+          ...(editable && finalized ? {resumeEditing:()=>tools.dispatch({kind:'workbook.setFinal',final:false})} : {}),
           storage: savedSheet, select: index => {
             if (sheet !== index) sheetNavigationVersion++;
             sheet = index;
@@ -8485,13 +8500,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(editable ? { resizeTable:(sheetId,tableId,range)=>tools.dispatch({kind:'sheet.manageStructuredTable',action:'resize',sheetId,tableId,range}) } : {}),
           tabCommands,
           ...(editable ? { sheetTools: (anchor, item) => {
-            if (!tabCommands) {
-              if (item) app.popups.menu(anchor,[
-                {label:local(['工作簿结构受保护','Workbook structure is protected']),disabled:true,run:()=>{}},
-                {label:local(['复制到其他工作簿','Copy to another workbook']),icon:'files',disabled:true,run:()=>{}},
-              ]);
-              return;
-            }
+            if (!item && !tabCommands) return;
             if (!item) {
               const names = new Set(sheets().map(sheet=>text(sheet.name).toLocaleLowerCase()));
               let index = names.size + 1;
@@ -8503,8 +8512,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const order = sheets();
             const position = order.findIndex(entry=>entry.id===item.id);
             const lastVisible = order.filter(entry=>entry.state !== 'hidden' && entry.state !== 'veryHidden').length <= 1;
-            const move = (next: number) => app.act(() => tabCommands.move(item.id,next));
-            app.popups.menu(anchor, [
+            const move = (next: number) => app.act(() => tabCommands?.move(item.id,next));
+            const actions:MenuAction[] = [
               { label:local(['新建工作表','New worksheet']),icon:'plus',run:()=>app.form(anchor,[
                 {id:'name',label:local(['工作表名','Sheet name']),value:duplicateName('Sheet'+(order.length+1)),selectText:true},
               ],values=>tools.dispatch({kind:'workbook.addSheet',name:values.name})) },
@@ -8522,7 +8531,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               { label: local(['清除标签颜色','Clear tab color']), icon:'eraser', disabled:!item.tabColorRgb,
                 run:()=>command({command:{kind:'sheet.setTabColor',sheetId:item.id,rgb:null}}) },
               { label: app.tr('rename'), icon: 'pencil', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: item.name }],
-                values => tabCommands.rename(item.id,values.name ?? '')) },
+                values => tabCommands?.rename(item.id,values.name ?? '')) },
               { label: local(['复制工作表', 'Duplicate sheet']), icon: 'copy', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: duplicateName(item.name) }],
                 values => tools.dispatch({ kind: 'workbook.copySheet', sheetId: item.id, name: values.name })) },
               { label: local(['复制到其他工作簿', 'Copy to another workbook']), icon: 'files', run: () => copySheetToWorkbook(item.id,anchor) },
@@ -8530,7 +8539,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                 disabled: lastVisible,
                 run: () => command({ command: { kind: 'workbook.setSheetState', sheetId: item.id, state: 'hidden' } }) },
               { label: local(['删除工作表', 'Delete sheet']), icon: 'trash-2', danger: true, disabled: lastVisible, run: () => command({ command: { kind: 'workbook.deleteSheet', sheetId: item.id } }) },
-            ], { caption:lastVisible ? local(['至少保留一张可见工作表','Keep at least one worksheet visible']) : undefined });
+            ];
+            if (!tabCommands) {
+              const reason=finalized ? local(['工作簿已定稿','Workbook marked as final'])
+                : local(['工作簿结构受保护','Workbook structure is protected']);
+              const locked = actions.map(action=>action.icon==='type' ? action : {...action,disabled:true,children:undefined});
+              app.popups.menu(anchor,[{label:reason,disabled:true,run:()=>{}},...locked]);
+              return;
+            }
+            app.popups.menu(anchor,actions,{ caption:lastVisible ? local(['至少保留一张可见工作表','Keep at least one worksheet visible']) : undefined });
           } } : {}),
         });
         if (restoreSelection) sheetView.restoreSelection(restoreSelection);

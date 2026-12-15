@@ -1,12 +1,15 @@
+import {pivotRisks,type PivotWorkbook} from './pivotCompatibility.js';
 import {analyzeWpsFormula,wpsProfile} from '../spreadsheet/wpsCompatibility.js';
 import {cellAt} from './gridIndex.js';
 import {parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {calculateXlsxModel,formulaText} from '../spreadsheet/formulaCalculation.js';
 
 type FormulaCell={reference:string;row:number;column:number;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;
-  metadata?:unknown;content?:{kind:string;value?:unknown;index?:number}};
-type Workbook={workbook:{definedNames:readonly {name:string;formula?:string}[];calculation?:{mode?:string}};
+  metadata?:{richValue?:{type?:string;localImage?:{partPath:string;contentType:string;alt?:string}}};
+  content?:{kind:string;code?:string;value?:unknown;index?:number}};
+type Workbook={workbook:PivotWorkbook&{definedNames:readonly {name:string;formula?:string}[];calculation?:{mode?:string}};
   sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{cells:readonly FormulaCell[];opaqueSource?:unknown;
+    reviewConversations?:readonly {reference?:string;messages:readonly {personId:string}[]}[];
     protection?:{sheet?:boolean};cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{hidden?:boolean}}}>}>};
 type Query={scope:string;offset?:number;limit?:number;scanLimit?:number;sheetId?:string};
 type BranchCheck={sheetId:string;cell:string;source:string;replacement:string};
@@ -28,6 +31,15 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
       const cell=sheet.cells[i]!;
       scanned++;
       const f=cell.formula;
+      const rich=cell.metadata?.richValue;
+      if (rich?.type==='_localImage') {
+        const native=rich.localImage;
+        const canReplace=!!native && !f && !cell.formulaMembership && !manual && !sheet.protection?.sheet &&
+          cell.content?.code==='#VALUE!' && ['image/png','image/jpeg','image/gif'].includes(native.contentType);
+        items.push({sheetId:id,cell:cell.reference,issues:[{name:'_localImage',risk:'cell-image-loss',severity:'critical'}],
+          imageAction:canReplace?'convert-to-dispimg':'preserve-original'});
+        continue;
+      }
       if(!f){
         const content=cell.content;
         const text=content?.kind==='sharedString'?ast.sharedStrings[content.index!]?.text:
@@ -53,6 +65,27 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
         ...(editable&&info.proposal?{proposal:info.proposal}:{})});
     }
     start+=sheet.cells.length;
+    // A comment can be anchored to an empty cell with no <c>. Give each
+    // conversation its own position in the scan, including across page breaks.
+    const threads=sheet.reviewConversations??[];
+    for(let i=Math.max(0,offset-start);i<threads.length;i++){
+      signal?.throwIfAborted();
+      if(scanned>=scanLimit||items.length>=limit)
+        return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
+      const thread=threads[i]!;
+      scanned++;
+      items.push({sheetId:id,cell:thread.reference??'',kind:'threadedComment',messages:thread.messages.length,
+        issues:[{risk:'thread-loss',reason:'wps-threaded-comments'}]});
+    }
+    start+=threads.length;
+  }
+  for(const issue of pivotRisks(ast.workbook,sheetId,signal)){
+    if(start<offset){start++;continue;}
+    if(scanned>=scanLimit||items.length>=limit)
+      return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start,truncated:true,continuation:'cell-index'};
+    items.push(issue);
+    scanned++;
+    start++;
   }
   return {scope,profile:wpsProfile,offset,items,scanned,incomplete,truncated:false};
 }
@@ -63,7 +96,12 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
   const commands:{kind:'sheet.setCell';sheet:string;cell:string;value:null;formula:{kind:'normal';text:string}}[]=[];
   let offset=0,total=0,blocked=0,scanned=0,incomplete=false;
   const branches:BranchCheck[]=[];
-  let readsFormula=false;
+  const images:{sheetId:string;cell:string}[]=[];
+  let readsFormula=false,threadCount=0,messageCount=0;
+  const affected=new Set<string>(),slicers=new Set<string>(),charts=new Set<string>();
+  const pivotExamples:{sheetId:string;cell:string;field:string}[]=[];
+  let timelineCount=0;
+  const threadExamples:{sheetId:string;cell:string}[]=[];
   const examples:{sheetId:string;cell:string;risks:string[]}[]=[];
   do {
     const checks:BranchCheck[]=[];
@@ -76,7 +114,23 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
       const risks=entry.issues.map(issue=>issue.risk);
       readsFormula ||= risks.includes('formula-spelling') || !!('unparsed' in entry && entry.unparsed);
       if(examples.length<32)examples.push({sheetId:entry.sheetId,cell:entry.cell,risks});
-      if('proposal' in entry&&entry.proposal && commands.length<1000){
+      if ('reports' in entry && entry.kind==='pivotTimeline'){
+        blocked++;
+        timelineCount++;
+        for(const report of entry.reports)affected.add(report.id);
+        for(const part of entry.slicers)slicers.add(part);
+        for(const part of entry.charts)charts.add(part);
+        if(pivotExamples.length<12)pivotExamples.push({sheetId:entry.sheetId,cell:entry.cell,field:entry.field});
+      } else if (entry.kind==='threadedComment' && typeof entry.messages==='number') {
+        blocked++;
+        threadCount++;
+        messageCount+=entry.messages;
+        if(threadExamples.length<12)threadExamples.push({sheetId:entry.sheetId,cell:entry.cell});
+      } else if ('imageAction' in entry) {
+        if (entry.imageAction==='convert-to-dispimg' && images.length+commands.length<1000)
+          images.push({sheetId:entry.sheetId,cell:entry.cell});
+        else blocked++;
+      } else if('proposal' in entry&&entry.proposal && commands.length<1000){
         planned.add(entry.sheetId+'!'+entry.cell);
         commands.push({kind:'sheet.setCell',sheet:entry.sheetId,cell:entry.cell,value:null,formula:{kind:'normal',text:entry.proposal}});
       }else if(risks.includes('formula-loss'))blocked++;
@@ -84,7 +138,16 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
     for(const c of checks)if(planned.has(c.sheetId+'!'+c.cell))branches.push(c);
     offset=page.nextOffset??-1;
   } while(offset>=0);
-  return {commands,branches,report:{profile:wpsProfile,total,scanned,blocked,incomplete,readsFormula,examples}};
+  const authors=new Set<string>();
+  if(threadCount)for(const sheet of ast.worksheets.values())for(const thread of sheet.reviewConversations??[]){
+    signal?.throwIfAborted();
+    for(const message of thread.messages)authors.add(message.personId.toUpperCase());
+  }
+  return {commands,images,branches,report:{profile:wpsProfile,total,scanned,blocked,incomplete,readsFormula,examples,
+    ...(timelineCount>0 && {pivotLoss:{timelineCaches:timelineCount,reports:affected.size,
+      slicers:slicers.size,charts:charts.size,examples:pivotExamples}}),
+    ...(threadCount>0 && {threadLoss:{threads:threadCount,messages:messageCount,authors:authors.size,examples:threadExamples}}),
+    ...(images.length && {cellImages:images.length})}};
 }
 
 type Scalar={kind:string;value?:unknown;code?:string};
@@ -122,5 +185,23 @@ export function checkWpsBranches(ast:Workbook,branches:BranchCheck[],options:{si
     throw Object.assign(new Error('兼容副本的 '+sheetId+'!'+cell+' 条件分支无法确认等价，已保留原式。'),{
       code:'XLSX_WPS_UNSAFE_COPY',sheetId,cell,reason,scope:'conditional-branch',
     });
+  }
+}
+
+// The fallback of a native rich value can be an error whereas DISPIMG is
+// text in expressions. Decline a copy that changes a dependent formula.
+export function checkWpsImageDependencies(original:Workbook, variant:Workbook,
+    images:readonly {sheetId:string;cell:string}[],options:{signal?:AbortSignal}) {
+  const references=images.map(({sheetId,cell})=>[sheetId,cell]);
+  const changed=new Set(references.map(([id,cell])=>id+'!'+cell));
+  const evaluate=(book:Workbook)=>calculateXlsxModel(book.workbook,book.worksheets,book.sharedStrings,
+    {...options,references,snapshot:true,preserveUnavailable:true,skipDataTables:false});
+  const before=evaluate(original),after=evaluate(variant);
+  for (const key of new Set([...before.targets,...after.targets])) {
+    if (changed.has(key))continue;
+    if (before.unavailableDetails.has(key) || after.unavailableDetails.has(key) ||
+        !sameCopyResult(before.results.get(key),after.results.get(key))) {
+      throw Object.assign(new Error('图片转换会影响引用该单元格的公式'),{code:'XLSX_WPS_UNSAFE_COPY',dependency:key});
+    }
   }
 }

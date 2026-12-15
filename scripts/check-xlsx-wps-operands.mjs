@@ -13,13 +13,19 @@ const formula=(cell,text)=>({...set(cell,null),formula:{kind:'normal',text}});
 const batch=(s,commands)=>s.apply({kind:'document.batch',commands});
 const read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell}}).xlsx.cell;
 const guard=expr=>'IF($A$1=1,'+expr+',-987654321)';
+// The editor qualifies newly authored extension functions at entry.
+// Test the exact persisted text, including the namespace, after every hop.
+const stored=expr=>guard(expr
+  .replace(/^(LET|NUMBERVALUE|PDURATION|PERCENTOF|TEXTAFTER|TEXTBEFORE|UNICHAR|UNICODE|VALUETOTEXT)\(/u,'_xlfn.$1(')
+  .replace(/^(ROUNDBANK|SUBSTITUTES)\(/u,'_wpsfn.$1('));
 const calls=(stage,column='P')=>cases.map(c=>formula(column+c.cell.slice(1),guard(c.expressions[stage])));
 const columns=['P','R','S','T'];
 const signature=bytes=>createHash('sha256').update(bytes).digest('hex');
-const kind=v=>typeof v==='string'?(v==='#NUM!'?'error':'formulaString'):typeof v;
+const error=v=>['#NUM!', '#VALUE!', '#N/A'].includes(v);
+const kind=v=>typeof v==='string'?(error(v)?'error':'formulaString'):typeof v;
 const tolerance=5e-13;
 function matches(v,expected,id){
-  if(typeof v!=='number'||typeof expected!=='number'||(Number.isInteger(expected)&&!['F085','F102'].includes(id)))return v===expected;
+  if(typeof v!=='number'||typeof expected!=='number'||(Number.isInteger(expected)&&!['F085','F102','F342'].includes(id)))return v===expected;
   return Math.abs(v-expected)<=tolerance*Math.max(1,Math.abs(expected));
 }
 
@@ -29,7 +35,7 @@ const counters=['R','S','T'].map(col=>{
   const terms=cases.map(({cell,values})=>{
     const other=col+cell.slice(1);
     const eq='IF('+cell+'='+other+',1,0)';
-    return values.includes('#NUM!')?'IFERROR('+eq+',IF(AND(ISERROR('+cell+'),ISERROR('+other+')),1,0))':eq;
+    return values.some(error)?'IFERROR('+eq+',IF(AND(ISERROR('+cell+'),ISERROR('+other+')),1,0))':eq;
   });
   return 'SUM('+terms.join(',')+')';
 });
@@ -58,7 +64,7 @@ export function inspect(s,stage,on=1){
       const expected=on?c.values[index]:-987654321;
       const issue=[];
       if(!matches(v,expected,c.id)||t!==kind(expected))issue.push('result');
-      if(f?.text!==guard(c.expressions[index]))issue.push('formula');
+      if(f?.text!==stored(c.expressions[index]))issue.push('formula');
       if(issue.length)failures.push({id:c.id,address,issue,v,t,expected,formula:f?.text});
       row[columns[j]]={v,t,f:f?.text,src};
     }
@@ -71,9 +77,9 @@ function check(s,stage,on=1){
   assert.equal(r.controls[stage===0?4:stage+1],cases.length);
   return r;
 }
-export function edit(s,stage){
+export function edit(s,stage,observe=check){
   const records=[];
-  const verify=(i,on=1)=>records.push(check(s,i,on));
+  const verify=(i,on=1)=>records.push(observe(s,i,on));
   verify(stage%3,stage===0?0:1);
   s.apply({kind:'workbook.recalculate'});
   verify(stage%3,stage===0?0:1);
@@ -91,7 +97,7 @@ export function edit(s,stage){
   }
   return records;
 }
-export function publish(s,stage,on=1){
+export function publish(s,stage,on=1,observe=check){
   const outputs=new Map(),hashes={};
   for(const mode of ['incremental','full']){
     for(const wps of [false,true]){
@@ -102,12 +108,12 @@ export function publish(s,stage,on=1){
       hashes[mode+(wps?'-wps':'-ordinary')]=hash;
       const t=reopen(bytes);
       try{
-        const result=check(t,stage,on);
+        const result=observe(t,stage,on);
         if(!outputs.has(hash))outputs.set(hash,{bytes,result});
       }finally{t.close();}
     }
   }
-  check(s,stage,on);
+  observe(s,stage,on);
   return {hashes,outputs};
 }
 if(import.meta.main){

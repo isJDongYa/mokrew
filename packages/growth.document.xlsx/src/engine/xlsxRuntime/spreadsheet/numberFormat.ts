@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/numberFormat.mjs
-import { xlsxSerialToDateTime } from './dateSerial.js';
+import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
 
 export const XLSX_BUILTIN_NUMBER_FORMATS = Object.freeze(new Map([
     [0, 'General'], [1, '0'], [2, '0.00'], [3, '#,##0'], [4, '#,##0.00'],
@@ -55,13 +55,19 @@ export function formatXlsxNumber(value, formatCode = 'General', options = {}) {
     return evaluateXlsxNumberFormat(value, formatCode, options).text;
 }
 
+// A short m following hours or preceding seconds is a minute, even when
+// quoted labels or escaped separators intervene between the fields.
+function minuteField(fields, index) {
+    return fields[index].width <= 2 && (fields[index - 1]?.symbol === 'h' || fields[index + 1]?.symbol === 's');
+}
+
 export function xlsxTemporalFormatKind(formatCode, sectionIndex) {
     const model = typeof formatCode === 'string' ? parseXlsxNumberFormat(formatCode) : formatCode;
     const tokens = model.sections[sectionIndex]?.tokens ?? [];
     if (tokens.some(token => token.kind === 'elapsedTime')) return 'elapsed';
     const fields = tokens.filter(token => token.kind === 'dateTime');
     if (fields.some(({symbol}, index) => symbol === 'd' || symbol === 'y'
-        || symbol === 'm' && fields[index-1]?.symbol !== 'h' && fields[index+1]?.symbol !== 's')) return 'calendar';
+        || symbol === 'm' && !minuteField(fields, index))) return 'calendar';
     return 'time';
 }
 
@@ -69,34 +75,29 @@ export function evaluateXlsxNumberFormat(value, formatCode = 'General', options 
     const format = typeof formatCode === 'string' ? parseXlsxNumberFormat(formatCode) : formatCode;
     if (!format || format.kind !== 'numberFormat' || !Array.isArray(format.sections))
         throw new TypeError('XLSX number format evaluation requires a format string or AST');
-    const sections = format.sections.map(({ source }) => source);
+    const { sections } = format;
+    const last = sections.at(-1);
+    const textIndex = last?.kind === 'text' ? last.index : 3;
     if (typeof value === 'string') {
-        const sectionIndex = format.sections.length === 1 && format.sections[0].tokens.some(token => token.kind === 'text') ? 0 : 3;
-        const model = format.sections[sectionIndex];
-        return formatEvaluation(model ? formatTextSection(value, model.tokens) : value, sectionIndex, model ?? { kind: 'text' });
+        const model = sections[textIndex];
+        return formatEvaluation(model ? formatTextSection(value, model.tokens) : value, textIndex, model ?? { kind: 'text' });
     }
     if (typeof value !== 'number' || !Number.isFinite(value))
-        return formatEvaluation(String(value ?? ''), 0, format.sections[0] ?? { kind: 'literal' });
-    const selection = selectSection(value, sections);
-    const sectionModel = format.sections[selection.index] ?? format.sections[0] ?? { kind: 'literal' };
-    const visibleSection = displaySection(selection.section);
-    const scaledSection = removeScalingCommas(visibleSection);
-    const section = stripMetadata(scaledSection.section);
-    const number = selection.absolute ? Math.abs(value) : value;
-    if (!section || /^general$/iu.test(section.trim()))
-        return formatEvaluation(section ? generalNumber(number) : '', selection.index, sectionModel);
-    if (isDateTimeFormat(section))
-        return formatEvaluation(formatDateTime(number, section, options.dateSystem ?? '1900', sectionModel.locale?.localeId), selection.index, sectionModel);
-    const percentCount = countUnescaped(section, '%');
-    const scaled = number * (100 ** percentCount) / (1000 ** scaledSection.count);
+        return formatEvaluation(String(value ?? ''), 0, sections[0] ?? { kind: 'literal' });
+
+    const { section, absolute } = selectSection(value, sections, textIndex);
+    const number = absolute ? Math.abs(value) : value;
+    const separators = numberSeparators(options.locale);
     let text;
-    if (/[0#?][^;]*E[+-]?0/iu.test(removeQuoted(section)))
-        text = formatScientific(scaled, section);
-    else if (/[#0?]+\s+[?0#]+\/(?:[?0#]+|\d+)/u.test(removeQuoted(section)))
-        text = formatFraction(scaled, section);
+    if (!section || section.kind === 'general')
+        text = generalNumber(number, separators);
+    else if (section.kind === 'dateTime')
+        text = formatDateTime(number, section, options.dateSystem ?? '1900', separators);
+    else if (section.kind === 'literal')
+        text = section.tokens.map(tokenText).join('');
     else
-        text = formatDecimal(scaled, section);
-    return formatEvaluation(text, selection.index, sectionModel);
+        text = formatNumericSection(number, section, separators);
+    return formatEvaluation(text, section?.index ?? 0, section ?? { kind: 'general' });
 }
 
 function splitNumberFormatSections(code) {
@@ -250,12 +251,19 @@ function bracketToken(raw, content) {
     const conditional = /^(<=|>=|<>|=|<|>)(-?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)$/iu.exec(content);
     if (conditional)
         return token('condition', raw, { operator: conditional[1], value: Number(conditional[2]) });
-    if (/^(?:black|blue|cyan|green|magenta|red|white|yellow|color\d+)$/iu.test(content))
+    if (/^(?:black|blue|cyan|green|magenta|red|white|yellow|color *\d+)$/iu.test(content))
         return token('color', raw, { name: content });
     if (/^[hms]+$/iu.test(content))
         return token('elapsedTime', raw, { symbol: content[0].toLowerCase(), width: content.length });
     if (content.startsWith('$')) {
+        // [MS-XLSX] §2.5.4 uses a full culture tag in place of LCID.
+        // The last component of "de-DE" also looks like a hex number.
+        const tagged = /^\$(.*?)-((?:[a-z]{2,8}|[ix])(?:-[a-z0-9]{1,8})*(?:,[0-9a-f]{1,4})?)$/iu.exec(content);
+        if (tagged && !/^[0-9a-f]{3,}$/iu.test(tagged[2]))
+            return token('locale', raw, { currency: tagged[1], localeId: tagged[2] });
         const separator = content.lastIndexOf('-');
+        if (separator < 0 && content.length > 1)
+            return token('locale', raw, { currency: content.slice(1) });
         if (separator > 0 && /^[0-9A-F]+$/iu.test(content.slice(separator + 1))) {
             return token('locale', raw, {
                 currency: content.slice(1, separator),
@@ -267,7 +275,7 @@ function bracketToken(raw, content) {
 }
 
 function numberFormatSectionKind(source, tokens) {
-    if (/^\s*general\s*$/iu.test(source))
+    if (/^\s*general\s*$/iu.test(source) || tokens.some(t => t.kind === 'literal' && /^general$/iu.test(t.raw)))
         return 'general';
     if (tokens.some(({ kind }) => kind === 'dateTime' || kind === 'elapsedTime' || kind === 'amPm'))
         return 'dateTime';
@@ -286,50 +294,35 @@ function token(kind, raw, extra = {}) {
     return Object.freeze({ kind, raw, ...extra });
 }
 
-function selectSection(value, sections) {
-    const conditions = sections.map(sectionCondition);
-    if (conditions.some(Boolean)) {
-        for (let index = 0; index < Math.min(3, sections.length); index += 1) {
-            if (conditions[index]?.(value))
-                return { section: sections[index], index, absolute: false };
-        }
-        const fallback = sections.findIndex((_, index) => index < 3 && !conditions[index]);
-        return { section: fallback >= 0 ? sections[fallback] : 'General', index: fallback >= 0 ? fallback : 0, absolute: false };
+// Use the parsed directives. A quoted "[Red]" or "[>0]" is display text.
+function selectSection(value, sections, count) {
+    const numeric = sections.length > count ? sections.slice(0, count) : sections;
+    if (numeric.some(section => section.condition)) {
+        const matched = numeric.find(({condition}) => condition && matchesCondition(value, condition));
+        return { section: matched ?? numeric.find(section => !section.condition), absolute: false };
     }
-    if (value > 0 || sections.length === 1)
-        return { section: sections[0], index: 0, absolute: false };
-    if (value < 0)
-        return { section: sections[1] ?? `-${sections[0]}`, index: sections[1] === undefined ? 0 : 1, absolute: sections.length > 1 };
-    return { section: sections[2] ?? sections[0], index: sections[2] === undefined ? 0 : 2, absolute: false };
+    const index = value < 0 && numeric.length > 1 ? 1 : value === 0 && numeric.length > 2 ? 2 : 0;
+    return { section: numeric[index], absolute: index === 1 };
 }
 
-function sectionCondition(section) {
-    const match = /\[(<=|>=|<>|=|<|>)(-?(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?)\]/iu.exec(section);
-    if (!match)
-        return undefined;
-    const threshold = Number(match[2]);
-    return (value) => ({ '<': value < threshold, '>': value > threshold, '<=': value <= threshold,
-        '>=': value >= threshold, '=': value === threshold, '<>': value !== threshold })[match[1]];
+function matchesCondition(value, { operator, value: threshold }) {
+    switch (operator) {
+        case '<': return value < threshold;
+        case '>': return value > threshold;
+        case '<=': return value <= threshold;
+        case '>=': return value >= threshold;
+        case '=': return value === threshold;
+        case '<>': return value !== threshold;
+    }
 }
 
-function stripMetadata(section) {
-    return section.replace(/\[(?:black|blue|cyan|green|magenta|red|white|yellow|color\d+|[<>=].*?|\$[^\]]*)\]/giu, '');
-}
-
-function displaySection(section) {
-    return section.replace(/\[\$([^\]-]*)-([0-9A-F]+)\]/giu, (_match, currency) => `"${currency.replaceAll('"', '')}"`);
-}
-
-function removeScalingCommas(section) {
-    const plain = removeQuoted(section);
-    const match = /[0#?](?:[0#?,.]*[0#?])?(,+)(?=[^0#?]|$)/u.exec(plain);
-    if (!match)
-        return { section, count: 0 };
-    const commaStart = match.index + match[0].length - match[1].length;
-    return {
-        section: section.slice(0, commaStart) + section.slice(commaStart + match[1].length),
-        count: match[1].length,
-    };
+function tokenText(token) {
+    switch (token.kind) {
+        case 'literal': return token.value;
+        case 'locale': return token.currency;
+        case 'condition': case 'color': case 'modifier': case 'spacing': case 'fill': return '';
+        default: return token.raw;
+    }
 }
 
 function formatEvaluation(text, sectionIndex, section) {
@@ -345,179 +338,238 @@ function formatEvaluation(text, sectionIndex, section) {
 function formatTextSection(value, tokens) {
     return tokens.map(token => {
         if (token.kind === 'text') return value;
-        if (token.kind === 'literal') return token.value;
-        if (token.kind === 'locale') return token.currency;
         if (token.kind === 'spacing') return ' ';
-        if (['condition', 'color', 'fill', 'modifier'].includes(token.kind)) return '';
-        return token.raw;
+        return tokenText(token);
     }).join('');
 }
 
-function formatDecimal(value, section) {
-    const unquoted = removeQuoted(section);
-    const placeholder = /[0#?](?:[0#?,.]*[0#?])?/u.exec(unquoted);
-    if (!placeholder)
-        return literalText(section);
-    const start = placeholder.index;
-    const end = start + placeholder[0].length;
-    const sourceStart = start;
-    const sourceEnd = end;
-    const pattern = placeholder[0];
-    const decimalIndex = pattern.lastIndexOf('.');
-    const decimals = decimalIndex < 0 ? '' : pattern.slice(decimalIndex + 1).replace(/[^0#?]/gu, '');
-    const minimumDecimals = [...decimals].filter((character) => character === '0').length;
-    const maximumDecimals = decimals.length;
-    const integerPattern = decimalIndex < 0 ? pattern : pattern.slice(0, decimalIndex);
-    if(value===0 && !pattern.includes('0') && !pattern.includes('.')){
-        return literalText(section.slice(0,sourceStart))+pattern.replace(/[^?]/gu,'').replaceAll('?',' ')+literalText(section.slice(sourceEnd));
+// Separators follow the display region. The LCID stored in the format selects
+// the calendar language and currency, and is independent of this setting.
+const separatorCache = new Map();
+function numberSeparators(locale) {
+    const cached = separatorCache.get(locale);
+    if (cached) return cached;
+    const parts = new Intl.NumberFormat(locale, { numberingSystem: 'latn', useGrouping: 'always' })
+        .formatToParts(123456789.5);
+    const widths = parts.filter(part => part.type === 'integer').map(part => part.value.length);
+    const separators = {
+        group: parts.find(part => part.type === 'group')?.value ?? ',',
+        decimal: parts.find(part => part.type === 'decimal')?.value ?? '.',
+        first: widths.at(-1), repeat: widths.at(-2),
+    };
+    if (separatorCache.size >= 64) separatorCache.clear();
+    separatorCache.set(locale, separators);
+    return separators;
+}
+
+function formatNumericSection(number, section, separators) {
+    const { tokens } = section;
+    const lastDigit = tokens.findLastIndex(token => token.kind === 'placeholder');
+    let scale = 0;
+    while (tokens[lastDigit + scale + 1]?.kind === 'comma') scale++;
+    const power = 2 * tokens.filter(token => token.kind === 'percent').length - 3 * scale;
+    const value = spreadsheetDisplayNumber(Math.abs(number) * 10 ** power);
+    if (!Number.isFinite(value)) return generalNumber(number, separators);
+    const sign = number < 0 ? '-' : '';
+    if (section.kind === 'scientific')
+        return sign + formatScientific(value, tokens, separators);
+    if (section.kind === 'fraction') {
+        const fraction = formatFraction(value, tokens);
+        if (fraction !== undefined) return sign + fraction;
     }
-    const minimumIntegerDigits = Math.max(1, [...integerPattern].filter((character) => character === '0').length);
-    const grouping = integerPattern.includes(',');
-    let formatted = Math.abs(spreadsheetDisplayNumber(value)).toLocaleString('en-US', {
-        useGrouping: grouping,
-        minimumIntegerDigits,
-        minimumFractionDigits: minimumDecimals,
-        maximumFractionDigits: maximumDecimals,
-    });
-    if (value < 0)
-        formatted = `-${formatted}`;
-    return `${literalText(section.slice(0, sourceStart))}${formatted}${literalText(section.slice(sourceEnd))}`;
+    const decimal = formatDecimal(value, tokens, separators);
+    return decimal ? sign + decimal : '';
 }
 
-function formatScientific(value, section) {
-    const match = /([0#]+)(?:\.([0#]+))?E([+-]?)(0+)/iu.exec(removeQuoted(section));
-    const decimals = match?.[2]?.length ?? 0;
-    const exponentDigits = match?.[4]?.length ?? 2;
-    const [mantissa, exponent] = Math.abs(value).toExponential(decimals).split('e');
-    const exponentNumber = Number(exponent);
-    const exponentSign = exponentNumber < 0 ? '-' : match?.[3] === '+' ? '+' : '';
-    const result = `${value < 0 ? '-' : ''}${mantissa.toUpperCase()}E${exponentSign}${String(Math.abs(exponentNumber)).padStart(exponentDigits, '0')}`;
-    const bounds = numericPatternBounds(section);
-    return `${literalText(section.slice(0, bounds.start))}${result}${literalText(section.slice(bounds.end))}`;
+// Round the already limited display digits in decimal. Number.toFixed can
+// round a tie such as 1.005 down, and has a hard limit on the requested width.
+function roundedDigits(value, places) {
+    const [mantissa, exponent] = value.toExponential().split('e');
+    const digits = mantissa.replace('.', '');
+    const keep = Number(exponent) + 1 + places;
+    if (keep < 0) return '0';
+    if (keep >= digits.length) return digits.padEnd(keep, '0');
+    const head = digits.slice(0, keep) || '0';
+    return digits[keep] < '5' ? head : String(BigInt(head) + 1n);
 }
 
-function formatFraction(value, section) {
-    const match = /([#0?]+)\s+([?0#]+)\/([?0#]+|\d+)/u.exec(removeQuoted(section));
-    if (!match)
-        return formatDecimal(value, section);
-    const fixedDenominator = /^\d+$/u.test(match[3]) ? Number(match[3]) : undefined;
-    const denominatorDigits = match[3].length;
-    const maxDenominator = fixedDenominator ?? Math.min(1_000_000, (10 ** denominatorDigits) - 1);
-    const whole = Math.floor(Math.abs(value));
-    const [numerator, denominator] = fixedDenominator === undefined
-        ? closestFraction(Math.abs(value) - whole, maxDenominator)
-        : [Math.round((Math.abs(value) - whole) * fixedDenominator), fixedDenominator];
-    const sign = value < 0 ? '-' : '';
-    const fraction = numerator === 0 ? `${whole}` : `${whole ? `${whole} ` : ''}${numerator}/${denominator}`;
-    const bounds = { start: match.index, end: match.index + match[0].length };
-    return `${literalText(section.slice(0, bounds.start))}${sign}${fraction}${literalText(section.slice(bounds.end))}`;
+function formatDecimal(value, tokens, separators) {
+    const point = tokens.findIndex(token => token.kind === 'decimal');
+    const whole = point < 0 ? tokens : tokens.slice(0, point);
+    const places = point < 0 ? 0 : tokens.slice(point + 1).reduce((n, t) => n + (t.kind === 'placeholder' ? t.raw.length : 0), 0);
+    const digits = roundedDigits(value, places).padStart(places + 1, '0');
+    const fraction = digits.slice(digits.length - places).replace(/0+$/u, '');
+    const integer = digits.slice(0, digits.length - places).replace(/^0$/u, '');
+    const lastWhole = whole.findLastIndex(t => t.kind === 'placeholder');
+    const grouped = whole.some((t, i) => t.kind === 'comma' && i < lastWhole);
+    const parts = tokens.map(t => t.kind === 'comma' ? '' : tokenText(t));
+    let cursor = integer.length;
+    let written = 0;
+    function integerDigit(placeholder) {
+        const digit = cursor > 0 ? integer[--cursor] : placeholder === '0' ? '0' : undefined;
+        if (!digit) return placeholder === '?' ? ' ' : '';
+        const gap = written - separators.first;
+        written++;
+        return grouped && gap >= 0 && gap % separators.repeat === 0 ? digit + separators.group : digit;
+    }
+    let first = -1;
+    for (let i = lastWhole; i >= 0; i--) {
+        if (tokens[i].kind !== 'placeholder') continue;
+        first = i;
+        parts[i] = [...tokens[i].raw].reverse().map(integerDigit).reverse().join('');
+    }
+    const overflow = [];
+    while (cursor > 0) overflow.push(integerDigit());
+    if (first >= 0) parts[first] = overflow.reverse().join('') + parts[first];
+    if (point >= 0) {
+        let offset = 0;
+        let decimal = places === 0;
+        for (let i = point + 1; i < tokens.length; i++) {
+            if (tokens[i].kind !== 'placeholder') continue;
+            parts[i] = [...tokens[i].raw].map(symbol =>
+                fraction[offset++] ?? (symbol === '0' ? '0' : symbol === '?' ? ' ' : '')).join('');
+            decimal ||= parts[i].length > 0;
+        }
+        parts[point] = (first < 0 ? overflow.reverse().join('') : '') + (decimal ? separators.decimal : '');
+    }
+    return parts.join('');
 }
 
+function formatScientific(value, tokens, separators) {
+    const index = tokens.findIndex(t => t.kind === 'exponent');
+    const exponent = tokens[index];
+    const mantissa = tokens.slice(0, index);
+    const point = mantissa.findIndex(t => t.kind === 'decimal');
+    const width = Math.max(1, mantissa.reduce((n, t, i) =>
+        n + (t.kind === 'placeholder' && (point < 0 || i < point) ? t.raw.length : 0), 0));
+    const places = mantissa.reduce((n, t, i) =>
+        n + (t.kind === 'placeholder' && point >= 0 && i > point ? t.raw.length : 0), 0);
+    const [significand, order] = value.toExponential().split('e');
+    let power = Math.floor(Number(order) / width) * width;
+    let coefficient = Number(significand + 'e' + (Number(order) - power));
+    if (roundedDigits(coefficient, places).length > width + places) {
+        coefficient = 1;
+        power += width;
+    }
+    const sign = power < 0 ? '-' : exponent.sign === '+' ? '+' : '';
+    return formatDecimal(coefficient, mantissa, separators) + exponent.raw[0] + sign
+        + String(Math.abs(power)).padStart(exponent.digits, '0') + tokens.slice(index + 1).map(tokenText).join('');
+}
+
+function formatFraction(value, tokens) {
+    const slash = tokens.findIndex(t => t.kind === 'fraction');
+    const numeratorToken = tokens[slash - 1];
+    if (numeratorToken?.kind !== 'placeholder') return;
+    const mixed = tokens[slash - 2]?.kind === 'literal' && /^\s+$/u.test(tokens[slash - 2].value)
+        && tokens[slash - 3]?.kind === 'placeholder';
+    const prefix = tokens.slice(0, slash - (mixed ? 3 : 1)).map(tokenText).join('');
+    const tail = tokens.slice(slash + 1);
+    const fixed = /^([1-9]\d*)/u.exec(tail.map(t => t.raw).join(''))?.[0];
+    const denominatorToken = tail[0];
+    if (!fixed && denominatorToken?.kind !== 'placeholder') return;
+    const denominatorSize = fixed ? Number(fixed) : Math.min(1_000_000, 10 ** denominatorToken.raw.length - 1);
+    if (!Number.isSafeInteger(denominatorSize)) return;
+    const suffix = fixed ? tail.map(tokenText).join('').slice(fixed.length) : tail.slice(1).map(tokenText).join('');
+    let whole = mixed ? Math.floor(value) : 0;
+    let [numerator, denominator] = fixed
+        ? [Math.round((value - whole) * denominatorSize), denominatorSize]
+        : closestFraction(value - whole, denominatorSize);
+    if (mixed && numerator === denominator) {
+        whole++;
+        numerator = 0;
+    }
+    const showWhole = mixed && (whole > 0 || tokens[slash - 3].required);
+    if (!numerator && mixed && !numeratorToken.required) return prefix + whole + suffix;
+    const top = String(numerator).padStart(numeratorToken.required, '0').padStart(numeratorToken.raw.replaceAll('#', '').length, ' ');
+    const bottom = fixed ?? String(denominator).padStart(denominatorToken.required, '0').padEnd(denominatorToken.raw.replaceAll('#', '').length, ' ');
+    return prefix + (showWhole ? whole + tokens[slash - 2].value : '') + top + '/' + bottom + suffix;
+}
+
+// Adjacent convergents bound the best approximation. Stop before the next
+// denominator exceeds the mask and compare the final bounded alternative.
 function closestFraction(value, maximum) {
-    if (value === 0)
-        return [0, 1];
-    let bestNumerator = 0;
-    let bestDenominator = 1;
-    let bestError = Infinity;
-    for (let denominator = 1; denominator <= maximum; denominator += 1) {
-        const numerator = Math.round(value * denominator);
-        const error = Math.abs(value - numerator / denominator);
-        if (error < bestError) {
-            bestNumerator = numerator;
-            bestDenominator = denominator;
-            bestError = error;
-            if (error < Number.EPSILON)
-                break;
-        }
+    let a = 0, b = 1, c = 1, d = 0;
+    let remainder = value;
+    while (true) {
+        const digit = Math.floor(remainder);
+        if (b + digit * d > maximum) break;
+        [a, b, c, d] = [c, d, a + digit * c, b + digit * d];
+        if (Math.abs(value - c / d) <= Number.EPSILON) return [c, d];
+        remainder = 1 / (remainder - digit);
     }
-    const divisor = greatestCommonDivisor(bestNumerator, bestDenominator);
-    return [bestNumerator / divisor, bestDenominator / divisor];
+    const steps = Math.floor((maximum - b) / d);
+    const top = a + steps * c, bottom = b + steps * d;
+    return Math.abs(value - top / bottom) < Math.abs(value - c / d) ? [top, bottom] : [c, d];
 }
 
-function formatDateTime(serial, section, dateSystem, localeId) {
-    if (/\[[hms]+\]/iu.test(section))
-        return formatElapsed(serial, section);
-    const visible = removeQuoted(section);
-    const value = xlsxSerialToDateTime(serial, dateSystem);
-    const secondsFormat = /(?:^|[^a-z\\])s{1,2}(\.0+)?(?![a-z])/iu.exec(visible);
-    const parts = dateParts(secondsFormat ? roundDisplayedSeconds(serial, value, dateSystem, (secondsFormat[1]?.length ?? 1) - 1) : value);
-    const usesAmPm = /AM\/PM|A\/P/iu.test(visible);
-    const locale = xlsxNumberFormatLocale(localeId);
-    let output = '';
-    for (let index = 0; index < section.length;) {
-        const quoted = quotedToken(section, index);
-        if (quoted) {
-            output += quoted.value;
-            index = quoted.end;
-            continue;
+function formatDateTime(serial, section, dateSystem, separators) {
+    const { tokens } = section;
+    const fields = tokens.filter(t => t.kind === 'dateTime' || t.kind === 'elapsedTime');
+    const elapsed = fields.some(t => t.kind === 'elapsedTime');
+    const usesAmPm = tokens.some(t => t.kind === 'amPm');
+    const seconds = tokens.findIndex(t => t.symbol === 's');
+    const decimals = seconds >= 0 && tokens[seconds + 1]?.kind === 'decimal'
+        && tokens[seconds + 2]?.kind === 'placeholder' ? tokens[seconds + 2].required : 0;
+    const locale = xlsxNumberFormatLocale(section.locale?.localeId);
+    const parts = displayedTime(serial, dateSystem, elapsed, seconds >= 0 ? decimals : undefined);
+    let output = elapsed && serial < 0 ? '-' : '';
+    let field = 0;
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.kind === 'elapsedTime') {
+            const hours = BigInt(parts.days) * 24n + BigInt(parts.hour);
+            const minutes = hours * 60n + BigInt(parts.minute);
+            const count = token.symbol === 'h' ? hours : token.symbol === 'm' ? minutes : minutes * 60n + BigInt(parts.second);
+            output += String(count).padStart(token.width, '0');
+            field++;
+        } else if (token.kind === 'dateTime') {
+            output += dateTokenValue(token.raw, parts, minuteField(fields, field), usesAmPm, locale);
+            field++;
+        } else if (token.kind === 'amPm') {
+            output += token.raw.split('/')[parts.hour >= 12 ? 1 : 0];
+        } else if (decimals && i === seconds + 1) {
+            output += separators.decimal + String(parts.nanosecond).padStart(9, '0').slice(0, decimals).padEnd(decimals, '0');
+            i++;
+        } else {
+            output += tokenText(token);
         }
-        if (section[index] === '\\') {
-            output += section[index + 1] ?? '';
-            index += 2;
-            continue;
-        }
-        if (section[index] === '_' || section[index] === '*') {
-            index += Math.min(2, section.length - index);
-            continue;
-        }
-        const remaining = section.slice(index);
-        const ampm = /^(AM\/PM|A\/P)/iu.exec(remaining);
-        if (ampm) {
-            output += ampm[1].length === 3 ? (parts.hour >= 12 ? 'P' : 'A') : (parts.hour >= 12 ? 'PM' : 'AM');
-            index += ampm[1].length;
-            continue;
-        }
-        const token = /^(yyyy|yyy|yy|mmmmm|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s|\.0+)/iu.exec(remaining)?.[0];
-        if (!token) {
-            output += section[index];
-            index += 1;
-            continue;
-        }
-        output += dateTokenValue(token, parts, section, index, usesAmPm, locale);
-        index += token.length;
     }
     return output;
 }
 
-function roundDisplayedSeconds(serial, value, dateSystem, precision) {
-    const factor = 10 ** Math.min(9, precision);
-    const seconds = value.hour * 3_600 + value.minute * 60 + value.second;
-    const rounded = seconds * factor + Math.round(value.nanosecond / (1_000_000_000 / factor));
-    const whole = Math.floor(rounded / factor);
-    if (whole >= 86_400) return xlsxSerialToDateTime(Math.floor(serial) + 1, dateSystem);
-    return { ...value, hour: Math.floor(whole / 3_600), minute: Math.floor(whole / 60) % 60,
-        second: whole % 60, nanosecond: (rounded % factor) * (1_000_000_000 / factor) };
+function displayedTime(serial, dateSystem, elapsed, precision) {
+    let value;
+    if (elapsed) {
+        const { days, hours, minutes, seconds, nanoseconds } = xlsxSerialToDuration(serial);
+        value = { days, hour: hours, minute: minutes, second: seconds, nanosecond: nanoseconds };
+    } else {
+        value = xlsxSerialToDateTime(serial, dateSystem);
+        if (value.kind === 'timeOnly') value = { ...value, year: 1900, month: 1, day: 0 };
+    }
+    if (precision === undefined) return value;
+    const quantum = 10 ** Math.max(0, 9 - precision);
+    const nanosecond = Math.round(value.nanosecond / quantum) * quantum;
+    if (nanosecond < 1_000_000_000) return { ...value, nanosecond };
+    const whole = value.hour * 3600 + value.minute * 60 + value.second + 1;
+    if (whole === 86_400) {
+        if (!elapsed) return xlsxSerialToDateTime(Math.floor(serial) + 1, dateSystem);
+        return { days: value.days + 1, hour: 0, minute: 0, second: 0, nanosecond: 0 };
+    }
+    return { ...value, hour: Math.floor(whole / 3600), minute: Math.floor(whole / 60) % 60,
+        second: whole % 60, nanosecond: 0 };
 }
 
-function formatElapsed(serial, section) {
-    const totalSeconds = Math.round(Math.abs(serial) * 86_400);
-    const hours = Math.floor(totalSeconds / 3_600);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return literalText(section)
-        .replace(/\[h+\]/iu, String(hours))
-        .replace(/\[m+\]/iu, String(minutes))
-        .replace(/\[s+\]/iu, String(totalSeconds))
-        .replace(/mm/iu, String(Math.floor(totalSeconds / 60) % 60).padStart(2, '0'))
-        .replace(/ss/iu, String(seconds).padStart(2, '0'));
-}
-
-function dateParts(value) {
-    if (value.kind === 'timeOnly')
-        return { ...value, year: 1900, month: 1, day: 0 };
-    return value;
-}
-
-function dateTokenValue(token, parts, section, index, usesAmPm, locale) {
+function dateTokenValue(token, parts, minutes, usesAmPm, locale) {
     const lower = token.toLowerCase();
     if (lower.startsWith('y'))
         return lower.length <= 2 ? String(parts.year % 100).padStart(2, '0') : String(parts.year).padStart(4, '0');
     if (lower.startsWith('d')) {
-        const date = new Date(Date.UTC(parts.year, parts.month - 1, Math.max(1, parts.day)));
         if (lower.length === 1)
             return String(parts.day);
         if (lower.length === 2)
             return String(parts.day).padStart(2, '0');
+        const date = new Date(0);
+        date.setUTCFullYear(parts.year, parts.month - 1, Math.max(1, parts.day));
         if (locale) return localizedDateName(locale, 'weekday', lower.length === 3 ? 'short' : 'long', date);
         return lower.length === 3 ? WEEKDAYS_SHORT[date.getUTCDay()] : WEEKDAYS_LONG[date.getUTCDay()];
     }
@@ -527,11 +579,6 @@ function dateTokenValue(token, parts, section, index, usesAmPm, locale) {
     }
     if (lower.startsWith('s'))
         return lower.length === 2 ? String(parts.second).padStart(2, '0') : String(parts.second);
-    if (lower.startsWith('.'))
-        return `.${String(parts.nanosecond ?? 0).padStart(9, '0').slice(0, lower.length - 1)}`;
-    const before = removeQuoted(section.slice(Math.max(0, index - 3), index)).toLowerCase();
-    const after = removeQuoted(section.slice(index + token.length, index + token.length + 3)).toLowerCase();
-    const minutes = /h[: ]?$/u.test(before) || /^:?s/u.test(after);
     const number = minutes ? parts.minute : parts.month;
     if (!minutes && lower.length >= 3) {
         if (locale) return localizedDateName(locale, 'month', lower.length === 3 ? 'short' : lower.length === 4 ? 'long' : 'narrow',
@@ -541,67 +588,8 @@ function dateTokenValue(token, parts, section, index, usesAmPm, locale) {
     return lower.length === 2 ? String(number).padStart(2, '0') : String(number);
 }
 
-function isDateTimeFormat(section) {
-    const plain = removeQuoted(section).replace(/\[[^hms\]]+\]/giu, '');
-    return /\[[hms]+\]|(?:^|[^A-Za-z])[ymdhs]+(?:[^A-Za-z]|$)|AM\/PM|A\/P/iu.test(plain);
-}
-
-function literalText(value) {
-    let output = '';
-    for (let index = 0; index < value.length;) {
-        const quoted = quotedToken(value, index);
-        if (quoted) {
-            output += quoted.value;
-            index = quoted.end;
-        }
-        else if (value[index] === '\\') {
-            output += value[index + 1] ?? '';
-            index += 2;
-        }
-        else if (value[index] === '_' || value[index] === '*') {
-            index += Math.min(2, value.length - index);
-        }
-        else if (value[index] === '%') {
-            output += '%';
-            index += 1;
-        }
-        else if (!'0#?@'.includes(value[index])) {
-            output += value[index];
-            index += 1;
-        }
-        else {
-            index += 1;
-        }
-    }
-    return output;
-}
-
-function quotedToken(value, start) {
-    if (value[start] !== '"')
-        return undefined;
-    const end = value.indexOf('"', start + 1);
-    return { value: value.slice(start + 1, end < 0 ? value.length : end), end: end < 0 ? value.length : end + 1 };
-}
-
-function removeQuoted(value) {
-    return value.replace(/"[^"]*"/gu, (match) => ' '.repeat(match.length)).replace(/\\./gu, '  ');
-}
-
-function numericPatternBounds(section) {
-    const plain = removeQuoted(section);
-    const start = plain.search(/[0#?]/u);
-    let end = start;
-    while (end < plain.length && /[0#?,.E+\-/? ]/iu.test(plain[end]))
-        end += 1;
-    return { start: Math.max(0, start), end };
-}
-
-function countUnescaped(value, character) {
-    return [...removeQuoted(value)].filter((candidate) => candidate === character).length;
-}
-
-function generalNumber(value) {
-    return spreadsheetDisplayNumber(value).toString();
+function generalNumber(value, separators) {
+    return spreadsheetDisplayNumber(value).toString().replace('.', separators.decimal);
 }
 
 function spreadsheetDisplayNumber(value) {
@@ -611,12 +599,6 @@ function spreadsheetDisplayNumber(value) {
     return Number.isFinite(rounded) ? rounded : value;
 }
 
-function greatestCommonDivisor(left, right) {
-    while (right !== 0)
-        [left, right] = [right, left % right];
-    return Math.max(1, left);
-}
-
 const MONTHS_SHORT = Object.freeze(['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']);
 const MONTHS_LONG = Object.freeze(['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']);
 const WEEKDAYS_SHORT = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
@@ -624,7 +606,16 @@ const WEEKDAYS_LONG = Object.freeze(['Sunday', 'Monday', 'Tuesday', 'Wednesday',
 
 // Windows language identifiers used by authored [$-LCID] number formats.
 export function xlsxNumberFormatLocale(localeId) {
-    return localeId ? FORMAT_LOCALES.get(Number.parseInt(localeId, 16) & 0xffff) : undefined;
+    if (!localeId) return;
+    if (/^[0-9a-f]+$/iu.test(localeId)) {
+        const legacy = FORMAT_LOCALES.get(Number.parseInt(localeId, 16) & 0xffff);
+        if (legacy || localeId.length !== 2) return legacy;
+    }
+    // Preserve the optional calendar/numeral mask and private tags in the
+    // format AST without passing them as unsupported Intl locale names.
+    const language = localeId.split(',')[0];
+    if (/^x-/iu.test(language)) return;
+    try { return Intl.getCanonicalLocales(language)[0]; } catch { return undefined; }
 }
 const FORMAT_LOCALES = new Map([
     [0x0401, 'ar-SA'], [0x0402, 'bg-BG'], [0x0404, 'zh-TW'], [0x0405, 'cs-CZ'],

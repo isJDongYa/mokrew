@@ -7,6 +7,7 @@ import { readXlsxTimelineDrawing } from '../ast/pivotMetadataView.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { applyXlsxPivotRevisionParts } from './pivotDefinitionEditor.js';
 import { XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE as x15 } from './worksheetExtension.js';
+import { timelineDay } from './timelineDate.js';
 import { xlsxDateTimeToSerial } from './dateSerial.js';
 
 const filterName='EchoInkTimelineRange';
@@ -33,11 +34,13 @@ function calendar(raw){
 export function applyXlsxPivotTimeline(entries,ast,command){
   const {pivotLinks,pivotTables,pivotCacheDefinitions}=ast.workbook.advancedData??{};
   const sheet=ast.worksheets.get(command.sheetId);
-  const drawing=sheet&&readXlsxTimelineDrawing(ast.workbook.advancedData,sheet.partPath,command.name);
+  const drawing=sheet&&readXlsxTimelineDrawing(ast.workbook.advancedData,sheet.partPath,command.name,ast.workbook.sheets);
   const control=drawing?.selectable&&drawing.cachePart===command.cachePart
     ? pivotLinks?.timelines.find(item=>item.partPath===drawing.cachePart) : undefined;
   if(!sheet||sheet.protection?.sheet||!control) throw new Error('This timeline is not available for range editing');
-  const cache=pivotCacheDefinitions.find(item=>item.extensionCacheId===control.extensionCacheId&&item.timelineData);
+  // Select by the consumer's own shared item order. The separate
+  // timeline cache can contain the same dates at different indices.
+  const cache=pivotCacheDefinitions.find(item=>item.partPath===drawing.consumers[0].cachePart);
   const field=cache?.fields.find(item=>same(item.name,control.field));
   const reports=control.references.map(reference=>pivotTables.find(table=>{
     const owner=ast.workbook.sheets.find(item=>item.partPath===table.sourcePart);
@@ -47,8 +50,10 @@ export function applyXlsxPivotTimeline(entries,ast,command){
   const firstDate=calendar(command.start);
   const lastDate=calendar(command.end);
   const {start,end}=command;
-  if(start>end||start<control.bounds.start.slice(0,10)||end>control.bounds.end.slice(0,10))
+  const lower=timelineDay(control.bounds.start),upper=timelineDay(control.bounds.end);
+  if(start>end||start<lower||end>upper)
     throw new Error('Select a contiguous range within the saved timeline bounds');
+  const clear=start===lower&&end===upper;
   const dateSystem=ast.workbook.properties.dateSystem??'1900';
   const firstSerial=xlsxDateTimeToSerial(firstDate,dateSystem);
   const lastSerial=xlsxDateTimeToSerial({...lastDate,hour:23,minute:59,second:59,nanosecond:999_000_000},dateSystem);
@@ -63,26 +68,33 @@ export function applyXlsxPivotTimeline(entries,ast,command){
   const destination=ast.workbook.sheets.find(item=>item.partPath===primary.sourcePart);
   const plan=planXlsxPivotRevision(ast,{...command,sheetId:destination.id,pivotId:primary.id},{
     cachePart:cache.partPath,controlPart:control.partPath,field:field.index,pivots:new Set(reports.map(item=>item.id)),
-    includes(row){
-      const item=row[field.index];
-      const date=item.kind==='date'?item.value.slice(0,10):undefined;
-      return date!==undefined&&date>=start&&date<=end;
-    },
+    axisSelections:new Map([[field.index,new Set(field.sharedItems.flatMap((value,index)=>{
+      if(field.sharedItemTypes?.[index]!=='d')return [];
+      const day=timelineDay(String(value));
+      return day>=start&&day<=end?[index]:[];
+    }))]]),
   });
   applyXlsxPivotRevisionParts(entries,plan);
-  for(const report of reports) writeDateFilter(entries,report.partPath,field.index,firstSerial,lastSerial);
+  for(const report of reports) writeDateFilter(entries,report.partPath,field.index,firstSerial,lastSerial,clear);
   const {document,root}=readPart(entries,control.partPath);
   const state=firstOoxmlElement(root,x15,'state');
   let selection=firstOoxmlElement(state,x15,'selection');
+  if(clear){
+    if(selection)state.children.splice(state.children.indexOf(selection),1);
+    setOoxmlAttribute(state,key('singleRangeFilterState'),undefined);
+    set(state,'filterType','unknown');
+    writeXlsxPartTree(entries,control.partPath,document);
+    return;
+  }
   if(!selection)state.children.unshift(selection=ooxmlElement(ooxmlName(state.name.prefix,'selection',x15)));
   set(state,'singleRangeFilterState','1');
   set(state,'filterType','dateBetween');
-  set(selection,'startDate',start===control.bounds.start.slice(0,10)?control.bounds.start:start+'T00:00:00');
-  set(selection,'endDate',end===control.bounds.end.slice(0,10)?control.bounds.end:end+'T23:59:59.999');
+  set(selection,'startDate',start===lower?control.bounds.start:start+'T00:00:00');
+  set(selection,'endDate',end===upper?control.bounds.end:end+'T23:59:59.999');
   writeXlsxPartTree(entries, control.partPath, document);
 }
 
-function writeDateFilter(entries,part,field,min,max){
+function writeDateFilter(entries,part,field,min,max,clear){
   const {document,root}=readPart(entries,part);
   const ns=root.name.namespaceUri;
   const create=(local,children=[],attributes={})=>ooxmlElement(ooxmlName(root.name.prefix,local,ns),
@@ -95,7 +107,10 @@ function writeDateFilter(entries,part,field,min,max){
     {fld:field,type:'dateBetween',id:0,name:filterName});
   const updated=create('filters',[filter],{count:1});
   const old=firstOoxmlElement(root,ns,'filters');
-  if(old)root.children.splice(root.children.indexOf(old),1,updated);
+  if(clear){
+    if(!old)return;
+    root.children.splice(root.children.indexOf(old),1);
+  }else if(old)root.children.splice(root.children.indexOf(old),1,updated);
   else {
     const after=new Set(['rowHierarchiesUsage','colHierarchiesUsage','extLst']);
     const at=root.children.findIndex(node=>node.kind==='element'&&node.name.namespaceUri===ns&&after.has(node.name.localName));

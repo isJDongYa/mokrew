@@ -1,0 +1,165 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute,
+    ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { XLSX_DATA_VALIDATION_X14_NAMESPACE as x14, XLSX_DATA_VALIDATION_XM_NAMESPACE as xm } from './dataValidation.js';
+import type { XmlElement as Node } from './xmlMappedFields.js';
+
+const linkUri = '{B025F937-C7B1-47D3-B67F-A62EFF666E3E}';
+const collectionUri = '{78C0D931-6437-407D-A8EE-F0AAD7539E65}';
+const attr = (element:Node,key:string) => getOoxmlAttribute(element,undefined,key) as string|undefined;
+const set = (element:Node,key:string,value?:string) => setOoxmlAttribute(element,ooxmlName('',key,''),value);
+const children = (node:Node,ns:string,key:string) => childOoxmlElements(node,ns,key) as Node[];
+const child = (node:Node,ns:string,key:string) => firstOoxmlElement(node,ns,key) as Node|undefined;
+const remove = (parent:Node,node:Node) => parent.children.splice(parent.children.indexOf(node),1);
+const text = (node:Node) => node.children.map(item=>item.kind==='element'?'':item.value).join('').trim();
+const element = (prefix:string,ns:string,key:string) => ooxmlElement(ooxmlName(prefix,key,ns)) as Node;
+function extension(owner:Node,uri:string) {
+    const ns = owner.name.namespaceUri;
+    const list = child(owner,ns,'extLst');
+    const ext = list && children(list,ns,'ext').find(node=>attr(node,'uri')?.toUpperCase()===uri);
+    return {list,ext};
+}
+function ensureExtension(owner:Node,uri:string) {
+    const {prefix,namespaceUri:ns}=owner.name;
+    let {list,ext}=extension(owner,uri);
+    if (!list) owner.children.push(list=element(prefix,ns,'extLst'));
+    if (!ext) {
+        list.children.push(ext=element(prefix,ns,'ext'));
+        set(ext,'uri',uri);
+    }
+    return ext;
+}
+type Binding = {id:string;list:Node;ext:Node;container:Node;group:Node;rule:Node;bar:Node;scope:Node;root:Node};
+type Threshold = {type:string; value?:string};
+type Visual = {kind:string;minLength?:number;maxLength?:number;showValue?:boolean;thresholds:Threshold[]};
+
+// MS-XLSX §2.6.27. Only a priority-less data bar is an extension of a
+// standard rule. A stand-alone x14 rule can use the same id independently.
+export function linkedDataBars(root:Node,standalonePriorities?:Set<number>) {
+    const {list,ext}=extension(root,collectionUri);
+    const bars=new Map<string,Binding>();
+    const container=ext && child(ext,x14,'conditionalFormattings');
+    if (!list || !ext || !container) return bars;
+    for (const group of children(container,x14,'conditionalFormatting')) {
+        const scope=child(group,xm,'sqref');
+        if (!scope) continue;
+        for (const rule of children(group,x14,'cfRule')) {
+            const priority=attr(rule,'priority');
+            if (priority!==undefined) {
+                if (Number.isSafeInteger(Number(priority)) && Number(priority)>0) standalonePriorities?.add(Number(priority));
+                continue;
+            }
+            const id=attr(rule,'id')?.toUpperCase();
+            const bar=child(rule,x14,'dataBar');
+            if (id && bar && attr(rule,'type')==='dataBar')
+                bars.set(id,{id,list,ext,container,group,rule,bar,scope,root});
+        }
+    }
+    return bars;
+}
+
+export function dataBarBinding(rule:Node,bars:Map<string,Binding>) {
+    if (!bars.size) return;
+    const {ext}=extension(rule,linkUri);
+    const marker=ext && child(ext,x14,'id');
+    if (marker) return bars.get(text(marker).toUpperCase());
+}
+
+export function effectiveDataBar(binding:Binding,visual:Visual) {
+    const {bar}=binding;
+    const minLength=Number(attr(bar,'minLength')??10);
+    const maxLength=Number(attr(bar,'maxLength')??90);
+    const thresholds=children(bar,x14,'cfvo').map(item=>{
+        const type=attr(item,'type');
+        const f=child(item,xm,'f');
+        if (type==='autoMin' || type==='min') return Object.freeze({type:'min'});
+        if (type==='autoMax' || type==='max') return Object.freeze({type:'max'});
+        if (type && f && ['num','percent','percentile','formula'].includes(type))
+            return Object.freeze({type,value:text(f)});
+    });
+    // A malformed extension must not replace the usable fallback.
+    if (!Number.isInteger(minLength) || !Number.isInteger(maxLength) || minLength<0 || maxLength>100 || minLength>maxLength
+        || thresholds.length!==2 || thresholds.some(t=>!t)) return visual;
+    return Object.freeze({...visual,minLength,maxLength,showValue:!['0','false','off'].includes(attr(bar,'showValue')??'1'),
+        thresholds:Object.freeze(thresholds)});
+}
+
+function duplicateGroup(binding:Binding) {
+    const copy=cloneOoxmlNode(binding.group) as Node;
+    for (const node of children(copy,x14,'cfRule')) {
+        if (attr(node,'priority')!==undefined || attr(node,'id')?.toUpperCase()!==binding.id) remove(copy,node);
+    }
+    // A prefix used in the source group may belong to a sheet ancestor.
+    for (const parent of [binding.container,binding.ext,binding.list,binding.root]) {
+        for (const attribute of parent.attributes) if (attribute.name.namespaceUri===OOXML_NAMESPACE.xmlns &&
+            !copy.attributes.some(item=>item.name.qualifiedName===attribute.name.qualifiedName)) {
+            copy.attributes.push({...attribute});
+        }
+    }
+    return copy;
+}
+
+export function detachDataBar(binding:Binding,base:Node) {
+    const {root,list,ext,container,group,rule}=binding;
+    remove(group,rule);
+    if (!children(group,x14,'cfRule').length && !child(group,x14,'extLst')) remove(container,group);
+    for (const [parent,node] of [[ext,container],[list,ext],[root,list]] as const) {
+        if (!childOoxmlElements(node,undefined,undefined).length) remove(parent,node);
+    }
+    const link=extension(base,linkUri);
+    if (link.list && link.ext) remove(link.list,link.ext);
+}
+
+export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:string[],previous:Visual,
+    visual:Visual,copyId?:string) {
+    let {group,rule,scope,bar}=binding;
+    if (copyId || text(scope)!==ranges.join(' ') && children(group,x14,'cfRule').length>1) {
+        const copy=duplicateGroup(binding);
+        let destination=binding.container;
+        if (copyId) {
+            const ext=ensureExtension(root,collectionUri);
+            const container=child(ext,x14,'conditionalFormattings');
+            if (container) destination=container;
+            else {
+                destination=element('x14',x14,'conditionalFormattings');
+                setOoxmlAttribute(destination,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
+                ext.children.push(destination);
+            }
+        } else remove(group,rule);
+        destination.children.push(copy);
+        group=copy;
+        rule=child(group,x14,'cfRule')!;
+        scope=child(group,xm,'sqref')!;
+        bar=child(rule,x14,'dataBar')!;
+    }
+    if (copyId) {
+        set(rule,'id',copyId);
+        const marker=element('x14',x14,'id');
+        setOoxmlAttribute(marker,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
+        marker.children.push({kind:'text',value:copyId});
+        ensureExtension(base,linkUri).children.push(marker);
+    }
+    scope.children=[{kind:'text',value:ranges.join(' ')}];
+    const min=visual.minLength??10, max=visual.maxLength??90;
+    set(bar,'minLength',String(min));
+    set(bar,'maxLength',String(max));
+    set(bar,'showValue',visual.showValue===false?'0':undefined);
+    // MS-XLSX §2.6.30 requires 10/90 in the fallback for an extended 0/100.
+    const fallback=child(base,base.name.namespaceUri,'dataBar')!;
+    set(fallback,'minLength',String(min===0 && max===100?10:min));
+    set(fallback,'maxLength',String(min===0 && max===100?90:max));
+    const nodes=children(bar,x14,'cfvo');
+    for (const [i,threshold] of visual.thresholds.entries()) {
+        const node=nodes[i], old=previous.thresholds[i];
+        if (!node || old?.type===threshold.type && old.value===threshold.value) continue;
+        set(node,'type',threshold.type);
+        const f=child(node,xm,'f');
+        if (f) remove(node,f);
+        if (threshold.value!==undefined && !['min','max'].includes(threshold.type)) {
+            const value=element('xm',xm,'f');
+            setOoxmlAttribute(value,ooxmlName('xmlns','xm',OOXML_NAMESPACE.xmlns),xm);
+            value.children.push({kind:'text',value:threshold.value});
+            node.children.unshift(value);
+        }
+    }
+}

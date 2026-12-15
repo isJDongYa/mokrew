@@ -6,7 +6,7 @@ import {assertCameraPackage,cameraFixture,cameraLabel,cameraReference,cameraRequ
 export const cameraFixtures=[cameraFixture];
 
 export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument,evaluate,ui,until,shot,hit,
-  resize,toggleMax,valueOf,pressEnter,project,savedChecklistSamples,gridValue,passed}) {
+  resize,toggleMax,valueOf,pressEnter,project,call,mouseClick,savedChecklistSamples,gridValue,passed}) {
   const path=join(project,cameraFixture);
   const original=readFileSync(path);
   const grid='.worksheet-grid:not([hidden])';
@@ -32,7 +32,8 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
       return {width:box.width,height:box.height,holderWidth:holder.width,holderHeight:holder.height,x:box.left-cell.left,y:box.top-cell.top,
         projected:getComputedStyle(${ui(ref('C4'))}).backgroundColor,
         header:getComputedStyle(${ui(ref('B2'))}).backgroundColor,
-        seal:graphic&&getComputedStyle(graphic).backgroundColor,checked:graphic?.textContent};
+        seal:graphic?.querySelector('svg path') ? getComputedStyle(graphic.querySelector('svg path')).fill
+          : graphic&&getComputedStyle(graphic).backgroundColor,checked:graphic?.textContent};
     })()`);
     assert.ok(observed.width>300 && observed.height>=120 && Math.abs(observed.width-observed.holderWidth)<2 && Math.abs(observed.height-observed.holderHeight)<2 && Math.abs(observed.x)<2 && Math.abs(observed.y)<2,JSON.stringify(observed));
     assert.deepEqual([observed.header,observed.projected,observed.seal,observed.checked],['rgb(190, 217, 230)','rgb(242, 207, 127)','rgb(100, 164, 150)','QA']);
@@ -44,10 +45,12 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
   await pressEnter(nameBox,'B3');
   await ready(cell('B3')+'.worksheet-active-cell','select B3 as the camera destination');
   await hit('switch to Insert tools',tab('插入'));
-  await hit('open the native Excel camera tool',button('相机'));
+  await ready(button('指定照相机范围和位置'),'offer explicit placement');
+  await mouseClick(button('指定照相机范围和位置'));
   await ready(submit,'open the direct cell-reference form');
   await valueOf(form('引用范围'),cameraRequest);
   await valueOf(form('名称'),cameraLabel);
+  await valueOf(form('放置位置'),'B3');
   await hit('insert linked camera and capture its PNG fallback',submit);
   await until(async()=>{
     const notice = await evaluate('document.querySelector("#notice")?.textContent');
@@ -79,6 +82,52 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
     copyFileSync(path,join(savedChecklistSamples,cameraFixture));
     writeFileSync(join(savedChecklistSamples,'xlsx-116-native-camera-fallback.png'),asset);
   }
+  if (!await evaluate('Boolean('+ui(nameBox)+')')) await hit('return to edit mode','button.document-mode[aria-label="编辑"]');
+  await ready(nameBox,'edit the reopened workbook');
+  const key=async (key,windowsVirtualKeyCode)=>{
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,windowsVirtualKeyCode});
+  };
+  const pending=grid+'[data-camera-placement]';
+  const localPhoto=grid+' .worksheet-drawing[data-drawing-kind="camera"] .worksheet-camera-surface[data-camera-source="$C$4:$C$7"]';
+  const linked=localPhoto+' td[title="C5"]';
+  const source=cell('C5')+' .worksheet-camera-source';
+  await gridValue('Intake readings','C4','22.0');
+  await pressEnter(nameBox,'C5');
+  await ready(cell('C5')+'.worksheet-active-cell','select C5');
+  await pressEnter(formula,'2');
+  await gridValue('Intake readings','C5','2');
+  await pressEnter(nameBox,'C4:C7');
+  await hit('show camera tools',tab('插入'));
+  await ready(button('照相机'),'show camera beside pictures');
+  await shot('xlsx-116-camera-button');
+  await mouseClick(button('照相机'));
+  await ready(source,'mark C4:C7 for placement');
+  assert.equal(await evaluate('document.querySelectorAll(".worksheet-camera-source").length'),4);
+  assert.equal(await evaluate('Boolean('+ui('.form-popover')+')'),false);
+  await shot('xlsx-116-camera-source');
+  await key('Escape',27);
+  await until(()=>evaluate('!'+ui(pending)+' && !'+ui(source)+' && !'+ui(localPhoto)),'cancel placement');
+  await mouseClick(button('照相机'));
+  await ready(source,'source restored after cancel');
+  await mouseClick(cell('F5'));
+  await until(()=>evaluate(ui(linked)+'?.textContent.trim()==="2"'),'C5 visible inside the linked picture');
+  const placement=await evaluate('(() => {const p='+ui(localPhoto)+'.getBoundingClientRect(), c='+ui(cell('F5'))+'.getBoundingClientRect();return [p.left-c.left,p.top-c.top]})()');
+  assert.ok(placement.every(offset=>Math.abs(offset)<2),JSON.stringify(placement));
+  assert.equal(await evaluate('Boolean('+ui(pending)+')'),false);
+  await shot('xlsx-116-camera-point-placement');
+  await mouseClick(cell('C5'));
+  await ready(cell('C5')+'.worksheet-active-cell','focus C5 after insertion');
+  await pressEnter(formula,'77');
+  await until(()=>evaluate(ui(linked)+'?.textContent.trim()==="77"'),'the camera reflects C5=77');
+  await shot('xlsx-116-camera-point-update');
+  await mouseClick(localPhoto);
+  await key('Delete',46);
+  await until(()=>evaluate('!'+ui(localPhoto)),'delete only the linked picture');
+  await gridValue('Intake readings','C5','77');
+  await shot('xlsx-116-camera-point-delete');
+  await mouseClick('.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(()=>evaluate(ui(linked)+'?.textContent.trim()==="77"'),'undo restores the link and the current value');
+  await shot('xlsx-116-camera-point-undo');
   await toggleMax(false);
   await resize(1280,900);
   passed('XLSX-E231','XLSX-E232');

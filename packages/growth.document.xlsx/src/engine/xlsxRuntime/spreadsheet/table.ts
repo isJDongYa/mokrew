@@ -1,11 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/table.mjs
+import { readXlsxFormulaSpace } from './formula.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
+import { tableAlternative } from './cacheTableExtensions.js';
 import { readXlsxTableIdentity } from './objectIdentity.js';
-import { parseXlsxAutoFilter } from './filter.js';
+import { parseXlsxAutoFilter, parseXlsxSortState } from './filter.js';
 
 export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
     const containers = childOoxmlElements(worksheetRoot, context.namespaceUri, 'tableParts');
@@ -42,8 +44,9 @@ function parseTablePart(entries, partPath, context) {
     if (!root || root.name.namespaceUri !== context.namespaceUri || root.name.localName !== 'table')
         throw new Error(`XLSX table root is invalid: ${partPath}`);
     const numericId = unsigned(root, 'id', true);
-    const name = required(root, 'name');
     const displayName = required(root, 'displayName');
+    const name = getOoxmlAttribute(root, '', 'name') ?? displayName;
+    const connectionId = unsigned(root, 'connectionId', false);
     const normalized = name.toLocaleLowerCase('und');
     if (context.seenNames.has(normalized))
         throw new Error(`Duplicate XLSX table name in worksheet: ${name}`);
@@ -53,8 +56,8 @@ function parseTablePart(entries, partPath, context) {
     if (!columnsContainer)
         throw new Error(`XLSX tableColumns is missing: ${name}`);
     const columnElements = childOoxmlElements(columnsContainer, context.namespaceUri, 'tableColumn');
-    const count = unsigned(columnsContainer, 'count', true);
-    if (count !== columnElements.length)
+    const count = unsigned(columnsContainer, 'count', false);
+    if (count !== undefined && count !== columnElements.length)
         throw new Error(`XLSX tableColumns count does not match its children: ${name}`);
     const width = range.end.column - range.start.column + 1;
     if (width !== columnElements.length)
@@ -69,6 +72,8 @@ function parseTablePart(entries, partPath, context) {
         if (!TOTALS_ROW_FUNCTIONS.has(totalsRowFunction))
             throw new Error(`XLSX table totalsRowFunction is invalid: ${totalsRowFunction}`);
         const totalsRowLabel = getOoxmlAttribute(column, undefined, 'totalsRowLabel');
+        const mapping = firstOoxmlElement(column,context.namespaceUri,'xmlColumnPr');
+        const queryTableFieldId = unsigned(column,'queryTableFieldId',false);
         const calculatedColumnFormula = tableFormula(column, context.namespaceUri, 'calculatedColumnFormula');
         const totalsRowFormula = tableFormula(column, context.namespaceUri, 'totalsRowFormula');
         if (totalsRowFormula && totalsRowFunction !== 'custom')
@@ -78,6 +83,10 @@ function parseTablePart(entries, partPath, context) {
         return Object.freeze({
             id,
             name: required(column, 'name'),
+            ...(queryTableFieldId!==undefined ? {queryTableFieldId} : {}),
+            ...(mapping ? {xmlColumn:Object.freeze({mapId:unsigned(mapping,'mapId',true),
+                xpath:required(mapping,'xpath'),xmlDataType:required(mapping,'xmlDataType'),
+                denormalized:booleanAttribute(mapping,'denormalized',false)})} : {}),
             totalsRowFunction,
             ...(totalsRowLabel !== undefined ? { totalsRowLabel } : {}),
             ...(calculatedColumnFormula ? { calculatedColumnFormula } : {}),
@@ -96,12 +105,20 @@ function parseTablePart(entries, partPath, context) {
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     const id = `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`;
     const filter = autoFilter && parseXlsxAutoFilter(autoFilter, context.namespaceUri, `${id}:auto-filter`);
-    const filterReference = range.startCell + ':' + formatXlsxCellReference({
+    const sortState = parseXlsxSortState(firstOoxmlElement(root,context.namespaceUri,'sortState'),context.namespaceUri,id+':sort');
+    const filterReference = autoFilter && range.startCell + ':' + formatXlsxCellReference({
         row: range.end.row - totalsRowCount, column: range.end.column,
     });
+    if (filter?.reference && filter.reference!==parseXlsxCellRangeReference(filterReference).reference)
+        throw new Error('XLSX table autoFilter does not match its data range: '+name);
+    if (filter?.columns.some(column=>column.columnId>=width))
+        throw new Error('XLSX filter column outside table range: '+name);
     return Object.freeze({
         id,
         numericId,
+        ...tableAlternative(root,partPath),
+        ...(connectionId===undefined ? {} : {connectionId}),
+        ...(sortState ? {sortState} : {}),
         name,
         displayName,
         range: range.reference,
@@ -131,8 +148,10 @@ function tableFormula(column, namespaceUri, localName) {
         throw new Error(`XLSX table column contains duplicate ${localName}`);
     if (!elements[0])
         return undefined;
+    const xmlSpace = readXlsxFormulaSpace(elements[0]);
     return Object.freeze({
         text: elementText(elements[0]),
+        ...(xmlSpace !== undefined && { xmlSpace }),
         array: booleanAttribute(elements[0], 'array', false),
     });
 }
@@ -154,7 +173,7 @@ function unsigned(element, name, requiredValue) {
         if (requiredValue) throw new Error(`XLSX table ${name} is required`);
         return undefined;
     }
-    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)))
+    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw)>0xFFFFFFFF)
         throw new Error(`XLSX table ${name} must be an unsigned integer: ${raw}`);
     return Number(raw);
 }

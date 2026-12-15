@@ -56,7 +56,7 @@ const cases=[
   [b('deleteCalculationChain'),[b('rebuildCalculationChain')],'05'],
   [b('setConnection',{connectionId:19,background:false}),[],'70'],
   [b('disableExternalRefresh'),[],'70'],
-  [b('removeConnection',{connectionId:19}),[],'70'],
+  [b('removeConnection',{connectionId:11}),[],'110'],
   [b('removeExternalReference',{externalReferenceId:'workbook:external-reference:2'}),[],'70'],
   [b('setPivotCache',{cacheId:901,refreshOnLoad:true}),[],'61'],
   [b('removePivotCache',{cacheId:901}),[],'unused'],

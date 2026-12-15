@@ -35,7 +35,12 @@ export async function checkXlsxPivotRevision(context){
     await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(address)),'select '+address);
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   };
-  const edit=()=>hit('show workbook editing tools','.document-mode[aria-label="编辑"]');
+  const edit=async()=>{
+    const mode='.document-mode';
+    if(!await evaluate(ui(mode)+'?.getAttribute("aria-pressed")==="true"'))
+      await hit('show workbook editing tools',mode+'[aria-label="编辑"]');
+    await until(()=>evaluate('Boolean('+ui(name)+' && '+ui(formula)+')'),'workbook editing tools ready');
+  };
   const history=label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
   async function layout(){
     await select('A3');
@@ -242,6 +247,26 @@ export async function checkXlsxPivotRevision(context){
   await physicalClick(filter+' button[aria-label="清除此字段筛选"]');
   await applyFilter();
   await gridValue(port,'D7','45');
+  await layout();
+  await hit('show label order controls',popup+' details summary');
+  for (const axis of ['行','列']) {
+    const order=popup+' select[aria-label="'+axis+'标签排序"]';
+    await valueOf(order,'descending');
+    await enabled(order,'descending');
+  }
+  await apply('应用透视字段');
+  const descending=async()=>{
+    for(const [cell,value] of [['B4','Dusk'],['C4','Dawn'],['A5','Gate 2'],['A6','Gate 1'],['B5','40'],['C6','70'],['D7','45']])
+      await gridValue(port,cell,value);
+    await gridValue(shift,'B6','270');
+    await gridValue(port,'A5','Gate 2');
+  };
+  await descending();
+  await saveDocument();
+  await reopenSavedOffice(file,grid);
+  await descending();
+  await shot('C090-sorted-pivot-reopened');
+  console.log('C-090: descending labels on both axes, matching values, grand total and independent peer after reopen.');
   console.log('XLSX-099: physical field drag and insertion line, disabled axes, two native field filters, undo/redo and reopen. The shared cache and the other report are unchanged by the local filters.');
   await toggleMax(false);
   passed('XLSX-E210','XLSX-E211','XLSX-E212','XLSX-E214','XLSX-E521');

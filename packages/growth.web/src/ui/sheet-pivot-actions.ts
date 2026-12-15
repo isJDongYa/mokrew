@@ -1,3 +1,4 @@
+import { openFilterConnections } from './sheet-pivot-slicer-editor.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button,element, type MenuAction } from './dom.js';
 import { object,records,stringValue,type Caption,type Fields,type OfficeTools,type OfficeField } from './office-ribbon.js';
@@ -110,23 +111,8 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   ]);
   const fieldGroup=tools.group(['活动字段','Active field'],grouping,tools.rows([current],[fields,hide]),tools.rows([expand],[drill(true)]));
   const connections=records(table.connections);
-  const connect=tools.action(['报表连接','Report connections'],'link',anchor=>{
-    const panel=element('section','menu form-popover pivot-connections');
-    panel.append(element('strong','',label('报表连接','Report connections')+' · '+table.name));
-    const checks=connections.map(c=>{
-      const row=element('label'),check=element('input');
-      check.type='checkbox';check.checked=Array.isArray(c.refs)&&c.refs.includes(table.name);
-      check.setAttribute('aria-label',String(c.name));
-      row.append(check,document.createTextNode(String(c.name)));panel.append(row);
-      return check;
-    });
-    panel.append(button(tools.app.tr('cancel'),()=>tools.app.popups.close(true)),button(tools.app.tr('confirm'),()=>tools.app.act(async()=>{
-      await tools.dispatch({...base,kind:'sheet.setPivotConnections',
-        connections:connections.map((c,i)=>({cachePart:c.cachePart,connected:checks[i]!.checked}))});
-      tools.app.popups.close(true);
-    }),undefined,'primary-button'));
-    tools.app.popups.open(anchor,panel,true,false,'bottom');
-  },{disabled:!connections.length});
+  const connect=tools.action(['筛选器连接','Filter connections'],'link',anchor=>
+    openFilterConnections(tools,anchor,target.sheet,table),{disabled:!connections.length});
   const dataGroup=tools.group(['透视表数据','PivotTable data'],connect,tools.command(['刷新','Refresh'],'refresh-cw',refresh()),
     tools.form(['更改数据源','Change data source'],'database',[text('reference','源区域','Source range',source.reference)],
       source.reference?v=>refresh({sourceRange:v.reference,isolate:true}):undefined));

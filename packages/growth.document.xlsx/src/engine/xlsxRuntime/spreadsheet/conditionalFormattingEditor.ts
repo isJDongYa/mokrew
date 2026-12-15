@@ -3,21 +3,31 @@
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseXlsxWorksheetConditionalFormatting, validateXlsxConditionalFormattingRule } from './conditionalFormatting.js';
+import { missingConditionalType, parseXlsxWorksheetConditionalFormatting, validateXlsxConditionalFormattingRule } from './conditionalFormatting.js';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
+import { linkedDataBars, dataBarBinding, detachDataBar, writeLinkedDataBar } from './linkedDataBars.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { appendXlsxConditionalStyle } from './styleEditor.js';
 import { newXlsxObjectIdentity, readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
-export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle, plannedUid = undefined) {
+export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle, plannedUid = undefined,
+    source?: { sheetId: string; rule: { priority: number; linkedDataBarId?: string; visual?: unknown } }) {
     const before = snapshotXlsxPartState(entries);
     if (newStyle) appendXlsxConditionalStyle(entries, edit.dxfId, newStyle);
     const context = resolveContext(entries, edit.sheetId);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
+    let copy;
+    if (source?.rule.linkedDataBarId && !edit.ruleId) {
+        const original = source.sheetId === edit.sheetId ? worksheet.root :
+            openWorksheet(entries, resolveContext(entries, source.sheetId).sheet.partPath, context.spreadsheetNamespace).root;
+        const binding = linkedDataBars(original).get(source.rule.linkedDataBarId);
+        if (!binding) throw new Error('XLSX source data bar extension is no longer available');
+        copy = { binding, previous: source.rule.visual, id: newXlsxObjectIdentity(entries) };
+    }
     updateRuleTree(worksheet.root, context.spreadsheetNamespace, context.model, edit,
-        () => plannedUid ?? newXlsxObjectIdentity(entries));
+        () => plannedUid ?? newXlsxObjectIdentity(entries), copy);
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
@@ -34,19 +44,51 @@ export function planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIde
         element.children.push(...group.ruleIds.map(id => createRuleElement('', ns, byId.get(id))));
     }
     const uid = updateRuleTree(root, ns, sheet, edit, allocateObjectIdentity);
-    return { ...parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns), uid };
+    const planned = parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns);
+    // The synthetic planning tree has no worksheet extension list. Retain
+    // the existing association until compilation updates both XML records.
+    const rules = planned.rules.map(rule => {
+        const linkedDataBarId = byId.get(rule.id)?.linkedDataBarId;
+        return linkedDataBarId && rule.visual?.kind === 'dataBar' ? Object.freeze({ ...rule, linkedDataBarId }) : rule;
+    });
+    return { ...planned, rules: Object.freeze(rules), uid };
 }
-function updateRuleTree(root, ns, model, edit, allocateObjectIdentity) {
+function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = undefined) {
     const existing = edit.ruleId === undefined ? undefined : model.conditionalFormattingRules.find(rule => rule.id === edit.ruleId);
     if (edit.ruleId !== undefined && !existing) throw new Error(`XLSX conditional formatting rule was not found: ${edit.ruleId}`);
+    // Legacy rules without a type can survive unrelated edits. Reject
+    // editing them implicitly, including a priority change caused by
+    // inserting, reordering or deleting another rule on the same sheet.
+    const deletion = edit.kind === 'sheet.deleteConditionalFormattingRule';
+    // Independent x14 rules occupy priority slots in the same worksheet.
+    const reserved = new Set(model.conditionalFormattingExtensionPriorities);
+    const slots = [];
+    const count = model.conditionalFormattingRules.length + (deletion ? -1 : existing ? 0 : 1);
+    for (let priority = 1; slots.length < count; priority++) {
+        if (!reserved.has(priority)) slots.push(priority);
+    }
+    const insertion = slots.findIndex(priority => priority >= (edit.priority ?? 1));
+    let invalid;
+    if (existing && !existing.type) {
+        if (!deletion && !edit.type) invalid = existing;
+    } else if (model.conditionalFormattingRules.some(rule => !rule.type)) {
+        const others = model.conditionalFormattingRules.filter(rule => rule !== existing);
+        if (!deletion) others.splice(insertion < 0 ? others.length : insertion, 0, edit);
+        invalid = others.find((rule, index) => rule !== edit && !rule.type && rule.priority !== slots[index]);
+    }
+    if (invalid) {
+        const issue = missingConditionalType(invalid, model);
+        throw Object.assign(new Error(issue.message), issue);
+    }
     retainXlsxConditionalRuleIdentities(root, ns, model.conditionalFormattingRules);
     const target = existing ? resolveRuleElement(root, ns, existing.formattingIndex, existing.index) : undefined;
-    const deletion = edit.kind === 'sheet.deleteConditionalFormattingRule';
+    const linked = existing?.linkedDataBarId && dataBarBinding(target.rule, linkedDataBars(root));
+    if (linked && (deletion || edit.type !== 'dataBar')) detachDataBar(linked, target.rule);
     if (deletion) {
         if (!target) throw new Error('XLSX conditional formatting rule ID is required');
         target.container.children.splice(target.container.children.indexOf(target.rule), 1);
         cleanupEmptyContainers(root, ns);
-        reorderPriorities(root, ns);
+        reorderPriorities(root, ns, slots);
         return;
     }
     validateXlsxConditionalFormattingRule(edit);
@@ -67,6 +109,8 @@ function updateRuleTree(root, ns, model, edit, allocateObjectIdentity) {
     if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
     const uid = existing?.uid ?? allocateObjectIdentity();
     writeXlsxConditionalRuleIdentity(rule, uid);
+    if (copy) writeLinkedDataBar(copy.binding, root, rule, ranges, copy.previous, edit.visual, copy.id);
+    else if (linked && edit.type === 'dataBar') writeLinkedDataBar(linked, root, rule, ranges, existing.visual, edit.visual);
     if (retainGroup) container.children[container.children.indexOf(target.rule)] = rule;
     else {
         const extension = childOoxmlElements(container, ns, 'extLst')[0];
@@ -74,7 +118,7 @@ function updateRuleTree(root, ns, model, edit, allocateObjectIdentity) {
         container.children.splice(insertion, 0, rule);
     }
     cleanupEmptyContainers(root, ns);
-    reorderPriorities(root, ns, rule, edit.priority);
+    reorderPriorities(root, ns, slots, rule, insertion);
     return uid;
 }
 export function retainXlsxConditionalRuleIdentities(root, namespace, rules) {
@@ -211,13 +255,13 @@ function cleanupEmptyContainers(root, namespaceUri) {
         root.children.splice(root.children.indexOf(container), 1);
     }
 }
-function reorderPriorities(root, namespaceUri, inserted, desiredPriority) {
+function reorderPriorities(root, namespaceUri, slots, inserted, insertion) {
     const rules = childOoxmlElements(root, namespaceUri, 'conditionalFormatting')
         .flatMap((container) => childOoxmlElements(container, namespaceUri, 'cfRule'));
     const ordered = rules.filter((rule) => rule !== inserted).sort((left, right) => priorityOf(left) - priorityOf(right));
     if (inserted)
-        ordered.splice(Math.min(Math.max((desiredPriority ?? 1) - 1, 0), ordered.length), 0, inserted);
-    ordered.forEach((rule, index) => setOoxmlAttribute(rule, ooxmlName('', 'priority', ''), String(index + 1)));
+        ordered.splice(insertion < 0 ? ordered.length : insertion, 0, inserted);
+    ordered.forEach((rule, index) => setOoxmlAttribute(rule, ooxmlName('', 'priority', ''), String(slots[index])));
 }
 function priorityOf(rule) {
     const raw = getOoxmlAttribute(rule, undefined, 'priority');

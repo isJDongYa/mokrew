@@ -9,7 +9,7 @@ import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 type Fields = Record<string, unknown>;
 export type SheetDataTool = 'split' | 'remove' | 'inspect' | 'records' | 'pivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
 type ToolOutput = {
-  types?: string[]; outputIndexes?: number[]; rowCount?: number; collisionCount?: number; collisions?: string[];
+  types?: string[]; outputIndexes?: number[]; rowCount?: number; collisionCount?: number; collisions?: string[]; targetDigest?: string;
   rows?: {ref:string;fields:{cell:string;token:string;type:string;value:unknown}[]}[];
   columns?: number[]; headers?: unknown[]; retained?: number; removed?: number; total?: number;
   groups?: {value?:unknown;values?:unknown[];cells?:string[];rows?:number[];count?:number;kind?:string}[];
@@ -198,7 +198,14 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
         control.box.addEventListener('change',()=> {
           selectedKeys=Array.from(keyColumns.querySelectorAll<HTMLInputElement>('input:checked'),box=>Number(box.dataset.dataKeyColumn));
           if (selectedKeys.length) void refresh();
-          else { currentQuery=undefined; submit.disabled=true; status.textContent=local('请选择至少一列。','Select at least one column.') }
+          else {
+            // An older response must not restore a now deselected key.
+            request?.abort();
+            currentQuery=undefined;
+            submit.disabled=true;
+            body.replaceChildren();
+            status.textContent=local('请选择至少一列。','Select at least one column.');
+          }
         });
         keyColumns.append(control.item);
       }
@@ -218,6 +225,11 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
   async function refresh() {
     if (applying) return;
     request?.abort();
+    if(mode==='split'){
+      overwrite.box.checked=false;
+      overwrite.item.hidden=true;
+      splitResult=undefined;
+    }
     const controller=new AbortController();
     request=controller;
     currentQuery=undefined;
@@ -234,16 +246,22 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
         }
       }
       render(result);
-      currentQuery=fields;
+      currentQuery=mode==='split'?{...fields,targetDigest:result.targetDigest}:fields;
     } catch(error) {
       if (controller.signal.aborted) return;
       status.textContent=error instanceof Error ? error.message : String(error);
     }
   }
   for (const item of [method,cuts,source,destination,delimiter,otherDelimiter,qualifier,collapse.box,head.box,letterCase.box,blanks.box]) {
+    if(mode==='split'&&item instanceof HTMLInputElement&&item.type!=='checkbox')item.addEventListener('input',()=>{
+      request?.abort();
+      currentQuery=undefined;
+      overwrite.box.checked=false;
+      overwrite.item.hidden=submit.disabled=true;
+    });
     item.addEventListener('change',()=>{
       if(item===source) selectedKeys=undefined;
-      if(item===method||item===cuts||item===source||item===delimiter){chosenTypes=[];advance()}
+      if(item===method||item===cuts||item===source||item===delimiter||item===qualifier||item===collapse.box||item===otherDelimiter){chosenTypes=[];advance()}
       if(item===destination||item===source)overwrite.box.checked=false;
       if(item===delimiter) otherField.hidden=delimiter.value!=='other';
       void refresh();
@@ -262,7 +280,7 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
       if(panel.isConnected) app.popups.close(true);
     }).catch(error=>{
       applying=false;
-      submit.disabled=false;
+      submit.disabled=!currentQuery;
       status.textContent=error instanceof Error ? error.message : String(error);
     });
   });

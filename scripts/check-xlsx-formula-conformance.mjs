@@ -269,7 +269,7 @@ for(const [i,path] of process.argv.slice(2).entries()) {
     const input=readFileSync(path);
     const s=open(name,input,options);
     try {
-      assert.deepEqual(values(s,'E10 G10 I6',second),[50,50,'#VALUE!']);
+      assert.deepEqual(values(s,'E10 G10 I6',second),[50,50,'#CALC!']);
       s.apply(set('D2',3,second));
       recalc(s);
       roundTrip(s,b=>{
@@ -504,3 +504,148 @@ test('array functions preserve the exact shape, padding, ordering and boundary r
     }
   } finally {s.close();}
 });
+
+test('B14 normal range results intersect, preserve syntax, and never collapse array or aggregate operands',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[27,42,43],[13,1,2],[33,4,5],[18,7,8]]},
+      formula('G4','B3:B6'),formula('G5','$B$3:$B$6'),formula('G8','B3:B6'),
+      formula('C9','$B$3:D$3'),formula('G9','B3:D3'),formula('H4','SUM(B3:B6)'),
+      formula('J10','B3:B6',{kind:'dynamicArray',range:'J10:J13'}),formula('M3','{40;50;60}'));
+    for (const changed of [false,true]) {
+      if (changed) batch(s,set('B4',22),set('C3',63));
+      roundTrip(s,b=>{
+        const input=changed?22:13;
+        assert.deepEqual(values(b,'G4 G5 G8 C9 G9 H4 J10 J11 J12 J13 M3'),
+          [input,33,'#VALUE!',changed?63:42,'#VALUE!',78+input,27,input,33,18,40]);
+        assert.equal(read(b,'G4').formula.text,'B3:B6');
+        assert.equal(read(b,'G5').formula.text,'$B$3:$B$6');
+        assert.equal(read(b,'G4').compatibility[0].risk,'bare-range');
+      });
+    }
+    s.undo();
+    assert.deepEqual(values(s,'G4 C9'),[13,42]);
+    s.redo();
+    assert.deepEqual(values(s,'G4 C9'),[22,63]);
+  } finally {s.close();}
+});
+
+test('B13 only edited dynamic anchors publish lower-case XLDAPR identifiers',()=>{
+  const s=blank(name,options);
+  const path='xl/metadata/formulas.xml';
+  const uri='{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}';
+  try {
+    batch(s,set('A1',2),formula('C2','SEQUENCE(A1,2,10,5)'),formula('G2','SUM(C2#)'));
+    const input=unzipSync(s.compile().bytes);
+    const metadata=Buffer.from(input[path]).toString();
+    assert.ok(metadata.includes(uri));
+    const original=metadata.replace(uri,uri.toUpperCase());
+    input[path]=Buffer.from(original);
+    const b=open(name,zipSync(input),options);
+    try {
+      const raw=mode=>Buffer.from(unzipSync(b.compile({mode}).bytes)[path]).toString();
+      assert.equal(raw('incremental'),original);
+      b.apply(set('A10',42));
+      assert.equal(raw('incremental'),original);
+      b.apply(set('A1',3));
+      for (const mode of ['incremental','full']) assert.ok(raw(mode).includes(uri));
+      roundTrip(b,t=>assert.deepEqual(values(t,'C4 D4 G2'),[30,35,135]));
+      b.undo();
+      assert.equal(raw('incremental'),original);
+      b.redo();
+      assert.ok(raw('incremental').includes(uri));
+    } finally {b.close();}
+  } finally {s.close();}
+});
+
+test('MS-XLSX 2.3.6.1.3 rich errors require typed fields and never mask unrelated caches',async()=>{
+  const {resolveRichError}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/metadata.js');
+  const legacy={kind:'error',code:'#VALUE!'};
+  const key=(key,value,valueType='integer')=>({key,valueType,value});
+  const resolve=(type,extra=[],content=legacy,kind='_error')=>resolveRichError(content,
+    {richValue:{type:kind,entries:[key('errorType',type),...extra]}});
+  for(const [type,code] of [[4,'#NAME?'],[9,'#CONNECT!'],[10,'#BLOCKED!'],[11,'#UNKNOWN!'],
+    [13,'#CALC!'],[14,'#BUSY!'],[19,'#TIMEOUT!']]){
+    assert.equal(resolve(type).code,code);
+    assert.equal(resolve(type,[key('errorType',type)]),legacy);
+    assert.equal(resolve(type,[key('subType','1','string')]),legacy);
+  }
+  assert.equal(resolve(17,[key('targetValue',{kind:'richValueReference',index:0},'richValueReference')]).code,'#BUSY!');
+  assert.equal(resolve(17,[key('targetValue',0)]),legacy);
+  assert.equal(resolve(12,[key('field','abc','string')]).code,'#FIELD!');
+  assert.deepEqual(resolve(8,[key('rwOffset',2),key('colOffset',0),key('subType',1)]),
+    {kind:'error',code:'#SPILL!',fallbackCode:'#VALUE!',errorType:8,propagated:false,propagatedPresent:false,spill:{rows:3,columns:1},subType:1});
+  assert.equal(resolve(8,[key('propagated',true,'boolean')]).code,'#SPILL!');
+  assert.equal(resolve(13).propagatedPresent,false);
+  assert.equal(resolve(13,[key('propagated',false,'boolean')]).propagatedPresent,true);
+  for(const n of [8,12,17,18,99,'13']) assert.equal(resolve(n),legacy);
+  for(const entries of [[key('rwOffset',2)],[key('propagated',1)],[key('rwOffset',-1),key('colOffset',0)],
+    [key('rwOffset',0),key('colOffset',16384)],[key('rwOffset',1048576),key('colOffset',0)]])
+    assert.equal(resolve(8,entries),legacy);
+  assert.equal(resolve(13,[],legacy,'_entity'),legacy);
+  for(const cache of [{kind:'number',value:2},{kind:'error',code:'#REF!'},{kind:'formulaString',value:'#VALUE!'}])
+    assert.equal(resolve(13,[],cache),cache);
+});
+
+test('B14 grouped ranges, entire axes and shared formulas use the scalar result position only',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[27,42],[13,1],[33,4],[18,7]]},
+      formula('G4','((B3:B6))'),formula('H4','B:B'),formula('C12','(3:3)'),formula('I1','$B:$B'),
+      formula('J4','($B$3:$B$6)',{kind:'shared',range:'J4:J8',sharedIndex:0}));
+    for (const changed of [false,true]) {
+      if (changed) batch(s,set('B4',22),set('C3',65));
+      roundTrip(s,t=>{
+        const value=changed?22:13;
+        assert.deepEqual(values(t,'G4 H4 C12 I1 J4 J5 J6 J7 J8'),
+          [value,value,changed?65:42,0,value,33,18,'#VALUE!','#VALUE!']);
+        const preview=t.readWorkbookView({view:'formula-preview',sheet,cell:'G4',formula:'(B3:B6)',args:['B3:B6']});
+        assert.equal(preview.result.value,String(value));
+        assert.equal(preview.args[0].value,'{27 ; '+value+' ; 33 ; 18}');
+      });
+    }
+  } finally {s.close();}
+});
+
+// Limit the producer-specific repair to real evidence from the WPS file.
+// The name of this fixture is immaterial. Other CLI inputs may be older
+// versions where the workbook has already been through another editor.
+for (const file of process.argv.slice(2)) {
+  const data=unzipSync(readFileSync(file)),path='xl/worksheets/sheet2.xml';
+  const xml=Buffer.from(data[path]).toString();
+  const match='<c r="E10"><f t="array" ref="E10">_xlfn.SEQUENCE(3,1,50,10)</f><v>50</v></c>';
+  if (!xml.includes(match) || !Buffer.from(data['docProps/app.xml']??[]).toString().includes('WPS')) continue;
+  test('B13 an actual blocker with unchanged cached error restores cm, forwarded errors and fixed arrays do not',()=>{
+    const direct=match.replace('r="E10"','r="E10" t="e"').replace('>50</v>','>#SPILL!</v>');
+    for (const [label,cell,source,expected] of [
+      ['cached',direct,xml,'dynamicArray'],
+      ['no consumer',direct,xml.replaceAll('_xlfn.ANCHORARRAY(E10)','E10'),'array'],
+      ['unblocked single',match.replace('ref="E10"','ref="E10:E10"').replace('3,1,50,10','1,1,50,10'),xml,'array'],
+      ['error argument',direct.replace('3,1,50,10','A11,1,50,10'),
+        xml.replace(/(<row r="11"[^>]*>)/,'$1<c r="A11" t="e"><v>#SPILL!</v></c>'),'array'],
+    ]){
+      const input=source.replace(match,cell);
+      assert.ok(input.includes(cell));
+      if(label==='error argument')assert.ok(input.includes('r="A11" t="e"'));
+      const s=open(name,zipSync({...data,[path]:Buffer.from(input)}),options);
+      try {
+        assert.equal(read(s,'E10',second).formula.kind,'array');
+        recalc(s);
+        if(label==='error argument') {
+          assert.equal(read(s,'E10',second).value,'#SPILL!');
+          assert.equal(s.readWorkbookView({view:'formulaAudit',sheet:second,cell:'E10'}).spill.proposed.blocked,false);
+        }
+        roundTrip(s,(b,bytes)=>{
+          const f=read(b,'E10',second).formula;
+          assert.equal(f.kind,expected,label);
+          if(bytes && expected==='dynamicArray') {
+            assert.equal(f.dynamicMetadata.sourceUri,'{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}');
+            assert.equal(read(b,'E10',second).value,'#SPILL!');
+          }
+        });
+        s.undo();
+        assert.equal(read(s,'E10',second).formula.kind,'array');
+      } finally {s.close();}
+    }
+  });
+}

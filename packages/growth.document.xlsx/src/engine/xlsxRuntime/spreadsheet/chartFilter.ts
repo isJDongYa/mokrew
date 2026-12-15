@@ -12,7 +12,9 @@ const child=(node,name)=>node&&firstOoxmlElement(node,node.name.namespaceUri,nam
 const text=node=>node?.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
 const attr=(name,value)=>({name:ooxmlName('',name,''),value:String(value)});
 const extName=n=>n.kind==='element'&&n.name.namespaceUri===chart2012;
-const filtered=n=>extName(n)&&/^filtered\w+Series$/u.test(n.name.localName);
+// MS-ODRAWXML 2.2.1 binds each filter to a particular plot type.
+// Another plot's wrapper or a future extension must remain untouched.
+const filtered=plot=>n=>extName(n)&&!!nameOf(plot)&&n.name.localName==='filtered'+nameOf(plot)+'Series';
 const references=n=>extName(n)&&['fullRef','formulaRef'].includes(n.name.localName);
 const val=(n,k)=>Number(getOoxmlAttribute(child(n,k)??n,'','val'));
 const extension=(owner,create=false)=>{
@@ -40,7 +42,7 @@ function remove(owner,match){
   if(!childOoxmlElements(list).length)owner.children.splice(owner.children.indexOf(list),1);
 }
 
-export function clearNativeSeriesFilter(plot){remove(plot,filtered)}
+export function clearNativeSeriesFilter(plot){remove(plot,filtered(plot))}
 export function appendFilteredSeries(plot,series,prefix){
   const kind=nameOf(plot);
   if(!kind)return;
@@ -98,7 +100,7 @@ export function importNativeChartFilter(area){
   for(const plot of childOoxmlElements(area,ns)){
     if(!nameOf(plot))continue;
     const visible=childOoxmlElements(plot,ns,'ser');
-    const hidden=extension(plot).flatMap(ext=>ext.children.filter(filtered))
+    const hidden=extension(plot).flatMap(ext=>ext.children.filter(filtered(plot)))
       .map(wrapper=>child(wrapper,'ser')).filter(Boolean);
     if(!visible.length)continue;
     for(const ser of hidden){
@@ -111,7 +113,7 @@ export function importNativeChartFilter(area){
       const series=new Set(visible);
       plot.children=plot.children.filter(n=>!series.has(n));
       plot.children.splice(at,0,...all.sort((a,b)=>val(a,'order')-val(b,'order')));
-      remove(plot,filtered);
+      remove(plot,filtered(plot));
     }
     for(const ser of all){
       const ranges=[];

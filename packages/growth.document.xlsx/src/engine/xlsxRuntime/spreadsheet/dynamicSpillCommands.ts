@@ -26,6 +26,8 @@ export function prepareXlsxSpillCommand(ast, command) {
             const right = Math.min(range.end.column,end.column);
             if (top > bottom || left > right) continue;
             if (top !== bottom || left !== right || range.start.row !== top || range.start.column !== left) {
+                if (command.kind === 'sheet.moveRange')
+                    throw new Error(`不能移动动态数组的溢出区域 ${range.reference}，请先编辑源单元格 ${own.reference}`);
                 throw new Error(`XLSX spill range ${range.reference} can only be edited at ${own.reference}`);
             }
             return own;

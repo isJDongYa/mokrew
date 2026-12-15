@@ -1,11 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/spreadsheet.mjs
+import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { officePackageFromArchive, readArchiveText } from '@mokrew/document/opc/opc/package';
 import { inspectXlsxPackage } from '../spreadsheet/package.js';
 import { parseXlsxSharedStringTable } from '../spreadsheet/sharedStrings.js';
 import { parseXlsxWorkbookModel } from '../spreadsheet/workbookModel.js';
 import { parseXlsxPageSetup, parseXlsxPageMargins, parseXlsxHeaderFooter } from '../spreadsheet/worksheetPrint.js';
-import { parseXlsxWorksheetModel, } from '../spreadsheet/worksheetModel.js';
+import { parseXlsxWorksheetModel,xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, resolveDifferentialFont, resolveFont,
     resolveXlsxCellFormat, resolveXlsxStyle, resolveXlsxStyleColor, resolveXlsxTableStyle } from '../spreadsheet/styles.js';
@@ -17,7 +18,7 @@ export { applyConditionalFormattingToCells, previewTextDetails, previewCellStyle
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { firstOoxmlElement, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseXlsxWorksheetDrawings } from '../spreadsheet/spreadsheetDrawing.js';
+import { parseXlsxWorksheetDrawings, readXlsxWorksheetBackground } from '../spreadsheet/spreadsheetDrawing.js';
 import { parsePositiveInteger } from '@mokrew/document/opc/projection/pathUtils';
 import { findDescendant, getAttribute, getChild, getChildren, getRelationshipId, localName, parseRelationships, projectOoxmlXmlDocument, textContent } from '@mokrew/document/opc/projection/xml';
 // Resource registrations belong to one projection, not to the package.
@@ -62,13 +63,18 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
         const sheetProperties = source && firstOoxmlElement(source, namespace, 'sheetPr');
         const colorNode = sheetProperties && firstOoxmlElement(sheetProperties, namespace, 'tabColor');
         const tabColor = worksheetModel?.properties.tabColor ?? (colorNode ? parseXlsxStyleColor(colorNode, 'sheet tab color') : undefined);
-        const drawings = workbookSheet?.kind === 'chartSheet' && source ? parseXlsxWorksheetDrawings(entries, source, {
+        const drawingContext = workbookSheet && source && {
             stableSheetId: workbookSheet.id, worksheetPart: workbookSheet.partPath,
             spreadsheetNamespace: namespace, relationshipAttributeNamespace: inspection.profile.relationshipAttributes,
             documentRelationshipNamespace: inspection.profile.documentRelationships,
-        }) : worksheetModel?.drawings;
+        };
+        const drawings = workbookSheet?.kind === 'chartSheet' && drawingContext
+            ? workbookSheet.chartDrawings ?? parseXlsxWorksheetDrawings(entries, source, drawingContext) : worksheetModel?.drawings;
+        const background = drawingContext ? readXlsxWorksheetBackground(entries, source, drawingContext) : worksheetModel?.background;
         const paths = new Set();
         const projected = parseWorksheet(pkg, relationship.target, {
+                strict: inspection.profile.conformance === 'strict',
+                relationshipNamespace: inspection.profile.documentRelationships,
                 id: workbookSheet?.id ?? relationshipId,
                 sheetId: workbookSheet?.sheetId ?? parsePositiveInteger(getAttribute(sheetNode, 'sheetId')),
                 name: getAttribute(sheetNode, 'name') ?? relationship.target,
@@ -77,11 +83,13 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
                 sharedStrings,
                 textResources,
                 worksheetModel,
+                background,
                 drawings,
                 kind: workbookSheet?.kind,
                 tabColor,
                 addResource(path) { paths.add(path); return addResource(path); },
                 readXmlPart: parsed.readXmlPart,
+                refreshDateSystem: parsed.refreshDisplay ? xlsxCalendarSystem(workbookModel) : undefined,
                 advancedData: workbookModel.advancedData,
             });
         if (workbookSheet?.kind === 'chartSheet' && source) {
@@ -114,11 +122,10 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
 }
 function parseWorksheet(pkg, worksheetPartPath, options) {
     const worksheetDocument = parseXlsxSemanticPart(pkg, worksheetPartPath, options.readXmlPart);
-    const paperImages = readSpreadsheetPaperImages(pkg, worksheetPartPath, worksheetDocument, options.addResource);
-    const backgroundReference = getRelationshipId(findDescendant(worksheetDocument, 'picture'));
-    const background = parseRelationships(pkg,worksheetPartPath).get(backgroundReference);
-    const backgroundResourceId = background?.type.endsWith('/image') && background.targetMode !== 'External'
-        && pkg.hasPart(background.target) ? options.addResource(background.target) : undefined;
+    const paperImages = readSpreadsheetPaperImages(pkg, worksheetPartPath, worksheetDocument, options.addResource, options.relationshipNamespace);
+    const picture = options.background;
+    const backgroundResourceId = picture && !picture.resourceDiagnostic && picture.resourcePartPath
+        ? options.addResource(picture.resourcePartPath) : undefined;
     const sheetData = options.kind === 'worksheet' ? findDescendant(worksheetDocument, 'sheetData') : undefined;
     const merges = getChildren(findDescendant(worksheetDocument, 'mergeCells'), 'mergeCell')
         .map((mergeNode) => parseSpreadsheetMerge(getAttribute(mergeNode, 'ref') ?? ''))
@@ -132,11 +139,20 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
     const hyperlinks = projectWorksheetHyperlinks(semanticHyperlinks);
     const threadIds = new Set((options.worksheetModel?.reviewConversations ?? [])
         .map(conversation => conversation.messages[0].id.toUpperCase()));
+    const threadLayouts = new Map();
+    for (const note of options.worksheetModel?.comments ?? []) {
+        const rootId = xlsxThreadPlaceholderId(note.author.name);
+        if (!threadIds.has(rootId) || threadLayouts.has(rootId)) continue;
+        threadLayouts.set(rootId, { id: note.id, ref: note.reference,
+            visible: note.presentation.kind === 'vml-note' && note.presentation.visible,
+            ...(note.presentation.kind === 'vml-note' ? {anchor: note.presentation.anchor} : {}) });
+    }
     const comments = (options.worksheetModel?.comments ?? [])
         .filter(comment => !threadIds.has(xlsxThreadPlaceholderId(comment.author.name))).map((comment) => ({
         id: comment.id,
         ref: comment.reference,
-        author: comment.author.name,
+        ...(xlsxThreadPlaceholderId(comment.author.name)
+            ? { author: '', threadFallback: true, readOnly: true } : { author: comment.author.name }),
         text: comment.text.text,
         richText: comment.text.kind === 'rich',
         visible: comment.presentation.kind === 'vml-note' && comment.presentation.visible,
@@ -188,6 +204,13 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         ...(rule.visual !== undefined ? { visual: previewConditionalVisual(rule.visual) } : {}),
         ...(rule.differentialStyle !== undefined ? { differentialStyle: rule.differentialStyle } : {}),
     }));
+    const sparklineColor = color => {
+        const source = color.rgb !== undefined ? { kind: 'rgb', rgb: color.rgb }
+            : color.theme !== undefined && color.theme < 12 ? { kind: 'theme', index: color.theme }
+            : color.indexed !== undefined ? { kind: 'indexed', index: color.indexed } : undefined;
+        return source && resolveXlsxStyleColor({ ...source, tint: color.tint },
+            options.textResources?.theme, options.textResources?.styles?.colors).rgb;
+    };
     const semanticSparklines = options.worksheetModel?.sparklines ?? [];
     const sparklineGroups = (options.worksheetModel?.sparklineGroups ?? []).map((group) => ({
         id: group.id,
@@ -211,6 +234,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
         maxAxisType: group.maxAxisType,
         rightToLeft: group.rightToLeft,
         colors: Object.fromEntries(Object.entries(group.colors).map(([role, color]) => [role, { ...color }])),
+        resolvedColors: Object.fromEntries(Object.entries(group.colors).map(([role, color]) => [role, sparklineColor(color)])),
         sparklines: semanticSparklines.filter(({ groupId }) => groupId === group.id).map((sparkline) => ({
             id: sparkline.id,
             ...(sparkline.dataFormula !== undefined ? { dataFormula: sparkline.dataFormula } : {}),
@@ -377,6 +401,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.alt ? { alt: drawing.alt } : {}),
             ...(drawing.title ? { title: drawing.title } : {}),
             ...(drawing.tree ? { tree: drawing.tree } : {}),
+            ...(drawing.lockedCanvas ? { lockedCanvas:true } : {}),
             ...(drawing.control ? { control:{...drawing.control,label:drawing.control.name || drawing.tree?.text || drawing.name} } : {}),
             ...(drawing.crop ? { crop: drawing.crop } : {}),
             ...(drawing.attachmentPartPath ? { attachment: { name:drawing.name,kind:'embedded-package' } } : {}),
@@ -390,14 +415,17 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.timelineName ? { timelineName:drawing.timelineName } : {}),
         })),
         review: {
+            ...(options.strict ? {layoutReadOnly:true} : {}),
             classicComments: comments,
             conversations: (options.worksheetModel?.reviewConversations ?? []).map((conversation) => ({
                 id: conversation.id, reference: conversation.reference, done: conversation.done,
+                ...(threadLayouts.has(conversation.messages[0].id.toUpperCase())
+                    ? {noteLayout: threadLayouts.get(conversation.messages[0].id.toUpperCase())} : {}),
                 messages: conversation.messages.map((message) => ({
                     id: message.id, text: message.text, done: message.done,
                     ...(message.parentId ? { parentId: message.parentId } : {}),
                     ...(message.createdAt ? { createdAt: message.createdAt } : {}),
-                    author: { ...message.author },
+                    author: { displayName: message.author.displayName },
                 })),
             })),
             ...(options.worksheetModel?.protection ? { protection: options.worksheetModel.protection } : {}),
@@ -408,7 +436,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
     };
 }
 
-function readSpreadsheetPaperImages(pkg, worksheet, worksheetDocument, addResource) {
+function readSpreadsheetPaperImages(pkg, worksheet, worksheetDocument, addResource, namespace) {
     const relations = parseRelationships(pkg, worksheet);
     const images = [];
     const positions = { L: 'left', C: 'center', R: 'right' };
@@ -416,16 +444,18 @@ function readSpreadsheetPaperImages(pkg, worksheet, worksheetDocument, addResour
     const variants = { O: 'odd', E: 'even', F: 'first' };
     function append(slot, identity, partPath, originalRelations, link, width, height, consumesPictureToken) {
         const relation = originalRelations.get(link);
-        if (!relation || relation.targetMode === 'External' || !relation.type.endsWith('/image') || !pkg.hasPart(relation.target)) return;
+        if (!relation || relation.targetMode === 'External' || relation.type !== namespace+'/image' || !pkg.hasPart(relation.target)) return;
         const match = /^([LCR])([HF])([OEF])?$/u.exec(slot.toUpperCase());
         if (!match) return;
+        const resourceId=addResource(relation.target);
+        if (!resourceId) return;
         images.push({ position: positions[match[1]], section: section[match[2]], variant: variants[match[3]] ?? 'odd',
-            identity, partPath, imagePartPath: relation.target, resourceId: addResource(relation.target), width, height, consumesPictureToken });
+            identity, partPath, imagePartPath: relation.target, resourceId, width, height, consumesPictureToken });
     }
     for (const [element, legacy] of [['drawingHF', false], ['legacyDrawingHF', true]]) {
         const reference = findDescendant(worksheetDocument, element);
         const relation = relations.get(getRelationshipId(reference));
-        if (!relation || relation.targetMode === 'External' || !relation.type.endsWith(legacy ? '/vmlDrawing' : '/drawing')) continue;
+        if (!relation || relation.targetMode === 'External' || relation.type !== namespace+(legacy ? '/vmlDrawing' : '/drawing')) continue;
         const drawn = parseXlsxSemanticPart(pkg, relation.target);
         const imageRelationships = parseRelationships(pkg, relation.target);
         const eligible = drawingDescendants(drawn).filter(node => localName(node.name) === (legacy ? 'shape' : 'pic'));
@@ -560,9 +590,16 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
     const rawValue = textContent(getChild(cellNode, 'v'));
     const type = getAttribute(cellNode, 't');
     const formulaNode = getChild(cellNode, 'f');
-    const formula = textContent(formulaNode).trim();
+    // Keep formula bar and audit offsets relative to the same spelling the
+    // editor uses. XML whitespace and the reference intersection are distinct.
+    const formula = semanticCell?.formula?.text ?? textContent(formulaNode);
     const style = cellPresentation?.resolvedStyle;
     const model = semanticCell?.content;
+    // Deferred output projects current AST cells. Their inherited styles
+    // remain valid, but cached display values can precede a pending edit.
+    if (options.refreshDateSystem && semanticCell && style) {
+        cellPresentation = {resolvedStyle:style,...xlsxCellDisplayPresentation(model,style.numberFormat.code,options.refreshDateSystem)};
+    }
     const richSource = model?.kind === 'inlineString' ? model.value
         : model?.kind === 'sharedString' ? options.sharedStrings[model.index] : undefined;
     let value = rawValue;
@@ -577,17 +614,19 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
         value = rawValue === '1' ? 'TRUE' : 'FALSE';
     }
     const richValue = semanticCell?.metadata?.richValue;
-    const localImage = richValue?.localImage;
+    const cached = richValue?.webImage?.cache;
+    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage.alt}) ?? semanticCell?.wpsImage?.picture;
     const imageResource = localImage ? options.addResource(localImage.partPath) : undefined;
     if (richValue)
         value = richValue.displayText ?? fallbackText(richValue) ?? value;
     const formulaBarValue = formula ? `=${formula}` : value;
-    const formulaDiagnostic = formula ? diagnoseXlsxFormula(formula) : undefined;
+    const formulaDiagnostic = formula && !semanticCell?.wpsImage?.picture ? diagnoseXlsxFormula(formula) : undefined;
     let format = cellPresentation?.numberFormatEvaluation;
     if (!richValue && ['s', 'inlineStr', 'str'].includes(type) && style) {
         format = evaluateXlsxNumberFormat(value, style.numberFormat.code);
         value = format.text;
     } else if (!richValue && cellPresentation?.displayValue !== undefined) value = cellPresentation.displayValue;
+    if (semanticCell?.wpsImage?.issue==='missing-id') value='#REF!';
     return {
         ref,
         row: address.row || fallbackRow,
@@ -595,6 +634,7 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
         value,
         ...previewTextDetails(semanticCell, options.sharedStrings, options.worksheetModel?.phoneticProperties, options.textResources),
         ...(cellPresentation?.temporal ? { temporal:cellPresentation.temporal } : {}),
+        ...(style?.cellControl ? {cellControl:{...style.cellControl,checked:model?.kind==='boolean'?model.value:null}} : {}),
         ...(cellPresentation?.styleDiagnostic ? { styleDiagnostic:cellPresentation.styleDiagnostic } : {}),
         occupied: !!(semanticCell?.formula || formulaNode || model && model.kind !== 'blank' || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
         ...(rawValue ? { rawValue } : {}),
@@ -602,7 +642,8 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
         ...(formulaDiagnostic && !formulaDiagnostic.valid ? { formulaDiagnostic } : {}),
         ...(formulaBarValue ? { formulaBarValue } : {}),
         ...(imageResource ? { cellImage:{ resourceId:imageResource, alt:localImage.alt ?? '',
-            partPath:localImage.partPath, relationshipId:localImage.relationshipId } }
+            partPath:localImage.partPath, relationshipId:localImage.relationshipId,
+            ...(semanticCell?.wpsImage?.picture && {wpsMode:semanticCell.wpsImage.mode}) } }
             : richValue ? { dataType: previewDataType(richValue, showDataTypeIcons) } : {}),
         ...(cellPresentation?.resolvedStyle ? {
             style: previewCellStyle(cellPresentation.resolvedStyle, format),

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
@@ -328,4 +329,111 @@ test('C-005/C-008 read mode and saved-path probes cannot publish session precond
     assert.deepEqual(page.items,before.items);
     assert.equal(page.origin.dirty,false);
   }
+});
+
+const input={scope:'cell',sheetId:second,cell:'A1'};
+const result={scope:'cell',sheetId:'workbook:sheet:1',cell:'A1'};
+const setInput=value=>({kind:'sheet.setCell',sheet:second,cell:'A1',value});
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+function reopenedValues(bytes){
+  const session=createXlsxDocumentSession('detached.xlsx',bytes);
+  try {
+    return [input,result].map(selector=>session.readWorkbookView({view:'xlsx-agent-ast',selector}).xlsx.cell.value);
+  } finally {session.close()}
+}
+
+test('C-122 independent drafts, detached copies, history restore, revoked references and a new session on the same path',async t=>{
+  const {documents,id,path,context,read,invoke}=await fixture(t,true);
+  const file=fs.readFileSync(path);
+  const other={...context,session:{...context.session,id:'second-owner'}};
+  const peer=await documents.open({path},other);
+  assert.notEqual(peer.id,id);
+  await documents.mode(peer.id,true);
+  const view=()=>invoke('document_read',{id:peer.id,xlsx:input},other);
+  const edit=async(id,owner,revision,value)=>invoke('document_edit',
+    {id,revision,requestId:'same-id',command:setInput(value)},owner);
+  await edit(id,context,(await read(input)).document.revision,4);
+  await edit(peer.id,other,(await view()).document.revision,6);
+  const copyA=await documents.serialized(id),copyB=await documents.serialized(peer.id);
+  assert.deepEqual(reopenedValues(copyA),[4,13]);
+  assert.deepEqual(reopenedValues(copyB),[6,19]);
+  for (const key of [id,peer.id]) {
+    await documents.command(key,{direction:'undo',revision:(await documents.status(key)).revision});
+    assert.deepEqual(reopenedValues(await documents.serialized(key)),[2,7]);
+    await documents.command(key,{direction:'redo',revision:(await documents.status(key)).revision});
+  }
+  const a=await read(input);
+  const reference={kind:'document',documentId:id,revision:a.document.revision,version:a.document.version,
+    anchor:{format:'xlsx',sheet:second,ranges:['A1']}};
+  const selection=await documents.readReferenceSelection(reference,context,true,true);
+  assert.equal(selection.excerpt,'4');
+  assert.equal((await view()).content.xlsx.cell.value,6);
+  await assert.rejects(invoke('document_read',{id:peer.id,xlsx:input},context),/当前会话/u);
+  await documents.discard(id,a.document.revision);
+  await assert.rejects(read(input),/已关闭/u);
+  await assert.rejects(documents.readReferenceSelection(selection,context,true,true),/已关闭|已失效/u);
+  await assert.rejects(edit(id,context,a.document.revision,8),/已关闭/u);
+  const next=await documents.open({path},context);
+  assert.notEqual(next.id,id);
+  await assert.rejects(invoke('document_read',{id:next.id,xlsx:{...input,snapshot:a.content.xlsx.snapshot}}),/快照|失效|版本/u);
+  assert.equal((await invoke('document_read',{id:next.id,xlsx:input})).content.xlsx.cell.value,2);
+  assert.equal((await view()).content.xlsx.cell.value,6);
+  await documents.discard(peer.id);
+  await assert.rejects(view(),/已关闭/u);
+  await documents.discard(next.id);
+  assert.deepEqual(fs.readFileSync(path),file);
+  assert.deepEqual(reopenedValues(copyA),[4,13]);
+  assert.deepEqual(reopenedValues(copyB),[6,19]);
+});
+
+
+test('C-123 opened, saved and externally replaced versions remain distinct after conflict and save-as',async t=>{
+  const {documents,id,path,sourcePath,context,read,invoke}=await fixture(t,true);
+  const file=()=>fs.readFileSync(path);
+  const versions=async()=>(await documents.preview(id,{view:'xlsx-source-version'})).content;
+  const original=file();
+  const opened=await versions();
+  assert.equal(opened.loadedVersion,digest(original));
+  assert.equal(opened.disk.file.version,digest(original));
+  await documents.command(id,{command:setInput(4),revision:opened.revision});
+  const saved=await documents.save(id,undefined,context);
+  const published=file();
+  assert.notEqual(saved.version,digest(original));
+  assert.equal(saved.version,digest(published));
+  assert.deepEqual(reopenedValues(published),[4,13]);
+  const confirmed=await versions();
+  assert.equal(confirmed.backup.version,digest(original));
+  assert.equal(confirmed.loadedVersion,saved.version);
+  assert.equal(confirmed.conflict,false);
+  await invoke('document_edit',{id,requestId:'draft',revision:confirmed.revision,command:setInput(6)});
+  const peer=createXlsxDocumentSession('peer.xlsx',published);
+  try { peer.apply(setInput(8));fs.writeFileSync(path,peer.serialize()) } finally {peer.close()}
+  const external=file();
+  assert.deepEqual(reopenedValues(external),[8,25]);
+  const conflict=await versions();
+  assert.equal(conflict.conflict,true);
+  assert.equal(conflict.dirty,true);
+  assert.equal(conflict.loadedVersion,saved.version);
+  assert.equal(conflict.source.version,saved.version);
+  assert.equal(conflict.backup.version,digest(original));
+  assert.equal(conflict.disk.file.version,digest(external));
+  await assert.rejects(documents.save(id,undefined,context),{code:'xlsx-save-conflict'});
+  assert.deepEqual(await versions(),conflict);
+  assert.equal((await read(result)).content.xlsx.cell.value,19);
+  assert.deepEqual(file(),external);
+  fs.writeFileSync(sourcePath,original,{flag:'wx'});
+  await assert.rejects(documents.save(id,sourcePath,context),/已存在/u);
+  assert.deepEqual(fs.readFileSync(sourcePath),original);
+  fs.unlinkSync(sourcePath);
+  const copy=await documents.save(id,sourcePath,context);
+  assert.equal(copy.version,digest(fs.readFileSync(sourcePath)));
+  assert.equal(copy.path,sourcePath);
+  assert.equal(copy.dirty,false);
+  assert.deepEqual(reopenedValues(fs.readFileSync(sourcePath)),[6,19]);
+  assert.deepEqual(file(),external);
+  const after=await versions();
+  assert.equal(after.loadedVersion,copy.version);
+  assert.equal(after.disk.file.version,copy.version);
+  assert.equal(after.conflict,false);
+  t.diagnostic(JSON.stringify({opened:opened.loadedVersion,saved:saved.version,external:conflict.disk.file.version,copy:copy.version}));
 });

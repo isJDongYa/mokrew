@@ -38,7 +38,7 @@ export async function checkXlsxErrorMarkers({activeDocument,call,evaluate,gridVa
   await pressEnter(name,'C10');
   await wait(address+'.worksheet-active-cell','the note, fill and warning all target the original error cell');
   await hit('show the Review ribbon',tab('审阅'));
-  await hit('add a separate authored note',button('新建备注'));
+  await hit('add a separate authored note',button('新建批注'));
   const panel='.sheet-review';
   await wait(panel+' textarea','the note editor opens');
   await call('Input.insertText',{text:'Keep the warning and the note visible.'});
@@ -50,9 +50,15 @@ export async function checkXlsxErrorMarkers({activeDocument,call,evaluate,gridVa
   await hit('author a red warning fill','.sheet-color-palette [data-color-choice="rgb:FFC00000"]');
   await until(async()=>(await read()).find(record=>record.ref==='C10')?.style?.backgroundColor==='#C00000',
     'the warning cell is painted by its authored fill');
+  // The AST can already contain the fill while the ribbon is still bound to
+  // the previous revision. Wait for the selected cell's actual new paint.
+  await until(()=>evaluate(ui(address+'.worksheet-active-cell')+'?.style.backgroundColor === "rgb(192, 0, 0)"'),
+    'the red fill reaches the selected C10 in the grid');
   await hit('add a native cell border',button('边框'));
-  await until(async()=>(await read()).find(record=>record.ref==='C10')?.style?.borderTop?.includes('#778496'),
-    'the authored warning cell has a native border');
+  await until(async()=>{
+    const style=(await read()).find(record=>record.ref==='C10')?.style;
+    return ['Top','Right','Bottom','Left'].every(edge=>style?.['border'+edge]==='1px solid #000000');
+  },'the authored warning cell has a native border on all four sides');
   await wait(note,'the note still has its physical corner marker');
   await wait(error,'the authored fill and border still show the independent formula error control');
   assert.ok(await evaluate(`(() => {

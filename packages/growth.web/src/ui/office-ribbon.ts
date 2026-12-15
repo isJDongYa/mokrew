@@ -21,6 +21,8 @@ export const solidColor = (value: unknown): string => {
 };
 export const officeLabel = (app: Workbench, caption: Caption): string => caption[app.language.startsWith('zh') ? 0 : 1];
 const popupAnchors = new WeakMap<Element, HTMLElement>();
+type SearchMenu = { alias?: Caption; shortcuts?: MenuAction[] };
+const commandMenus = new WeakMap<HTMLElement, SearchMenu & { items: MenuAction[] }>();
 
 export class OfficeTools {
   constructor(readonly app: Workbench, readonly dispatch: (command: Fields) => Promise<void>) {}
@@ -87,10 +89,11 @@ export class OfficeTools {
   }
 
   menu(caption: Caption, glyph: string, items: MenuAction[], compact = false,
-    anchorMode: 'element' | 'position' = 'element'): HTMLButtonElement {
+    anchorMode: 'element' | 'position' = 'element', search?: SearchMenu): HTMLButtonElement {
     const control = this.action(caption, glyph,
       anchor => this.app.popups.menu(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, items),
       { disabled: !items.length, compact });
+    if (search) commandMenus.set(control, { ...search, items });
     control.setAttribute('aria-haspopup', 'menu');
     const arrow = icon('chevron-down');
     arrow.classList.add('office-menu-arrow');
@@ -406,8 +409,11 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   inlineSearch.autocomplete = 'off';
   searchField.append(inlineSearch);
   const search = button(searchTitle, () => {
-    if (inlineSearch.offsetWidth) inlineSearch.focus();
-    else showCommands();
+    if (pinFormat?.() !== 'sheet') return showCommands();
+    // Use one live query on both sides of the ribbon breakpoint. Detaching
+    // the input here would also discard IME composition and keyboard focus.
+    showCommands(inlineSearch);
+    inlineSearch.focus({ preventScroll: true });
   }, 'search');
   inlineSearch.addEventListener('focus', () => showCommands(inlineSearch));
   inlineSearch.addEventListener('click', () => {
@@ -434,21 +440,56 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     } else panel.append(query);
     panel.append(results);
     let active: HTMLButtonElement | undefined;
+    const resultMenus = new WeakMap<HTMLButtonElement, MenuAction[]>();
+    const expandResult = (item: HTMLButtonElement) => {
+      const items = resultMenus.get(item);
+      if (!items || item.disabled) return;
+      item.setAttribute('aria-expanded', 'true');
+      // A confirmed menu command removes both layers. Restore the sheet
+      // before dispatch so a repaint can keep the active cell focused.
+      app.popups.menu(item, items.map(action => ({ ...action, run: () => {
+        focusSheet?.();
+        action.run();
+      } })), {
+        nested: true, restoreFocus: query,
+        onClose: () => item.setAttribute('aria-expanded', 'false'),
+      });
+    };
     const searchControls = () => {
       active = undefined;
       query.removeAttribute('aria-activedescendant');
       const phrase = query.value.trim().toLocaleLowerCase();
-      const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group)
-        .filter(candidate => candidate.dataset.officeCommand?.toLocaleLowerCase().includes(phrase)
-          || pinFormat?.()==='sheet' && candidate.dataset.officeCommandId==='AutoFilter'
-            && candidate.dataset.hint?.toLocaleLowerCase().includes(phrase))
-        .map(candidate => ({ tab, candidate, group, index })))).slice(0, 30);
-      results.replaceChildren(...matches.map(({ tab, candidate, group, index }, ordinal) => {
-        const command = candidate.dataset.officeCommand!;
+      const matches = available.flatMap(tab => tab.groups.flatMap((group, index) => groupCommands(group).flatMap(candidate => {
+        if (sheet && candidate.hasAttribute('data-search-duplicate')) return [];
+        const menu = sheet ? commandMenus.get(candidate) : undefined;
+        const name = candidate.dataset.officeCommand!;
+        const alias = menu?.alias && officeLabel(app, menu.alias);
+        const entries: { command: string; shortcut?: MenuAction }[] = [{ command: alias ?? name }];
+        if (phrase) for (const shortcut of menu?.shortcuts ?? []) entries.push({command: shortcut.label, shortcut});
+        return entries.filter(({ command, shortcut }) => command.toLocaleLowerCase().includes(phrase)
+          || (!shortcut && name.toLocaleLowerCase().includes(phrase))
+          || (sheet && candidate.dataset.officeCommandId === 'AutoFilter' && candidate.dataset.hint?.toLocaleLowerCase().includes(phrase)))
+          .map(entry => ({ tab, candidate, group, index, ...entry }));
+      }))).slice(0, 30);
+      // The workbook theme and the cell font picker act on different scopes.
+      if (sheet && phrase === officeLabel(app, ['字体','Fonts']).toLocaleLowerCase()) {
+        const theme = matches.findIndex(hit => hit.candidate.dataset.officeCommandId === 'Theme fonts');
+        if (theme > 0) matches.unshift(...matches.splice(theme, 1));
+      }
+      results.replaceChildren(...matches.map(({ tab, candidate, group, index, command, shortcut }, ordinal) => {
         const item = button(command, () => {
           const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
-          const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
+          const target = activeGroup && groupCommands(activeGroup).find(control =>
+            control.dataset.officeCommand === candidate.dataset.officeCommand);
           if (!target || target.matches(':disabled')) return;
+          if (shortcut) {
+            const action = commandMenus.get(target)?.shortcuts?.find(item => item.label === shortcut.label);
+            if (!action || action.disabled) return;
+            app.popups.closeAll();
+            focusSheet?.();
+            action.run();
+            return;
+          }
           app.popups.closeAll();
           activate(tab.id);
           const view = groupViews[index];
@@ -466,7 +507,19 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           ? candidate.dataset.hint : candidate.matches(':disabled')
           ? candidate.dataset.disabledReason ?? officeLabel(app, ['请选择可编辑的单元格或区域','Select an editable cell or range']) : '';
         item.append(element('small', '', [tab.caption, group.caption, context].filter(Boolean).join(' · ')));
-        item.disabled = candidate.matches(':disabled');
+        item.disabled = candidate.matches(':disabled') || !!shortcut?.disabled;
+        const items = sheet && !shortcut ? commandMenus.get(candidate)?.items : undefined;
+        if (items?.length && !item.disabled) {
+          resultMenus.set(item, items);
+          item.setAttribute('aria-haspopup', 'menu');
+          item.setAttribute('aria-expanded', 'false');
+          const arrow = icon('chevron-right');
+          arrow.addEventListener('click', event => {
+            event.stopPropagation();
+            expandResult(item);
+          });
+          item.append(arrow);
+        }
         return item;
       }));
       if (phrase && pinFormat?.() === 'sheet') {
@@ -484,7 +537,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     query.addEventListener('input', searchControls, {signal:session.signal});
     query.addEventListener('keydown', event => {
       if (event.isComposing) return;
-      if (sheet && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+      if (event.key === 'ArrowRight' && active && resultMenus.has(active)) {
+        event.preventDefault();
+        expandResult(active);
+      } else if (sheet && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault();
         const enabled = [...results.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
         if (!enabled.length) return;
@@ -508,7 +564,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       event.preventDefault();event.stopPropagation();app.popups.close();requestAnimationFrame(()=>focusSheet?.());
     };
     window.addEventListener('keydown',restore,{capture:true,signal:session.signal});
-    if (inline) app.popups.suggestions(inline, panel, () => {
+    if (inline) app.popups.suggestions(searchField, panel, () => {
       session.abort();
       searchField.classList.remove('office-command-search');
       inline.removeAttribute('aria-expanded');
@@ -528,11 +584,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   head.append(file, tabs, allTabs, actions, search, collapse);
   ribbon.append(head, body);
   const observer = new ResizeObserver(fit);
-  for (const node of [head, body, tabTrack, groupTrack]) observer.observe(node);
+  for (const node of [head, body, tabTrack, groupTrack, searchField]) observer.observe(node);
 
   function fit(): void {
     if (!head.clientWidth) return;
-    if (inlineSearch.hasAttribute('aria-expanded') && !inlineSearch.offsetWidth) app.popups.closeAll();
     allTabs.hidden = tabTrack.offsetWidth <= tabs.clientWidth + allTabs.offsetWidth;
     const tabEntries = [...tabTrack.children] as HTMLButtonElement[];
     const selected = Math.max(0, tabEntries.findIndex(entry => entry.dataset.officeTab === current));

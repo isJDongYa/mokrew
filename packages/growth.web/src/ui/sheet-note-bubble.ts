@@ -2,7 +2,7 @@ import { button, element } from './dom.js';
 
 export type NotePoint = { row:number; column:number; rowOffset:number; columnOffset:number };
 export type SheetNoteAnchor = { from:NotePoint; to:NotePoint };
-export type SheetReviewHint = { kind:'note'|'thread'; id?:string; author:string; text:string; visible?:boolean; anchor?:SheetNoteAnchor };
+export type SheetReviewHint = { kind:'note'|'thread'; readOnly?:boolean; id?:string; author:string; text:string; visible?:boolean; anchor?:SheetNoteAnchor };
 export type SheetNoteBox = { x:number; y:number; width:number; height:number };
 type Location = { box:SheetNoteBox; cell:{x:number;y:number}; bounds:{left:number;right:number;top:number;bottom:number}; scale:number };
 type Handle = 'move'|'width'|'height'|'both';

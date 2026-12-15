@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customSheetView.mjs
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { readDataTypeIcons } from './viewDataIcons.js';
 import { viewCell } from './worksheetSelection.js';
 import { parseXlsxAutoFilter } from './filter.js';
 import { parseXlsxHeaderFooter, parseXlsxPageBreaks, parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxPrintOptions, } from './worksheetPrint.js';
@@ -73,6 +74,7 @@ function parseCustomSheetView(entries, element, index, context, seenGuids) {
     return Object.freeze({
         id: `${context.stableSheetId}:custom-view:${encodeURIComponent(normalizedGuid)}`,
         index, guid, scale, colorId,
+        showDataTypeIcons: readDataTypeIcons(element),
         showPageBreaks: bool(element, 'showPageBreaks', false),
         showFormulas: bool(element, 'showFormulas', false),
         showGridLines: bool(element, 'showGridLines', true),

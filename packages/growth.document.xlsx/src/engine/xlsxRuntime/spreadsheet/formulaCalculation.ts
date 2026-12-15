@@ -1,9 +1,11 @@
 // @ts-nocheck
+import { xlsxCalendarSystem } from './dateSerial.js';
 import { localCall, localFunctions } from './formulaLocal.js';
 import { xlsxFunctionSignature } from './functionSignatures.js';
 import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
 import { integerFunctions, integerFunction } from './formulaInteger.js';
+import { wpsImageValue } from './wpsCellImages.js';
 import { sumNumbers } from '../ast/accumulator.js';
 import { cellAt } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
@@ -78,6 +80,10 @@ const ERRORS = new Map([
     ['#N/A', error('#N/A')], ['#SPILL!', error('#SPILL!')], ['#CALC!', error('#CALC!')],
     ['#BLOCKED!', error('#BLOCKED!')], ['#UNKNOWN!', error('#UNKNOWN!')],
 ]);
+
+export function requiresSpillRecalculation(result) {
+    return result.kind === 'error' && result.code === '#SPILL!';
+}
 
 function readCalculationInputs(input) {
     const entries = input instanceof Map ? input : readOoxmlArchive(input);
@@ -204,7 +210,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
         for (const cell of item.model.cells) {
             if ((cells.size & 1023) === 0) progress('index',cells.size);
             const key = cellKey(item.sheet.id, cell.reference);
-            cells.set(key, contentValue(cell.content, sharedStrings, workbook.properties.dateSystem));
+            cells.set(key, contentValue(cell.content, sharedStrings, xlsxCalendarSystem(workbook)));
             if (!cell.formula)
                 continue;
             if (cell.formula.kind !== 'normal') scalarOnly = false;
@@ -253,7 +259,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
         if (!item) return;
         const cell = cellAt(item.model.cells,parseXlsxCellReference(key.slice(split+1)));
         if (!cell) return;
-        const value = contentValue(cell.content,sharedStrings,workbook.properties.dateSystem);
+        const value = contentValue(cell.content,sharedStrings,xlsxCalendarSystem(workbook));
         results.set(key,value);
         return value;
     };
@@ -456,13 +462,13 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             targetedFormulas:active.length, evaluatedFormulas:order.length }),
         unavailable: Object.freeze([...context.unavailable]),
         unavailableDetails: context.unavailableDetails,
-        previewAt(sheetId, reference, formula) {
+        previewAt(sheetId, reference, formula, asCell = false) {
             const item = sheetById.get(sheetId);
             if (!item) return {value:error('#REF!')};
             const cell = { ...parseXlsxCellReference(reference), reference };
             const pending = {};
-            const value = evaluateAst(parseXlsxFormula(formula), item, { ...context, cell, pending, previewing:true,
-                hyperlinkTargets:new Map(), diagnostics:[], formulaTrace:undefined });
+            const value = evaluateCellExpression(parseXlsxFormula(formula), item, { ...context, cell, pending, previewing:true,
+                hyperlinkTargets:new Map(), diagnostics:[], formulaTrace:undefined }, asCell);
             return {value, pending:pending.reason};
         },
         diagnostics: Object.freeze([...diagnostics]),
@@ -587,8 +593,12 @@ function readCalculatedCell(key, context) {
     let result;
     const pending = {};
     const local = { ...context, ownerKey:key, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
-    if (formula.error) result = formula.error;
-    else result = evaluateAst(formula.ast, formula.item, local);
+    const wps=formula.cell.wpsImage;
+    if (wps?.picture && !wps.derived) result = text(wpsImageValue(wps));
+    else if (wps?.issue==='mode' && formula.ast?.arguments?.length===2 && formula.ast.arguments[1]?.kind==='number') result = error('#VALUE!');
+    else if (formula.error) result = formula.error;
+    else result = evaluateCellExpression(formula.ast, formula.item, local,
+        formula.cell.formula.kind === 'normal' || formula.cell.formula.kind === 'shared');
     if (pending.volatile) result = context.storedValue(key) ?? blank();
     if (pending.reason) result = error(pending.reason.code);
     if (result.kind === 'lambda') result = evaluatedError('#CALC!');
@@ -628,7 +638,7 @@ function readCalculatedCell(key, context) {
             context.unavailable.add(member.key);
         }
         if (context.preserveUnavailable) {
-            result = contentValue(formula.cell.content, context.sharedStrings, context.workbook.properties.dateSystem);
+            result = contentValue(formula.cell.content, context.sharedStrings, xlsxCalendarSystem(context.workbook));
             context.unavailableCubeInputs?.add(result);
         }
     }
@@ -753,6 +763,21 @@ function spillReference(operand, current, context, names) {
     const { start, end } = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
     if (start.row !== area.top || start.column !== area.left) return '#REF!';
     return [{ ...area, bottom: end.row, right: end.column }];
+}
+
+// A standalone range in a scalar cell denotes its row/column intersection.
+// WPS saves @A1:A4 as A1:A4. Argument previews, validation lists and
+// array formulas must keep the whole range. Do not rewrite source text.
+function evaluateCellExpression(ast, current, context, asCell) {
+    if (asCell) {
+        let operand = ast;
+        while (operand.kind === 'group') operand = operand.expression;
+        if (operand.kind === 'range' || operand.kind === 'axisRange') {
+            const value = implicitIntersection(operand, current, context);
+            return value.kind === 'blank' ? number(0) : value;
+        }
+    }
+    return evaluateAst(ast, current, context);
 }
 
 function implicitIntersection(operand, current, context) {
@@ -899,6 +924,7 @@ function readFormulaProperty({name,arguments:args},current,context) {
     if(!cell?.formula || sheet.protection?.sheet &&
         sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden)return error('#N/A');
     const source=formulaText(cell);
+    if (cell.wpsImage?.picture && !cell.wpsImage.derived && source) return text('='+source.replace(/^_xlfn\./iu,''));
     return source && source.length<=8192 ? text('='+source) : error('#N/A');
 }
 
@@ -960,7 +986,7 @@ function calculateSeries(ast,current,context) {
     if(times.some(Number.isNaN)||values.some(Number.isNaN))return error('#VALUE!');
     if(stat&&!(arg(2)>=1&&arg(2)<=8))return error('#NUM!');
     const report={};
-    const result=forecastSeries({times,values,report,dateSystem:context.workbook.properties.dateSystem,target:stat||period?undefined:arg(0),
+    const result=forecastSeries({times,values,report,dateSystem:xlsxCalendarSystem(context.workbook),target:stat||period?undefined:arg(0),
         metric:period?0:stat?arg(2):undefined,level:interval?arg(3,0.95):undefined,
         period:period?1:arg(options,1),fill:arg(options+(period?0:1),1),
         aggregation:arg(options+(period?1:2),1),signal:context.signal,cache:context.forecastCache});
@@ -1296,15 +1322,15 @@ function evaluateCall(ast, current, context) {
             return operand.kind === 'blank' ? null : operand.value;
         });
         return eastAsianTextFunctions.has(ast.name) ? evaluateXlsxEastAsianText(ast.name, scalars, wildcardSearchExpression)
-            : evaluateAdditionalXlsxText(ast.name, scalars, context.workbook.properties.dateSystem,
+            : evaluateAdditionalXlsxText(ast.name, scalars, xlsxCalendarSystem(context.workbook),
                 () => (context.clock?.now?.() ?? new Date()).getFullYear(),
                 context.formulaEnvironment?.locale ?? (/^[（(\s-]*[￥¥]/u.test(context.cell?.content?.value ?? '') ? 'zh-CN' : undefined));
     }
     if (isProbabilityFunction(ast.name) || isFinanceFunction(ast.name) || isBondFunction(ast.name) || isSecurityFunction(ast.name)) {
         const parameters = numbers.map((value, index) => ast.arguments[index].kind === 'missing' ? undefined : value);
         if (parameters.some((value, index) => value === undefined && ast.arguments[index].kind !== 'missing')) return error('#VALUE!');
-        if (isBondFunction(ast.name)) return numericStatistic(evaluateBondFunction(ast.name, parameters, context.workbook.properties.dateSystem));
-        if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, context.workbook.properties.dateSystem));
+        if (isBondFunction(ast.name)) return numericStatistic(evaluateBondFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook)));
+        if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook)));
         if (isFinanceFunction(ast.name)) return numericStatistic(evaluateFinanceFunction(ast.name, parameters,details=>recordSolver(current,context,details)));
         return numericStatistic(evaluateProbabilityFunction(ast.name, parameters));
     }
@@ -1313,7 +1339,7 @@ function evaluateCall(ast, current, context) {
     if (ast.name === 'TEXT') {
         if (args.length !== 2 || numbers[0] === undefined) return error('#VALUE!');
         try {
-            return text(formatXlsxNumber(numbers[0], toText(scalar(args[1])), { dateSystem: context.workbook.properties.dateSystem }));
+            return text(formatXlsxNumber(numbers[0], toText(scalar(args[1])), { dateSystem: xlsxCalendarSystem(context.workbook) }));
         } catch { return error('#VALUE!'); }
     }
     if (ast.name === 'T') return args.length !== 1 ? error('#VALUE!') : scalar(args[0]).kind === 'text' ? scalar(args[0]) : text('');
@@ -1323,9 +1349,9 @@ function evaluateCall(ast, current, context) {
     if (ast.name === 'AND') return boolean(values.every(toBoolean));
     if (ast.name === 'OR') return boolean(values.some(toBoolean));
     if (ast.name === 'NOT') return boolean(!toBoolean(values[0] ?? blank()));
-    if (ast.name === 'DATE') return dateFunction(numbers, context.workbook.properties.dateSystem);
+    if (ast.name === 'DATE') return dateFunction(numbers, xlsxCalendarSystem(context.workbook));
     if (ast.name === 'TIME') return timeFunction(numbers);
-    const calendar = evaluateXlsxCalendar(ast.name, args, context.workbook.properties.dateSystem,
+    const calendar = evaluateXlsxCalendar(ast.name, args, xlsxCalendarSystem(context.workbook),
         () => (context.clock?.now?.() ?? new Date()).getFullYear());
     if (calendar !== undefined) return typeof calendar === 'number' ? number(calendar) : error(calendar);
     if (ast.name === 'TODAY' || ast.name === 'NOW') return volatileDate(ast.name, context);
@@ -1356,7 +1382,11 @@ function evaluatePivotFormula(args, current, context) {
         fields.push({ field: field.value, value: item.value ?? null });
     }
     const result = resolveXlsxPivotResult(context.workbook.advancedData, context.sheetById.values(), areas,
-        name.value, fields, context.workbook.properties.dateSystem);
+        name.value, fields, xlsxCalendarSystem(context.workbook), (sheetId,row,column) => {
+            const cell=cellAt(context.sheetById.get(sheetId).model.cells,{row,column});
+            if (!cell?.content || cell.formula || !['number','inlineString','sharedString'].includes(cell.content.kind)) return;
+            return contentValue(cell.content,context.sharedStrings,xlsxCalendarSystem(context.workbook)).value;
+        });
     return result ? evaluateCell(cellKey(result.sheetId, formatXlsxCellReference(result)), context) : error('#REF!');
 }
 
@@ -1643,11 +1673,10 @@ function evaluateSubtotal([selection, ...operands], current, context, aggregate)
             if (!model) return error('#REF!');
             if (!visibility.has(area.sheetId)) {
                 // WPS AGGREGATE uses bit 0 for both filtered and manually hidden rows.
-                // SUBTOTAL always excludes filtered rows. On import, a sheet with filtering
-                // active may expose only a single hidden flag with no manual origin.
-                const filtered = aggregate ? [] : xlsxFilterEffectRows(model, context.sharedStrings,undefined,context.workbook.properties.dateSystem);
-                const importedFilter = !aggregate && !model.filterVisibility && model.autoFilter?.columns.some(column=>column.criteria);
-                const hiddenRows = excludeHidden || importedFilter ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
+                // SUBTOTAL excludes filtered rows. Hidden rows that pass the
+                // filter still participate for the 1..11 function numbers.
+                const filtered = aggregate ? [] : xlsxFilterEffectRows(model, context.sharedStrings,undefined,xlsxCalendarSystem(context.workbook));
+                const hiddenRows = excludeHidden ? model.rows.filter(row => row.hidden).map(row => row.index) : [];
                 visibility.set(area.sheetId, new Set([...filtered, ...hiddenRows]));
             }
             const hidden = visibility.get(area.sheetId);
@@ -1766,7 +1795,7 @@ function evaluateCashFlow(name, operands, current, context) {
     const dates = calendar.map(cell => Math.trunc(cell.value));
     try {
         for (const day of dates) {
-            xlsxSerialToDateTime(day, context.workbook.properties.dateSystem);
+            xlsxSerialToDateTime(day, xlsxCalendarSystem(context.workbook));
             if (day < dates[0]) return error('#NUM!');
         }
     } catch { return error('#NUM!'); }
@@ -2080,7 +2109,7 @@ function criterionPredicate(input, name, context) {
         return candidate => (operator === '=') === (candidate.kind === 'blank' || candidate.kind === 'text' && candidate.value === '');
     }
     const expectedNumber = criteriaNumber(target) ?? (typeof target === 'string' && /[/:-]/u.test(target)
-        ? parseDateText(target, context.workbook.properties.dateSystem, () => (context.clock?.now?.() ?? new Date()).getFullYear()) : undefined);
+        ? parseDateText(target, xlsxCalendarSystem(context.workbook), () => (context.clock?.now?.() ?? new Date()).getFullYear()) : undefined);
     const expectedBoolean = typeof target === 'boolean' ? target
         : typeof target === 'string' && /^(?:TRUE|FALSE)$/iu.test(target) ? target.toUpperCase() === 'TRUE' : undefined;
     const prefix = name === 'database' && !expression && typeof target === 'string'
@@ -2599,7 +2628,7 @@ function dateFunction(values, dateSystem) {
     const actualYear = year < 1900 ? year + 1900 : year;
     const first = new Date(Date.UTC(actualYear, month - 1, 1));
     try {
-        if (first.getUTCFullYear() >= (dateSystem === '1900' ? 1900 : 1904)) {
+        if (first.getUTCFullYear() >= (dateSystem === '1900' ? 1900 : 1)) {
             const serial = xlsxDateTimeToSerial({ year: first.getUTCFullYear(), month: first.getUTCMonth() + 1, day: 1 }, dateSystem) + day - 1;
             xlsxSerialToDateTime(serial, dateSystem);
             return number(serial);
@@ -2620,7 +2649,7 @@ function volatileDate(kind, context) {
     const date = { year: value.getFullYear(), month: value.getMonth() + 1, day: value.getDate() };
     const time = kind === 'TODAY' ? {} : { hour: value.getHours(), minute: value.getMinutes(), second: value.getSeconds(),
         nanosecond: value.getMilliseconds() * 1_000_000 };
-    try { return number(xlsxDateTimeToSerial({ ...date, ...time }, context.workbook.properties.dateSystem)); }
+    try { return number(xlsxDateTimeToSerial({ ...date, ...time }, xlsxCalendarSystem(context.workbook))); }
     catch { return error('#NUM!'); }
 }
 function randomNumber(context) {

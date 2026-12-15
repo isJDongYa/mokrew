@@ -8,6 +8,13 @@ const FORMULA_ATTRIBUTES = new Set([
     'aca', 'bx', 'ca', 'del1', 'del2', 'dt2D', 'dtr', 'r1', 'r2', 'ref', 'si', 't',
 ]);
 const MAX_FORMULA_CHARACTERS = 8_192;
+export function readXlsxFormulaSpace(element) {
+    const rawSpace = getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space');
+    if (rawSpace !== undefined && rawSpace !== 'default' && rawSpace !== 'preserve') {
+        throw new Error(`XLSX formula xml:space is invalid: ${rawSpace}`);
+    }
+    return rawSpace;
+}
 export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
     if (childOoxmlElements(element).length > 0)
         throw new Error('XLSX cell formula must contain text only');
@@ -20,10 +27,7 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
             throw new Error(`Unsupported XLSX formula attribute: ${attribute.name.qualifiedName}`);
         }
     }
-    const rawSpace = getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space');
-    if (rawSpace !== undefined && rawSpace !== 'default' && rawSpace !== 'preserve') {
-        throw new Error(`XLSX formula xml:space is invalid: ${rawSpace}`);
-    }
+    const rawSpace = readXlsxFormulaSpace(element);
     const text = element.children
         .map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '')
         .join('');
@@ -366,7 +370,7 @@ function booleanAttribute(element, name, defaultValue) {
     return optionalBooleanAttribute(element, name) ?? defaultValue;
 }
 function optionalBooleanAttribute(element, name) {
-    const raw = getOoxmlAttribute(element, undefined, name);
+    const raw = getOoxmlAttribute(element, undefined, name)?.replace(/^[\t\n\r ]+|[\t\n\r ]+$/gu,'');
     if (raw === undefined)
         return undefined;
     if (raw === '1' || raw === 'true')
@@ -376,13 +380,13 @@ function optionalBooleanAttribute(element, name) {
     throw new Error(`XLSX formula ${name} must be a boolean: ${raw}`);
 }
 function optionalUnsignedAttribute(element, name) {
-    const raw = getOoxmlAttribute(element, undefined, name);
+    const raw = getOoxmlAttribute(element, undefined, name)?.replace(/^[\t\n\r ]+|[\t\n\r ]+$/gu,'');
     if (raw === undefined)
         return undefined;
-    if (!/^\d+$/u.test(raw))
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw))
         throw new Error(`XLSX formula ${name} must be an unsigned integer: ${raw}`);
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
         throw new Error(`XLSX formula ${name} is out of range: ${raw}`);
-    return value;
+    return value===0?0:value;
 }

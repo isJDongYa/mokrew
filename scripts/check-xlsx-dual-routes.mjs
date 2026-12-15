@@ -8,7 +8,7 @@ if (!process.argv[2]) {
     const run=spawnSync(process.execPath,[fileURLToPath(import.meta.url),route],{encoding:'utf8'});
     assert.equal(run.status,0,run.stderr);
     const rows=run.stdout.trim().split('\n').map(line=>JSON.parse(line));
-    assert.equal(rows.length,8);
+    assert.equal(rows.length,10);
     assert.ok(rows.every(item=>item.path===route));
     return rows.map(({kind,state,after})=>({kind,state,after}));
   });
@@ -135,4 +135,84 @@ for(const [idx,c] of commands.entries()){
   const describeResult=b=>[read(b,'A1').value,read(b,'A1800').value,read(b,'A3600').value];
   console.log(JSON.stringify({kind:command.kind,path,state:describeResult(s),after:describeResult(copy),parts:change.summary.parts}));
   s.close();copy.close();
+}
+
+// A 3D reference requires the source route. A fixed union stays in the
+// domain model. After moving Center out of the interval both sums are 60.
+{
+  const seed=blank();
+  const setup=command=>seed.commit(seed.prepare(command).token);
+  for(const name of ['East','Center','West'])setup({kind:'workbook.addSheet',name});
+  for(const i of [2,3,4])setup({kind:'sheet.setCell',sheet:'workbook:sheet:'+i,cell:'A1',value:10*i});
+  const text=source?'SUM(East:West!A1)':'SUM(East!A1,West!A1)';
+  setup({kind:'sheet.setCell',sheet:sheetId,cell:'A1',value:null,formula:{kind:'normal',text}});
+  const parts=unzipSync(seed.serialize());
+  seed.close();
+  parts['xl/k2-local.xml']=Buffer.from('<keep xmlns="urn:k2">Center!A1</keep>');
+  const bytes=Buffer.from(zipSync(parts));
+  const s=open('move.xlsx',bytes);
+  const command={kind:'workbook.moveSheet',sheetId:'workbook:sheet:3',position:3};
+  const describe=session=>{
+    const cell=read(session,'A1');
+    assert.equal(cell.formula.text,text);
+    return {value:cell.value,sheets:session.ast().workbook.sheets.map(tab=>[tab.id,tab.name,tab.position])};
+  };
+  const before=describe(s);
+  assert.equal(before.value,source?90:60);
+  rollback(s,command,bytes);
+  switched=false;
+  const change=s.apply(command);
+  const path=switched?'source':'domain';
+  assert.equal(path,source?'source':'domain');
+  assert.ok(change.changed&&change.summary.partCount);
+  const state=describe(s);
+  assert.equal(state.value,60);
+  assert.deepEqual(state.sheets,[0,1,3,2].map((i,position)=>[...before.sheets[i].slice(0,2),position]));
+  assert.ok(s.undo());
+  assert.deepEqual(s.serialize(),bytes);
+  assert.deepEqual(describe(s),before);
+  assert.ok(s.redo());
+  const output=s.serialize();
+  assertScope(s,change,bytes,output);
+  const copy=open('moved.xlsx',output);
+  const after=describe(copy);
+  assert.deepEqual(after,state);
+  console.log(JSON.stringify({kind:command.kind,path,state,after,parts:change.summary.parts}));
+  copy.close();s.close();
+}
+
+// Date system changes rebind source serials. A code name alone stays in
+// the domain AST. Reach the same properties and calculated date both ways.
+{
+  const seed=blank();
+  seed.apply({kind:'workbook.setProperties',...(source?{codeName:'DateBook'}:{dateSystem:'1904'})});
+  seed.apply({kind:'sheet.setCell',sheet:sheetId,cell:'A1',value:null,formula:{kind:'normal',text:'DATE(2024,2,29)'}});
+  const parts=unzipSync(seed.serialize());
+  seed.close();
+  parts['xl/k2-local.xml']=Buffer.from('<keep xmlns="urn:k2">1900</keep>');
+  const bytes=Buffer.from(zipSync(parts));
+  const s=open('calendar.xlsx',bytes);
+  const command={kind:'workbook.setProperties',commandVersion:1,...(source
+    ?{dateSystem:'1904',argumentProfile:'dateSystem=1904'}
+    :{codeName:'DateBook',argumentProfile:'codeName=string'})};
+  const describe=book=>[book.ast().workbook.properties.codeName,book.ast().workbook.properties.dateSystem,read(book,'A1').value];
+  const before=describe(s);
+  assert.equal(before[2],source?45351:43889);
+  rollback(s,command,bytes);
+  switched=false;
+  const change=s.apply(command);
+  const path=switched?'source':'domain';
+  assert.equal(path,source?'source':'domain');
+  const state=describe(s);
+  assert.deepEqual(state,['DateBook','1904',43889]);
+  assert.ok(s.undo());
+  assert.deepEqual(s.serialize(),bytes);
+  assert.deepEqual(describe(s),before);
+  assert.ok(s.redo());
+  const output=s.serialize();
+  assertScope(s,change,bytes,output);
+  const copy=open('calendar.xlsx',output),after=describe(copy);
+  assert.deepEqual(after,state);
+  console.log(JSON.stringify({kind:command.kind,path,state,after,parts:change.summary.parts}));
+  copy.close();s.close();
 }

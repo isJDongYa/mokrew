@@ -205,7 +205,7 @@ export async function checkLocalExperience({activeDocument,project,host,evaluate
   await select('D5');
   await hit('Table tools',tab('table'));
   await shot('L083-table');
-  if (!await exists(tool('插入表格切片器'))) {
+  if (!await exists(cell('D3')+' [data-table-filter]')) {
     await changed(()=>hit('enable the native table filter',tool('自动筛选')));
     await hit('Table tools',tab('table'));
   }

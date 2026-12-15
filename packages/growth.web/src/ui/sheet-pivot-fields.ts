@@ -6,7 +6,7 @@ import type { Workbench } from './web.js';
 
 type Fields=Record<string,unknown>;
 type Axis='row'|'column'|'value'|'filter';
-type Options={layout:string;style?:Record<string,boolean|string>;caption:string;summary:string;summaryTop:boolean;showAll:boolean;
+type Options={rowSort:string;columnSort:string;layout:string;style?:Record<string,boolean|string>;caption:string;summary:string;summaryTop:boolean;showAll:boolean;
   insertBlankRow:boolean;insertPageBreak:boolean;showDataAs:string;baseField:number;baseItem:number;numberFormatId:number;
   filter:number|null;selected:number|null};
 type Pivot={id:string;name:string;range:string;cacheId:number;records:number;dependentReports:string[];
@@ -178,6 +178,9 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     const caption=input(t('显示名称','Display name'),settings.caption);
     details.append(field(t('显示名称','Display name'),caption));
     const layout=option(t('报表布局','Report layout'),[['compact',t('紧凑','Compact')],['outline',t('大纲','Outline')],['tabular',t('表格','Tabular')]],settings.layout);
+    const orders=[['manual',t('默认顺序','Default order')],['ascending',t('升序','Ascending')],['descending',t('降序','Descending')]];
+    const rowSort=option(t('行标签排序','Sort row labels'),orders,settings.rowSort);
+    const columnSort=option(t('列标签排序','Sort column labels'),orders,settings.columnSort);
     const summary=option(t('分类汇总','Subtotals'),[['auto',t('自动','Automatic')],['none',t('无','None')],['sum',t('求和','Sum')],
       ['countA',t('计数','Count')],['avg',t('平均值','Average')],['max',t('最大值','Max')],['min',t('最小值','Min')],
       ['product',t('乘积','Product')],['count',t('数值计数','Count numbers')],['stdDev','StdDev'],['stdDevP','StdDevP'],['var','Var'],['varP','VarP']],settings.summary);
@@ -211,13 +214,15 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       node.dataset.field=index;
       const list=index!==''?fields[Number(index)]?.items??[]:[];
       node.replaceChildren(...(all?[new Option(t('全部','All'),'')]:[]),...list.map((name,i)=>new Option(name,String(i))));
-      if(initial!=null&&initial<list.length)node.value=String(initial);
+      if(!all&&list.length)node.append(new Option(t('上一项','Previous item'),'1048828'),new Option(t('下一项','Next item'),'1048829'));
+      if(initial!=null&&[...node.options].some(option=>option.value===String(initial)))node.value=String(initial);
     };
     syncOptions=()=>{
       if(!choices)return;
       summaryTop.disabled=summary.value==='none'||layout.value==='tabular';
       members(selected,choices.filter.value,true,settings.filter===Number(choices.filter.value)?settings.selected:null);
       selected.disabled=!choices.filter.value;
+      columnSort.disabled=!choices.column.value;
       const chosen=base.value||String(settings.baseField);
       const indexes=[choices.row.value,choices.column.value].filter(Boolean);
       base.replaceChildren(...indexes.map(id=>new Option(fields[Number(id)]?.name,id)));
@@ -232,7 +237,7 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     };
     show.onchange=()=>{if (show.value.startsWith('percent'))number.value='10';syncOptions()};
     layout.onchange=summary.onchange=base.onchange=syncOptions;
-    collect=()=>({caption:caption.value.trim(),summary:summary.value,summaryTop:summaryTop.checked,layout:layout.value,
+    collect=()=>({rowSort:rowSort.value,columnSort:columnSort.value,caption:caption.value.trim(),summary:summary.value,summaryTop:summaryTop.checked,layout:layout.value,
       showAll:showAll.checked,insertBlankRow:blank.checked,insertPageBreak:page.checked,numberFormatId:Number(number.value),
       showDataAs:show.value,baseField:Number(base.value),baseItem:Number(item.value),
       filter:!choices?.filter.value?null:Number(choices.filter.value),selected:selected.value===''?null:Number(selected.value),

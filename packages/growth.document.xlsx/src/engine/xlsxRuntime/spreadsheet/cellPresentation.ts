@@ -2,6 +2,7 @@
 // Pure cell presentation functions. Neither the renderer nor the archive
 // reader is required to compute a style from an already bound AST.
 import { evaluateXlsxConditionalFormatting } from './dataSemantics.js';
+import { XLSX_INDEXED_COLORS } from './styleColor.js';
 import { defaultXlsxStylesModel, resolveDifferentialFont, resolveFont } from './styles.js';
 export function previewConditionalVisual(visual) {
     return {
@@ -11,21 +12,23 @@ export function previewConditionalVisual(visual) {
         ...(visual.color ? { color: { ...visual.color } } : {}),
     };
 }
-export function applyConditionalFormattingToCells(rows, rules, formula, valueList) {
+export function applyConditionalFormattingToCells(rows, rules, formula, valueList, cellValue = conditionalCellValue) {
     if (!rules.length) return;
     const cells = rows.flatMap(({ cells: rowCells }) => rowCells);
     const stopped = new Set();
     const presentations = new Map();
     for (const rule of rules) {
+        if (!rule.type) continue;
         const ranges = rule.ranges.map(parseSpreadsheetRange).filter(Boolean);
         const covered = cells.filter(cell => ranges.some(range => cell.row >= range.startRow && cell.row <= range.endRow
             && cell.column >= range.startColumn && cell.column <= range.endColumn));
         const values = valueList && (rule.visual || ['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type))
-            ? valueList(rule) : covered.map(conditionalCellValue);
+            ? valueList(rule) : covered.map(cellValue);
+        const visualValues = rule.visual ? orderedVisualValues(values) : undefined;
         for (const cell of covered) {
-            const value = conditionalCellValue(cell);
+            const value = cellValue(cell);
             const evaluateFormula = formula ? expression => formula(rule, cell, expression) : undefined;
-            const visual = rule.visual ? conditionalVisualPresentation(rule.visual, value, values, evaluateFormula) : undefined;
+            const visual = rule.visual ? conditionalVisualPresentation(rule.visual, value, visualValues, evaluateFormula) : undefined;
             const matches = visual !== undefined || evaluateXlsxConditionalFormatting(rule, value, { values, evaluateFormula });
             if (!matches) continue;
             const presentation = presentations.get(cell.ref) ?? { ruleIds: [], matchedRuleIds: [], style: {}, visuals: [] };
@@ -61,12 +64,13 @@ function conditionalCellValue(cell) {
     }
     return value;
 }
-function conditionalVisualPresentation(visual, value, values, evaluateFormula) {
-    const numbers = values.filter(value => typeof value === 'number' && Number.isFinite(value));
-    const candidate = value;
-    if (!Number.isFinite(candidate) || numbers.length === 0)
+export function orderedVisualValues(values) {
+    return values.filter(Number.isFinite).sort((left, right) => left - right);
+}
+
+export function conditionalVisualPresentation(visual, candidate, sorted, evaluateFormula) {
+    if (!Number.isFinite(candidate) || !sorted.length)
         return undefined;
-    const sorted = [...numbers].sort((left, right) => left - right);
     const minimum = sorted[0];
     const maximum = sorted.at(-1);
     if (visual.kind === 'colorScale') {
@@ -127,8 +131,9 @@ function conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormu
     return undefined;
 }
 function conditionalColor(color) {
-    if (color?.rgb && /^[0-9A-F]{8}$/iu.test(color.rgb))
-        return cssColor(color.rgb.toUpperCase());
+    const rgb = color?.resolvedRgb ?? color?.rgb;
+    if (rgb && /^[0-9A-F]{8}$/iu.test(rgb))
+        return cssColor(rgb.toUpperCase());
     return undefined;
 }
 function interpolatedConditionalColor(value, thresholds, colors) {
@@ -217,7 +222,12 @@ export function previewTextDetails(cell, sharedStrings, phoneticProperties, { st
     const isText = ['inlineString', 'sharedString', 'formulaString'].includes(content.kind);
     const rich = content.kind === 'inlineString' ? content.value
         : content.kind === 'sharedString' ? sharedStrings[content.index] : undefined;
-    const result = { occupied: true, textKind: isText ? 'text' : content.kind };
+    // A rich value can have a valid display string and an OOXML #VALUE!
+    // fallback for readers that do not understand its type.
+    const data = cell.metadata?.richValue;
+    const displaysText = content.kind === 'error' && content.code === '#VALUE!' && data && data.type !== '_error' &&
+        (data.displayText !== undefined || typeof data.fallback?.value === 'string');
+    const result = { occupied: true, textKind: isText || displaysText ? 'text' : content.kind };
     if (!rich) return result;
     const phonetic = rich.phoneticProperties ?? phoneticProperties;
     const font = phonetic && styles.fonts[phonetic.fontId];
@@ -320,8 +330,11 @@ function previewPattern(fill) {
     return { backgroundColor, backgroundImage: angles.map(angle =>
         `repeating-linear-gradient(${angle}deg, ${ink} 0 ${width}px, transparent ${width}px 5px)`).join(', ') };
 }
+// Color1 through Color56 use the legacy indexed palette at offsets 8 through 63.
 function numberFormatColor(color) {
-    const rgb = NUMBER_FORMAT_COLORS[color?.toLocaleLowerCase('und')];
+    if (!color) return;
+    const name = color.toLowerCase();
+    const rgb = name.startsWith('color') ? XLSX_INDEXED_COLORS[Number(name.slice(5)) + 7]?.slice(-6) : NUMBER_FORMAT_COLORS[name];
     return rgb ? `FF${rgb}` : undefined;
 }
 export function previewNumberFormatColor(color) {

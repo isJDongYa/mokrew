@@ -190,7 +190,8 @@ function materializeWorksheetFormats(entries, ast, options) {
     if (!worksheet?.format) continue;
     applyXlsxCommand(entries, {
       kind: 'sheet.setFormatProperties', sheetId,
-      ...Object.fromEntries(fields.map((field) => [field, worksheet.format[field]])),
+      ...Object.fromEntries(fields.map((field) => [field, field === 'customHeight'
+        ? worksheet.format.declaredCustomHeight ?? worksheet.format.customHeight : worksheet.format[field]])),
     }, options);
   }
 }

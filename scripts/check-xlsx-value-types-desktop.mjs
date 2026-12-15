@@ -107,11 +107,19 @@ export async function checkXlsxValueTypes({openOffice,reopenSavedOffice,saveDocu
   await until(()=>evaluate(`${ui(td('B12'))}?.textContent.trim() === '99'`),'native value edit committed');
   await saveDocument();
   const saved = unzipSync(readFileSync(file));
-  for (const path of ['xl/sharedStrings.xml','xl/richData/rdrichvalue.xml','xl/richData/richValueRel.xml',
+  // B7 was the only reference to the original two-run shared string.
+  // Editing it creates inline rich text. The SST entry stays intact, but
+  // retaining count="1" here would leave a phantom reference.
+  const sstXml = pkg=>strFromU8(pkg['xl/sharedStrings.xml']).replace(/^<\?xml[^>]*>\s*/u,'').replace(/ \/>/gu,'/>');
+  assert.match(sstXml(original),/\bcount="1" uniqueCount="1"/u);
+  assert.equal(sstXml(saved),sstXml(original).replace('count="1"','count="0"'));
+  for (const path of ['xl/richData/rdrichvalue.xml','xl/richData/richValueRel.xml',
     'xl/richData/_rels/richValueRel.xml.rels','xl/media/gauge.png','xl/worksheets/_rels/sheet1.xml.rels']) {
     assert.deepEqual(saved[path],original[path],path);
   }
   const source = strFromU8(saved['xl/worksheets/sheet1.xml']);
+  assert.match(source,/<x:c\b[^>]*r="B7"[^>]*t="inlineStr"[^>]*><x:is>/u);
+  assert.doesNotMatch(source,/<x:c\b[^>]*t="s"/u);
   assert.match(source,/<x:c\b[^>]*r="B2"[^>]*t="d"[^>]*><x:v>2026-12-02T07:15:00Z<\/x:v>/u);
   assert.match(source,/<x:rPh\b[^>]*sb="0"[^>]*eb="2"/u);
   await reopenSavedOffice(scenario,grid);
