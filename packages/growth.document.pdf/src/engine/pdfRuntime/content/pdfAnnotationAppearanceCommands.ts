@@ -90,7 +90,7 @@ export function appendPdfAnnotationAppearanceCommands(context) {
         const protectedWidget = document.agentReading && subtype==='Widget'
             && pdfNameValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'FT')))==='Tx'
             && (pdfNumericValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'Ff'))) & 8192);
-        if (protectedWidget || context.hideReview && !['Widget','Link'].includes(subtype)
+        if (protectedWidget || context.hideReview && !['Widget','Link','Redact'].includes(subtype)
             || context.comments === false && subtype !== 'Widget' || context.forms === false && subtype === 'Widget'
             || !pdfAnnotationIsVisible(annotation, context.usage, document.objects)
             || annotation.entries.ExData && !pdfModelMarkupIsVisible(document,annotation.entries.ExData,page)

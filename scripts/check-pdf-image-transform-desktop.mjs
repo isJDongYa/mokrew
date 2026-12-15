@@ -57,6 +57,9 @@ export async function checkPdfImageTransformDesktop(context) {
   const handle='.pdf-image-transform-handle[data-pdf-image-corner="1,1"]';
   await until(()=>evaluate(`document.querySelectorAll('.pdf-image-transform .pdf-image-transform-handle').length===8 && ${ui(handle)}?.getBoundingClientRect().width>4`),
     'show four corner and four edge handles around the selected image');
+  const selectedArea=await paper();
+  for (const name of ['left','top','width','height'])assert.ok(nearly(selectedArea[name],area[name],1),
+    JSON.stringify({message:'Image selection must leave fit-to-page geometry stable',area,selectedArea}));
   const gripLayout=await evaluate(`Array.from(document.querySelectorAll('.pdf-image-transform-handle'),handle=>{
     const bounds=handle.getBoundingClientRect(),x=bounds.left+bounds.width/2,y=bounds.top+bounds.height/2;
     return {index:handle.dataset.pdfImageCorner,x,y,cursor:getComputedStyle(handle).cursor,

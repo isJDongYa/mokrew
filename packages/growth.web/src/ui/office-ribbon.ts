@@ -257,6 +257,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       const art = control.querySelector('svg');
       if (art) action.replaceChildren(art.cloneNode(true));
       action.disabled = control.disabled;
+      if(pinFormat?.()==='pdf' && control.disabled && control.title)action.title=control.title;
       action.addEventListener('contextmenu', event => { event.preventDefault(); pinMenu(action, id) });
       return [action];
     }));
@@ -465,12 +466,30 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
 
   setFolded(folded);
   return {
-    update(next: OfficeTab[]) {
+    get selectedTab(){return current},
+    update(next: OfficeTab[], restoreTab?:string) {
       available = next;
+      if(restoreTab && next.some(item=>item.id===restoreTab))current=restoreTab;
       if (!next.some(tab => tab.id === current)) current = next[0]?.id ?? 'home';
       paint();
     },
     activate,
+    runCommand(tab:string,id:string) {
+      activate(tab,false,()=>{
+        const groups=available.find(entry=>entry.id===tab)?.groups??[];
+        for(const [index,group] of groups.entries()){
+          const command=groupCommands(group).find(node=>node.dataset.officeCommandId===id);
+          if(!(command instanceof HTMLButtonElement)) continue;
+          if(command.disabled)return;
+          const view=groupViews[index];
+          if(view?.slot.inert)openGroup(view,overflow);
+          else if(view?.slot.dataset.officeGroup==='compact')openGroup(view,view.trigger);
+          command.focus({preventScroll:true});
+          command.click();
+          return;
+        }
+      });
+    },
     dispose: () => {
       activation++;
       observer.disconnect();

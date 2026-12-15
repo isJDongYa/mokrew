@@ -293,6 +293,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                 span: operation.sourceSpan,
                 operatorIndex: activeOperatorIndex,
                 reference: activeContentSource ?? activeResourceScope.at(-1),
+                appearance: activeResourceScope.find(scope=>scope.kind==='annotation-appearance' ||
+                    scope.kind==='generated-annotation-appearance')?.kind,
                 astSelection,
             },
             traceText: analysis && (run => analysis.text({ ...run, stream: activeContentSource,

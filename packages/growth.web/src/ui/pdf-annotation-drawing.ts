@@ -1,5 +1,5 @@
 export type PdfDrawingMode = 'ink' | 'line' | 'arrow' | 'distance' | 'area' | 'perimeter' | 'redaction-area' | 'redaction-move' | 'zoom-area' | 'text-area'
-  | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
+  | 'ocr-area' | 'crop-area' | 'widget-area' | 'link-area' | 'annotation-point' | 'annotation-area' | 'annotation-batch' | 'image-point' | 'polygon' | 'cloud';
 type Point = { x: number; y: number; pressure?:number };
 export type PdfDrawing = { page: number; points: Point[] };
 type Box = [number, number, number, number];
@@ -113,7 +113,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     const mode = work!.mode;
     let shape=mode==='ink' ? smoothInk(points) : closing && points.length>2 ? [...points,points[0]!] : points;
     const first = points[0], last = points.at(-1);
-    const rectangle = ['redaction-area','redaction-move','zoom-area','text-area','crop-area','widget-area','link-area','annotation-area','annotation-batch'].includes(mode);
+    const rectangle = ['redaction-area','redaction-move','zoom-area','ocr-area','text-area','crop-area','widget-area','link-area','annotation-area','annotation-batch'].includes(mode);
     if (rectangle && first && last) {
       const box = work?.selection?.rect;
       const dx = last.x - first.x, dy = last.y - first.y;
@@ -222,7 +222,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
     if (closedPolygon(current.mode)) {
       if (pdfMeasuredPath(current.points,1).area<.005) { hint.textContent=labels.invalid; return }
     }
-    if (current.mode === 'redaction-area' || current.mode === 'zoom-area' || current.mode === 'crop-area') {
+    if (current.mode === 'redaction-area' || current.mode === 'zoom-area' || current.mode === 'ocr-area' || current.mode === 'crop-area') {
       const [first, last] = current.points;
       if (!first || !last || Math.abs(last.x - first.x) < 1 || Math.abs(last.y - first.y) < 1) return cancel();
     }

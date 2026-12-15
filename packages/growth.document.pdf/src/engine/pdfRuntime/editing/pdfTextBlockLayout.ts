@@ -15,6 +15,7 @@ export type PdfTextBlockOptions = {
   width: number;
   height: number;
   lineHeight: number;
+  spacing?: number;
   indent: number;
   hanging?:number;
   before?:number;
@@ -97,6 +98,11 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
     !Number.isFinite(layout.width)||layout.width<1||layout.width>14400||
     !Number.isFinite(layout.height)||layout.height<1||layout.height>14400||
     !(state.horizontalScale>0)||!(state.fontSize>0)) throw new Error('PDF 文字块的范围或排版参数无效。');
+  if(layout.spacing!==undefined) {
+    if (!Number.isFinite(layout.spacing) || layout.spacing< -state.fontSize*.5 || layout.spacing>300)
+      throw new RangeError('字距不能小于负半个字号或超过 300 pt。');
+    state={...state,charSpacing:layout.spacing};
+  }
   const normalized=layout.text.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
   const paragraphs=normalized.split('\n');
   if (normalized.length>4000 || layout.paragraphs!==undefined &&
@@ -112,7 +118,9 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
   let cursor=0,y=0,processed=0,firstChanged=0,stop=0;
   const widthOf=(text:string)=>{
     const codes=encodePdfTextForFont(text,font);
-    return {codes,width:decodeAndMeasurePdfText(codes,font,state).advance};
+    const width=decodeAndMeasurePdfText(codes,font,state).advance;
+    // Tc advances the final pen too. The alignment box ends at the last glyph.
+    return {codes,width:Math.max(0,width-(text && layout.spacing!==undefined ? state.charSpacing*state.horizontalScale/100 : 0))};
   };
   for(const [n,paragraph] of paragraphs.entries()) {
     const settings=params[n]!;

@@ -4,7 +4,7 @@ import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 import { pdfAnnotationColor, pdfAnnotationUpdateOperation, pdfEditableAnnotation } from './office-pdf-annotations.js';
 
-export type PdfReviewDisplay={query:string;order:'page'|'time'|'author'};
+export type PdfReviewDisplay={query:string;order:'page'|'time'|'author';collapsed?:Set<number>;replyDrafts?:Map<string,{author:string;text:string}>};
 export function pdfReviewStates(index:Fields[]) {
   return new Map(index.flatMap(item=>item.stateModel==='Review' && typeof item.inReplyToRef==='string'
     ? [[item.inReplyToRef,stringValue(item.state)] as const] : []));
@@ -22,7 +22,9 @@ function reviewTime(item:Fields):number {
 }
 export function pdfReviewAnnotations(index: Fields[], author='',display?:PdfReviewDisplay): Fields[] {
   const query=display?.query.trim().normalize('NFKC').toLocaleLowerCase();
-  const rows=index.filter(item=>item.screenVisible!==false && !(numeric(item.flags)&(2|32)) && !item.stateModel
+  const replacements=new Set(index.filter(item=>item.subtype==='Caret' && item.intent==='Replace').map(item=>item.ref));
+  const rows=index.filter(item=>!(item.subtype==='StrikeOut' && item.intent==='StrikeOutTextEdit' && item.replyType==='Group'
+    && item.inReplyToRef && replacements.has(item.inReplyToRef)) && item.screenVisible!==false && !(numeric(item.flags)&(2|32)) && !item.stateModel
     && (!author || stringValue(item.title)===author) && (!query || [item.title,item.contents,item.subtype].some(value=>
       stringValue(value).normalize('NFKC').toLocaleLowerCase().includes(query))));
   const page=(left:Fields,right:Fields)=>numeric(left.pageNumber)-numeric(right.pageNumber);
@@ -33,7 +35,7 @@ export function pdfReviewAnnotations(index: Fields[], author='',display?:PdfRevi
 
 export function mountPdfReview(app: Workbench, target: HTMLElement, index: Fields[], selected: string, author: string,
   filter: (author: string) => void, show: (annotation: Fields) => void, download: (id: string, name: string) => Promise<void>,
-  expanded: Set<string>, refresh: () => void, display:PdfReviewDisplay, visibility:{hidden:boolean;toggle:()=>Promise<void>}, batch?: {
+  expanded: Set<string>, refresh: () => void, display:PdfReviewDisplay, visibility:{hidden:boolean;toggle:()=>Promise<void>;excerpt?:(item:Fields)=>string|undefined}, batch?: {
     selection:Set<string>;
     changed:()=>void;
     apply:(commands:Fields[])=>Promise<void>;
@@ -45,7 +47,11 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
   select.setAttribute('aria-label', local('筛选作者', 'Filter by author'));
   select.append(new Option(local('全部作者', 'All authors'), ''), ...authors.map(name => new Option(name, name)));
   select.value = author;
-  select.addEventListener('change', () => { select.blur(); filter(select.value) });
+  select.addEventListener('change', () => {
+    // A keyboard selection can originate while the page disclosure still owns focus.
+    if (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement)) document.activeElement.blur();
+    filter(select.value);
+  });
   const order=element('select');
   order.setAttribute('aria-label',local('批注排序','Sort annotations'));
   order.append(new Option(local('按页','By page'),'page'),new Option(local('按时间','By time'),'time'),
@@ -61,12 +67,25 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       finally { visibilityButton.disabled=false }
     }),visibility.hidden?'eye-off':'eye');
   visibilityButton.dataset.pdfReviewHidden=String(visibility.hidden);
-  filters.append(visibilityButton);
+  visibilityButton.setAttribute('aria-pressed',String(visibility.hidden));
+  const clearFilters=button(local('清除批注筛选','Clear comment filters'),()=>{
+    display.query=query.value='';
+    if(selected){
+      const picked=index.find(item=>item.id===selected);
+      if(picked)display.collapsed?.delete(numeric(picked.pageNumber));
+    }
+    if (document.activeElement instanceof HTMLElement && panel.contains(document.activeElement)) document.activeElement.blur();
+    if(author)filter('');
+    else drawRows();
+  });
+  const excluded=element('p','muted pdf-review-excluded');
+  excluded.setAttribute('role','status');
+  filters.append(visibilityButton,excluded,clearFilters);
   panel.append(filters);
   const states=pdfReviewStates(index);
   const list = element('div', 'pdf-review-items');
   let visible:Fields[]=[];
-  const batchItems=()=>visible.filter(item=>batch?.selection.has(stringValue(item.id)) && pdfEditableAnnotation(item)
+  const batchItems=()=>visible.filter(item=>rendered.has(stringValue(item.id)) && batch?.selection.has(stringValue(item.id)) && pdfEditableAnnotation(item)
     && !['Link','Popup','Redact','Widget'].includes(stringValue(item.subtype)));
   const appearanceItems=(items:Fields[])=>items.filter(item=>item.subtype!=='FileAttachment' && pdfAnnotationUpdateOperation(stringValue(item.subtype)));
   const colorValues=(items:Fields[])=>new Set(appearanceItems(items).map(item=>pdfAnnotationColor(item.color)));
@@ -86,38 +105,49 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     const dialog=element('dialog','pdf-scan-preview pdf-review-reply');
     dialog.setAttribute('aria-label',caption);
     const heading=element('header');
-    const cancel=button(local('取消','Cancel'),()=>dialog.close(),'x');
+    const key=stringValue(item.id);
+    const drafts=display.replyDrafts??=new Map();
+    const previous=drafts.get(key);
+    const cancel=button(local('取消','Cancel'),()=>{drafts.delete(key);dialog.close()},'x');
     heading.append(element('strong','',caption),cancel);
     const form=element('form','pdf-review-reply-form');
     const author=input(local('作者','Author'),'mokrew'), contents=element('textarea');
     contents.setAttribute('aria-label',local('回复内容','Reply'));
     contents.rows=4;
+    if(previous){contents.value=previous.text;author.value=previous.author}
+    const remember=()=>{
+      if(contents.value.trim())drafts.set(key,{text:contents.value,author:author.value});
+      else drafts.delete(key);
+    };
+    contents.addEventListener('input',remember);
+    author.addEventListener('input',remember);
     contents.required=true;
     const status=element('div','muted');
     status.setAttribute('role','status');
     const send=button(local('提交回复','Post reply'),()=>form.requestSubmit(),undefined,'primary-button');
     form.append(element('p','muted',stringValue(item.contents)),field(local('作者','Author'),author),
-      field(local('回复内容','Reply'),contents),status,send);
+      field(local('回复内容','Reply'),contents),status,
+      button(local('保留草稿并返回','Keep draft and return'),()=>{remember();dialog.close()}),send);
     dialog.append(heading,form);
     const detach=new MutationObserver(()=>{if (!panel.isConnected && dialog.open) dialog.close()});
     dialog.addEventListener('close',()=>{
       detach.disconnect();
       dialog.remove();
-      if (anchor.isConnected) anchor.focus({preventScroll:true});
+      if (anchor.isConnected && document.activeElement===document.body) anchor.focus({preventScroll:true});
     },{once:true});
     form.addEventListener('submit',event=>{
       event.preventDefault();
       if (!contents.value.trim() || send.disabled) return;
       send.disabled=cancel.disabled=true;
       app.act(async()=>{
-        try { await batch?.apply([replyAt(item,{authorName:author.value.trim(),text:contents.value})]);dialog.close() }
+        try { await batch?.apply([replyAt(item,{authorName:author.value.trim(),text:contents.value})]);drafts.delete(key);dialog.close() }
         catch (error) {
           status.textContent=error instanceof Error ? error.message : String(error);
           send.disabled=cancel.disabled=false;
         }
       });
     });
-    dialog.addEventListener('cancel',event=>{if(send.disabled)event.preventDefault()});
+    dialog.addEventListener('cancel',event=>{if(send.disabled)event.preventDefault();else drafts.delete(key)});
     document.body.append(dialog);
     detach.observe(target.ownerDocument.body,{childList:true,subtree:true});
     dialog.showModal();
@@ -129,13 +159,18 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
   },'x');
   const remove=button(local('删除选中批注','Delete selected annotations'),event=>{
     const items=batchItems();
+    const pages=[...new Set(items.map(item=>numeric(item.pageNumber)))].join(', ');
+    const scope=local('仅删除列表中已选的 '+items.length+' 条，涉及第 '+pages+' 页','Delete only '+items.length+' selected rows on pages '+pages);
+    panel.dataset.pdfReviewMenuOpen='';
     app.popups.menu(event.currentTarget as HTMLElement,[{
       label:local('删除 '+items.length+' 条批注','Delete '+items.length+' annotations'),icon:'trash-2',
       run:()=>app.act(()=>batch?.apply(items.map(item=>forItem(item,'deleteAnnotation')))),
-    }]);
+    }],{caption:scope,onClose:()=>delete panel.dataset.pdfReviewMenuOpen});
   },'trash-2');
   const hide=button(local('隐藏选中批注','Hide selected annotations'),()=>app.act(()=>batch?.apply(batchItems().map(item=>
     forItem(item,'setAnnotationFlags',{flags:numeric(item.flags)|32})))),'eye-off');
+  hide.dataset.hint=local('写入隐藏属性，保存后对所选批注生效','Write the hidden flag to selected annotations on save');
+  hide.setAttribute('aria-description',hide.dataset.hint);
   const applyStyle=button(local('设置选中批注颜色','Set selected annotation color'),event=>{
     const items=batchItems();
     const colors=colorValues(items);
@@ -150,15 +185,20 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     });
   },'palette');
   if (batch) {
-    batchBar.append(batchStatus,applyStyle,hide,remove,clear);
+    const note=element('span','pdf-hide-note',local('隐藏选中批注会写入文件，保存后仍隐藏。','Selected annotations stay hidden after saving.'));
+    batchBar.append(batchStatus,applyStyle,hide,remove,clear,note);
     panel.append(batchBar);
   }
   function syncBatch():void {
     const items=batchItems();
     const styled=appearanceItems(items);
     const opacity=new Set(styled.map(item=>typeof item.opacity==='number' ? item.opacity : 1));
-    batchBar.hidden=items.length===0;
+    const total=batch?.selection.size??0;
+    batchBar.hidden=total===0;
+    hide.disabled=remove.disabled=items.length===0;
     batchStatus.textContent=[items.length+local(' 条可编辑批注',' editable annotations'),
+      local('显示 '+rendered.size+' 条，已选 '+total+' 条','Showing '+rendered.size+' · selected '+total),
+      total>items.length?local('不处理被筛除或折叠的 '+(total-items.length)+' 条','Excluded by filters or collapsed groups '+(total-items.length)):'',
       colorValues(items).size>1 ? local('颜色混合','Mixed colors') : '',
       opacity.size>1 ? local('不透明度混合','Mixed opacity') : ''].filter(Boolean).join(' · ');
     for (const row of list.querySelectorAll<HTMLElement>('[data-pdf-review-annotation][aria-pressed]')) {
@@ -190,7 +230,11 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       entry.append(toggle);
     }
     const contents = stringValue(item.contents);
-    const heading = contents || stringValue(item.subtype);
+    const replaced=item.intent==='Replace' && item.subtype==='Caret'
+      ? index.find(child=>child.intent==='StrikeOutTextEdit' && child.inReplyToRef===item.ref && child.replyType==='Group') : undefined;
+    const quote=replaced ? visibility.excerpt?.(replaced) :
+      ['Highlight','StrikeOut','Underline','Squiggly'].includes(stringValue(item.subtype)) ? visibility.excerpt?.(item) : undefined;
+    const heading = replaced ? (quote || local('建议替换','Replace'))+' → '+contents : contents || quote || stringValue(item.subtype);
     const selectable=Boolean(batch && pdfEditableAnnotation(item) && !['Link','Popup','Redact','Widget'].includes(stringValue(item.subtype)));
     const row = button(heading, event => {
       (event.currentTarget as HTMLElement).blur();
@@ -222,6 +266,17 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     const description=element('span','pdf-review-description');
     description.append(icon(annotationIcons[stringValue(item.subtype)] || 'message-square'),element('span','',heading));
     row.replaceChildren(description,details);
+    if(quote) {
+      row.dataset.excerpt=quote;
+      if(contents && !replaced)row.insertBefore(element('span','pdf-review-quote',quote),details);
+    }
+    const color=pdfAnnotationColor(item.color);
+    if(color) {
+      const swatch=element('span','pdf-review-swatch');
+      swatch.style.backgroundColor=color;
+      swatch.title=color;
+      description.prepend(swatch);
+    }
     if (item.inReplyToRef) row.dataset.reply = '';
     const more=button(local('批注更多操作','More annotation actions'),event=>{
       const anchor=event.currentTarget as HTMLElement;
@@ -242,6 +297,10 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     more.dataset.pdfReviewMore=id;
     entry.append(row,more);
     list.append(entry);
+    if(id===selected && selectable && Array.isArray(item.rect) && item.rect.length===4) {
+      const respond=button(local('回复此批注','Reply to this annotation'),()=>reply(item,respond),undefined,'pdf-card-reply');
+      list.append(respond);
+    }
     if (expanded.has(id)) for (const child of thread) render(child, depth + 1);
   }
   function drawRows():void {
@@ -257,9 +316,39 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
       thread.push(item);
       replies.set(parent,thread);
     }
-    for (const item of visible) if (!byRef.has(stringValue(item.inReplyToRef))) render(item,0);
+    const collapsed=display.collapsed ??= new Set<number>();
+    if(display.order==='page') {
+      const groups=new Map<number,Fields[]>(),totals=new Map<number,number>();
+      for(const item of pdfReviewAnnotations(index)) {
+        const page=numeric(item.pageNumber);
+        totals.set(page,(totals.get(page)??0)+1);
+      }
+      for(const item of visible) {
+        const page=numeric(item.pageNumber);
+        const pageRows=groups.get(page)??[];
+        pageRows.push(item);groups.set(page,pageRows);
+      }
+      for(const [page,items] of groups) {
+        const group=button(local('第 '+page+' 页','Page '+page)+' · '+items.length+' / '+totals.get(page),()=>{
+          if(collapsed.has(page))collapsed.delete(page);
+          else collapsed.add(page);
+          drawRows();
+          list.querySelector<HTMLElement>('[data-review-page="'+page+'"]')?.focus({preventScroll:true});
+        },undefined,'pdf-review-page');
+        group.dataset.reviewPage=String(page);
+        group.setAttribute('aria-expanded',String(!collapsed.has(page)));
+        list.append(group);
+        if(!collapsed.has(page))for(const item of items) if(!byRef.has(stringValue(item.inReplyToRef)))render(item,0);
+      }
+    } else for (const item of visible) if (!byRef.has(stringValue(item.inReplyToRef))) render(item,0);
     if (!list.childElementCount) for (const item of visible) render(item,0);
-    if (!list.childElementCount) list.append(element('div','muted',local('没有符合条件的批注','No matching annotations')));
+    const filtered=Boolean(author || display.query.trim());
+    const hiddenSelection=!!selected && !rendered.has(selected) && index.some(item=>item.id===selected);
+    excluded.hidden=!hiddenSelection;
+    excluded.textContent=hiddenSelection?local('当前批注未在列表中显示，可清除筛选并展开所在页。','Clear filters to show the selected comment and expand its page.'):'';
+    clearFilters.hidden=!filtered && !hiddenSelection;
+    if (!list.childElementCount) list.append(element('div','muted pdf-review-empty',
+      filtered ? local('没有符合条件的批注','No matching annotations') : local('当前文档没有可显示的批注','No visible comments in this document')));
     if (batch) syncBatch();
     const active=list.querySelector<HTMLElement>('[aria-current="true"]');
     if (active && list.clientHeight) {

@@ -12,7 +12,7 @@ export type PdfPageImportPreview = {
 };
 
 export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortSignal,
-  project:(offset:number,signal:AbortSignal)=>Promise<PdfPageImportPreview>, apply:(position:number)=>Promise<void>) {
+  project:(offset:number,signal:AbortSignal)=>Promise<PdfPageImportPreview>, apply:(position:number)=>Promise<void>, placement?:(destination:number)=>string) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=local('预览 PDF 页面变更','Preview PDF page changes');
   const dialog=element('dialog','pdf-scan-preview pdf-page-import-preview');
@@ -68,6 +68,7 @@ export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortS
       cancelWork.throwIfAborted();
       if (!offset) {
         firstPage=result.pages[0]?.destination;
+        if(firstPage && placement)sources.append(element('strong','pdf-import-placement',placement(firstPage)));
         for (const {file,links,bookmarks,tagged,renamed,replacement} of result.summaries) {
           const source=element('section','pdf-page-import-summary');
           source.append(element('strong','',file));

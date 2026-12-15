@@ -23,7 +23,12 @@ export async function checkPdfFormTabOrderDesktop({activeDocument,call,evaluate,
   const tab=async(reverse=false)=>{
     for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9,modifiers:reverse?8:0});
   };
-  const focused=name=>until(()=>evaluate('document.activeElement==='+ui(widget(name))),'focus the actual '+name+' widget for the custom order');
+  const focused=name=>until(()=>evaluate(`(()=>{
+    const field=${ui(widget(name))},area=${ui('.pdf-document')}.getBoundingClientRect();
+    const b=field?.getBoundingClientRect();
+    return field===document.activeElement && b.top>=area.top-1 && b.bottom<=area.bottom+1 &&
+      b.left>=area.left-1 && b.right<=area.right+1;
+  })()`),'focus the fully visible '+name+' widget for the custom order');
   async function form() {
     await hit('show current PDF AcroForm tools','.document-ribbon [role=tab][aria-label="填写并签名"]');
     await hit('prepare native widget filling',command('填写字段'));
@@ -44,12 +49,20 @@ export async function checkPdfFormTabOrderDesktop({activeDocument,call,evaluate,
     'observe the written order in the fresh document');
   assert.deepEqual(order[0].widgets,['p1_c','p1_a','p1_d','p1_b']);
   assert.deepEqual(order.slice(1),originalOrder.slice(1));
+  await hit('undo the custom field order','.office-quick-actions button[aria-label="撤销"]:enabled');
+  await until(async()=>JSON.stringify(await snapshot())===JSON.stringify(originalOrder),'original field order');
+  await hit('redo the custom field order','.office-quick-actions button[aria-label="重做"]:enabled');
+  await until(async()=>JSON.stringify(await snapshot())===JSON.stringify(order),'reapply custom field order');
+  await form();
   const next=order.find(item=>item.page>1 && item.widgets.length);
   assert.ok(next);
   async function walk() {
     await until(()=>evaluate('Boolean('+ui(widget('p1_c'))+')'),'mount the reopened page’s editable form control');
     await mouseClick(widget('p1_c'));
-    await focused('p1_c');
+    await focused('p1_c').catch(async e=>{
+      console.log('tab focus',await evaluate('[document.activeElement.outerHTML.slice(0,132),'+ui(widget('p1_c'))+'?.getBoundingClientRect(),'+ui('.pdf-document')+'.getBoundingClientRect()]'));
+      await shot('pdf-L116-focus'); throw e;
+    });
     for(const name of [...order[0].widgets.slice(1),next.widgets[0]]) { await tab();await focused(name) }
     assert.match(await evaluate(ui('.pdf-page-status')+'?.textContent'),new RegExp('^'+next.page+' /'));
     await shot('pdf-custom-widget-order-tab-reaches-next-page');
@@ -157,6 +170,7 @@ export async function checkPdfFieldGroupDesktop({activeDocument,call,evaluate,hi
   await clickWidget(staggered.units_a,true);
   await waitGroup(2);
   await until(()=>evaluate(ui('.pdf-widget-transform-label')+'?.dataset.fieldName==="units_a"'),'use the last chosen widget as the primary reference');
+  await until(()=>evaluate('document.querySelector(".pdf-object-properties")?.innerText.includes("混合属性")'),'distinguish mixed settings from primary field');
   await shot('pdf-design-meta-widget-group');
   await align('以主字段左对齐');
   await until(async()=>rightX((await fields()).dispatch)===218,'align to the primary widget’s left edge');
@@ -186,6 +200,7 @@ export async function checkPdfFieldGroupDesktop({activeDocument,call,evaluate,hi
   await shot('pdf-design-box-selected-widgets-distributed');
 
   await clickWidget(distributed.dispatch);
+  await until(()=>evaluate('document.querySelector(".pdf-object-properties")?.innerText.includes("共享值 · 2")'),'explicit shared field scope');
   await hit('duplicate just the current shared widget as an independent field',control('复制为独立字段'));
   const name='.form-popover input[aria-label="独立字段名 · dispatch"]';
   await until(()=>evaluate(ui(name)+'?.value==="dispatch_copy"'),'show an independent, unique copy name');

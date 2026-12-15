@@ -139,7 +139,9 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
         paper.alt=caption;
         paper.src='data:image/png;base64,'+stringValue(result.image);
         paper.hidden=false;
-        status.textContent=caption;
+        const under=edit.operation==='setPageBackground';
+        status.textContent=caption+' · '+(under?label(['正文下方','Below page content']):label(['正文上方','Above page content']))
+          +(edit.operation==='appendText' ? ' · '+String(edit.rotationDegrees??0)+'° · '+label(['不改变页标签','Page labels unchanged']) : '');
       } catch(error) {
         if (!signal.aborted) status.textContent=error instanceof Error ? error.message : String(error);
       }

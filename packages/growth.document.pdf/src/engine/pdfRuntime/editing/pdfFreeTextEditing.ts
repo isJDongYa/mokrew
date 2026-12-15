@@ -16,6 +16,12 @@ export function validatePdfFreeTextCommand(command, { update = false } = {}) {
         }
     }
     if (!update || command.text !== undefined) validateFreeText(command.text);
+    if (command.calloutTarget !== undefined) {
+        if (!Array.isArray(command.calloutTarget) || command.calloutTarget.length !== 2 || !command.calloutTarget.every(Number.isFinite)) {
+            throw new TypeError('引线目标必须是有效的页面坐标。');
+        }
+        if (hasGeometry) calloutGeometry(pdfFreeTextRect(command), command.calloutTarget);
+    }
     if (command.fontSize !== undefined && (!Number.isFinite(command.fontSize) || command.fontSize <= 0)) {
         throw new RangeError('PDF FreeText fontSize must be positive');
     }
@@ -31,7 +37,7 @@ export function validatePdfFreeTextCommand(command, { update = false } = {}) {
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
         throw new RangeError('PDF FreeText opacity must be a number from 0 through 1');
     }
-    if (update && !hasGeometry && ['text','fontSize','color','textColor','borderColor','fillColor','borderWidth','borderStyle','opacity']
+    if (update && command.calloutTarget === undefined && !hasGeometry && ['text','fontSize','color','textColor','borderColor','fillColor','borderWidth','borderStyle','opacity']
         .every(key=>command[key]===undefined)) {
         throw new TypeError('PDF FreeText update requires a geometry, content, or appearance change');
     }
@@ -43,8 +49,28 @@ export function pdfFreeTextRect(command, fallback) {
     return [...fallback];
 }
 
+function calloutGeometry(box, target) {
+    const [left,bottom,right,top] = box;
+    const [x,y] = target;
+    if (x>=left && x<=right && y>=bottom && y<=top) throw new RangeError('请将说明框移到引线目标外。');
+    const side=x<left || x>right;
+    const px=side ? (x<left ? left : right) : (left+right)/2;
+    const py=side ? (bottom+top)/2 : (y<bottom ? bottom : top);
+    const offset=amount=>Math.sign(amount)*Math.min(14, Math.abs(amount)*.45);
+    const elbowX=px+(side ? offset(x-px) : 0),elbowY=py+(side ? 0 : offset(y-py));
+    const rect=[Math.min(x-8,left),Math.min(y-8,bottom),Math.max(x+8,right),Math.max(y+8,top)];
+    return {rect,callout:[x,y,elbowX,elbowY,px,py],insets:box.map((v,i)=>Math.abs(v-rect[i]))};
+}
+
 export function pdfFreeTextStyle(command, entries = {}) {
-    const rect = pdfFreeTextRect(command, entries.Rect);
+    const original=entries.Rect;
+    const inset=entries.RD;
+    const target=command.calloutTarget ?? (entries.IT?.value==='FreeTextCallout' && Array.isArray(entries.CL) && entries.CL.length>=4
+        ? entries.CL.slice(0,2) : undefined);
+    const previous=target && Array.isArray(inset) && inset.length===4 && Array.isArray(original)
+        ? original.map((v,i)=>v+(i<2 ? inset[i] : -inset[i])) : original;
+    const box = pdfFreeTextRect(command, previous);
+    const geometry=target ? calloutGeometry(box,target) : {rect:box};
     const border=entries.BS?.entries ?? {};
     const color=command.textColor ?? command.color ?? parseDefaultAppearanceColor(entries.DA) ?? rgb(entries.C,[0,0,0]);
     const borderWidth=command.borderWidth ?? (typeof border.W==='number' && border.W>=0 ? border.W : 1);
@@ -52,7 +78,7 @@ export function pdfFreeTextStyle(command, entries = {}) {
     const dash=Array.isArray(border.D) && border.D.length && border.D.every(value=>typeof value==='number' && value>=0)
         && border.D.some(value=>value>0) ? [...border.D] : [3,2];
     return Object.freeze({
-        rect,
+        ...geometry,box,
         text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
         fontSize: command.fontSize ?? parseDefaultAppearanceFontSize(entries.DA) ?? 12,
         color,
@@ -67,7 +93,9 @@ export function pdfFreeTextDefaultAppearance(style) {
     return `/Helv ${formatNumber(style.fontSize)} Tf ${style.color.map(formatNumber).join(' ')} rg`;
 }
 export function pdfFreeTextEntries(style) {
-    return {Rect:style.rect,Contents:style.text,DA:pdfFreeTextDefaultAppearance(style),C:[...style.borderColor],
+    return {Rect:style.rect,
+        ...(style.callout ? {IT:name('FreeTextCallout'),CL:style.callout,RD:style.insets,LE:name('OpenArrow')} : {}),
+        Contents:style.text,DA:pdfFreeTextDefaultAppearance(style),C:[...style.borderColor],
         IC:[...style.fillColor],CA:style.opacity,BS:dict({Type:name('Border'),W:style.borderWidth,S:name(style.borderStyle),
             ...(style.borderStyle==='D' ? {D:[...style.dash]} : {})})};
 }
@@ -80,12 +108,21 @@ export function createPdfFreeTextAppearanceStream(style) {
 // The screen fallback and an explicitly authored appearance use the same layout.
 // Merely viewing a missing AP must never add an indirect stream to the document.
 export function pdfFreeTextAppearanceProgram(style) {
-    const width = style.rect[2] - style.rect[0];
-    const height = style.rect[3] - style.rect[1];
-    const commands = [
-        'q', '/GS0 gs', `${style.fillColor.map(formatNumber).join(' ')} rg`,
-        `0 0 ${formatNumber(width)} ${formatNumber(height)} re`, 'f',
-    ];
+    const box=style.box ?? style.rect;
+    const width = box[2] - box[0], height = box[3] - box[1];
+    const commands = ['q','/GS0 gs'];
+    if (style.callout) {
+        const [x,y,u,v,a,b]=style.callout;
+        const length=Math.hypot(u-x,v-y);
+        const dx=(u-x)/length,dy=(v-y)/length,head=Math.min(7,length*.7);
+        const xy=(px,py)=>[px-style.rect[0],py-style.rect[1]].map(formatNumber).join(' ');
+        const wing=side=>xy(x+head*(dx+side*dy*.46),y+head*(dy-side*dx*.46));
+        commands.push(style.borderColor.map(formatNumber).join(' ')+' RG',formatNumber(Math.max(1,style.borderWidth))+' w','1 J','1 j',
+            xy(a,b)+' m',xy(u,v)+' l',xy(x,y)+' l','S',wing(-1)+' m',xy(x,y)+' l',wing(1)+' l','S',
+            '1 0 0 1 '+xy(box[0],box[1])+' cm');
+    }
+    commands.push(style.fillColor.map(formatNumber).join(' ')+' rg',
+        '0 0 '+formatNumber(width)+' '+formatNumber(height)+' re','f');
     const borderWidth=Math.min(style.borderWidth,width,height);
     if (borderWidth>0) {
         const inset=formatNumber(borderWidth/2);
@@ -103,7 +140,7 @@ export function pdfFreeTextAppearanceProgram(style) {
     commands.push('ET', 'Q');
     return { program: commands.join('\n'), entries: {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1,
-        BBox: [0, 0, width, height],
+        BBox: [0, 0, style.rect[2]-style.rect[0], style.rect[3]-style.rect[1]],
         Resources: dict({
             Font: dict({ Helv: dict({ Type: name('Font'), Subtype: name('Type1'), BaseFont: name('Helvetica'), Encoding: name('WinAnsiEncoding') }) }),
             ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), ca: style.opacity, CA: style.opacity }) }),

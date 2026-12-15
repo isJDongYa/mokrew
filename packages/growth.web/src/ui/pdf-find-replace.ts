@@ -6,6 +6,7 @@ import type { Workbench } from './web.js';
 export type PdfReplacementMatch = {page:number; text:string; start:number; end:number; target?:Fields; notice?:string};
 
 export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSignal, options:{
+  active?:number;
   find:(query:string,signal:AbortSignal)=>Promise<{revision:number;matches:PdfReplacementMatch[];truncated:boolean}>;
   preview:(revision:number,commands:Fields[],signal:AbortSignal)=>Promise<Fields>;
   apply:(revision:number,commands:Fields[])=>Promise<void>;
@@ -169,12 +170,17 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
           box.setAttribute('aria-describedby',reason.id);
           excerpt.append(reason);
         }
+        if(index===options.active && query.value.trim()===initial.trim()) {
+          row.setAttribute('aria-current','true');
+          excerpt.prepend(element('strong','',local('当前命中 · ','Current match · ')));
+        }
         row.dataset.page=String(match.page);
         row.append(box,element('span','muted',local('第 '+match.page+' 页','Page '+match.page)),excerpt);
         results.append(row);
         rows.push({box,match});
       }
       update();
+      results.querySelector('[aria-current]')?.scrollIntoView({block:'nearest'});
       if(!rows.length) status.textContent=local('没有匹配项','No matches');
     });
   });
@@ -184,5 +190,6 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
   update();
   document.body.append(dialog);
   dialog.showModal();
+  if(options.active!==undefined && initial.trim()) form.requestSubmit();
   query.focus();
 }

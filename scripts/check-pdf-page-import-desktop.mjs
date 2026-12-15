@@ -98,7 +98,11 @@ export async function checkPdfPageImportDesktop(context) {
     'render the second expected source page in sequence before writing');
   assert.equal(await evaluate(ui(preview+' [data-destination="3"]')+'?.dataset.rotation'),'90');
   assert.match(await evaluate(ui(preview+' .pdf-page-import-summaries')+'?.textContent'),/内部链接已映射到新页 1/u);
+  assert.match(await evaluate(ui(preview+' .pdf-import-placement')+'.textContent'),/原页 1.*之后.*原页 2.*之前/u);
   await shot('pdf-insert-preview-real-pages-and-link-remap');
+  await cancelPreview();
+  assert.equal((await native(1)).pageCount,3);
+  await insertRange(insert,'1–2');
   await confirmPreview(2);
   await until(async()=>(await native(1)).pageCount===5,'insert just the two requested PDF pages');
   const imported=await onPage(2,'UPPER RED TIDE LOWER');
@@ -106,6 +110,11 @@ export async function checkPdfPageImportDesktop(context) {
   const rotated=await onPage(3,'Source Rotate 90');
   assert.equal(rotated.pages[0].rotation,90);
   assert.equal(rotated.pageLabels.find(item=>item.pageNumber===3).label,'SHEET-8');
+  for(const [name,count] of [['撤销',3],['重做',5]]){
+    await hit('import '+name,'.office-quick-actions '+button(name)+':enabled');
+    await until(async()=>(await native(1)).pageCount===count,'page count after '+name);
+  }
+  assert.equal((await native(2)).pages[0].annotations.find(item=>item.subtype==='Link').destination.pageNumber,3);
   await hit('select the original first page for replacement','.office-nav [data-office-pdf-page="1"]');
   await until(()=>evaluate(ui('.pdf-page-status')+'?.textContent.startsWith("1 /")'), 'activate the actual original first page before replacing it');
   await until(()=>evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))'),
@@ -126,6 +135,10 @@ export async function checkPdfPageImportDesktop(context) {
   await until(async()=>(await native(1)).pageCount===10,'append both complete native input documents in the selected order');
   const reviewPage=await onPage(6,'Shipment review drawing');
   assert.ok(reviewPage.pages[0].annotations.some(item=>item.subtype==='Text'));
+  for(const [name,count] of [['撤销',5],['重做',10]]){
+    await hit('merge '+name,'.office-quick-actions '+button(name)+':enabled');
+    await until(async()=>(await native(1)).pageCount===count,'merge count after '+name);
+  }
   await onPage(7,'Handoff review');
   await onPage(8,'Page blend-mode array');
   await saveDocument();

@@ -167,7 +167,7 @@ export function previewPdfAnnotationImport(model, command) {
   const pages=model.getPages();
   const existing=pageAnnotations(model,pages);
   const rows=items.map(item=>{
-    const matches=item.name ? (existing.get(item.pageNumber) ?? []).filter(entry=>entry.name===item.name) : [];
+    const matches=item.name ? (existing.get(item.pageNumber) ?? []).filter(entry=>(entry.name || entry.ref && 'mokrew-'+refId(entry.ref).replace(' ','-'))===item.name) : [];
     const current=matches[0];
     const unavailable=!pages[item.pageNumber-1] || matches.length>1 || current && (current.subtype!==item.subtype
       || !current.ref || current.get('F') & (64 | 128 | 512));
@@ -353,5 +353,10 @@ export function exportPdfAnnotations(document, selection, filename) {
     if (!parent && popup?.subtype === 'Popup' && popup.page === page) item.popup = snapshot(popup, true);
     return item;
   }
-  return serializePdfXfdfAnnotations(output.map(item => snapshot(item, false)), filename,pdfExchangeIds(document.model));
+  const entries=output.map(item=>snapshot(item,false));
+  const xfdf=serializePdfXfdfAnnotations(entries,filename,pdfExchangeIds(document.model));
+  if(selection.preview===true) return {xfdf,rows:entries.map(item=>({
+    page:item.pageNumber,name:item.name,author:item.title,subtype:item.subtype,reply:item.inReplyTo,
+  }))};
+  return xfdf;
 }

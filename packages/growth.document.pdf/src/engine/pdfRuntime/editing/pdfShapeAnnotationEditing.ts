@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfShapeAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
+import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { pdfPolygonArea } from '../document/pdfAnnotationMeasurement.js';
 import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
 import { appendPdfMeasurementCaption, pdfShapeMeasurement, validateAnnotationCalibration } from './pdfAnnotationMeasurementEditing.js';
@@ -70,7 +71,7 @@ export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>
         fillColor: command.fillColor ?? rgb(entries.IC),
         opacity: command.opacity ?? (typeof entries.CA === 'number' ? entries.CA : 1),
         fillOpacity: command.opacity ?? (typeof entries.ca === 'number' ? entries.ca : undefined),
-        text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
+        text: command.text ?? decodePdfTextString(entries.Contents) ?? '',
         rect, measurement, cloud, radius, clearCloud:command.cloudIntensity===0,
     });
 }
@@ -135,7 +136,10 @@ export function writePdfShapeProperties(entries, style, previousBorder = entries
         entries.IT = name(style.shapeType+'Dimension');
         if (style.shapeType === 'Line') { entries.Cap = true; entries.CP = name('Top'); }
     }
-    if (style.text || style.measurement) entries.Contents = style.text || style.measurement.label;
+    if (style.text || style.measurement) {
+        const caption = style.text || style.measurement.label;
+        entries.Contents = /^[\x20-\x7e\r\n\t]*$/u.test(caption) ? caption : Buffer.from(encodePdfTextStringHex(caption),'hex').toString('latin1');
+    }
     else delete entries.Contents;
     return entries;
 }

@@ -1219,7 +1219,11 @@
 .pdf-page-import-thumb { inline-size: 100%; max-inline-size: 116px; max-block-size: 142px; background: var(--chrome); border: 1px solid var(--line) }
 .pdf-page-import-thumb img { display: block; inline-size: 100%; block-size: 100%; object-fit: contain }
 .pdf-page-import-actions { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; padding: 8px 12px }
-.pdf-delete-pages-summary { display: grid; gap: 6px; padding: 6px 8px; max-inline-size: min(27rem, 80vw); }
+.pdf-delete-pages-summary {
+  display: grid; gap: 6px; padding: 8px 10px; max-inline-size: min(27rem, 80vw);
+  color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px;
+  white-space: normal; overflow-wrap: anywhere;
+}
 .pdf-delete-pages-summary p { margin: 0; white-space: normal; overflow-wrap: anywhere }
 .pdf-organize-tools .icon-button { min-block-size: 23px; inline-size: 23px }
 .office-side-content[data-pdf-organizing] [data-office-pdf-page] { position: relative; overflow: visible; cursor: grab; user-select: none }
@@ -1909,8 +1913,12 @@
 .pdf-quick-text-format { display: flex; align-items: center; gap: 2px; padding: 4px; color: var(--text);
   background: var(--raised); border: 1px solid var(--line); border-radius: 5px; white-space: nowrap }
 .pdf-quick-text-format button[aria-pressed="true"] { color: var(--focus); background: var(--accent-fill) }
-.pdf-text-appearance-summary { display: flex; flex-wrap: wrap; gap: 3px 8px; max-inline-size: 16rem;
-  align-content: center; padding: 3px 5px; color: var(--muted); font-size: 11px; }
+.pdf-text-appearance-summary {
+  grid-row: span 2; display: grid; grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column; align-items: center; gap: 2px 8px; padding: 2px 4px;
+  color: var(--secondary); font-size: 11px; line-height: 16px; white-space: nowrap;
+  max-inline-size: min(30rem, 75vw); overflow: auto;
+}
 .pdf-text-appearance-summary [data-pdf-mixed] { color: var(--text); font-weight: 600; }
 .pdf-quick-text-format > span { font-size: 11px; padding-inline: 2px }
 .pdf-group-text-block { position: absolute; pointer-events: none; z-index: 3; outline: 1px dashed var(--pdf-active-stroke);
@@ -3562,7 +3570,11 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   block-size: auto; min-block-size: max(1em, var(--pdf-inline-text-height, 1em));
   max-block-size: 45cqw; field-sizing: content; resize: none; overflow-wrap: anywhere;
 }
-.pdf-inline-text-dimensions { position: absolute; inset-block-end: 100%; inset-inline-start: 0; padding: 1px 4px;
+.pdf-box-tools { position: absolute; z-index: 6; display: flex; align-items: center; gap: 3px;
+  padding: 3px; border-radius: 6px; color: var(--text); background: var(--raised); box-shadow: var(--popup-shadow); border: 1px solid var(--line) }
+.pdf-box-tools button { padding: 4px }
+.pdf-box-tools button:hover { background: var(--accent-fill) }
+.pdf-inline-text-dimensions { padding: 1px 4px;
   font: 11px system-ui,sans-serif; color: var(--text); background: var(--raised); border: 1px solid var(--line);
   direction: ltr; white-space: nowrap; pointer-events: none }
 .pdf-number-editor input, .pdf-reading-status input[type="number"] { direction: ltr; unicode-bidi: isolate }
@@ -3815,3 +3827,200 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .pdf-recognition-input > summary { cursor: pointer; padding-block: 4px }
 .pdf-recognition-input > label { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-block: 4px }
 .pdf-recognition-input :is(input[type=number],select) { width: 6em; min-width: 0 }
+/* PDF tools remain accessible when the Office groups collapse. */
+.pdf-context:not([hidden]) {
+  display: flex; flex: none; align-items: center; gap: 6px; padding: 3px 8px;
+  min-inline-size: 0; min-block-size: 38px; background: var(--chrome); color: var(--text);
+  border-block-end: 1px solid var(--line); font-size: 11px; white-space: nowrap;
+}
+.pdf-context :is(.pdf-context-common,.pdf-context-finish,.pdf-context-settings,.pdf-context-draft,.pdf-context-details) {
+  display: flex; gap: 5px; align-items: center;
+}
+.pdf-context-title { padding: 3px 6px; color: var(--text); background: var(--accent-fill); border-radius: 4px }
+.pdf-context .pdf-context-details { flex: 1; min-inline-size: 0; overflow-x: auto; scrollbar-width: thin; color: var(--secondary) }
+.pdf-context button { flex: none; border-radius: 4px; font-size: inherit; min-block-size: 23px }
+.pdf-context button[aria-pressed="true"],.pdf-context button:hover { background: var(--accent-fill); color: var(--text) }
+.pdf-context select { padding: 2px; font-size: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 4px }
+.pdf-context [hidden] { display: none }
+.pdf-context .pdf-context-finish > button { padding-inline: 7px; border: 1px solid var(--line) }
+.pdf-context .pdf-context-finish > .pdf-context-apply { color: var(--text); border-color: var(--focus); background: var(--accent-fill) }
+.pdf-context[data-expanded] { flex-wrap: wrap }
+.pdf-context[data-expanded] .pdf-context-details { order: 5; flex: 0 0 100%; max-block-size: 25vh; overflow: auto }
+.pdf-context[data-expanded] :is(.pdf-context-details,.pdf-context-settings,.pdf-context-draft) { flex-wrap: wrap; white-space: normal }
+.pdf-context[data-expanded] .pdf-context-finish { margin-inline-start: auto }
+.pdf-context [role="alert"] { color: var(--text); border-inline-start: 2px solid var(--pdf-error-stroke); padding-inline-start: 5px }
+@container (max-width: 540px) {
+  .pdf-context:not([hidden]) { gap: 3px; padding-inline: 4px }
+  .pdf-context .pdf-context-common { gap: 1px }
+  .pdf-context .pdf-context-details { flex-basis: 0 }
+  .pdf-context .pdf-context-finish > button { padding-inline: 4px }
+}
+.pdf-results:not([hidden]) {
+  display: flex; flex: 0 0 clamp(200px, 23%, 328px); flex-direction: column; gap: 7px;
+  min-inline-size: 0; padding: 8px; background: var(--chrome); color: var(--text); border-inline-start: 1px solid var(--line);
+}
+.pdf-results :is(header,.pdf-query,.pdf-search-flags) { display: flex; align-items: center; gap: 4px }
+.pdf-results header { justify-content: space-between }
+.pdf-query input { min-inline-size: 0; flex: 1 }
+.pdf-search-flags { flex-wrap: wrap }
+.pdf-search-flags button { font-size: 11px; padding: 4px; border-radius: 4px }
+.pdf-results :is(button[aria-pressed="true"],button[aria-current="true"]) { color: var(--text); background: var(--accent-fill) }
+.pdf-result-rows { overflow: auto; min-block-size: 0; flex: 1; scrollbar-width: thin }
+.pdf-result-row {
+  display: grid; text-align: start; gap: 4px; inline-size: 100%; min-block-size: 48px; padding: 9px 7px;
+  line-height: 1.45; overflow-wrap: anywhere; white-space: normal; border-block-end: 1px solid var(--line);
+}
+.pdf-result-row[aria-current] { box-shadow: inset 3px 0 var(--focus) }
+.pdf-result-row span { font-size: 11px; color: var(--secondary) }
+@container (max-width: 660px) {
+  .pdf-results:not([hidden]) { position: absolute; z-index: 5; inset: 0 0 0 auto; inline-size: min(230px, 75%); box-shadow: var(--popup-shadow) }
+}
+.pdf-find-replace-match[aria-current] { background: var(--accent-fill); box-shadow: inset 3px 0 var(--focus) }
+.pdf-status-zoom-slider { inline-size: clamp(50px,7cqw,95px); block-size: 12px; padding: 0; accent-color: var(--focus) }
+button.pdf-zoom-status { padding: 0 2px; font-size: inherit; color: inherit }
+@container (max-width: 725px) { .pdf-status-zoom-slider {display:none} }
+.office-workspace[data-pdf-grid] > .office-nav[data-pdf-navigation-pane] {
+  position: absolute; inset: 0; inline-size: 100%; z-index: 7; background: var(--chrome); overflow-anchor: none;
+}
+.office-workspace[data-pdf-grid] > .office-nav > :is(.office-side-title,.pdf-navigation-sections) { display: none }
+.office-workspace[data-pdf-grid] > :not(.office-nav) { visibility: hidden; pointer-events: none }
+.office-workspace[data-pdf-grid] .pdf-organize-tools {
+  position: sticky; inset-block-start: 0; z-index: 4; padding: 6px 10px; gap: 6px;
+  background: var(--raised); border-block-end: 1px solid var(--line);
+}
+.pdf-grid-tools:not([hidden]) { display: flex; flex: 1; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12px }
+.pdf-grid-tools input[type=text] { inline-size: 102px }
+.pdf-grid-tools input[type=range] { inline-size: 100px; accent-color: var(--focus) }
+.pdf-grid-tools input[aria-invalid] { outline: 1px solid var(--pdf-error-stroke) }
+.pdf-grid-error { color: var(--text) }
+.pdf-grid-labels { max-inline-size: 35cqw; white-space: normal; max-block-size: 4em; overflow: auto; color: var(--secondary) }
+.office-workspace[data-pdf-grid] [data-pdf-organizing] {
+  display: grid; align-items: stretch; justify-content: center; gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%,var(--pdf-card-width,156px)),1fr)); padding: 22px;
+}
+.office-workspace[data-pdf-grid] [data-office-pdf-page] {
+  flex-direction: column-reverse; justify-content: space-between; align-items: center;
+  padding: 10px; gap: 10px; border-radius: 5px; scroll-margin-block-start: 96px;
+}
+.office-workspace[data-pdf-grid] [data-office-pdf-page] .office-pdf-thumbnail { flex: none; inline-size: 100% }
+.office-workspace[data-pdf-grid] [data-office-pdf-page] .office-nav-index { font-size: 12px; color: var(--text) }
+.office-workspace[data-pdf-grid] [data-office-pdf-page] small { display: inline; margin-inline-start: 8px; font-size: inherit }
+.office-workspace[data-pdf-grid] [data-office-pdf-page][aria-pressed="true"] { outline: 2px solid var(--focus); outline-offset: 1px }
+.office-workspace[data-pdf-grid] [data-office-pdf-page][data-pdf-drop-edge]::before { inset-block: 0; inset-inline: -9px auto; height: auto; width: 2px }
+.office-workspace[data-pdf-grid] [data-office-pdf-page][data-pdf-drop-edge="after"]::before { inset-inline: auto -9px }
+.pdf-review-page { font-size: 11px; font-weight: 600; text-align: start; padding: 6px; border-block-end: 1px solid var(--line) }
+.pdf-review-page::before { content: '▸'; padding-inline-end: 5px }
+.pdf-review-page[aria-expanded="true"]::before { content: '▾' }
+.pdf-review-swatch { flex: none; inline-size: 11px; block-size: 11px; border: 1px solid var(--line); border-radius: 3px }
+.pdf-review-quote { white-space: normal; overflow-wrap: anywhere; color: var(--secondary) }
+.pdf-card-reply { justify-self: stretch; margin: 2px 5px 4px; min-height: 24px; border: 1px solid var(--line); border-radius: 4px; font-size: 11px }
+.pdf-hide-note { flex-basis: 100%; color: var(--secondary); font-size: 11px; white-space: normal }
+.pdf-start-edit { padding: 3px 6px; font-size: 11px; border-radius: 4px; border: 1px solid var(--line); white-space: nowrap }
+.pdf-inline-text[data-pdf-text-addition]:not([data-pdf-fixed-width]) textarea { white-space: pre; overflow-wrap: normal }
+.pdf-image-quick {
+  position:absolute; display:flex; flex-direction:column; padding:3px; gap:2px;
+  background:var(--raised); color:var(--text); border:1px solid var(--line); border-radius:6px;
+  font-size:12px; box-shadow:0 2px 10px #0002; cursor:default; z-index:3;
+}
+.pdf-image-quick button { font:inherit; padding:4px 7px; border-radius:4px; color:inherit }
+.pdf-image-quick button:hover,.pdf-image-quick button:focus-visible { background:var(--accent-fill) }
+.pdf-document:is([data-pdf-object-drag],[data-pdf-drawing],[data-pdf-pan]) .pdf-image-quick { visibility:hidden !important }
+.pdf-image-dimensions,.pdf-image-dimensions label { display:flex; align-items:center; gap:4px; white-space:nowrap }
+.pdf-image-dimensions input { background:var(--raised); color:var(--text); font:inherit; width:66px; min-width:0; border:1px solid var(--line); border-radius:4px; padding:3px }
+.pdf-context[data-expanded] .pdf-image-dimensions { flex-wrap:wrap }
+.pdf-field-identity { display:grid; grid-template-columns:auto minmax(0,1fr); margin:2px 0; gap:4px 9px; font-size:12px }
+.pdf-field-identity dt { color:var(--secondary) }
+.pdf-field-identity dd { overflow-wrap:anywhere; margin:0; user-select:text }
+.pdf-document[data-pdf-drawing="annotation-point"] :is(.pdf-stage,.pdf-text,.pdf-text span,canvas.pdf-page) { cursor:copy }
+.pdf-document[data-pdf-drawing="text-area"] :is(.pdf-stage,.pdf-text,.pdf-text span,canvas.pdf-page) { cursor:text }
+.pdf-document[data-pdf-drawing="annotation-area"] :is(.pdf-stage,.pdf-text,.pdf-text span,canvas.pdf-page) { cursor:crosshair }
+.pdf-context .pdf-context-summary { max-inline-size:32em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:none }
+.pdf-context[data-expanded] .pdf-context-summary { white-space:normal; overflow-wrap:anywhere; max-inline-size:100% }
+.pdf-text-block-transform[data-pdf-compact-block] .pdf-text-block-edge { stroke-width: 2px }
+.pdf-navigation-sections .pdf-thumbnail-size { min-inline-size: 36px; inline-size: 60px; margin-inline-start: auto; padding: 0; accent-color: var(--focus) }
+.office-workspace:not([data-pdf-grid]) [data-pdf-navigation-pane] [data-office-pdf-page] .office-pdf-thumbnail {
+  max-inline-size: var(--pdf-thumbnail-scale,100%);
+}
+button.pdf-zoom-step { padding: 0 2px; min-block-size: 16px; min-inline-size: 18px }
+button.pdf-zoom-step svg { inline-size: 13px; block-size: 13px }
+@container (max-width: 725px) { .pdf-zoom-step { display: none } }
+.pdf-ocr-panel .pdf-ocr-options button, .pdf-ocr-panel > button { inline-size: auto; min-inline-size: 0; max-inline-size: 100%; white-space: normal; word-break: normal; flex: 0 1 auto }
+.pdf-ocr-panel .pdf-ocr-options button span { flex: 1 0 auto }
+.pdf-ocr-panel .pdf-ocr-options { display: flex; flex-direction: row; flex-wrap: wrap }
+.pdf-ocr-panel .pdf-ocr-options svg { flex-shrink: 0 }
+.pdf-table-editor { inline-size: min(580px,94vw); background: var(--chrome); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 18px; box-shadow: var(--popup-shadow) }
+.pdf-table-editor h3 { margin: 0; font-size: 15px }
+.pdf-table-editor p { line-height: 1.55; margin-block: 10px 16px }
+.pdf-table-spec { display: grid; grid-template-columns: repeat(auto-fit,minmax(112px,1fr)); gap: 8px }
+.pdf-table-cells { display: grid; gap: 1px; background: var(--line); padding: 1px; overflow: auto; max-block-size: 33vh; margin-block: 16px }
+.pdf-table-cells input { border-radius: 0; background: var(--raised); block-size: 32px; min-inline-size: 0; inline-size: 100%; padding-inline: 8px }
+.pdf-table-cells input:focus { outline-offset: -2px; outline: 2px solid var(--focus) }
+.pdf-table-actions { display: flex; justify-content: end; gap: 8px }
+.pdf-table-error { color: var(--text); overflow-wrap: anywhere; margin-block-end: 8px }
+.pdf-command-split { display: inline-flex; align-items: stretch; gap: 0; flex: none }
+.pdf-command-split > .office-compact { min-inline-size: 17px; padding-inline: 1px; border-inline-start: 1px solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0 }
+.pdf-command-split > .office-compact[aria-expanded=true] { background: var(--accent-fill); color: var(--focus) }
+.pdf-document[data-pdf-format-brush] .pdf-text span { cursor: crosshair !important }
+.pdf-text-current-size { font-variant-numeric: tabular-nums; padding: 2px 6px; color: var(--text) }
+.pdf-paragraph-align { display: flex; gap: 2px; align-self: end }
+.pdf-paragraph-align button[aria-pressed="true"] { color: var(--focus); background: var(--hover); box-shadow: inset 0 -2px var(--focus) }
+.pdf-text-block-line { font-kerning: none }
+.pdf-text-block-boundary .pdf-text-block-line:first-child { border-inline-start: 1px dotted var(--focus) }
+.pdf-group-text-block:has(svg) { outline:none; box-shadow:none; background:transparent }
+.pdf-group-text-block svg { width:100%; height:100%; overflow:visible; pointer-events:none }
+.pdf-group-text-block polygon { fill:none; stroke:var(--pdf-active-stroke); stroke-width:1.25; stroke-dasharray:4 2; vector-effect:non-scaling-stroke }
+.pdf-text-group-tools {
+  position:absolute; z-index:5; display:flex; align-items:center; gap:2px; padding:3px 5px;
+  border:1px solid var(--line); border-radius:6px; background:var(--raised); color:var(--text);
+  font-size:12px; white-space:nowrap; box-shadow:0 2px 10px #0002; cursor:default;
+}
+.pdf-text-group-tools span:first-child:not(.icon) { padding:0 4px }
+.pdf-text-group-tools button { padding:5px; border-radius:4px }
+.pdf-text-group-tools button:hover:enabled { background:var(--accent-fill) }
+.pdf-stage:has([data-pdf-text-block-dragging]) .pdf-text-group-tools { visibility:hidden }
+.pdf-symbol-dialog { inline-size:min(380px,90vw); padding:14px }
+.pdf-symbol-choices { display:grid; grid-template-columns:repeat(8,1fr); gap:4px; padding-block:10px }
+.pdf-symbol-choices button { font-size:18px; min-height:32px; border:1px solid var(--line); border-radius:4px }
+.pdf-symbol-choices [aria-pressed="true"] { color:var(--focus); border-color:var(--focus); background:var(--hover) }
+.pdf-symbol-dialog [role=status] { white-space:normal; overflow-wrap:anywhere; padding:6px 0 }
+.pdf-context-draft [role=alert] { max-width: min(42vw,34rem); overflow:auto; white-space:normal }
+.pdf-inline-offset { display:inline-flex; gap:4px; align-items:center }
+.pdf-inline-offset input { max-inline-size:5rem }
+.pdf-context-draft:has(.pdf-inline-offset:not([hidden])) { flex-wrap:wrap }
+.pdf-range-summary {
+  white-space: pre-line; overflow: auto; max-block-size: 110px; line-height: 1.55;
+  font-size: 12px; overflow-wrap:anywhere; padding: 3px 0;
+}
+.pdf-split-sheet { position:relative; margin:4px auto; max-inline-size:100%; background:#fff; color:#15243c }
+.pdf-split-sheet canvas,.pdf-split-grid { position:absolute; inset:0; width:100%; height:100% }
+.pdf-split-grid { display:grid; grid-auto-rows:1fr; overflow:hidden }
+.pdf-split-grid > div { display:grid; place-items:center; outline:1.5px dashed #075ecc; color:#044790;
+  font-weight:700; text-shadow:0 1px 2px #fff,0 -1px 2px #fff,1px 0 2px #fff,-1px 0 2px #fff; background:#65a2ff24 }
+.pdf-field-editor {
+  inline-size: min(520px,92vw); max-block-size:88vh; padding:18px; border:1px solid var(--line);
+  border-radius:12px; color:var(--text); background:var(--chrome); box-shadow:var(--popup-shadow)
+}
+.pdf-field-editor h3 { margin:0 0 14px; font-size:15px; overflow-wrap:anywhere }
+.pdf-field-editor nav,.pdf-field-editor footer { display:flex; flex-wrap:wrap; gap:6px }
+.pdf-field-editor nav { border-bottom:1px solid var(--line); padding-bottom:7px }
+.pdf-field-editor button { min-width:56px; padding:5px 9px; border-radius:5px }
+.pdf-field-editor nav button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 18%,transparent); color:var(--accent) }
+.pdf-field-editor fieldset { padding:12px 0; margin:0; border:none; min-width:0 }
+.pdf-field-editor fieldset:not([hidden]) { display:grid; gap:8px }
+.pdf-field-editor label { display:grid; grid-template-columns: minmax(96px,35%) minmax(0,1fr); align-items:center }
+.pdf-field-editor input[type=checkbox] { justify-self:start }
+.pdf-field-editor input:not([type=checkbox]),.pdf-field-editor select { width:100%; min-height:26px }
+.pdf-field-editor input[type=color] { border:1px solid var(--line) }
+.pdf-field-editor p,.pdf-field-editor li { margin:2px 0; line-height:1.6; overflow-wrap:anywhere }
+.pdf-field-editor footer { justify-content:flex-end; margin-top:8px }
+.pdf-field-feedback { color:var(--danger); min-height:19px; overflow-wrap:anywhere }
+.pdf-ocr-compare img { display:block; max-inline-size:100%; max-block-size:60vh; object-fit:contain; margin:auto }
+.pdf-ocr-compare header button[aria-pressed=true] { color:var(--accent); background:color-mix(in srgb,var(--accent) 15%,transparent) }
+.pdf-return-to-mark { margin-inline-start:8px; text-decoration:underline }
+.pdf-selection-output img { display:block; object-fit:contain; max-height:55vh; max-width:100%; margin:auto }
+.pdf-selection-output pre { max-height:48vh; white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto }
+.pdf-selection-output footer { display:flex; align-items:center; justify-content:space-between; gap:8px }
+.pdf-output-purpose { overflow-wrap:anywhere; line-height:1.5 }
+.document-body[data-pdf-tool]:fullscreen { background: var(--chrome); inline-size: 100%; block-size: 100% }
+.pdf-exit-focus { display: none }
+.document-body:fullscreen > .pdf-exit-focus { display: inline-flex; position: fixed; z-index: 20; inset-block-start: 12px; inset-inline-end: 24px; background: var(--chrome); color: inherit; border: 1px solid currentColor; border-radius: 6px; padding: 6px }

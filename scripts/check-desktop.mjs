@@ -468,6 +468,89 @@ try {
       pdfKeepText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfKeepTextDesktop'],
       pdfFlowText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfFlowTextDesktop'],
       pdfDirectEdit: ['./check-pdf-direct-edit-desktop.mjs', 'pdfDirectEditFixtures', 'checkPdfDirectEditDesktop'],
+      pdfLocalKeep: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalKeepDesktop'],
+      pdfLocalFlow: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalFlowDesktop'],
+      pdfLocalSearch: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalSearchDesktop'],
+      pdfLocalHits: ['./check-pdf-local-desktop.mjs', 'pdfLocalHitsFixtures', 'checkPdfLocalHitsDesktop'],
+      pdfLocalGrid: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalGridDesktop'],
+      pdfLocalReview: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalReviewDesktop'],
+      pdfLocalQuote: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalQuoteDesktop'],
+      pdfLocalDirect: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalDirectDesktop'],
+      pdfLocalPlace: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalPlaceDesktop'],
+      pdfLocalPicture: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalPictureDesktop'],
+      pdfLocalForm: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalFormDesktop'],
+      pdfLocalHidden: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalHiddenDesktop'],
+      pdfLocalOverlap: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalOverlapDesktop'],
+      pdfLocalMarked: ['./check-pdf-local-desktop.mjs', 'pdfLocalMarkedFixtures', 'checkPdfLocalMarkedDesktop'],
+      pdfLocalClose: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalCloseDesktop'],
+      pdfLocalBoundary: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalBoundaryDesktop'],
+      pdfLocalContext: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalContextDesktop'],
+      pdfLocalObjects: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalObjectsDesktop'],
+      pdfLocalLayers: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayersFixtures', 'checkPdfLocalLayersDesktop'],
+      pdfLocalRegion: ['./check-pdf-local-desktop.mjs', 'pdfLocalRegionFixtures', 'checkPdfLocalRegionDesktop'],
+      pdfLocalGridRoute: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalGridRouteDesktop'],
+      pdfLocalReading: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalReadingDesktop'],
+      pdfLocalPager: ['./check-pdf-local-desktop.mjs', 'pdfLocalPagerFixtures', 'checkPdfLocalPagerDesktop'],
+      pdfLocalKeys: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalKeysDesktop'],
+      pdfLocalTools: ['./check-pdf-local-desktop.mjs', 'pdfLocalToolsFixtures', 'checkPdfLocalToolsDesktop'],
+      pdfLocalReplace: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalReplaceDesktop'],
+      pdfLocalTable: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalTableDesktop'],
+      pdfLocalSplit: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalSplitDesktop'],
+      pdfLocalIndex: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalIndexDesktop'],
+      pdfLocalRotate: ['./check-pdf-local-desktop.mjs', 'pdfLocalPhotosFixtures', 'checkPdfLocalRotateDesktop'],
+      pdfLocalSwap: ['./check-pdf-local-desktop.mjs', 'pdfLocalPhotosFixtures', 'checkPdfLocalSwapDesktop'],
+      pdfLocalReviewScope: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalReviewScopeDesktop'],
+      pdfLocalReviewEmpty: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalReviewEmptyDesktop'],
+      pdfLocalReviewTime: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalReviewTimeDesktop'],
+      pdfLocalReviewFocus: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalReviewFocusDesktop'],
+      pdfLocalSuggest: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalSuggestDesktop'],
+      pdfLocalCaret: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalCaretDesktop'],
+      pdfLocalCallout: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalCalloutDesktop'],
+      pdfLocalContinuous: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalContinuousDesktop'],
+      pdfLocalPin: ['./check-pdf-local-desktop.mjs', 'pdfLocalPinFixtures', 'checkPdfLocalPinDesktop'],
+      pdfLocalSize: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalSizeDesktop'],
+      pdfLocalSizeH: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalSizeHDesktop'],
+      pdfLocalDecoration: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalDecorationDesktop'],
+      pdfLocalBrush: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalBrushDesktop'],
+      pdfLocalLayout: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayoutFixtures', 'checkPdfLocalLayoutDesktop'],
+      pdfLocalView: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalViewDesktop'],
+      pdfLocalArrange: ['./check-pdf-local-desktop.mjs', 'pdfLocalHitsFixtures', 'checkPdfLocalArrangeDesktop'],
+      pdfLocalAngles: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalAnglesDesktop'],
+      pdfLocalEdges: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalEdgesDesktop'],
+      pdfLocalBox: ['./check-pdf-local-desktop.mjs', 'pdfLocalHitsFixtures', 'checkPdfLocalBoxDesktop'],
+      pdfLocalSymbols: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalSymbolsDesktop'],
+      pdfLocalFont: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayoutFixtures', 'checkPdfLocalFontDesktop'],
+      pdfLocalLines: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalLinesDesktop'],
+      pdfLocalLink: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalLinkDesktop'],
+      pdfLocalRectangle: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalRectangleDesktop'],
+      pdfLocalLast: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalLastDesktop'],
+      pdfLocalRanges: ['./check-pdf-local-desktop.mjs', 'pdfLocalRangesFixtures', 'checkPdfLocalRangesDesktop'],
+      pdfLocalCut: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalCutDesktop'],
+      pdfLocalReverse: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalReverseDesktop'],
+      pdfLocalLabels: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalLabelsDesktop'],
+      pdfLocalWater: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalWaterDesktop'],
+      pdfLocalField: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalFieldDesktop'],
+      pdfLocalLimits: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalLimitsDesktop'],
+      pdfLocalValidation: ['./check-pdf-local-desktop.mjs', 'pdfLocalValidationFixtures', 'checkPdfLocalValidationDesktop'],
+      pdfLocalActions: ['./check-pdf-local-desktop.mjs', 'pdfLocalActionsFixtures', 'checkPdfLocalActionsDesktop'],
+      pdfLocalBatch: ['./check-pdf-local-desktop.mjs', 'pdfLocalBatchFixtures', 'checkPdfLocalBatchDesktop'],
+      pdfLocalData: ['./check-pdf-local-desktop.mjs', 'pdfLocalDataFixtures', 'checkPdfLocalDataDesktop'],
+      pdfLocalDate: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalDateDesktop'],
+      pdfLocalPlaceBody: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalPlaceBodyDesktop'],
+      pdfLocalPlaceField: ['./check-pdf-local-desktop.mjs', 'pdfLocalDataFixtures', 'checkPdfLocalPlaceFieldDesktop'],
+      pdfLocalOcr: ['./check-pdf-local-desktop.mjs', 'pdfLocalOcrFixtures', 'checkPdfLocalOcrDesktop'],
+      pdfLocalFieldPrint: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalFieldPrintDesktop'],
+      pdfLocalProtection: ['./check-pdf-local-desktop.mjs', 'pdfLocalProtectionFixtures', 'checkPdfLocalProtectionDesktop'],
+      pdfLocalResources: ['./check-pdf-local-desktop.mjs', 'pdfLocalResourcesFixtures', 'checkPdfLocalResourcesDesktop'],
+      pdfLocalExtract: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalExtractDesktop'],
+      pdfLocalDeskew: ['./check-pdf-local-desktop.mjs', 'pdfLocalDeskewFixtures', 'checkPdfLocalDeskewDesktop'],
+      pdfLocalPlayback: ['./check-pdf-local-desktop.mjs', 'pdfLocalHitsFixtures', 'checkPdfLocalPlaybackDesktop'],
+      pdfLocalTabs: ['./check-pdf-local-desktop.mjs', 'pdfLocalTabsFixtures', 'checkPdfLocalTabsDesktop'],
+      pdfLocalBoxTools: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalBoxToolsDesktop'],
+      pdfLocalScale: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalScaleDesktop'],
+      pdfLocalErase: ['./check-pdf-local-desktop.mjs', 'pdfLocalEraseFixtures', 'checkPdfLocalEraseDesktop'],
+      pdfLocalExchange: ['./check-pdf-local-desktop.mjs', 'pdfLocalReviewFixtures', 'checkPdfLocalExchangeDesktop'],
+      pdfLocalMixedArrange: ['./check-pdf-local-desktop.mjs', 'pdfLocalPhotosFixtures', 'checkPdfLocalMixedArrangeDesktop'],
       pdfCoreInline: ['./check-pdf-inline-appearance-desktop.mjs', 'pdfInlineAppearanceFixtures', 'checkPdfCoreInlineDesktop'],
       pdfInlineAppearance: ['./check-pdf-inline-appearance-desktop.mjs', 'pdfInlineAppearanceFixtures', 'checkPdfInlineAppearanceDesktop'],
       pdfModeRouting: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfModeRoutingDesktop'],
@@ -7710,8 +7793,20 @@ try {
       await drag([75, 315], [170, 346]);
       await annotation('native line has an open arrow end', item => item.subtype === 'Line' && item.lineEndings?.join(',') === 'None,OpenArrow');
       passed('PDF-E149');
-      await gesture([['pointerup', 338, 490]]);
       await reviewButton('插字符号');
+      await drawn('annotation-point');
+      await evaluate(`[...document.querySelectorAll('.pdf-stage[data-page="1"] [data-office-pdf-text]')].find(n=>n.textContent.includes('Record the gate identifier')).scrollIntoView({block:'center',inline:'nearest'})`);
+      await settle();
+      const gap=await evaluate(`(()=>{
+        const span=[...document.querySelectorAll('.pdf-stage[data-page="1"] [data-office-pdf-text]')].find(n=>n.textContent.includes('Record the gate identifier'));
+        const box=span.getBoundingClientRect();
+        const x=box.left+box.width*.53,y=box.top+box.height/2;
+        if(!document.elementFromPoint(x,y)?.closest('.pdf-stage[data-page="1"]'))throw new Error('Caret insertion gap is not visible');
+        return {x,y};
+      })()`);
+      for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...gap,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+      await settle();
+      await shot('pdf-review-inline-caret-gap');
       await form({ '插入文本': 'Insert the gate number' });
       await annotation('native caret and insert text', item => item.subtype === 'Caret' && item.contents === 'Insert the gate number');
       passed('PDF-E150');
@@ -7893,6 +7988,7 @@ try {
       })()`);
       await hit('open the annotation export scopes', control('导出批注'));
       await hit('export the selected native reply', '[role=menuitem][aria-label="导出所选批注"]');
+      await hit('confirm XFDF scope 1', '.pdf-annotation-export[open] button[aria-label="下载批注 XFDF"]');
       await until(() => evaluate('window.__mokrewReviewExports.length === 1'), 'the desktop exports the selected reply as XFDF');
       const one = (await evaluate('window.__mokrewReviewExports'))[0];
       assert.equal(one.name, 'pdf-19-annotation-exchange-annotations.xfdf');
@@ -7915,6 +8011,7 @@ try {
       passed('PDF-R069');
       await hit('choose a page-scoped XFDF export', control('导出批注'));
       await hit('export current selected page', '[role=menuitem][aria-label="导出所选页面的批注"]');
+      await hit('confirm XFDF scope 2', '.pdf-annotation-export[open] button[aria-label="下载批注 XFDF"]');
       await until(() => evaluate('window.__mokrewReviewExports.length === 2'), 'the desktop exports only the selected page');
       const second = (await evaluate('window.__mokrewReviewExports'))[1].text;
       assert.match(second, /<line page="1"[^>]+name="nd-route"/u);
@@ -7922,6 +8019,7 @@ try {
       assert.doesNotMatch(second, /<\w+ page="0"|name="nd-anchor"/u);
       await hit('show all reviewed page choices',control('导出批注'));
       await hit('export the full native annotation file','[role=menuitem][aria-label="导出全部批注"]');
+      await hit('confirm XFDF scope 3', '.pdf-annotation-export[open] button[aria-label="下载批注 XFDF"]');
       await until(()=>evaluate('window.__mokrewReviewExports.length===3'),'generate the all-page XFDF export');
       const all=(await evaluate('window.__mokrewReviewExports'))[2].text;
       assert.match(all,/name="nd-route"/u);
@@ -8935,6 +9033,19 @@ try {
             const button = ${ui(save)}.getBoundingClientRect();
             return button.width >= 90 && button.height <= 40;
           })()`), 'the error stays visible without compressing or wrapping the download button');
+          if(sample.name.startsWith('pdf-27')){
+            const issue=await evaluate(ui(dialog+' [role=status]')+'.innerText');
+            console.log('PDF-L135',issue);
+            const page=Number(issue.match(/第 (\d+) 页/u)?.[1]);
+            assert.ok(page>0);
+            await shot('pdf-L135-incomplete-ocr');
+            await hit('locate incomplete line on original page',dialog+' button[aria-label="返回问题标记"]');
+            await until(()=>evaluate('!'+ui(dialog)+' && '+ui('.pdf-page-status')+'?.textContent.startsWith("'+page+' /")'),'return to the blocked page');
+            await shot('pdf-L135-located');
+            await hit('adjust the selection on the actual mark','button[aria-label="导出脱敏副本"]:enabled');
+            await until(()=>evaluate('document.querySelectorAll('+JSON.stringify(dialog+' input[type=checkbox]')+').length===5'),'choose the complete OCR marks');
+            assert.deepEqual(await evaluate('Array.from(document.querySelectorAll('+JSON.stringify(dialog+' input[type=checkbox]')+'),node=>node.checked)'),[false,false,false,false,true]);
+          }
           await toggleMark(sample.blocked);
           assert.equal(await evaluate(`${ui(dialog + ' [role="status"]')}.hidden`),true);
         }

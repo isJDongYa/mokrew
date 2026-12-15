@@ -79,7 +79,7 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     const selected=typeof imageSelection==='string'
       ? editable.find(item=>item.image.resourceId===imageSelection)
       : editable.sort((a,b)=>b.area-a.area)[0];
-    if (!selected) throw new Error('No editable scan image was found on PDF page '+page);
+    if (!selected) throw new Error('第 '+page+' 页没有可单独校正的扫描图像。原生文字会保留。如需改变整页方向，请使用页面旋转。');
     const {image}=selected;
     const scope=options.ink==='none'?undefined:scopeInImage(region,view,image.transform);
     if (scope && images.filter(candidate => candidate.inPageResources && candidate.name === image.name
@@ -169,7 +169,9 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
     let values:ImageFile[];
     if(request.mode==='original') {
       const {images}=await scanPage(source,page);
-      const unique=new Set(images.map(item=>item.resourceId));
+      const unique=new Set(images.filter(item=>request.resourceId===undefined || item.resourceId===request.resourceId).map(item=>item.resourceId));
+      if(request.resourceId!==undefined && (pages.length!==1||typeof request.resourceId!=='string'||unique.size!==1))
+        throw new Error('选中的图片已更改，请重新选择。');
       if (!unique.size) throw new Error('第 '+page+' 页没有可提取的图片，未导出本批文件。');
       values=[];
       for (const id of unique) {

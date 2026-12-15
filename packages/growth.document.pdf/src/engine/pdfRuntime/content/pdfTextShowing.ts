@@ -98,6 +98,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         ...(context.semanticTag ? {semanticTag:context.semanticTag} : {}),
         ...context.ocr,
         contentSource: {
+            ...(context.textSource.appearance ? {kind:context.textSource.appearance} : {}),
             start: span.start,
             end: span.end,
             operatorIndex,
@@ -110,6 +111,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
             color:context.graphicsState.fillColor,
             opacity:context.graphicsState.fillAlpha,
             spacing:textState.charSpacing,
+            ...(textState.textRise!==0 ? {risePoints:textState.textRise} : {}),
             bold:/Bold/u.test(font.displayName ?? ''), italic:/Italic|Oblique/u.test(font.displayName ?? ''),
             ...context.editorTextStyle,
         } } : {}),

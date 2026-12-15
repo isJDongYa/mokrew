@@ -172,6 +172,18 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
   };
   await hit('activate selection from the thumbnail organizer','.office-nav button[aria-label="组织页面"]');
   await evaluate(`${ui('.office-nav [data-office-pdf-page="2"]')}.dispatchEvent(new MouseEvent('click',{bubbles:true,metaKey:true}))`);
+  await draw();
+  for(const [scope,count] of [['current',1],['selected',2],['odd',3],['all',6]]){
+    await valueOf(range,scope);
+    const summary=await evaluate(ui(controls+' [role=status]')+'.textContent');
+    assert.ok(summary.startsWith(count+' 页') && summary.includes('框外内容仍可能保留'));
+    assert.equal(summary.includes('90° × 1'),scope!=='odd');
+    console.log('PDF-L105',scope,summary);
+  }
+  await shot('pdf-L105-range-check');
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(()=>evaluate('!'+ui(controls)),'escape the mixed-page preview');
+  for(const [n,before] of origins)await checkCrop(n,before.cropBox,'preserve the original page '+n);
   for (const [scope,numbers] of [['selected',[2,4]],['even',[2,4,6]],['all',[1,2,3,4,5,6]]]) {
     await withMargins();
     await valueOf(range,scope);
@@ -198,6 +210,8 @@ export async function checkPdfPageCropDesktop({ activeDocument, call, evaluate, 
     expected.set(number, number%2 ? relative(number) : bounds);
     await checkCrop(number,expected.get(number),'apply the correct proportional crop to page '+number);
   }
+  await undo();await checkCrop(1,origins.get(1).cropBox,'undo odd page crop');
+  await redo();await checkCrop(1,expected.get(1),'redo odd page crop');
   assert.deepEqual(readFileSync(join(project,fixture)),original);
   await saveDocument();
   if (savedChecklistSamples) copyFileSync(join(project,fixture),join(savedChecklistSamples,'pdf-page-crop-reopened.pdf'));

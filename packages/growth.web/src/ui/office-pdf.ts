@@ -1,5 +1,6 @@
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import { element } from './dom.js';
+import { pdfTableEditor } from './pdf-table.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { officeViewTools } from './office-workbench.js';
 import type { OfficeView, PdfSelection } from './office-workbench.js';
@@ -19,10 +20,10 @@ import type { PdfReviewTools } from './office-pdf-annotations.js';
 import type { PdfTextMarkup } from './pdf-text-markup.js';
 import { openPdfPlacementForm } from './pdf-page-placement.js';
 import { pdfNativeEditNotice } from './pdf-inline-text.js';
-import { openPdfTextStyleMenu } from './pdf-text-style-menu.js';
+import { openPdfTextStyleMenu, parsePdfFontSize, pdfNamedSizes, describePdfSize } from './pdf-text-style-menu.js';
 import { pdfGeometryPreferences, savePdfGeometryPreferences } from './pdf-alignment-guides.js';
 
-const pageRotation: readonly OfficeOption[] = [0, 90, 180, 270].map(angle => [String(angle), [angle + '°', angle + '°']]);
+const pageRotation: readonly OfficeOption[] = [0, 90, 180, 270].map(angle => [String(angle), ['当前页 '+angle+'°', 'Current page '+angle+'°']]);
 const pageLayouts: readonly OfficeOption[] = [
   ['SinglePage', ['单页', 'Single page']], ['OneColumn', ['连续单列', 'Continuous single column']],
   ['TwoPageLeft', ['对页，奇数在左', 'Facing pages, odd on left']], ['TwoPageRight', ['对页，奇数在右', 'Facing pages, odd on right']],
@@ -343,6 +344,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     ...imageAlignment.map(([alignment,caption])=>tools.item(caption,arrange(alignment))),
     tools.item(['水平等间距','Distribute horizontally'],arrange('horizontal')),
     tools.item(['垂直等间距','Distribute vertically'],arrange('vertical')),
+    ...(!independent?[{label:tools.label(['组合、排序仅适用于同页独立矢量形状','Only independent shapes on this page can be grouped or stacked']),disabled:true,run:()=>{}}]:[]),
     tools.item(['组合图形','Group shapes'],independent && ungrouped ? action('groupVectorShapes',{targets}):undefined),
     tools.item(['取消组合','Ungroup shapes'],grouped ? action('ungroupVectorShapes',{targets}):undefined),
     tools.item(['置于顶层','Bring to front'],independent && (grouped || ungrouped) ? {operation:'batch',
@@ -553,7 +555,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const addText = tools.form(['添加文字', 'Add text'], 'type', [field('text', ['文字', 'Text']), field('size', ['字号', 'Font size'], '12', 'number'),
     field('color', ['颜色', 'Color'], '#222222', 'color')], values => action('appendText', { ...defaultPoint, text: values.text, fontSize: Number(values.size), color: rgb(values.color!) }));
   const placeText = tools.action(['在页上添加文字', 'Place text on page'], 'text-cursor-input',
-    () => review?.placeText?.(), { disabled: !review?.placeText });
+    () => review?.placeText?.(), { disabled: !review?.placeText, pressed:review?.drawingMode?.()==='text-area' });
   const replace = tools.form(['编辑选中文字', 'Edit selected text'], 'square-pen',
     [field('text', ['文字', 'Text'], ocrRef ? stringValue(ocrBlock.text) : textRange
       ? editableText.slice(textRange.start, textRange.end) : editableText)],
@@ -569,7 +571,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const reflowText = tools.action(['原生文字块排版','Native text block layout'],'wrap-text',()=>{
     const fontSize=numeric(target.text?.fontSize) || 12;
     review?.reflowTextBlock?.({pageNumber,target:selection,start:0,end:editableText.length},
-      {text:editableText,width:Math.max(1,numeric(target.text?.width)||100),height:fontSize*2.5,fontSize});
+      {text:editableText,width:Math.max(1,numeric(target.text?.width)||100),height:fontSize*2.5,fontSize,spacing:numeric(object(target.text?.editorAppearance).spacing)});
   },{disabled:!canReplace || Boolean(restrictedText) || Boolean(ocrRef) || !editableText || !review?.reflowTextBlock});
   const textSelection={pageNumber,target:selection,start:textRange?.start ?? 0,end:textRange?.end ?? editableText.length};
   const canStyle=canReplace && !restrictedText && !ocrRef && Boolean(editableText);
@@ -604,10 +606,23 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         ? tools.label(appearance[key] ? ['开启','On'] : ['关闭','Off']) : ''));
     }
     styleSummary.setAttribute('role','status');
+    styleSummary.tabIndex=0;
+    styleSummary.setAttribute('aria-label',Array.from(styleSummary.children,item=>item.textContent).join(' · '));
   }
   const copyStyle=tools.action(['吸取文字格式','Pick up text formatting'],'pipette',()=>{
     if (review?.copyTextStyle) tools.app.act(()=>review.copyTextStyle!(textSelection));
   },{disabled:!canStyle || !review?.copyTextStyle,pressed:Boolean(review?.textBrush)});
+  const painter=tools.action(['连续格式刷','Format painter'],'paint-roller',()=>{
+    if(review?.brushSource)review.cancelBrush?.();
+    else if(review?.copyTextStyle)tools.app.act(()=>review.copyTextStyle!(textSelection,true));
+  },{pressed:!!review?.brushSource,disabled:!review?.brushSource && (!canStyle || !review?.copyTextStyle)});
+  painter.title=review?.brushSource ? tools.label(['格式刷 · '+review.brushSource+' · Esc 退出','Format painter · '+review.brushSource+' · Esc to exit'])
+    : tools.label(['吸取格式后拖选要应用的文字，可连续使用','Pick up formatting and drag over one or more ranges']);
+  const textBackground=tools.action(['正文文字底色','Text background'],'paint-bucket',()=>tools.app.alert(tools.label([
+    '当前原生文字不能在改字、换行和移框时可靠保留底色。可在批注中使用高亮，标记将单独列在审阅列表中。',
+    'A fill cannot yet follow edits, reflow and moves reliably. Highlight on the Comment tab creates a separate review item.',
+  ])),{disabled:!styleTargets.length});
+  textBackground.title=tools.label(['正文文字底色 · 暂不支持随字移动，查看说明','Text background · Anchor unavailable, show details']);
   const applyStyle=tools.command(['刷入所选文字','Apply captured text formatting'],'paint-roller',
     review?.textBrush ? styleEdit('setTextStyle',review.textBrush) : undefined);
   const clearStyle=tools.command(['清除文字直接式样','Clear direct text formatting'],'eraser',
@@ -621,6 +636,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   }));
   const fontSize=common(styledRuns.map(({text})=>text.fontSize ? String(Number(numeric(text.fontSize).toFixed(2))) : ''));
   const sizes=['8','9','10','11','12','14','16','18','20','22','24','28','32','36','48','60','72','96'];
+  if(tools.app.language.startsWith('zh'))sizes.push(...pdfNamedSizes());
   const applyFormat=async(style:Fields)=>{
     const edit=styleEdit('setTextStyle',style);
     if (edit) await tools.dispatch(edit);
@@ -630,13 +646,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       const invalid=key==='family' ? tools.label(['请选择一种可用字体。','Select an available font.'])
         : tools.label(['请输入 1 至 300 pt 的字号。','Enter a font size from 1 through 300 pt.']);
       const style=(value:string)=>({[key]:key==='size' ? Number(value) : value});
-      openPdfTextStyleMenu(tools.app,anchor,{label:tools.label(caption),current,choices,invalid,
+      openPdfTextStyleMenu(tools.app,anchor,{label:tools.label(caption),current,choices,invalid,size:key==='size',
         preserve:review?.preserveTextSelection?.(),
         parse(value) {
           const typed=value.trim();
           if (key==='family') return choices.find(choice=>choice.toLowerCase()===typed.toLowerCase());
-          const size=Number(typed);
-          return typed && Number.isFinite(size) && size>=1 && size<=300 ? String(size) : undefined;
+          return parsePdfFontSize(typed);
         },
         async preview(value,signal) { await review?.previewTextFormat?.(value ? styleEdit('setTextStyle',style(value)) : undefined,signal) },
         apply:value=>applyFormat(style(value)),
@@ -645,15 +660,29 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     control.setAttribute('aria-haspopup','dialog');
     control.setAttribute('aria-expanded','false');
     if(current) control.setAttribute('aria-description',current);
+    if(key==='size' && current)control.title=tools.label([describePdfSize(current),current+' pt']);
     return control;
   }
   formatting.append(formatMenu('family',['选择字体','Choose font family'],'type',fontFamily,families),
     formatMenu('size',['选择字号','Choose font size'],'baseline',fontSize,sizes));
-  for (const [key,caption,glyph] of [['bold',['切换粗体','Toggle bold'],'bold'],['italic',['切换斜体','Toggle italic'],'italic']] as const) {
-    const states=styledRuns.map(({text})=>object(text.editorAppearance)[key]===true);
+  for(const [change,caption] of [[-1,['减小字号 1 pt','Decrease size 1 pt']],[1,['增大字号 1 pt','Increase size 1 pt']]] as const) {
+    const size=Math.max(1,Math.min(300,Number(fontSize)+change));
+    const step=tools.action(caption,change>0?'plus':'minus',()=>tools.app.act(()=>applyFormat({size})),
+      {compact:true,disabled:!styleTargets.length || !fontSize || size===Number(fontSize)});
+    step.title=tools.label(caption)+(fontSize?' · '+fontSize+' → '+size+' pt':'');
+    formatting.append(step);
+  }
+  for (const [key,caption,glyph] of [['bold',['切换粗体','Toggle bold'],'bold'],['italic',['切换斜体','Toggle italic'],'italic'],
+    ['underline',['正文下划线','Text underline'],'underline'],['strike',['正文删除线','Text strikethrough'],'strikethrough'],
+    ['super',['上标','Superscript'],'superscript'],['sub',['下标','Subscript'],'subscript']] as const) {
+    const states=styledRuns.map(({text})=>{
+      const appearance=object(text.editorAppearance);
+      return key==='super'?numeric(appearance.risePoints)>0:key==='sub'?numeric(appearance.risePoints)<0:appearance[key]===true;
+    });
     const active=states.length>0 && states.every(Boolean);
     const mixed=!active && states.some(Boolean);
-    const toggle=tools.action(caption,glyph,()=>tools.app.act(()=>applyFormat({[key]:!active})),
+    const toggle=tools.action(caption,glyph,()=>tools.app.act(()=>applyFormat(
+      key==='super'||key==='sub'?{rise:active?'normal':key}:{[key]:!active})),
       {disabled:!styleTargets.length,compact:true,pressed:active});
     toggle.setAttribute('aria-pressed',mixed?'mixed':String(active));
     toggle.dataset.pdfStyleToggle=key;
@@ -685,14 +714,23 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     }
     return styleEdit('setTextStyle',style)!;
   } : undefined, 'element', review?.preserveTextSelection);
+  const pageLabels=new Map(records(snapshot.pageLabels).map(item=>[item.pageNumber,stringValue(item.label)]));
+  const pageCaption=(page:number)=>{
+    const label=pageLabels.get(page);
+    return label && label!==String(page) ? page+' · '+label : String(page);
+  };
   const sourcePages = (replace: boolean) => {
     const label: Caption = replace ? ['用文件页面替换', 'Replace from PDF'] : ['从 PDF 插入页面', 'Insert pages from PDF'];
     return tools.action(label, replace ? 'file-pen' : 'file-input', anchor => {
       const formAnchor=anchor.getBoundingClientRect();
+      const selection=review?.selectedPages?.()??[];
+      const targets=selection.length?selection:[openView?.().pageNumber??pageNumber];
       view.file(label,anchor,['pdf'],async data=>{
         const caption = replace ? tools.label(['来源页码', 'Source page']) : tools.label(['来源页码范围，留空导入全部', 'Source page range, blank for all']);
         tools.app.form(formAnchor,[{id:'range',label:caption,value:replace?'1':''},...(!replace ?
           [{id:'position',label:tools.label(['插入后起始页码','First page after insertion']),value:String(pageNumber+1),type:'number'}] : [
+            {id:'target',label:tools.label(['只替换一个目标页','Replace one target page']),value:String(targets.includes(pageNumber)?pageNumber:targets[0]),
+              options:targets.map(page=>({value:String(page),label:pageCaption(page)}))},
             {id:'policy',label:tools.label(['旧页交互对象','Existing page interactions']),value:'retain',options:[
               {value:'retain',label:tools.label(['保留字段和批注','Keep fields and annotations'])},
               {value:'fields',label:tools.label(['保留字段和标签批注，移除普通批注','Keep fields and tagged annotations only'])},
@@ -703,7 +741,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           if (range && !pageNumbers?.length || replace && pageNumbers?.length!==1) {
             throw new RangeError(tools.label(['请输入有效的来源页码','Enter a valid source page range']));
           }
-          const destination=replace ? {replacePage:pageNumber,replacementPolicy:values.policy} : {position:Number(values.position)};
+          const destination=replace ? {replacePage:Number(values.target),replacementPolicy:values.policy} : {position:Number(values.position)};
           const edit={operation:'importPages',dataBase64:data.base64,...destination,...(pageNumbers?{pageNumbers}:{})};
           if (review?.previewPageImport) review.previewPageImport([{name:data.name,edit}]);
           else await tools.dispatch(edit);
@@ -721,18 +759,37 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const stitch=tools.action(['拼接页面','Stitch pages'],'columns-2',anchor=>{
     const page=openView?.().pageNumber??pageNumber;
     const start=Math.max(1,Math.min(total-1,page));
+    const selected=review?.selectedPages?.()??[];
     tools.app.form(anchor,[
-      {id:'range',label:tools.label(['拼接页码范围','Pages to stitch']),value:start+'-'+(start+1)},
+      {id:'range',label:tools.label(['拼接页码范围','Pages to stitch']),value:selected.length>1?selected.join('，'):start+'-'+(start+1)},
       {id:'direction',label:tools.label(['拼接方向','Direction']),value:'horizontal',options:[
         {value:'horizontal',label:tools.label(['从左到右','Left to right'])},
         {value:'vertical',label:tools.label(['从上到下','Top to bottom'])},
       ]},
     ],async values=>tools.dispatch({operation:'stitchPages',pageNumbers:pdfPageRange(values.range??'',total,16),
-      direction:values.direction}));
+      direction:values.direction}),undefined,undefined,form=>{
+      const summary=element('div','pdf-range-summary');
+      const update=()=>{
+        const pages=pdfPageRange(form.querySelector('input')!.value,total,16);
+        const selectedSizes=pages.map(n=>records(snapshot.pageSizes)[n-1]!);
+        const sizes=selectedSizes.map(size=>[numeric(size.width),numeric(size.height)]);
+        const across=form.querySelector('select')!.value==='horizontal';
+        const dimension=(axis:number)=>Math.round(sizes.reduce((total,size)=>across===(axis===0)
+          ? total+size[axis]! : Math.max(total,size[axis]!),0));
+        form.querySelector('button')!.disabled=pages.length<2;
+        summary.textContent=pages.length<2?tools.label(['请选择 2 至 16 页','Choose 2 to 16 pages']):
+          pages.map(pageCaption).join('、')+' → '+tools.label(['一张新纸','One new sheet'])+' · '+dimension(0)+' × '+dimension(1)+' pt\n'+
+          tools.label(['合并 PDF 文件会按顺序追加多页。页面尺寸只改纸张大小。','Merge appends separate pages. Page size changes only the sheet dimensions.']);
+      };
+      form.prepend(summary);form.addEventListener('input',update);form.addEventListener('change',update);update();
+    });
   },{disabled:total<2});
-  const splitPage = tools.form(['分割当前页面', 'Split current page'], 'split', [
-    field('columns',['列数','Columns'],'2','number'), field('rows',['行数','Rows'],'1','number'),
-  ], values=>{
+  const splitPage = tools.action(['分割当前页面', 'Split current page'], 'split',anchor=>{
+    const cancel=new AbortController();
+    tools.app.form(anchor,[
+      {id:'columns',label:tools.label(['列数','Columns']),value:'2',type:'number'},
+      {id:'rows',label:tools.label(['行数','Rows']),value:'1',type:'number'},
+    ],async values=>{
     const columns=Number(values.columns), rows=Number(values.rows);
     const count=columns*rows;
     if (!Number.isSafeInteger(columns) || !Number.isSafeInteger(rows) || columns<1 || rows<1 || count<2 || count>16) {
@@ -751,8 +808,38 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       return {operation:'setPageGeometry',pageNumber:pageNumber+index,
         cropBox:[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])]};
     });
-    return {operation:'batch',edits:[...copies,...regions]};
+    await tools.dispatch({operation:'batch',edits:[...copies,...regions]});
+    },undefined,()=>cancel.abort(),form=>{
+      const grid=element('div','pdf-split-grid'),paper=element('div','pdf-split-sheet');
+      const caption=element('div','pdf-range-summary');
+      const [x,y,right,top]=cropBox as [number,number,number,number],rot=numeric(size.rotation);
+      const ratio=rot%180 ? (top-y)/(right-x):(right-x)/(top-y);
+      paper.style.aspectRatio=String(ratio);
+      paper.style.inlineSize=Math.min(236,ratio*205)+'px';
+      paper.append(grid);form.prepend(paper,caption);
+      const update=()=>{
+        const [columns,rows]=[...form.querySelectorAll('input')].map(node=>node.valueAsNumber) as [number,number];
+        const count=columns*rows;
+        const valid=Number.isInteger(columns)&&Number.isInteger(rows)&&columns>=1&&rows>=1&&count>1&&count<=16;
+        form.querySelector('button')!.disabled=!valid;
+        caption.textContent=pageCaption(pageNumber)+' · '+rot+'° · '+(valid
+          ? tools.label(['同一文件内按顺序生成 '+count+' 页，区域外内容仍可能保留。','Create '+count+' pages in this file. Cropped content may remain.'])
+          :tools.label(['请选择 2 至 16 个页面区域','Choose from 2 to 16 page regions']));
+        grid.replaceChildren();
+        if(valid){
+          grid.style.gridTemplateColumns='repeat('+columns+', 1fr)';
+          for(let i=1;i<=count;i++)grid.append(element('div','',String(i)));
+        }
+      };
+      form.addEventListener('input',update);form.addEventListener('change',update);update();
+      void review?.pageSample?.(pageNumber,cancel.signal)?.then(canvas=>{
+        if(canvas && !cancel.signal.aborted)paper.prepend(canvas);
+      }).catch(()=>{if(!cancel.signal.aborted)paper.prepend(element('span','muted',tools.label(['仅显示纸张范围','Sheet outline only'])))});
+    });
   });
+  const deletePage=tools.action(['删除页','Delete page'],'trash-2',anchor=>review?.deletePage?.(anchor,pageNumber),
+    {disabled:!review?.deletePage || total<2});
+  if(total<2)deletePage.setAttribute('aria-description',deletePage.title=tools.label(['请至少保留一页，再删除其余页。','Keep at least one page before deleting the others.']));
   const viewerPreferences = object(snapshot.viewerPreferences);
   const initialView = tools.form(['打开时的页面排列', 'Page layout on opening'], 'book-open', [
     field('layout', ['页面排列', 'Page layout'], stringValue(viewerPreferences.pageLayout) || 'SinglePage', 'text', pageLayouts),
@@ -789,9 +876,15 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     () => { if (openView) tools.app.act(() => tools.dispatch({ operation: 'setOpenView', ...openView() })) }, { disabled: !openView });
   const imageFile = (caption: Caption, glyph: string, fields: Fields) => tools.action(caption, glyph,
     anchor => view.file(caption,anchor,['png','jpeg','jpg'],data=>tools.dispatch(action('addImage',{...fields,mimeType:data.mime,dataBase64:data.base64}))));
-  const replaceImage=()=>tools.action(['替换图片','Replace image'],'image-up',anchor=>{
-    if (target.image) review?.replaceImage?.(anchor,target.page,target.image);
-  },{disabled:!(canEditImage || canReplaceNestedImage) || !review?.replaceImage});
+  const replaceImage=()=>{
+    const permitted=Boolean(review?.replaceImage) && object(snapshot.pdfAccess).modify!==false;
+    const control=tools.action(['替换图片','Replace image'],'image-up',anchor=>{
+      if (target.image) review?.replaceImage?.(anchor,target.page,target.image);
+    },{disabled:!(canEditImage || canReplaceNestedImage) || !permitted});
+    if(control.disabled)control.title=tools.label(permitted ? ['请先选择一张可替换的图片','Select a replaceable picture first']
+      : ['当前 PDF 权限不允许替换图片','PDF permissions prevent picture replacement']);
+    return control;
+  };
   const mediaFile = (caption: Caption, glyph: string, mediaKind: 'audio' | 'video', extensions: string[]) => tools.action(caption, glyph,
     anchor => view.file(caption, anchor, extensions, data => tools.dispatch(action('addEmbeddedMedia', {
       ...defaultPoint, width:mediaKind==='video' ? 160 : 72, height:mediaKind==='video' ? 90 : 42,
@@ -826,16 +919,77 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     }});
   },{disabled:!review?.placeSignatureAppearance});
   placeSignature.setAttribute('aria-haspopup','menu');
+  const table=tools.action(['插入表格','Insert table'],'table',()=>pdfTableEditor(tools,pageNumber,cropBox,defaultPoint),
+    {disabled:object(snapshot.pdfAccess).modify===false});
+  const runItem=(caption:Caption,icon:string,tab:string,id:string,disabled=false)=>({
+    label:tools.label(caption),icon,disabled:disabled || !review?.runCommand,run:()=>review?.runCommand?.(tab,id),
+  });
+  const insert=tools.action(['插入对象','Insert object'],'plus',anchor=>{
+    const release=review?.holdRibbonMenu?.();
+    insert.setAttribute('aria-expanded','true');
+    tools.app.popups.menu(anchor,[
+    runItem(['文字 · 页面正文','Text · page content'],'type','edit','Place text on page',placeText.disabled),
+    runItem(['图片 · 页面正文','Picture · page content'],'image','edit','Place image on page',!review?.placeImage),
+    runItem(['表格 · 正文文字和线条','Table · page text and lines'],'table','edit','Insert table',table.disabled),
+    runItem(['形状 · 页面正文','Shape · page content'],'shapes','edit','Insert vector shape'),
+    runItem(['图章 · 批注','Stamp · annotation'],'stamp','comment','Stamp gallery',comment.stampGallery.disabled),
+    runItem(['便笺和文本框 · 批注','Note and text box · annotations'],'message-square','comment','Add annotation on page'),
+    runItem(['空白页 · 页面结构','Blank page · document structure'],'file-plus','page','Insert blank page',object(snapshot.pdfAccess).assemble===false),
+    runItem(['签名外观 · 页面正文','Signature appearance · page content'],'signature','forms','Place signature appearance on page',placeSignature.disabled),
+    runItem(['数字签名 · 签名字段','Digital signature · signature field'],'badge-check','forms','Digital signatures',!review),
+    ],{onClose:()=>{insert.setAttribute('aria-expanded','false');release?.()}});
+  });
+  insert.setAttribute('aria-haspopup','menu');
+  insert.setAttribute('aria-expanded','false');
+  function split(main:HTMLButtonElement,caption:Caption,items:Parameters<typeof tools.menu>[2]){
+    const group=element('div','pdf-command-split');
+    const more=tools.action(caption,'chevron-down',anchor=>{
+      const release=review?.holdRibbonMenu?.();
+      more.setAttribute('aria-expanded','true');
+      tools.app.popups.menu(anchor,items,{onClose:()=>{more.setAttribute('aria-expanded','false');release?.()}});
+    },{compact:true});
+    more.setAttribute('aria-haspopup','menu');
+    more.setAttribute('aria-expanded','false');
+    group.append(main,more);
+    return group;
+  }
+  const pictureCommand=split(tools.primary(imageFile(['添加图片', 'Add image'], 'image-plus', { ...defaultPoint, width: 160, height: 100 })),
+    ['更多图片插入方式','More picture options'],[
+      runItem(['在页上放置图片','Place image on page'],'image','edit','Place image on page'),
+      runItem(['从剪贴板放置图片','Place image from clipboard'],'clipboard-paste','edit','Place image from clipboard',!review?.pasteImage),
+    ]);
+  const shapeCommand=split(tools.primary(addVector),['更多正文形状','More page shapes'],
+    vectorFields[0]!.options!.map(([name,caption])=>({label:tools.label(caption),icon:'shapes',run:()=>{
+      const setup=vectorFields.map(spec=>({...spec,label:tools.label(spec.label),
+        value:spec.id==='shape'?name:spec.value,options:spec.options?.map(([value,text])=>({value,label:tools.label(text)}))}));
+      tools.app.form(shapeCommand,setup,values=>tools.dispatch(action('addVectorShape',shapeDetails(values))));
+    }})));
+  const areaHighlight=tools.action(['区域高亮','Highlight area'],'scan',()=>{
+    if(target.selectedArea && target.quadPoints?.length) { tools.app.act(()=>tools.dispatch(markup('Highlight')!));return }
+    review?.placeAnnotation?.(true,['区域高亮','Highlight area'],placement=>{
+      const [x,y,r,t]=placement.box;
+      const edit={operation:'addTextMarkupAnnotation',markupType:'Highlight',pageNumber:placement.page,quadPoints:[x,t,r,t,x,y,r,y]};
+      tools.app.act(async()=>{
+        try {await (review.addPlacedAnnotation?.(edit)??tools.dispatch(edit))}
+        finally{placement.anchor.remove()}
+      });
+    });
+  },{disabled:!review?.placeAnnotation && !target.selectedArea,pressed:review?.drawingPlacement?.()==='Highlight area'});
+  const highlight=split(textMarkup('Highlight',['高亮','Highlight'],'highlighter'),['更多高亮方式','More highlight options'],[
+    runItem(['文字高亮','Text highlight'],'highlighter','comment','Highlight'),
+    runItem(['区域高亮','Highlight area'],'scan','comment','Highlight area',areaHighlight.disabled),
+  ]);
 
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
+      tools.group(['插入','Insert'],tools.primary(insert)),
       tools.group(['导航与缩放', 'Navigation and zoom'], view.pageTools),
       tools.group(['查找与显示', 'Find and display'], tools.primary(tools.action(['查找', 'Find'], 'search', () => view.search())),
         tools.action(['查找替换','Find and replace'],'replace',()=>review?.findReplace?.(),{disabled:!review?.findReplace}),
         ...officeViewTools(view, ['navigation', 'properties']))),
     tools.tab('edit', ['编辑', 'Edit'],
       tools.group(['文字', 'Text'], tools.primary(placeText), addText, replace,editWithFont,textStyle,formatting,reflowText,
-        copyStyle,applyStyle,clearStyle,styleSummary,
+        painter,copyStyle,applyStyle,clearStyle,textBackground,styleSummary,
         tools.command(['删除选中文字', 'Delete selected text'], 'eraser', canReplace && !ocrRef ? replacement('') : undefined),
         tools.action(['翻译选中文字', 'Translate selected text'], 'languages', () => review?.translateSelection?.(),
           {disabled:!review?.translateSelection})),
@@ -848,7 +1002,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['剪贴板','Clipboard'],
         tools.action(['剪切原生文字','Cut native text'],'scissors',()=>review?.cutSelection?.(),{disabled:!review?.cutSelection}),
         tools.action(['粘贴纯文本','Paste plain text'],'clipboard-paste',()=>review?.pasteText?.(),{disabled:!review?.pasteText})),
-      tools.group(['图片', 'Images'], tools.primary(imageFile(['添加图片', 'Add image'], 'image-plus', { ...defaultPoint, width: 160, height: 100 })),
+      tools.group(['图片', 'Images'], pictureCommand,
         tools.action(['在页上放置图片','Place image on page'],'image-plus',anchor=>
           view.file(['选择要放置的图片','Choose an image to place'],anchor,['png','jpeg','jpg'],file=>review!.placeImage!(file)),
         {disabled:!review?.placeImage}),
@@ -860,10 +1014,13 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         tools.action(['页面对象','Page objects'],'list-tree',()=>review.openObjects?.()),geometryPreferences,...((formTarget||vectorTarget)&&picks.length<=1?[shapeTransform]:[]),...(picks.length>1 ? [arrangeObjects,...(grouped?[moveGroup]:[])]:[]))] : []),
       tools.group(['媒体', 'Media'], mediaFile(['嵌入视频', 'Embed video'], 'video', 'video', ['mp4','webm']),
         mediaFile(['嵌入音频', 'Embed audio'], 'volume-2', 'audio', ['wav','mp3','flac','m4a'])),
-      tools.group(['矢量形状', 'Vector shapes'], tools.primary(addVector), tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
+      tools.group(['矢量形状', 'Vector shapes'], shapeCommand,table, tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
       tools.group(['复用图形', 'Reusable graphics'], tools.primary(addForm), tools.rows([placeForm, detachForm], [formFill])),
-      tools.group(['链接', 'Links'], tools.action(['链接编辑模式','Link editing mode'],'link-2',()=>review?.linkTool?.(),
-        {disabled:!review?.linkTool,pressed:review?.linkToolActive}),
+      tools.group(['链接', 'Links'], split(tools.action(['链接编辑模式','Link editing mode'],'link-2',()=>review?.linkTool?.(),
+        {disabled:!review?.linkTool,pressed:review?.linkToolActive}),['更多链接操作','More link actions'],[
+          runItem(['在页上创建链接','Create link on page'],'link','edit','Create link on page',!review?.placeLink),
+          runItem(['编辑选中链接','Edit selected link'],'link-2','edit','Edit selected link',!selectedLink),
+        ]),
       tools.action(['在页上创建链接','Create link on page'],'link',()=>review?.placeLink?.(placement=>{
         const [x,y,right,top]=placement.box;
         openPdfPlacementForm(tools.app,placement,linkFields().map(spec=>({ ...spec,label:tools.label(spec.label),
@@ -909,7 +1066,9 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         })) }) : undefined) : undefined),
       ...(structureControls.length || tagTarget ? [tools.group(['结构标签', 'Structure tags'], ...structureControls, tagContent, markArtifact)] : [])),
     tools.tab('page', ['页面', 'Pages'],
-      tools.group(['插入与组织', 'Insert and organize'], tools.action(['插入空白页','Insert blank page'],'file-plus',()=>{
+      tools.group(['插入与组织', 'Insert and organize'],
+      tools.primary(tools.action(['多列组织页面','Organize page grid'],'layout-grid',()=>review?.organizePages?.(),{disabled:!review?.organizePages})),
+      tools.action(['插入空白页','Insert blank page'],'file-plus',()=>{
         const edit={operation:'insertBlankPage',position:pageNumber+1,width:pageWidth,height:pageHeight};
         if (review?.previewPageImport) review.previewPageImport([{name:tools.label(['空白页','Blank page']),edit}]);
         else tools.app.act(()=>tools.dispatch(edit));
@@ -917,10 +1076,10 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.action(['复制页','Duplicate page'],'copy-plus',()=>tools.app.act(()=>review?.duplicatePage
         ? review.duplicatePage(pageNumber) : tools.dispatch(action('duplicatePage',{position:pageNumber+1})))),
       movePage,
-      tools.action(['删除页', 'Delete page'], 'trash-2', anchor=>review?.deletePage?.(anchor,pageNumber),
-        {disabled:!review?.deletePage}),splitPage,stitch),
+      deletePage,splitPage,stitch,tools.action(['整本逆序','Reverse all pages'],'list-end',anchor=>review?.reversePages?.(anchor),
+        {disabled:total<2 || !review?.reversePages})),
       tools.group(['其他 PDF 文件', 'Other PDF files'], sourcePages(false),sourcePages(true),mergeFiles),
-      tools.group(['纸张与方向', 'Paper and orientation'], tools.select(['旋转页面', 'Rotate page'], String(numeric(size.rotation)), pageRotation,
+      tools.group(['纸张与方向', 'Paper and orientation'], tools.select(['当前页角度', 'Current page angle'], String(numeric(size.rotation)), pageRotation,
         angle => tools.app.act(() => tools.dispatch(action('setPageGeometry', { rotation: Number(angle) })))),
       tools.form(['页面尺寸', 'Page size'], 'scaling', [
         field('width', ['宽度（页面单位）', 'Width (page units)'], String(mediaBox[2]! - mediaBox[0]!), 'number'),
@@ -937,11 +1096,39 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       values => action('setPageGeometry', { cropBox: [0, 1, 2, 3].map(key => Number(values[key])) }))),
       tools.group(['目录', 'Contents'], tools.action(['生成链接目录', 'Create linked contents'], 'list-tree',
         anchor=>review?.generateContents?.(anchor),{disabled:!review?.generateContents})),
-      tools.group(['显示页码', 'Page labels'], tools.form(['设置页标签', 'Set page label'], 'tag', [
-        field('style', ['编号方式', 'Numbering style'], pageLabel?.style === null ? 'prefix' : stringValue(pageLabel?.style) || 'D', 'text', labelStyles),
-        field('prefix', ['前缀', 'Prefix'], stringValue(pageLabel?.prefix)),
-        field('start', ['此页的起始编号', 'Start number on this page'], String(numeric(pageLabel?.number) || pageNumber), 'number'),
-      ], values => action('setPageLabelRange', { style: values.style === 'prefix' ? null : values.style, prefix: values.prefix ?? '', start: Number(values.start) })),
+      tools.group(['逻辑页标签', 'Page labels'], tools.action(['设置页标签', 'Set page label'], 'tag',anchor=>{
+      const owner=new AbortController(),preview=review?.previewDecoration;
+      const plan=(values:Record<string,string>)=>action('setPageLabelRange', { style: values.style==='prefix'?null:values.style,
+        prefix:values.prefix??'',start:Number(values.start) });
+      tools.app.form(anchor.getBoundingClientRect(),[
+        {id:'style',label:tools.label(['编号方式','Numbering style']),value:pageLabel?.style===null?'prefix':stringValue(pageLabel?.style)||'D',
+          options:labelStyles.map(([value,caption])=>({value,label:tools.label(caption)}))},
+        {id:'prefix',label:tools.label(['前缀','Prefix']),value:stringValue(pageLabel?.prefix)},
+        {id:'start',label:tools.label(['此页的起始编号','Start number on this page']),value:String(numeric(pageLabel?.number)||pageNumber),type:'number'},
+      ],async values=>tools.dispatch(plan(values)),undefined,()=>owner.abort(),form=>{
+        if(!preview)return;
+        const summary=element('div','pdf-range-summary'),submit=form.querySelector('button')!;
+        summary.setAttribute('role','status');
+        form.prepend(element('strong','',tools.label(['只改导航标签，保留纸面文字','Change navigation only. Keep printed text.'])),summary);
+        const [style,prefix,start]=form.querySelectorAll('select,input');
+        let pending:AbortController|undefined;
+        const update=()=>{
+          pending?.abort();
+          pending=new AbortController();
+          const signal=AbortSignal.any([preview.signal,pending.signal,owner.signal]);
+          submit.disabled=true;summary.textContent=tools.label(['正在预览页标签','Previewing page labels']);
+          const draft=plan({style:(style as HTMLSelectElement).value,prefix:(prefix as HTMLInputElement).value,start:(start as HTMLInputElement).value});
+          void preview.inspect(draft,pageNumber,signal).then(result=>{
+            if(signal.aborted)return;
+            const labels=records(result.labels);
+            if(!labels.length)throw new Error(tools.label(['没有适用的页','No pages in range']));
+            summary.textContent=labels.map(({pageNumber,label})=>pageCaption(numeric(pageNumber))+' → '+stringValue(label)).join('\n');
+            submit.disabled=false;
+          }).catch(error=>{if(!signal.aborted)summary.textContent=String(error.message??error)});
+        };
+        form.addEventListener('input',update);form.addEventListener('change',update);update();
+      });
+    }),
       tools.command(['移除此处的标签范围', 'Remove label range here'], 'tag', labelRange ? action('deletePageLabelRange') : undefined)),
       tools.group(['页面文字', 'Page decorations'], tools.rows([
         decoration('header', ['添加页眉', 'Add header'], 'panel-top'),
@@ -958,18 +1145,21 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       ], [decorateForm(['移除背景', 'Remove background'], 'eraser', pageBoundsFields,
         values => ({ operation: 'setPageBackground', ...pageBounds(values), color: null }))]))),
     tools.tab('comment', ['批注', 'Comment'],
-      tools.group(['文字符号', 'Text markup'], ...([
-        ['Highlight', ['高亮', 'Highlight'], 'highlighter'], ['Underline', ['下划线', 'Underline'], 'underline'],
+      tools.group(['文字符号', 'Text markup'], highlight, ...([
+        ['Underline', ['下划线', 'Underline'], 'underline'],
         ['StrikeOut', ['删除线', 'Strikeout'], 'strikethrough'], ['Squiggly', ['波浪线', 'Squiggly'], 'waves'],
       ] as const).map(([markupType, caption, glyph]) => textMarkup(markupType,caption,glyph))),
-      tools.group(['说明', 'Notes'], comment.placeAnnotation, tools.rows([comment.addNote,comment.addTextBox,comment.shapeStyle], [
+      tools.group(['说明', 'Notes'], comment.placeAnnotation, tools.rows([comment.addNote,comment.addTextBox,comment.shapeStyle], [comment.continuous,
         tools.command(['矩形标注', 'Rectangle annotation'], 'square', action('addShapeAnnotation', { shapeType: 'Square', geometry: shapeGeometry })),
         tools.command(['椭圆标注', 'Ellipse annotation'], 'circle', action('addShapeAnnotation', { shapeType: 'Circle', geometry: shapeGeometry }))])),
       tools.group(['绘制和测量', 'Draw and measure'], tools.rows([comment.ink,comment.inkEraser,comment.eraseInk,comment.line,comment.arrow],
         [comment.polygon, comment.cloud, comment.distance, comment.area])),
-      tools.group(['插入批注', 'Insert annotations'], tools.rows([comment.stampGallery, comment.stamp, comment.caret], [comment.attachment,
-        tools.command(['区域高亮', 'Highlight area'], 'scan', target.selectedArea ? markup('Highlight') : undefined)])),
-      tools.group(['审阅', 'Review'], tools.rows([comment.list, comment.next, comment.reply,comment.boxSelection], [comment.resolve, comment.reopen, comment.importData, comment.exportData]),
+      tools.group(['插入批注', 'Insert annotations'], tools.rows([comment.stampGallery, comment.stamp, comment.caret,comment.replaceSuggestion], [comment.callout,comment.attachment,
+        areaHighlight])),
+      tools.group(['审阅', 'Review'], tools.rows([comment.list, comment.next, comment.reply,comment.boxSelection,
+        tools.action(review?.hideReview ? ['显示批注','Show annotations'] : ['隐藏批注','Hide annotations'],
+          review?.hideReview ? 'eye-off' : 'eye',()=>tools.app.act(()=>review?.toggleReview?.()),
+          {pressed:!!review?.hideReview,disabled:!review?.toggleReview})], [comment.resolve, comment.reopen, comment.importData, comment.exportData]),
         review?.openMedia && records(snapshot.annotationIndex).some(annotation => annotation.specialized)
           ? tools.action(['媒体与印刷批注', 'Media and print annotations'], 'list-checks',
             review.openMedia) : undefined),
@@ -980,6 +1170,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       ], annotations.length ? values => action('deleteAnnotation', { annotationId: values.id }) : undefined), flattenAnnotations, ...(flatAnnotationCopy?[flatAnnotationCopy]:[]), ...officeViewTools(view, ['properties'])])),
       tools.group(['测量设置','Measurement options'],comment.perimeter,comment.measurementSettings)),
     tools.tab('tools', ['工具', 'Tools'],
+      tools.group(['打印','Print'],tools.action(['批量打印','Batch print'],'printer',()=>review?.printQueue?.(),
+        {disabled:!review?.printQueue||object(snapshot.pdfAccess).print===false})),
       tools.group(['扫描件', 'Scanned pages'], tools.action(['扫描识别', 'Recognize scan'], 'scan-text',
         () => review?.openOcr(), { disabled: !review }),
       tools.action(['扫描校正', 'Correct scan'], 'scan', () => review?.openScan(), { disabled: !review }),
@@ -999,16 +1191,27 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     tools.tab('forms', ['填写并签名', 'Fill and sign'],
       tools.group(['现有表单', 'Existing form'], tools.action(['填写字段', 'Fill a field'], 'list-checks',
         () => { if (review) review.openForm(); else if (!view.show('properties')) view.toggle('properties') },
-        { disabled: !forms.length && !hasSignatureField }),
-      tools.command(['重置表单', 'Reset form'], 'rotate-ccw', forms.length ? { operation: 'resetForm' } : undefined), ...officeViewTools(view, ['properties'])),
+        { disabled: !forms.length && !hasSignatureField, pressed:review?.filling===true }),
+      tools.action(['重置表单', 'Reset form'], 'rotate-ccw',()=>tools.app.act(async()=>{
+        await review?.beforeFormData?.();
+        await tools.dispatch({operation:'resetForm'});
+      }),{disabled:!forms.length}), ...officeViewTools(view, ['properties'])),
+      tools.group(['定位填写','Fill by position'],
+        tools.action(['按位置填写','Fill by position'],'text-cursor-input',()=>review?.placeFill?.(false),{disabled:!review?.placeFill}),
+        tools.action(['填写日期','Fill date'],'calendar-days',()=>review?.placeFill?.(true),{disabled:!review?.placeFill})),
       tools.group(['导航顺序', 'Tab navigation'], sortFields, manualFields),
       tools.group(['字段设计', 'Field design'],
-        tools.action(['设计字段', 'Design fields'], 'mouse-pointer-2', () => review?.designForm(), { disabled: !review }),
+        tools.action(['设计字段', 'Design fields'], 'mouse-pointer-2', () => review?.designForm(), { disabled: !review,pressed:review?.filling===false }),
+        tools.action(['字段属性','Field properties'],'sliders-horizontal',()=>review?.fieldProperties?.(),
+          {disabled:!review?.fieldProperties || !target.field || review.filling===true}),
         tools.primary(fieldTools.addField), tools.rows([fieldTools.placeField],
         [fieldTools.rename, fieldTools.description,fieldTools.remove], [fieldTools.defaultValue, fieldTools.resize])),
       ...(fieldGroupTools ? [tools.group(['所选字段','Selected fields'],...fieldGroupTools)] : []),
       tools.group(['表单数据', 'Form data'], tools.rows([
-        tools.action(importFormCaption,'upload',chooseFormData,{disabled:!forms.length}),
+        tools.action(importFormCaption,'upload',anchor=>tools.app.act(async()=>{
+          await review?.beforeFormData?.();
+          chooseFormData(anchor);
+        }),{disabled:!forms.length}),
         tools.action(['导出表单数据', 'Export form data'], 'download', () => tools.app.act(() => output('form-data')), { disabled: !allFields.length }),
       ], [fieldTools.configure, flattenFields, ...(flatFormCopy ? [flatFormCopy] : [])])),
       tools.group(['签名', 'Signatures'], imageFile(['放置签名图片', 'Place a signature image'], 'signature', { ...defaultPoint, width: 110, height: 40 }),
@@ -1019,7 +1222,17 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       tools.group(['副本', 'Copy'], redaction.apply, tools.action(['生成清理副本', 'Create a clean copy'], 'file-output',
         () => tools.app.act(() => review?.cleanCopy()), { disabled: !review })),
       tools.group(['文档权限', 'Document permissions'], tools.action(['PDF 保护设置', 'PDF protection settings'], 'lock',
-        () => tools.app.act(() => review?.protection()), { disabled: !review }))),
+        () => tools.app.act(() => review?.protection()), { disabled: !review }),
+        tools.action(['保护任务说明','Protection guide'],'info',anchor=>{
+          const guide=element('div','pdf-delete-pages-summary pdf-protection-guide');
+          for(const entry of [
+            ['权限 · 设置打开凭据、修改与打印许可，另存受保护副本。','Permissions · Save a separate copy with access, editing and printing permissions.'],
+            ['定稿 · 当前未提供独立定稿功能。限制编辑仍由阅读器执行。','Finalization · No separate finalization action. Edit restrictions depend on the viewer.'],
+            ['脱敏 · 标记和预览仍保留原文。导出脱敏副本后重新打开核验。','Redaction · Marks and previews retain the source. Reopen the exported copy and verify removal.'],
+            ['清理 · 在单独副本中移除所选元数据和附件等信息。','Cleanup · Remove selected metadata and attachments in a separate copy.'],
+          ] as const)guide.append(element('p','',tools.label(entry)));
+          tools.app.popups.menu(anchor,[{label:tools.app.tr('cancel'),run:()=>anchor.focus()}],{toolbar:guide});
+        }))),
     tools.tab('convert', ['转换', 'Convert'], tools.group(['创建 PDF', 'Create PDF'],
       tools.action(['图像转 PDF', 'Images to PDF'], 'file-image', () => review?.composeScan(), { disabled: !review })),
     tools.group(['输出', 'Export'],
@@ -1041,6 +1254,11 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     tools.group(['嵌套图片','Nested image'],replaceImage())),contextual:true });
   if (canEditImage) tabs.push({ ...tools.tab('picture', ['图片格式', 'Picture format'], tools.group(['图片', 'Image'],
     replaceImage(),
+    tools.action(['提取选中原图','Extract selected original image'],'image-down',()=>{
+      if(target.image)review?.extractPicture?.(target.page,target.image);
+    },{disabled:!review?.extractPicture||!target.image?.resourceId}),
+    tools.action(['导出当前整页图像','Export current page as image'],'file-image',()=>tools.app.act(()=>output('page-image')),
+      {disabled:object(snapshot.pdfAccess).copy===false}),
     tools.command(['删除选中图片', 'Delete selected image'], 'image-off', action('deleteImage', imageInfo)),
     tools.form(['图片不透明度', 'Image opacity'], 'droplet', [
       field('opacity', ['不透明度（%）', 'Opacity (%)'], String(imageOpacity * 100), 'number'),

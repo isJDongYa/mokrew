@@ -115,7 +115,7 @@ export function showPdfRedactionPreview(app: Workbench, result: Appearance, sign
 
 export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], selected: Pick<PdfRedactionMark, 'page' | 'annotationId'>,
   source: {name:string;revision:number;filename:string;hasLayers?:boolean}, signal: AbortSignal,
-  download: (markIds: string[], signal:AbortSignal) => Promise<void>) {
+  download: (markIds: string[], signal:AbortSignal) => Promise<void>,locate?:(mark:PdfRedactionMark)=>void) {
   const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
   const title = local('导出脱敏副本', 'Export redacted copy');
   const dialog = element('dialog', 'pdf-scan-preview pdf-clean-copy pdf-text-redaction');
@@ -181,6 +181,15 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
       ] as const;
       const translation = knownMessages.find(([part]) => message.includes(part))?.[1];
       error.textContent = translation ? local(translation,message) : message;
+      if(message.includes('Select the complete OCR line')){
+        const blocked=marks.find(mark=>message.includes('['+mark.id+']'))??marks.find((_,index)=>options[index]?.checked);
+        if(blocked){
+          error.prepend(local('第 '+blocked.page+' 页 · 标记 '+blocked.index,'Page '+blocked.page+' · Mark '+blocked.index)+' · ');
+          if(locate)error.append(button(local('返回问题标记','Return to mark'),()=>{
+            dialog.close();locate(blocked);
+          },undefined,'pdf-return-to-mark'));
+        }
+      }
       error.hidden = false;
     } finally {
       fields.disabled = false;

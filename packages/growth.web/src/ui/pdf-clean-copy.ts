@@ -14,7 +14,7 @@ export type PdfCleanCopyOptions = {
 export type PdfCleanCopySelection = { metadataKeys: string[]; xmp: boolean; attachmentIds: string[]; scopes:string[] };
 
 export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, signal: AbortSignal,
-  download: (selection: PdfCleanCopySelection, signal:AbortSignal) => Promise<void>): void {
+  download: (selection: PdfCleanCopySelection, signal:AbortSignal) => Promise<void>,filename:string): void {
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
   const dialog = element('dialog', 'pdf-scan-preview pdf-clean-copy');
   const title = local('生成清理副本', 'Create a clean copy');
@@ -27,6 +27,7 @@ export function showPdfCleanCopy(app: Workbench, options: PdfCleanCopyOptions, s
     dialog.close();
   }, 'x'));
   const content = element('div', 'pdf-clean-copy-options');
+  content.append(element('p','pdf-output-purpose',local('仅清除选定的元数据、附件等附带信息。正文脱敏请先标记范围并导出脱敏副本。','Remove selected metadata, attachments and other extra data. Use marked redaction for page content.')+' · '+filename));
   if (options.signatureImpact === 'invalidated') {
     const impact = element('p', 'pdf-clean-copy-signature-impact', local('完整重写会使现有签名失效。此文件可继续阅读。',
       'A full rewrite would invalidate the existing signatures. The file remains available to read.'));

@@ -331,7 +331,9 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
       node('BDC',[pdfName('Span'),pdfDict(properties)]),...operators,node('EMC'),node('ET')];
   };
   const selectedBlock=positioned() ?? (fallback ? fallback.pieces.flatMap(piece=>
-    block(before+piece.offset,piece.codes,piece.fallback?set(name,size,spacing,rise):oldSet)) : reflowNodes ? [node('BT'),...oldSet,...geometry(),...reflowNodes,node('ET')] : block(before,selected,set(name,size,spacing,rise)));
+    block(before+piece.offset,piece.codes,piece.fallback?set(name,size,spacing,rise):oldSet)) : reflowNodes ? [node('BT'),...oldSet,
+      ...(command.layout?.spacing!==undefined ? [node('Tc',[command.layout.spacing])] : []),
+      ...geometry(),...reflowNodes,...(command.layout?.spacing!==undefined ? [node('Tc',[textState.charSpacing])] : []),node('ET')] : block(before,selected,set(name,size,spacing,rise)));
   const selectedShowing=selectedBlock.find(value=>value.operator==='TJ' || value.operator==='Tj');
   if (selectedShowing) Object.assign(selectedShowing,{meta:ast.nodes[operation]!.meta});
   const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];

@@ -232,6 +232,11 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         }
         if (defaultAppearance) {
             fieldSnapshot.defaultAppearance = defaultAppearance;
+            const face=defaultAppearance.match(/\/([^\s/()[\]<>%]+)\s+([\d.]+)\s+Tf\b/u);
+            const acroForm=pdfStructureResolvedDict(document,document.catalog.entries.AcroForm);
+            const fonts=face && pdfStructureResolvedDict(document,pdfStructureResolvedDict(document,acroForm.entries.DR)?.entries.Font);
+            const name=face && pdfNameValue(pdfStructureResolvedDict(document,fonts?.entries[face[1]])?.entries.BaseFont);
+            if (name) fieldSnapshot.appearanceFont=name;
         }
         if (typeof quadding === 'number') {
             fieldSnapshot.quadding = quadding;

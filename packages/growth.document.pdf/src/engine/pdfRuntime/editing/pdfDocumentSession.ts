@@ -125,6 +125,26 @@ export function previewPdfDocumentAstCommand(ast, command, environmentBonds?: un
         buildMutation:(model,commands)=>buildPdfMutation(model,commands,environmentBonds) }).ast;
 }
 
+// A replacement suggestion has two real annotations. Only bind the precise
+// same-page Caret/StrikeOut pair. Ordinary replies still block deletion.
+function suggestionGroup(model, page, annotation) {
+    const entries = annotation.object.value.entries;
+    const strike = item => item?.Subtype?.value === 'StrikeOut' && item.IT?.value === 'StrikeOutTextEdit' && item.RT?.value === 'Group';
+    const parent = strike(entries) ? entries.IRT : annotation.ref;
+    const isCaret = item => item?.Subtype?.value === 'Caret' && item.IT?.value === 'Replace';
+    if (!isPdfRef(parent) || !isCaret(resolvedDict(model, parent)?.entries)) return [annotation];
+    const refs = resolveArray(model, page.dict.entries.Annots).filter(isPdfRef);
+    if (!refs.some(value => sameRef(value, parent))) return [annotation];
+    const children = refs.filter(value => {
+        const child = resolvedDict(model, value)?.entries;
+        return strike(child) && sameRef(child.IRT, parent);
+    });
+    if (children.length !== 1) throw new Error('替换批注的关联标记不完整，无法安全删除。');
+    return [parent, ...children].map(value => writablePdfAnnotationContext(model, page, {
+        kind:'pdf.deleteAnnotation', annotationId:value.objectNumber + ':' + value.generationNumber,
+    }));
+}
+
 function validatePdfCommand(model, command) {
     if (!command || typeof command.kind !== 'string') {
         throw new TypeError('PDF edit command requires a kind');
@@ -444,10 +464,13 @@ function validatePdfCommand(model, command) {
             const parentRef = annotation.object.value.entries.Parent;
             const popup = isPdfName(annotation.object.value.entries.Subtype) && annotation.object.value.entries.Subtype.value === 'Popup';
             const parentKey = popup && isPdfRef(parentRef) ? objectKey(parentRef.objectNumber, parentRef.generationNumber) : undefined;
-            const externalReferences = (model.objectReferences.incoming.get(annotation.key) ?? [])
-                .filter(({ fromKey }) => fromKey !== pageKey && fromKey !== parentKey);
-            if (externalReferences.length > 0) {
-                throw new Error('PDF annotation deletion is blocked because the annotation has references outside its page');
+            const group = suggestionGroup(model, page, annotation);
+            for (const member of group) {
+                const childKey = member === group[0] ? group[1]?.key : undefined;
+                if ((model.objectReferences.incoming.get(member.key) ?? []).some(({ fromKey }) =>
+                    fromKey !== pageKey && fromKey !== parentKey && fromKey !== childKey)) {
+                    throw new Error('PDF annotation deletion is blocked because the annotation has references outside its page');
+                }
             }
             return;
         }
@@ -574,6 +597,10 @@ function validatePdfCommand(model, command) {
     }
     if (command.kind === 'pdf.addCaretAnnotation') {
         validatePdfCaretAnnotationCommand(command);
+        if (command.replacementQuads !== undefined) {
+            validatePdfTextMarkupQuadPoints(command.replacementQuads);
+            if (!command.text?.trim()) throw new TypeError('请输入建议替换的文字。');
+        }
         return;
     }
     if (command.kind === 'pdf.addRedactAnnotation') { validatePdfRedactAnnotationCommand(command); return; }
@@ -818,12 +845,14 @@ function planPdfMutation(model, commands, environmentBonds) {
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             const key = pageObjectKey(page);
             const deleted = annotationDeletes.get(key) ?? new Set();
-            deleted.add(annotation.key);
+            for (const member of suggestionGroup(model, page, annotation)) {
+                deleted.add(member.key);
+                annotationUpdates.delete(member.key);
+                annotationStates.delete(member.key);
+                annotationReviewMetadata.delete(member.key);
+                annotationFlags.delete(member.key);
+            }
             annotationDeletes.set(key, deleted);
-            annotationUpdates.delete(annotation.key);
-            annotationStates.delete(annotation.key);
-            annotationReviewMetadata.delete(annotation.key);
-            annotationFlags.delete(annotation.key);
             const parentRef = annotation.object.value.entries.Parent;
             if (isPdfName(annotation.object.value.entries.Subtype) && annotation.object.value.entries.Subtype.value === 'Popup' && isPdfRef(parentRef)) {
                 popupParentDeletes.set(objectKey(parentRef.objectNumber, parentRef.generationNumber), { parentRef, popupRef: annotation.ref });
@@ -889,7 +918,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             writePdfSignatureAppearance(model, command, () => ref(nextObjectNumber++), addObject);
         }
         else if (command.kind === 'pdf.updateFormField') {
-            writePdfFormDefinition(model, command, addObject);
+            writePdfFormDefinition(model, command, addObject, () => ref(nextObjectNumber++));
         }
         else if (command.kind === 'pdf.addFormField') {
             writePdfFormFieldCreation({ model, page: virtualPages[command.pageNumber - 1], command, addObject, nextRef: () => ref(nextObjectNumber++) });
@@ -1028,7 +1057,19 @@ function planPdfMutation(model, commands, environmentBonds) {
                 else if (addition.kind === 'pdf.addCaretAnnotation') {
                     const style = pdfCaretAnnotationStyle(addition); const appearanceRef = ref(nextObjectNumber++);
                     addObject(appearanceRef, createPdfCaretAnnotationAppearanceStream(style));
-                    addObject(annotationRef, dict({ Type: name('Annot'), Subtype: name('Caret'), Rect: style.rect, Sy: name(style.symbol), ...(style.text ? { Contents: style.text } : {}), F: 4, C: style.color, CA: style.opacity, P: page.pageRef, AP: dict({ N: appearanceRef }), ...pdfAnnotationTimestampEntries(addition) }));
+                    const quads = addition.replacementQuads;
+                    const shared = {Type:name('Annot'), F:4, C:style.color, CA:style.opacity, P:page.pageRef,
+                        ...pdfAnnotationTimestampEntries(addition)};
+                    addObject(annotationRef, dict({ ...shared, Subtype:name('Caret'), Rect:style.rect, Sy:name(style.symbol),
+                        ...(style.text ? { Contents:encodeTextValue(style.text) } : {}),
+                        ...(quads ? { IT:name('Replace'), Subj:encodeTextValue('替换符批注') } : {}), AP:dict({ N:appearanceRef }) }));
+                    if (quads) {
+                        const strikeRef = ref(nextObjectNumber++), strikeAppearance = ref(nextObjectNumber++);
+                        annotationRefs.push(strikeRef);
+                        addObject(strikeAppearance, createPdfTextMarkupAppearanceStream('StrikeOut', quads, style.color, style.opacity));
+                        addObject(strikeRef, dict({ ...shared, Subtype:name('StrikeOut'), IT:name('StrikeOutTextEdit'),
+                            RT:name('Group'), IRT:annotationRef, QuadPoints:[...quads], Rect:pdfTextMarkupRect(quads), AP:dict({N:strikeAppearance}) }));
+                    }
                 }
                 else if (addition.kind === 'pdf.addRedactAnnotation') {
                     addPdfRedactAnnotation({ command: addition, annotationRef, pageRef: page.pageRef, nextRef: () => ref(nextObjectNumber++), addObject });

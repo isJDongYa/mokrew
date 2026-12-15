@@ -118,7 +118,11 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   actions.append(preview, apply);
   const exports = element('div', 'pdf-scan-actions');
   exports.append(extract, render);
-  root.append(field(rangeLabel, range), filters, scope, actions, field(templateLabel, template), hint, exports, status);
+  const purpose=element('p','muted pdf-scan-purpose',local('纠偏角度只校正图像像素。页面旋转永久改变页面方向，阅读时旋转视图仅临时生效。校正不会把整页原生文字转成图片。',
+    'Deskew corrects image pixels. Page rotation is permanent, while view rotation is temporary. Native text remains text.'));
+  const compression=element('p','muted pdf-compress-purpose',local('JPEG 压缩仅重新编码选中图像，不降低像素尺寸。填写质量值会有损重编码，留空为无损。应用会更改当前文档，建议先另存副本。清理未使用资源在转换页单独导出。',
+    'JPEG compression re-encodes the selected image at the same dimensions. Quality values are lossy. Leave blank for lossless. Apply changes the open document. Save a copy first. Export unused-resource cleanup separately from Convert.'));
+  root.append(field(rangeLabel, range), purpose,filters, compression,scope, actions, field(templateLabel, template), hint, exports, status);
 
   function update() {
     const selection = service.selection();

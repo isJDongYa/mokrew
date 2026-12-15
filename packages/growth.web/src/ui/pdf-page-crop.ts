@@ -16,6 +16,7 @@ export function showPdfPageCrop(options: {
   fromView: (x:number,y:number) => Point;
   local: (caption: Caption) => string;
   pages: (scope:PdfCropScope) => number[];
+  orientation:(page:number)=>number;
   apply: (pages:number[], crop:PdfCropBox) => Promise<void>;
   signal: AbortSignal;
   closed: () => void;
@@ -82,9 +83,15 @@ export function showPdfPageCrop(options: {
 
   function pages(): number[] { return options.pages(scope.value as PdfCropScope) }
   function notice(): void {
-    const total = pages().length;
-    status.textContent = total + local([' 页 · 裁剪只改变可见范围，移除内容请使用保护工具。',
-      ' pages · Cropping changes the visible area. Use protection tools to remove content.']);
+    const active=pages(),total=active.length;
+    const orientations=new Map<number,number>();
+    for(const page of active){
+      const angle=options.orientation(page);
+      orientations.set(angle,(orientations.get(angle)??0)+1);
+    }
+    status.textContent = total + local([' 页 · 裁剪只改变可见范围，框外内容仍可能保留。移除内容请使用保护工具。',
+      ' pages · Cropping changes visibility. Content outside the box may remain. Use protection tools for removal.']);
+    status.textContent+=' '+[...orientations].map(([a,count])=>a+'° × '+count).join(' · ');
     if (total > 1) status.textContent += ' ' + local(['各页按原裁剪边界的相同比例调整。','Applies the same proportions to each page’s current crop box.']);
   }
   function paint(writeFields: boolean): void {

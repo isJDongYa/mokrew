@@ -1301,7 +1301,7 @@ export class Workbench {
   }
 
   form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
-    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'), onClose?: () => void): void {
+    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'), onClose?: () => void, prepare?: (form: HTMLFormElement) => void): void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
     const inputs = fields.map(spec => {
@@ -1327,6 +1327,7 @@ export class Workbench {
         } finally { submit.disabled = false }
       });
     });
+    prepare?.(form);
     this.popups.open(anchor, panel, true, false, 'bottom', onClose);
   }
   preferences(): Preferences {
@@ -1545,7 +1546,7 @@ export class Workbench {
       if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.();
       const items = await Promise.all(tabs.map(async tab => {
         const scope = this.documentScope(tab);
-        const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string; revision: number }>('document.status', scope) : undefined;
+        const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string; revision: number; format: string }>('document.status', scope) : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
         return { tab, scope, document, draft };
       }));
@@ -1600,7 +1601,25 @@ export class Workbench {
         dismiss();
         this.act(() => saveNext(0));
       }, undefined, 'primary-button');
-      buttons.append(cancel, discard, save);
+      buttons.append(cancel, discard);
+      const only=tabs.length===1 ? dirty[0] : undefined;
+      if(only?.document?.format==='pdf' && only.document.path) {
+        const original=only.document.path;
+        const name=only.tab.name.replace(/\.pdf$/iu,'')+'-copy.pdf';
+        const label=this.language.startsWith('zh')?'保存副本并关闭':'Save a copy and close';
+        buttons.append(button(label,()=>{
+          dismiss();
+          openPathPicker(this,{
+            kind:'save',title:label,accept:this.tr('save'),workspace:only.scope.workspace,name,path:original,
+            confirm:async ([path])=>{
+              if(!path || path===original) throw new Error(this.language.startsWith('zh')?'请为 PDF 副本选择不同路径。':'Choose a different path for the PDF copy.');
+              await this.api('document.save',{...only.scope,path});
+            },
+            accepted:()=>this.removeTabs(tabs,false),
+          });
+        },undefined,'flat-button'));
+      }
+      buttons.append(save);
       dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
       dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
       document.body.append(dialog);

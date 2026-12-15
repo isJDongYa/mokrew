@@ -68,8 +68,9 @@ export async function checkPdfDraftsDesktop(context) {
   await until(()=>evaluate('!'+ui('dialog.pdf-save-conflict')),'remove the earlier disk-conflict dialog before closing the tab');
   await hit('request closure of the dirty PDF tab','[data-view=document] .tab[data-active=true] .tab-close');
   const close='dialog.editor-close-dialog[open]';
-  await until(()=>evaluate(`(() => { const dialog=${ui(close)}; return dialog?.querySelectorAll('button').length===3 && dialog.textContent.includes(${JSON.stringify(file)}); })()`),
-    'the actual dirty PDF close prompt identifies the document and its three choices');
+  await until(()=>evaluate(`(() => { const dialog=${ui(close)}; return dialog?.querySelectorAll('button').length===4 &&
+      ['取消','放弃','保存副本并关闭','保存并关闭'].every(label=>dialog.querySelector('button[aria-label="'+label+'"]')) && dialog.textContent.includes(${JSON.stringify(file)}); })()`),
+    'the actual dirty PDF close prompt identifies the document, cancellation, discard, separate copy and in-place save');
   await hit('cancel dirty tab closure',close+' '+btn('取消'));
   assert.ok(await monitor());
   await call('Page.reload');

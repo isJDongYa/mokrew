@@ -1,6 +1,6 @@
 import type { Workbench } from './web.js';
 
-export type PdfPagePlacement = { page:number; box:[number,number,number,number]; anchor:HTMLElement; signal:AbortSignal };
+export type PdfPagePlacement = { widgetId?:string; page:number; box:[number,number,number,number]; anchor:HTMLElement; signal:AbortSignal };
 export type PdfPointPlacementPreview = { width:number; height:number; element:HTMLElement };
 
 export function openPdfPlacementForm(app:Workbench, placement:PdfPagePlacement, fields:Parameters<Workbench['form']>[1],

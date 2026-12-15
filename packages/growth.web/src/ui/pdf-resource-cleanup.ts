@@ -4,7 +4,7 @@ import type { Workbench } from './web.js';
 
 type Cleanup={removals:{category:string;name:string;pages:number[]}[];skipped:number};
 
-export function showPdfResourceCleanup(app:Workbench,plan:Cleanup,signal:AbortSignal,download:(cancel:AbortSignal)=>Promise<void>) {
+export function showPdfResourceCleanup(app:Workbench,plan:Cleanup,signal:AbortSignal,download:(cancel:AbortSignal)=>Promise<void>,filename:string) {
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const dialog=element('dialog','pdf-scan-preview pdf-clean-copy');
   dialog.dataset.pdfResourceCleanup='';
@@ -13,6 +13,8 @@ export function showPdfResourceCleanup(app:Workbench,plan:Cleanup,signal:AbortSi
   const header=element('header');
   header.append(element('strong','',title),button(local('关闭','Close'),()=>dialog.close(),'x'));
   const body=element('div','pdf-clean-copy-options');
+  body.append(element('p','pdf-output-purpose',local('只清理未使用的资源，完整重写文件结构并复核引用。保留使用中的图片、附件和表单，不降低图片分辨率，不保证压缩比例。原件保留。',
+    'Rewrite the structure and check references after removing unused resources. Keep active images, attachments and forms. No downsampling or guaranteed size reduction. The original is retained.')+' · '+filename));
   if (plan.removals.length) {
     const table=element('table','pdf-resource-cleanup-entries');
     const headings=element('tr');

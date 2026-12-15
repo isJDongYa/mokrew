@@ -51,6 +51,10 @@ export async function checkPdfOutputFormsDesktop({openOffice,resize,project,call
   const hidden=await save('print-form-off');
   assert.notDeepEqual(hidden,shown);
   await shot('pdf-print-without-comments-or-forms');
+  await hit('include comments with fields off',preview+' input[aria-label="打印批注"]');
+  assert.deepEqual(await save('print-comments-only'),hidden);
+  await hit('restore the field appearances',preview+' input[aria-label="打印表单外观"]');
+  assert.deepEqual(await save('print-form-restored'),shown);
   await toolbar('关闭');
   await hit('open the conversion ribbon from the editable file','button.document-mode[aria-label="编辑"]');
   const image=async (label,forms)=>{
@@ -85,6 +89,10 @@ export async function checkPdfOutputFormsDesktop({openOffice,resize,project,call
   await until(()=>evaluate('document.documentElement.dataset.theme==='+JSON.stringify(theme)),'switch the workbench theme');
   await hit('return to the same PDF','.management-header '+btn('关闭管理中心'));
   assert.ok((await image('forms-'+theme,true)).equals(first),'same PNG content under both workbench themes');
+  await hit('open print from the persistent PDF context','.pdf-context:not([hidden]) '+btn('打印预览'));
+  await ready();
+  assert.deepEqual(await save('print-forms-'+theme),shown,'print result does not inherit workbench colors');
+  await toolbar('关闭');
   assert.deepEqual(readFileSync(join(project,formSource)),original);
   await call('Page.setDownloadBehavior',{behavior:'default'});
 }

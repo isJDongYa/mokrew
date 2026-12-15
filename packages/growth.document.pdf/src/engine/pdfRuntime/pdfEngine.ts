@@ -319,15 +319,17 @@ class ParsedPdfPreviewDocumentSource {
             runs: snapshot.pages[0]?.textItems ?? [],
         };
     }
-    readTextPages(query?: string, pageNumbers?: unknown, unreadable?: number[], search?: { truncated:boolean; signal?:AbortSignal; remaining?:number }) {
+    readTextPages(query?: string, pageNumbers?: unknown, unreadable?: number[], search?: { truncated:boolean; signal?:AbortSignal; remaining?:number; matchCase?:boolean; wholeWord?:boolean }) {
         if (pageNumbers !== undefined && (!Array.isArray(pageNumbers) || !pageNumbers.length
             || pageNumbers.some(page => !Number.isSafeInteger(page) || page < 1 || page > this.document.pages.length))) {
             throw new RangeError('PDF text export requires a valid page selection');
         }
         const selected = pageNumbers === undefined ? this.document.pages : [...new Set<number>(pageNumbers as number[])].sort((a,b)=>a-b).map(n=>this.document.pages[n-1]);
         const terms = typeof query === 'string' ? query.toLocaleLowerCase() : undefined;
-        const pattern = search && query?.trim() ? new RegExp(query.trim().split(/\s+/u)
-            .map(term=>term.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')).join('\\s+'),'giu') : undefined;
+        const source = search && query?.trim() ? query.trim().split(/\s+/u)
+            .map(term=>term.replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')).join('\\s+') : undefined;
+        const pattern = source ? new RegExp(search?.wholeWord
+            ? '(?<![\\p{L}\\p{N}\\p{M}_])'+source+'(?![\\p{L}\\p{N}\\p{M}_])' : source,search?.matchCase ? 'gu' : 'giu') : undefined;
         const text = [];
         for (const page of selected) {
             search?.signal?.throwIfAborted();

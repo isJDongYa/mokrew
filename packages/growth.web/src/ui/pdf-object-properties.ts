@@ -46,7 +46,23 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
     if ((selection.fieldWidgets?.length ?? 0)>1) {
       const name=stringValue(selectedField.name);
       note(['主字段 · '+name,'Primary field · '+name]);
+      const widgets=selection.fieldWidgets!;
+      const mixed=new Set(widgets.map(({field})=>[field.type,field.flags,field.defaultAppearance,field.maxLength].join('/'))).size>1;
+      const count=widgets.length;
+      note([count+' 个控件 · '+(mixed?'混合属性':'相同输入属性')+' · 共同操作为对齐、分布和独立复制。下方属性仅修改主字段。',
+        count+' widgets · '+(mixed?'Mixed properties':'Matching input settings')+' · Align, distribute or copy together. Properties below edit the primary field only.']);
     }
+    const count=records(selectedField.widgets).length;
+    if(count>1)note(['共享值 · '+count+' 个控件。复制为独立字段可分别填写。','Shared value · '+count+' widgets. Duplicate as a separate field to fill independently.']);
+    const identity=element('dl','pdf-field-identity');
+    const display=(value:unknown)=>value==null ? '—' : Array.isArray(value) ? value.join(', ') : String(value);
+    const secret=selectedField.type==='Tx' && (numeric(selectedField.flags)&8192)!==0;
+    for (const [name,value] of [
+      [local(['字段名','Field name']),display(selectedField.name)],
+      [local(['当前值','Current value']),secret ? '••••' : display(selectedField.value)],
+      [local(['默认值','Default value']),secret ? '••••' : display(selectedField.defaultValue)],
+    ] as const) identity.append(element('dt','',name),element('dd','',value));
+    panel.append(identity);
     const fieldId = selectedField.id;
     const description = local(['字段说明','Field description']);
     const current = stringValue(selectedField.alternateName);

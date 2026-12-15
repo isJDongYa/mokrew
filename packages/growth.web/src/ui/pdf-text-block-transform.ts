@@ -16,6 +16,7 @@ type TextPreview = {
   lineHeight?: number;
 };
 type Options = {
+  surface:HTMLElement;
   block: { bounds:Box; canMove:boolean; canResize:boolean; canRotate:boolean; rotation:number; minimumHeight:number };
   toPaper: (x: number, y: number) => Point;
   fromScreen: (x: number, y: number) => Point;
@@ -52,7 +53,7 @@ function adjusted(bounds: Box, change: PdfTextBlockTransformChange): Box {
   return [left+x,top+y-(change.height??top-bottom),left+x+(change.width??right-left),top+y];
 }
 
-export function createPdfTextBlockTransform({ block, toPaper, fromScreen, unit, displayUnit, commit, labels, preview, signal, snapMove, clearGuides, moving }: Options): HTMLDivElement {
+export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen, unit, displayUnit, commit, labels, preview, signal, snapMove, clearGuides, moving }: Options): HTMLDivElement {
   const frame = element('div', 'pdf-text-block-transform');
   const outline = element('span', 'pdf-text-block-transform-outline');
   frame.append(outline);
@@ -117,17 +118,29 @@ export function createPdfTextBlockTransform({ block, toPaper, fromScreen, unit, 
     const points=[0,1,3,2].map(index=>`${corners[index]!.x*1000},${corners[index]!.y*1000}`).join(' ');
     outlinePolygon.setAttribute('points',points);
     edge?.setAttribute('points',points);
+    const w=surface.clientWidth,h=surface.clientHeight;
+    // Reserve the interior for selecting glyphs even at a small fit-to-page scale.
+    const compact=!!w && !!h && ((maxY-minY)*h<23 || (maxX-minX)*w<40);
+    frame.toggleAttribute('data-pdf-compact-block',compact);
     const move = handles.get('move');
-    if (move) mark(move, { x: (minX + maxX) / 2, y: minY });
+    const middle=(minX+maxX)/2;
+    if (move) mark(move,compact ? {x:Math.max(16/w,middle-24/w),y:minY>16/h ? minY : maxY+16/h} : {x:middle,y:minY});
     const center = (bottom + top) / 2;
     const front = toPaper(left, center), back = toPaper(right, center);
     frame.classList.toggle('pdf-text-block-transform-vertical', Math.abs(front.y - back.y) > Math.abs(front.x - back.x));
     const start = handles.get('start'), end = handles.get('end');
-    if (start) mark(start, front);
-    if (end) mark(end, back);
+    const outside=(at:Point)=>{
+      if(!compact)return at;
+      const center=project(centerX,centerY);
+      const dx=at.x-center.x,dy=at.y-center.y;
+      const distance=Math.hypot(dx*w,dy*h)||1;
+      return {x:Math.min(1-6/w,Math.max(6/w,at.x+dx*6/distance)),y:Math.min(1-6/h,Math.max(6/h,at.y+dy*6/distance))};
+    };
+    if (start) mark(start, outside(front));
+    if (end) mark(end, outside(back));
     const topHandle=handles.get('top'), bottomHandle=handles.get('bottom');
-    if (topHandle) mark(topHandle,project(centerX,top));
-    if (bottomHandle) mark(bottomHandle,project(centerX,bottom));
+    if (topHandle) mark(topHandle,outside(project(centerX,top)));
+    if (bottomHandle) mark(bottomHandle,outside(project(centerX,bottom)));
     const rotationHandle=handles.get('rotate');
     if (rotationHandle) {
       const topCenter=project(centerX,top);
@@ -136,6 +149,10 @@ export function createPdfTextBlockTransform({ block, toPaper, fromScreen, unit, 
       const length=Math.hypot(delta.x,delta.y)||1;
       const at={x:Math.max(.025,Math.min(.975,topCenter.x+delta.x/length*.038)),
         y:Math.max(.025,Math.min(.975,topCenter.y+delta.y/length*.038))};
+      if(compact){
+        at.x=Math.min(1-12/w,middle+24/w);
+        at.y=minY>32/h ? minY-20/h : maxY+20/h;
+      }
       mark(rotationHandle,at);
       mark(hint,at);
     }
@@ -305,6 +322,11 @@ export function createPdfTextBlockTransform({ block, toPaper, fromScreen, unit, 
     install('bottom', labels.resizeBottom);
   }
   signal?.addEventListener('abort', resetDrag, {once:true});
+  if(signal) {
+    const observer=new ResizeObserver(()=>{if(!drag)draw(bounds)});
+    observer.observe(frame);
+    signal.addEventListener('abort',()=>observer.disconnect(),{once:true});
+  }
   draw(bounds);
   return frame;
 }

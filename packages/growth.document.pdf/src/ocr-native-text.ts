@@ -48,9 +48,15 @@ function textBounds(item:PdfText, start:number, end:number):Box|undefined {
 export function pdfOcrCoverage(page:Record<string,unknown>) {
   const textItems=Array.isArray(page.textItems) ? page.textItems as PdfText[] : [];
   const native=textItems.filter(item=>item.source!=='ocr' && item.text?.trim());
-  const existing=textItems.filter(item=>item.source==='ocr').length;
+  const recognized=textItems.filter(item=>item.source==='ocr');
+  const boxes=recognized.flatMap(item=>{
+    const rect=textBounds(item,0,item.text?.length??0);
+    return rect ? [rect] : [];
+  });
+  const overlap=(rect:Box)=>boxes.some(other=>Math.min(other[2],rect[2])>Math.max(other[0],rect[0])
+    && Math.min(other[3],rect[3])>Math.max(other[1],rect[1]));
   const images=Array.isArray(page.images) ? page.images.length : 0;
-  return {native,existing,images};
+  return {native,existing:recognized.length,images,overlap};
 }
 
 export function removeRecognizedNativeText(lines:OcrLine[], native:PdfText[]) {

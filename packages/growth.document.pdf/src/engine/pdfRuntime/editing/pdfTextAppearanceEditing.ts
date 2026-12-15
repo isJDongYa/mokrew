@@ -213,7 +213,7 @@ export function createFormTextAppearanceStream(plan, widget, hasBorderStyle = Bo
     const chrome = [];
     if ([1, 3, 4].includes(backgroundColor?.length)) chrome.push(paintColor(backgroundColor), `0 0 ${formatNumber(width)} ${formatNumber(height)} re f`);
     if (stroke > 0 && [1, 3, 4].includes(borderColor?.length)) {
-        const dash = hasBorderStyle ? undefined : widget.borderDash;
+        const dash = hasBorderStyle ? widget.borderStyle?.style==='D' ? widget.borderStyle.dashPattern??[3] : undefined : widget.borderDash;
         chrome.push('q', paintColor(borderColor, true), `${formatNumber(stroke)} w`);
         if (dash?.some(length => length > 0) && dash.every(length => Number.isFinite(length) && length >= 0)) {
             chrome.push(`[${dash.map(formatNumber).join(' ')}] 0 d`);

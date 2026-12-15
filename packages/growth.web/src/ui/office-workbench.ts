@@ -77,6 +77,7 @@ export type PdfSelection = {
   quadPoints?: number[];
   selectedArea?: boolean;
   selectedText?: boolean;
+  suggestionQuads?: number[];
   textRange?: { start: number; end: number };
   nativeTextRange?: { anchor:{ item: Fields; offset: number }; focus:{ item: Fields; offset: number } };
   textStyleRanges?: readonly {text:Fields;start:number;end:number}[];

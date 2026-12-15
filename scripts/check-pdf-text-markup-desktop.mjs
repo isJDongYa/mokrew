@@ -202,6 +202,19 @@ export async function checkPdfTextMarkupDesktop({activeDocument,call,evaluate,hi
     'commit the real area markup separately from the text highlight');
   assert.equal(area.quadPoints.length,8);
   assert.equal((await status()).cursor,beforeBlank+1);
+  const change=async(label,cursor)=>{
+    await hit('history for '+label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await until(async()=> (await status()).cursor===cursor,'markup history '+cursor);
+  };
+  await change('撤销',beforeBlank);
+  assert.deepEqual((await find('Highlight')).quadPoints,markup.quadPoints);
+  await change('撤销',beforeBlank-1);assert.ok(!await find('Highlight'));
+  await change('重做',beforeBlank);
+  await change('重做',beforeBlank+1);
+  await hit('increase the actual reader zoom','button[aria-label="增大 PDF 显示比例"]');
+  assert.deepEqual((await find('Highlight')).quadPoints,markup.quadPoints);
+  assert.deepEqual((await annotations()).find(item=>item.id===area.id).quadPoints,area.quadPoints);
+  await shot('pdf-L080-zoom');
   await saveDocument();
   if(savedChecklistSamples) copyFileSync(join(project,rotated),join(savedChecklistSamples,'pdf-native-rotated-highlight.pdf'));
   await reopenSavedOffice(rotated,canvas);

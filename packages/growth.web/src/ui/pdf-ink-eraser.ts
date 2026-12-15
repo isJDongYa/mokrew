@@ -120,7 +120,7 @@ export function mountPdfInkEraser(viewport:HTMLElement,lifetime:AbortSignal,stra
       ? {operation:'updateInkAnnotation',annotationId:stringValue(item.id),pageNumber:current!.page,inkList:kept}
       : {operation:'deleteAnnotation',annotationId:stringValue(item.id),pageNumber:current!.page});
     cancel();
-    if (edits.length) commit(edits);
+    commit(edits);
   },{capture:true,signal});
   const release=(event:PointerEvent)=>{if (event.pointerId===pointer) cancel()};
   viewport.addEventListener('pointercancel',release,{signal});

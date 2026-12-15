@@ -276,7 +276,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             // Native OCR stores a line in one isolated stream. Visible blocks may also record
             // the original line as metadata, so a partial hit cannot be edited by glyph alone.
             if (!hit.some(group => group.regions.some(polygon => covers(polygon,shape))) || !ref || tags.length) {
-                throw new Error('Select the complete OCR line before applying its redaction mark.');
+                throw new Error('Select the complete OCR line before applying its redaction mark. ['+hit[0].id+']');
             }
             assertExclusive(model,page,ref);
             removedOcr.add(refKey(ref));

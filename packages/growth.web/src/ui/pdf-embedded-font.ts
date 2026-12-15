@@ -16,7 +16,8 @@ const permissionText: Record<PdfFontEmbeddingPermission, Caption> = {
 let previewId = 0;
 
 export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initial: string, target: Fields,original:string,
-  measure?: (edit:Fields,signal:AbortSignal)=>Promise<{width:number;available:number;fits:boolean}>): void {
+  measure?: (edit:Fields,signal:AbortSignal)=>Promise<{width:number;available:number;fits:boolean}>,
+  inline?:{signal:AbortSignal;restore:()=>void}): void {
   const label = tools.label.bind(tools);
   const title = label(['用替换字体编辑', 'Edit with a replacement font']);
   const dialog = element('dialog', 'pdf-scan-preview pdf-embedded-font');
@@ -109,7 +110,11 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
   editor.addEventListener('compositionstart', () => { composing = true; refresh(); });
   editor.addEventListener('compositionend', () => { composing = false; refreshMetrics(); });
   dialog.addEventListener('cancel', event => { if (composing || pending) event.preventDefault(); });
+  const closeOnAbort=()=>dialog.close();
+  inline?.signal.addEventListener('abort',closeOnAbort,{once:true});
   dialog.addEventListener('close', () => {
+    inline?.signal.removeEventListener('abort',closeOnAbort);
+    if(inline && !inline.signal.aborted)inline.restore();
     closed = true;
     window.clearTimeout(delay);
     measuring?.abort();

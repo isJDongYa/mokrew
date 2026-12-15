@@ -163,6 +163,7 @@ export async function checkPdfNumericPropertiesDesktop({activeDocument,call,eval
     'show only the field context actions at the real overlapping canvas point');
   await shot('pdf-context-designer-menu-routes-to-native-field');
   await hit('show the same selected field properties from its context menu',widgetOptions);
+  await hit('return from field settings','dialog.pdf-field-editor[open] button[aria-label="关闭"]');
   const originalField=await field(),start=originalField.widgets[0].rect,initial=start[2]-start[0];
   assert.equal(await amount(left),start[0]);
   assert.equal(await amount(width),initial);

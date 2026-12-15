@@ -30,3 +30,30 @@ export function pdfTextMarkupQuad(item: Record<string,unknown>, start:number, en
   });
   return [project(from,.8),project(to,.8),project(from,-.2),project(to,-.2)];
 }
+// Work in the text run's own coordinate system. Browser bounding boxes
+// include empty corners on rotated runs and ignore unequal glyph advances.
+export function pdfInsertionGap(item:Record<string,unknown>,point:Point) {
+  if (typeof item.text!=='string') return;
+  const quad=pdfTextMarkupQuad(item,0,item.text.length);
+  if (!quad) return;
+  const [a,b,c]=quad as [Point,Point,Point,Point];
+  const dx=b.x-a.x,dy=b.y-a.y,ux=c.x-a.x,uy=c.y-a.y;
+  const det=dx*uy-dy*ux;
+  if (Math.abs(det)<1e-7) return;
+  const x=point.x-a.x,y=point.y-a.y;
+  const along=(x*uy-y*ux)/det,across=(dx*y-dy*x)/det;
+  const width=Math.hypot(dx,dy),height=Math.hypot(ux,uy);
+  if (across<-.25 || across>1.25 || along*width< -height*.6 || (along-1)*width>height*.6) return;
+  const glyphs=Array.isArray(item.advances) && item.advances.every(a=>Array.isArray(a) && Number.isFinite(a[1]) && a[1]>=0)
+    && item.advances.map(a=>a[0]).join('')===item.text ? item.advances.map(a=>a[1] as number)
+    : [...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(item.text)].map(()=>1);
+  const total=glyphs.reduce((acc,n)=>acc+n,0);
+  if (!total) return;
+  let next=0,closest=0;
+  for(const step of glyphs) {
+    next+=step;
+    if(Math.abs(next/total-along)<Math.abs(closest-along))closest=next/total;
+  }
+  return {x:a.x+dx*closest+ux*.8,y:a.y+dy*closest+uy*.8,height,
+    distance:Math.hypot((closest-along)*width,(across-.5)*height)};
+}

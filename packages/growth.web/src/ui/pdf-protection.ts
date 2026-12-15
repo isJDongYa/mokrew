@@ -215,6 +215,9 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
   if (signal.aborted || document.querySelector('.pdf-protection-dialog[open]')) return;
   const local: Captioner = label => officeLabel(app, label);
   const { dialog, body } = protectionDialog(local, 'pdf-protection-dialog', ['PDF 保护设置', 'PDF protection settings'], source.name);
+  body.append(element('p','pdf-output-purpose',local(['设置打开凭据或限制后续编辑与打印。权限由阅读器执行，加密不会完成定稿、清理或脱敏。',
+    'Set access credentials or restrict editing and printing in supporting readers. Encryption does not finalize, clean or redact a document.'])
+    +' · '+source.name.replace(/\.pdf$/iu,'')+'-protected.pdf'));
   const form = element('form', 'pdf-signing-form');
   const status = element('p', 'muted');
   status.setAttribute('role', 'status');

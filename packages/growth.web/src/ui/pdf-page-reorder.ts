@@ -45,8 +45,10 @@ export function enablePdfPageReorder(list: HTMLElement, scroll: HTMLElement, sig
     if (autoScroll && speed) scroll.scrollTop += speed;
     const tiles = rows();
     const y = Math.max(bounds.top, Math.min(bounds.bottom, gesture.at.y));
+    const grid=Boolean(list.closest('[data-pdf-grid]'));
     const index = tiles.findIndex(row => {
       const rect = row.getBoundingClientRect();
+      if(grid) return y<rect.top-8 || y<=rect.bottom+8 && gesture.at.x<(rect.left+rect.right)/2;
       return y < (rect.top + rect.bottom)/2;
     });
     const next = near ? (index < 0 ? tiles.at(-1) : tiles[index]) : undefined;

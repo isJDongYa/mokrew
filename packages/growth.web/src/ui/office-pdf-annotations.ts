@@ -11,6 +11,9 @@ import type { PdfPageImportSource } from './pdf-page-import-preview.js';
 import { element, updateIconButton } from './dom.js';
 
 export type PdfReviewTools = {
+  continuous?:boolean;
+  setContinuous?:(enabled:boolean)=>void;
+  repeatAction?:(action:()=>void)=>()=>void;
   draw?: (mode: PdfDrawingMode, finish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, calibration?:PdfDrawingCalibration) => void;
   previewRedaction: (page: number, annotationId: string) => Promise<void>;
   applyRedaction: (page: number, annotationId: string) => Promise<void>;
@@ -30,10 +33,22 @@ export type PdfReviewTools = {
   selectAnnotations?:()=>void;
   openForm: () => void;
   designForm: () => void;
+  fieldProperties?:()=>void;
+  beforeFormData?:()=>Promise<void>;
+  placeFill?:(date:boolean)=>void;
+  extractPicture?:(page:number,image:Fields)=>void;
+  printQueue?:()=>void;
   placeText?: () => void;
   cropPage?: () => void;
   deletePage?: (anchor: HTMLElement, page: number) => void;
   duplicatePage?: (page:number)=>Promise<void>;
+  hideReview?:boolean;
+  toggleReview?:()=>Promise<void>;
+  runCommand?:(tab:string,id:string)=>void;
+  organizePages?:()=>void;
+  selectedPages?:()=>number[];
+  pageSample?:(page:number,cancel:AbortSignal)=>Promise<HTMLCanvasElement|undefined>|undefined;
+  reversePages?:(anchor:HTMLElement)=>void;
   previewPageImport?: (sources:PdfPageImportSource[])=>void;
   markupText?: (kind:PdfTextMarkup) => void;
   markupMode?: () => PdfTextMarkup | undefined;
@@ -45,8 +60,9 @@ export type PdfReviewTools = {
   flattenFormCopy?: (fieldIds:string[],pageNumber?:number,includeLinkBorder?:boolean)=>Promise<void>;
   linkTool?: () => void;
   linkToolActive?: boolean;
+  filling?: boolean;
   placeLink?: (setup:(placement:PdfPagePlacement)=>void)=>void;
-  placeAnnotation?: (area:boolean,label:Caption,setup:(placement:PdfPagePlacement)=>void,
+  placeAnnotation?: (area:boolean|'caret',label:Caption,setup:(placement:PdfPagePlacement)=>void,
     preview?:PdfPointPlacementPreview,shape?:PdfShapePreview)=>void;
   placeFreeText?: ()=>void;
   placeImage?: (file:Pick<OfficeFile,'mime'|'base64'>)=>Promise<void>;
@@ -76,8 +92,10 @@ export type PdfReviewTools = {
   cutSelection?: () => void;
   pasteText?: () => void;
   findReplace?: () => void;
-  reflowTextBlock?: (target:Fields,initial:{text:string;width:number;height:number;fontSize:number}) => void;
-  copyTextStyle?: (target:Fields) => Promise<void>;
+  reflowTextBlock?: (target:Fields,initial:{text:string;width:number;height:number;fontSize:number;spacing?:number}) => void;
+  copyTextStyle?: (target:Fields,continuous?:boolean) => Promise<void>;
+  brushSource?:string;
+  cancelBrush?:()=>void;
   textBrush?: Fields;
   next: () => void;
   hasNext: boolean;
@@ -133,11 +151,15 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const addNote = makeNote(['便笺', 'Sticky note'], 'sticky-note', 'addTextAnnotation', { ...point, width: 24, height: 24 });
   const addTextBox = makeNote(['文本框批注', 'Text box annotation'], 'text-cursor-input', 'addFreeTextAnnotation', geometry);
   const directAnnotations: readonly [name:Caption,glyph:string,kind:string][] = [
-    [['便笺','Sticky note'],'sticky-note','Text'], [['文本框批注','Text box annotation'],'text-cursor-input','FreeText'],
+    [['便笺','Sticky note'],'sticky-note','Text'], [['文本框批注','Text box annotation'],'square-pen','FreeText'],
     [['矩形标注','Rectangle annotation'],'square','Square'], [['椭圆标注','Ellipse annotation'],'circle','Circle'],
   ];
   const repeatLabel=(caption:Caption):Caption=>['重复放置'+caption[0],'Place another '+caption[1].toLowerCase()];
   const once=tools.label(['放置一次后退出，Esc 取消','Places one annotation. Press Esc to cancel.']);
+  const repeating=tools.label(['连续批注，Esc 退出','Repeat until Esc']);
+  const continuous=tools.action(['连续批注','Keep tool active'],'repeat',()=>review?.setContinuous?.(!review.continuous),
+    {pressed:review?.continuous,disabled:!review?.setContinuous || !review.draw});
+  continuous.title=tools.label(['连续使用画笔、文字标注或形状工具，按 Esc 结束。','Keep ink, markup and shape tools active until Esc.']);
   const unavailable=tools.label(['当前 PDF 或模式不允许放置此批注','The current PDF or mode does not allow this annotation']);
   const canPlace=(kind:string)=>Boolean(review?.placeAnnotation || (kind==='FreeText' && review?.placeFreeText));
   const currentShapeStyle=()=>shapeStyles.get(tools.app) ?? defaultShapeStyle;
@@ -169,7 +191,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     previousPlacement.set(tools.app,index);
     const caption=repeatLabel(label);
     updateIconButton(repeatAnnotation,tools.label(caption),glyph);
-    repeatAnnotation.title=tools.label(caption)+' · '+once;
+    repeatAnnotation.title=tools.label(caption)+' · '+(review.continuous && (kind==='Square'||kind==='Circle')?repeating:once);
     repeatAnnotation.dataset.officeCommand=tools.label(caption);
     repeatAnnotation.dataset.officeCommandId=caption[1];
     if (kind==='FreeText' && review?.placeFreeText) { review.placeFreeText(); return }
@@ -181,8 +203,10 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
       const apply=(edit:Fields)=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit);
       if (kind==='Square' || kind==='Circle') {
         tools.app.act(async()=>{
+          const resume=review.repeatAction?.(()=>launch(index));
           try { await apply({operation:'addShapeAnnotation',pageNumber:placement.page,shapeType:kind,geometry:placement.box,...style}); }
           finally { placement.anchor.remove(); }
+          resume?.();
         });
         return;
       }
@@ -197,14 +221,16 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const [lastLabel,lastGlyph,lastKind]=directAnnotations[previousPlacement.get(tools.app) ?? 0]!;
   const repeatAnnotation=tools.action(repeatLabel(lastLabel),lastGlyph,()=>launch(previousPlacement.get(tools.app) ?? 0),
     {compact:true,disabled:!canPlace(lastKind),pressed:review?.drawingPlacement?.()===lastLabel[1]});
-  repeatAnnotation.title=tools.label(repeatLabel(lastLabel))+' · '+(canPlace(lastKind)?once:unavailable);
+  repeatAnnotation.title=tools.label(repeatLabel(lastLabel))+' · '+(canPlace(lastKind)?
+    review?.continuous && (lastKind==='Square'||lastKind==='Circle')?repeating:once :unavailable);
   repeatAnnotation.dataset.pdfRepeatAnnotation='';
   const moreAnnotations=tools.action(['在页上添加批注','Add annotation on page'],'chevron-down',anchor=>{
+    const release=review?.holdRibbonMenu?.();
     moreAnnotations.focus({preventScroll:true});
     moreAnnotations.setAttribute('aria-expanded','true');
     tools.app.popups.menu(anchor,directAnnotations.map(([label,glyph,kind],index)=>({label:tools.label(label),icon:glyph,disabled:!canPlace(kind),
       checked:(previousPlacement.get(tools.app) ?? 0)===index,run:()=>launch(index),
-    })),{onClose:()=>moreAnnotations.setAttribute('aria-expanded','false')});
+    })),{onClose:()=>{ moreAnnotations.setAttribute('aria-expanded','false');release?.() }});
   },{compact:true,disabled:!directAnnotations.some(([, ,kind])=>canPlace(kind))});
   if (moreAnnotations.disabled) moreAnnotations.title=unavailable;
   moreAnnotations.setAttribute('aria-haspopup','menu');
@@ -232,23 +258,27 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     const action=tools.action(caption, glyph, anchor => {
       const location = anchor.getBoundingClientRect();
       const calibration=['distance','area','perimeter'].includes(mode) ? scale() : undefined;
-      review?.draw?.(mode, ({ page, points }) => {
+      const start=()=>review?.draw?.(mode, ({ page, points }) => {
+        const repeat=(write:()=>Promise<void>)=>{
+          const resume=review.repeatAction?.(start);
+          tools.app.act(async()=>{await write();resume?.()});
+        };
         const vertices = points.flatMap(({ x, y }) => [x, y]);
         if (mode === 'ink') {
           const pressure=points.some(point=>point.pressure!==undefined) ? [points.map(point=>point.pressure ?? .6)] : undefined;
-          tools.app.act(() => dispatch('addInkAnnotation', { inkList:[vertices],width:2.25,...(pressure?{pressure}:{}) }, page));
+          repeat(() => dispatch('addInkAnnotation', { inkList:[vertices],width:2.25,...(pressure?{pressure}:{}) }, page));
           return;
         }
         if (mode === 'arrow' || mode==='line') {
           const edit={operation:'addShapeAnnotation',pageNumber:page,shapeType:'Line',geometry:vertices,width:2,
             lineEndings:['None',mode==='arrow'?'OpenArrow':'None']};
-          tools.app.act(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit));
+          repeat(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit));
           return;
         }
         if (mode==='polygon' || mode==='cloud') {
           const edit={operation:'addShapeAnnotation',pageNumber:page,shapeType:'Polygon',geometry:vertices,
             ...(mode==='cloud' ? {cloudIntensity:1} : {})};
-          tools.app.act(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit));
+          repeat(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit));
           return;
         }
         if (calibration) tools.app.form(location,scaleFields(calibration),async values=>{
@@ -260,8 +290,9 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
           measurementScales.set(tools.app,selected);
         });
       },undefined,calibration);
+      start();
     }, { disabled: !review?.draw, pressed:review?.drawingMode?.()===mode });
-    action.title=tools.label(caption)+' · '+once;
+    action.title=tools.label(caption)+' · '+(review?.continuous && !['distance','area','perimeter'].includes(mode)?repeating:once);
     return action;
   };
   const stamp = form(['图章', 'Stamp'], 'stamp', [field('style', ['图章类型', 'Stamp type'], 'Approved', 'text', [
@@ -280,9 +311,41 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
       });
     }, {width:150,height:40,element:choice.sample}));
   }, { disabled:!review?.placeAnnotation });
-  const caret = form(['插字符号', 'Caret'], 'remove-formatting', [field('text', ['插入文本', 'Insert text'])], values => ({
-    operation: 'addCaretAnnotation', pageNumber: target.page, ...point, width: 26, height: 18, symbol: 'None', text: values.text,
-  }));
+  const caretLabel:Caption=['插字符号','Caret'];
+  const insertSuggestion=(text='')=>{
+    if (!text?.trim()) throw new Error(tools.label(['请填写建议文字。','Enter the suggested text.']));
+    return {operation:'addCaretAnnotation',symbol:'None',text,color:[.85,.2,.15]};
+  };
+  const caret=tools.action(caretLabel,'remove-formatting',()=>review?.placeAnnotation?.('caret',caretLabel,placement=>{
+    const [x,y,right,top]=placement.box;
+    openPdfPlacementForm(tools.app,placement,[{id:'text',label:tools.label(['插入文本','Insert text'])}],values=>
+      tools.dispatch({...insertSuggestion(values.text),pageNumber:placement.page,x,y,width:right-x,height:top-y}));
+  }),{disabled:!review?.placeAnnotation,pressed:review?.drawingPlacement?.()===caretLabel[1]});
+  const replacementQuads=target.suggestionQuads;
+  const replaceSuggestion=tools.action(['替换符','Suggest replacement'],'replace',anchor=>{
+    if (!replacementQuads?.length) return;
+    const [x,y]=replacementQuads.slice(-2) as [number,number];
+    tools.app.form(anchor,[{id:'text',label:tools.label(['建议替换为','Replace with'])}],values=>
+      tools.dispatch({...insertSuggestion(values.text),replacementQuads,pageNumber:target.page,x:x-6,y:y-6,width:12,height:10}));
+  },{disabled:!replacementQuads?.length});
+  if (!replacementQuads?.length) replaceSuggestion.title=tools.label(['先在同一页选中需要替换的原文','First select the original text on a single page']);
+  const calloutLabel:Caption=['指示批注','Callout'];
+  const callout=tools.action(calloutLabel,'message-square',()=>review?.placeAnnotation?.(false,['指定引线目标','Choose arrow target'],start=>{
+    start.anchor.remove();
+    const [x,y]=start.box;
+    review?.placeAnnotation?.(true,['拖出说明框','Draw a callout text box'],end=>{
+      if(start.page!==end.page) {
+        end.anchor.remove();
+        tools.app.alert(tools.label(['引线目标和说明框应在同一页。','Place the label on the same page.']));
+        return;
+      }
+      const [left,bottom,right,top]=end.box;
+      openPdfPlacementForm(tools.app,end,[{id:'text',label:tools.label(['说明文字','Callout text']),type:'textarea'}],values=>
+        tools.dispatch({operation:'addFreeTextAnnotation',pageNumber:end.page,x:left,y:bottom,width:right-left,height:top-bottom,
+          calloutTarget:[x,y],text:values.text,borderColor:[.1,.32,.68],fontSize:12}));
+    });
+  }),{disabled:!review?.placeAnnotation});
+  callout.title=tools.label(['先点目标位置，再在同一页拖出说明框','Click a target, then drag a text box on the same page']);
   const attachment = tools.action(['文件附件批注', 'File attachment annotation'], 'paperclip', anchor => {
     view.file(['文件附件批注', 'File attachment annotation'], anchor, [], data => dispatch('addFileAttachmentAnnotation', {
       ...point, width: 26, height: 26, iconName: 'Paperclip', filename: data.name, contentType: data.mime || 'application/octet-stream', dataBase64: data.base64,
@@ -346,7 +409,23 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     label:tools.label(['擦除整条墨迹','Erase entire ink strokes']),run:()=>review?.eraseInkPath?.('stroke'),
   },{
     label:tools.label(['局部擦除墨迹','Erase ink along the path']),run:()=>review?.eraseInkPath?.('path'),
+  },{
+    label:tools.label(['涂白区域（仅遮盖）','White out area (appearance only)']),separated:true,disabled:!review?.placeAnnotation,
+    run:()=>{
+      const label:Caption=['涂白区域（仅遮盖）','White out area (appearance only)'];
+      const style={width:1,color:[1,1,1],fillColor:[1,1,1],opacity:1,borderStyle:'S' as const};
+      review?.placeAnnotation?.(true,label,placement=>tools.app.act(async()=>{
+        const edit={operation:'addShapeAnnotation',pageNumber:placement.page,shapeType:'Square',geometry:placement.box,...style,
+          text:tools.label(['仅遮盖，底层内容仍可读取','Appearance only. Underlying content remains readable.'])};
+        try{await (review.addPlacedAnnotation?.(edit)??tools.dispatch(edit))}
+        finally{placement.anchor.remove()}
+      }),undefined,{shape:'Square',...style});
+    },
+  },{
+    label:tools.label(['彻底移除内容请用「保护」中的「导出脱敏副本」','Use Protect → Export redacted copy to remove content']),disabled:true,run:()=>{},
   }]),{disabled:!review?.eraseInkPath,pressed:review?.drawingMode?.()?.startsWith('ink-erase')});
+  eraseInk.title=tools.label(selected&&subtype==='Ink'?['仅擦除当前墨迹批注','Erase this ink annotation only']
+    :['请先选择可编辑的墨迹批注，不能擦除正文和图片。','Select an editable ink annotation. Text and images cannot be erased.']);
   inkEraser.setAttribute('aria-haspopup','menu');
   const importData = tools.action(['导入批注', 'Import annotations'], 'upload', anchor =>
     view.file(['导入 XFDF 批注', 'Import XFDF annotations'], anchor, ['xfdf'],
@@ -357,7 +436,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     { label: tools.label(['导出所选页面的批注', 'Export annotations on selected pages']), run: () => tools.app.act(() => review.export(false)) },
     { label: tools.label(['导出全部批注','Export all annotations']),run:()=>tools.app.act(()=>review.export('all')) },
   ] : []);
-  return { addNote, addTextBox, placeAnnotation, shapeStyle, stamp, stampGallery, caret, attachment, appearance, move, deletion, eraseInk,inkEraser,
+  return { addNote, addTextBox, continuous, placeAnnotation, shapeStyle, stamp, stampGallery, caret, replaceSuggestion, callout, attachment, appearance, move, deletion, eraseInk,inkEraser,
     importData, exportData,
     ink: draw(['墨迹批注', 'Ink annotation'], 'pen-tool', 'ink'), arrow: draw(['箭头批注', 'Arrow annotation'], 'arrow-up-right', 'arrow'),
     line:draw(['直线批注','Line annotation'],'slash','line'),

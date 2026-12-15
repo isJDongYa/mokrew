@@ -829,14 +829,29 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         return { ...details, stage:'compiled-and-reopened', checks, digest:createHash('sha256').update(bytes).digest('hex'),
           size: bytes.length, base64: bytes.toString('base64') };
       }
-      if (request.view==='page-decoration-draft' || request.view==='image-replacement-preview') {
+      if (request.view==='page-label-draft') {
+        if(!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false)
+          throw new Error('当前 PDF 不允许更改页标签。');
+        const change=record(request.edit,'PDF 页标签');
+        const {pageNumber,style,prefix,start}=change;
+        if(change.operation!=='setPageLabelRange'||pageNumber!==request.page || typeof pageNumber!=='number'
+          || !Number.isInteger(pageNumber) || pageNumber<1 || pageNumber>document.document.pages.length)throw new Error('请选择有效的起始页。');
+        const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
+        const {extractPdfPageLabels}=await import('./engine/pdfRuntime/document/pdfPageLabelStructure.js');
+        signal?.throwIfAborted();
+        const draft=previewPdfDocumentAstCommand(ast,{operation:'setPageLabelRange',pageNumber,style,prefix,start},engineOptions.environmentBonds);
+        return {labels:extractPdfPageLabels(draft.model).pageLabels.filter(item=>item.rangePageNumber===pageNumber)};
+      }
+      if (request.view==='ocr-write-preview' || request.view==='page-decoration-draft' || request.view==='image-replacement-preview') {
+        const recognizing=request.view==='ocr-write-preview';
+        if(recognizing&&access?.copy===false)throw new Error('当前文档不允许识别。');
         const replacing=request.view==='image-replacement-preview';
         if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false) {
           throw new Error(replacing ? '当前 PDF 不允许替换图片。' : '当前 PDF 不允许预览页面装饰。');
         }
         const edit=record(request.edit,replacing ? 'PDF 图片替换' : 'PDF 页面装饰');
         const page=request.page;
-        const allowed=replacing ? ['replaceImageOccurrence'] : ['appendText','setPageBackground','addImageWatermark'];
+        const allowed=recognizing?['writeOcrTextLayer','writeOcrEditableBlocks']:replacing ? ['replaceImageOccurrence'] : ['appendText','setPageBackground','addImageWatermark'];
         if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || page>document.document.pages.length
           || !allowed.includes(String(edit.operation))) {
           throw new RangeError(replacing ? 'PDF 图片替换范围无效。' : 'PDF 页面装饰预览范围无效。');
@@ -844,7 +859,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const {previewPdfDocumentAstCommand}=await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
         const cancel=signal ?? new AbortController().signal;
         cancel.throwIfAborted();
-        const staged=previewPdfDocumentAstCommand(ast,{...edit,pageNumber:page,lastPage:page});
+        if(recognizing&&(!Array.isArray(edit.pages)||edit.pages.length!==1||edit.pages[0]?.pageNumber!==page))
+          throw new Error('请重新选择要预览的识别页。');
+        const staged=previewPdfDocumentAstCommand(ast,recognizing?edit:{...edit,pageNumber:page,lastPage:page},engineOptions.environmentBonds);
         const projected=pdf.createPdfPreviewDocumentSourceFromAst(source.name,staged,optionsForRead);
         const projection=await projected.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
         const rendered=await raster(projection,async id=>{
@@ -881,12 +898,20 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
             return { operation, pageNumber: page, documentId: range.documentId, revision: range.revision,
               x: range.x, y: range.y, fontSize: range.fontSize, text: range.text, boxWidth:range.boxWidth, boxHeight:range.boxHeight };
           }
+          const replaceRanges=operation==='replaceText' && range?.text===undefined && Array.isArray(range?.replacements);
           if (!range || (operation !== 'replaceText' && (batch || operation !== 'setTextBlockGeometry'))
-            || typeof range.text !== 'string' || range.pageNumber !== page || typeof target?.nodeId !== 'string'
+            || (!replaceRanges && typeof range.text !== 'string') || range.pageNumber !== page || typeof target?.nodeId !== 'string'
             || target.documentId !== ast.documentId || target.revision !== ast.revision) {
             throw new Error('请在当前 PDF 修订中重新选择可编辑的原生文字。');
           }
-          return { operation, pageNumber: page, target, text: range.text, runTexts:range.runTexts };
+          if (operation==='replaceText') {
+            // Preview the same AST operation as the commit. A fixed-position edit
+            // needs the actual half-open range and the original advances.
+            return {operation,pageNumber:page,target,flow:range.flow,...(replaceRanges
+              ? {replacements:range.replacements} : {text:range.text})};
+          }
+          return { operation, pageNumber: page, target, text: range.text, runTexts:range.runTexts,
+            ...(range.dy!==undefined ? {dy:range.dy} : {}) };
         });
         const { previewPdfDocumentAstCommand } = await import('./engine/pdfRuntime/editing/pdfDocumentSession.js');
         signal?.throwIfAborted();
@@ -999,7 +1024,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view === 'search' || request.view === 'search-matches') {
         const unreadable: number[] = [];
-        const search = request.view === 'search-matches' ? { truncated:false, signal,remaining:10000 } : undefined;
+        const search = request.view === 'search-matches' ? { truncated:false, signal,remaining:10000,matchCase:request.matchCase===true,wholeWord:request.wholeWord===true } : undefined;
         const matches:ReturnType<typeof document.readTextPages>=[];
         if(typeof request.query==='string'&&request.query.trim()){
           for(let start=1;start<=readingTree.pages.length;start+=4){
@@ -1042,9 +1067,12 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view === 'text') return { pages: document.readTextPages(undefined, request.pageNumbers) };
       if (request.view === 'form-data') return { xfdf: document.readFormData() };
-      if (request.view === 'annotation-data') return { xfdf: document.readAnnotationData({
-        pageNumbers: request.pageNumbers, annotationIds: request.annotationIds,
-      }) };
+      if (request.view === 'annotation-data') {
+        const data=document.readAnnotationData({
+          pageNumbers:request.pageNumbers,annotationIds:request.annotationIds,preview:request.preview===true,
+        });
+        return typeof data==='string'?{xfdf:data}:data;
+      }
       if (request.view==='annotation-import-preview') {
         if (!ast || access?.annotate===false) throw new Error('当前 PDF 不允许导入批注。');
         const {previewPdfAnnotationImport}=await import('./engine/pdfRuntime/editing/pdfAnnotationInterchange.js');
@@ -1093,7 +1121,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           return image ? { bytes: image.buffer, mimeType: image.mimeType } : undefined;
         }, cancel, 2600, 3, true);
         const { canvas, width, height, createCanvas } = rendered;
-        const {native:existingNative,existing,images}=pdfOcrCoverage(rendered.page);
+        const {native:existingNative,existing,images,overlap}=pdfOcrCoverage(rendered.page);
         let crop = canvas;
         let region: [number, number, number, number] = [0, 0, width, height];
         if (request.region !== undefined) {
@@ -1128,7 +1156,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           engineRevision,systemVersion,platform:'Darwin '+osRelease(),images:imagePlacements(rendered.page.images,rendered.page.renderOps),
         });
         return {pageNumber:page,...(request.region===undefined ? {} : {region}),...branch,
-          coverage:{native:existingNative.length,existing,images,skippedNative}};
+          coverage:{native:existingNative.length,existing,images,skippedNative,overlap:runs.filter(run=>overlap(run.rect)).length}};
       }
       try {
         return await snapshot(options);

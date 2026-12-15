@@ -296,6 +296,11 @@ export async function checkPdfTextStyleCombosDesktop({activeDocument,call,evalua
     const phrase=await selection();return phrase.includes('BOLD') && phrase;
   },'select real characters across mixed styles on the page');
   await until(()=>evaluate(ui(bold)+'?.getAttribute("aria-pressed")==="mixed"'),'expose the mixed bold state semantically');
+  const letters=async()=> (await content()).textItems.filter(item=>Math.abs(item.y-264)<.01)
+    .flatMap(run=>[...run.text].map(ch=>({ch,font:run.fontName,pt:run.fontSize,color:run.editorAppearance.color})));
+  const base=await letters(),offset=base.map(letter=>letter.ch).join('').indexOf(selected);
+  assert.ok(offset>0 && selected.includes('BOLD') && selected.includes('Ital'));
+  const sized=base.map((item,i)=>i>=offset && i<offset+selected.length?{...item,pt:8}:item);
   await hit('open the PDF font combobox with the range retained',chooser('选择字体')+':enabled');
   await until(()=>evaluate('document.activeElement==='+ui(search)),'focus the actual filter editor');
   await call('Input.insertText',{text:'Tim'});
@@ -345,6 +350,21 @@ export async function checkPdfTextStyleCombosDesktop({activeDocument,call,evalua
     throw new Error(error.message+' '+JSON.stringify(await evaluate(`({selection:getSelection().toString(),
       control:${ui(chooser('选择字号'))}?.getAttribute('aria-description'), summary:document.querySelector('.pdf-text-appearance-summary')?.textContent})`)),{cause:error});
   });
+  assert.deepEqual(await letters(),sized);
+  for(const property of ['family','color'])assert.ok(await evaluate('Boolean(document.querySelector(\'.pdf-text-appearance-summary [data-pdf-text-style="'+property+'"][data-pdf-mixed]\'))'));
+  const form='.form-popover form';
+  await hit('review the mixed colors without changing them',chooser('所选文字格式')+':enabled');
+  await until(()=>evaluate('Boolean('+ui(form+' input[aria-label="字色（#RRGGBB）"]')+')'),'open color after setting only size');
+  await key('Escape','Escape',27);
+  await until(async()=>await selection()===selected && !await evaluate('Boolean('+ui(form)+')'),'cancel the color editor with the selected phrase intact');
+  assert.deepEqual(await letters(),sized);
+  assert.equal(await cursor(),1);
+  await shot('pdf-L047-preserve-mixed-attributes');
+  for(const [name,count,expected] of [['撤销',0,base],['重做',1,sized]]){
+    await hit(name,'.office-quick-actions button[aria-label="'+name+'"]:enabled');
+    await until(async()=>await cursor()===count && await selection()===selected && JSON.stringify(await letters())===JSON.stringify(expected),'size only '+name);
+  }
+  await until(()=>evaluate(ui(chooser('选择字号'))+'?.getAttribute("aria-description")==="8"'),'wait for the redone size to reach the active ribbon');
   await hit('reopen font sizes showing the current value',chooser('选择字号')+':enabled');
   await until(()=>evaluate(ui(option('8'))+'?.getAttribute("aria-selected")==="true"'),'identify the current size in the combobox');
   await key('Escape','Escape',27);
@@ -427,6 +447,24 @@ export async function checkPdfMixedStyleDraftDesktop({activeDocument,call,evalua
   await until(()=>evaluate('Boolean('+ui(preview)+')'),'paint the native draft for the continuous mixed-style change');
   assert.deepEqual((await sameBlock()).map(run=>run.text),original.map(run=>run.text));
   assert.equal(await cursor(),0);
+  const bounds=await evaluate(`(()=>{
+    const summary=document.querySelector('.document-ribbon .pdf-text-appearance-summary');
+    const box=document.querySelector('.document-ribbon [aria-label="清除文字直接式样"]').getBoundingClientRect();
+    const values=[...summary.querySelectorAll('[data-pdf-text-style]')].map(entry=>{
+      const range=document.createRange();range.selectNodeContents(entry);
+      const b=range.getBoundingClientRect();
+      return {text:entry.textContent,left:b.left,top:b.top,width:b.width,height:b.height,
+        overlap:Math.max(0,Math.min(b.right,box.right)-Math.max(b.left,box.left))*Math.max(0,Math.min(b.bottom,box.bottom)-Math.max(b.top,box.top)),
+        reachable:entry.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))};
+    });
+    summary.focus({preventScroll:true});
+    return {size:[innerWidth,innerHeight],values,keyboard:document.activeElement===summary};
+  })()`);
+  console.log('PDF-L-045',JSON.stringify(bounds));
+  assert.deepEqual(bounds.size,[1490,985]);
+  assert.equal(bounds.values.length,5);
+  assert.ok(bounds.keyboard && bounds.values.every(item=>item.reachable && !item.overlap && item.width>0 && item.height>0));
+  await evaluate(ui(input)+'.focus({preventScroll:true})');
   await shot('pdf-mixed-style-cross-run-delete-and-paste');
   for(const type of ['keyDown','keyUp']) await keys(type,'Enter','Enter',13,process.platform==='darwin'?4:2);
   const committed=await until(async()=>{
@@ -646,14 +684,51 @@ export async function checkPdfInlineAppearanceDesktop(context) {
       assert.equal((await status()).cursor, cursor);
       assert.deepEqual((await compareDraft()).pixels, draft.pixels);
       await shot('pdf-inline-dark-paper-light-theme');
+      if(context.coreNative) {
+        await evaluate(ui(input)+'.focus()');
+        await key('Escape','Escape');
+        await until(()=>evaluate('!'+ui(input)+' && !'+ui(preview)),'remove the white draft after changing theme');
+        assert.ok((await native()).textItems.some(r=>r.text===from && r.fontSize===20));
+        assert.equal((await status()).cursor,cursor);
+        await openInline(from);
+        await evaluate(ui(input)+'.setSelectionRange(7,7)');
+        await call('Input.insertText',{text:'X'});
+        await until(()=>evaluate('Boolean('+ui(preview)+')'),'type over the restored dark background');
+        assert.equal(await evaluate(ui(input)+'.value'),to);
+      }
       await theme('深色', 'dark');
       await evaluate(ui(input) + '.focus()');
     }
-    await key('Enter', 'Enter', process.platform === 'darwin' ? 4 : 2);
+    if(context.coreNative && tag==='rotated-glyph'){
+      const caret=()=>evaluate(`(()=>{const c=document.querySelector('.pdf-inline-caret');if(!c)return;
+        const b=c.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2};})()`);
+      const end=await until(caret,'tail of inserted X');
+      await evaluate(ui(input)+'.setSelectionRange(4,4)');
+      const start=await until(async()=>{const p=await caret();return p && end.x>p.x+3 && p},'start of inserted X');
+      const angle=Math.atan2(start.y-end.y,end.x-start.x)*180/Math.PI;
+      console.log('PDF-L042 baseline',angle);
+      assert.ok(Math.abs(angle-31)<.25);
+      for(const [type,p] of [['mousePressed',start],['mouseMoved',end],['mouseReleased',end]]) {
+        await call('Input.dispatchMouseEvent',{...p,type,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:type==='mouseMoved'?0:1});
+      }
+      await until(()=>evaluate(`(()=>{const i=${ui(input)};return i?.value.slice(i.selectionStart,i.selectionEnd)==='X' && !!document.querySelector('.pdf-inline-selection polygon')})()`),'drag select only the new rotated glyph');
+      await shot('pdf-L042-selected-rotated-X');
+    }
+    if(context.coreNative && tag==='image-paper'){
+      assert.ok(await evaluate('!document.querySelector(".pdf-image-transform")'));
+      const point=await evaluate(`(()=>{const b=${ui(canvas)}.getBoundingClientRect();return {x:b.left+b.width*224/510,y:b.top+b.height*226/380}})()`);
+      for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+    } else await key('Enter', 'Enter', process.platform === 'darwin' ? 4 : 2);
     await until(async () => (await status()).cursor === cursor + 1 &&
       (await native()).textItems.some(item => item.text === to), 'commit the typed source text once');
     await until(() => evaluate(`!${ui(input)} && [...document.querySelectorAll(${JSON.stringify(targets)})]
       .some(span => span.textContent === ${JSON.stringify(to)})`), 'display the committed PDF revision before the next gesture');
+    if(context.coreNative && tag==='image-paper'){
+      await until(()=>evaluate('document.querySelectorAll(".pdf-image-transform-handle").length===8'),'select the underlying image only after leaving white text');
+      assert.deepEqual((await native()).images[0].transform,before.images[0].transform);
+      assert.equal((await status()).cursor,cursor+1);
+      await shot('pdf-L041-text-to-image');
+    }
     if (context.coreNative) {
       for (const [action,expected,count] of [['撤销',from,cursor],['重做',to,cursor+1]]) {
         await hit(action+tag,'.office-quick-actions button[aria-label="'+action+'"]:enabled');

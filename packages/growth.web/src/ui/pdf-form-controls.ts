@@ -32,12 +32,12 @@ function pdfDate(value: string, format: string): string {
   return format==='mm/dd/yyyy' ? `${month}/${day}/${year}` : `${Number(month)}/${Number(day)}/${year}`;
 }
 
-function limitText(control: TextControl, limit: number): void {
+function limitText(control: TextControl, limit: number, overflow:()=>void): void {
   control.dataset.maxLength = String(limit);
   let last = control.value;
   function restore() {
     if ([...control.value].length <= limit || [...control.value].length < [...last].length) last = control.value;
-    else control.value = last;
+    else { control.value = last;queueMicrotask(overflow) }
   }
   control.addEventListener('beforeinput', event => {
     const edit = event as InputEvent;
@@ -49,6 +49,7 @@ function limitText(control: TextControl, limit: number): void {
     const inserted = [...edit.data];
     if (inserted.length <= available) return;
     edit.preventDefault();
+    queueMicrotask(overflow);
     if (available > 0) {
       control.setRangeText(inserted.slice(0, available).join(''), start, end, 'end');
       control.dispatchEvent(new Event('input', { bubbles: true }));
@@ -127,6 +128,9 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   function issueFor(next: FormValue): string {
     if (control.validity.badInput || dateFormat && typeof next === 'string' && next && !isoDate(next,dateFormat)) {
       return local('请输入有效日期 · ', 'Enter a valid date · ') + dateFormat;
+    }
+    if(typeof next==='string' && item.type==='Tx' && typeof item.maxLength==='number' && [...next].length>item.maxLength) {
+      return local('第 '+(item.maxLength+1)+' 个字符起超出上限 ','Character '+(item.maxLength+1)+' exceeds the limit of ')+item.maxLength;
     }
     if (flags & 2 && (next === null || next.length === 0 || item.type === 'Btn' && next === 'Off')) {
       return local('此字段必填', 'This field is required');
@@ -222,7 +226,12 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
       open(event.key==='ArrowDown' ? 1 : event.key==='ArrowUp' ? -1 : 0);
     });
   }
-  if (item.type === 'Tx' && !dateInput && typeof item.maxLength === 'number' && !(control instanceof HTMLSelectElement)) limitText(control, item.maxLength);
+  if (item.type === 'Tx' && !dateInput && typeof item.maxLength === 'number' && !(control instanceof HTMLSelectElement)) limitText(control,item.maxLength,()=>{
+    issue.hidden=false;
+    issue.setAttribute('role','status');
+    issue.textContent=local('最多 '+item.maxLength+' 个字符，从第 '+(Number(item.maxLength)+1)+' 个起未输入。',
+      'Limit '+item.maxLength+'. Characters from '+(Number(item.maxLength)+1)+' were not entered.');
+  });
   control.addEventListener('compositionstart', () => {
     if (widget) composition = Promise.withResolvers<void>();
   });

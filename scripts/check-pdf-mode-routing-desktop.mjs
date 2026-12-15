@@ -334,6 +334,10 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   const nativeSource=async()=>(await revision()).pages[0].textItems.map(item=>item.text).join(' ');
   const annotationSource=async()=>(await revision()).pages[0].annotations;
   const fieldValue=async()=>(await revision()).formFields.find(item=>item.name==='overlap').value;
+  const history=async(label,index)=>{
+    await hit('history of a confirmed draft '+label,'.office-quick-actions button[aria-label="'+label+'"]:enabled');
+    await until(async()=>await cursor()===index && await evaluate(ui(page(1)+' .pdf-surface')+'?.dataset.pdfRevision==="'+(await revision()).astRevision.revision+'"'),'redraw draft history '+index);
+  };
   const expectedField='Field confirmed on mode exit';
   const colliding='Native draft confirmed';
   const expectedText='Paid in full';
@@ -394,6 +398,8 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   await mode('编辑','只读');
   await view('fill');
   await until(()=>evaluate(`${ui(field)}?.value===${JSON.stringify(expectedField)}`),'restore the actual field with its committed value');
+  await history('撤销',0);assert.equal(await fieldValue(),'Original');
+  await history('重做',1);assert.equal(await fieldValue(),expectedField);
   await hit('select the native text tool',tab('编辑'));
   await view('content');
   await editNative();
@@ -426,6 +432,8 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   await until(()=>evaluate('!'+ui(edit)+ ' && !'+ui('.pdf-text-block-transform')),'remove native text input and stale handles in the annotation tool');
   assert.equal(await cursor(),2);
 
+  await history('撤销',1);assert.ok((await nativeSource()).includes('Same place'));
+  await history('重做',2);assert.ok((await nativeSource()).includes(expectedText));
   await hit('return to native text before leaving via the footer',tab('编辑'));
   await view('content');
   await editNative();
@@ -438,7 +446,17 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   await hit('open annotation tools on the same page',tab('批注'));
   await view('annotation');
 
+  await history('撤销',2);assert.ok((await nativeSource()).includes(expectedText));
+  await history('重做',3);assert.ok((await nativeSource()).includes(finalText));
   const oldAnnotations=(await annotationSource()).map(item=>item.id);
+  await hit('arm shape placement before switching tab',command('在页上添加批注'));
+  await hit('begin box placement','[role=menuitemradio][aria-label="矩形标注"]');
+  await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="annotation-area"'),'drawing tool ready');
+  await mouseClick(tab('编辑'));await view('content');
+  assert.ok(await evaluate('!document.querySelector("[data-pdf-drawing],.pdf-annotation-sketch")'));
+  assert.equal(await cursor(),3);
+  assert.deepEqual((await annotationSource()).map(item=>item.id),oldAnnotations);
+  await mouseClick(tab('批注'));await view('annotation');
   const untilRelease=await sketchArea('矩形标注');
   await shot('pdf-pending-shape-before-mode-exit');
   await mode('只读','编辑');
@@ -460,6 +478,8 @@ export async function checkPdfModeDraftsDesktop({activeDocument,call,evaluate,hi
   assert.equal(await cursor(),4);
   assert.deepEqual(await originalAnchor(),anchor);
   await mode('编辑','只读');
+  await history('撤销',3);assert.deepEqual((await annotationSource()).map(item=>item.id),oldAnnotations);
+  await history('重做',4);assert.ok((await annotationSource()).some(item=>item.contents===expectedAnnotation));
   await saveDocument();
   if(savedChecklistSamples) copyFileSync(join(project,fixture),join(savedChecklistSamples,'pdf-drafts-mode-exit-reopened.pdf'));
   await reopenSavedOffice(fixture,canvas(1));
@@ -569,6 +589,10 @@ export async function checkPdfClipboardRoutingDesktop({activeDocument,call,evalu
     await hit('undo the annotation paste and creation as a single edit','.office-quick-actions button[aria-label="撤销"]:enabled');
     await until(async()=> !(await comments()).some(item=>item.contents==='witness witness'),'remove only the authored annotation');
     assert.equal(await fieldValue(),'OrigOrig');
+    await hit('undo field input in isolation','.office-quick-actions button[aria-label="撤销"]:enabled');
+    await until(async()=>await cursor()===0 && await fieldValue()==='Original','restore only the underlying field');
+    await hit('redo field input in isolation','.office-quick-actions button[aria-label="重做"]:enabled');
+    await until(async()=>await cursor()===1 && await fieldValue()==='OrigOrig','reapply the one field write');
     await hit('redo the annotation from its native contents','.office-quick-actions button[aria-label="重做"]:enabled');
     await until(async()=> (await comments()).some(item=>item.contents==='witness witness'),'restore the annotation and its text');
     await saveDocument();
@@ -576,6 +600,9 @@ export async function checkPdfClipboardRoutingDesktop({activeDocument,call,evalu
     await reopenSavedOffice(fixture,canvas(1));
     assert.equal(await fieldValue(),'OrigOrig');
     assert.ok((await comments()).some(item=>item.contents==='witness witness'));
+    const reopened=(await api()).pages[0];
+    assert.ok(reopened.textItems.some(item=>item.text==='Same place'));
+    assert.ok(reopened.annotations.some(item=>item.subtype==='Link' && item.contents==='To the second page'));
     await shot('pdf-clipboard-widget-and-annotation-reopened');
   } finally {
     clipboard.stdin.end('stop\n');
@@ -677,6 +704,43 @@ export async function checkPdfModeHoverDesktop({activeDocument,call,evaluate,hit
   assert.equal(await cursor(fillPoint),'text');
   assert.deepEqual(await readSelection(),original);
   await shot('pdf-real-hover-widget-ready-for-input');
+  const u=94/510,v=1-235/380;
+  for(const [degrees,x,y] of [[90,1-v,u],[180,1-u,1-v],[270,v,1-u],[0,u,v]]){
+    await hit('go to view commands',tab('开始'));
+    await hit('rotate the actual viewport',command('顺时针旋转视图'));
+    await until(()=>evaluate(ui(page(1)+' .pdf-surface')+'?.style.transform.includes("rotate('+degrees+'deg)")'),'set '+degrees+' degrees');
+    await hit('fit paper',command('适应整页'));
+    for(const [name,kind,mode] of [['批注','annotation','annotation'],['填写并签名','field','form']]){
+      await hit('switch to '+name,tab(name));
+      if(mode==='form')await hit('choose field design',command('设计字段'));
+      await tool(mode);
+      await evaluate(ui(page(1))+'.scrollIntoView({block:"center",inline:"center"})');
+      const pt=await point(x,y).catch(async e=>{
+        console.log('overlap witness',degrees,mode,await evaluate(`(()=>{const p=${ui(page(1))},r=p?.getBoundingClientRect();return [r?.toJSON(),r&&document.elementFromPoint(r.x+${x}*r.width,r.y+${y}*r.height)?.outerHTML.slice(0,128)]})()`));
+        await shot('pdf-L033-diagnostic');throw e;
+      });
+      await move({x:pt.x-2,y:pt.y});
+      await move(pt);await displayed(kind);
+      assert.equal(await cursor(pt),'pointer');
+      assert.equal(await evaluate('getComputedStyle('+ui(outline)+').pointerEvents'),'none');
+    }
+    await hit('switch to fill at '+degrees+' degrees',command('填写字段'));
+    await tool('fill');
+    const pt=await point(x,y);await move(pt);
+    const field=widget(1,'Overlapping text field');
+    const next=widget(2,'Second page field');
+    await until(()=>evaluate(ui(field)+'?.matches(":hover")'),'point inside the real rotated text field');
+    assert.equal(await cursor(pt),'text');
+    for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',{type,...pt,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+    await until(()=>evaluate('document.activeElement==='+ui(field)),'pointer to first widget');
+    const tabStep=async(back,to)=>{
+      for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9,modifiers:back?8:0});
+      await until(()=>evaluate('document.activeElement==='+ui(to)),'move keyboard focus between overlapping fields');
+    };
+    await tabStep(false,next);await tabStep(true,field);
+    assert.equal((await readSelection()).cursor,0);
+    await shot('pdf-L033-widget-'+degrees);
+  }
 }
 
 export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openOffice,resize,shot,toggleMax,ui,until}) {
@@ -716,7 +780,7 @@ export async function checkPdfCompactDockDesktop({call,evaluate,mouseClick,openO
     if (to) await call('Input.dispatchMouseEvent',{type:'mouseMoved',...to,button:'left',buttons:1});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...(to??from),button:'left',clickCount:1});
   }
-  await resize(1280,960);
+  await resize(1280,900);
   await openOffice(fixture,canvas(1));
   await toggleMax(false);
   const [start,end]=await until(()=>evaluate(`(() => {
