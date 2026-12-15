@@ -440,13 +440,21 @@ export class Sessions {
     }
     return ready;
   }
-  observe(request: string) {
-    const { receipt, session, turn } = this.status(request);
+  observe(request: string, goalId?: string) {
+    const original = this.status(request);
+    const { session } = original;
+    const goal = goalId && session.goal?.id === goalId ? session.goal : undefined;
+    // An active goal may be between turns, including during an independent check.
+    // Follow the same goal only, even if it gets cleared or replaced by another client.
+    const latest = goal && session.turns.findLast(item => item.goalId === goal.id);
+    const next = goal?.pendingRequestId ?? (latest ? turnRequestId(latest) : undefined);
+    const { receipt, turn } = next && next !== request ? this.status(next) : original;
     const tools = turn ? toolsIn(turn) : [];
     const call = tools.find(tool => tool.state === 'running' || tool.state === 'permission')
       ?? tools.find(tool => tool.state === 'pending');
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
-      diagnostic: this.recentDiagnostic(request),
+      ...(goalId ? { goal: goal ?? null } : {}),
+      diagnostic: this.recentDiagnostic(receipt.requestId),
       blocked: current(session)?.status === 'waiting' };
   }
   progress(request: string) {
@@ -666,6 +674,8 @@ export class Sessions {
       turn.model = model;
       if (selection) live.model = selection;
       turn.status = 'running';
+      delete turn.failureCode;
+      delete turn.interruptedText;
       turn.retryRequestId = requestId;
       turn.executionEntry = entryName(args.clientEntry) ?? turnEntry(turn);
       if (live.goal && live.goal.id === turn.goalId && (live.goal.blockedTurnId === turn.id ||
@@ -1055,9 +1065,14 @@ export class Sessions {
         if (!session || !turn) return;
         if (turn.status === 'stopping') this.finalizeStop(id, turn.id);
         else {
-          this.change(id, turn.id, (next, live, active) => this.finish(next, live, active, 'failed'));
-          this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
           const code = error instanceof DiagnosticError ? error.code : 'round-failed';
+          this.change(id, turn.id, (next, live, active) => {
+            // Retain only known categories. Raw provider messages belong to live diagnostics.
+            if (code === 'model-configuration' || code === 'model-network' || code === 'model-timeout'
+              || code === 'model-rate-limit' || code === 'model-http' || code === 'system-prompt') active.failureCode = code;
+            this.finish(next, live, active, 'failed');
+          });
+          this.diagnostics.clear(this.diagnosticScope(session, turn), 'model-retrying');
           this.notify(session, turn, { level: 'error', code, message: diagnosticMessage(error),
             action: code === 'model-configuration' ? 'configure-model'
               : turn.stage === 'model' ? 'retry-generation' : undefined });
@@ -1132,7 +1147,12 @@ export class Sessions {
       onReasoning: reasoning => {
         if (!signal.aborted) { stream.reasoning = reasoning; this.emit() }
       },
-    }, () => this.notify(session, turn, { code: 'model-retrying', message: '模型请求中断，正在重试。', level: 'info', untilCleared: true }),
+    }, (code, delayMs) => {
+      const reason = code === 'model-rate-limit' ? '模型服务限流' : code === 'model-timeout' ? '模型响应超时'
+        : code === 'model-network' ? '模型连接中断' : '模型请求中断';
+      const wait = delayMs && delayMs >= 1000 ? '（等待 ' + Math.ceil(delayMs / 1000) + ' 秒）' : '';
+      this.notify(session, turn, { code: 'model-retrying', message: reason + '，正在重试' + wait + '。', level: 'info', untilCleared: true });
+    },
     attempt => this.recordUsage(session.id, turn.id, attempt));
     signal.throwIfAborted();
     if (!reply.text && !reply.content?.length && !reply.calls.length) throw new Error('模型未返回文本、媒体或工具调用');
@@ -1295,6 +1315,9 @@ export class Sessions {
 
   private finish(next: State, session: Session, turn: Turn, state: 'complete' | 'failed' | 'stopped'): void {
     const output = this.streams.get(session.id);
+    if (state === 'stopped' && turn.stage === 'model' && output?.turnId === turn.id && output.text) {
+      turn.interruptedText = output.text;
+    }
     if (state === 'stopped' && turn.stage === 'model' && output?.turnId === turn.id && output.reasoning?.trim()) {
       turn.steps.push({ kind: 'assistant', text: '', reasoning: output.reasoning, tools: [] });
     }
@@ -1598,7 +1621,7 @@ export const sessionOperations = {
   'message.send': (owner, args, signal) => owner.submit(args, undefined, false, undefined, signal),
   'message.retry': (owner, args, signal) => owner.retry(args, signal),
   'message.progress': (owner, args) => owner.progress(string(args.id, '请求 ID')),
-  'message.observe': (owner, args) => owner.observe(string(args.id, '请求 ID')),
+  'message.observe': (owner, args) => owner.observe(string(args.id, '请求 ID'), optionalString(args.goalId, '目标 ID')),
   'message.receipt': (owner, args) => owner.receipt(string(args.requestId, '请求 ID'), args.optional === true),
   'message.wait': async (owner, args, signal) => {
     const id = string(args.requestId, '请求 ID');

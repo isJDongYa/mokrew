@@ -1,7 +1,7 @@
 import type { Input, MediaBlock, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
-import { confirmSubmission, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -354,7 +354,12 @@ function renderReply(app: Workbench, text: string): RenderedMarkdown {
 function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
   resume?: HTMLButtonElement): HTMLElement | undefined {
   const copyable = ['complete', 'failed', 'stopped'].includes(turn.status)
-    && turn.steps.some(step => step.kind === 'assistant' && (step.text.trim() || step.content?.length || step.tools.length));
+    && (turn.interruptedText?.trim() || turn.steps.some(step => step.kind === 'assistant'
+      && (step.text.trim() || step.content?.length || step.tools.length)));
+  const outcome = turnOutcomeLabel(turn);
+  if (outcome && !diagnostics.some(item => item.level === 'error')) {
+    diagnostics = [{ level: turn.status === 'failed' ? 'error' : 'warning', message: app.tr(outcome) }, ...diagnostics];
+  }
   if (!copyable && !resume && !diagnostics.length) return undefined;
 
   function copy(markdown: boolean): void {
@@ -374,6 +379,7 @@ function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: 
       });
       if (tools.length) parts.push(tools.join('\n'));
     }
+    if (turn.interruptedText) parts.push(markdown ? turn.interruptedText.trim() : markdownPlainText(turn.interruptedText));
     app.act(() => navigator.clipboard.writeText(parts.filter(Boolean).join('\n\n')));
   }
 
@@ -659,6 +665,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           && (stream.media.type !== 'image' || !turn.receivedMedia?.length || stream.media.phase === 'generating')) {
           rows.push(mediaStatus(app, stream.media));
         }
+        if (turn.interruptedText) reply('interrupted', turn.interruptedText, false);
         const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {

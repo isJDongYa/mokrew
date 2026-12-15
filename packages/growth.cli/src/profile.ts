@@ -20,7 +20,7 @@ export interface Choice {
 
 interface Submission {
   requestId: string;
-  draftVersion: number;
+  draftVersion: number | string;
   focusVersion?: string;
 }
 
@@ -96,7 +96,7 @@ export class Profile {
     });
   }
 
-  begin(tree: string, page: string, version: number, requestId: string | undefined, focus: Focus | undefined) {
+  begin(tree: string, page: string, version: number | string, requestId: string | undefined, focus: Focus | undefined) {
     return this.update(tree, next => {
       if (next.focus?.version !== focus?.version) throw new Error('当前工作区或会话已切换，请重试');
       const previous = next.submissions[page];

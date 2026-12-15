@@ -57,6 +57,10 @@ export class Drafts {
     return this.store.write(next => {
       const entries = next.workbench ??= [];
       const index = entries.findIndex(item => item.key === key);
+      if (kind === 'composer' && data.composerRevision !== undefined && data.composerRevision !== (entries[index]?.revision ?? 0)) {
+        if (index !== -1 && JSON.stringify(entries[index]!.value) === JSON.stringify(data.value)) return entries[index]!;
+        throw new Error('其他窗口已修改草稿，已保留本地内容，请核对后再发送');
+      }
       if (localFile && data.editorRevision !== undefined && data.editorRevision !== (entries[index]?.revision ?? 0)) {
         if (!data.value || !Object.hasOwn(record(data.value), 'draft')) return null;
         throw new Error('文件草稿已经在另一个窗口修改，请先保存当前修改或重新打开文件');

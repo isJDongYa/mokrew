@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import type { PathListing } from '@mokrew/contracts/paths';
@@ -7,10 +7,13 @@ import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { checkingGoal, named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
 import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
-import { thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
-import { confirmSubmission } from '@mokrew/workbench/session-ui';
+import { say, thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
+import { connectionInterrupted } from '@mokrew/tree/transport';
+import { confirmSubmission, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { describeTool } from '@mokrew/workbench/tool-ui';
+import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import { Context } from './context.js';
-import { activeTurn, approvalTarget, pendingApprovals, progressLabels, replyText, sessionStatus, waitForReply } from './conversation.js';
+import { activeTurn, approvalTarget, pendingApprovals, progressLabels, readProgress, replyText, sessionStatus, turnOutcome, waitForReply } from './conversation.js';
 import type { RequestState, Result } from './conversation.js';
 import { selectNumber } from './profile.js';
 
@@ -137,7 +140,8 @@ function parsePermission(text: string): PermissionMode {
 }
 
 async function sessionContent(context: Context, input: Input) {
-  const { turns } = context.needSession();
+  const session = context.needSession();
+  const { turns } = session;
   const page = requirePage(context);
   const key = 'turns:' + page;
   if (!turns.length) {
@@ -155,6 +159,18 @@ async function sessionContent(context: Context, input: Input) {
       return turn;
     }) : [recent];
   const content = selected.map(turn => ({
+    tools: turn.steps.flatMap(step => step.kind !== 'assistant' ? [] : step.tools.map(tool => {
+      const { title, target, statusText } = describeTool(context.snapshot, session, tool, (key, args) => say('zh-CN', key, args));
+      const result = tool.result;
+      const code = result?.summary?.code ?? (result?.value as { code?: number } | undefined)?.code;
+      return { id: tool.id, name: tool.name, title, target: diagnosticMessage(target).replace(/(https?:\/\/)[^/\s@]+@/giu, '$1••••@'),
+        state: tool.state, statusText, ok: result?.ok, failure: result?.failure, uncertainty: tool.uncertainty,
+        exitCode: typeof code === 'number' ? code : undefined, detailResource: result?.detailResource,
+        outputFiles: result?.outputFiles?.map(({ name, resource, bytes }) => ({ name, resource, bytes })),
+        output: input.flags.has('tools') && result?.text ? diagnosticMessage(result.text) : undefined };
+    })),
+    outcome: turnOutcome(turn),
+    interruptedText: turn.interruptedText,
     id: turn.id, number: turns.indexOf(turn) + 1, state: turn.status, input: turn.input.text, references: turn.input.references,
     supplements: turn.steps.flatMap(step => step.kind === 'supplement'
       ? [{ input: step.input.text, references: step.input.references }] : []),
@@ -167,6 +183,14 @@ async function sessionContent(context: Context, input: Input) {
     for (const supplement of entry.supplements) {
       details.push('补充请求', supplement.input, ...supplement.references.map(ref => '引用  ' + referenceDescription(ref)));
     }
+    for (const [index, tool] of entry.tools.entries()) {
+      details.push([String(index + 1) + '. ' + tool.title, tool.target, tool.statusText].filter(Boolean).join(' · '));
+      if (tool.output) details.push(tool.output);
+      if (tool.detailResource) details.push('详细结果  ' + tool.detailResource);
+      for (const file of tool.outputFiles ?? []) details.push('输出文件  ' + file.name + ' · ' + file.resource);
+    }
+    if (entry.interruptedText) details.push('已停止的部分回复', entry.interruptedText);
+    if (entry.outcome) details.push(entry.outcome);
     if (entry.reply) details.push('回复', entry.reply);
     if (entry.usage?.total !== undefined) details.push('已知本轮用量  ' + entry.usage.total);
     const missing = entry.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
@@ -189,6 +213,19 @@ function requireObservation(context: Context) {
   if (!context.snapshot.available.actions.includes('message.observe')) throw new Error('运行端需要更新才能使用当前的 CLI 发送和等待');
 }
 
+async function submitOnce(context: Context, requestId: string, send: (signal: AbortSignal) => Promise<Receipt>): Promise<Receipt> {
+  try {
+    return await confirmSubmission(send, async signal => {
+      const result = await readProgress(s =>
+        context.client.call<RequestState | null>('message.receipt', { requestId, optional: true }, s), signal);
+      return result?.receipt;
+    }, { signal: context.signal });
+  } catch (error) {
+    if (!connectionInterrupted(error) || context.signal.aborted) throw error;
+    throw new Error('发送未确认，消息可能已送达。恢复连接后请先运行 mokrew session status 或 mokrew session content 核对，请勿重复提交。');
+  }
+}
+
 async function send(context: Context, input: Input) {
   requireObservation(context);
   const draft = await context.draft();
@@ -201,11 +238,10 @@ async function send(context: Context, input: Input) {
   const id = context.profile.begin(tree, page, draft.version, draft.submission?.requestId ?? draft.pendingRequestId, context.state.focus);
   let receipt: Receipt;
   try {
-    receipt = await confirmSubmission(signal => context.client.call<Receipt>('draft.submit', {
+    receipt = await submitOnce(context, id, signal => context.client.call<Receipt>('draft.submit', {
       ...context.draftTarget(), version: draft.version, requestId: id, model: selection,
       permissionMode: context.session ? undefined : context.permission(), language: 'zh-CN',
-    }, signal), async signal => (await context.client.call<RequestState | null>('message.receipt',
-      { requestId: id, optional: true }, signal))?.receipt, { signal: context.signal });
+    }, signal));
   } catch (error) {
     if (context.signal.aborted) return { data: { requestId: id, state: 'detached' } };
     throw error;
@@ -324,11 +360,20 @@ export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
   command('login', '', '在官网授权登录墨伴账号', noArgs, undefined, [option('no-browser', '打印网址和短码，手动打开网页')]),
   command('logout', '', '退出本机运行端的墨伴账号'),
-  command('goal set', '<目标>', '在当前会话设定目标并开始执行', [1, many], async (context, input) => {
-    const session = context.needSession();
+  command('goal set', '<目标>', '在当前会话设定目标，或从首页创建会话并执行', [1, many], async (context, input) => {
+    const workspace = context.needWorkspace();
+    const page = requirePage(context);
+    const tree = context.snapshot.tree;
     const objective = input.positional.join(' ');
-    const accepted = await context.call<Receipt>('goal.set', { session: session.id, text: objective,
-      model: context.modelContext().selection, requestId: randomUUID() });
+    const { selection } = context.modelContext();
+    if (!selection) throw new Error('请先连接提供商并选择模型');
+    const version = createHash('sha256').update(objective).digest('hex');
+    const requestId = context.profile.begin(tree, page, version, undefined, context.state.focus);
+    const accepted = await submitOnce(context, requestId, signal => context.client.call<Receipt>('goal.set', {
+      session: context.session?.id, workspace: workspace.id, text: objective, model: selection, requestId,
+      permissionMode: context.session ? undefined : context.permission(), language: 'zh-CN',
+    }, signal));
+    context.profile.accept(tree, workspace, page, accepted, !context.session);
     return show(accepted, '已提交目标  ' + objective);
   }),
   command('goal edit', '<目标>', '编辑当前会话的已有目标', [1, many], async (context, input) => {
@@ -453,32 +498,38 @@ export const commands = [
     const turns = context.needSession().turns.map(turn => ({ id: turn.id, state: turn.status, input: turnLabel(turn) }));
     return list(context.numbered(key, turns), turn => stateLabel(turn.state) + '  ' + turn.input, '当前会话还没有轮次');
   }),
-  command('session content', '[轮次…]', '显示最后一轮或指定轮次的完整请求和回复', [0, many], sessionContent),
+  command('session content', '[轮次…]', '显示最后一轮或指定轮次的请求、工具步骤和回复', [0, many], sessionContent,
+    [option('tools', '附带每步工具输出预览（最多 4096 字符）')]),
   command('session status', '', '查询当前会话是否运行及所在轮次', noArgs, context => {
     const status = sessionStatus(context.session);
     return show({ ...status, permission: context.permission() },
       stateLabel(status.state) + (status.turn ? ' · 第 ' + status.turn + ' 轮' : '') + (status.queued ? ' · 排队 ' + status.queued : ''));
   }),
-  command('session wait', '', '重新进入当前会话的实时等待', noArgs, async (context, input) => {
+  command('session wait', '', '等待当前轮次，目标执行中则跟随检查与自动续跑直到结束或需要处理', noArgs, async (context, input) => {
     const session = context.needSession();
     const active = activeTurn(session);
-    const requestId = (active ? turnRequestId(active) : undefined) ?? session.replacement?.input.requestId ?? session.queue[0]?.requestId;
+    const goal = session.goal?.status === 'active' ? session.goal : undefined;
+    const latest = goal && session.turns.findLast(turn => turn.goalId === goal.id);
+    const requestId = goal?.pendingRequestId ?? (active ? turnRequestId(active) : undefined)
+      ?? session.replacement?.input.requestId ?? session.queue[0]?.requestId ?? (latest && turnRequestId(latest));
     if (!requestId) return { data: sessionStatus(session), notice: '当前会话没有运行中的轮次，可用 mokrew session content 查看内容' };
     requireObservation(context);
-    const { receipt } = await context.call<RequestState>('message.receipt', { requestId });
-    return waitForReply(context.client, receipt, input.json, context.signal);
+    return waitForReply(context.client, { sessionId: session.id, requestId, state: active ? 'active' : 'queued' },
+      input.json, context.signal, goal?.id);
   }),
   command('session retry', '', '从当前会话最后一个失败的模型步骤继续生成', noArgs, async (context, input) => {
     requireObservation(context);
     const session = context.needSession();
     const turn = resumableTurn(session);
-    if (!turn) throw new Error('当前会话没有可继续生成的轮次');
+    if (!turn) {
+      const last = session.turns.at(-1);
+      if (last && turnOutcomeLabel(last) === 'turnUncertain') throw new Error('工具操作结果无法确认，已阻止重跑。请先检查文件和执行结果。');
+      throw new Error('当前会话没有可继续生成的轮次');
+    }
     const { selection } = context.modelContext();
     const requestId = randomUUID();
-    const receipt = await confirmSubmission(signal => context.client.call<Receipt>('message.retry',
-      { session: session.id, turnId: turn.id, requestId, model: selection }, signal), async signal =>
-      (await context.client.call<RequestState | null>('message.receipt', { requestId, optional: true }, signal))?.receipt,
-      { signal: context.signal });
+    const receipt = await submitOnce(context, requestId, signal => context.client.call<Receipt>('message.retry',
+      { session: session.id, turnId: turn.id, requestId, model: selection }, signal));
     return waitForReply(context.client, receipt, input.json, context.signal);
   }),
   command('session stop', '', '停止当前会话的活动轮次', noArgs, async context => {

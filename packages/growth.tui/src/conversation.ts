@@ -2,7 +2,7 @@ import { describeTool, isTerminalRun } from '@mokrew/workbench/tool-ui';
 import { obj, str } from '@mokrew/contracts/json-values';
 import type { Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
-import { goalCheckLabel } from '@mokrew/workbench/session-ui';
+import { goalCheckLabel, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import type { TuiLineViewport, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Tone } from './view.js';
@@ -54,6 +54,7 @@ function sameInput(a: Input, b: Input): boolean {
 
 function sameTranscript(a: Turn, b: Turn): boolean {
   return a === b || a.id === b.id && a.status === b.status && sameInput(a.input, b.input)
+    && a.interruptedText === b.interruptedText && a.failureCode === b.failureCode
     && a.steps.length === b.steps.length && a.steps.every((step, index) => {
       const other = b.steps[index];
       return step === other || (step.kind === 'supplement' ? other?.kind === 'supplement' && sameInput(step.input, other.input)
@@ -156,7 +157,7 @@ export class ConversationBody {
     for (const input of turn.supplements) block(input.requestId, [{ text: tr('received'), tone: 'muted' }, ...this.request(input, width)], true);
     for (const input of turn.cancelledSupplements) block(input.requestId, this.request(input, width), true);
     const stream = snapshot.streams[session.id];
-    if (stream?.turnId === turn.id && turn.stage === 'model') {
+    if (stream?.turnId === turn.id && turn.stage === 'model' && !settled(turn)) {
       const index = String(turn.steps.length);
       thought(index, stream.reasoning);
       if (stream.text) block(turn.id + ':reply:' + index, this.prose(stream.text, width), true);
@@ -165,6 +166,9 @@ export class ConversationBody {
       && (turn.stage === 'model' && !(stream?.turnId === turn.id && stream.text) || turn.status === 'stopping')) {
       block(turn.id + ':progress', [progress(snapshot, session, turn, tr)], true);
     }
+    if (turn.interruptedText) block(turn.id + ':interrupted', this.prose(turn.interruptedText, width), true);
+    const outcome = turnOutcomeLabel(turn);
+    if (outcome) block(turn.id + ':outcome', [{ text: tr(outcome), tone: turn.status === 'failed' ? 'danger' : 'muted' }]);
     const check = turn.goalCheck;
     if (check) {
       const id = turn.id + ':goal-check';

@@ -10,13 +10,64 @@ import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.mode
 import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dist/diagnostics.js';
 import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dist/model-providers.js';
 import { composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, SessionDiagnosticView, submittingDraft } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
-import { archivedSessionTreeRows, changeLayout, extent, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
+import { archivedSessionTreeRows, changeLayout, extent, followEvents, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
 
 const budgetEndpoint = { url: 'http://localhost/v1', protocol: 'openai-chat' };
 const contextTarget = model => ({ model, budget: output => requestBudget(budgetEndpoint, model, undefined, output) });
 const fixtureSystemPrompt = session => session.systemPrompt + '\n\n运行端说明';
+
+test('a lost snapshot after an event is retried without requiring another event', { timeout: 4000 }, async () => {
+  const controller = new AbortController();
+  const initial = { tree: 'test', boot: 'one', sequence: 1 };
+  const update = { ...initial, sequence: 2 };
+  let current;
+  let reads = 0;
+  let disconnects = 0;
+  let subscriptions = 0;
+  await followEvents({
+    signal: controller.signal, current: () => current,
+    async refresh() {
+      reads++;
+      if (reads === 2) throw new Error('lost snapshot');
+      current = reads === 1 ? initial : update;
+    },
+    async subscribe(changed, signal) {
+      subscriptions++;
+      if (subscriptions === 2) { controller.abort(); return }
+      changed(initial);
+      changed(update);
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    },
+    disconnected() { disconnects++ },
+  });
+  assert.equal(current, update);
+  assert.deepEqual([reads, disconnects, subscriptions], [3, 1, 2]);
+});
+
+test('a new event during snapshot loading is coalesced without losing the newest revision', { timeout: 2000 }, async () => {
+  const controller = new AbortController();
+  const cursor = sequence => ({ tree: 'test', boot: 'one', sequence });
+  let reads = 0;
+  let changed;
+  await followEvents({
+    signal: controller.signal, current: () => cursor(reads),
+    async refresh() {
+      reads++;
+      if (reads === 2) { changed(cursor(3)); changed(cursor(3)) }
+      if (reads === 3) controller.abort();
+    },
+    async subscribe(onChange, signal) {
+      changed = onChange;
+      changed(cursor(1));
+      changed(cursor(2));
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+    },
+    disconnected() { assert.fail('no disconnection was expected') },
+  });
+  assert.equal(reads, 3);
+});
 
 test('an empty goal input cannot stop a running turn and a pending goal has its own status', () => {
   const session = { activeTurnId: 'busy', turns: [{ id: 'busy', status: 'running' }] };

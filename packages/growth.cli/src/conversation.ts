@@ -1,9 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ApprovalTarget, Receipt, Session, ToolAuthorization, Turn } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, Receipt, Session, SessionGoal, ToolAuthorization, Turn } from '@mokrew/contracts/schema';
 import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
-import type { Client } from '@mokrew/tree/transport';
+import { turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { say } from '@mokrew/workbench/workbench-ui';
+import { connectionInterrupted, type Client } from '@mokrew/tree/transport';
 
 export interface Result {
   data: unknown;
@@ -25,6 +27,12 @@ interface Progress {
   toolName?: string;
   blocked?: boolean;
   diagnostic?: LiveDiagnostic;
+  goal?: SessionGoal | null;
+}
+
+export function turnOutcome(turn?: Turn) {
+  const key = turn && turnOutcomeLabel(turn);
+  return key && say('zh-CN', key);
 }
 
 export function activeTurn(session?: Session) {
@@ -34,10 +42,11 @@ export function activeTurn(session?: Session) {
 export function sessionStatus(session?: Session) {
   const active = activeTurn(session);
   const latest = active ?? session?.turns.at(-1);
+  const goalActive = session?.goal?.status === 'active';
   return {
     state: !session ? 'home' : checkingGoal(session) ? 'checking-goal'
-      : active?.status ?? (session.queue.length || session.replacement ? 'queued' : latest?.status ?? 'idle'),
-    running: Boolean(active || session?.queue.length || session?.replacement || checkingGoal(session)),
+      : active?.status ?? (session.queue.length || session.replacement ? 'queued' : goalActive ? 'running' : latest?.status ?? 'idle'),
+    running: Boolean(active || session?.queue.length || session?.replacement || goalActive),
     turn: session && latest ? session.turns.indexOf(latest) + 1 : null,
     turnId: latest?.id ?? null,
     queued: (session?.queue.length ?? 0) + Number(Boolean(session?.replacement)),
@@ -82,6 +91,7 @@ export function safeTerminal(text: string): string {
 }
 
 function progressLine(update: Progress) {
+  if (update.goal?.checkingTurnId) return '正在检查目标';
   if (update.diagnostic?.code === 'model-retrying') return update.diagnostic.message;
   if (update.status === 'stopping') return '正在停止';
   if (update.receipt.state === 'queued') return '排队中';
@@ -129,24 +139,57 @@ function liveDisplay(controller: AbortController, json: boolean) {
   };
 }
 
-export async function waitForReply(client: Client, receipt: Receipt, json: boolean, interrupted: AbortSignal): Promise<Result> {
+// Retry observation only. The original submission may already have caused side effects.
+export async function readProgress<T>(read: (signal: AbortSignal) => Promise<T>, signal: AbortSignal,
+  reconnecting?: () => void): Promise<T> {
+  const until = Date.now() + 30_000;
+  let backoff = 250;
+  for (;;) {
+    signal.throwIfAborted();
+    const remaining = Math.max(1, until - Date.now());
+    try { return await read(AbortSignal.any([signal, AbortSignal.timeout(Math.min(sendConfirmationMs, remaining))])) }
+    catch (error) {
+      if (signal.aborted || !connectionInterrupted(error) || Date.now() + backoff >= until) throw error;
+      reconnecting?.();
+      await delay(backoff, undefined, { signal });
+      backoff = Math.min(backoff * 2, 2000);
+    }
+  }
+}
+
+export async function waitForReply(client: Client, receipt: Receipt, json: boolean, interrupted: AbortSignal, goalId?: string): Promise<Result> {
   const detach = new AbortController();
   const signal = AbortSignal.any([interrupted, detach.signal]);
   const display = liveDisplay(detach, json);
-  const deadline = () => AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)]);
+  const read = <T>(action: string, args: Record<string, unknown>) =>
+    readProgress(s => client.call<T>(action, args, s), signal, () => display.show('运行端连接中断，正在重连'));
   try {
     display.show(receipt.state === 'queued' ? '排队中' : '正在生成回复');
-    const args = { id: receipt.requestId };
+    const args = { id: receipt.requestId, goalId };
     for (;;) {
-      const progress = await client.call<Progress>('message.observe', args, deadline());
-      const { state } = progress.receipt;
-      if (state === 'complete' || state === 'failed' || state === 'cancelled' || state === 'applied') {
-        const result = await client.call<RequestState>('message.receipt', { requestId: receipt.requestId }, deadline());
+      const progress = await read<Progress>('message.observe', args);
+      const { state, requestId } = progress.receipt;
+      if (goalId) {
+        const goal = progress.goal;
+        if (!goal) return { data: { ...progress.receipt, state: 'detached' }, exit: 1,
+          notice: goal === null ? '原目标已清除或被替换' : '请更新运行端以等待目标完成' };
+        if (goal.status !== 'active') {
+          const { turn } = await read<RequestState>('message.receipt', { requestId });
+          const reply = replyText(turn);
+          const label = { complete: '已完成', partial: '部分完成', paused: '已暂停', blocked: '已阻塞' }[goal.status];
+          return { data: { ...progress.receipt, state: goal.status, goal, reply, diagnostic: progress.diagnostic },
+            text: ['目标 · ' + label, goal.reason, progress.diagnostic?.message, reply].filter(Boolean).join('\n'),
+            exit: goal.status === 'complete' ? 0 : 1 };
+        }
+      }
+      if (!goalId && (state === 'complete' || state === 'failed' || state === 'cancelled' || state === 'applied')) {
+        const result = await read<RequestState>('message.receipt', { requestId });
         const reply = replyText(result.turn);
         const diagnostic = progress.diagnostic;
-        const detail = { ...result.receipt, reply, diagnostic };
-        if (state === 'failed') return { data: detail, notice: diagnostic?.message ?? '轮次失败', exit: 1 };
-        if (state === 'cancelled') return { data: detail, notice: '轮次已停止' };
+        const outcome = turnOutcome(result.turn);
+        const detail = { ...result.receipt, reply, diagnostic, outcome };
+        if (state === 'failed') return { data: detail, notice: diagnostic?.message ?? outcome ?? '轮次失败', exit: 1 };
+        if (state === 'cancelled') return { data: detail, notice: outcome ?? '轮次已停止' };
         return { data: detail, text: reply };
       }
       if (progress.status === 'waiting' || progress.blocked) {
@@ -158,7 +201,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
     }
   } catch (error) {
     if (!signal.aborted) return { data: { ...receipt, state: 'detached' },
-      notice: '已收到发送回执，但无法读取后续进度。可运行 mokrew session wait 继续等待。\n' + diagnosticMessage(error), exit: 1 };
+      notice: '已收到发送回执，但无法读取后续进度。可运行 mokrew session wait 继续等待，或用 mokrew session content 查看结果。\n' + diagnosticMessage(error), exit: 1 };
     return { data: { ...receipt, state: 'detached' } };
   } finally { display.close() }
 }

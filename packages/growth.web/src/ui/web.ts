@@ -10,13 +10,12 @@ import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXref
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
-import { extent, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
+import { extent, followEvents, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
 import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
   occupiedDocks, readWindowLayoutPresets, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
 import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayoutPreset } from '@mokrew/workbench/window-layout';
-import { eventReader, newerThan } from '@mokrew/contracts/entries';
-import type { EventCursor } from '@mokrew/contracts/entries';
+import { eventReader } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj } from '@mokrew/contracts/json-values';
 import { errorText } from '@mokrew/contracts/schema';
@@ -823,6 +822,7 @@ export class Workbench {
       this.syncFileObservation(true);
       void this.refresh().catch(() => undefined);
     };
+    window.addEventListener('online', reconcile, { signal: signal.signal });
     window.addEventListener('focus', reconcile, { signal: signal.signal });
     window.addEventListener('pageshow', reconcile, { signal: signal.signal });
     document.addEventListener('visibilitychange', reconcile, { signal: signal.signal });
@@ -834,28 +834,19 @@ export class Workbench {
     const renew = window.setInterval(() => this.syncFileObservation(true), 30_000);
     signal.signal.addEventListener('abort', () => window.clearInterval(renew), { once: true });
     this.scheduleFileObservation();
-    const follow = async (localControls = false) => {
-      let update: number | undefined;
-      let localCursor: EventCursor | undefined;
-      const refresh = () => localControls ? this.readLocalControls(signal.signal) : this.refresh();
-      while (!signal.signal.aborted) {
-        try {
-          await refresh();
-          const result = await fetch('/api/events', { headers: this.headers(localControls), signal: signal.signal });
+    const follow = (localControls = false) => {
+      return followEvents({
+        signal: signal.signal,
+        current: () => localControls ? undefined : this.state?.cursor,
+        refresh: () => localControls ? this.readLocalControls(signal.signal) : this.refresh(),
+        disconnected: () => {
+          if (!localControls) { this.offline = true; this.renderStatus() }
+        },
+        subscribe: async (changed, connection) => {
+          const result = await fetch('/api/events', { headers: this.headers(localControls), signal: connection });
           if (!result.ok || !result.body) throw new Error(this.tr('eventConnectionFailed'));
           const reader = result.body.getReader();
-          const consume = eventReader(cursor => {
-            const previous = localControls ? localCursor : this.state?.cursor;
-            if (previous && !newerThan(cursor, previous)) return;
-            if (localControls) localCursor = cursor;
-            if (update) return;
-            update = window.setTimeout(() => {
-              update = undefined;
-              if (!signal.signal.aborted) void refresh().catch(() => {
-                if (!localControls) { this.offline = true; this.renderStatus() }
-              });
-            }, 42);
-          });
+          const consume = eventReader(changed);
           try {
             for (;;) {
               const { done, value } = await reader.read();
@@ -863,13 +854,8 @@ export class Workbench {
               consume(value);
             }
           } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
-          if (!signal.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
-        } catch {
-          if (signal.signal.aborted) return;
-          if (!localControls) { this.offline = true; this.renderStatus() }
-        }
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
+        },
+      });
     };
     void follow();
     if (this.target) void follow(true);

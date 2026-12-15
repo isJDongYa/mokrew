@@ -25,7 +25,7 @@ export class Agent {
     readSession: () => Session, selection: ModelSelection, signal: AbortSignal,
     ready: (context: Awaited<ReturnType<ContextBuilder['build']>>) => void,
     output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'onMedia' | 'onImage' | 'budget'>,
-    onRetry?: () => void,
+    onRetry?: (code?: string, delayMs?: number) => void,
     onUsage?: (attempt: ModelUsageAttempt) => void,
   ) {
     let target: ReturnType<Models['prepareRequest']>;

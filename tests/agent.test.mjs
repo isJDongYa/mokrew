@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
 import { toolResultMime } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
+import { readProgress, waitForReply } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/conversation.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
@@ -19,6 +20,15 @@ const wait = () => AbortSignal.timeout(8000);
 const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-agent-workspace-'));
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
 test.after(() => rmSync(defaultWorkspace, { recursive: true, force: true }));
+
+async function runtimeLockPort() {
+  const reservation = createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const lockPort = String(reservation.address().port);
+  await new Promise(resolve => reservation.close(resolve));
+  return lockPort;
+}
 
 function makeCli(env) {
   const launcher = 'dist/tree/cli.js';
@@ -762,6 +772,7 @@ test('live generation failures stay out of history and a retry reuses the commit
   const failed = await runtime.dispatch('message.wait', { requestId: sent.requestId });
   assert.equal(failed.receipt.state, 'failed');
   assert.equal(failed.diagnostic.code, 'model-configuration');
+  assert.equal(failed.turn.failureCode, 'model-configuration');
   assert.match(failed.diagnostic.message, new RegExp(failure));
   assert.doesNotMatch(failed.diagnostic.message, /fake-key/u);
   assert.equal(failed.turn.steps[0].tools[0].result.ok, true);
@@ -784,6 +795,7 @@ test('live generation failures stay out of history and a retry reuses the commit
   const complete = await runtime.dispatch('message.wait', { requestId: resumed.requestId });
   assert.equal(complete.receipt.state, 'complete');
   assert.equal(complete.turn.id, failed.turn.id);
+  assert.equal(complete.turn.failureCode, undefined);
   assert.equal(complete.turn.steps.at(-1).text, 'Resumed from the saved tool result.');
   assert.equal(requests.length, 3);
   assert.deepEqual(requests[2].messages, requests[1].messages);
@@ -840,8 +852,40 @@ test('a transient provider failure retries once before output and a partial repl
   const partial = await send('partial stream');
   assert.equal(partial.receipt.state, 'failed');
   assert.equal(partial.diagnostic.code, 'model-network');
+  assert.equal(partial.turn.failureCode, 'model-network');
+  assert.equal(partial.turn.interruptedText, undefined);
   assert.equal(attempts.get('partial stream'), 1);
   assert.deepEqual(partial.turn.steps, []);
+});
+
+test('stopping a stream retains the visible partial reply outside the next model request', async t => {
+  const { runtime } = runtimeFixture(t);
+  const requests = [];
+  const fragment = 'Stopped before commit';
+  const url = await fakeProvider(t, body => {
+    requests.push(body);
+    if (requests.length > 1) return text('Fresh reply');
+    return response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write('data: ' + JSON.stringify(text(fragment)[0]) + '\n\n');
+    };
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Stop stream' });
+  const sent = await runtime.dispatch('message.send', { session: id, text: 'Start the first reply' });
+  const signal = wait();
+  while ((await runtime.dispatch('message.progress', { id: sent.requestId })).output?.text !== fragment) {
+    await delay(25, undefined, { signal });
+  }
+  await runtime.dispatch('session.stop', { id, turnId: sent.turnId });
+  const { turn } = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.interruptedText, fragment);
+  assert.deepEqual(turn.steps, []);
+  const next = await runtime.dispatch('message.send', { session: id, text: 'New request' });
+  await runtime.dispatch('message.wait', { requestId: next.requestId });
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(requests[1]), new RegExp(fragment));
 });
 
 test('a truncated DeepSeek step grows its budget and keeps the committed tool result in the same turn', async t => {
@@ -1588,6 +1632,91 @@ test('Agent discovers prompt variables in read-only mode and writes a usable sys
   assert.equal(rendered, 'Review the workspace test1. Use the local files.');
 });
 
+test('CLI reconnects only for reads and warns when the interrupted tool may have had side effects', async () => {
+  const receipt = { sessionId: 'session', requestId: 'original', state: 'active' };
+  const calls = [];
+  const result = await waitForReply({
+    async call(action, args) {
+      calls.push([action, args.id ?? args.requestId]);
+      if (calls.length === 1) throw new TypeError('fetch failed');
+      return { receipt: { ...receipt, state: 'failed' }, turn: {
+        status: 'failed', steps: [{ kind: 'assistant', text: '', tools: [{ uncertainty: 'interrupted' }] }],
+      } };
+    },
+  }, receipt, true, wait());
+  assert.equal(result.exit, 1);
+  assert.match(result.data.outcome, /结果无法确认/u);
+  assert.deepEqual(calls, [['message.observe', 'original'], ['message.observe', 'original'], ['message.receipt', 'original']]);
+
+  let attempts = 0;
+  await assert.rejects(readProgress(async () => { attempts++; throw new Error('invalid request') }, wait()), /invalid request/u);
+  assert.equal(attempts, 1, 'a rejected request must not be polled again');
+});
+
+test('CLI stops waiting if the original goal is removed or paused', async () => {
+  const receipt = { sessionId: 'session', requestId: 'request', state: 'complete' };
+  for (const goal of [null, { id: 'goal', status: 'paused', reason: 'Waiting for input' }]) {
+    const result = await waitForReply({ async call() { return { receipt, goal } } }, receipt, true, wait(), 'goal');
+    assert.equal(result.exit, 1);
+    assert.equal(result.data.state, goal?.status ?? 'detached');
+  }
+});
+
+test('CLI starts a goal from home, waits across checking and continuation, and reports tool results', { timeout: 30_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-goal-'));
+  const host = await Host.open(join(folder, 'data'));
+  const release = Promise.withResolvers();
+  t.after(async () => {
+    release.resolve();
+    await host.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  let checks = 0;
+  const url = await fakeProvider(t, async body => {
+    const tools = body.messages.filter(message => message.role === 'tool');
+    if (body.messages[0].content.startsWith('你负责核验主会话')) {
+      if (!tools.length) {
+        checks++;
+        if (checks === 1) await release.promise;
+        return called('goal_read_parent_turns', {});
+      }
+      return called('goal_check_result', checks === 1
+        ? { outcome: 'continue', evidence: [], gaps: ['Run the command.'] }
+        : { outcome: 'complete', evidence: ['The command printed proof.'], gaps: [] }, 'check');
+    }
+    if (!checks) return text('Preparing the command.');
+    return tools.length ? text('Confirmed proof.') : called('terminal_run', { command: 'echo proof' }, 'proof');
+  });
+  await choose(host.runtime, url);
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'cli-goal' };
+  const { command } = makeCli(env);
+  await command('session', 'new');
+  await command('session', 'permission', 'full');
+  const receipt = await command('goal', 'set', 'Verify command output');
+  await untilGoalState(host.runtime, receipt.sessionId, session => session.goal?.checkingTurnId);
+  const status = await command('session', 'status');
+  assert.equal(status.running, true);
+  assert.equal(status.state, 'checking-goal');
+  const waiter = startTerminal(env, 'session', 'wait');
+  try {
+    await waiter.visible('正在检查目标');
+    release.resolve();
+    assert.equal((await waiter.done).exitCode, 0);
+    assert.match(waiter.output(), /Confirmed proof/u);
+  } finally { waiter.close() }
+  assert.equal(checks, 2);
+  const [turn] = await command('session', 'content');
+  assert.equal(turn.number, 2);
+  assert.equal(turn.source, 'goal');
+  assert.equal(turn.tools.length, 1);
+  const [tool] = turn.tools;
+  assert.deepEqual([tool.name, tool.target, tool.exitCode, tool.ok], ['terminal_run', 'echo proof', 0, true]);
+  assert.equal(tool.output, undefined);
+  const [verbose] = await command('session', 'content', '--tools');
+  assert.match(verbose.tools[0].output, /proof/u);
+});
+
 test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
   const started = Promise.withResolvers();
   const proceed = Promise.withResolvers();
@@ -1602,8 +1731,8 @@ test('standalone CLI saves input, detaches from a live reply and waits again', {
   });
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-'));
   const address = join(folder, 'run', 'runtime.json');
-  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  env.MOKREW_CLI_CONTEXT = 'interactive-fixture';
+  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
+    MOKREW_TEST_RUNTIME_LOCK_PORT: await runtimeLockPort(), MOKREW_CLI_CONTEXT: 'interactive-fixture' };
   const cli = makeCli(env);
   t.after(async () => {
     if (existsSync(address)) await cli.command('stop');
@@ -3331,13 +3460,8 @@ test('standalone CLI cites a local image by path and can reuse an image observat
 
 test('start and stop manage one background service with a reusable Web address', { timeout: 45_000 }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-service-'));
-  const reservation = createServer();
-  reservation.listen(0, '127.0.0.1');
-  await once(reservation, 'listening');
-  const lockPort = String(reservation.address().port);
-  await new Promise(resolve => reservation.close(resolve));
   const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
-    MOKREW_TEST_RUNTIME_LOCK_PORT: lockPort };
+    MOKREW_TEST_RUNTIME_LOCK_PORT: await runtimeLockPort() };
   const { command, start } = makeCli(env);
   try {
     assert.match(await command('version'), /^\d+\.\d+\.\d+$/);

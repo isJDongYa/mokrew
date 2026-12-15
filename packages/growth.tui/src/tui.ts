@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
 import type { AccountStatus } from '@mokrew/contracts/account';
-import { newerThan } from '@mokrew/contracts/entries';
-import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { canAssociateWorkspace, checkingGoal, errorText, resumableTurn } from '@mokrew/contracts/schema';
 import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
@@ -15,14 +13,14 @@ import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contra
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { TuiDirection, TuiFrame, TuiInput, TuiNavigation, TuiRect, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 import { atomicWrite } from '@mokrew/storage';
-import { connectLocal, dataDirectory, storagePaths } from '@mokrew/tree/transport';
+import { connectionInterrupted, connectLocal, dataDirectory, storagePaths } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, confirmSubmission, goalStateLabel, pendingApproval, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
-import { archivedSessionTreeRows, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
+import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
 import type { ReferenceCandidate } from '@mokrew/workbench/composer-references';
@@ -45,7 +43,8 @@ const pageLabels: readonly (readonly [Page, Label])[] = [
   ['tree', 'sessionTree'], ['conversation', 'session'], ['settings', 'settings'], ['archive', 'archive'],
 ];
 type DraftWrite = { slot: string; workspace?: string; session?: string; value: DraftInput };
-type Position = Pages & { anchor?: { id: string; inset: number } };
+type RecoveryDraft = DraftWrite & { composerRevision: number };
+type Position = Pages & { anchor?: { id: string; inset: number; row?: number }; leading?: number };
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string;
@@ -68,7 +67,8 @@ class Tui {
   private readonly draftEditors = new Map<string, TuiTextEditor>();
   private readonly expandedInput = new Set<string>();
   private readonly draftRevisions = new Map<string, number>();
-  private readonly dirtyDrafts = new Set<string>();
+  private readonly dirtyDrafts = new Map<string, DraftWrite>();
+  private readonly unsynced = new Map<string, RecoveryDraft>();
   private readonly pendingDrafts = new Map<string, { timer: ReturnType<typeof setTimeout>; write: DraftWrite }>();
   private readonly draftWrites = new Map<string, Promise<WorkbenchRecord>>();
   private readonly navigation = new Map<string, TuiNavigation>();
@@ -88,7 +88,6 @@ class Tui {
   private pageFocus?: string;
   private preferenceTimer?: ReturnType<typeof setTimeout>;
   private serial = Promise.resolve();
-  private readPending = false;
   private snapshotRequest?: Promise<void>;
   private stopped = false;
   private exit?: () => void;
@@ -122,6 +121,7 @@ class Tui {
     this.settings = new SettingsPage(this);
     this.completion = new ComposerReferences(this.call, () => surface.repaint('input'));
     this.acceptDrafts(drafts);
+    this.restoreDrafts();
     try {
       if (!existsSync(path)) return;
       const old: Partial<Preference> & { layout?: Layout; home?: { workspace?: string } } = JSON.parse(readFileSync(path, 'utf8'));
@@ -209,6 +209,44 @@ class Tui {
       this.draftRevisions.set(record.slot, record.revision);
     }
   }
+  // Only keep unsynchronised composer drafts on disk. Never submit a recovered draft
+  // automatically, and retain its original request ID for receipt reconciliation.
+  private restoreDrafts(): void {
+    const file = this.path + '.drafts';
+    if (!existsSync(file)) return;
+    try {
+      for (const write of JSON.parse(readFileSync(file, 'utf8')) as RecoveryDraft[]) {
+        if (!write.slot || typeof write.value?.text !== 'string' || !Number.isSafeInteger(write.composerRevision)) continue;
+        write.value.references = parseReferences(write.value.references);
+        this.unsynced.set(write.slot, write);
+        this.dirtyDrafts.set(write.slot, write);
+        this.drafts.set(write.slot, write.value);
+      }
+    } catch { this.status = this.tr('draftRecoveryFailed') }
+  }
+  private storeDrafts(): void {
+    try {
+      const file = this.path + '.drafts';
+      if (this.unsynced.size) atomicWrite(file, JSON.stringify([...this.unsynced.values()]));
+      else rmSync(file, { force: true });
+    } catch { this.status = this.tr('draftRecoveryFailed') }
+  }
+  private retainDraft(write: DraftWrite): void {
+    if (this.dirtyDrafts.get(write.slot)?.value !== write.value) return;
+    const composerRevision = this.unsynced.get(write.slot)?.composerRevision ?? this.draftRevisions.get(write.slot) ?? 0;
+    this.unsynced.set(write.slot, { ...write, composerRevision });
+    this.storeDrafts();
+  }
+  private syncDrafts(): void {
+    for (const write of this.unsynced.values()) {
+      if (this.draftWrites.has(write.slot) || this.pendingDrafts.has(write.slot)) continue;
+      void this.writeDraft(write).catch(error => this.draftError(error));
+    }
+  }
+  private draftError(error: unknown): void {
+    this.status = connectionInterrupted(error) ? this.tr('disconnected') : errorText(error);
+    this.surface.repaint();
+  }
   private setDraft(value: DraftInput, trackSubmission = true): void {
     const slot = this.draftKey();
     const prior = this.drafts.get(slot);
@@ -216,12 +254,12 @@ class Tui {
       value = { ...value, pendingRequestId: prior.submission.requestId };
     }
     this.drafts.set(slot, value);
-    this.dirtyDrafts.add(slot);
     const write = this.draftWrite();
+    this.dirtyDrafts.set(slot, write);
     clearTimeout(this.pendingDrafts.get(slot)?.timer);
     const timer = setTimeout(() => {
       this.pendingDrafts.delete(slot);
-      void this.writeDraft(write).catch(error => { this.status = errorText(error); this.surface.repaint() });
+      void this.writeDraft(write).catch(error => this.draftError(error));
     }, 300);
     this.pendingDrafts.set(slot, { timer, write });
   }
@@ -233,22 +271,35 @@ class Tui {
   private writeDraft(write: DraftWrite, signal?: AbortSignal): Promise<WorkbenchRecord> {
     const previous = this.draftWrites.get(write.slot);
     const persist = async () => {
-      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, signal ?? AbortSignal.timeout(sendConfirmationMs));
+      const saving = signal ?? AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
+      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, saving);
       this.draftRevisions.set(write.slot, saved.revision);
-      if (JSON.stringify(this.drafts.get(write.slot)) === JSON.stringify(write.value)) this.dirtyDrafts.delete(write.slot);
+      if (this.dirtyDrafts.get(write.slot)?.value === write.value) {
+        this.dirtyDrafts.delete(write.slot);
+        if (this.unsynced.delete(write.slot)) this.storeDrafts();
+      }
       return saved;
     };
-    const task = previous ? previous.then(persist, persist) : Promise.resolve().then(persist);
+    const task = (previous ? previous.then(persist, persist) : Promise.resolve().then(persist)).catch(error => {
+      this.retainDraft(write);
+      throw error;
+    });
     this.draftWrites.set(write.slot, task);
     const settled = () => { if (this.draftWrites.get(write.slot) === task) this.draftWrites.delete(write.slot) };
     void task.then(settled, settled);
     return task;
   }
   private async send(mode?: SendMode): Promise<void> {
-    const id = this.currentSession()?.id;
-    const turn = activeTurn(this.currentSession());
+    const session = this.currentSession();
+    const id = session?.id;
+    const turn = activeTurn(session);
     const draft = this.draft();
-    const ui = composerButtons(draft, this.currentSession(), Boolean(composerModels(this.data, this.currentSession()).selection), this.pending);
+    if (draft.directive && session?.goal && !draft.submission) {
+      this.removeDirective();
+      this.goalMenu(session);
+      return;
+    }
+    const ui = composerButtons(draft, session, Boolean(composerModels(this.data, session).selection), this.pending);
     if (ui.waiting) { this.approval(); return }
     if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
     const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
@@ -260,6 +311,7 @@ class Tui {
     const write = this.draftWrite(value);
     const submittedFrom = this.data;
     this.drafts.set(write.slot, value);
+    this.dirtyDrafts.set(write.slot, write);
     clearTimeout(this.pendingDrafts.get(write.slot)?.timer);
     this.pendingDrafts.delete(write.slot);
     this.pending = 'sending';
@@ -598,7 +650,11 @@ class Tui {
     if (picked.reference.kind === 'directive') {
       this.editing.model.value = picked.text;
       this.editing.model.setCursor(picked.caret);
-      this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
+      const session = this.currentSession();
+      if (session?.goal) {
+        this.setDraft({ ...this.draft(), text: picked.text, directive: undefined, submission: undefined });
+        this.goalMenu(session);
+      } else this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
       return;
     }
     await this.addReferences([picked.reference], picked);
@@ -609,10 +665,18 @@ class Tui {
   private goalMenu(session: Session): void {
     const goal = session.goal;
     if (!goal) return;
-    const change = (action: 'pause' | 'resume' | 'clear') => this.call('goal.' + action, { session: session.id });
+    const change = (action: 'pause' | 'resume' | 'clear') => this.call('goal.' + action, { session: session.id, goalId: goal.id });
+    const edit = () => {
+      this.closeLayer();
+      this.form({ title: this.tr('goalEdit'), submit: goal.status === 'paused' ? 'save' : 'goalSaveRun',
+        fields: [{ id: 'text', label: this.tr('goal'), value: goal.objective, multiline: true }],
+        save: values => this.call('goal.edit', { session: session.id, goalId: goal.id,
+          revision: goal.revision ?? 0, text: values.text?.trim() }) });
+    };
     this.menu(this.tr(goalStateLabel(session)), [
       ...(goal.status === 'active' ? [{ id: 'goal-pause', label: this.tr('goalPause'), use: () => change('pause') }] : []),
       ...(goal.status === 'paused' || goal.status === 'blocked' ? [{ id: 'goal-resume', label: this.tr('goalResume'), use: () => change('resume') }] : []),
+      { id: 'goal-edit', label: this.tr('goalEdit'), use: edit },
       { id: 'goal-clear', label: this.tr('goalClear'), use: () => change('clear') },
     ], undefined, 'goal-controls');
   }
@@ -1156,8 +1220,10 @@ class Tui {
     const directive = draft.directive === 'goal' && area.height >= 5;
     const goal = session?.goal;
     const goalVisible = Boolean(goal && area.height >= 5);
+    const queued = session?.queue.filter(input => input.requestId !== goal?.pendingRequestId) ?? [];
+    const showQueue = queued.length > 0 && area.height >= 7;
     const chips = references || directive;
-    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible);
+    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue);
     const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
     const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
@@ -1165,7 +1231,7 @@ class Tui {
     const bottom = area.y + area.height - 1 - (session || expanded ? 0 : Math.floor(free / 2));
     const editorY = bottom - editorHeight;
     const bodyY = area.y;
-    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible);
+    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible) - Number(showQueue);
     if (session && bodyHeight > 0) this.timeline(view, { ...area, y: bodyY, height: bodyHeight }, session);
     else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
@@ -1185,6 +1251,13 @@ class Tui {
         view.text(x, y - 1, title, area.width - (x - area.x), 'accent');
       }
       view.buttons({ ...area, y: Math.max(area.y, y) }, scope);
+    }
+    if (showQueue) {
+      const label = this.tr('queued') + ' ' + queued.length;
+      const entries = queued.map((input, index) => (index + 1) + '. ' + clean(input.source.kind === 'goal' ? this.tr('goalContinuation')
+        : input.text.trim().replace(/\s+/gu, ' ') || input.references.map(referenceLabel).join(', ')));
+      view.control(area.x, bodyY + bodyHeight, area.width, { id: 'queue-preview', label, tone: 'accent',
+        use: () => this.textDialog(label, entries) }, label + ' ▾  ' + entries[0]);
     }
     if (goalVisible && session && goal) {
       const label = this.tr(goalStateLabel(session)) + ' · ' + goal.objective.replace(/\s+/gu, ' ');
@@ -1243,12 +1316,20 @@ class Tui {
     const viewport = this.body.viewport(this.data, session, area.width, this.language(), this.tr);
     const positions = this.preference.positions ??= {};
     const pages = positions[session.id] ??= { v: 0, h: 0, follow: true };
-    if (!pages.follow && pages.anchor) {
-      const line = viewport.offset(pages.anchor.id, pages.anchor.inset);
-      if (line !== undefined) pages.v = Math.floor(line / area.height);
+    const anchor = !pages.follow && pages.anchor ? viewport.offset(pages.anchor.id, pages.anchor.inset) : undefined;
+    // Shift all page boundaries together when expanding a row. Moving either way must
+    // still show every line, even when the first or last page needs extra context.
+    if (pages.follow || viewport.length <= area.height) delete pages.leading;
+    else if (anchor !== undefined && pages.anchor?.row !== undefined) {
+      const start = Math.max(0, anchor - Math.min(pages.anchor.row, area.height - 1));
+      pages.leading = (area.height - start % area.height) % area.height;
     }
+    const leading = (pages.leading ?? 0) % area.height;
+    if (anchor !== undefined) pages.v = Math.floor((anchor + leading) / area.height);
     const regionId = 'timeline:' + session.id;
-    const range = view.page(regionId, area, viewport.length, viewport.columns, pages, '', region => this.horizontal(region), 0);
+    const range = view.page(regionId, area, viewport.length + leading, viewport.columns, pages, '', region => this.horizontal(region), 0);
+    range.start = Math.max(0, Math.min(range.start - leading, viewport.length - area.height));
+    range.end = Math.min(viewport.length, range.start + area.height);
     if (!pages.follow && !pages.anchor) pages.anchor = viewport.locate(range.start);
     let titleWidth = range.headerWidth;
     if (!pages.follow && range.end < viewport.length && titleWidth > 0) {
@@ -1271,7 +1352,13 @@ class Tui {
       if (row.disclosure || row.output) {
         const id = row.disclosure ?? row.output!.resource;
         view.control(area.x, y, area.width, { id, label: content, tone: row.tone,
-          use: () => row.output ? this.openOutput(session, row.output) : this.body.toggle(session.id, id) });
+          use: () => {
+            if (row.output) return this.openOutput(session, row.output);
+            pages.follow = false;
+            pages.anchor = { id, inset: 0, row: Math.min(i, Math.floor(area.height / 3)) };
+            this.body.toggle(session.id, id);
+            this.remember();
+          } });
       } else if (row.markdown) view.markdown({ ...area, y, height: 1 }, row.markdown, row.wide ? range.left : 0, row.tone);
       else view.text(area.x, y, content, area.width, row.tone);
     }
@@ -1385,7 +1472,7 @@ class Tui {
       id: 'page-menu', label: pageLabel, use: () => this.pageMenu(), tone: 'muted',
     });
     const diagnostic = this.diagnostics.recent(session?.id, this.data);
-    const notice = this.status || diagnostic?.message || '';
+    const notice = this.remoteOffline ? this.tr('reconnecting') : this.status || diagnostic?.message || '';
     const left = pageWidth + 2;
     const target = this.ssh?.state.target;
     const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
@@ -1570,24 +1657,20 @@ class Tui {
   private refresh(): Promise<void> {
     if (this.snapshotRequest) return this.snapshotRequest;
     const revision = this.data.revision;
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
     const request = this.call<Omit<Snapshot, 'sessions'> & { sessions?: Snapshot['sessions'] }>('runtime.snapshot', {
       sessionRevision: this.data.revision, sessionBoot: this.data.cursor.boot,
-    }, AbortSignal.timeout(sendConfirmationMs)).then(async next => {
+    }, signal).then(async next => {
       const previous = this.data.cursor;
       if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
+      if (next.tree !== this.data.tree) throw new Error(this.tr('eventConnectionFailed'));
+      if (next.revision !== revision || next.cursor.boot !== previous.boot || this.remoteOffline) {
+        this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list', {}, signal));
+      }
       this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
-      if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs)));
     }).finally(() => { this.snapshotRequest = undefined });
     this.snapshotRequest = request;
     return request;
-  }
-
-  private async update(): Promise<void> {
-    if (this.readPending || this.stopped) return;
-    this.readPending = true;
-    try { await this.refresh(); this.remoteOffline = false }
-    catch (error) { this.status = errorText(error); this.remoteOffline = true }
-    finally { this.readPending = false; this.surface.repaint() }
   }
 
   private async followLocalAccount(signal: AbortSignal): Promise<void> {
@@ -1626,35 +1709,21 @@ class Tui {
         this.surface.repaint();
       }).finally(() => { checkingExit = false });
     };
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    let latest = this.data.cursor;
-    const scheduleUpdate = () => {
-      if (pending || this.readPending || this.stopped) return;
-      pending = setTimeout(() => {
-        pending = undefined;
-        const expected = latest;
-        void this.update().then(() => {
-          if (latest !== expected && newerThan(latest, this.data.cursor)) scheduleUpdate();
-        });
-      }, 42);
-    };
-    const changed = (cursor: EventCursor) => {
-      if (!newerThan(cursor, this.data.cursor)) return;
-      latest = cursor;
-      scheduleUpdate();
-    };
-    const follow = async () => {
-      while (!events.signal.aborted) {
-        try {
-          await this.update();
-          await this.client.subscribe(changed, events.signal);
-          if (!events.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
-        } catch (error) {
-          if (!events.signal.aborted) { this.remoteOffline = true; this.status = errorText(error); this.surface.repaint() }
-        }
-        if (!events.signal.aborted) await delay(750, undefined, { signal: events.signal }).catch(() => undefined);
-      }
-    };
+    let initial = true;
+    const following = followEvents({
+      signal: events.signal,
+      current: () => this.data.cursor,
+      refresh: async () => {
+        await this.refresh();
+        if (this.status === this.tr('disconnected')) this.status = '';
+        if (initial || this.remoteOffline) this.syncDrafts();
+        initial = false;
+        this.remoteOffline = false;
+        this.surface.repaint();
+      },
+      subscribe: (changed, signal) => this.client.subscribe(changed, signal),
+      disconnected: () => { this.remoteOffline = true; this.surface.repaint() },
+    });
     const input = (event: TuiInput) => {
       if (event.kind === 'key' && event.ctrl && event.name === 'c') {
         this.exit?.();
@@ -1663,21 +1732,23 @@ class Tui {
       this.serial = this.serial.then(async () => {
         if (this.stopped) return;
         try { this.status = ''; await this.input(event) }
-        catch (error) { this.status = errorText(error) }
+        catch (error) {
+          if (connectionInterrupted(error)) this.status = this.tr(this.draft().submission ? 'sendFailed' : 'disconnected');
+          else this.status = errorText(error);
+        }
         this.surface.repaint('input');
       });
     };
-    const following = follow();
     const localAccount = this.followLocalAccount(events.signal);
     try { await this.surface.run({ render: frame => this.paint(frame), input }, screen.signal) }
     finally {
       this.stopped = true;
       this.completion.close();
       events.abort();
-      clearTimeout(pending);
       if (this.preferenceTimer) this.save();
       const timeout = AbortSignal.timeout(1000);
-      this.lifetime.abort();
+      // Also cover saves already in flight if the connection stalls past the exit deadline.
+      for (const write of this.dirtyDrafts.values()) this.retainDraft(write);
       for (const { timer, write } of this.pendingDrafts.values()) {
         clearTimeout(timer);
         void this.writeDraft(write, timeout);
@@ -1685,6 +1756,7 @@ class Tui {
       this.pendingDrafts.clear();
       const settled = Promise.allSettled(this.draftWrites.values());
       await Promise.race([settled, delay(1000, undefined, { ref: false, signal: timeout }).catch(() => undefined)]);
+      this.lifetime.abort();
       await Promise.all([following, localAccount]);
     }
     return nextRuntime;

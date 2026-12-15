@@ -41,6 +41,18 @@ export const composerActionLabels = {
 export function activeTurn(session?: Session): Turn | undefined {
   return session?.turns.find(turn => turn.id === session.activeTurnId);
 }
+const failureLabels = {
+  'model-configuration': 'turnConfigError', 'model-network': 'turnNetworkError', 'model-timeout': 'turnTimedOut',
+  'model-rate-limit': 'turnRateLimit', 'model-http': 'turnServiceError', 'system-prompt': 'turnPromptError',
+} as const satisfies Record<NonNullable<Turn['failureCode']>, Label>;
+
+export function turnOutcomeLabel(turn: Turn): Label | undefined {
+  if (turn.status !== 'failed' && turn.status !== 'stopped') return;
+  if (turn.steps.some(step => step.kind === 'assistant' && step.tools.some(tool => tool.uncertainty))) return 'turnUncertain';
+  if (turn.status === 'stopped') return 'turnStopped';
+  return turn.failureCode ? failureLabels[turn.failureCode] : 'turnFailed';
+}
+
 export function goalStateLabel(session: Session): Label {
   if (session.goal?.pendingRequestId && session.goal.status === 'active') return 'goalQueued';
   if (session.goal?.blockedTurnId) return 'goalRunFailed';

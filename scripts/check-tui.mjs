@@ -32,7 +32,9 @@ const provider = createServer(async (request, response) => {
     const frame = (delta, finish) => response.write('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: finish }] }) + '\n\n');
     if (title) frame({ content: 'Terminal fixture' }, 'stop');
     else if (body.messages.some(message => message.content === 'Reply with OK.')) frame({ content: 'OK' }, 'stop');
-    else if (body.messages.some(message => message.role === 'tool')) {
+    else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Queued follow-up'))) {
+      frame({ content: 'Queue drained.' }, 'stop');
+    } else if (body.messages.some(message => message.role === 'tool')) {
       frame({ content: 'Complete answer' });
       await release.promise;
       frame({ content: ' from the fixture.' }, 'stop');
@@ -182,8 +184,14 @@ try {
   click('同意并记住');
   await wait('Complete answer', 'The reply is visible before the final event');
   assert.ok(!screen.text().includes(answer));
+  const queued = await runtime.dispatch('message.send', { session: created.id, text: 'Queued follow-up' });
+  assert.equal(queued.state, 'queued');
+  await wait('排队消息 1');
+  assert.ok(screen.text().includes('1. Queued follow-up'));
   release.resolve();
   await wait(answer, 'Full final reply');
+  await wait('Queue drained.');
+  assert.ok(!screen.text().includes('排队消息 1'));
   assert.equal(readFileSync(join(workspace, 'ok.txt'), 'utf8'), 'Approved');
   assert.match(screen.lines()[1], /─{8,}/u);
   assert.ok(screen.lines()[2].includes('Write a fixture +-'), 'The transcript starts immediately below its separator');
@@ -258,6 +266,33 @@ try {
   start();
   await top('Paged history');
   await screen.wait(atLatest, 'Restart retains the last-page position');
+
+  runtime.store.write(next => {
+    const session = next.sessions.find(item => item.id === history.id);
+    session.goal = { id: 'history-goal', objective: 'Review historic output', status: 'complete' };
+    session.turns.at(-1).goalCheck = { status: 'complete', sessionId: 'history-check', turnId: 'check',
+      result: { outcome: 'complete', evidence: ['Verified historic reply.'], gaps: [] } };
+  });
+  await wait('Review historic output');
+  click('目标检查');
+  await wait('Verified historic reply.');
+  assert.ok(screen.text().includes('Historic reply 39'), 'Expanded checks keep the associated reply on screen');
+  const seen = new Set();
+  for (;;) {
+    for (const [row] of screen.text().matchAll(/(?:Archived prompt|Historic reply) \d+/gu)) seen.add(row);
+    const page = Number(heading().match(pager)?.[1]);
+    assert.ok(page >= 1);
+    if (page === 1) break;
+    terminal.write('\x1b[5~');
+    await screen.wait(() => heading().includes('- ' + (page - 1) + '/'), 'Previous page of the expanded transcript');
+  }
+  assert.equal(seen.size, 80, 'Paging after expansion must not skip a prompt or reply');
+  click('回到最新');
+  await wait('Verified historic reply.');
+  click('Review historic output');
+  await wait('编辑目标');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes('编辑目标'), 'Close goal menu');
 
   const candidate = await runtime.dispatch('session.new', { name: 'Archive candidate', workspace: project.id });
   const removable = await runtime.dispatch('session.new', { name: 'Archive removal' });

@@ -358,7 +358,14 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       });
     } catch (error) {
       options.signal.throwIfAborted();
-      if (error instanceof TypeError) throw new DiagnosticError('model-network', '无法连接模型服务 · ' + diagnosticMessage(error), true);
+      if (error instanceof TypeError) {
+        const cause = error.cause;
+        const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+        const reason = code === 'ECONNREFUSED' ? '连接被拒绝，请检查服务地址和端口'
+          : code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT' ? '建立连接超时，请检查网络和服务状态'
+          : code === 'ENOTFOUND' ? '无法解析主机名，请检查服务地址' : diagnosticMessage(error);
+        throw new DiagnosticError('model-network', '无法连接模型服务 · ' + reason, true);
+      }
       throw error;
     }
   };

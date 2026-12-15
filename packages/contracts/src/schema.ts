@@ -292,6 +292,9 @@ export interface SessionGoal {
   reason?: string;
 }
 export interface Turn {
+  /** Display metadata only. Never replay an interrupted stream as an assistant step. */
+  interruptedText?: string;
+  failureCode?: 'model-configuration' | 'model-network' | 'model-timeout' | 'model-rate-limit' | 'model-http' | 'system-prompt';
   pendingMedia?: MediaKind;
   receivedMedia?: { offset: number; block: MediaBlock }[];
   id: string;
