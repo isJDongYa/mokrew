@@ -63,6 +63,21 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   return bytes;
 }
 
+// The input has already been compiled from the requested AST revision.
+// Repack only the container. Verify every member with the caller's archive
+// limits before exposing this standalone copy, without advancing the session.
+export function recompressXlsxArchive(input: Uint8Array, readParts: (bytes: Uint8Array) => ReadonlyMap<string, Uint8Array>) {
+  const parts = readParts(input);
+  const packed = writeOoxmlArchive(parts, { level: 9 });
+  if (packed.byteLength >= input.byteLength) return input;
+  const verified = readParts(packed);
+  if (verified.size !== parts.size) throw new Error('压缩结果的部件校验失败');
+  for (const [path, bytes] of parts) {
+    if (!equalBytes(bytes, verified.get(path))) throw new Error('压缩结果的部件校验失败 ' + path);
+  }
+  return packed;
+}
+
 function equalBytes(left: Uint8Array | undefined, right: Uint8Array | undefined): boolean {
   return left !== undefined && right !== undefined && Buffer.from(left.buffer,left.byteOffset,left.byteLength).equals(right);
 }

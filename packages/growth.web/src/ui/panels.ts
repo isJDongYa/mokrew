@@ -26,6 +26,7 @@ export interface Panel {
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;
   selectPage?: (id: string) => void;
+  runSheetAction?: (action: import('./sheet-file-menu.js').SheetTabAction) => Promise<void>;
 }
 export const documentFormats = /\.(doc|docx|docm|dotx|dotm|xlsx|ppt|pptx|pptm|potx|potm|ppsx|ppsm|pdf)$/i;
 

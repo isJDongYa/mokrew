@@ -26,7 +26,7 @@ import type { Language, Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Resource, ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/contracts/schema';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
-import { Popups, button, cursor, element, field, input, resourceIcon } from './dom.js';
+import { Popups, button, cursor, element, field, icon, input, resourceIcon } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
@@ -40,6 +40,7 @@ import type { ManagementPage, Preferences, SettingsSection } from './management.
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
 import { openPathPicker } from './path-picker.js';
+import { rememberWorkbook, showSheetTabMenu, workbookTab } from './sheet-file-menu.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
@@ -96,7 +97,8 @@ const windowEntries = [
   { id: 'growth', label: 'extensions', icon: 'puzzle', feature: 'extensions' },
 ] as const satisfies { id: WindowKind; label: Label; icon: string; feature: string }[];
 
-interface EditorTabs { files: Tab[]; activeFile?: string }
+type EditorFile = Tab & { pinned?: boolean };
+interface EditorTabs { files: EditorFile[]; activeFile?: string }
 type OpenDocument = { id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
 type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
@@ -936,6 +938,7 @@ export class Workbench {
     const editor = this.content.editors[ownerKey] ??= { files: [] };
     if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
     editor.activeFile = key;
+    rememberWorkbook(this, file);
     this.saveContent();
     if (toolOwnerKey(this.toolOwner) !== ownerKey) return;
     this.mutate({ type: 'show', window: 'editor' });
@@ -1305,6 +1308,7 @@ export class Workbench {
             if (editor.activeFile === tabKey(tab)) editor.activeFile = tabKey(next);
             this.dirtyDocuments.delete(tabKey(tab));
             moved = true;
+            rememberWorkbook(this, next);
             return next;
           });
         }
@@ -1583,7 +1587,9 @@ export class Workbench {
       const buttons = element('div', 'actions');
       const cancel = button(this.tr('cancel'), dismiss, undefined, 'flat-button');
       cancel.autofocus = true;
-      const discard = button(this.tr('discard'), () => {
+      const workbooks = dirty.every(item => workbookTab(item.tab));
+      const chinese = this.language.startsWith('zh');
+      const discard = button(workbooks ? (chinese ? '不保存' : "Don't Save") : this.tr('discard'), () => {
         dismiss();
         this.act(async () => {
           for (const item of dirty) if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
@@ -1619,20 +1625,63 @@ export class Workbench {
         if (draft.text !== draft.original) throw new Error(item.tab.name + ' · ' + this.tr('unsavedChanges'));
         await saveNext(index + 1);
       };
-      const save = button(this.tr('saveAndClose'), () => {
+      const save = button(this.tr(workbooks ? 'save' : 'saveAndClose'), () => {
         dismiss();
         this.act(() => saveNext(0));
       }, undefined, 'primary-button');
-      buttons.append(cancel, discard, save);
-      dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
+      if (workbooks) {
+        dialog.classList.add('sheet-close-dialog');
+        const prompt = dirty.length === 1
+          ? (chinese ? '是否保存对“' + dirty[0]!.tab.name + '”的更改？' : 'Save changes to “' + dirty[0]!.tab.name + '”?')
+          : (chinese ? '是否保存对以下工作簿的更改？' : 'Save changes to these workbooks?');
+        dialog.setAttribute('aria-label', prompt);
+        const message = element('div');
+        message.append(element('strong', '', prompt));
+        if (dirty.length > 1) message.append(list);
+        buttons.append(discard, cancel, save);
+        message.append(buttons);
+        dialog.append(icon('triangle-alert'), message);
+      } else {
+        buttons.append(cancel, discard, save);
+        dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
+      }
       dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
       document.body.append(dialog);
       dialog.showModal();
     });
   }
-  private tabMenu(tab: Tab, anchor: Anchor): void {
+  private tabMenu(tab: EditorFile, anchor: Anchor): void {
     const files = this.editorTabs(tab)?.files ?? [];
     const others = files.filter(file => tabKey(file) !== tabKey(tab));
+    if (workbookTab(tab)) {
+      const right = files.slice(files.indexOf(tab) + 1);
+      showSheetTabMenu(this, tab, anchor, {
+        pinned: !!tab.pinned, others: !!others.length, right: !!right.length,
+        togglePin: () => {
+          const index = files.indexOf(tab);
+          if (index < 0) return;
+          files.splice(index, 1);
+          tab.pinned = !tab.pinned;
+          const firstFree = files.findIndex(file => !file.pinned);
+          files.splice(firstFree < 0 ? files.length : firstFree, 0, tab);
+          this.saveContent();
+          this.render();
+        },
+        run: action => this.act(async () => {
+          if (!files.includes(tab)) return;
+          if (this.activeEditorFile() !== tab) await this.openEditorTab(tab);
+          const panel = this.windows.get('editor')?.panel;
+          if (panel?.key === tabKey(tab)) await panel.runSheetAction?.(action);
+        }),
+        openWindow: () => this.act(async () => {
+          const panel = this.windows.get('editor')?.panel;
+          if (panel?.key === tabKey(tab)) await panel.flushEdits?.();
+          if (files.includes(tab)) await window.mokrew?.sheetWindow?.('open', tab);
+        }),
+        close: which => this.closeTabs(which === 'self' ? [tab] : which === 'others' ? others : which === 'right' ? right : [...files]),
+      });
+      return;
+    }
     this.popups.menu(anchor, [
       { label: this.tr('close'), icon: 'x', run: () => this.closeTabs([tab]) },
       { label: this.tr('closeOtherFiles'), disabled: !others.length, run: () => this.closeTabs(others) },
@@ -1773,6 +1822,7 @@ export class Workbench {
       if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
       if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
       editor.activeFile = key;
+      rememberWorkbook(this, file);
       this.saveContent();
       this.popups.closeAll();
       this.render();
@@ -1794,7 +1844,8 @@ export class Workbench {
         copy.append(element('span', 'tab-context', context));
         label.setAttribute('aria-label', file.name + ' · ' + context);
       }
-      label.replaceChildren(resourceIcon(file.name), copy);
+      if (file.pinned) tab.dataset.pinned = 'true';
+      label.replaceChildren(file.pinned ? icon('pin') : resourceIcon(file.name), copy);
       if (active) label.setAttribute('aria-current', 'true');
       const close = button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
       const dirty = element('span', 'tab-dirty');
@@ -1825,7 +1876,7 @@ export class Workbench {
         const from = editor.files.findIndex(item => tabKey(item) === this.draggedFile);
         const to = editor.files.indexOf(file);
         this.draggedFile = undefined;
-        if (from < 0 || from === to) return;
+        if (from < 0 || from === to || !!editor.files[from]!.pinned !== !!file.pinned) return;
         const [moved] = editor.files.splice(from, 1);
         editor.files.splice(to, 0, moved!);
         this.saveContent();

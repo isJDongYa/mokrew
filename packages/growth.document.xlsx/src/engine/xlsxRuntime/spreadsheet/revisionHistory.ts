@@ -1,13 +1,15 @@
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
+import { validPropertyDate } from '@mokrew/document/opc/ooxml/properties';
 import { parseXlsxRichString } from './richText.js';
 
 type SchemaProfile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
 type Inspection = { profile: SchemaProfile; parts: { workbook: string } };
 type PackageModel = ReturnType<typeof parseOoxmlPackageModel>;
 type Relationship = PackageModel['relationshipSets'][number]['relationships'][number];
-type RevisionPart = { kind: 'headers' | 'log' | 'users'; path?: string; reason: string };
+type RevisionPart = { kind: 'headers' | 'log' | 'users'; path?: string; recordId?: string; reason: string };
 type XmlNode = {
   kind: string; value?: string; name?: { namespaceUri?: string; localName: string };
 };
@@ -109,15 +111,84 @@ function logs(root: XmlElement, namespace: string, batch: string): XlsxRevisionR
     .map((item, index) => revision(item, batch + ':' + index));
 }
 
+const numbered = new Set(['rrc','rm','rsnm','ris','rcc','rdn','rcft']);
+const boolFields = ['shared','diskRevisions','history','trackRevisions','exclusive','keepChangeHistory','protected'];
+const guid = (value?:string) => !!value && /^\{[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\}$/iu.test(value);
+const optional = (value:string|undefined, parse:typeof uint) => value===undefined || parse(value)!==undefined;
+const dateTime = (value?:string) => !!value && validPropertyDate(value.trim(), 'filetime');
+const flagValid = (value?:string) => value===undefined || ['0','1','true','false'].includes(value);
+const cell = (ref?:string) => !!ref && !!sheetAddress(ref);
+function range(ref?:string) {
+  if (!ref || ref.startsWith('=')) return false;
+  const parsed = sheetRange(ref);
+  return !!parsed && parsed.sheet===undefined;
+}
+const matched = (count:string|undefined, size:number) => count===undefined || uint(count)===size;
+
+function checkLog(batch:RevisionBatch, issues:RevisionPart[], seen:Set<number>) {
+  const sheets = new Set(batch.sheetIds);
+  let previous:number|undefined;
+  function validate(record:XlsxRevisionRecord) {
+    const { kind, attributes:a, revisionId, historicalSheetId, sourceSheetId } = record;
+    const issue = (reason:string) => issues.push({kind:'log',path:batch.logPart,recordId:record.id,reason});
+    // A revision conflict can point back into another batch and the same
+    // conflict can occur twice, in XML order (P1 §18.11.1.16).
+    if (numbered.has(kind) && revisionId===undefined) issue('missingRevisionId');
+    if (revisionId!==undefined && kind!=='rcft') {
+      if (seen.has(revisionId)) issue('duplicateRevisionId');
+      else if (previous!==undefined && revisionId<previous) issue('revisionOutOfOrder');
+      if (batch.minRevisionId!==undefined && revisionId<batch.minRevisionId
+        || batch.maxRevisionId!==undefined && revisionId>batch.maxRevisionId) issue('revisionOutsideHeader');
+      previous=revisionId;
+      seen.add(revisionId);
+    }
+    if (!flagValid(a.ua) || !flagValid(a.ra)) issue('invalidRevisionFlag');
+    // Insertions can introduce ids absent from the session's original map.
+    if (kind==='ris') {
+      if (historicalSheetId===undefined || historicalSheetId>=batch.maxSheetId
+        || uint(a.sheetPosition)===undefined || a.name===undefined) issue('invalidSheetInsertion');
+      else sheets.add(historicalSheetId);
+    } else if (kind!=='rcv') {
+      const needsSheet = kind!=='rdn' && kind!=='rcft' || a.sheetId!==undefined || a.localSheetId!==undefined;
+      if (needsSheet && (historicalSheetId===undefined || !sheets.has(historicalSheetId))) issue('unmappedSheet');
+    }
+    if (kind==='rm' && (!optional(a.sourceSheetId,uint) || sourceSheetId===undefined || !sheets.has(sourceSheetId)))
+      issue('unmappedSourceSheet');
+    if (kind==='rrc' && !['insertRow','deleteRow','insertCol','deleteCol'].includes(a.action??'')
+      || (kind==='rcv' || kind==='rcmt') && !['add','delete'].includes(a.action??(kind==='rcmt'?'add':'')))
+      issue('invalidRevisionAction');
+    if (kind==='rcc' && (!record.after || !cell(record.reference)
+      || record.before?.reference!==undefined && !cell(record.before.reference))
+      || kind==='rm' && (!range(a.source) || !range(a.destination))
+      || ['raf','rqt','rrc'].includes(kind) && !range(a.ref)
+      || kind==='rfmt' && !a.sqref?.trim().split(/\s+/u).every(range)
+      || kind==='rcmt' && !cell(a.cell)) issue('invalidRevisionReference');
+    if ((kind==='rcmt' || kind==='rcv') && !guid(a.guid)
+      || kind==='rqt' && uint(a.fieldId)===undefined
+      || kind==='rsnm' && (a.oldName===undefined || a.newName===undefined)
+      || kind==='rdn' && a.name===undefined) issue('invalidRevisionRecord');
+    for (const undo of record.undo) {
+      const sid=uint(undo.sId);
+      if (uint(undo.index)===undefined || !['ref','refError','area','areaError','computedArea'].includes(undo.exp??'')
+        || !range(undo.dr) || undo.r!==undefined && !cell(undo.r)
+        || undo.sId!==undefined && (sid===undefined || !sheets.has(sid))
+        || undo.dn!==undefined && (undo.r!==undefined || undo.sId!==undefined)) issue('invalidUndo');
+    }
+    for (const item of record.changes) validate(item);
+  }
+  for (const record of batch.records) validate(record);
+}
+
 export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array>, inspection: Inspection): XlsxWorkbookRevisionHistory | undefined {
   const { profile, parts: { workbook } } = inspection;
   const { spreadsheetml: namespace } = profile;
   const model = readXlsxPackageGraph(entries);
   const relationshipBase = profile.documentRelationships;
   const issues: RevisionPart[] = [];
+  const outgoing = new Map<string,readonly Relationship[]>(model.relationshipSets.map(set => [set.sourcePart,set.relationships] as const));
   function relationships(from: string, kind: keyof typeof revisionPartType): Relationship[] {
-    return model.relationshipSets.find(set => set.sourcePart === from)?.relationships
-      .filter((item: Relationship) => item.type === relationshipBase + '/' + revisionPartType[kind].relationship) ?? [];
+    return outgoing.get(from)
+      ?.filter((item: Relationship) => item.type === relationshipBase + '/' + revisionPartType[kind].relationship) ?? [];
   }
   function part(relation: Relationship, kind: keyof typeof revisionPartType): { path: string; root: XmlElement } | undefined {
     const path = relation.resolvedTarget;
@@ -127,6 +198,10 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
       if (ooxmlContentTypeForPart(model.contentTypes, path) !== contentType + definition.content) throw new Error('wrongContentType');
       const root = inspectXlsxPartTree(entries, path).children.find((node: XmlNode) => node.kind === 'element') as XmlElement | undefined;
       if (root?.name.namespaceUri !== namespace || root?.name.localName !== definition.root) throw new Error('wrongRoot');
+      const forbidden = outgoing.get(path)?.some((item:Relationship) =>
+        (item.type.startsWith(relationshipBase+'/') || item.type.startsWith('http://schemas.openxmlformats.org/package/2006/relationships/'))
+        && !(kind==='headers' && item.type===relationshipBase+'/revisionLog'));
+      if (forbidden) issues.push({kind,path,reason:'forbiddenRelationship'});
       return { path, root };
     } catch (error) {
       issues.push({ kind, path, reason: error instanceof Error ? error.message : String(error) });
@@ -140,16 +215,26 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
   const headerPart = unique('headers');
   const usersPart = unique('users');
   if (!headerPart && !usersPart && !issues.length) return;
-  const users = usersPart ? children(usersPart.root, namespace, 'userInfo').flatMap(element => {
+  const userIds = new Set<number>();
+  const infos = usersPart ? children(usersPart.root,namespace,'userInfo') : [];
+  if (usersPart && (infos.length>256 || !matched(attributes(usersPart.root).count,infos.length)
+    || infos.length!==children(usersPart.root,namespace).length))
+    issues.push({kind:'users',path:usersPart.path,reason:'invalidUserCount'});
+  const users = usersPart ? infos.flatMap(element => {
     const attr = attributes(element);
     const id = int(attr.id);
-    if (id === undefined || !attr.guid || attr.name === undefined || !attr.dateTime) {
+    if (id === undefined || !attr.guid || !guid(attr.guid) || attr.name === undefined || !attr.dateTime || !dateTime(attr.dateTime)) {
       issues.push({ kind: 'users', path: usersPart.path, reason: 'invalidUser' });
       return [];
     }
+    if (userIds.has(id)) issues.push({kind:'users',path:usersPart.path,reason:'duplicateUserId'});
+    userIds.add(id);
     return [Object.freeze({ id, guid: attr.guid, name: attr.name, dateTime: attr.dateTime })];
   }) : [];
   const knownLogs = headerPart ? new Map(relationships(headerPart.path, 'log').map(item => [item.id, item])) : undefined;
+  const links = new Set<string>(), paths = new Set<string>(), identities = new Set<string>();
+  const revisions = new Set<number>();
+  let previousMaximum:number|undefined;
   const batches: RevisionBatch[] = headerPart ? children(headerPart.root, namespace, 'header').flatMap((element, index) => {
     const attr = attributes(element);
     const id = attr.guid;
@@ -159,26 +244,59 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
       issues.push({ kind: 'headers', path: headerPart.path, reason: 'invalidHeader' });
       return [];
     }
+    const issue = (reason:string) => issues.push({kind:'headers',path:headerPart.path,recordId:id,reason});
+    if (!guid(id) || !dateTime(attr.dateTime) || identities.has(id.toUpperCase())) issue('invalidHeaderIdentity');
+    identities.add(id.toUpperCase());
+    const low = uint(attr.minRId), high = uint(attr.maxRId);
+    if (!optional(attr.minRId,uint) || !optional(attr.maxRId,uint)
+      || low!==undefined && high!==undefined && low>high
+      || low!==undefined && previousMaximum!==undefined && low<=previousMaximum)
+      issue('invalidRevisionInterval');
+    previousMaximum = high;
     const relation = knownLogs?.get(relationshipId);
+    if (links.has(relationshipId) || relation && paths.has(relation.resolvedTarget)) {
+      issue('duplicateLogTarget');
+      return [];
+    }
+    links.add(relationshipId);
+    if (relation) paths.add(relation.resolvedTarget);
     const log = relation ? part(relation, 'log') : undefined;
     if (!relation) issues.push({ kind: 'log', path: headerPart.path, reason: 'missingLogRelationship' });
     const sheetMap = child(element, namespace, 'sheetIdMap');
     const sheetIds = sheetMap ? children(sheetMap, namespace, 'sheetId').flatMap(sheet => uint(attributes(sheet).val) ?? []) : [];
-    if (!sheetIds.length || new Set(sheetIds).size !== sheetIds.length
-      || sheetMap && uint(attributes(sheetMap).count) !== undefined && uint(attributes(sheetMap).count) !== sheetIds.length) {
+    if (!sheetIds.length || new Set(sheetIds).size !== sheetIds.length || sheetIds.some(sid=>sid>=maxSheetId)
+      || sheetMap && (!matched(attributes(sheetMap).count,sheetIds.length) || children(sheetMap,namespace).length!==sheetIds.length)
+      || children(element,namespace,'sheetIdMap').length!==1) {
       issues.push({ kind: 'headers', path: headerPart.path, reason: 'invalidSheetMap' });
     }
     const reviewed = child(element, namespace, 'reviewedList');
     const reviewedIds = reviewed ? children(reviewed, namespace, 'reviewed').flatMap(item => uint(attributes(item).rId) ?? []) : [];
+    if (reviewed && (!reviewedIds.length || !matched(attributes(reviewed).count,reviewedIds.length)
+      || children(reviewed,namespace).length!==reviewedIds.length || new Set(reviewedIds).size!==reviewedIds.length))
+      issue('invalidReviewedList');
     let records: XlsxRevisionRecord[] = [];
     if (log) try { records = logs(log.root, namespace, id + ':' + index) }
     catch (error) { issues.push({ kind: 'log', path: log.path, reason: error instanceof Error ? error.message : String(error) }) }
-    return [Object.freeze({ id, author: attr.userName, dateTime: attr.dateTime, maxSheetId,
+    if (log && records.length!==children(log.root,namespace).length)
+      issues.push({kind:'log',path:log.path,reason:'unsupportedRevision'});
+    const batch = Object.freeze({ id, author: attr.userName, dateTime: attr.dateTime, maxSheetId,
       minRevisionId: uint(attr.minRId), maxRevisionId: uint(attr.maxRId),
       relationshipId, logPart: log?.path, sheetIds: Object.freeze(sheetIds),
-      reviewedIds: Object.freeze(reviewedIds), records: Object.freeze(records) })];
+      reviewedIds: Object.freeze(reviewedIds), records: Object.freeze(records) });
+    if (log) checkLog(batch,issues,revisions);
+    return [batch];
   }) : [];
   const attr = headerPart && attributes(headerPart.root);
+  if (headerPart && attr) {
+    const issue = (reason:string) => issues.push({kind:'headers',path:headerPart.path,reason});
+    if (!guid(attr.guid) || attr.guid?.toUpperCase()!==batches.at(-1)?.id.toUpperCase()
+      || attr.lastGuid!==undefined && !guid(attr.lastGuid)) issue('invalidLatestHeader');
+    if (!optional(attr.version,int) || !optional(attr.revisionId,uint) || !optional(attr.preserveHistory,uint)
+      || boolFields.some(field=>!flagValid(attr[field]))) issue('invalidHeaderValue');
+    if (knownLogs && [...knownLogs.keys()].some(id=>!links.has(id))) issue('unusedLogRelationship');
+    if (batches.every(batch=>batch.logPart) && batches.some(batch=>batch.reviewedIds.some(id=>!revisions.has(id))))
+      issue('unknownReviewedRevision');
+  }
   const headers = attr && headerPart && Object.freeze({
     partPath: headerPart.path, guid: attr.guid ?? '', lastGuid: attr.lastGuid,
     version: int(attr.version) ?? 1, revisionId: uint(attr.revisionId) ?? 0,

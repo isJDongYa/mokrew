@@ -21,7 +21,7 @@ import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
-import { xlsxDateTimeToSerial, xlsxSerialToDateTime, xlsxTimeToSerial } from './dateSerial.js';
+import { xlsxIsoDateSerial, xlsxDateTimeToSerial, xlsxSerialToDateTime, xlsxTimeToSerial } from './dateSerial.js';
 import { evaluateXlsxCalendar, parseDateText } from './formulaCalendar.js';
 import { evaluateXlsxMath, xlsxMultinomial } from './formulaMath.js';
 import { frequencyDistribution, multiplyMatrices, probabilityBetween, regressionArray, solveSquareMatrix } from './formulaMatrix.js';
@@ -79,12 +79,17 @@ const ERRORS = new Map([
     ['#BLOCKED!', error('#BLOCKED!')], ['#UNKNOWN!', error('#UNKNOWN!')],
 ]);
 
-export function calculateXlsxWorkbook(input, options = {}) {
+function readCalculationInputs(input) {
     const entries = input instanceof Map ? input : readOoxmlArchive(input);
     const workbook = parseXlsxWorkbookModel(entries);
     const sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
     const models = new Map(workbook.sheets.filter(({ kind }) => kind === 'worksheet')
-        .map(sheet => [sheet.id, parseXlsxWorksheetModel(entries, sheet.id)]));
+        .map(sheet => [sheet.id, parseXlsxWorksheetModel(entries, sheet.id, undefined, { workbook })]));
+    return {workbook, models, sharedStrings};
+}
+
+export function calculateXlsxWorkbook(input, options = {}) {
+    const {workbook, models, sharedStrings} = readCalculationInputs(input);
     return calculateXlsxModel(workbook, models, sharedStrings, options);
 }
 
@@ -121,7 +126,51 @@ function dependencyContext(environment={}) {
         clock:environment.clockVersion,random:environment.randomVersion,external:environment.externalVersion};
 }
 
-export function calculateXlsxModel(workbook, models, sharedStrings, options = {}) {
+function indexReferenceAreas(key, areas, dependencies, sheetById, wideRanges) {
+    for (const area of areas) {
+        if (xlsxAreaSize(area) <= 256) {
+            for (let row = area.top; row <= area.bottom; row++) {
+                for (let column = area.left; column <= area.right; column++) {
+                    dependencies.add(cellKey(area.sheetId, formatXlsxCellReference({ row, column })));
+                }
+            }
+        } else {
+            const ranges = wideRanges.get(area.sheetId) ?? [];
+            ranges.push({ key, area });
+            wideRanges.set(area.sheetId, ranges);
+            for (const candidate of sheetById.get(area.sheetId).model.cells) {
+                if (xlsxAreaContains(area, candidate.row, candidate.column)) dependencies.add(cellKey(area.sheetId, candidate.reference));
+            }
+        }
+    }
+}
+
+// Runtime addresses belong to the evaluated AST alone. Never write these
+// edges into the reusable binding plan or evaluate a skipped branch for them.
+function indexResolvedAddresses(resolved, dependencyAreas, sheetById, wideRanges, graph, reverseGraph) {
+    const added = new Map();
+    for (const [key, targets] of resolved) {
+        const areas = dependencyAreas.get(key) ?? [];
+        for (const area of areas) targets.delete(areaKey(area));
+        if (!targets.size) continue;
+        dependencyAreas.set(key, Object.freeze([...areas, ...targets.values()]));
+        const dependencies = new Set();
+        indexReferenceAreas(key, targets.values(), dependencies, sheetById, wideRanges);
+        for (const dependency of dependencies) {
+            const dependents = added.get(dependency) ?? new Set(reverseGraph.get(dependency));
+            dependents.add(key);
+            added.set(dependency, dependents);
+        }
+        graph.set(key, Object.freeze([...new Set([...graph.get(key), ...dependencies])].sort()));
+    }
+    for (const [address, dependents] of added) reverseGraph.set(address, Object.freeze([...dependents].sort()));
+}
+
+function areaKey({sheetId, top, bottom, left, right}) {
+    return [sheetId, top, bottom, left, right].join('!');
+}
+
+function indexXlsxModel(workbook, models, sharedStrings, options) {
     const { signal, onProgress } = options;
     signal?.throwIfAborted();
     const progress = (phase,completed,total) => {
@@ -182,22 +231,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
                 if (volatile) volatileReferences.push([item.sheet.id, cell.reference]);
                 dependencyAreas.set(key, areas);
                 const dependencies = new Set();
-                for (const area of areas) {
-                    if (xlsxAreaSize(area) <= 256) {
-                        for (let row = area.top; row <= area.bottom; row++) {
-                            for (let column = area.left; column <= area.right; column++) {
-                                dependencies.add(cellKey(area.sheetId, formatXlsxCellReference({ row, column })));
-                            }
-                        }
-                    } else {
-                        const ranges = wideRanges.get(area.sheetId) ?? [];
-                        ranges.push({ key, area });
-                        wideRanges.set(area.sheetId, ranges);
-                        for (const candidate of sheetById.get(area.sheetId).model.cells) {
-                            if (xlsxAreaContains(area, candidate.row, candidate.column)) dependencies.add(cellKey(area.sheetId, candidate.reference));
-                        }
-                    }
-                }
+                indexReferenceAreas(key, areas, dependencies, sheetById, wideRanges);
                 formulas.set(key, { item, cell, text, ast });
                 graph.set(key, Object.freeze([...dependencies].sort()));
             }
@@ -280,6 +314,31 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
             graph.set(member.key, [key]);
         }
     }
+    return {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, reverseGraph, dependencyAreas,
+        wideRanges, volatileReferences, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
+        legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers};
+}
+
+// Bind dependencies without evaluating RAND, refreshing an external provider
+// or changing any cached result in a manually calculated workbook.
+export function planXlsxCalculationChain(input) {
+    const {workbook, models, sharedStrings} = readCalculationInputs(input);
+    const {formulas, legacyArrayMembers, graph} = indexXlsxModel(workbook, models, sharedStrings, {});
+    const ordered = executionOrder([...formulas.keys(), ...legacyArrayMembers.keys()], graph);
+    return ordered.filter(key => formulas.has(key)).map(key => {
+        const {item,cell} = formulas.get(key);
+        const {sheetId,name} = item.sheet;
+        if (sheetId > 0x7fff_ffff)
+            throw new Error(`XLSX calculation chain cannot represent sheet id ${sheetId} for ${name}`);
+        return {sheetId, cell:cell.reference, array:['array','dynamicArray'].includes(cell.formula.kind)};
+    });
+}
+
+export function calculateXlsxModel(workbook, models, sharedStrings, options = {}) {
+    const {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, reverseGraph, dependencyAreas,
+        wideRanges, volatileReferences, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
+        legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers} =
+        indexXlsxModel(workbook, models, sharedStrings, options);
     if (!reuse) for (const [formulaKey, dependencies] of graph) {
         for (const dependency of dependencies) {
             const dependents = reverseGraph.get(dependency) ?? [];
@@ -305,6 +364,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const hyperlinkTargets = new Map();
     const context = {
         workbook, sharedStrings, formulas, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(),
+        resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
         forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
@@ -368,11 +428,15 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         context.order.push(key);
     },issue=>context.diagnostics.push(Object.freeze(issue)),signal);
     progress('calculate',0,active.length);
-    const schedule = executionOrder(active,graph,signal);
+    const schedule = active.length < 64 ? active : executionOrder(active,graph,signal);
     for (const key of schedule) if (dynamicArrays.has(key)) evaluateCell(key, context);
     for (let i = 0; i < schedule.length; i++) {
         if ((i & 255) === 255) progress('calculate',i,active.length);
         evaluateCell(schedule[i], context);
+    }
+    if (context.resolvedAddresses) {
+        indexResolvedAddresses(context.resolvedAddresses, dependencyAreas, sheetById, wideRanges, graph, reverseGraph);
+        context.resolvedAddresses = undefined;
     }
     progress('calculate',active.length,active.length);
     return Object.freeze({
@@ -424,7 +488,6 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
 // side of a lazy branch on another sheet. Cycles still use the evaluator's
 // dynamic branch check or the configured numerical iteration policy.
 function executionOrder(active, graph, signal) {
-    if (active.length < 64) return active;
     const pending = new Set(active);
     const output = [];
     for (const root of active) {
@@ -523,7 +586,7 @@ function readCalculatedCell(key, context) {
     const formula = context.formulas.get(key);
     let result;
     const pending = {};
-    const local = { ...context, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
+    const local = { ...context, ownerKey:key, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
     if (formula.error) result = formula.error;
     else result = evaluateAst(formula.ast, formula.item, local);
     if (pending.volatile) result = context.storedValue(key) ?? blank();
@@ -1402,7 +1465,18 @@ function evaluateAddress(args, current, context) {
     return result === undefined ? error('#NUM!') : text(result);
 }
 
-function lookupReference({ name, arguments: args }, current, context, names) {
+function lookupReference(node, current, context, names) {
+    const result = resolveLookupReference(node, current, context, names);
+    if (context.resolvedAddresses && context.ownerKey && Array.isArray(result)
+        && (node.name === 'INDIRECT' || node.name === 'OFFSET')) {
+        const targets = context.resolvedAddresses.get(context.ownerKey) ?? new Map();
+        for (const area of result) targets.set(areaKey(area), area);
+        context.resolvedAddresses.set(context.ownerKey, targets);
+    }
+    return result;
+}
+
+function resolveLookupReference({ name, arguments: args }, current, context, names) {
     if (name === 'INDIRECT') {
         if (args.length < 1 || args.length > 2 || args[0].kind === 'missing') return '#VALUE!';
         const input = lookupArgument(args[0], current, context);
@@ -2510,14 +2584,13 @@ function contentValue(content, sharedStrings, dateSystem) {
     if (content.kind === 'formulaString') return text(content.value);
     if (content.kind === 'inlineString') return text(content.value.text ?? content.value.runs?.map(({ text: value }) => value).join('') ?? '');
     if (content.kind === 'sharedString') return text(sharedStrings[content.index]?.text ?? '');
-    if (content.kind === 'date') return number(dateIsoSerial(content.iso, dateSystem));
+    if (content.kind === 'date') {
+        try { return number(xlsxIsoDateSerial(content.iso, dateSystem)); }
+        catch { return error('#NUM!'); }
+    }
     if (content.kind === 'serialDateTime') return number(xlsxDateTimeToSerial(content.value, dateSystem));
     if (content.kind === 'time') return number(xlsxTimeToSerial(content.value));
     return blank();
-}
-function dateIsoSerial(value, dateSystem) {
-    const date = new Date(value);
-    return xlsxDateTimeToSerial({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate(), hour: date.getUTCHours(), minute: date.getUTCMinutes(), second: date.getUTCSeconds(), nanosecond: date.getUTCMilliseconds() * 1_000_000 }, dateSystem);
 }
 function dateFunction(values, dateSystem) {
     if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');

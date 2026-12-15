@@ -393,9 +393,11 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     popup: Array.from(document.querySelectorAll('.office-group-popup button'), button => button.getAttribute('aria-label')),
   }))()`;
   try {
+    await hit('expose a temporarily folded Home tab',tab('home'));
     await hit('narrow workbook ribbon exposes group overflow','.document-ribbon .office-group-overflow:not([hidden])');
     await hit('open the omitted data commands',menu('数据操作'));
-    await hit('execute Find from the narrow overflow menu',narrowFind);
+    await hit('open Find from the narrow overflow menu',narrowFind);
+    await hit('execute Find from the menu',menu('查找'));
   } catch (cause) {
     await shot('xlsx-46-narrow-ribbon-action-state');
     throw new Error('Narrow XLSX ribbon state ' + JSON.stringify(await evaluate(ribbonLayout)), { cause });
@@ -462,7 +464,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
       }
       await mouseClick(menu(group));
     } else if (mode==='compact') {
-      await mouseClick('.office-group-slot[data-office-group="compact"] button.office-group-trigger[aria-label='+JSON.stringify(group)+']');
+      await mouseClick('.office-group-slot[data-office-group="compact"] button.office-group-trigger[aria-label='+JSON.stringify(group==='数字与样式'?'数字格式':group)+']');
     }
     await reachable(control,'narrow Dock '+caption);
     return control;

@@ -18,12 +18,15 @@ type Address = { row: number; column: number };
 type Rectangle = { start: Address; end: Address };
 
 export function xlsxRangeMoveBounds(command: Record<string, unknown>) {
-  const { sourceSheetId, destinationSheetId, range, destinationCell } = command;
+  const { sourceSheetId, destinationSheetId, destinationCell } = command;
+  const range = command.kind === 'sheet.moveCell' ? command.sourceCell : command.range;
   if (typeof sourceSheetId !== 'string' || !sourceSheetId || typeof destinationSheetId !== 'string'
     || !destinationSheetId || typeof range !== 'string' || typeof destinationCell !== 'string') {
     throw new TypeError('Cut requires a source worksheet, a range, and a destination cell');
   }
-  const source: Rectangle = parseXlsxCellRangeReference(range);
+  // A cell command was authorized for exactly one address, never an area.
+  const point: Address | undefined = command.kind === 'sheet.moveCell' ? parseXlsxCellReference(range) : undefined;
+  const source: Rectangle = point ? { start: point, end: point } : parseXlsxCellRangeReference(range);
   const start: Address = parseXlsxCellReference(destinationCell);
   const height = source.end.row - source.start.row + 1;
   const width = source.end.column - source.start.column + 1;

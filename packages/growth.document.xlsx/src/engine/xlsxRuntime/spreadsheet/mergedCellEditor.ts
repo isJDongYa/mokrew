@@ -21,16 +21,36 @@ export function applyXlsxMergeCellsEdit(entries, edit, nativeMetadata) {
     }
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.inspection.profile.spreadsheetml);
     const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
-    for (const { element: row, index } of resolveXlsxRows(sheetData, context.inspection.profile.spreadsheetml)) {
-        for (const { element: cell, reference, address } of resolveXlsxCells(row, index, context.inspection.profile.spreadsheetml)) {
-            if (address === range.startCell || !cellInsideRange(reference.row, reference.column, range))
-                continue;
-            clearCoveredCell(cell, context.inspection.profile.spreadsheetml);
-            if (xlsxCellHasNoSemanticContent(cell))
-                row.children.splice(row.children.indexOf(cell), 1);
+    const ns = context.inspection.profile.spreadsheetml;
+    // Missing r attributes are defined relative to the previous sibling.
+    // Pin the next implicit address when clearing a cell or an entire row.
+    let priorRow = 0;
+    for (const { element: row, index } of resolveXlsxRows(sheetData, ns)) {
+        let priorColumn = 0;
+        let touched = false;
+        if (index >= range.start.row && index <= range.end.row) {
+            for (const { element: cell, reference, address } of resolveXlsxCells(row, index, ns)) {
+                if (address !== range.startCell && cellInsideRange(reference.row, reference.column, range)) {
+                    touched = true;
+                    clearCoveredCell(cell, ns);
+                    // Explicit s="0" overrides any inherited row/column style.
+                    if (getOoxmlAttribute(cell, undefined, 's') === undefined && xlsxCellHasNoSemanticContent(cell)) {
+                        row.children.splice(row.children.indexOf(cell), 1);
+                        continue;
+                    }
+                }
+                if (reference.column !== priorColumn + 1 && getOoxmlAttribute(cell, undefined, 'r') === undefined)
+                    setOoxmlAttribute(cell, ooxmlName('', 'r', ''), address);
+                priorColumn = reference.column;
+            }
         }
-        if (xlsxRowHasNoSemanticContent(row))
+        if (touched && xlsxRowHasNoSemanticContent(row) && getOoxmlAttribute(row, undefined, 's') === undefined) {
             sheetData.children.splice(sheetData.children.indexOf(row), 1);
+            continue;
+        }
+        if (index !== priorRow + 1 && getOoxmlAttribute(row, undefined, 'r') === undefined)
+            setOoxmlAttribute(row, ooxmlName('', 'r', ''), String(index));
+        priorRow = index;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, context.inspection.profile.spreadsheetml, nativeMetadata);
     else applyMergeMetadata(entries, worksheet, sheetData, range, context.inspection.profile.spreadsheetml);

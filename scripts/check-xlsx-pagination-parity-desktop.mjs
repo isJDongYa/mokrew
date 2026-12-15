@@ -100,7 +100,7 @@ export async function checkXlsxPaginationParity({ openOffice, activeDocument, re
   await hit('edit the saved workbook','button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'),'saved workbook editor');
   await hit('open actual print command','.document-ribbon:not([hidden]) .office-file-menu');
-  await hit('print saved workbook','[role=menuitem][aria-label="打印"]:not(:disabled)');
+  await hit('print saved workbook','[role=menuitem][aria-label="打印设置"]:not(:disabled)');
   await until(() => evaluate('Boolean(' + ui(toolbar(modal,'导出 PDF')+':not(:disabled)') + ')'),'active worksheet print plan is loaded');
   assert.equal(await evaluate('document.querySelectorAll(' + JSON.stringify(modalPage) + ').length'), 1);
   assert.equal(await evaluate(ui(modalPage + ' .sheet-paper-surface') + '?.dataset.sheet'), 'Daily totals');

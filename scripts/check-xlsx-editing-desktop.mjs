@@ -110,7 +110,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   const close = '.editor-close-dialog[open]';
   await wait(close,'close asks what to do with the unsaved native workbook');
   assert.ok(await evaluate(`Array.from(${ui(close)}.querySelectorAll('button')).some(button => button.textContent.includes('保存'))`));
-  assert.ok(await evaluate(`Array.from(${ui(close)}.querySelectorAll('button')).some(button => button.textContent.includes('放弃'))`));
+  assert.ok(await evaluate(`Array.from(${ui(close)}.querySelectorAll('button')).some(button => button.textContent.includes('不保存'))`));
   await hit('cancel closing to preserve workbook draft',close + ' button[aria-label="取消"]');
   await cellValue('B2','校验完毕');
   assert.equal((await status(id)).dirty,true);

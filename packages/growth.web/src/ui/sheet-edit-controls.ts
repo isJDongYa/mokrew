@@ -89,6 +89,7 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   return [
     sheetFormatPicker(tools,{caption:['字体','Font family'],value:family,mixed:mixed.includes('fontFamily'),choices:names,
       parse:raw=>raw.trim() && raw.trim().length<=255 ? fontChoice(raw.trim()) : undefined,preview:palette.preview,
+      familyStyle:allowed ? (name,bold,italic)=>dispatch(styleCommand({font:{name,bold,italic,scheme:'none'}})) : undefined,
       apply:allowed ? value=>dispatch(styleCommand({font:{name:value,scheme:'none'}})) : undefined}),
     sheetFormatPicker(tools,{caption:['字号','Font size'],value:points,mixed:mixed.includes('fontSize'),
       choices:[...new Set([...fontSizes.map(([value])=>value),...(size(points) ? [points] : [])])].sort((a,b)=>Number(a)-Number(b)).map(sizeChoice),

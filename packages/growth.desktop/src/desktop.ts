@@ -189,7 +189,7 @@ async function launch(): Promise<void> {
   const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'all') => owner.webContents.executeJavaScript(`
     (() => Boolean((${scope !== 'pdf'} && document.querySelector('.word-print-preview[open]')
       && document.body.querySelector(':scope > .word-print-export > .print-page > .word-print-paper'))
-      || (${scope === 'all'} && document.querySelector('.spreadsheet-print-preview[open]')
+      || (${scope === 'all'} && document.querySelector('.spreadsheet-print-preview[open],.sheet-print-output[open]')
         && document.body.querySelector(':scope > .sheet-print-export > .print-page > .sheet-paper-surface'))
       || (${scope === 'all'} && document.querySelector('.office-slide-print-preview[open]')
         && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))

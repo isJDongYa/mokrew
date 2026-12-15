@@ -66,7 +66,9 @@ export function parseXlsxWorksheetCustomProperties(entries, container, context) 
             contentType,
             byteLength: bytes.byteLength,
             sha256: sha256Hex(bytes),
-            storage: 'opaque-binary',
+            // P1 §12.3.5 permits arbitrary data. Classify by the declared
+            // media type only; the application payload is never evaluated.
+            storage: /(?:\/|\+)xml$/iu.test(contentType.split(';', 1)[0].trim()) ? 'opaque-xml' : 'opaque-binary',
             execution: 'inert-never-execute',
         });
     });

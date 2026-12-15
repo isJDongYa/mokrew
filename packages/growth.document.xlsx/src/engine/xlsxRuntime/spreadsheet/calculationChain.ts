@@ -1,16 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationChain.mjs
-import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
+import { readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { opcPartComparisonKey } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
-import { findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
-import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { inspectXlsxPackage } from './package.js';
-import { applyXlsxCalculationPropertiesEdit, parseXlsxWorkbookModel } from './workbookModel.js';
+import { planXlsxCalculationChain } from './formulaCalculation.js';
+import { applyXlsxCalculationPropertiesEdit } from './workbookModel.js';
 const CALC_CHAIN_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml';
 export function invalidateXlsxCalculationChain(entries) {
     const changed = new Set(deleteCalculationChainPart(entries));
@@ -28,23 +25,8 @@ export function deleteXlsxCalculationChain(entries) {
 }
 export function rebuildXlsxCalculationChain(entries) {
     const inspection = inspectXlsxPackage(entries);
-    const model = parseXlsxWorkbookModel(entries);
     const packageModel = readXlsxPackageGraph(entries);
-    const formulas = model.sheets.flatMap((sheet) => {
-        if (sheet.kind !== 'worksheet')
-            return [];
-        if (sheet.sheetId > 65_534) {
-            throw new Error(`XLSX calculation chain cannot represent sheet id ${sheet.sheetId} for ${sheet.name}`);
-        }
-        const document = processMarkupCompatibility(readXlsxPartTree(entries, sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
-        return findOoxmlElements(document, inspection.profile.spreadsheetml, 'c')
-            .filter((cell) => firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f') !== undefined)
-            .map((cell) => ({
-            sheetId: sheet.sheetId,
-            cell: requiredCellReference(cell, sheet.name),
-        }))
-            .sort(compareFormulaCells);
-    });
+    const formulas = planXlsxCalculationChain(entries);
     const changed = new Set(deleteCalculationChainPart(entries));
     if (formulas.length === 0) {
         for (const partPath of applyXlsxCalculationPropertiesEdit(entries, {
@@ -62,7 +44,7 @@ export function rebuildXlsxCalculationChain(entries) {
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships
         .find(({ type }) => type === `${inspection.profile.documentRelationships}/calcChain`);
     const relationshipId = previousRelationship?.id ?? allocateRelationshipId(packageModel, inspection.parts.workbook);
-    const body = formulas.map(({ sheetId, cell }, index) => `<c r="${cell}"${index === 0 || formulas[index - 1].sheetId !== sheetId ? ` i="${sheetId}"` : ''}/>`).join('');
+    const body = formulas.map(({ sheetId, cell, array }, index) => `<c r="${cell}"${index === 0 || formulas[index - 1].sheetId !== sheetId ? ` i="${sheetId}"` : ''}${array ? ' a="1"' : ''}/>`).join('');
     writeXlsxTemplatePart(entries, partPath, `<calcChain xmlns="${inspection.profile.spreadsheetml}">${body}</calcChain>`);
     updateOoxmlContentTypes(entries, { overrides: { [partPath]: CALC_CHAIN_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, inspection.parts.workbook, {
@@ -126,23 +108,4 @@ function allocateRelationshipId(packageModel, workbookPart) {
     while (used.has(`rIdMokrewCalcChain${suffix}`))
         suffix += 1;
     return `rIdMokrewCalcChain${suffix}`;
-}
-function requiredCellReference(cell, sheetName) {
-    const reference = (getOoxmlAttribute(cell, undefined, 'r') ?? '').toUpperCase();
-    if (!/^([A-Z]{1,3})([1-9]\d*)$/u.test(reference)) {
-        throw new Error(`XLSX formula cell reference is invalid in ${sheetName}: ${reference || '<empty>'}`);
-    }
-    return reference;
-}
-function compareFormulaCells(left, right) {
-    const address = (value) => {
-        const match = /^([A-Z]+)(\d+)$/u.exec(value);
-        let column = 0;
-        for (const character of match[1])
-            column = column * 26 + character.charCodeAt(0) - 64;
-        return { row: Number(match[2]), column };
-    };
-    const a = address(left.cell);
-    const b = address(right.cell);
-    return a.row - b.row || a.column - b.column;
 }

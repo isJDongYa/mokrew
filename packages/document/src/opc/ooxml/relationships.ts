@@ -1,9 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/relationships.mjs
 import * as path from 'node:path';
-import { readArchiveText, writeArchiveText } from '../opc/package.js';
+import { createOoxmlPartLookup, readArchiveText, writeArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { updateOoxmlContentTypes } from './contentTypes.js';
+import { isOfficeHyperlink } from './packIri.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { parseOoxmlPackageModel, resolveOoxmlInternalRelationshipTarget, } from './packageModel.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from './xmlAst.js';
@@ -79,12 +80,13 @@ export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?:
             updated.add(mutation.id);
     }
     if (update.cleanupDangling) {
+        const resolve = createOoxmlPartLookup(current);
         for (const [id, element] of [...relationships]) {
             if (getOoxmlAttribute(element, undefined, 'TargetMode') === 'External')
                 continue;
             const target = getOoxmlAttribute(element, undefined, 'Target') ?? '';
             const resolvedTarget = resolveOoxmlInternalRelationshipTarget(normalizedSourcePart, target);
-            if (current.has(relationshipPartPath(resolvedTarget)))
+            if (resolve(relationshipPartPath(resolvedTarget)))
                 continue;
             removeElement(root, element);
             relationships.delete(id);
@@ -134,7 +136,7 @@ function normalizeMutation(sourcePart, mutation) {
     }
     if (mutation.targetMode === 'Internal') {
         try {
-            resolveOoxmlInternalRelationshipTarget(sourcePart, target);
+            resolveOoxmlInternalRelationshipTarget(sourcePart, target, type);
         }
         catch (error) {
             const reason = error instanceof Error ? error.message : String(error);
@@ -226,7 +228,8 @@ function relationshipCycles(sets, entries) {
         if (set.sourcePart && !entries.has(set.sourcePart))
             continue;
         const edges = set.relationships
-            .filter(({ targetMode }) => targetMode === 'Internal')
+            // Hyperlinks are navigation, including same-sheet anchors and links back to the source.
+            .filter(({ targetMode, type }) => targetMode === 'Internal' && !isOfficeHyperlink(type))
             .map((relationship) => ({ relationship, target: relationshipPartPath(relationship.resolvedTarget) }))
             .filter(({ target }) => entries.has(target));
         adjacency.set(set.sourcePart, edges);

@@ -1,6 +1,7 @@
 import {sheetAddress,sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import {element,type MenuAction} from './dom.js';
-import {type OfficeTools} from './office-ribbon.js';
+import {records, solidColor, type OfficeTools, type Fields} from './office-ribbon.js';
+import {standardColors} from './sheet-format-pickers.js';
 import {styleRanges,borderPreset} from './sheet-style-actions.js';
 
 type Mode='frame'|'grid'|'erase';
@@ -8,7 +9,7 @@ type Edge='left'|'right'|'top'|'bottom';
 type Hit={column:number;row:number;side:Edge;box:DOMRect;distance:number};
 const jobs=new WeakMap<HTMLElement,AbortController>();
 const pens=new WeakMap<OfficeTools['app'],{color:string;style:string}>();
-export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:()=>HTMLElement|undefined,locked:boolean):MenuAction[]{
+export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:()=>HTMLElement|undefined,locked:boolean,theme:Fields = {}):MenuAction[]{
   const root=grid();
   if(!root||!sheet)return [];
   const pen=pens.get(tools.app)??{color:'#000000',style:'thin'};
@@ -80,16 +81,24 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       if(command)tools.app.act(async()=>{
         await tools.dispatch(command);
         const next=grid();
-        if(next&&next!==root&&next.isConnected)borderDrawingMenu(tools,sheet,grid,locked)[mode==='grid'?1:mode==='erase'?2:0]?.run();
+        if(next&&next!==root&&next.isConnected)borderDrawingMenu(tools,sheet,grid,locked,theme)[mode==='grid'?1:mode==='erase'?2:0]?.run();
       });
     },opts);
   };
+  const palette = records(theme.palette);
+  const swatches = [...new Set(['#000000','#FFFFFF', ...palette.flatMap(item =>
+    [item, ...records(item.variants)].map(color=>solidColor(color.color)).filter(Boolean)), ...standardColors.map(hex=>'#'+hex)])];
+  const colors: MenuAction[] = swatches.map(color => ({
+    label:color, swatch:color, checked:color.toLowerCase()===pen.color.toLowerCase(), run:()=>{ pen.color=color; arm('frame') },
+  }));
   return [
     ...([['frame','绘制边框','Draw border'],['grid','绘制边框网格','Draw border grid'],['erase','擦除边框','Erase border']] as const)
       .map(([mode,cn,en])=>({label:tools.label([cn,en]),disabled:locked,run:()=>arm(mode)})),
-    {label:tools.label(['线条颜色','Line color']),disabled:locked,run:()=>tools.app.form(new DOMRect(innerWidth/2-150,120,0,0),[
-      {id:'color',type:'color',label:tools.label(['笔色','Pen color']),value:pen.color},
-    ],v=>{pen.color=v.color!;arm('frame')})},
+    {label:tools.label(['线条颜色','Line color']),disabled:locked,run:()=>{},children:[
+      ...colors, {label:tools.label(['其他颜色…','More colors…']),run:()=>tools.app.form(new DOMRect(innerWidth/2-150,120,0,0),[
+        {id:'color',type:'color',label:tools.label(['笔色','Pen color']),value:pen.color},
+      ],v=>{pen.color=v.color!;arm('frame')})},
+    ]},
     {label:tools.label(['线条样式','Line style']),run:()=>{},children:([
       ['thin','细实线'],['medium','中实线'],['thick','粗实线'],['double','双线'],['dotted','点线'],['dashed','虚线'],
       ['dashDot','点划线'],['dashDotDot','双点划线'],['mediumDashed','中虚线'],['mediumDashDot','中点划线'],['hair','发丝线'],

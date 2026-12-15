@@ -1,3 +1,4 @@
+import { parseXlsxCellReference } from './cellReference.js';
 import { parseXlsxFormula, serializeXlsxFormula, visitXlsxFormula } from './formulaLanguage.js';
 
 // This is an observed input profile. Absence from it does not certify a function.
@@ -32,7 +33,8 @@ export function wpsPolicy(name:string){
   return {profile:wpsProfile,risk,defaultAction:'preserve',...(mapping&&{copyAlias:mapping[0],arity:mapping[1]})};
 }
 
-type Node={kind:string;name?:string;operand?:Node;operator?:string;value?:number|boolean|string;reference?:string;code?:string;namespace?:string;arguments?:Node[];rows?:Node[][]};
+type Node={kind:string;start?:Node;end?:Node;name?:string;operand?:Node;operator?:string;value?:number|boolean|string;reference?:string;code?:string;namespace?:string;arguments?:Node[];rows?:Node[][]};
+type Analysis={issues:Finding[];unparsed?:boolean;proposal?:string;branches?:{source:string;replacement:string}[]};
 type Finding={name:string;risk:string;argumentKinds:string[];prefix:string;severity:string};
 function rank(node:Node):Node|undefined {
   const args=node.arguments!;
@@ -321,11 +323,44 @@ function replaceCall(node:Node,locale?:string,lookup?:FormulaLookup):Node|undefi
   return {...node,name:mapping[0],namespace:undefined};
 }
 
-export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlySet<string>,lookup?:FormulaLookup) {
+// WPS can show @ in the formula bar but save only the range. Only a
+// standalone, ordered local A1 range has an unambiguous INDEX equivalent.
+// Preserve the row/column context and all absolute markers for later edits.
+function explicitIntersection(node:Node,shadowed?:ReadonlySet<string>){
+  const range=node.kind==='unary' && node.operator==='@' ? node.operand :
+    node.kind==='call' && node.name==='SINGLE' && node.arguments?.length===1 ? node.arguments[0] : undefined;
+  if(range?.kind!=='range')return;
+  const issue:Finding={name:'SINGLE',risk:'implicit-intersection',severity:'critical',
+    prefix:node.namespace??node.operator??'',argumentKinds:['range']};
+  const info={issues:[issue]};
+  if(['SINGLE','IF','AND','ROW','COLUMN','INDEX'].some(name=>shadowed?.has(name)))return info;
+  const a=range.start?.reference,b=range.end?.reference;
+  if(!a || !b || callText(range)!==a+':'+b)return info;
+  try {
+    const first=parseXlsxCellReference(a.replaceAll('$','')),last=parseXlsxCellReference(b.replaceAll('$',''));
+    if(first.row>last.row || first.column>last.column)return info;
+    const bounds:string[]=[];
+    function offset(axis:string,multiple:boolean) {
+      if(!multiple)return '1';
+      bounds.push(axis+'()>='+axis+'('+a+')',axis+'()<='+axis+'('+b+')');
+      return axis+'()-'+axis+'('+a+')+1';
+    }
+    const row=offset('ROW',first.row!==last.row),column=offset('COLUMN',first.column!==last.column);
+    const value='INDEX('+a+':'+b+','+row+','+column+')';
+    const proposal=bounds.length?'IF(AND('+bounds.join(',')+'),'+value+',#VALUE!)':value;
+    return {...info,proposal};
+  }catch{return info;}
+}
+
+export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlySet<string>,lookup?:FormulaLookup):Analysis {
   const issues:Finding[]=[];
   let ast:Node;
   try { ast=parseXlsxFormula(text) as Node; }
   catch { return {issues,unparsed:true}; }
+  const intersection=explicitIntersection(ast,shadowed);
+  if(intersection)return intersection;
+  if(ast.kind==='range')return {issues:[{name:'SINGLE',risk:'bare-range',severity:'warning',
+    prefix:'',argumentKinds:['range']}]};
   let sensitive=false;
   visitXlsxFormula(ast,(node:Node)=>{
     if(node.kind==='error'&&node.code==='#FIELD!'){
@@ -345,10 +380,11 @@ export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlyS
     return true;
   });
   if(!issues.length||sensitive)return {issues};
+  const branches:{source:string;replacement:string}[]=[];
   let changed=false;
   // Only walk plain call arguments and grouping-safe IF branches. Avoid
   // reserializing operators, external names or expression-valued callees.
-  function rewrite(node:Node):Node{
+  function rewrite(node:Node,insideIf=false):Node{
     if(node.kind!=='call'||!node.name||!node.arguments)return node;
     if(shadowed?.has(node.name))return node;
     const next=replaceCall(node,locale,lookup);
@@ -356,16 +392,17 @@ export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlyS
       let conflict=false;
       if(shadowed?.size)visitXlsxFormula(next,(n:Node)=>{if(n.name&&shadowed.has(n.name))conflict=true;return true;});
       if(conflict)return node;
+      if(insideIf)branches.push({source:callText(node),replacement:callText(next)});
       changed=true;
       return next;
     }
     if(node.name!=='IF')return node;
-    return {...node,arguments:node.arguments.map(rewrite)};
+    return {...node,arguments:node.arguments.map(child=>rewrite(child,true))};
   }
   let next:Node;
   try { next=rewrite(ast); } catch { return {issues}; }
   if(!changed)return {issues};
   const proposal=serializeXlsxFormula(next) as string;
   if(proposal.length>8192)return {issues};
-  return {issues,proposal};
+  return {issues,proposal,...(branches.length?{branches}:{})};
 }

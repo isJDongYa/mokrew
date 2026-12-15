@@ -64,7 +64,7 @@ function markedDimensions(entries: Map<string,Uint8Array>, part: string, axis: A
   if (axis==='row') {
     for (const {index,element} of resolveXlsxRows(section,ns)) if (hasFlag(element)) marked.add(index);
   } else {
-    for (const column of childOoxmlElements(section,ns,'col')) {
+    for (const group of childOoxmlElements(root,ns,'cols')) for (const column of childOoxmlElements(group,ns,'col')) {
       if (!hasFlag(column)) continue;
       const first = Number(getOoxmlAttribute(column,undefined,'min')), last = Number(getOoxmlAttribute(column,undefined,'max'));
       if (!Number.isSafeInteger(first)||!Number.isSafeInteger(last)||first<1||last>sheetLimits.columns) continue;

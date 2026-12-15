@@ -16,6 +16,10 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { openPathPicker } from './path-picker.js';
+import { workbookTools } from './sheet-local-data.js';
+import { sheetCompressCopy } from './sheet-compress-copy.js';
+import { openSheetPreferences } from './sheet-preferences.js';
+import { chooseWorkbook, newWorkbook, showSheetFiles, type SheetTabAction } from './sheet-file-menu.js';
 import { createOfficeRibbon, OfficeTools, officeLabel } from './office-ribbon.js';
 import type { Caption } from './office-ribbon.js';
 import { navigationItem } from './office-workbench.js';
@@ -1507,23 +1511,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   for (const [action, shortcut] of [[quickSave, 'S'], [undo, 'Z'], [redo, navigator.platform.startsWith('Mac') ? '⇧Z' : 'Y']] as const) {
     action.dataset.hint = action.getAttribute('aria-label') + ' · ' + shortcutPrefix + shortcut;
   }
+  function sheetFileAction(action: SheetTabAction): void {
+    if (disposed || document?.format !== 'xlsx') return;
+    switch (action) {
+      case 'save': quickSave.click(); break;
+      case 'saveAs': saveCurrentAs(); break;
+      case 'versions': app.act(async () => {
+        await commitInput(true);
+        await pendingMutation;
+        if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'xlsx');
+      }); break;
+      case 'properties': display.properties = true; syncDisplay(); renderInspector(); syncRibbon(); break;
+      case 'pdf':
+      case 'image': app.act(() => printSpreadsheet(action === 'pdf' ? 'pdf' : 'png')); break;
+    }
+  }
   const fileMenu = button(local(['文件', 'File']), event => {
     if (!document) return;
     const item = document;
     const wordSeal = item.format === 'docx' ? list(obj(snapshot.wordPackage).signatures) : [];
-    app.popups.menu(event.currentTarget as HTMLElement, [
+    const anchor = event.currentTarget as HTMLElement;
+    const actions: MenuAction[] = [
       ...(wordSeal.length ? [{
         label: local(['原始签名', 'Original signature']) + ' · ' + wordSeal.map(wordSignatureStatus).join(' · '),
         icon: 'shield-check', disabled: true, run: () => undefined,
       }] : []),
-      ...(item.format==='xlsx'?[{
-        label:local(['打开文件','Open file']),icon:'folder-open',run:()=>openPathPicker(app,{
-          kind:'file',title:local(['打开文件','Open file']),accept:local(['打开','Open']),workspace:scope.workspace,
-          confirm:async ([path])=>{if(path)await app.openPath(path,tab.workspaceId,undefined,tab)},
-        }),
-      },{label:app.tr('saveAs'),icon:'save-all',run:saveCurrentAs}]:[]),
       { label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
-      ...(item.format==='xlsx'?[]:[{ label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs }]),
+      { label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
       ...(item.format === 'docx' ? [{
         label: local(['保护 Word 副本', 'Protect a Word copy']), icon: 'lock', run: () => app.act(async () => {
           commitInput();
@@ -1572,47 +1586,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             request.signal, native => applyCommand({ command: native }), 'word.setCustomProperty');
         }),
       }] : []),
-      ...(item.format === 'xlsx' ? [{
-        label: local(['保护工作簿副本', 'Protect a workbook copy']), icon: 'lock', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
-            path => app.openPath(path, tab.workspaceId, undefined, tab), 'xlsx');
-        }),
-      }, {
-        label: local(['文件版本', 'File versions']), icon: 'history', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'xlsx');
-        }),
-      }, {
-        label: local(['检查工作簿封装', 'Inspect workbook package']), icon: 'clipboard-check', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openWorkbookPackageInspection(app,scope,document.name,viewEvents.signal,document.mode !== 'edit' ? undefined : {
-            file: chooseFile,
-            dispatch: (command, sheet) => {
-              if (sheet) command.sheetId = sheets().find(item=>item.name===sheet)?.id;
-              return tools.dispatch(command);
-            },
-          },(name,ref)=>{
-            const target=sheets().find(item=>item.name===name);
-            if (target) sheetView?.locate(text(target.id),ref);
-          });
-        }),
-      }, {
-        label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openOfficeSchemaValidation(app, scope, document.name, request.signal, 'xlsx');
-        }),
-      }, {
-        label: local(['源 XML 和兼容性', 'Source XML and compatibility']), icon: 'file-code', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openWorkbookSourceCompatibility(app, scope, document.name, request.signal);
-        }),
-      }] : []),
       ...(item.format === 'pptx' ? [{
         label: local(['文件版本', 'File versions']), icon: 'history', run: () => app.act(async () => {
           commitInput();
@@ -1658,11 +1631,81 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (item.format === 'xlsx') { sheetView?.print(); officeRibbon.activate('view') }
         else app.act(() => printDocument());
       } },
-      { label: local(['打印', 'Print']), icon: 'printer', run: () => app.act(printDocument) },
+      { label: local(['打印', 'Print']), icon: 'printer', run: () =>
+        item.format === 'xlsx' ? printSheet.click() : app.act(printDocument) },
+      ...(item.format === 'xlsx' ? [{ label: local(['打印设置', 'Print settings']), icon: 'settings-2',
+        run: () => app.act(printDocument) }] : []),
       { label: local(['下载原格式', 'Download in original format']), icon: 'download', run: () => download.click() },
       ...(item.format === 'pdf' ? [{ label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => exportPdf('text')) }] : []),
       { label: local(['文档属性', 'Document properties']), icon: 'info', separated: true, run: () => { display.properties = true; syncDisplay(); renderInspector(); syncRibbon() } },
-    ]);
+    ];
+    if (item.format !== 'xlsx') { app.popups.menu(anchor, actions); return }
+    actions.splice(2, 0,
+      { label: local(['输出为 PDF', 'Export PDF']), icon: 'file-down', separated: true, run: () => sheetFileAction('pdf') },
+      { label: local(['输出为图片', 'Export image']), icon: 'image', run: () => sheetFileAction('image') });
+    showSheetFiles(app, tab, anchor, [...actions, {
+        label: local(['表格偏好设置', 'Spreadsheet preferences']), icon: 'settings', run: () => app.act(async () => {
+          await commitInput(true);
+          await pendingMutation;
+          if (disposed || document?.format !== 'xlsx' || sheetView?.hasDraft()) return;
+          const revision = document.revision;
+          openSheetPreferences(tools, {
+            target: sheetTarget, calculation: obj(obj(snapshot.workbook).calculation), signal: viewEvents.signal,
+            valid: () => !disposed && document?.revision === revision, versions: () => sheetFileAction('versions'),
+          });
+        }),
+      }, {
+        label: local(['拆分与合并', 'Split and combine']), icon: 'combine', separated: true, disabled: !sheetTarget,
+        run: () => {
+          const locked = obj(obj(snapshot.workbook).protection).lockStructure === true;
+          const books = workbookTools(tools, view.localData, sheets(), () => sheetTarget, locked);
+          app.popups.menu(anchor, books.outputs(anchor));
+        },
+      }, {
+        label: local(['备份与恢复', 'Backup and recovery']), icon: 'history',
+        run: () => app.popups.menu(anchor, [
+          { label: local(['本机备份', 'Local backups']), icon: 'archive-restore', run: () => sheetFileAction('versions') },
+        ]),
+      }, {
+        ...sheetCompressCopy(tools, async fields => (await get(fields, request?.signal)).content),
+        icon: 'archive',
+      }, {
+        label: local(['保护工作簿副本', 'Protect a workbook copy']), icon: 'lock', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
+            path => app.openPath(path, tab.workspaceId, undefined, tab), 'xlsx');
+        }),
+      }, {
+        label: local(['文件版本', 'File versions']), icon: 'history', run: () => sheetFileAction('versions'),
+      }, {
+        label: local(['检查工作簿封装', 'Inspect workbook package']), icon: 'clipboard-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openWorkbookPackageInspection(app,scope,document.name,viewEvents.signal,document.mode !== 'edit' ? undefined : {
+            file: chooseFile,
+            dispatch: (command, sheet) => {
+              if (sheet) command.sheetId = sheets().find(item=>item.name===sheet)?.id;
+              return tools.dispatch(command);
+            },
+          },(name,ref)=>{
+            const target=sheets().find(item=>item.name===name);
+            if (target) sheetView?.locate(text(target.id),ref);
+          });
+        }),
+      }, {
+        label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openOfficeSchemaValidation(app, scope, document.name, request.signal, 'xlsx');
+        }),
+      }, {
+        label: local(['源 XML 和兼容性', 'Source XML and compatibility']), icon: 'file-code', run: () => app.act(async () => {
+          commitInput();
+          await pendingMutation;
+          if (document && request) openWorkbookSourceCompatibility(app, scope, document.name, request.signal);
+        }),
+      }]);
   }, undefined, 'office-file-menu');
   fileMenu.append(icon('chevron-down'));
   fileMenu.setAttribute('aria-haspopup', 'menu');
@@ -1681,9 +1724,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     sheetView?.print();
     officeRibbon.activate('view');
   }, 'file-search');
+  const newSheetFile = button(local(['新建', 'New']), () => newWorkbook(app, tab), 'file-plus');
+  const openSheetFile = button(local(['打开', 'Open']), () => chooseWorkbook(app, tab), 'folder-open');
+  const directPrint = button(local(['直接打印', 'Quick print']), () => printSheet.click(), 'printer-check');
+  const manualDuplex = button(local(['手动双面打印', 'Manual duplex printing']), event => {
+    app.form(event.currentTarget as HTMLElement, [{ id: 'parity', label: local(['当前工作表页码', 'Active worksheet pages']),
+      value: 'odd', options: [
+        { value: 'odd', label: local(['第一遍 · 打印奇数页', 'First pass · Odd pages']) },
+        { value: 'even', label: local(['翻面后 · 打印偶数页', 'After turning paper · Even pages']) },
+      ] }], values => outputSheet('print', 'sheet', '', values.parity === 'even' ? 'even' : 'odd'), local(['打印', 'Print']));
+  }, 'files');
   const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, undo, redo],
     () => document?.format === 'docx' ? 'word' : document?.format === 'xlsx' ? 'sheet' : document?.format === 'pptx' ? 'slide'
-      : document?.format === 'pdf' ? 'pdf' : undefined, [printSheet, previewSheet,quickPdf],()=>sheetView?.focus());
+      : document?.format === 'pdf' ? 'pdf' : undefined, [
+        ['new', newSheetFile, false], ['open', openSheetFile, false], ['save', quickSave, true],
+        ['pdf', quickPdf, true], ['print', printSheet, true], ['preview', previewSheet, true],
+        ['direct', directPrint, false], ['duplex', manualDuplex, false], ['undo', undo, true], ['redo', redo, true],
+      ], () => sheetView?.focus());
   const tools = new OfficeTools(app, native => {
     if (document?.format === 'pdf') return applyCommand({ edit: native });
     if (native.kind === 'presentation.formatTextRange' || native.kind === 'presentation.clearTextFormatting') commitInput();
@@ -2083,7 +2140,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       inspector.setAttribute('aria-label',local(['工作表属性','Worksheet properties']));
       inspector.setAttribute('aria-keyshortcuts','F6 Shift+F6');
     }
-    properties.hidden = snapshot.pdfLegacyPageReorderOnly === true || (!edit && !slideReview) || !show('properties') || document?.format === 'docx' && wordComments.open;
+    properties.hidden = snapshot.pdfLegacyPageReorderOnly === true || (!edit && !slideReview && !sheetProperties) || !show('properties') || document?.format === 'docx' && wordComments.open;
     propertiesGrip.hidden = properties.hidden;
     const width = Number(localStorage.getItem(paneWidthKey()));
     if (!propertiesGrip.hidden && width > 0) properties.style.setProperty('--word-properties-width', width + 'px');
@@ -4687,7 +4744,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         width:page.width,height:page.height}}});
   }
 
-  async function outputSheet(kind:'print'|'pdf',scope:string,range='') {
+  async function outputSheet(kind:'print'|'pdf',scope:string,range='', parity?: 'odd' | 'even') {
     const signal=viewEvents.signal;
     commitInput();
     await pendingMutation;
@@ -4706,7 +4763,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       records.push({read,first,start:total});
       total+=first.count;
     }
-    const numbers=range.trim()?pdfPageRange(range,total,total):Array.from({length:total},(_,i)=>i+1);
+    const numbers = (range.trim() ? pdfPageRange(range,total,total) : Array.from({length:total},(_,i)=>i+1))
+      .filter(page => !parity || page % 2 === (parity === 'odd' ? 1 : 0));
     if(!numbers.length)throw new RangeError(local(['请选择有效的导出页码','Choose valid page numbers']));
     const pages:PrintablePage[]=[];
     for(const n of numbers){
@@ -4717,7 +4775,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       pages.push({node,width:page.width,height:page.height});
     }
     if(disposed||document?.revision!==revision)throw new Error(local(['工作簿已更新，请重试','Workbook changed. Try again.']));
-    if(kind==='print')return printOfficePages(name,pages);
+    if (kind === 'print') {
+      try { await printOfficePages(name, pages) }
+      finally { if (!disposed) sheetView?.focus() }
+      return;
+    }
     const progress=element('dialog','spreadsheet-print-preview sheet-export-progress');
     const cancel=new AbortController();
     const title=local(['正在导出 PDF','Exporting PDF']);
@@ -4734,7 +4796,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   }
 
-  async function printSpreadsheet(): Promise<void> {
+  async function printSpreadsheet(exportFormat?: 'pdf' | 'png'): Promise<void> {
     if (printPreview?.open || !document) return;
     commitInput();
     await pendingMutation;
@@ -4748,6 +4810,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const visible = sheets().filter(value => value.state !== 'hidden' && value.state !== 'veryHidden'
       && (value.kind === 'worksheet' || value.kind === undefined));
     const pages: PrintablePage[] = [];
+    const exportOptions = (signal: AbortSignal, scope: string) => openSheetPrintOutput({
+      name: itemName, pages, scope, selection, current, visible, resource: pictureUrl, signal,
+      t: (zh, en) => local([zh, en]), read: async (fields, signal) => {
+        if (disposed || document?.format !== 'xlsx' || document.revision !== revision)
+          throw new Error(local(['工作簿已变化，请重新预览', 'Workbook changed. Reopen print preview.']));
+        return (await get(fields, signal)).content;
+      },
+    }, exportFormat);
+    if (exportFormat) { exportOptions(viewEvents.signal, 'sheet'); return }
     const output = openPdfPrintPreview(itemName, pages);
     output.dialog.classList.add('spreadsheet-print-preview');
     const gridView = sheetView;
@@ -4777,13 +4848,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       new Option(local(['整个工作簿', 'Entire workbook']), 'workbook'));
     if (selection) scopeSelect.append(new Option(local(['所选区域', 'Selection']), 'selection'));
     const exportPdf = button(local(['导出 PDF', 'Export PDF']), () => app.act(() => exportSheetPrintPdf(itemName, pages, output.signal)), 'file-down');
-    const exportSettings=button(local(['输出设置','Export settings']),()=>openSheetPrintOutput({
-      name:itemName,pages,scope:scopeSelect.value,selection,current,visible,resource:pictureUrl,signal:output.signal,
-      t:(zh,en)=>local([zh,en]),read:async(fields,signal)=>{
-        if(disposed||document?.format!=='xlsx'||document.revision!==revision)throw new Error(local(['工作簿已变化，请重新预览','Workbook changed. Reopen print preview.']));
-        return (await get(fields,signal)).content;
-      },
-    }),'sliders-horizontal');
+    const exportSettings = button(local(['输出设置', 'Export settings']), () => exportOptions(output.signal, scopeSelect.value), 'sliders-horizontal');
     const exportImage = button(local(['导出选区图像', 'Export selection as image']), () => app.act(async () => {
       if (!selection || scopeSelect.value !== 'selection') return;
       const result = await get({ view: 'print', sheet: current.id, page: 1, range: selection, image: true }, output.signal);
@@ -8968,13 +9033,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       queueMicrotask(() => app.act(watch));
     }
   });
-  app.act(load);
+  const initialLoad = Promise.resolve().then(() => load());
+  app.act(() => initialLoad);
   const flushPdfEdits = async () => {
     await pdfReader?.commitTextEdit();
     await pendingMutation;
   };
   return {
     key: '', update: () => app.act(watch),
+    runSheetAction: async action => { await initialLoad; sheetFileAction(action) },
     restoreViewport: () => { sheetView?.restoreViewport(); companion?.restoreViewport() },
     restoreLayoutFocus: () => { if (sheetView?.hasDraft()) sheetView.focus() },
     refreshFiles: async paths => {

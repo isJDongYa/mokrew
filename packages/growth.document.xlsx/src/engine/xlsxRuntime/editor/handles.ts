@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference } from '../spreadsheet/cellReference.js';
-import { transformXlsxGridCoordinate } from '../spreadsheet/referenceTransform.js';
+import { transformXlsxGridItem } from '../spreadsheet/referenceTransform.js';
 import { cellAt } from '../ast/gridIndex.js';
 
 type Address = {sheetId:string; cell:string};
@@ -8,7 +8,7 @@ type Point = {row:number; column:number};
 type Grid = { worksheets:ReadonlyMap<string,{cells:readonly (Point & {content?:unknown; formula?:unknown})[]}> };
 export type CellHandles = ReadonlyMap<string, Address>;
 type Operation = Partial<Record<'sheetId'|'sourceSheetId'|'destinationSheetId'|'sourceCell'|'destinationCell'|'range'|'direction'|'paste',string>>
-  & {kind:string; count?:number; before?:number; preconditions?:Array<Address & {handle?:string; locator?:string; exists?:boolean; content?:unknown; formula?:unknown}>};
+  & {kind:string; count?:number; before?:number; overwrite?:boolean; preconditions?:Array<Address & {handle?:string; locator?:string; exists?:boolean; content?:unknown; formula?:unknown}>};
 
 export function lookupCell(ast:Grid,addr:Address) {
   const sheet = ast.worksheets.get(addr.sheetId);
@@ -66,7 +66,7 @@ function transform(addr:Address, command:Operation):Address|undefined {
       start = area.start[axis];
       count = area.end[axis]-area.start[axis]+1;
     }
-    const value = transformXlsxGridCoordinate(point[axis],{axis,mutation,start,count,before:command.before});
+    const value = transformXlsxGridItem(point[axis],{axis,mutation,start,count,before:command.before,overwrite:command.overwrite});
     if (value === undefined) return;
     return {sheetId:addr.sheetId,cell:formatXlsxCellReference({...point,[axis]:value})};
   }

@@ -13,6 +13,7 @@ type FormatPicker = {
   caption:Caption; value:string; mixed:boolean; choices:FormatChoice[];
   apply?:(value:string)=>void; preview?:SheetFormatPreview;
   parse?:(value:string)=>FormatChoice|undefined; invalid?:Caption; gallery?:boolean;
+  familyStyle?:(name:string,bold:boolean,italic:boolean)=>void;
 };
 let pickerSequence = 0;
 
@@ -37,6 +38,7 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
     if (!spec.apply || control.getAttribute('aria-expanded')==='true') return;
     control.focus({preventScroll:true});
     const panel = pickerPanel(label,spec.gallery ? 'sheet-style-gallery' : 'sheet-format-list');
+    if (spec.familyStyle) panel.classList.add('sheet-font-list');
     const entry = input(tools.label(['搜索或输入','Search or type']));
     entry.placeholder = summary;
     const list = element('div','sheet-format-options');
@@ -76,6 +78,18 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       active.scrollIntoView({block:'nearest'});
       spec.preview?.(choices[index]?.paint);
     }
+    function openFamily(anchor:HTMLElement, choice:FormatChoice): void {
+      if (!spec.familyStyle || anchor.getAttribute('aria-expanded')==='true') return;
+      const styles = [
+        [['常规','Regular'],false,false], [['粗体','Bold'],true,false],
+        [['斜体','Italic'],false,true], [['粗斜体','Bold Italic'],true,true],
+      ] as const;
+      anchor.setAttribute('aria-expanded','true');
+      tools.app.popups.menu(anchor,styles.map(([caption,bold,italic])=>({
+        label:choice.value+' · '+tools.label(caption),
+        run:()=>{control.focus({preventScroll:true});spec.familyStyle?.(choice.value,bold,italic)},
+      })),{nested:true,restoreFocus:entry,onClose:()=>anchor.setAttribute('aria-expanded','false')});
+    }
     function paintChoices(): void {
       const query = entry.value.trim().toLocaleLowerCase();
       const matches = spec.choices.filter(choice=>!query || choice.label.toLocaleLowerCase().includes(query));
@@ -99,6 +113,14 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
           pick.prepend(sample);
         }
         if (pick.getAttribute('aria-selected')==='true') pick.append(icon('check'));
+        if (spec.familyStyle) {
+          const arrow = icon('chevron-right');
+          arrow.classList.add('sheet-family-arrow');
+          pick.setAttribute('aria-haspopup','menu');
+          pick.style.fontFamily = sheetTextFamily(choice.value);
+          arrow.addEventListener('click',event=>{ event.stopPropagation(); openFamily(pick,choice) });
+          pick.append(arrow);
+        }
         return pick;
       }));
       status.textContent = choices.length ? '' : tools.label(['没有匹配项','No matches']);
@@ -107,7 +129,10 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
     entry.addEventListener('input',paintChoices);
     entry.addEventListener('keydown',event=>{
       if (event.isComposing) return;
-      if (event.key==='ArrowDown' || event.key==='ArrowUp') {
+      if (event.key==='ArrowRight' && spec.familyStyle && cursor>=0) {
+        event.preventDefault();
+        openFamily(list.children[cursor] as HTMLElement, choices[cursor]!);
+      } else if (event.key==='ArrowDown' || event.key==='ArrowUp') {
         event.preventDefault();
         if (!choices.length) return;
         const next = cursor<0 ? event.key==='ArrowDown' ? 0 : choices.length-1 : cursor+(event.key==='ArrowDown' ? 1 : -1);
@@ -164,7 +189,7 @@ function renderSample(sample:HTMLElement,paint:Paint|undefined): void {
 }
 
 type Color = { key:string; label:string; swatch?:string; source?:Fields };
-const standardColors = ['C00000','FF0000','FFC000','FFFF00','92D050','00B050','00B0F0','0070C0','002060','7030A0'];
+export const standardColors = ['C00000','FF0000','FFC000','FFFF00','92D050','00B050','00B0F0','0070C0','002060','7030A0'];
 const themeLabels: Readonly<Record<string,Caption>> = {
   lt1:['浅色 1','Light 1'],dk1:['深色 1','Dark 1'],lt2:['浅色 2','Light 2'],dk2:['深色 2','Dark 2'],
   accent1:['强调色 1','Accent 1'],accent2:['强调色 2','Accent 2'],accent3:['强调色 3','Accent 3'],

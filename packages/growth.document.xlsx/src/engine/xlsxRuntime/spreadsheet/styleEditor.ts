@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/styleEditor.mjs
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -224,7 +225,7 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
     const fill = input.fill === undefined ? undefined : normalizedFill(mergeStylePatch(
         fillKind === baseFill?.kind ? baseFill : undefined, { ...input.fill, kind: fillKind },
     ));
-    const border = input.border === undefined ? undefined : normalizedBorder(mergeStylePatch(styles.borders[effective.borderId], input.border));
+    const border = input.border === undefined ? undefined : patchedBorder(styles.borders[effective.borderId], input.border, namespaceUri);
     const fontId = font === undefined ? base.fontId : ensureResource(root, namespaceUri, 'fonts', 'font', styles.fonts, font, createFont);
     const fillId = fill === undefined ? base.fillId : ensureResource(root, namespaceUri, 'fills', 'fill', styles.fills, fill, createFill);
     const borderId = border === undefined ? base.borderId : ensureResource(root, namespaceUri, 'borders', 'border', styles.borders, border, createBorder);
@@ -272,7 +273,7 @@ function importPresetCellStyle(root, namespaceUri, target, name) {
     const resources = { ...parent,
         fontId: ensureResource(root, namespaceUri, 'fonts', 'font', target.fonts, normalizedFont(stripIndex(styles.fonts[parent.fontId])), createFont),
         fillId: ensureResource(root, namespaceUri, 'fills', 'fill', target.fills, normalizedFill(stripIndex(styles.fills[parent.fillId])), createFill),
-        borderId: ensureResource(root, namespaceUri, 'borders', 'border', target.borders, normalizedBorder(stripIndex(styles.borders[parent.borderId])), createBorder),
+        borderId: ensureResource(root, namespaceUri, 'borders', 'border', target.borders, patchedBorder({}, stripIndex(styles.borders[parent.borderId]), namespaceUri), createBorder),
         numFmtId: styles.numberFormats.has(parent.numFmtId)
             ? ensureNumberFormat(root, namespaceUri, target, styles.numberFormats.get(parent.numFmtId)) : parent.numFmtId,
         xfId: undefined,
@@ -467,6 +468,28 @@ function normalizedFill(fill = {}) {
     };
 }
 
+// P4 §15.5 defines left/right as aliases for start/end. Keep the
+// incoming Transitional spelling on unrelated edits. When an edge changes,
+// merge with its existing alias, including its colour, before writing it.
+function patchedBorder(original, patch, namespaceUri) {
+    validateObject(patch, 'border');
+    const base = {...original}, update = {...patch};
+    const strict = namespaceUri === OOXML_NAMESPACE.strictSpreadsheetml;
+    for (const [logical, legacy] of [['start','left'], ['end','right']]) {
+        const hasLogical = Object.hasOwn(update, logical), hasLegacy = Object.hasOwn(update, legacy);
+        if (!strict && !hasLogical && !hasLegacy) continue;
+        if (hasLogical && hasLegacy && canonicalKey(update[logical]) !== canonicalKey(update[legacy]))
+            throw new TypeError(`XLSX border ${logical} and ${legacy} specify conflicting edges`);
+        const side = strict || hasLogical ? logical : legacy;
+        const other = side === logical ? legacy : logical;
+        if (base[other] && !base[side]) base[side] = base[other];
+        delete base[other];
+        if (hasLogical || hasLegacy) update[side] = hasLogical ? update[logical] : update[legacy];
+        delete update[other];
+    }
+    return normalizedBorder(mergeStylePatch(base, update));
+}
+
 function normalizedBorder(border = {}) {
     validateObject(border, 'border');
     const value = { diagonalUp: border.diagonalUp ?? false, diagonalDown: border.diagonalDown ?? false, outline: border.outline ?? true };
@@ -567,7 +590,7 @@ function createBorder(prefix, namespaceUri, border) {
         ...(border.diagonalUp ? [attribute('diagonalUp', '1')] : []), ...(border.diagonalDown ? [attribute('diagonalDown', '1')] : []),
         ...(border.outline === false ? [attribute('outline', '0')] : []),
     ]);
-    for (const side of ['left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal', 'start', 'end']) {
+    for (const side of ['start', 'end', 'left', 'right', 'top', 'bottom', 'diagonal', 'vertical', 'horizontal']) {
         const model = border[side];
         if (!model)
             continue;

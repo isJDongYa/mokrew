@@ -3,6 +3,7 @@ import { currentValidationVerdicts } from './validationView.js';
 import { xlsxPivotOutline,readXlsxPivotMetadata,type XlsxPivotMetadata } from './pivotMetadataView.js';
 import { pivotDateValue } from './pivotDates.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '@mokrew/document/xlsx/cell-reference';
+import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { inspectXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { analyzeWpsFormula,wpsPolicy,wpsSequenceDisplay } from '../spreadsheet/wpsCompatibility.js';
@@ -38,22 +39,28 @@ type CellFormula = {
   inactiveAttributes?: {rowInput?:boolean};
 };
 type Cell = CellAddress & {
+  styleDiagnostic?: { code:string; value:string|number; message?:string; attribute?:string; collection?:string; index?:number };
   id: string; storageType?: string; content?: CellContent; formula?: CellFormula;
   formulaMembership?: { kind: string; masterCell: string; range: string };
   formulaResultSource?: 'calculated' | 'edited-cache' | 'derived-on-open';
   styleIndex?: number; cellMetadataIndex?: number; valueMetadataIndex?: number;
 };
 type Sheet = {
+  specialSheet?: { views: readonly unknown[]; protection?: unknown; printSettings: unknown; bindings: readonly unknown[] };
   id: string; sheetId: number; name: string; kind: string; state?: string; position: number; partPath: string;
   capabilities?: {content?:string; structuralEditing?:boolean; execution?:string; limitation?:string};
 };
 type Range = { reference: string; start: Coordinates; end: Coordinates };
 type Structure = Fields & { id?: string; kind?: string; reference?: string };
+type ReviewMessage = {id:string;text:string;parentId?:string;personId?:string;author?:{displayName:string};createdAt?:string};
 type Worksheet = {
   pages?:XlsxRowPages;
   id: string; name: string; cells: readonly Cell[];
-  rows: readonly { id: string; index: number; hidden?: boolean; height?: number; outlineLevel?: number; styleIndex?:number; customFormat?:boolean }[];
-  columnRanges?:readonly {min:number;max:number;styleIndex?:number}[];
+  rows: readonly { id: string; index: number; hidden?: boolean; height?: number; customHeight?: boolean; collapsed?: boolean; outlineLevel?: number; styleIndex?:number; customFormat?:boolean }[];
+  columnRanges?:readonly {min:number;max:number;styleIndex?:number; width?:number; hidden?:boolean;
+    customWidth?:boolean; bestFit?:boolean; outlineLevel?:number; collapsed?:boolean}[];
+  format?: {defaultColumnWidth?:number; defaultRowHeight?:number; baseColumnWidth?:number;
+    zeroHeight?:boolean; outlineLevelRow?:number; outlineLevelColumn?:number};
   cellPresentations?:ReadonlyMap<string,{effectiveStyleIndex?:number; resolvedStyle?:{numberFormat?:{code?:string};protection?:{locked?:boolean;hidden?:boolean}}}>;
   protection?: {sheet?:boolean};protectedRanges?:SheetProtectionRanges;
   opaqueSource?: boolean; dimension?: { reference: string };
@@ -65,7 +72,7 @@ type Worksheet = {
   hyperlinks?: readonly Structure[];
   comments?: readonly { id: string; reference: string; author: { name: string }; text: { text: string } }[];
   reviewConversations?: readonly { reference: string; done: boolean;
-    messages: readonly { id: string; text: string; parentId?: string }[] }[];
+    messages: readonly ReviewMessage[] }[];
   dataValidations?: readonly Structure[];
   conditionalFormattingRules?: readonly Structure[];
   sparklineGroups?: readonly Structure[];
@@ -75,6 +82,7 @@ type DefinedName = { id: string; name: string; type: string; hidden?: boolean; f
   scope: { kind: string; sheetId?: string } };
 type Workbook = {
   partPath: string; conformance?: string; properties: { dateSystem: string }; calculation?: { mode?: string; calculationCompleted?: boolean };
+  calculationChain?: {partPath:string; omissions?:readonly {sheetId:string; count:number; first:string}[]};
   sheets: readonly Sheet[]; definedNames: readonly DefinedName[]; advancedData?:XlsxPivotMetadata;
   extensions?: { features: readonly Structure[]; unknownSpreadsheetNamespaces: readonly string[];
     activeContent: readonly Structure[]; futureMetadataParts: readonly string[] };
@@ -83,8 +91,9 @@ type XlsxReadAst = {
   kind: 'xlsx.workbook-ast';
   workbook: Workbook;
   worksheets: ReadonlyMap<string, Worksheet>;
-  sharedStrings: readonly { text?: string }[];
+  sharedStrings: readonly { text?: string; referenceCount?: number }[];
   numberFormatRanges?:readonly {sheetId:string;range:Range;format:{source:string}}[];
+  textResources?: {styles:unknown; theme?:unknown};
   source?: XlsxPackageSource;
   linkIndex?: Pick<XlsxPackageSource,'parts'|'relationships'>;
   parseDiagnostics?: readonly unknown[];
@@ -182,7 +191,7 @@ export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell
   if (!cell.formula && !cell.formulaMembership && !cell.formulaResultSource) return {};
   const hasValue = cell.content !== undefined && cell.content.kind !== 'blank';
   const resultSource = cell.formulaResultSource ?? (hasValue ? 'part-cache' : 'missing');
-  const manual = manualCalculationPending(ast,ast.workbook.calculation);
+  const manual = manualCalculationPending(ast,ast.workbook.calculation,sheet.id);
   const address = cell.formulaMembership?.masterCell ?? cell.reference;
   const issue: FormulaIssue | undefined = manual ? { state: hasValue ? 'cached' : 'pending', code: 'MANUAL', name: '手动重算',
     source: sheet.name + '!' + address } : 'pages' in sheet ? undefined :
@@ -192,11 +201,11 @@ export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell
     ...(effective ? { effectiveFormula: clipped(effective,8192) } : {}) };
 }
 
-export function formattedXlsxValue(ast: XlsxReadAst, sheet: Worksheet, cell: Cell, value = scalarValue(cell,ast.sharedStrings)) {
+export function formattedXlsxValue(ast: XlsxReadAst, sheet: Worksheet, cell: Cell, value = scalarValue(cell,ast.sharedStrings), inheritedCode?:string) {
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
   if (value === null) return '';
   const pending = ast.numberFormatRanges?.findLast(rule => rule.sheetId === sheet.id && insideRange(cell,rule.range));
-  const code = conditionalNumberCode(ast,sheet,cell,value) ?? pending?.format.source ?? sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
+  const code = conditionalNumberCode(ast,sheet,cell,value) ?? pending?.format.source ?? inheritedCode ?? sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
   if (!code || cell.content?.kind === 'error') return String(value);
   try {
     return evaluateXlsxNumberFormat(value,code,{dateSystem:ast.workbook.properties.dateSystem}).text as string;
@@ -239,6 +248,9 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
     id: cell.id, reference: cell.reference, row: cell.row, column: cell.column, present: true,
     storageType: cell.storageType, valueKind: cell.content?.kind ?? 'blank', value,
     formattedValue:clipped(formattedXlsxValue(ast,sheet,cell,scalar),maxValue),
+    ...(detail && cell.content?.kind === 'sharedString' ? {sharedString:{
+      index:cell.content.index, referenceCount:ast.sharedStrings[cell.content.index]?.referenceCount,
+    }} : {}),
     ...(typeof scalar === 'string' && scalar.length > maxValue ? { valueLength: scalar.length } : {}),
     ...(visible ? { formula: formulaView(cell.formula!, detail ? 8192 : 360) } : {}),
     ...(detail && lexical ? {formulaForms:{stored:clipped(cell.formula!.text,8192),effective:clipped(lexical,8192),
@@ -359,6 +371,16 @@ function descriptor(item: Fields) {
   return result;
 }
 
+// Share the workbook's local person key and name, without exposing provider IDs.
+function reviewMessageFields(message:ReviewMessage) {
+  return {
+    ...(message.parentId && {parentId:message.parentId}),
+    ...(message.personId && {personId:message.personId}),
+    ...(message.author?.displayName && {author:clipped(message.author.displayName,255)}),
+    ...(message.createdAt && {createdAt:message.createdAt}),
+  };
+}
+
 function *sheetObjects(worksheet: Worksheet,workbook:Workbook) {
   const path=workbook.sheets.find(sheet=>sheet.id===worksheet.id)?.partPath;
   for (const pivot of xlsxPivotOutline(workbook.advancedData,path)) yield {kind:'pivot',...pivot};
@@ -380,7 +402,7 @@ function *sheetObjects(worksheet: Worksheet,workbook:Workbook) {
   for (const thread of worksheet.reviewConversations ?? []) {
     for (const message of thread.messages) {
       yield { kind: 'threadedComment', id: message.id, reference: thread.reference, text: clipped(message.text, 240), ...(message.text.length > 240 && {truncated:true,textLength:message.text.length}),
-        done: thread.done, ...(message.parentId ? { parentId: message.parentId } : {}) };
+        done: thread.done, ...reviewMessageFields(message) };
     }
   }
   for (const rule of worksheet.dataValidations ?? []) {
@@ -408,6 +430,16 @@ function *selectionDiagnostics(worksheet:Worksheet|undefined,sheet:Sheet) {
 }
 
 function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:XlsxFormulaEnvironment) {
+  if (!selected && ast.source && !ast.source.parts.some(part=>part.contentType?.endsWith('.sharedStrings+xml'))) {
+    yield {kind:'package', code:'XLSX_MISSING_SHARED_STRINGS', partPath:ast.workbook.partPath,
+      message:'工作簿缺少共享字符串表。可使用 workbook.compactSharedStrings 补建空表。'};
+  }
+  const chain = ast.workbook.calculationChain;
+  for (const entry of chain?.omissions ?? []) {
+    if (!selected || selected.id === entry.sheetId)
+      yield {kind:'calculationChain',code:'XLSX_CALC_CHAIN_INCOMPLETE',partPath:chain!.partPath,sheetId:entry.sheetId,
+        cell:entry.first,count:entry.count,message:`计算链未列出本表的 ${entry.count} 个公式单元格，可重建计算链。`};
+  }
   for (const entry of ast.parseDiagnostics ?? []) {
     const detail = entry as Fields;
     if (!selected || detail.partPath === selected.partPath) {
@@ -420,6 +452,15 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
     if (!ast.worksheets.has(sheet.id)) yield {kind:'unavailable',sheetId:sheet.id,partPath:sheet.partPath,
       capabilities:sheet.capabilities};
     const cells=ast.worksheets.get(sheet.id)?.cells;
+    if (cells && !ast.worksheets.get(sheet.id)?.pages) for (const cell of cells) {
+      const problem = cell.styleDiagnostic;
+      if (problem) yield {kind:'style', code:problem.code, sheetId:sheet.id, partPath:sheet.partPath,
+        cell:cell.reference, sourceNodeId:cell.id, value:problem.value, attribute:problem.attribute ?? 's',
+        collection:problem.collection, index:problem.index, message:problem.message ?? '无效样式索引 ' + problem.value};
+      if (ast.workbook.conformance === 'transitional' && cell.storageType === 'd')
+        yield {kind:'date', code:'XLSX_TRANSITIONAL_ISO_DATE', partPath:sheet.partPath, sheetId:sheet.id, cell:cell.reference,
+          message:'旧版 Transitional 模式不支持单元格类型 d。保留原件，显式重写该日期时改用序列值。'};
+    }
     if (cells) for (const {formula, reference} of groupedFormulas(cells)) {
       if (formula?.kind==='dataTable' && formula.twoDimensional && formula.inactiveAttributes?.rowInput)
         yield {kind:'formula',code:'XLSX_DATA_TABLE_IGNORED_DTR',sheetId:sheet.id,partPath:sheet.partPath,
@@ -427,7 +468,7 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
           message:'双变量模拟运算表使用两个输入单元格，已忽略仅适用于单变量的 dtr 方向。'};
     }
   }
-  if (manualCalculationPending(ast,ast.workbook.calculation)) {
+  if (manualCalculationPending(ast,ast.workbook.calculation,selected?.id)) {
     yield {kind:'manual',code:'MANUAL',state:'pending'};
     return;
   }
@@ -578,7 +619,7 @@ function objectDetails(worksheet:Worksheet,id:string,offset:number,limit:number)
   if(note)return {id,kind:'note',reference:note.reference,...textFragment(note.text.text,offset,limit)};
   for(const thread of worksheet.reviewConversations??[]){
     const message=thread.messages.find(m=>m.id===id);
-    if(message)return {id,kind:'threadedComment',reference:thread.reference,done:thread.done,...textFragment(message.text,offset,limit)};
+    if(message)return {id,kind:'threadedComment',reference:thread.reference,done:thread.done,...reviewMessageFields(message),...textFragment(message.text,offset,limit)};
   }
   throw new RangeError('Unknown worksheet object');
 }
@@ -588,7 +629,8 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   const rowStyle=row?.index===point.row&&row.customFormat?row.styleIndex:undefined;
   const columnStyle=sheet.columnRanges?.findLast(span=>span.min<=point.column&&span.max>=point.column)?.styleIndex;
   const presentation=sheet.cellPresentations?.get(point.reference);
-  const style=presentation?.resolvedStyle;
+  const index=cell?.styleIndex??rowStyle??columnStyle??0;
+  const style=presentation?.resolvedStyle??resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index);
   const protectedCell=!sheetCellWritable(!!sheet.protection?.sheet,sheet.protectedRanges??[],point.row,point.column,style?.protection?.locked!==false);
   const signed=!!ast.source?.signatureParts.length;
   const value=cell?scalarValue(cell,ast.sharedStrings):null;
@@ -601,6 +643,11 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   // A higher priority rule wins a conflict, while a lower priority rule
   // may still supply a different property. Keep source styles immutable.
   const effective:Fields={...style};
+  const pending=ast.numberFormatRanges?.findLast(n=>n.sheetId===sheet.id&&insideRange(point,n.range));
+  // Until compilation assigns the new style ID, expose the pending format
+  // without claiming it has the ID of the inherited format.
+  if (pending && pending.format.source!==style?.numberFormat?.code)
+    effective.numberFormat={code:pending.format.source};
   for(const match of [...matches].reverse()) {
     for(const [name,delta] of Object.entries(match.differentialStyle??{})) {
       if (delta==null || !['font','fill','border','alignment','numberFormat','protection'].includes(name)) continue;
@@ -614,12 +661,13 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
       ...pick(rule,['id','type','formula1','formula2','operator','allowBlank','showErrorMessage','errorStyle'])})),
     ...matches.map((rule:Fields)=>({kind:'conditional',...pick(rule,['id','priority','type','stopIfTrue','differentialStyle'])})),
   ];
-  return {address:point.reference,styleSource:cell?.styleIndex!==undefined?'cell':rowStyle!==undefined?'row':
+  const merge = sheet.mergedRanges?.find(range=>insideRange(point,parseXlsxCellRangeReference(range.reference)));
+  return {address:point.reference, ...(merge && {merge:{range:merge.reference,anchor:merge.topLeftCell,
+      covered:merge.topLeftCell!==point.reference}}), styleSource:cell?.styleIndex!==undefined?'cell':rowStyle!==undefined?'row':
       columnStyle!==undefined?'column':'default',
-    effectiveStyleIndex:presentation?.effectiveStyleIndex??cell?.styleIndex??rowStyle??columnStyle??0,
+    effectiveStyleIndex:presentation?.effectiveStyleIndex??index,
     style:descriptor({resolved:effective}).resolved,
-    numberFormat:conditionalNumberCode(ast,sheet,cell??point,value)??ast.numberFormatRanges?.findLast(
-      n=>n.sheetId===sheet.id&&insideRange(point,n.range))?.format.source??style?.numberFormat?.code??'General',
+    numberFormat:conditionalNumberCode(ast,sheet,cell??point,value)??pending?.format.source??style?.numberFormat?.code??'General',
     protectedCell,validation,availability:signed?'signed':protectedCell?'protected':'requires-command-check',
     ...pageArray(rules,offset,limit,descriptor)};
 }
@@ -714,6 +762,10 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     return scanPage(workbookExtensions(workbook), offset, limit, descriptor);
   }
   const summary = summarizeSheet(sheet!, worksheet);
+  if (scope === 'sheet' && sheet?.specialSheet) {
+    const { bindings, ...details } = sheet.specialSheet;
+    return { sheet: summary, incomplete: true, ...details, ...pageArray(bindings, offset, limit, item => item) };
+  }
   if (scope === 'sheet' && (!worksheet || worksheet.opaqueSource)) {
     return { sheet:summary, incomplete:true, offset, items:[] };
   }
@@ -721,13 +773,18 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     sheet: summary, pane: worksheet?.views?.[0]?.pane
       && pick(worksheet.views[0].pane, ['state', 'xSplit', 'ySplit', 'topLeftCell']),
     autoFilterRange: worksheet?.autoFilter?.reference,
+    format: pick(worksheet?.format,['baseColumnWidth','defaultColumnWidth','defaultRowHeight','zeroHeight',
+      'outlineLevelRow','outlineLevelColumn']),
+    columns: pageArray(worksheet?.columnRanges ?? [],offset,limit,span =>
+      pick(span,['min','max','width','styleIndex','customWidth','bestFit','hidden','outlineLevel','collapsed'])),
     ...(worksheet && !worksheet.opaqueSource ? { counts: {
       merges: worksheet.mergedRanges?.length ?? 0, tables: worksheet.tables?.length ?? 0,
       drawings: worksheet.drawings?.length ?? 0, hyperlinks:worksheet.hyperlinks?.length ?? 0, validations: worksheet.dataValidations?.length ?? 0,
       conditionalFormattingRules: worksheet.conditionalFormattingRules?.length ?? 0,
     } } : {}),
     ...pageArray(worksheet?.rows ?? [], offset, limit, row => ({
-      id: row.id, row: row.index, hidden: row.hidden, height: row.height, outlineLevel: row.outlineLevel,
+      id: row.id, row: row.index, hidden: row.hidden, height: row.height, customHeight:row.customHeight,
+      outlineLevel: row.outlineLevel, collapsed:row.collapsed,
     })),
   };
   if (!worksheet) throw new Error('当前 XLSX 工作表没有可读取的单元格网格');

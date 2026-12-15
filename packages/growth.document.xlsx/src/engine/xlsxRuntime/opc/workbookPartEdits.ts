@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
 import { writeXlsxCustomViewTargets } from '../spreadsheet/workbookEditor.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
@@ -77,6 +78,7 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
     }
     i = end;
   }
+  if (ast.sharedStringCountsDirty) synchronizeSharedStringCounts(entries, ast.sharedStrings);
   for (const { index, style } of ast.differentialStyleEdits) appendXlsxConditionalStyle(entries,index,style);
   for (const { edit, uid } of ast.conditionalEdits) applyXlsxSetConditionalFormattingRuleEdit(entries, edit, undefined, uid);
   for (const { edit, uid } of ast.validationEdits) {

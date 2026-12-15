@@ -13,7 +13,8 @@ import { formatXlsxCellReference, MAX_XLSX_ROW, MAX_XLSX_COLUMN } from '../sprea
 function supported(ast, target, axis) {
   const book = ast.workbook;
   if (ast.metadataCatalog || ast.sheetOrderDirty || book.calculationChain || book.revisionHistory ||
-      book.calculation?.referenceMode === 'R1C1' || book.pivotCaches?.length || book.externalReferences?.length ||
+      book.calculation?.referenceMode === 'R1C1' || book.pivotCaches?.length || book.advancedData?.pivotTables?.length ||
+      book.advancedData?.pivotCacheDefinitions?.length || book.externalReferences?.length ||
       book.customWorkbookViews?.length || book.advancedData?.artifacts?.length || book.extensions?.activeContent?.length ||
       ast.rowEdits.length || ast.filterEdits.length || ast.validationEdits.length || ast.conditionalEdits.length ||
       ast.numberFormatRanges.length || ast.dirtyColumnSpans.length ||

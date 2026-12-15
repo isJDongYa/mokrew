@@ -8,7 +8,6 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function applyXlsxWorksheetPhoneticPropertiesEdit(entries, edit) {
-    validateEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
@@ -16,7 +15,13 @@ export function applyXlsxWorksheetPhoneticPropertiesEdit(entries, edit) {
     if (sheet.kind !== 'worksheet') {
         throw new Error(`XLSX ${sheet.kind} does not expose worksheet phonetic properties: ${sheet.name}`);
     }
-    parseXlsxWorksheetModel(entries, edit.sheetId);
+    const worksheet = parseXlsxWorksheetModel(entries, edit.sheetId);
+    if (edit.patch === true) {
+        if (!worksheet.phoneticProperties || !edit.properties)
+            throw new Error('XLSX phonetic patch requires existing properties');
+        edit = { ...edit, properties: { ...worksheet.phoneticProperties, ...edit.properties } };
+    }
+    validateEdit(edit);
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {

@@ -5,6 +5,8 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { validateWebScreenSize } from './workbookResources.js';
+import { patchWebPublishRecords } from './webPublish.js';
 import { inspectXlsxPackage } from './package.js';
 import { rewriteXlsxExternalReferenceIndexes } from './formulaReferences.js';
 import { deleteOwnedPartGraph } from './workbookEditor.js';
@@ -109,7 +111,18 @@ function setWebPublishing(entries, edit) {
     validateOptionalUnsigned(edit.codePage, 'web publishing code page');
     validateOptionalText(edit.targetScreenSize, 'web publishing target screen size');
     validateOptionalText(edit.characterSet, 'web publishing character set');
+    validateWebScreenSize(edit.targetScreenSize);
     const context = workbookContext(entries);
+    if (edit.codePage != null && context.inspection.profile.conformance !== 'transitional')
+        throw new TypeError('codePage is a Transitional XLSX web publishing attribute');
+    if (edit.objectChanges !== undefined) {
+        const namespace = context.inspection.profile.spreadsheetml;
+        patchWebPublishRecords(firstOoxmlElement(context.root, namespace, 'webPublishObjects'), edit.objectChanges, namespace);
+        const options = ['css', 'thicket', 'longFileNames', 'vml', 'allowPng', 'targetScreenSize', 'dpi', 'codePage', 'characterSet'];
+        if (!options.some(key => edit[key] !== undefined)) {
+            return Object.freeze(writeXlsxPartTree(entries, context.partPath, context.document) ? [context.partPath] : []);
+        }
+    }
     const element = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'webPublishing')
         ?? insertWorkbookElement(context.root, context.inspection.profile.spreadsheetml, 'webPublishing', 15);
     setBoolean(element, 'css', edit.css);

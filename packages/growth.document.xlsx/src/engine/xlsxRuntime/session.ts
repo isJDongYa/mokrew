@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
 import { sheetCellWritable, sheetAddress } from '@mokrew/document/sheet-layout';
-import { formulaContextKey } from './spreadsheet/formulaSnapshot.js';
+import { formulaContextKey, manualCalculationPending } from './spreadsheet/formulaSnapshot.js';
+import { planXlsxSmartFill } from './ast/smartFill.js';
 import { blankRowPlan } from './ast/blankRows.js';
 import { removableObjects, worksheetPicture } from './ast/removableObjects.js';
 import { worksheetOrganization } from './ast/sheetOrganization.js';
@@ -11,15 +12,15 @@ import { cellOffset as summaryCellOffset, rowOffset as summaryOffset, cellAt as 
 import { serialize as encodeCommand } from 'node:v8';
 import { createBlankXlsxParts } from '../../blank.js';
 import { exportDelimited } from './render/delimited.js';
-import { ooxmlResourceStatus,writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { ooxmlResourceStatus } from '@mokrew/document/opc/opc/package';
 import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { checkXlsxProtocol, summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
 import { lookupCell, advanceHandles } from './editor/handles.js';
-import { validateScalarInput } from './editor/workbook.js';
-import { compatibilityPage,planCompatibility } from './ast/compatibility.js';
+import { scalarFailure, validateScalarInput } from './editor/workbook.js';
+import { checkWpsBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
 import { analyzeWpsFormula } from './spreadsheet/wpsCompatibility.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
 import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
@@ -27,7 +28,7 @@ import { openXlsxPackage } from './parser/package.js';
 import { gridExpansionPlan, applyXlsxTransaction, validateDocumentBatch, validationFingerprint } from './editor/transaction.js';
 import { parseXlsxWorkbookAst } from './parser/workbook.js';
 import { materializeXlsxWorkbookAst } from './compiler/workbook.js';
-import { compileXlsxArchive, xlsxCompileReport } from './compiler/package.js';
+import { compileXlsxArchive, recompressXlsxArchive, xlsxCompileReport } from './compiler/package.js';
 import { projectXlsxWorkbookAst, readXlsxWorkbookAstPage } from './render/workbookProjection.js';
 import { exposeXlsxSnapshot } from './ast/workbookAst.js';
 import { readWorkbookView } from './render/workbenchProjection.js';
@@ -246,7 +247,7 @@ function openSession(filePath,originalBytes,options) {
     options.signal?.throwIfAborted();
     if (expected && (expected.id !== sessionId || expected.generation !== validationGeneration ||
         expected.environmentRevision !== undefined && expected.environmentRevision !== environmentRevision)) {
-      throw Object.assign(new Error('工作簿版本已更改，请重新读取'),{code:'XLSX_STALE_REVISION',currentGeneration:validationGeneration});
+      throw Object.assign(new Error('工作簿版本已更改，请重新读取'),{code:'XLSX_STALE_REVISION',currentGeneration:validationGeneration,retryable:true});
     }
   };
   const markClean = () => {
@@ -446,6 +447,7 @@ function openSession(filePath,originalBytes,options) {
           throw Object.assign(new Error('兼容副本可能丢失公式或改变公式文本。请检查兼容性报告。'),
             {code:'XLSX_WPS_UNSAFE_COPY',report});
         if(commands.length){
+          checkWpsBranches(ast,compatibility.branches,options);
           const plan=applyXlsxTransaction({...snapshot(),ast},{kind:'document.batch',commands},{
             filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
             allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
@@ -457,10 +459,7 @@ function openSession(filePath,originalBytes,options) {
           for(const command of commands){
             const key={sheetId:command.sheet,cell:command.cell};
             const a=lookupCell(base,key),b=lookupCell(variant,key);
-            if(!a?.formula||!b?.formula||!a.content||a.content.kind!==b.content?.kind||
-                (a.content.value!==b.content.value&&!(a.content.kind==='number' && Number.isFinite(b.content.value)&&
-                 a.content.value!==0 && Math.abs((b.content.value-a.content.value)/a.content.value)<1e-12))||
-                a.content.code!==b.content.code)
+            if(!a?.formula||!b?.formula||!sameCopyResult(a.content,b.content))
               throw Object.assign(new Error('兼容转换后的公式与原式结果不同'),{code:'XLSX_WPS_UNSAFE_COPY',...key});
           }
           ast=plan.working.ast;
@@ -538,12 +537,8 @@ function openSession(filePath,originalBytes,options) {
       const copy=reserveXlsxWorkbookSheetIds(plan.working.ast,issuedSheetIdCeiling);
       output=compileXlsxArchive(copy,plan.working.sourceEntries,options,{mode:'incremental',preserveCompatibility});
     }
-    const parts=openXlsxPackage(output,options.archiveLimits,options.signal).entries;
-    const packed=writeOoxmlArchive(parts,{level:9});
-    const best=packed.length<output.length?packed:output;
-    const verified=openXlsxPackage(best,options.archiveLimits,options.signal).entries;
-    if(verified.size!==parts.size||[...parts].some(([path,data])=>!verified.has(path)||!Buffer.from(data).equals(verified.get(path))))
-      throw new Error('压缩结果的部件校验失败');
+    const best = recompressXlsxArchive(output, data =>
+      openXlsxPackage(data,options.archiveLimits,options.signal).entries);
     const smaller=best.length<originalSize;
     return {...details,compressedSize:Math.min(originalSize,best.length),changed:smaller?replacements.length:0,
       ...(request.export===true&&smaller?{base64:Buffer.from(best).toString('base64')}:{})};
@@ -559,6 +554,11 @@ function openSession(filePath,originalBytes,options) {
     if (!Number.isSafeInteger(first)||first<start||first>end) throw new RangeError('Invalid selection cursor');
     const rows=[];
     let scanned=0,nextRow;
+    const visible=request.visibleOnly===true;
+    const shown=c=>{
+      const layout=sheet.layout?.columns?.get(c.column);
+      return !layout?.hidden && layout?.width!==0;
+    };
     let at=summaryCellOffset(sheet.cells,{row:first,column:1});
     for(let i=summaryOffset(sheet.rows,first);i<sheet.rows.length;i++){
       const row=sheet.rows[i];
@@ -567,13 +567,15 @@ function openSession(filePath,originalBytes,options) {
       while(at<sheet.cells.length && sheet.cells[at].row===row.index) cells.push(sheet.cells[at++]);
       if(request.windowed && (rows.length>=(request.windowRows??2048)||scanned+cells.length>16384)) {nextRow=row.index;break;}
       scanned+=cells.length;
-      rows.push({index:row.index,cells:cells.map(c=>({
-        column:c.column,row:c.row,occupied:!!c.content||!!c.formula,
+      if (visible && (row.hidden || row.height===0)) continue;
+      rows.push({index:row.index,cells:(visible?cells.filter(shown):cells).map(c=>({
+        column:c.column,row:c.row,occupied:!!c.formula||!!c.content&&c.content.kind!=='blank',
         rawValue:scalarValue(c,ast.sharedStrings),formula:c.formula?.text,
         calculationIssue:calculationStatus(ast,sheet,c,options.formulaEnvironment).calculationIssue,
       }))});
     }
-    return {...summarizeXlsxSelection(rows,request),scanned,nextRow};
+    const manual=manualCalculationPending(ast,ast.workbook.calculation,sheet.id);
+    return {...summarizeXlsxSelection(rows,request,manual),scanned,nextRow};
   }
   const session = {
     state,
@@ -627,7 +629,7 @@ function openSession(filePath,originalBytes,options) {
       if (token && token===observationConflict) throw Object.assign(new Error('新的跟踪单元格需要重新预演批量操作'),{
         code:'XLSX_STALE_PLAN',cause:'observation-registered',retryable:true});
       if (!pending || token !== pending.token || pending.generation !== validationGeneration)
-        throw Object.assign(new Error('XLSX edit plan has expired'),{code:'XLSX_STALE_PLAN'});
+        throw Object.assign(new Error('XLSX edit plan has expired'),{code:'XLSX_STALE_PLAN',retryable:true});
       return mutate(pending.command,{candidate:pending,approved:approved === true,actor:pending.actor});
     },
     layoutDiagnostics() {
@@ -850,14 +852,16 @@ function openSession(filePath,originalBytes,options) {
             evaluationEpoch,source:view.resultSource,issue:view.calculationIssue,
             ...verified?.summary, ...verified?.entry(key) ?? {execution:'unverified'}}};
         }
-        if (request.selector?.scope==='cell' && request.selector.locator!==undefined) {
+        if (['cell','search'].includes(request.selector?.scope) && request.selector.locator!==undefined) {
           const {locator,...selection}=request.selector;
           if(typeof locator!=='boolean') throw new TypeError('Invalid cell locator option');
           const view=readXlsxAgentView(documentAst,selection,options.formulaEnvironment);
           if(!locator)return view;
-          const address=view.xlsx.cell.reference;
-          return {...view,xlsx:{...view.xlsx,precondition:{sheetId:selection.sheetId,cell:address,
-            locator:cellLocator(selection.sheetId,address)},generation:validationGeneration}};
+          const condition=(sheetId,cell)=>({sheetId,cell,locator:cellLocator(sheetId,cell)});
+          const guards=selection.scope==='search'
+            ? {items:view.xlsx.items.map(hit=>({...hit,precondition:condition(hit.sheetId,hit.reference)}))}
+            : {precondition:condition(selection.sheetId,view.xlsx.cell.reference)};
+          return {...view,xlsx:{...view.xlsx,...guards,generation:validationGeneration}};
         }
         if (request.selector?.scope==='availability') {
           const {scope,commandKind,sheetId,parameters,...unexpected}=request.selector;
@@ -887,10 +891,11 @@ function openSession(filePath,originalBytes,options) {
           // Do not decode a style part or claim a denial without evidence.
           const uncertain=restricted && cellEdit && !style;
           let invalid;
-          if (cellEdit && !restricted && !signature && !sheet.opaqueSource && commandKind==='sheet.setCell' &&
-              parameters.value!==undefined && parameters.formula===undefined) {
+          const scalar = commandKind==='sheet.setCell' && parameters?.value!==undefined ||
+            commandKind==='sheet.setTypedCell' && parameters?.content!==undefined;
+          if (scalar && typeof parameters.cell==='string' && sheet && !restricted && !signature && !sheet.opaqueSource) {
             try { validateScalarInput(documentAst,probe); }
-            catch (e) { invalid={code:e.code??'XLSX_INVALID_ARGUMENT',field:e.field??'value'}; }
+            catch (e) { invalid=scalarFailure(e,probe); }
           }
           const status=!entry?.agent?'unsupported':options.authorize&&!options.authorize(commandKind)?'forbidden':
             signature&&commandKind!=='document.removeDigitalSignatures'?'signed':
@@ -906,7 +911,7 @@ function openSession(filePath,originalBytes,options) {
             ...(status==='limited'&&{code:'XLSX_GRID_NEEDS_FULL_LOAD',alternative:'Use a local scalar edit or reopen with a higher expansion budget.'}),
             ...(status==='forbidden'&&{code:'XLSX_FORBIDDEN'}),...(status==='protected'&&{code:'XLSX_PROTECTED'}),
             ...(status==='signed'&&{code:'XLSX_SIGNED'}),
-            ...(!request.savedRead && cellEdit && !['forbidden','protected','signed','unreadable'].includes(status) &&
+            ...(!request.savedRead && !invalid && cellEdit && !['forbidden','protected','signed','unreadable'].includes(status) &&
               {precondition:{sheetId,cell:parameters.cell,locator:cellLocator(sheetId,parameters.cell)}}),
             ...(entry?.reason&&{reason:entry.reason})}};
         }
@@ -921,6 +926,7 @@ function openSession(filePath,originalBytes,options) {
           return {...view,xlsx:{...view.xlsx,fontSubstitutions:session.layoutDiagnostics().slice(0,32)}};
         return view;
       }
+      if (request.view === 'selection-smart-fill') return planXlsxSmartFill(documentAst,request,cellLocator);
       if (request.view === 'selection-reference') return readXlsxAgentSelection(documentAst, request, options.formulaEnvironment);
       if (request.view === 'rtd-feed') {
         if (typeof request.connection !== 'string' || !request.connection || request.connection.length > 64) throw new TypeError('Invalid real-time connection');

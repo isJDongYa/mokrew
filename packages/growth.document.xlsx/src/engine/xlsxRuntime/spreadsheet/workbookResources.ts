@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
+import { parseXlsxWebPublishItems } from './webPublish.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -15,6 +16,9 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
     const connections = parseConnections(entries, inspection, relationships);
     const pivotCachesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'pivotCaches');
     const pivotCaches = childOoxmlElements(pivotCachesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'pivotCache').map((element) => parsePivotCache(entries, inspection, relationships, element));
+    const webPublishObjects = parseXlsxWebPublishItems(
+        firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'webPublishObjects'),
+        inspection.profile.spreadsheetml);
     const webPublishingElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'webPublishing');
     const webPublishing = webPublishingElement ? parseWebPublishing(webPublishingElement) : undefined;
     const customViewsElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookViews');
@@ -30,6 +34,7 @@ export function parseXlsxWorkbookResourceCatalog(entries, inspection, workbookRo
         connections: Object.freeze(connections),
         localCubes: Object.freeze(parseXlsxLocalCubeDefinitions(entries, packageModel, inspection.parts.workbook, connections)),
         pivotCaches: Object.freeze(pivotCaches),
+        webPublishObjects,
         ...(webPublishing ? { webPublishing } : {}),
         customWorkbookViews: Object.freeze(customWorkbookViews),
     });
@@ -141,19 +146,25 @@ function parsePivotCache(entries, inspection, relationships, element) {
         policy: 'preserve-cache-no-auto-refresh',
     });
 }
+export function validateWebScreenSize(value) {
+    if (value != null && !['544x376', '640x480', '720x512', '800x600', '1024x768',
+        '1152x882', '1152x900', '1280x1024', '1600x1200', '1800x1440', '1920x1200'].includes(value))
+        throw new TypeError('Invalid XLSX web publishing target screen size');
+}
 function parseWebPublishing(element) {
     const targetScreenSize = getOoxmlAttribute(element, undefined, 'targetScreenSize');
+    validateWebScreenSize(targetScreenSize);
     const dpi = optionalUnsignedInteger(element, 'dpi');
     const codePage = optionalUnsignedInteger(element, 'codePage');
     const characterSet = getOoxmlAttribute(element, undefined, 'characterSet');
     return Object.freeze({
-        css: parseBoolean(element, 'css', false),
-        thicket: parseBoolean(element, 'thicket', false),
-        longFileNames: parseBoolean(element, 'longFileNames', false),
+        css: parseBoolean(element, 'css', true),
+        thicket: parseBoolean(element, 'thicket', true),
+        longFileNames: parseBoolean(element, 'longFileNames', true),
         vml: parseBoolean(element, 'vml', false),
         allowPng: parseBoolean(element, 'allowPng', false),
-        ...(targetScreenSize ? { targetScreenSize } : {}),
-        ...(dpi !== undefined ? { dpi } : {}),
+        targetScreenSize: targetScreenSize ?? '800x600',
+        dpi: dpi ?? 96,
         ...(codePage !== undefined ? { codePage } : {}),
         ...(characterSet ? { characterSet } : {}),
     });

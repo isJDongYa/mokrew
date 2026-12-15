@@ -1,3 +1,5 @@
+import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
+import { rewriteDrawingAnchors, rewriteTableAxisParts } from './gridAxisEditor.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, ooxmlName,
@@ -18,7 +20,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxDeleteHyperlinkEdit } from './hyperlinkEditor.js';
 import { applyXlsxDeleteCommentEdit } from './commentEditor.js';
 import { applyXlsxDeleteThreadedCommentEdit } from './threadedCommentEditor.js';
-import { retainXlsxRuleIdentities, shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
+import { rebaseDeletedRuleOrigins, retainXlsxRuleIdentities, shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
 import { findXlsxVmlNoteClients } from './comments.js';
 import { relatedFormulaOwners, rewriteFormulaHost } from './formulaHosts.js';
 
@@ -65,13 +67,15 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const sheet = workbook.sheets.find((entry:{id:string})=>entry.id===command.sheetId);
   if (!sheet || sheet.kind !== 'worksheet' || sheet.capabilities.content !== 'grid-read-write') throw new Error('单元格移位需要可编辑的工作表。');
   const model = parseXlsxWorksheetModel(entries,sheet.id,undefined);
-  for (const item of [...model.mergedRanges,...model.tables]) {
-    if (affects(shift,parseXlsxCellRangeReference(item.reference ?? item.range))) throw new Error('移位区域包含合并单元格或结构化表格。');
+  if (model.mergedRanges.some(item=>affects(shift,parseXlsxCellRangeReference(item.reference))) ||
+      model.tables.some((item:{range:string})=>!translatedAxisRange(item.range,shift))) {
+    throw new Error('移位区域包含合并单元格或结构化表格。');
   }
   for (const cell of model.cells) {
     if (cell.formula?.range && affects(shift,cell.formula.range)) throw new Error('移位区域包含共享或数组公式区域。');
   }
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
+  rewriteXlsxAxisPivots(entries,workbook.advancedData,model,shift,ns);
   const rootPart = sheet.partPath;
   let modelChanged = false;
   for (const link of model.hyperlinks) {
@@ -95,6 +99,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const grid = root && firstOoxmlElement(root,ns,'sheetData');
   if (!grid) throw new Error('工作表缺少单元格网格。');
   retainXlsxRuleIdentities(root, remaining);
+  rebaseDeletedRuleOrigins(root,shift);
   const moving = [];
   for (const row of resolveXlsxRows(grid,ns)) {
     if (getOoxmlAttribute(row.element,undefined,'r')===undefined) setOoxmlAttribute(row.element,key('r'),String(row.index));
@@ -130,6 +135,8 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   }
   writeXlsxPartTree(entries, rootPart, xml);
   remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
+  rewriteDrawingAnchors(entries,remaining,shift);
+  rewriteTableAxisParts(entries,remaining,ns,{...shift,sheetId:sheet.id});
   rewriteFormulas(entries,workbook,sheet,shift,ns);
   compactXlsxSharedStrings(entries);
   if (parseXlsxMetadataModel(entries)) {

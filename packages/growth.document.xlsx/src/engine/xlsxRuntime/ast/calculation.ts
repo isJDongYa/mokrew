@@ -103,6 +103,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   const changedParts = [];
   const dirty = meta => meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
   for (const [sheetId, sheet] of worksheets) {
+    if (selection.sheetId && selection.sheetId !== sheetId) continue;
     if(sheet.pages?.formulas===0 && !whatIfTables.has(sheetId) && !arraysBySheet.has(sheetId))continue;
     const cells = new Map();
     const ranges = new Map();

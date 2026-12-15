@@ -1,12 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sharedStrings.mjs
+import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
 import { indexedGrid } from './gridSource.js';
 import { xlsxXmlPartReader, diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { inspectXlsxPackage } from './package.js';
@@ -54,7 +54,9 @@ export function applyXlsxSharedStringCellEdit(entries, edit) {
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose editable cells: ${sheet.name}`);
-    parseXlsxWorksheetModel(entries, edit.sheetId);
+    const model = parseXlsxWorksheetModel(entries, edit.sheetId);
+    if (edit.scope !== undefined && !['cell','allReferences'].includes(edit.scope))
+        throw new TypeError('XLSX shared string scope must be cell or allReferences');
     let inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.sharedStrings ?? createSharedStringPart(entries, inspection);
     inspection = inspectXlsxPackage(entries);
@@ -63,6 +65,20 @@ export function applyXlsxSharedStringCellEdit(entries, edit) {
     const candidate = createXlsxRichStringElement(raw.root.name.prefix, inspection.profile.spreadsheetml, 'si', edit.item);
     const candidateModel = parseXlsxRichString(candidate, inspection.profile.spreadsheetml, 'candidate');
     const candidateKey = xlsxRichStringSemanticKey(candidateModel);
+    if (edit.scope === 'allReferences') {
+        const address = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
+        const prior = model.cells.find(cell => cell.reference === address)?.content;
+        if (prior?.kind !== 'sharedString') throw new TypeError('XLSX cell must reference a shared string');
+        if (raw.directItems.length !== parsed.items.length)
+            throw new Error('XLSX cannot safely replace an MCE-wrapped shared string');
+        const original = raw.directItems[prior.index];
+        if (xlsxRichStringSemanticKey(parsed.items[prior.index]) === candidateKey) return Object.freeze([]);
+        // Preserve the identity of the si, even if the new text is identical
+        // to another entry. Only explicit compaction may renumber indices.
+        original.children = candidate.children;
+        writeXlsxPartTree(entries, partPath, raw.document);
+        return Object.freeze(diffXlsxPartState(before, entries));
+    }
     let index = parsed.items.findIndex((item) => xlsxRichStringSemanticKey(item) === candidateKey);
     if (index < 0) {
         index = parsed.items.length;
@@ -78,13 +94,17 @@ export function applyXlsxSharedStringCellEdit(entries, edit) {
     synchronizeSharedStringCounts(entries);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function compactXlsxSharedStrings(entries) {
+export function compactXlsxSharedStrings(entries, { createMissing = false } = {}) {
     const before = snapshotXlsxPartState(entries);
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.sharedStrings;
     if (!partPath) {
         scanSharedStringReferences(entries, inspection, 0, true);
-        return Object.freeze([]);
+        // Ordinary grid edits on an imported legacy workbook may compact
+        // existing indices, but only an explicit command may add a new part.
+        if (!createMissing) return Object.freeze([]);
+        createSharedStringPart(entries, inspection);
+        return Object.freeze(diffXlsxPartState(before, entries));
     }
     const model = parseXlsxSharedStringTable(entries);
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
@@ -110,10 +130,8 @@ export function compactXlsxSharedStrings(entries) {
         retainedElements.push(cloneOoxmlNode(raw.directItems[item.index]));
     }
     rewriteSharedStringCellIndexes(entries, inspection, mapping);
-    if (retainedElements.length === 0 && canDeleteSharedStringPart(entries, partPath, raw.root, inspection.profile.spreadsheetml)) {
-        deleteSharedStringPart(entries, inspection, partPath);
-        return Object.freeze(diffXlsxPartState(before, entries));
-    }
+    // CT_Sst permits zero si elements. Keep the workbook's sole shared
+    // string table and its relationship even when the last value is cleared.
     replaceDirectSharedStringItems(raw.root, inspection.profile.spreadsheetml, retainedElements);
     setOoxmlAttribute(raw.root, ooxmlName('', 'count', ''), String(allReferences.total));
     setOoxmlAttribute(raw.root, ooxmlName('', 'uniqueCount', ''), String(retainedElements.length));
@@ -147,8 +165,8 @@ function parseSharedStringPart(entries, partPath, namespaceUri) {
             throw new Error(`Unsupported XLSX shared string table child: ${child.name.localName}`);
         }
     }
-    const declaredCount = optionalOfficeCount(root, 'count');
-    const declaredUniqueCount = optionalOfficeCount(root, 'uniqueCount');
+    const declaredCount = optionalStringCount(root, 'count');
+    const declaredUniqueCount = optionalStringCount(root, 'uniqueCount');
     return Object.freeze({
         ...(declaredCount !== undefined ? { declaredCount } : {}),
         ...(declaredUniqueCount !== undefined ? { declaredUniqueCount } : {}),
@@ -211,16 +229,18 @@ function createSharedStringPart(entries, inspection) {
     }, xlsxPartDrafts(entries));
     return partPath;
 }
-function synchronizeSharedStringCounts(entries) {
+export function synchronizeSharedStringCounts(entries, items) {
     const inspection = inspectXlsxPackage(entries);
     const partPath = inspection.parts.sharedStrings;
     if (!partPath)
         return;
-    const part = parseSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
-    const references = scanSharedStringReferences(entries, inspection, part.items.length, true);
+    const strings = items ?? parseXlsxSharedStringTable(entries).items;
+    const count = strings.reduce((total, item) => total + item.referenceCount, 0);
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
-    setOoxmlAttribute(raw.root, ooxmlName('', 'count', ''), String(references.total));
-    setOoxmlAttribute(raw.root, ooxmlName('', 'uniqueCount', ''), String(part.items.length));
+    if (getOoxmlAttribute(raw.root, undefined, 'count') === String(count)
+        && getOoxmlAttribute(raw.root, undefined, 'uniqueCount') === String(strings.length)) return;
+    setOoxmlAttribute(raw.root, ooxmlName('', 'count', ''), String(count));
+    setOoxmlAttribute(raw.root, ooxmlName('', 'uniqueCount', ''), String(strings.length));
     writeXlsxPartTree(entries, partPath, raw.document);
 }
 function rewriteSharedStringCellIndexes(entries, inspection, mapping) {
@@ -246,32 +266,6 @@ function rewriteSharedStringCellIndexes(entries, inspection, mapping) {
         if (changed)
             writeXlsxPartTree(entries, sheet.partPath, document);
     }
-}
-function deleteSharedStringPart(entries, inspection, partPath) {
-    const packageModel = readXlsxPackageGraph(entries);
-    const relationship = packageModel.relationshipSets
-        .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships
-        .find(({ type }) => type === `${inspection.profile.documentRelationships}/sharedStrings`);
-    if (!relationship)
-        throw new Error('XLSX shared string relationship is missing during deletion');
-    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));
-    entries.delete(partPath);
-    const relationshipPart = relationshipPartForSource(partPath);
-    const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
-    if (relationshipSet && relationshipSet.relationships.length === 0)
-        entries.delete(relationshipPart);
-    updateOoxmlContentTypes(entries, {
-        overrides: { [partPath]: null },
-        cleanupOrphans: true,
-        cleanupUnusedDefaults: true,
-    }, xlsxPartDrafts(entries));
-}
-function canDeleteSharedStringPart(entries, partPath, root, namespaceUri) {
-    if (childOoxmlElements(root).some(({ name }) => name.namespaceUri !== namespaceUri || name.localName !== 'si'))
-        return false;
-    const packageModel = readXlsxPackageGraph(entries);
-    const relationshipSet = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
-    return !relationshipSet || relationshipSet.relationships.length === 0;
 }
 function rawSharedStringPart(entries, partPath, namespaceUri) {
     const document = readXlsxPartTree(entries, partPath);
@@ -303,15 +297,15 @@ function replaceDirectSharedStringItems(root, namespaceUri, items) {
         insertion = root.children.length;
     root.children.splice(insertion, 0, ...items);
 }
-function optionalOfficeCount(element, name) {
+function optionalStringCount(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
     if (!/^\d+$/u.test(raw))
         throw new Error(`XLSX shared string ${name} must be an unsigned integer: ${raw}`);
     const value = Number(raw);
-    if (!Number.isSafeInteger(value) || value > MAX_OFFICE_SHARED_STRING_COUNT) {
-        throw new RangeError(`XLSX shared string ${name} exceeds Office limits: ${raw}`);
+    if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) {
+        throw new RangeError(`XLSX shared string ${name} exceeds unsignedInt: ${raw}`);
     }
     return value;
 }
@@ -340,7 +334,4 @@ function allocateRelationshipId(existingIds, base) {
             return candidate;
     }
     throw new Error('Unable to allocate an XLSX shared string relationship id');
-}
-function relationshipPartForSource(sourcePart) {
-    return path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
 }

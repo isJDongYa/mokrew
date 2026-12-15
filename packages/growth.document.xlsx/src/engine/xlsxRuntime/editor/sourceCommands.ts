@@ -68,7 +68,7 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
   if (command.kind === 'document.setConformance') return {
     nodeId: workbook.workbook.meta.nodeId,
     property: 'conformance',
-    apply: entries => convertXlsxConformance(entries, command.conformance),
+    apply: entries => convertXlsxConformance(entries, command.conformance, workbook),
   };
   if(command.kind==='sheet.filterPivotTimeline') return {nodeId:String(command.cachePart),property:'timelineSelection',
     apply:entries=>applyXlsxPivotTimeline(entries,workbook,command)};

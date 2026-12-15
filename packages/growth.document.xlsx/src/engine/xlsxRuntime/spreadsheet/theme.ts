@@ -257,10 +257,11 @@ function parseThemeColorTransforms(color, namespaceUri, role) {
         if (!range)
             throw new Error(`Unsupported XLSX theme color transform for ${role}: ${kind}`);
         const raw = getOoxmlAttribute(element, undefined, 'val');
-        if (!/^-?\d+$/u.test(raw ?? ''))
+        const percent = kind !== 'hue' && kind !== 'hueOff' && /^-?\d+(?:\.\d+)?%$/u.test(raw ?? '');
+        if (!percent && !/^-?\d+$/u.test(raw ?? ''))
             throw new Error(`XLSX theme color transform ${kind} has an invalid value: ${raw ?? '<missing>'}`);
-        const parsed = Number(raw);
-        if (!Number.isSafeInteger(parsed) || parsed < range[0] || parsed > range[1])
+        const parsed = percent ? Number(raw.slice(0,-1)) * 1000 : Number(raw);
+        if (!Number.isFinite(parsed) || parsed < range[0] || parsed > range[1])
             throw new RangeError(`XLSX theme color transform ${kind} is outside ${range[0]}:${range[1]}: ${raw}`);
         transforms.push(Object.freeze({ kind, value: parsed }));
     }

@@ -181,7 +181,7 @@ export async function checkXlsxPrintNavigation({ openOffice, activeDocument, reo
   await until(() => evaluate('Boolean(' + ui(grid('C20') + '.worksheet-active-cell') + ')'), 'selected C20');
   const showPrint = async () => {
     await hit('workbook file menu', '.document-ribbon:not([hidden]) .office-file-menu');
-    await hit('desktop print preview', '[role="menuitem"][aria-label="打印"]:not(:disabled)');
+    await hit('desktop print preview', '[role="menuitem"][aria-label="打印设置"]:not(:disabled)');
     await until(() => evaluate('Boolean(' + ui(selector(modal, '导出 PDF') + ':not(:disabled)') + ')'), 'physical print pages ready');
   };
   await showPrint();

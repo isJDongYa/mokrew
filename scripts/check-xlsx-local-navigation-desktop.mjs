@@ -562,7 +562,7 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     assert.equal((await status()).revision,before.revision);
     for(const [label,pattern] of [['百分比',/1760%/u],['千分位',/17\.60/u],['货币',/¥17\.60/u]]){
       await changed(()=>mouseClick(tool(label)));
-      assert.equal(await read(bar),'17.6');
+      assert.equal(await read(bar),label==='百分比'?'1760%':'17.6');
       assert.match(await evaluate(ui(cell('C5'))+'.textContent.trim()'),pattern);
       await shot('L015-'+label);
       await undo();
@@ -595,11 +595,16 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     const customize=tool('自定义快速访问工具栏');
     const pin='[role^=menuitem][aria-label="加粗 · 开始"]';
     const priorPins=await status();
-    await mouseClick(customize);
-    await wait(pin);
+    const customization = async()=>{
+      await mouseClick(customize);
+      await hit('customize quick commands',menu('自定义命令'));
+      await hit('select other commands',menu('其他命令…'));
+      await wait(pin);
+    };
+    await customization();
     await hit('pin Bold',pin);
     await wait(pinned+'[aria-label="加粗"]');
-    await mouseClick(customize);
+    await customization();
     await shot('L003-quick');
     await hit('unpin Bold',pin);
     assert.equal(await exists(pinned+'[aria-label="加粗"]'),false);

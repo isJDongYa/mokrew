@@ -69,3 +69,69 @@ export function gridExtent(cells: readonly Position[], merges: readonly {referen
   const reference = startCell === endCell ? startCell : startCell + ':' + endCell;
   return { dimension:Object.freeze({reference,startCell,endCell}), maxRow, maxColumn };
 }
+
+type GridRow = {
+  index: number; styleIndex?: number; height?: number; dyDescent?: number;
+  customFormat?: boolean; hidden?: boolean; customHeight?: boolean; outlineLevel?: number;
+  collapsed?: boolean; thickTop?: boolean; thickBottom?: boolean; phonetic?: boolean;
+};
+type ReferenceEdit = {
+  previous?: { content?: { kind: string; index?: number } };
+  nextSemantic?: { content?: { kind: string; index?: number } };
+};
+
+export function defaultWorksheetRow(sheetId: string, index: number) {
+  return Object.freeze({
+    id: `${sheetId}:row:${index}`, index, spans: Object.freeze([]), customFormat: false, hidden: false,
+    customHeight: false, outlineLevel: 0, collapsed: false, thickTop: false, thickBottom: false, phonetic: false,
+  });
+}
+
+export function rowHasProperties(row: GridRow) {
+  return row.styleIndex !== undefined || row.height !== undefined || row.dyDescent !== undefined
+    || row.customFormat || row.hidden || row.customHeight || (row.outlineLevel ?? 0) > 0
+    || row.collapsed || row.thickTop || row.thickBottom || row.phonetic;
+}
+
+export function updateGridShape(
+  worksheet: {id:string; rows:readonly GridRow[]; mergedRanges:readonly {reference:string}[]},
+  cells: readonly Position[], plans: readonly (ReferenceEdit & {reference:Position})[],
+  merges = worksheet.mergedRanges,
+) {
+  const touched = new Set(plans.filter(p => !p.previous || !p.nextSemantic).map(p => p.reference.row));
+  if (!touched.size) return merges === worksheet.mergedRanges ? undefined :
+    {rows:worksheet.rows, ...gridExtent(cells,merges)};
+  const rows = worksheet.rows.filter(row => {
+    if (!touched.delete(row.index) || rowHasProperties(row)) return true;
+    return cells[cellOffset(cells,{row:row.index,column:1})]?.row === row.index;
+  });
+  for (const index of touched) {
+    if (cells[cellOffset(cells,{row:index,column:1})]?.row === index) rows.push(defaultWorksheetRow(worksheet.id,index));
+  }
+  if (touched.size) rows.sort((left,right) => left.index-right.index);
+  return { rows:Object.freeze(rows), ...gridExtent(cells,merges) };
+}
+
+// sst indices are stable until explicit compaction. Replacing a cell changes
+// the number of references even if the string itself is never edited.
+export function updateSharedStringReferences<T extends {referenceCount:number}>(
+  items: readonly T[], plans: readonly ReferenceEdit[],
+) {
+  if (!items.length) return items;
+  const delta = new Map<number,number>();
+  for (const {previous, nextSemantic} of plans) {
+    const before = previous?.content;
+    const after = nextSemantic?.content;
+    if (before?.kind === 'sharedString' && before.index !== undefined) delta.set(before.index, (delta.get(before.index) ?? 0) - 1);
+    if (after?.kind === 'sharedString' && after.index !== undefined) delta.set(after.index, (delta.get(after.index) ?? 0) + 1);
+  }
+  let changed: T[] | undefined;
+  for (const [index, difference] of delta) {
+    if (!difference) continue;
+    const item = items[index];
+    if (!item || item.referenceCount + difference < 0) throw new Error('Invalid XLSX shared string reference count');
+    changed ??= items.slice();
+    changed[index] = Object.freeze({...item, referenceCount:item.referenceCount + difference});
+  }
+  return changed ? Object.freeze(changed) : items;
+}

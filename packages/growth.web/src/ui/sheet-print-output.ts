@@ -38,7 +38,7 @@ async function sources(context:Context,options:Options,signal:AbortSignal){
   const {t,selection,current,visible,resource}=context;
   const read=(request:Fields)=>context.read(request,signal);
   const papers:OutputPage[]=[];
-  if(options.scope==='pages'||!imageFormat(options.format)&&context.scope===options.scope){
+  if(options.scope==='pages'||context.pages.length>0&&!imageFormat(options.format)&&context.scope===options.scope){
     return context.pages.map((p,i)=>({...p,label:(p.node.dataset.sheet??'Sheet')+' · '+String(i+1)}));
   }
   const sheets=options.scope==='workbook'?visible:[current];
@@ -135,7 +135,7 @@ export async function saveSheetOutput(name:string,pages:OutputPage[],format:Opti
   link.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 
-export function openSheetPrintOutput(context:Context) {
+export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'='pdf') {
   const {t}=context;
   const title=t('输出设置','Export settings');
   const dialog=element('dialog','sheet-settings sheet-print-output');
@@ -153,11 +153,11 @@ export function openSheetPrintOutput(context:Context) {
     if(value!==undefined)control.value=value;
     params.append(field(name,control));return control;
   };
-  const format=select(t('输出类型','Output type'),[['pdf',t('普通 PDF','PDF')],['scan',t('扫描型 PDF','Scanned PDF')],['png','PNG'],['jpeg','JPEG']]);
+  const format=select(t('输出类型','Output type'),[['pdf',t('普通 PDF','PDF')],['scan',t('扫描型 PDF','Scanned PDF')],['png','PNG'],['jpeg','JPEG']],initialFormat);
   const scopes=[['workbook',t('整个工作簿','Entire workbook')],['sheet',t('当前工作表','Current worksheet')]];
   if(context.selection)scopes.push(['selection',t('选中的区域','Selected range')+' · '+context.selection]);
-  scopes.push(['pages',t('按打印预览分页','By print-preview page')]);
-  const scope=select(t('输出范围','Export range'),scopes,context.scope==='selection'?'selection':'workbook');
+  if(context.pages.length)scopes.push(['pages',t('按打印预览分页','By print-preview page')]);
+  const scope=select(t('输出范围','Export range'),scopes,context.scope==='selection'?'selection':context.pages.length?'workbook':'sheet');
   const scale=select(t('输出品质','Quality'),[['2',t('标清（2 倍）','Standard (2×)')],['1',t('普通（原尺寸）','Normal (1×)')]]);
   const color=select(t('输出颜色','Output color'),[['color',t('彩色','Color')],['grey',t('灰度','Grayscale')],['mono',t('黑白','Black and white')]]);
   const water=select(t('水印设置','Watermark'),[['none',t('无水印','None')],['default',t('默认水印','Default')],['custom',t('自定义水印','Custom')]]);
@@ -178,7 +178,10 @@ export function openSheetPrintOutput(context:Context) {
   const tile=item(t('平铺','Tile'),'','checkbox');
   params.append(custom);
   let pending=new AbortController(),token=0,timer=0,index=0,busy=false,pages:OutputPage[]=[];
-  const close=()=>{pending.abort();token++;window.clearTimeout(timer);dialog.close();dialog.remove()};
+  const close=()=>{
+    context.signal.removeEventListener('abort',close);
+    pending.abort();token++;window.clearTimeout(timer);dialog.close();dialog.remove();
+  };
   const cancel=button(t('取消','Cancel'),close);
   const submit=button(t('开始输出','Export'),()=>void save(),undefined,'primary-button');
   const previous=button(t('上一页','Previous'),()=>{index--;show()}),next=button(t('下一页','Next'),()=>{index++;show()});

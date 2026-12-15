@@ -53,6 +53,23 @@ export function applyXlsxSetCommentEdit(entries, edit, threadId, layoutOnly = fa
     const legacyDrawing = context.model.legacyDrawingPartPath;
     const commentsPart = commentsRelationship?.resolvedTarget
         ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'comments'), 'comment', '.xml');
+    // A text-only edit must not synthesize a legacyDrawing for a modern or
+    // unboxed note. Strict packages cannot contain newly generated VML.
+    const strict = context.inspection.profile.conformance === 'strict';
+    const textOnly = !layoutOnly && !edit.anchor && edit.visible === undefined;
+    if (strict && !textOnly) throw new Error('XLSX Strict comments do not support VML layout edits');
+    if (strict || (existing && textOnly)) {
+        writeNoteText(entries, commentsPart, context.inspection.profile.spreadsheetml, cell, edit, threadId);
+        if (!commentsRelationship) {
+            updateOoxmlContentTypes(entries, { overrides: { [commentsPart]: COMMENTS_CONTENT_TYPE } }, xlsxPartDrafts(entries));
+            updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{
+                id: allocateRelationshipId(relationships.map(({ id }) => id), 'rIdComments'),
+                type: commentsRelationshipType, target: relativeTarget(context.sheet.partPath, commentsPart), targetMode:'Internal',
+            }] }, xlsxPartDrafts(entries));
+        }
+        parseXlsxWorksheetModel(entries, edit.sheetId);
+        return Object.freeze(diffXlsxPartState(before, entries));
+    }
     const vmlPart = legacyDrawing
         ?? allocatePart(entries, path.posix.join(path.posix.dirname(context.inspection.parts.workbook), 'drawings'), 'vmlDrawing', '.vml');
     if (!layoutOnly) writeNoteText(entries, commentsPart, context.inspection.profile.spreadsheetml, cell, edit, threadId);

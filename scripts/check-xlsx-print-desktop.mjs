@@ -10,8 +10,8 @@ const sheetGrid = '.worksheet-grid td[data-cell="B3"]';
 const preview = '.spreadsheet-print-preview';
 const paper = preview + ' .sheet-paper-surface';
 const operation = label => `.document-ribbon [data-office-command=${JSON.stringify(label)}]:not(:disabled)`;
-const menu = label => `[role=menuitem][aria-label=${JSON.stringify(label)}]:not(:disabled)`;
-const editor = '.form-popover';
+const menu = label => `[role^=menuitem][aria-label=${JSON.stringify(label)}]:not(:disabled)`;
+const editor = 'dialog.sheet-page-setup[open]';
 
 export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
   hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, call, tree }) {
@@ -54,7 +54,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'the editable workbook is painted');
   const showPrint = async () => {
     await hit('workbook file menu', '.document-ribbon:not([hidden]) .office-file-menu');
-    await hit('actual spreadsheet print dialog', menu('打印'));
+    await hit('actual spreadsheet print dialog', menu('打印设置'));
     await until(() => evaluate('Boolean(' + ui(preview + ' button[aria-label="导出 PDF"]:not(:disabled)') + ')'), 'all requested sheets are painted');
   };
   const selectScope = async (scope, predicate) => {
@@ -131,7 +131,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     'closing print restores the original grid target and ownership');
   assert.equal((await host.runtime.dispatch('document.status',{id:workbookId})).revision,baseline.revision);
 
-  await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][aria-label="页面布局"]');
+  await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][data-office-tab="layout"]');
   const projection = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.workbook.sheets[0];
   const mutate = async (caption, action, verify) => {
     const id = await activeDocument();
@@ -158,29 +158,34 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   }, verify);
   const form = (caption, values, verify) => mutate(caption, async () => {
     await hit(caption, operation(caption));
-    for (const [label, value] of Object.entries(values)) await valueOf(editor + ' [aria-label=' + JSON.stringify(label) + ']', value);
+    await until(()=>evaluate('Boolean('+ui(editor)+')'),caption+' page setup');
+    for (const [label, value] of Object.entries(values)) {
+      const selector=editor+' [aria-label='+JSON.stringify(label)+']';
+      await valueOf(selector, value);
+      await evaluate(ui(selector)+'.dispatchEvent(new Event("input",{bubbles:true}))');
+    }
     await evaluate(ui(editor + ' form') + '.requestSubmit()');
-    await waitForForm();
+    await until(()=>evaluate('!'+ui(editor)),caption+' close');
   }, verify);
-  await command('清除打印区域', data => !data.printArea);
+  await choose('打印区域', '清除打印区域', data => !data.printArea);
   await select('A1:G20');
-  await command('设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
-  await form('重复打印标题', { 行范围:'$1:$2',列范围:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
+  await choose('打印区域', '设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
+  await form('打印标题', { 顶端标题行:'$1:$2',左端标题列:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
   const breakPositions = (data, axis) => data.printSettings[axis + 'Breaks'].breaks.map(item => item.position);
   await select('F11');
-  await command('插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
-  await command('插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
+  await choose('分页符', '插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
+  await choose('分页符', '插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
   await select('F11');
-  await choose('移除当前分页符', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
+  await choose('分页符', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
     && breakPositions(data, 'column').join(',') === '4,5');
   await choose('纸张大小', 'A3', data => data.printSettings.pageSetup.paperSize === 8);
-  await command('纵向纸张', data => data.printSettings.pageSetup.orientation === 'portrait');
-  await form('页边距', { '左（英寸）':'0.55', '下（英寸）':'0.82' }, data => data.printSettings.margins.left === .55 && data.printSettings.margins.bottom === .82);
-  await form('编辑页眉', { 首页:'&LNorth basin&C&"Arial,Bold"Revised cover&R&P' }, data => data.printSettings.headerFooter.firstHeader.raw.includes('Revised cover'));
-  await form('编辑页脚', { 偶数页:'&LVerified&CPage &P+2&RShift lead' }, data => data.printSettings.headerFooter.evenFooter.raw.includes('Shift lead'));
+  await choose('纸张方向','纵向', data => data.printSettings.pageSetup.orientation === 'portrait');
+  await form('页面设置', { '左 (cm)':'1.397', '下 (cm)':'2.0828' }, data => Math.abs(data.printSettings.margins.left - .55)<1e-10 && Math.abs(data.printSettings.margins.bottom - .82)<1e-10);
+  await form('页眉和页脚', { 预览页:'first', '页眉 first':'&LNorth basin&C&"Arial,Bold"Revised cover&R&P' }, data => data.printSettings.headerFooter.firstHeader.raw.includes('Revised cover'));
+  await form('页眉和页脚', { 预览页:'even', '页脚 even':'&LVerified&CPage &P+2&RShift lead' }, data => data.printSettings.headerFooter.evenFooter.raw.includes('Shift lead'));
   await command('打印网格线', data => data.printSettings.options.gridLines === false);
   await command('打印行列标题', data => data.printSettings.options.headings === false);
-  await form('适应页数', { 横向页数:'1', 纵向页数:'2' }, data => data.fitToPage && data.printSettings.pageSetup.fitToWidth === 1 && data.printSettings.pageSetup.fitToHeight === 2);
+  await form('页面设置', { 缩放方式:'fit', 横向页数:'1', 纵向页数:'2' }, data => data.fitToPage && data.printSettings.pageSetup.fitToWidth === 1 && data.printSettings.pageSetup.fitToHeight === 2);
   await showPrint();
   assert.ok((await countPages()) <= 2, 'fitting reduces the paper stack to the requested height');
   assert.ok(await visibleText(sheets(1) + ' td[title="G1"]'), 'the rightmost selected column fits on the first horizontal page');
@@ -191,7 +196,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.deepEqual([options(fitted).pageSetup.fitToWidth, options(fitted).pageSetup.fitToHeight], [1, 2]);
   assert.ok(fitted.readWorkbookView({ view: 'print', sheet: sheetId, page: 1 }).count <= 2);
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-fitted-print-roundtrip.xlsx'));
-  await form('打印缩放', { 百分比:'91' }, data => !data.fitToPage && data.printSettings.pageSetup.scale === 91);
+  await form('页面设置', { 缩放方式:'scale', '打印比例 (%)':'91' }, data => !data.fitToPage && data.printSettings.pageSetup.scale === 91);
   await choose('打印顺序', '先纵向后横向', data => data.printSettings.pageSetup.pageOrder === 'downThenOver');
   await hit('undo the native print order change','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
   await until(async()=>(await projection()).printSettings.pageSetup.pageOrder==='overThenDown','undo restores the format-defined print order');

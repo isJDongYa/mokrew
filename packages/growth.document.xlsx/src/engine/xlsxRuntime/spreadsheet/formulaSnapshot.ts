@@ -5,9 +5,10 @@ import type { XlsxFormulaEnvironment } from './formulaInformation.js';
 // unavailable external formula must not mark unrelated results as stale.
 // This marker is session state. Reopened files with calcCompleted=0 are
 // treated conservatively until another explicit pass.
-export function manualCalculationPending(ast:object, calculation?:{mode?:string;calculationCompleted?:boolean}) {
-  return calculation?.mode==='manual' && calculation.calculationCompleted===false &&
-    !('localManualPass' in ast && ast.localManualPass===true);
+export function manualCalculationPending(ast:object, calculation?:{mode?:string;calculationCompleted?:boolean}, sheetId?:string) {
+  if (calculation?.mode !== 'manual' || calculation.calculationCompleted !== false) return false;
+  if ('localManualPass' in ast && ast.localManualPass === true) return false;
+  return !(sheetId && 'localManualSheets' in ast && Array.isArray(ast.localManualSheets) && ast.localManualSheets.includes(sheetId));
 }
 
 interface SnapshotSource {

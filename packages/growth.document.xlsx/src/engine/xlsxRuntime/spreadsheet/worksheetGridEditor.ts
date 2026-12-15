@@ -12,6 +12,23 @@ import { countXlsxSharedStrings } from './sharedStrings.js';
 import { cleanupUnusedXlsxDynamicArrayMetadata, ensureXlsxDynamicArrayMetadata, } from './formulaMetadata.js';
 import { applyXlsxFormulaMetadataAssignment, applyXlsxMetadataCellOperation, writeXlsxPlannedMetadata, } from './metadataEditor.js';
 import { parseXlsxMetadataModel } from './metadata.js';
+// Removal must not renumber the next implicit coordinate. Its predecessor
+// may be the only reason that <row> or <c> originally acquired its address.
+function pruneEmptyCell(sheetData, row, cell, reference, namespace) {
+    const drop = (parent, node, name, address) => {
+        const index = parent.children.indexOf(node);
+        if (index < 0) return;
+        parent.children.splice(index, 1);
+        const next = parent.children.slice(index).find(child => child.kind === 'element'
+            && child.name.namespaceUri === namespace && child.name.localName === name);
+        if (next && getOoxmlAttribute(next, undefined, 'r') === undefined)
+            setOoxmlAttribute(next, ooxmlName('', 'r', ''), address());
+    };
+    if (xlsxCellHasNoSemanticContent(cell))
+        drop(row, cell, 'c', () => formatXlsxCellReference({...reference, column:reference.column + 1}));
+    if (xlsxRowHasNoSemanticContent(row))
+        drop(sheetData, row, 'row', () => String(reference.row + 1));
+}
 export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
     validateCellPropertiesEdit(edit);
     if (edit.styleIndex === undefined
@@ -42,10 +59,7 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
     setNullableAttribute(cell, 'cm', edit.cellMetadataIndex);
     setNullableAttribute(cell, 'vm', edit.valueMetadataIndex);
     setNullableBoolean(cell, 'ph', edit.phonetic);
-    if (xlsxCellHasNoSemanticContent(cell))
-        row.children.splice(row.children.indexOf(cell), 1);
-    if (xlsxRowHasNoSemanticContent(row))
-        sheetData.children.splice(sheetData.children.indexOf(row), 1);
+    pruneEmptyCell(sheetData, row, cell, reference, inspection.profile.spreadsheetml);
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
     if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
@@ -108,11 +122,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
         synchronizeSharedFormulaFollowers(sheetData, inspection.profile.spreadsheetml, edit.cell, edit.formula.sharedIndex, edit.formula.range);
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, inspection.profile.spreadsheetml, nativeMetadata);
-    const cellIndex = row.children.indexOf(cell);
-    if (cellIndex >= 0 && xlsxCellHasNoSemanticContent(cell))
-        row.children.splice(cellIndex, 1);
-    if (xlsxRowHasNoSemanticContent(row))
-        sheetData.children.splice(sheetData.children.indexOf(row), 1);
+    pruneEmptyCell(sheetData, row, cell, reference, inspection.profile.spreadsheetml);
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
     writeXlsxPartTree(entries, sheet.partPath, document);
     if (!nativeMetadata) applyXlsxMetadataCellOperation(entries, sheet.partPath, [edit.cell], edit.content.kind === 'blank' ? 'clearContents' : 'edit', edit.formula?.kind === 'dynamicArray' ? ['vm'] : ['cm', 'vm']);

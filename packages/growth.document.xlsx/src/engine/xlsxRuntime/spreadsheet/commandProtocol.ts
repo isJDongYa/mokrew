@@ -14,7 +14,7 @@ import { applyXlsxWorksheetColumnPropertiesEdit, applyXlsxWorksheetFormatPropert
 import { applyXlsxWorksheetCellPropertiesEdit, applyXlsxWorksheetTypedCellEdit } from './worksheetGridEditor.js';
 import { applyXlsxSharedStringCellEdit, compactXlsxSharedStrings } from './sharedStrings.js';
 import { applyXlsxInsertCellImageEdit, applyXlsxWorksheetRichValueEdit } from './richValueEditor.js';
-import { applyXlsxCopyCellEdit, applyXlsxMoveCellEdit } from './cellTransferEditor.js';
+import { applyXlsxCopyCellEdit } from './cellTransferEditor.js';
 import { applyXlsxRangeMove } from './rangeMove.js';
 import { applyXlsxRangeCopy } from './rangeCopy.js';
 import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from './mergedCellEditor.js';
@@ -192,7 +192,9 @@ for (const [kind, handler] of [
     ['sheet.setSharedString', applyXlsxSharedStringCellEdit],
     ['sheet.setRichValue', applyXlsxWorksheetRichValueEdit],
     ['sheet.copyCell', applyXlsxCopyCellEdit],
-    ['sheet.moveCell', applyXlsxMoveCellEdit],
+    // The low-level transfer copies a payload only. Even a single cut must
+    // retarget dependent formulas, rules and defined names in other parts.
+    ['sheet.moveCell', applyXlsxRangeMove],
     ['sheet.moveRange', applyXlsxRangeMove],
     ['sheet.copyRange', applyXlsxRangeCopy],
     ['sheet.insertCells', applyXlsxCellAxisEdit],
@@ -209,10 +211,10 @@ for (const [kind, axis, mutation, startField] of [
     ['sheet.moveColumns', 'column', 'move', 'startColumn'],
 ]) register(kind, (entries, command) => applyXlsxGridAxisMutationEdit(entries, {
     sheetId: command.sheetId, axis, mutation, start: command[startField], count: command.count,
-    ...(mutation === 'move' ? { before:command.before } : {}),
+    ...(mutation === 'move' ? { before:command.before,overwrite:command.overwrite } : {}),
 }), { invalidatesCalculation: true });
 
-register('workbook.compactSharedStrings', (entries) => compactXlsxSharedStrings(entries));
+register('workbook.compactSharedStrings', (entries) => compactXlsxSharedStrings(entries, { createMissing:true }));
 register('sheet.setCell', (entries, command) => applyXlsxWorksheetEdit(entries, {
     kind: 'setCell', sheet: command.sheet, cell: command.cell, value: command.value,
     ...(command.formula !== undefined ? { formula: command.formula } : {}),

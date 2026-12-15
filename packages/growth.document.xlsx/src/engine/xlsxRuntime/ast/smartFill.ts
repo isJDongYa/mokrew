@@ -1,5 +1,8 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
-import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { cellOffset, rowOffset } from './gridIndex.js';
+import { formattedXlsxValue } from './agentView.js';
+import { resolveXlsxStyle } from '../spreadsheet/styles.js';
+import { sheetAddress, sheetCellWritable, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 
 type GridCell = { column: number; value?: unknown; occupied?: boolean; formula?: string };
 type Pattern = (inputs: readonly string[]) => string | undefined;
@@ -12,11 +15,8 @@ const transformations = [
 const separators = [/\s+/u, /-/u, /_/u, /\//u, /,/u, /@/u, /[()]/u, /\./u];
 function empty(status: string) { return { status, proposals: [] } }
 
-export function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly GridCell[] }>,
-  usable: (row: number, column: number) => boolean, request: DocumentFields) {
-  const range = typeof request.range === 'string' ? sheetRange(request.range) : undefined;
-  if (!range || range.sheet || range.start.column !== range.end.column || range.start.column < 2
-    || range.end.row <= range.start.row || range.end.row - range.start.row >= 1_000) return empty('selection');
+function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly GridCell[] }>,
+  usable: (row: number, column: number) => boolean, range: NonNullable<ReturnType<typeof sheetRange>>) {
   const column = range.start.column;
   const columns = Math.min(3,column-1);
   const rows: CandidateRow[] = [];
@@ -75,4 +75,85 @@ export function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: reado
   if (!best) return empty('pattern');
   return { status: 'ready', examples: examples.length,
     proposals: blanks.map(({row},index)=>({ cell:sheetColumn(column)+row, value:best![index] })) };
+}
+
+// Preview and acceptance share the same bounded AST read. A previously
+// suggested target that is occupied now must not become a new example.
+export function planXlsxSmartFill(ast:Parameters<typeof formattedXlsxValue>[0],request:DocumentFields,
+  locator:(sheetId:string,cell:string)=>string) {
+  const area=typeof request.range==='string'?sheetRange(request.range):undefined;
+  const id=request.sheet;
+  if (typeof id!=='string' || !area || area.sheet || area.start.column!==area.end.column || area.start.column<2 ||
+      area.end.row<=area.start.row || area.end.row-area.start.row>=1_000) return empty('selection');
+  const sheet=ast.worksheets.get(id);
+  if (!sheet || sheet.opaqueSource) throw new Error('找不到可读取的工作表。');
+  const accepted=new Map<string,string>();
+  const column=area.start.column;
+  if (request.accepted!==undefined) {
+    if (!Array.isArray(request.accepted) || request.accepted.length>1_000) throw new TypeError('Invalid smart fill acceptance');
+    for (const item of request.accepted) {
+      const point=typeof item?.cell==='string'?sheetAddress(item.cell):undefined;
+      if (!point || point.column!==column || point.row<area.start.row || point.row>area.end.row ||
+          item.cell!==sheetColumn(column)+point.row || accepted.has(item.cell) ||
+          typeof item.value!=='string' || !item.value || item.value.length>32767) throw new TypeError('Invalid smart fill proposal');
+      accepted.set(item.cell,item.value);
+    }
+    if (!accepted.size) return empty('cancelled');
+  }
+  const rows=new Map<number,{cells:GridCell[]}>();
+  const col=sheet.columnRanges?.findLast(span=>span.min<=column && span.max>=column);
+  const unavailable=new Map<string,string>();
+  const part=ast.workbook.sheets.find(item=>item.id===id)?.partPath;
+  const bounds=[...(sheet.mergedRanges??[]).map(m=>m.reference),
+    ...(ast.workbook.advancedData?.pivotTables??[]).filter(report=>report.sourcePart===part)
+      .map(report=>report.location?.reference)].flatMap(ref=>{
+    const range=ref && sheetRange(ref);
+    return range && range.start.column<=column && column<=range.end.column ? [range] : [];
+  });
+  for (let row=area.start.row;row<=area.end.row;row++) {
+    const ref=sheetColumn(column)+row;
+    const cells:GridCell[]=[];
+    const entry=sheet.rows[rowOffset(sheet.rows,row)];
+    const axis=entry?.index===row?entry:undefined;
+    if (axis?.hidden || axis?.height===0 || col?.hidden || col?.width===0 || sheet.pages?.hidden(row) ||
+        bounds.some(range=>range.start.row<=row && row<=range.end.row)) {
+      unavailable.set(ref,'excluded');
+      continue;
+    }
+    const first=cellOffset(sheet.cells,{row,column:Math.max(1,column-3)});
+    for (let i=first;i<sheet.cells.length;i++) {
+      const cell=sheet.cells[i]!;
+      if (cell.row!==row || cell.column>column) break;
+      const formula=!!(cell.formula || cell.formulaMembership);
+      const occupied=!!(formula || 'metadata' in cell && cell.metadata || cell.cellMetadataIndex!==undefined || cell.valueMetadataIndex!==undefined ||
+        cell.content && cell.content.kind!=='blank');
+      if (cell.column===column && occupied && accepted.has(ref)) {
+        unavailable.set(ref,'occupied');
+        break;
+      }
+      cells.push({column:cell.column,occupied,formula:formula?'=':undefined,value:formattedXlsxValue(ast,sheet,cell)});
+    }
+    if (!unavailable.has(ref)) rows.set(row,{cells});
+  }
+  const mayWrite=(row:number,column:number)=>{
+    if (!sheet.protection?.sheet) return true;
+    const ref=sheetColumn(column)+row;
+    const entry=sheet.rows[rowOffset(sheet.rows,row)];
+    const inherited=entry?.index===row && entry.customFormat ? entry.styleIndex : undefined;
+    const style=sheet.cellPresentations?.get(ref)?.resolvedStyle ??
+      resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,inherited??col?.styleIndex??0);
+    const allowed=sheetCellWritable(true,sheet.protectedRanges??[],row,column,style.protection?.locked!==false);
+    if (!allowed) unavailable.set(ref,'protected');
+    return allowed;
+  };
+  const current=previewXlsxSmartFill(rows,mayWrite,area);
+  if (request.accepted===undefined) return current;
+  const proposals=current.proposals.filter(p=>accepted.get(p.cell)===p.value);
+  const selected=new Set(proposals.map(p=>p.cell));
+  const skipped=[...accepted.keys()].filter(cell=>!selected.has(cell)).map(cell=>({cell,reason:unavailable.get(cell)??'changed'}));
+  return {status:proposals.length?'ready':'skipped',proposals,skipped,...(proposals.length && {command:{
+    kind:'document.batch',
+    preconditions:proposals.map(({cell})=>({sheetId:id,cell,locator:locator(id,cell)})),
+    commands:proposals.map(({cell,value})=>({kind:'sheet.setCell',sheet:id,cell,value})),
+  }})};
 }

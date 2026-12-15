@@ -259,10 +259,13 @@ test('S-10 workbook and worksheet targets must come from the unique root and sco
   const path = 'records/ledger.xml';
   const target = 'data/region.xml';
   const custom = { ...xml(root, book, path), [path]: base[book], [target]: base[page],
-    [types]: Buffer.from(source(types).replace(book, path).replace(page, target)),
+    'records/sharedStrings.xml': base['xl/sharedStrings.xml'],
+    [types]: Buffer.from(source(types).replace(book, path).replace(page, target)
+      .replace('xl/sharedStrings.xml', 'records/sharedStrings.xml')),
     'records/_rels/ledger.xml.rels': xml(rels, 'worksheets/sheet1.xml', '../data/region.xml')[rels] };
   const session = open(zipSync(custom));
   assert.equal(session.ast().source.workbookPart, path);
+  assert.ok(session.ast().source.parts.some(item => item.path === 'records/sharedStrings.xml'));
   assert.equal(session.ast().workbook.sheets[0].partPath, target);
   const { parts, after } = save(session);
   assert.equal(after.ast().workbook.sheets[0].partPath, target);

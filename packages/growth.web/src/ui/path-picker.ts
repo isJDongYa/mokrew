@@ -13,7 +13,7 @@ interface PickerOptions {
 }
 export type PathPickerOptions = PickerOptions & (
   { kind: 'directory' }
-  | { kind: 'file'; extensions?:readonly string[]; multiple?: boolean; extra?: HTMLElement }
+  | { kind: 'file'; path?: string; extensions?:readonly string[]; multiple?: boolean; extra?: HTMLElement }
   | { kind: 'save'; name: string; path?: string }
 );
 
@@ -383,6 +383,6 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   dialog.showModal();
   if (filename) { filename.focus(); filename.select() }
   else list.focus();
-  void navigate();
+  void navigate(options.kind === 'file' ? options.path : undefined);
   return true;
 }

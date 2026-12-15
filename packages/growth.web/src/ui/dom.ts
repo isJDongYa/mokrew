@@ -83,9 +83,11 @@ export interface MenuAction {
   label: string;
   icon?: string;
   shortcut?: string;
+  swatch?: string;
   danger?: boolean;
   disabled?: boolean;
   checked?: boolean;
+  toggle?: boolean;
   separated?: boolean;
   run: () => void;
   children?: MenuAction[];
@@ -98,6 +100,7 @@ type PopupOptions = {
   onClose?: () => void;
   passive?: boolean;
   preserveFocus?: boolean;
+  hoverMenu?: boolean;
   owner?: HTMLElement;
 };
 
@@ -169,18 +172,21 @@ export class Popups {
     side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): () => void {
     return this.present(anchor, body, { replace, modal, side, onClose, passive });
   }
+  suggestions(anchor: HTMLElement, body: HTMLElement, onClose: () => void): void {
+    this.present(anchor, body, {preserveFocus:true, owner:anchor, onClose});
+  }
   toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement): () => void {
     return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner });
   }
   private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
-    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner,
+    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, hoverMenu = false, owner,
   }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
     const layer = element('div', 'overlay-layer');
-    if (!passive && !preserveFocus) {
+    if (!passive && !preserveFocus && (!hoverMenu || replace)) {
       const frame = element('div', 'backdrop' + (modal ? ' modal' : ''));
-      frame.addEventListener('pointerdown', () => this.close(false));
+      frame.addEventListener('pointerdown', () => hoverMenu ? this.closeAll() : this.close(false));
       layer.append(frame);
     }
     body.style.visibility = 'hidden';
@@ -241,10 +247,16 @@ export class Popups {
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
     caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
-    onClose?: () => void; restoreFocus?: HTMLElement;
+    onClose?: () => void; restoreFocus?: HTMLElement; hoverMenu?: boolean;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     panel.setAttribute('role', 'menu');
+    let timer: number | undefined;
+    if (options.hoverMenu) panel.classList.add('menu--quick');
+    const closeChildren = () => {
+      const index = this.layers.findIndex(layer => layer.element.contains(panel));
+      if (index >= 0) while (this.layers.length > index + 1) this.close();
+    };
     if (options.caption) panel.append(element('div', 'menu-label', options.caption));
     for (const item of actions) {
       if (item.separated) {
@@ -253,19 +265,44 @@ export class Popups {
         panel.append(separator);
       }
       const entry = button(item.label, () => {
-        if (item.children?.length) this.menu(entry, item.children, {
-          nested: true, session: options.session,
+        if (!item.children?.length) { this.closeAll(); item.run?.(); return }
+        if (options.hoverMenu) {
+          window.clearTimeout(timer);
+          if (entry.getAttribute('aria-expanded') === 'true') return;
+          closeChildren();
+          entry.setAttribute('aria-expanded', 'true');
+        }
+        this.menu(entry, item.children, {
+          nested: true, session: options.session, hoverMenu: options.hoverMenu,
+          restoreFocus: options.hoverMenu ? entry : undefined,
+          onClose: options.hoverMenu ? () => entry.setAttribute('aria-expanded', 'false') : undefined,
         });
-        else { this.closeAll(); item.run?.() }
       }, undefined, item.danger ? 'danger' : '');
       if (item.icon) entry.prepend(icon(item.icon));
+      if (item.swatch) {
+        entry.replaceChildren();
+        entry.style.setProperty('--menu-swatch', item.swatch);
+        entry.classList.add('menu-color');
+        entry.dataset.hint = item.label;
+      }
       entry.disabled = item.disabled === true;
-      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
+      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : item.toggle ? 'menuitemcheckbox' : 'menuitemradio');
       if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
       if (item.shortcut) entry.append(element('kbd', 'shortcut', item.shortcut));
       if (item.children?.length) {
         entry.setAttribute('aria-haspopup', 'menu');
         entry.append(icon('chevron-right'));
+      }
+      if (options.hoverMenu) {
+        entry.addEventListener('pointerenter', event => {
+          if (event.pointerType !== 'mouse') return;
+          window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            if (!entry.isConnected || !entry.matches(':hover')) return;
+            if (item.children?.length && !entry.disabled) entry.click();
+            else closeChildren();
+          }, 150);
+        });
       }
       panel.append(entry);
     }
@@ -288,7 +325,10 @@ export class Popups {
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
     options.restoreFocus?.focus({ preventScroll: true });
-    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom', options.onClose);
+    this.present(anchor, body, {
+      replace: !options.nested, side: options.nested ? 'right' : 'bottom', hoverMenu: options.hoverMenu,
+      onClose: () => { window.clearTimeout(timer); options.onClose?.() },
+    });
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }
 }

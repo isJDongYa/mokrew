@@ -39,6 +39,7 @@ import { evaluateXlsxNumberFormat, xlsxTemporalFormatKind } from './numberFormat
 import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
 const ADDITIONAL_CHARACTERISTICS_NAMESPACE = OOXML_NAMESPACE.spreadsheet2010AdditionalCharacteristics;
 const REPEATABLE_WORKSHEET_CHILDREN = new Set([
+    'cols',
     'conditionalFormatting',
 ]);
 export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, options = {}) {
@@ -130,10 +131,13 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     const extensions = parseXlsxWorksheetExtensions(sourceRoot ?? root, inspection.profile.spreadsheetml, stableSheetId);
     const parsedStyles = parseXlsxStylesModel(entries);
     const styles = parsedStyles?.cellFormats.length ? parsedStyles : defaultXlsxStylesModel();
-    const columns = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cols');
-    const columnRanges = columns
-        ? childOoxmlElements(columns, inspection.profile.spreadsheetml, 'col').map((column, index) => parseColumnRange(column, stableSheetId, index, styles.cellFormats.length))
-        : [];
+    const columnRanges = [];
+    for (const group of childOoxmlElements(root, inspection.profile.spreadsheetml, 'cols')) {
+        const columns = childOoxmlElements(group, inspection.profile.spreadsheetml, 'col');
+        if (!columns.length) throw new Error(`XLSX cols must contain at least one col: ${sheet.name}`);
+        for (const column of columns)
+            columnRanges.push(parseColumnRange(column, stableSheetId, columnRanges.length, styles.cellFormats.length));
+    }
     const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
     const metadata = sharedMetadata ?? parseXlsxMetadataModel(entries);
@@ -479,7 +483,7 @@ function parseWorksheetFormat(element) {
 function parseColumnRange(element, stableSheetId, index, styleCount) {
     const min = constrainedUnsignedInteger(element, 'min', 16_384, true);
     const max = constrainedUnsignedInteger(element, 'max', 16_384, true);
-    if (min < 1 || max < 1 || min > max) {
+    if (min === undefined || max === undefined || min < 1 || max < 1 || min > max) {
         throw new Error(`XLSX column range is invalid: ${min}:${max}`);
     }
     const width = constrainedFiniteNumber(element, 'width', 0, 255, false);
@@ -515,7 +519,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ? undefined
                 : dynamicArrayMetadata.get(cellMetadataIndex);
             const resolvedMetadata = resolveXlsxCellMetadata(metadata, cellMetadataIndex, valueMetadataIndex);
-            const parsedContent = parseXlsxCellContent(cell.element, namespaceUri, sharedStringCount, `${stableSheetId}:cell:${cell.address}:inline`, cell.address, dynamicMetadata);
+            const parsedContent = parseXlsxCellContent(cell.element, namespaceUri, sharedStringCount, `${stableSheetId}:cell:${cell.address}:inline`, cell.address, dynamicMetadata, styleContext.dateSystem);
             if (dynamicMetadata && !parsedContent.formula) {
                 throw new Error(`XLSX dynamic-array metadata on ${cell.address} requires an array formula`);
             }
@@ -524,7 +528,8 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
             const effectiveStyleIndex = cellStyleIndex ?? rowStyleIndex ?? inheritedColumnStyle ?? 0;
             const resolvedStyle = resolveXlsxStyle(styleContext.styles, styleContext.theme, effectiveStyleIndex);
             const styleDiagnostic = rawStyleIndex !== undefined && cellStyleIndex === undefined
-                ? Object.freeze({ code:'invalid-style-index', value:rawStyleIndex, styleCount, fallback:effectiveStyleIndex }) : undefined;
+                ? Object.freeze({ code:'invalid-style-index', value:rawStyleIndex, styleCount, fallback:effectiveStyleIndex })
+                : styleContext.styles.invalidReferences?.get(effectiveStyleIndex);
             const content = resolveFieldError(parsedContent.content, resolvedMetadata);
             const display = xlsxCellDisplayPresentation(content, resolvedStyle.numberFormat.code, styleContext.dateSystem);
             presentations.set(cell.address, Object.freeze({
@@ -604,7 +609,7 @@ function worksheetStyleReference(element, attribute, styleCount) {
 }
 
 function columnStyleIndex(ranges, column) {
-    return ranges.find(({ min, max }) => column >= min && column <= max)?.styleIndex;
+    return ranges.findLast(({ min, max }) => column >= min && column <= max)?.styleIndex;
 }
 
 export function xlsxCellDisplayPresentation(content, formatCode, dateSystem) {

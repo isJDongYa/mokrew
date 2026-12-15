@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/comments.mjs
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { parseXlsxRichString } from './richText.js';
@@ -78,14 +78,14 @@ export function parseXlsxWorksheetComments(entries, context) {
     if (commentsRelationship.targetMode !== 'Internal' || !entries.has(commentsRelationship.resolvedTarget)) {
         throw new Error(`XLSX comments relationship target is invalid: ${commentsRelationship.resolvedTarget}`);
     }
-    const declaredType = packageModel.contentTypes.overrides[`/${commentsRelationship.resolvedTarget}`];
+    const declaredType = ooxmlContentTypeForPart(packageModel.contentTypes, commentsRelationship.resolvedTarget);
     if (declaredType !== COMMENTS_CONTENT_TYPE) {
         throw new Error(`XLSX comments content type is invalid: ${declaredType ?? '<missing>'}`);
     }
     const document = inspectXlsxPartTree(entries, commentsRelationship.resolvedTarget);
     const root = requiredRoot(document, context.spreadsheetNamespace, 'comments', commentsRelationship.resolvedTarget);
     const standardChildren = childOoxmlElements(root).filter(({ name }) => name.namespaceUri === context.spreadsheetNamespace);
-    if (standardChildren.length < 2 || standardChildren[0].name.localName !== 'authors'
+    if (standardChildren.length < 2 || standardChildren.length > 3 || standardChildren[0].name.localName !== 'authors'
         || standardChildren[1].name.localName !== 'commentList'
         || standardChildren.slice(2).some(({ name }) => name.localName !== 'extLst')) {
         throw new Error('XLSX comments child order or grammar is invalid');
@@ -128,6 +128,10 @@ export function parseXlsxWorksheetComments(entries, context) {
             throw new Error(`XLSX comment guid is invalid: ${guid}`);
         }
         const shapeId = optionalUnsignedInteger(element, 'shapeId');
+        const children = childOoxmlElements(element, context.spreadsheetNamespace);
+        if (children[0] !== texts[0] || children.length > 2 || (children[1] && children[1].name.localName !== 'commentPr'))
+            throw new Error('Invalid XLSX comment child order: ' + range.startCell);
+        const properties = children[1] && commentProperties(children[1], context.spreadsheetNamespace);
         return Object.freeze({
             id: `${context.stableSheetId}:comment:${guid?.toUpperCase() ?? range.startCell}`,
             reference: range.startCell,
@@ -136,6 +140,7 @@ export function parseXlsxWorksheetComments(entries, context) {
             text: parseXlsxRichString(texts[0], context.spreadsheetNamespace, `${context.stableSheetId}:comment:${range.startCell}:text`),
             ...(guid !== undefined ? { guid } : {}),
             ...(shapeId !== undefined ? { shapeId } : {}),
+            ...(properties && { properties }),
             presentation: presentations.get(range.startCell) ?? Object.freeze({ kind: 'missing' }),
         });
     });
@@ -150,6 +155,61 @@ export function parseXlsxWorksheetComments(entries, context) {
         ...(legacyRelationship ? { legacyDrawingPartPath: legacyRelationship.resolvedTarget } : {}),
     });
 }
+// SpreadsheetML positions use DrawingML markers and EMUs. Keep them separate from
+// the legacy VML box, whose offsets are fractions of a column or row.
+function commentProperties(node, namespace) {
+    const xdr = namespace === 'http://purl.oclc.org/ooxml/spreadsheetml/main'
+        ? 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing'
+        : 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing';
+    const anchors = childOoxmlElements(node, namespace);
+    if (anchors.length !== 1 || anchors[0].name.localName !== 'anchor')
+        throw new Error('XLSX commentPr requires one anchor');
+    const anchor = anchors[0];
+    const markers = childOoxmlElements(anchor, xdr);
+    if (markers.length !== 2 || markers[0].name.localName !== 'from' || markers[1].name.localName !== 'to')
+        throw new Error('XLSX comment anchor requires from and to');
+    const points = markers.map(marker => {
+        const values = childOoxmlElements(marker, xdr);
+        const data = ['col','colOff','row','rowOff'].map((name, index) => {
+            const raw = values[index] && elementText(values[index]).trim();
+            if (!raw || values[index].name.localName !== name)
+                throw new Error('Invalid XLSX comment anchor ' + name);
+            const measure = name.endsWith('Off') && /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/u.exec(raw);
+            const units = {mm:36000, cm:360000, in:914400, pt:12700, pc:152400, pi:152400};
+            const number = measure ? Math.round(Number(measure[1]) * units[measure[2]]) : Number(raw);
+            if ((!measure && !/^[+-]?\d+$/u.test(raw)) || !Number.isSafeInteger(number)
+                || number < -27273042329600 || number > 27273042316900)
+                throw new Error('Invalid XLSX comment anchor ' + name);
+            return number;
+        });
+        const [column,columnOffset,row,rowOffset] = data;
+        if (values.length !== 4 || column < 0 || column > 16383 || row < 0 || row > 1048575)
+            throw new Error('Invalid XLSX comment anchor cell');
+        return Object.freeze({ column, columnOffset, row, rowOffset });
+    });
+    const flag = (element, name, fallback = false) => {
+        const raw = getOoxmlAttribute(element, '', name);
+        if (raw === undefined) return fallback;
+        if (raw === '0' || raw === 'false') return false;
+        if (raw === '1' || raw === 'true') return true;
+        throw new Error('Invalid XLSX commentPr ' + name);
+    };
+    const textHAlign = getOoxmlAttribute(node, '', 'textHAlign') ?? 'left';
+    const textVAlign = getOoxmlAttribute(node, '', 'textVAlign') ?? 'top';
+    if (!['left','center','right','justify','distributed'].includes(textHAlign)
+        || !['top','center','bottom','justify','distributed'].includes(textVAlign))
+        throw new Error('Invalid XLSX commentPr alignment');
+    const defaults = { locked:true, defaultSize:true, print:true, disabled:false, autoFill:true, autoLine:true,
+        lockText:true, justLastX:false, autoScale:false, colHidden:false, rowHidden:false, uiObject:false };
+    return Object.freeze({
+        ...Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, flag(node, key, value)])),
+        textHAlign, textVAlign,
+        altText: getOoxmlAttribute(node, '', 'altText'),
+        anchor: Object.freeze({ from:points[0], to:points[1], moveWithCells:flag(anchor, 'moveWithCells'),
+            sizeWithCells:flag(anchor, 'sizeWithCells'), zOrder:optionalUnsignedInteger(anchor, 'z-order') ?? 0 }),
+    });
+}
+
 function parseVmlNotePresentations(entries, partPath) {
     const document = inspectXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
@@ -234,7 +294,7 @@ function optionalUnsignedInteger(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
-    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    if (!/^\d+$/u.test(raw) || Number(raw) > 0xffffffff) {
         throw new Error(`XLSX comment ${name} is invalid: ${raw}`);
     }
     return Number(raw);

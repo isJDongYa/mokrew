@@ -15,7 +15,7 @@ export type WorkbookCompatibilityAst = {
     properties: { dateSystem:string };
     security: { sharing: { verifier?: {kind:string}; readOnlyRecommended:boolean; userName?:string } };
     calculationChain?: { partPath:string; cells: readonly { sheetId:string; cell:string; referenceAttribute:'r'|'ref';
-      newDependencyLevel:boolean; childChain:boolean; newThread:boolean; arrayFormula:boolean }[] };
+      newDependencyLevel:boolean; childChain:boolean; newThread:boolean; declaredArray?:boolean; arrayFormula:boolean }[] };
   };
   worksheets: ReadonlyMap<string,{
     name:string; partPath:string;
@@ -76,7 +76,7 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
     signal?.throwIfAborted();
     add('calculation-reference',chain!.partPath,'calcChain',[
       [item.referenceAttribute,item.cell],['l',item.newDependencyLevel],['s',item.childChain],
-      ['t',item.newThread],['a',item.arrayFormula],
+      ['t',item.newThread],['a',item.declaredArray ?? item.arrayFormula],
     ],ast.worksheets.get(item.sheetId)?.name,item.cell);
   }
 

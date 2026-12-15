@@ -4,7 +4,7 @@ import { planWorksheetRecords } from '../ast/worksheetRecords.js';
 import { manualCalculationPending } from '../spreadsheet/formulaSnapshot.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
-import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingHit, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
+import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingHit, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
 import { pageObjects } from '../ast/pageObjects.js';
 import { parseXlsxHeaderFooterContent } from '../spreadsheet/worksheetPrint.js';
 import { createSheetPrintLayout, createSheetSelectionImage, headerSections } from '../ast/printLayout.js';
@@ -22,7 +22,7 @@ import { readXlsxFormulaAudit } from '../ast/formulaAudit.js';
 import { projectXlsxNumberFormatRows, readXlsxNumberFormatPreview, sheetNumberFormatRanges, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import { projectImplicitXlsxRowHeights } from '../spreadsheet/layoutMetrics.js';
 import { projectXlsxConditionalRows } from '../ast/conditionalView.js';
-import { planXlsxFill } from '../ast/selectionFill.js';
+import { planXlsxAstFill } from '../ast/selectionFill.js';
 import { readXlsxSpelling } from '../ast/spellingView.js';
 import { planXlsxFormulaFreeze } from '../ast/formulaFreeze.js';
 import { readXlsxSolver } from '../ast/solverView.js';
@@ -31,7 +31,6 @@ import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { readForeignClipboardSource } from '../ast/foreignClipboard.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
-import { previewXlsxSmartFill } from '../ast/smartFill.js';
 import { selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
   summarizeXlsxSelectionStyles, xlsxSelectionTransferConflicts } from '../ast/selectionView.js';
 import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
@@ -99,7 +98,7 @@ interface WorkbookAst {
     filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; autoPageBreaks?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
     rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
     cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
-    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean}} }>; format?: SheetLayout; views?: SheetView[];
+    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean};numberFormat?:{code?:string}} }>; format?: SheetLayout; views?: SheetView[];
     autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
     filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
     sortState?: DocumentFields; conditionalFormattingRules?: unknown[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
@@ -454,7 +453,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const sheet=String(request.sheet);
     const model=ast.worksheets.get(sheet);
     if (!model || model.opaqueSource) throw new Error('找不到可编辑的工作表');
-    if (request.view==='auto-sum-plan') return {plan:planAutoSum(model,String(request.range),true)};
+    if (request.view==='auto-sum-plan') return {plan:planAutoSum(model,Array.isArray(request.ranges) ? request.ranges : String(request.range),true)};
     const cell=String(request.cell);
     if (!sheetAddress(cell) || typeof request.formula!=='string' || request.formula.length>8193 ||
         !Array.isArray(request.args) || request.args.length>255 || request.args.some(arg=>typeof arg!=='string'||arg.length>8192)) {
@@ -522,6 +521,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return readXlsxRevisionHistory(ast.workbook.revisionHistory, ast.workbook.sheets, ast.sharedStrings, request);
   }
   if (request.view === 'number-format') return readXlsxNumberFormatPreview(ast, request);
+  if (request.view === 'selection-fill') return planXlsxAstFill(ast,request);
   if (request.view === 'selection-edit' && request.operation === 'freeze-formulas')
     return planXlsxFormulaFreeze(ast,request,formulaEnvironment);
   let views = cached.get(ast);
@@ -651,7 +651,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
     ast.workbook.properties.dateSystem, request.tableId);
   if (request.view === 'selection-summary') {
-    const manual=manualCalculationPending(ast,ast.workbook.calculation);
+    const manual=manualCalculationPending(ast,ast.workbook.calculation,view.outline.id);
     const model = ast.worksheets.get(view.outline.id);
     if(request.windowed===true) {
       const ranges=selectionRanges(request.ranges);
@@ -751,15 +751,6 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         value:String(headers.cells.find(cell=>cell.column===area.start.column+index)?.value??''),
       })):[]};
   }
-  if (request.view === 'selection-smart-fill') {
-    const mayWrite = (row: number, column: number) => {
-      if (!view.axes.rows.size(row) || !view.axes.columns.size(column)
-          || view.outline.merges.some(merge => intersectsSheetMerge(merge, row, column, row, column))) return false;
-      const cell = view.byIndex.get(row)?.cells.find(cell => cell.column === column);
-      return sheetCellWritable(view.outline.protection?.sheet === true, view.outline.protectedRanges ?? [], row, column, cell?.style?.locked !== false);
-    };
-    return previewXlsxSmartFill(view.byIndex, mayWrite, request);
-  }
   if (request.view==='selection-compare'||request.view==='selection-append') {
     if(request.view==='selection-append'&&ast.workbook.security?.protection.lockStructure)throw new Error('工作簿结构保护阻止追加新工作表。');
     return planWorksheetRecords(ast.workbook.sheets,views,request);
@@ -772,7 +763,6 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       range=>readForeignClipboardSource(ast as unknown as Parameters<typeof readForeignClipboardSource>[0],
         {sheet:view.outline.id,range},formulaEnvironment));
   }
-  if (request.view === 'selection-fill') return planXlsxFill(view.byIndex,view.axes,ast.workbook.properties.dateSystem ?? '1900',request);
   if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);
   if (request.view === 'selection-copy') return copyXlsxSelection(view.byIndex, view.axes, request);
   if (request.view === 'print') {

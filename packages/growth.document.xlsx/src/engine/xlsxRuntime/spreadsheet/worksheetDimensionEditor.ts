@@ -43,29 +43,8 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries, edits) {
     const target = worksheetTarget(entries, sheetId);
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
-    const columns = ensureWorksheetChild(root, target.namespaceUri, 'cols');
-    const existing = childOoxmlElements(columns, target.namespaceUri, 'col');
-    const effective = new Array(MAX_XLSX_COLUMN + 1);
-    for (const column of existing) {
-        const min = Number(getOoxmlAttribute(column, undefined, 'min'));
-        const max = Number(getOoxmlAttribute(column, undefined, 'max'));
-        for (let index = min; index <= max; index += 1)
-            effective[index] = column;
-    }
-    for (const edit of edits) {
-        for (let index = edit.min; index <= edit.max; index += 1) {
-            const column = effective[index]
-                ? cloneOoxmlNode(effective[index])
-                : ooxmlElement(ooxmlName(columns.name.prefix, 'col', target.namespaceUri));
-            applyColumnAttributes(root, column, edit);
-            effective[index] = column;
-        }
-    }
-    const normalized = normalizedColumnElements(effective, columns.name.prefix, target.namespaceUri);
-    replaceColumnChildren(columns, target.namespaceUri, normalized);
-    if (normalized.length === 0 && childOoxmlElements(columns).length === 0) {
-        root.children.splice(root.children.indexOf(columns), 1);
-    }
+    ensureWorksheetChild(root, target.namespaceUri, 'cols');
+    rewriteWorksheetColumns(root, target.namespaceUri, edits);
     updateOutlineCaches(root, target.namespaceUri, model.format?.defaultRowHeight ?? 15);
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
@@ -112,7 +91,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries, edits) {
     updateOutlineCaches(root, target.namespaceUri, model.format?.defaultRowHeight ?? 15);
     return Object.freeze(writeXlsxPartTree(entries, target.partPath, document) ? [target.partPath] : []);
 }
-function validateFormatEdit(edit) {
+export function validateFormatEdit(edit) {
     validateSheetId(edit.sheetId);
     validateNullableInteger('baseColumnWidth', edit.baseColumnWidth, 0, 255);
     validateNullableNumber('defaultColumnWidth', edit.defaultColumnWidth, 0, 65_535.999_999);
@@ -120,7 +99,7 @@ function validateFormatEdit(edit) {
     validateNullableBooleans(edit, ['customHeight', 'zeroHeight', 'thickTop', 'thickBottom']);
     validateNullableNumber('dyDescent', edit.dyDescent, 0, Number.MAX_VALUE);
 }
-function validateColumnEdit(edit) {
+export function validateColumnEdit(edit) {
     validateSheetId(edit.sheetId);
     validateInteger('column min', edit.min, 1, MAX_XLSX_COLUMN);
     validateInteger('column max', edit.max, 1, MAX_XLSX_COLUMN);
@@ -131,7 +110,7 @@ function validateColumnEdit(edit) {
     validateNullableInteger('column outlineLevel', edit.outlineLevel, 0, 7);
     validateNullableBooleans(edit, ['hidden', 'bestFit', 'customWidth', 'phonetic', 'collapsed']);
 }
-function validateRowEdit(edit) {
+export function validateRowEdit(edit) {
     validateSheetId(edit.sheetId);
     validateInteger('row', edit.row, 1, MAX_XLSX_ROW);
     validateNullableInteger('row styleIndex', edit.styleIndex, 0, 65_490);
@@ -153,41 +132,74 @@ function applyColumnAttributes(root, column, edit) {
     setNullableAttribute(column, 'outlineLevel', edit.outlineLevel);
     setNullableBoolean(column, 'collapsed', edit.collapsed);
 }
-function normalizedColumnElements(effective, prefix, namespaceUri) {
-    const output = [];
-    let index = 1;
-    while (index <= MAX_XLSX_COLUMN) {
-        const candidate = effective[index];
-        if (!candidate || !columnHasEffect(candidate)) {
-            index += 1;
+// Both schemas allow multiple cols sections. Keep the owning section
+// (including local namespaces and extension metadata) when splitting runs.
+export function rewriteWorksheetColumns(root, ns, edits, coordinate = index => index) {
+    const sections = childOoxmlElements(root, ns, 'cols');
+    if (!sections.length) return;
+    const output = new Map(sections.map(group => [group, []]));
+    const effective = new Array(MAX_XLSX_COLUMN + 1);
+    for (const group of sections) {
+        for (const column of childOoxmlElements(group, ns, 'col')) {
+            const min = Number(getOoxmlAttribute(column, undefined, 'min'));
+            const max = Number(getOoxmlAttribute(column, undefined, 'max'));
+            if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || min > max || max > MAX_XLSX_COLUMN)
+                throw new Error(`XLSX column range is invalid: ${min}:${max}`);
+            const slot = { group, column };
+            for (let i = min; i <= max; ++i) {
+                const next = coordinate(i);
+                if (next !== undefined) effective[next] = slot;
+            }
+        }
+    }
+    // Assign gaps to the preceding section before applying edits in any order.
+    const owners = new Array(MAX_XLSX_COLUMN + 1);
+    let owner = sections[0];
+    for (let i = 1; i <= MAX_XLSX_COLUMN; ++i) {
+        owner = effective[i]?.group ?? owner;
+        owners[i] = owner;
+    }
+    for (const edit of edits) {
+        for (let i = edit.min; i <= edit.max; i++) {
+            const group = owners[i];
+            const column = effective[i] ? cloneOoxmlNode(effective[i].column)
+                : ooxmlElement(ooxmlName(group.name.prefix, 'col', ns));
+            applyColumnAttributes(root, column, edit);
+            effective[i] = {group, column};
+        }
+    }
+    for (let index = 1; index <= MAX_XLSX_COLUMN; ) {
+        const slot = effective[index];
+        if (!slot || (edits.length && !columnHasEffect(slot.column))) {
+            index++;
             continue;
         }
-        const signature = columnSignature(candidate);
+        const signature = columnSignature(slot.column);
         let max = index;
-        while (max + 1 <= MAX_XLSX_COLUMN) {
-            const next = effective[max + 1];
-            if (!next || !columnHasEffect(next) || columnSignature(next) !== signature)
-                break;
-            max += 1;
-        }
-        const cloned = cloneOoxmlNode(candidate);
-        const element = ooxmlElement(ooxmlName(prefix, 'col', namespaceUri), cloned.attributes, cloned.children);
-        setOoxmlAttribute(element, ooxmlName('', 'min', ''), String(index));
-        setOoxmlAttribute(element, ooxmlName('', 'max', ''), String(max));
-        output.push(element);
+        while (max < MAX_XLSX_COLUMN && effective[max+1]?.group === slot.group
+            && columnSignature(effective[max+1].column) === signature) max++;
+        const column = cloneOoxmlNode(slot.column);
+        setOoxmlAttribute(column, ooxmlName('', 'min', ''), String(index));
+        setOoxmlAttribute(column, ooxmlName('', 'max', ''), String(max));
+        output.get(slot.group).push(column);
         index = max + 1;
     }
-    return output;
+    for (const [section, columns] of output) {
+        replaceColumnChildren(section, ns, columns);
+        if (!columns.length && !childOoxmlElements(section).length)
+            root.children.splice(root.children.indexOf(section), 1);
+    }
 }
 function columnSignature(element) {
     return JSON.stringify(element.attributes
-        .filter(({ name }) => name.localName !== 'min' && name.localName !== 'max')
+        .filter(({ name }) => name.namespaceUri || name.localName !== 'min' && name.localName !== 'max')
         .map(({ name, value }) => [name.namespaceUri, name.localName, value])
         .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
 }
 function columnHasEffect(element) {
     return element.attributes.some(({ name, value }) => {
-        if (name.namespaceUri === OOXML_NAMESPACE.xmlns || name.localName === 'min' || name.localName === 'max')
+        if (name.namespaceUri) return name.namespaceUri !== OOXML_NAMESPACE.xmlns;
+        if (name.localName === 'min' || name.localName === 'max')
             return false;
         if (['hidden', 'bestFit', 'customWidth', 'phonetic', 'collapsed'].includes(name.localName))
             return isTrue(value);
@@ -239,11 +251,12 @@ function updateRowChildren(sheetData, original, rowsByIndex, namespaceUri) {
 }
 function updateOutlineCaches(root, namespaceUri, fallbackRowHeight) {
     const format = ensureSheetFormat(root, namespaceUri, fallbackRowHeight);
-    const columns = firstOoxmlElement(root, namespaceUri, 'cols');
     const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
-    const columnLevel = columns
-        ? Math.max(0, ...childOoxmlElements(columns, namespaceUri, 'col').map((column) => Number(getOoxmlAttribute(column, undefined, 'outlineLevel') ?? 0)))
-        : 0;
+    let columnLevel = 0;
+    for (const group of childOoxmlElements(root, namespaceUri, 'cols')) {
+        for (const col of childOoxmlElements(group, namespaceUri, 'col'))
+            columnLevel = Math.max(columnLevel, Number(getOoxmlAttribute(col, undefined, 'outlineLevel') ?? 0));
+    }
     const rowLevel = childOoxmlElements(sheetData, namespaceUri, 'row').reduce((level, row) =>
         Math.max(level, Number(getOoxmlAttribute(row, undefined, 'outlineLevel') ?? 0)), 0);
     setOoxmlAttribute(format, ooxmlName('', 'outlineLevelCol', ''), columnLevel === 0 ? undefined : String(columnLevel));

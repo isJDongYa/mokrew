@@ -5,6 +5,7 @@ import { xlsxPivotPartPaths } from '../spreadsheet/pivotDefinitionEditor.js';
 type Sheet = { partPath: string; cells?:readonly {cellMetadataIndex?:number;valueMetadataIndex?:number}[]; tables?: readonly { partPath?: string }[] };
 type Candidate = {
   source: XlsxPackageSource;
+  sharedStrings?: readonly unknown[];
   worksheets: ReadonlyMap<string, Sheet>;
   linkIndex?: unknown;
   metadataCatalog?: { partPath: string; indexBase?:number };
@@ -23,6 +24,10 @@ export function planWorkbookParts(before: Candidate, after: Candidate, kind: str
   const { workbookPart, parts } = before.source;
   const paths = new Set<string>();
   if (kind.startsWith('workbook.')) paths.add(workbookPart);
+  if (before.sharedStrings !== after.sharedStrings) {
+    const table = parts.find(part => part.contentType?.endsWith('.sharedStrings+xml'));
+    if (table) paths.add(table.path);
+  }
   for (const [id, sheet] of after.worksheets) {
     const prior = before.worksheets.get(id);
     if (prior === sheet) continue;
@@ -48,7 +53,7 @@ export function planWorkbookParts(before: Candidate, after: Candidate, kind: str
   }
   if (after.filterEdits.slice(before.filterEdits.length).some(edit => edit.database)) paths.add(workbookPart);
   if (after.metadataCatalog && after.metadataCatalog !== before.metadataCatalog) paths.add(after.metadataCatalog.partPath);
-  if (after.differentialStyleEdits !== before.differentialStyleEdits || kind === 'sheet.setRangeStyle') {
+  if (after.differentialStyleEdits !== before.differentialStyleEdits || after.numberFormatRanges.length > before.numberFormatRanges.length || kind === 'sheet.setRangeStyle') {
     const styles = parts.find(part => part.contentType?.endsWith('.styles+xml'));
     paths.add(styles?.path ?? posix.join(posix.dirname(workbookPart),'styles.xml'));
     if (!styles) {

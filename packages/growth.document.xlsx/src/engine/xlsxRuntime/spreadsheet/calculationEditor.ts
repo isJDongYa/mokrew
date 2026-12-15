@@ -3,9 +3,7 @@
 import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import {
-    childOoxmlElements,
     firstOoxmlElement,
-    getOoxmlAttribute,
     ooxmlElement,
     ooxmlName,
     parseOoxmlXml,
@@ -13,7 +11,7 @@ import {
     setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
-import { ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
+import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
 import { calculateXlsxWorkbook } from './formulaCalculation.js';
 import { inspectXlsxPackage } from './package.js';
 import { rebuildXlsxCalculationChain } from './calculationChain.js';
@@ -40,19 +38,18 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
         const root = document.children.find((node) => node.kind === 'element');
         if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
             throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
-        for (const cell of childOoxmlElements(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData'), inspection.profile.spreadsheetml, 'row')
-            .flatMap((row) => childOoxmlElements(row, inspection.profile.spreadsheetml, 'c'))) {
+        const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+        for (const row of resolveXlsxRows(sheetData, inspection.profile.spreadsheetml)) {
+          for (const {element:cell, address:reference} of resolveXlsxCells(row.element, row.index, inspection.profile.spreadsheetml)) {
             if (!firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f'))
                 continue;
-            const reference = getOoxmlAttribute(cell, undefined, 'r');
-            if (!reference)
-                throw new Error(`XLSX formula cell reference is missing in ${sheet.name}`);
             const key = sheet.id + '!' + reference;
             if (targets.has(key) && !unavailable.has(key)) {
                 const result = calculation.value(sheet.id, reference);
                 omittedSpill ||= requiresSpillRecalculation(result);
                 writeFormulaCache(cell, inspection.profile.spreadsheetml, result);
             }
+          }
         }
         if (writeXlsxPartTree(entries, sheet.partPath, document)) {
             changed.add(sheet.partPath);
@@ -102,9 +99,8 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
         const root = document.children.find(node => node.kind === 'element');
         const sheetData = firstOoxmlElement(root, namespace, 'sheetData');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
-        for (const row of childOoxmlElements(sheetData, namespace, 'row')) {
-            for (const cell of childOoxmlElements(row, namespace, 'c')) {
-                const reference = getOoxmlAttribute(cell, undefined, 'r');
+        for (const row of resolveXlsxRows(sheetData, namespace)) {
+            for (const {element:cell, address:reference} of resolveXlsxCells(row.element, row.index, namespace)) {
                 const update = results.get(reference);
                 if (!update) continue;
                 const formula = firstOoxmlElement(cell, namespace, 'f');

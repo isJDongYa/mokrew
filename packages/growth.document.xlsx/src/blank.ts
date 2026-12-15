@@ -16,6 +16,7 @@ export function createBlankXlsxParts() {
     <Default Extension="xml" ContentType="application/xml"/>
     <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
     <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+    <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
   </Types>`);
   add('_rels/.rels', `<Relationships xmlns="${ns.relationships}">
     <Relationship Id="rId1" Type="${ns.relationshipAttributes}/officeDocument" Target="xl/workbook.xml"/>
@@ -26,7 +27,9 @@ export function createBlankXlsxParts() {
   </workbook>`);
   add('xl/_rels/workbook.xml.rels', `<Relationships xmlns="${ns.relationships}">
     <Relationship Id="rId1" Type="${ns.relationshipAttributes}/worksheet" Target="worksheets/sheet1.xml"/>
+    <Relationship Id="rIdSharedStrings" Type="${ns.relationshipAttributes}/sharedStrings" Target="sharedStrings.xml"/>
   </Relationships>`);
+  add('xl/sharedStrings.xml', `<sst xmlns="${ns.spreadsheetml}" count="0" uniqueCount="0"/>`);
   add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${ns.spreadsheetml}">
     <dimension ref="A1"/>
     <sheetViews><sheetView workbookViewId="0"><selection activeCell="A1" sqref="A1"/></sheetView></sheetViews>

@@ -246,7 +246,8 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     const bad=(row&&!/^\$?\d+:\$?\d+$/u.test(row))||(col&&!/^\$?[A-Z]+:\$?[A-Z]+$/u.test(col))||areas.some(v=>!sheetRange(v));
     if (bad) {visit(output);error.textContent=t('请检查区域、标题行和标题列的方向及地址。','Check print area, row and column references.');return}
     const pageSetup={orientation:orientation.value,pageOrder:order.value,errors:errors.value,cellComments:comments.value,
-      ...(scale.disabled?{fitToWidth:width.valueAsNumber,fitToHeight:height.valueAsNumber,scale:null}:{scale:scale.valueAsNumber,fitToWidth:null,fitToHeight:null})};
+      // fitToPage selects the active mode. Keep the other mode's settings for switching back.
+      ...(scale.disabled ? { fitToWidth: width.valueAsNumber, fitToHeight: height.valueAsNumber } : { scale: scale.valueAsNumber }) };
     const printOptions={horizontalCentered:horizontal.checked,verticalCentered:vertical.checked,headings:headings.checked,gridLines:lines.checked};
     const pageMargins=Object.fromEntries(cm.map(({key,value})=>[key,value()]));
     const headerFooter={...Object.fromEntries(Object.entries(fields).map(([key,control])=>[key,control.value===object(bands[key]).raw ? control.value : normalizeBand(control.value)])),differentFirst:first.checked,differentOddEven:even.checked};

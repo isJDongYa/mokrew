@@ -4,12 +4,11 @@ import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
-import { XLSX_WEB_SOURCE_TYPES, } from './webPublish.js';
+import { XLSX_WEB_SOURCE_TYPES, patchWebPublishRecords } from './webPublish.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function applyXlsxSetWebPublishItemsEdit(entries, edit) {
-    const items = normalizeItems(edit);
     const inspection = inspectXlsxPackage(entries);
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
@@ -20,6 +19,11 @@ export function applyXlsxSetWebPublishItemsEdit(entries, edit) {
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredWorksheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath);
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems');
+    if (edit.patch === true) {
+        patchWebPublishRecords(existing, edit.items, inspection.profile.spreadsheetml, edit.sheetId);
+        return Object.freeze(writeXlsxPartTree(entries, sheet.partPath, document) ? [sheet.partPath] : []);
+    }
+    const items = normalizeItems(edit);
     if (existing)
         root.children.splice(root.children.indexOf(existing), 1);
     if (items.length > 0) {

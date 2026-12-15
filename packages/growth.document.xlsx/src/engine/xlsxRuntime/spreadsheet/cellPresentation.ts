@@ -259,8 +259,10 @@ export function previewCellStyle(style, numberFormatEvaluation) {
         ? previewGradient(style.fill) : undefined;
     const pattern = style.fill.kind === 'pattern' ? previewPattern(style.fill) : undefined;
     const rightToLeft = style.alignment.readingOrder === 2;
-    const leftEdge = style.border.left ?? (rightToLeft ? style.border.end : style.border.start);
-    const rightEdge = style.border.right ?? (rightToLeft ? style.border.start : style.border.end);
+    const leading = style.border.start ?? style.border.left;
+    const trailing = style.border.end ?? style.border.right;
+    const leftEdge = rightToLeft ? trailing : leading;
+    const rightEdge = rightToLeft ? leading : trailing;
     const diagonal = style.border.diagonal;
     const fontColor = numberFormatColor(numberFormatEvaluation?.color) ?? style.font.color?.rgb;
     return {

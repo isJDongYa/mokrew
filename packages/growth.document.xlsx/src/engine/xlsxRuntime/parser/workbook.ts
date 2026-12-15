@@ -4,6 +4,7 @@ import { indexedGrid } from '../spreadsheet/gridSource.js';
 import { XlsxRowPages } from '../ast/rowPages.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';
 import { readXlsxPackageSource } from './package.js';
+import { bindSpecialSheets } from './specialSheets.js';
 import { readXlsxXmlPart } from './xmlPart.js';
 import { deriveUncachedXlsxSpillErrors } from '../ast/calculation.js';
 import { xlsxTextResources } from '../preview/spreadsheet.js';
@@ -133,6 +134,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
     }));
   const workbook = Object.freeze({
     ...workbookModel,
+    sheets: bindSpecialSheets(entries, workbookModel, readXmlPart),
     meta: createXlsxNodeMeta('xlsx:workbook', workbookModel.partPath),
   });
   let conditionalStyles = [];
@@ -146,7 +148,19 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   } catch { /* Unreadable worksheet styles are diagnosed by the worksheet parser. */ }
   let sharedStrings = [];
   try {
-    sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
+    const table = parseXlsxSharedStringTable(entries);
+    sharedStrings = table?.items ?? [];
+    // Counters are optional as a pair. A stale producer hint must not hide
+    // readable data or cause a reference to be rebound to a different si.
+    if (table && (table.declaredCount !== undefined || table.declaredUniqueCount !== undefined)) {
+      for (const [name, declared, actual] of [['count', table.declaredCount, table.referenceCount],
+        ['uniqueCount', table.declaredUniqueCount, table.uniqueCount]]) {
+        if (declared !== actual) parseDiagnostics.push(Object.freeze({
+          partPath: table.partPath, code:'XLSX_SHARED_STRING_COUNT',
+          message: 'sst/@' + name + ' = ' + (declared ?? 'missing') + ', expected ' + actual,
+        }));
+      }
+    }
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'sharedStrings', message: error.message }));
   }

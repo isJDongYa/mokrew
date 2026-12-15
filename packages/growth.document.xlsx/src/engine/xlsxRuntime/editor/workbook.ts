@@ -1,9 +1,14 @@
 // @ts-nocheck
+import { validateCalculationPropertiesEdit } from '../spreadsheet/workbookModel.js';
 import { validateXlsxWorksheetViewEdit } from '../spreadsheet/worksheetViewEditor.js';
 import { viewCell, worksheetSelection } from '../spreadsheet/worksheetSelection.js';
 import { filterPagedRecords, sortPagedRecords } from './pagedData.js';
 import { updatePagedWorksheet, independentPages } from '../ast/pagedWorkbook.js';
-import { cellAt, cellOffset, rowOffset, inheritGroups, gridExtent } from '../ast/gridIndex.js';
+import { cellAt, cellOffset, rowOffset, inheritGroups, defaultWorksheetRow, rowHasProperties,
+  updateGridShape, updateSharedStringReferences } from '../ast/gridIndex.js';
+import { formattedXlsxValue } from '../ast/agentView.js';
+import { resolveXlsxStyle } from '../spreadsheet/styles.js';
+import { validateFormatEdit, validateColumnEdit, validateRowEdit } from '../spreadsheet/worksheetDimensionEditor.js';
 import { insertWorksheetAxis, renameWorksheet } from './insertAxis.js';
 import { editWorksheetHyperlink } from './hyperlinks.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,7 +16,8 @@ import { assertXlsxWorkbookAst, createXlsxNodeMeta, freezeXlsxTree, markXlsxNode
 import { planXlsxScalarMetadata } from '../ast/metadataBindings.js';
 import { planAutoSum } from '../ast/autoSum.js';
 import { fallbackText, previewCellStyle, previewDataType, previewTextDetails } from '../spreadsheet/cellPresentation.js';
-import { validateXlsxTypedCellContent } from '../spreadsheet/cellContent.js';
+import { xlsxIsoDateSerial } from '../spreadsheet/dateSerial.js';
+import { canonicalXlsxCellContent, validateXlsxTypedCellContent } from '../spreadsheet/cellContent.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { xlsxStoredFormulaText } from '../spreadsheet/formulaLanguage.js';
 import { editXlsxRichString } from '../spreadsheet/richText.js';
@@ -27,7 +33,7 @@ import { deduplicateXlsxRows } from '../ast/deduplicateRows.js';
 import { planXlsxRecordForm, prepareXlsxRecordAppend, xlsxRecordInputs } from '../ast/recordForm.js';
 import { planXlsxDataValidationEdit } from '../spreadsheet/dataValidationEditor.js';
 import { planXlsxAutoFit } from '../spreadsheet/layoutMetrics.js';
-import { applyXlsxNumberFormatToPreviewCell, projectXlsxNumberFormatRows, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
+import { applyXlsxNumberFormatToPreviewCell, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import {
   editXlsxManualRowVisibility, nextXlsxFilterVisibility, normalizeXlsxFilterColumn, updateXlsxFilterColumn, xlsxFilterRgb, xlsxFilterVisibility,
 } from '../ast/worksheetFilters.js';
@@ -76,6 +82,15 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   if (command.kind === 'sheet.setProperties') return applyWorksheetPropertiesMutation(ast, command);
   if (command.kind === 'sheet.setViewState') return applyWorksheetViewMutation(ast, command);
   if (command.kind === 'sheet.setFormatProperties') return applyWorksheetFormatMutation(ast, command);
+  // Changing an axis style also changes the effective format and protection
+  // of existing cells. Use the same source AST rebinding as a range style edit.
+  if ((command.kind === 'sheet.setRowProperties' || command.kind === 'sheet.setColumnProperties')
+      && (command.styleIndex !== undefined || command.kind === 'sheet.setRowProperties' && command.customFormat !== undefined)) {
+    const index = command.styleIndex;
+    if (index != null && (!Number.isSafeInteger(index) || index < 0 || index >= (ast.textResources?.styles.cellFormats.length ?? 1)))
+      throw new RangeError('Invalid XLSX axis styleIndex');
+    return undefined;
+  }
   if (command.kind === 'sheet.setRowProperties') return applyRowPropertiesMutation(ast, command);
   if (command.kind === 'sheet.removeDuplicates') return deduplicateXlsxRows(ast, command);
   if (command.kind === 'sheet.setConditionalFormattingRule' || command.kind === 'sheet.deleteConditionalFormattingRule') {
@@ -109,7 +124,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   if (command.kind === 'sheet.autoSumSelection') {
     const sheet = ast.worksheets.get(command.sheetId);
     if (!sheet || sheet.opaqueSource) throw new Error('找不到可编辑的工作表');
-    mutations = planAutoSum(sheet,command.range).map(({cell,formula}) =>
+    mutations = planAutoSum(sheet,command.ranges ?? command.range).map(({cell,formula}) =>
       normalizeMutation(sheet.id,cell,{kind:'blank'},{kind:'normal',text:formula},'sheet.setTypedCell'));
   } else if (command.kind === 'sheet.appendRecord') {
     const form = planXlsxRecordForm(ast,command);
@@ -163,6 +178,23 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   }
   if (batch && results.length) next = commitCellMutations(next,results);
   if (results.length === 0) return noChange(ast);
+  const dateFormats = [];
+  if (next.workbook.conformance !== 'strict') for (const plan of results) {
+    if (plan.content.kind !== 'date') continue;
+    const {sheetId,address,reference} = plan;
+    const worksheet = next.worksheets.get(sheetId);
+    const format = worksheet.cellPresentations.get(address)?.resolvedStyle?.numberFormat?.code;
+    if (format && format !== 'General') continue;
+    if (next.numberFormatRanges.some(entry => entry.sheetId === sheetId &&
+        reference.row >= entry.range.start.row && reference.row <= entry.range.end.row &&
+        reference.column >= entry.range.start.column && reference.column <= entry.range.end.column)) continue;
+    const numberFormat = plan.content.iso.includes('T') ? 'yyyy-mm-dd hh:mm:ss' : 'yyyy-mm-dd';
+    const edit = applyNumberFormatMutation(next, {sheetId,range:address,style:{numberFormat}});
+    if (edit?.changed) {
+      next = edit.ast;
+      dateFormats.push(edit);
+    }
+  }
   if (report && !next.metadataCatalog) {
     const edits = next.gridEdits.slice(-results.length);
     const write = Object.freeze({kind:'sheet.writeAnalysisCells',sheetId:report.sheet.id,writes:Object.freeze(edits)});
@@ -193,9 +225,9 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       sheet,cell,clear:materializeKind==='sheet.setCell' && value===null && formula===undefined,
     })),
     validateMaterialization: true,
-    changedNodeIds: Object.freeze([...new Set([...(append?.changedNodeIds ?? []), ...(visibility?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
-    structuralChanges: Object.freeze([...(append?.changes ?? []), ...(visibility?.structuralChanges ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),
-    inverse: Object.freeze(append || pivot || visibility?.changed ? {kind:'xlsx.internal.restore',commandKind:command.kind} : {
+    changedNodeIds: Object.freeze([...new Set([...dateFormats.flatMap(edit=>edit.changedNodeIds), ...(append?.changedNodeIds ?? []), ...(visibility?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
+    structuralChanges: Object.freeze([...dateFormats.flatMap(edit=>edit.structuralChanges), ...(append?.changes ?? []), ...(visibility?.structuralChanges ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),
+    inverse: Object.freeze(dateFormats.length || append || pivot || visibility?.changed ? {kind:'xlsx.internal.restore',commandKind:command.kind} : {
       kind: 'document.batch',
       commands: Object.freeze(results.map(({ inverse }) => inverse).reverse()),
     }),
@@ -296,12 +328,45 @@ function applyDataValidationMutation(ast, command, allocateObjectIdentity) {
   });
 }
 
+// Auto-fit is an edit on the active revision. Preview rows may be absent,
+// stale, or limited to a window. Stream only the requested AST cells after
+// the layout planner has validated its range and measurement budget.
+function* geometryRows(ast, sheet, command, column) {
+  let row;
+  const styles = new Map();
+  for (const cell of sheet.cells) {
+    const index = column ? cell.column : cell.row;
+    if (index < command.min || index > command.max) continue;
+    if (cell.row !== row?.index) {
+      if (row) yield row;
+      const props = sheet.rows[rowOffset(sheet.rows,cell.row)];
+      const styleIndex = props?.index === cell.row && props.customFormat ? props.styleIndex : undefined;
+      row = {index:cell.row, styleIndex, cells:[]};
+    }
+    const rich = cell.metadata?.richValue;
+    if (!rich && !cell.content) continue;
+    const inherited = cell.styleIndex ?? row.styleIndex ??
+      sheet.columnRanges.findLast(span => span.min <= cell.column && span.max >= cell.column)?.styleIndex ?? 0;
+    if (!styles.has(inherited)) {
+      const bound = sheet.cellPresentations.get(cell.reference);
+      const resolved = bound?.effectiveStyleIndex === inherited && bound.resolvedStyle ||
+        resolveXlsxStyle(ast.textResources?.styles, ast.textResources?.theme, inherited);
+      styles.set(inherited, previewCellStyle(resolved));
+    }
+    const style = styles.get(inherited);
+    const value = (rich && (rich.displayText ?? fallbackText(rich))) ??
+      formattedXlsxValue(ast, sheet, cell, undefined, style.numberFormat);
+    row.cells.push({ row:cell.row, column:cell.column, value, style,
+      ...previewTextDetails(cell,ast.sharedStrings,sheet.phoneticProperties,ast.textResources) });
+  }
+  if (row) yield row;
+}
+
 function applyGeometryFit(ast, command, options) {
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
-  const source = ast.preview.workbook.sheets.find(({ id }) => id === command.sheetId);
-  const rows = projectXlsxNumberFormatRows(ast, worksheet, source?.rows ?? []);
   const column = command.kind === 'sheet.autoFitColumns';
+  const rows = geometryRows(ast, worksheet, command, column);
   const plan = planXlsxAutoFit(worksheet, rows, command, column ? 'column' : 'row', ast.columnDigitWidth, options);
   let next = ast;
   const results = [];
@@ -518,6 +583,7 @@ const WORKSHEET_FORMAT_FIELDS = Object.freeze([
 ]);
 
 function applyWorksheetFormatMutation(ast, command) {
+  validateFormatEdit(command);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
   const touched = WORKSHEET_FORMAT_FIELDS.filter((field) => command[field] !== undefined);
@@ -618,6 +684,7 @@ const CALCULATION_FIELDS = Object.freeze([
 const NULLABLE_CALCULATION_FIELDS = new Set(['calculationId', 'concurrentManualCount']);
 
 function applyCalculationMutation(ast, command) {
+  validateCalculationPropertiesEdit(command);
   const touched = CALCULATION_FIELDS.filter((field) => command[field] !== undefined);
   if (touched.length === 0) return noChange(ast);
   const previous = ast.workbook.calculation;
@@ -819,10 +886,7 @@ function updatePreviewSheetState(preview, sheetId, state) {
 }
 
 function applyColumnPropertiesMutation(ast, command) {
-  if (!Number.isSafeInteger(command.min) || !Number.isSafeInteger(command.max)
-    || command.min < 1 || command.max > 16_384 || command.min > command.max) {
-    throw new TypeError(`XLSX column range is invalid: ${command.min}:${command.max}`);
-  }
+  validateColumnEdit(command);
   const sheet = ast.workbook.sheets.find(({ id }) => id === command.sheetId);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
@@ -947,6 +1011,7 @@ function columnRangeInverse(sheetId, min, max, ranges) {
 }
 
 function applyRowPropertiesMutation(ast, command) {
+  validateRowEdit(command);
   const sheet = ast.workbook.sheets.find(({ id }) => id === command.sheetId);
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
@@ -1029,13 +1094,6 @@ function applyRowPropertiesMutation(ast, command) {
       phonetic: previous?.phonetic ?? null,
       dyDescent: previous?.dyDescent ?? null,
     }),
-  });
-}
-
-function defaultWorksheetRow(sheetId, index) {
-  return Object.freeze({
-    id: `${sheetId}:row:${index}`, index, spans: Object.freeze([]), customFormat: false, hidden: false,
-    customHeight: false, outlineLevel: 0, collapsed: false, thickTop: false, thickBottom: false, phonetic: false,
   });
 }
 
@@ -1135,12 +1193,6 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   });
 }
 
-function rowHasProperties(row) {
-  return row.styleIndex !== undefined || row.height !== undefined || row.dyDescent !== undefined
-    || row.customFormat || row.hidden || row.customHeight || row.outlineLevel > 0
-    || row.collapsed || row.thickTop || row.thickBottom || row.phonetic;
-}
-
 function worksheetFormatWithOutlineCaches(worksheet, rows, columnRanges) {
   const format = worksheet.format ?? {
     baseColumnWidth: 8,
@@ -1157,6 +1209,21 @@ function worksheetFormatWithOutlineCaches(worksheet, rows, columnRanges) {
   });
 }
 
+export function assertCellDestination(ast, worksheet, reference, address) {
+  if (ast.workbook.advancedData?.pivotTables?.some(table=>{
+    if (table.sourcePart!==worksheet.partPath || !table.location?.reference) return false;
+    const range=parseXlsxCellRangeReference(table.location.reference);
+    return reference.row>=range.start.row && reference.row<=range.end.row
+      && reference.column>=range.start.column && reference.column<=range.end.column;
+  })) throw Object.assign(new Error('无法直接编辑透视表单元格 '+address+'。'),
+    {code:'XLSX_PIVOT_CELL',cell:address,retryable:false});
+  const mergedRange = mergedRangeCoveringCell(worksheet, reference.row, reference.column);
+  if (mergedRange && address !== mergedRange.topLeftCell) {
+    throw Object.assign(new Error(`XLSX cell ${address} is covered by merged range ${mergedRange.reference}`),
+      {code:'XLSX_MERGED_CELL',cell:address,range:mergedRange.reference,anchor:mergedRange.topLeftCell,retryable:false});
+  }
+}
+
 function planCellMutation(ast, mutation) {
   const sheet = ast.workbook.sheets.find(({ id, name }) => id === mutation.sheet || name === mutation.sheet);
   if (!sheet) throw new Error(`XLSX worksheet was not found: ${mutation.sheet}`);
@@ -1169,21 +1236,14 @@ function planCellMutation(ast, mutation) {
   const reference = parseXlsxCellReference(mutation.cell);
   validateXlsxTypedCellContent(mutation.content, mutation.formula, ast.sharedStrings.length,
     ast.workbook.properties.dateSystem, mutation.cell);
-  if (ast.workbook.advancedData?.pivotTables?.some(table=>{
-    if (table.sourcePart!==sheet.partPath || !table.location?.reference) return false;
-    const range=parseXlsxCellRangeReference(table.location.reference);
-    return reference.row>=range.start.row && reference.row<=range.end.row
-      && reference.column>=range.start.column && reference.column<=range.end.column;
-  })) throw new Error('无法直接编辑透视表单元格 '+mutation.cell+'。');
-  const mergedRange = mergedRangeCoveringCell(worksheet, reference.row, reference.column);
-  if (mergedRange && mutation.cell !== mergedRange.topLeftCell) {
-    throw new Error(`XLSX cell ${mutation.cell} is covered by merged range ${mergedRange.reference}`);
-  }
+  if (mutation.content.kind === 'date' && ast.workbook.conformance !== 'strict')
+    xlsxIsoDateSerial(mutation.content.iso, ast.workbook.properties.dateSystem);
+  assertCellDestination(ast, worksheet, reference, mutation.cell);
   const previous = cellAt(worksheet.cells,reference);
   const cellIdentity = { id: `${sheet.id}:cell:${mutation.cell}`, reference: mutation.cell, row: reference.row, column: reference.column };
   const metadata = ast.metadataCatalog ? planXlsxScalarMetadata(ast, sheet.id, previous, cellIdentity, mutation.content, mutation.formula) : undefined;
-  const content = metadata?.content ?? mutation.content;
-  const nextSemantic = semanticCell(sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
+  const content = canonicalXlsxCellContent(metadata?.content ?? mutation.content, ast.workbook.properties.dateSystem);
+  const nextSemantic = semanticCell(ast.workbook.conformance, sheet.id, mutation.cell, reference, content, mutation.formula, metadata?.cells?.get(mutation.cell) ?? previous);
   if (!metadata?.write && sameCell(previous, nextSemantic, mutation.materializeKind)) return noChange(ast);
   const nodeId = `xlsx:cell:${sheet.id}:${mutation.cell}`;
   const metadataPlan = ast.metadataCatalog ? metadata?.write ?? { additions: [], patches: [] } : undefined;
@@ -1217,18 +1277,28 @@ function planCellMutation(ast, mutation) {
   });
 }
 
-function updateGridShape(worksheet, cells, plans) {
-  const touched = new Set(plans.filter(p => !p.previous || !p.nextSemantic).map(p => p.reference.row));
-  if (!touched.size) return undefined;
-  const rows = worksheet.rows.filter(row => {
-    if (!touched.delete(row.index) || rowHasProperties(row)) return true;
-    return cells[cellOffset(cells,{row:row.index,column:1})]?.row === row.index;
-  });
-  for (const index of touched) {
-    if (cells[cellOffset(cells,{row:index,column:1})]?.row === index) rows.push(defaultWorksheetRow(worksheet.id,index));
+// A newly materialized cell can inherit a number format, font and protection
+// without having an explicit s attribute. Bind it before publishing the AST.
+function bindInheritedCellStyles(ast, sheet, plans) {
+  let presentations = sheet.cellPresentations;
+  const styles = new Map();
+  for (const {previous,nextSemantic:cell} of plans) {
+    if (previous || !cell || presentations.has(cell.reference)) continue;
+    const row = sheet.rows[rowOffset(sheet.rows,cell.row)];
+    const rowStyle = row?.index === cell.row && row.customFormat ? row.styleIndex : undefined;
+    const columnStyle = sheet.columnRanges.findLast(c=>c.min<=cell.column && c.max>=cell.column)?.styleIndex;
+    const index = rowStyle ?? columnStyle;
+    if (index === undefined) continue;
+    if (!styles.has(index)) styles.set(index,resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index));
+    const resolvedStyle = styles.get(index);
+    if (presentations === sheet.cellPresentations) presentations = new Map(presentations);
+    presentations.set(cell.reference,Object.freeze({
+      effectiveStyleIndex:index, resolvedStyle,
+      styleSource:Object.freeze({kind:rowStyle!==undefined?'row':'column',row:rowStyle,column:columnStyle}),
+      ...xlsxCellDisplayPresentation(cell.content,resolvedStyle.numberFormat.code,ast.workbook.properties.dateSystem),
+    }));
   }
-  if (touched.size) rows.sort((left,right) => left.index-right.index);
-  return { rows:Object.freeze(rows), ...gridExtent(cells,worksheet.mergedRanges) };
+  return presentations;
 }
 
 function commitCellMutations(ast, plans) {
@@ -1236,6 +1306,7 @@ function commitCellMutations(ast, plans) {
   const worksheet = ast.worksheets.get(sheetId);
   if(worksheet.pages) return updatePagedWorksheet(ast,worksheet,worksheet.pages.patch(plans.map(plan=>({
     ...plan.reference,value:plan.nextSemantic}))),plans.map(plan=>plan.nodeId));
+  const sharedStrings = updateSharedStringReferences(ast.sharedStrings, plans);
   const changed = new Set(plans.map(plan => plan.address));
   const cells = worksheet.cells.slice();
   if (plans.length === 1) {
@@ -1255,7 +1326,8 @@ function commitCellMutations(ast, plans) {
   inheritGroups(worksheet.cells,cells);
   const worksheets = new Map(ast.worksheets);
   const shape = updateGridShape(worksheet,cells,plans);
-  worksheets.set(sheetId,Object.freeze({ ...worksheet, cells,
+  const cellPresentations = bindInheritedCellStyles(ast,worksheet,plans);
+  worksheets.set(sheetId,Object.freeze({ ...worksheet, cells, cellPresentations,
     ...(shape && { rows:shape.rows, dimension:shape.dimension }), meta:markXlsxNodeEdited(worksheet.meta) }));
   const boundary = ast.gridEdits.findLastIndex(({ kind }) => ['sheet.insertRows','sheet.insertColumns','sheet.mergeCells','sheet.unmergeCells','sheet.compactDataRows','sheet.appendRecordGrid','sheet.writeAnalysisCells'].includes(kind));
   const gridEdits = ast.gridEdits.filter((item,index) => ast.metadataCatalog || index <= boundary
@@ -1268,8 +1340,10 @@ function commitCellMutations(ast, plans) {
   const meta = markXlsxNodeEdited(ast.meta);
   return Object.freeze({
     ...ast, meta, workbook: Object.freeze({ ...ast.workbook,meta }), worksheets,
+    sharedStrings,
+    ...(sharedStrings !== ast.sharedStrings && {sharedStringCountsDirty:true}),
     metadataCatalog: metadata?.catalog ?? ast.metadataCatalog,
-    preview: updatePreviewCells(ast, worksheet, sheetId, plans, shape),
+    preview: updatePreviewCells(ast, worksheets.get(sheetId), sheetId, plans, shape),
     dirtyNodeIds: Object.freeze([...dirtyNodeIds]),
     gridEdits: Object.freeze(gridEdits),
     formulaCacheEdits: Object.freeze(ast.formulaCacheEdits.filter(edit => edit.sheetId !== sheetId || !changed.has(edit.reference))),
@@ -1323,6 +1397,23 @@ export function validateScalarInput(ast, command) {
   const [mutation] = cellMutations(ast, command);
   validateXlsxTypedCellContent(mutation.content, mutation.formula, ast.sharedStrings.length,
     ast.workbook.properties.dateSystem, mutation.cell);
+  if (mutation.content.kind === 'date' && ast.workbook.conformance !== 'strict')
+    xlsxIsoDateSerial(mutation.content.iso, ast.workbook.properties.dateSystem);
+  const worksheet = ast.worksheets.get(mutation.sheet);
+  if (worksheet) assertCellDestination(ast,worksheet,parseXlsxCellReference(mutation.cell),mutation.cell);
+}
+
+// Report only the offending address and field. A failed edit may contain
+// private cell contents or a formula, so never echo the supplied value.
+export function scalarFailure(error, command) {
+  const code=error.code ?? (error instanceof RangeError || error instanceof TypeError ? 'XLSX_INVALID_ARGUMENT' : 'XLSX_COMMAND_FAILED');
+  let validAddress=true;
+  try { parseXlsxCellReference(command.cell); } catch { validAddress=false; }
+  const destination=!validAddress || code==='XLSX_MERGED_CELL' || code==='XLSX_PIVOT_CELL';
+  return {code,cell:error.cell ?? command.cell,field:error.field ?? (destination?'cell':
+    command.kind==='sheet.setTypedCell'?'content':command.formula?'formula':'value'),
+    ...(error.range && {range:error.range}),...(error.anchor && {anchor:error.anchor}),
+    retryable:error.retryable ?? false};
 }
 
 function typedContent(value, formula) {
@@ -1338,7 +1429,7 @@ function typedContent(value, formula) {
     : Object.freeze({ kind: 'formulaString', value });
 }
 
-function semanticCell(sheetId, address, reference, content, formula, previous) {
+function semanticCell(conformance, sheetId, address, reference, content, formula, previous) {
   if (content.kind === 'blank' && formula === undefined && !previous?.metadata && previous?.styleIndex === undefined && !previous?.phonetic) return undefined;
   const { content: _content, formula: _formula, formulaResultSource: _formulaResultSource, ...unchanged } = previous ?? {};
   return Object.freeze({
@@ -1347,7 +1438,7 @@ function semanticCell(sheetId, address, reference, content, formula, previous) {
     reference: address,
     row: reference.row,
     column: reference.column,
-    storageType: storageType(content),
+    storageType: content.kind === 'date' && conformance !== 'strict' ? 'n' : storageType(content),
     ...(content.kind === 'blank' ? {} : { content }),
     ...(formula === undefined ? {} : { formula }),
     ...(formula !== undefined && content.kind !== 'blank' ? { formulaResultSource: 'edited-cache' } : {}),
@@ -1406,6 +1497,7 @@ function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
 }
 
 function previewValue(content) {
+  if (content.kind === 'date') return content.iso;
   if (content.kind === 'boolean') return content.value ? 'TRUE' : 'FALSE';
   if (content.kind === 'inlineString') return content.value?.text ?? '';
   if (content.kind === 'error') return content.code;
@@ -1416,6 +1508,7 @@ function previewValue(content) {
 function rawPreviewValue(content) {
   if (content.kind === 'blank') return '';
   if (content.kind === 'inlineString') return content.value?.text ?? '';
+  if (content.kind === 'date') return content.iso;
   if (content.kind === 'boolean') return content.value ? '1' : '0';
   if (content.kind === 'error') return content.code;
   return String(content.value ?? '');
@@ -1426,6 +1519,7 @@ function storageType(content) {
 }
 
 function sameCell(left, right, editKind) {
+  if (right?.content?.kind === 'date' && left?.storageType !== right.storageType) return false;
   const before = left?.formula;
   const after = right?.formula;
   if (before?.kind === 'normal' && after?.kind === 'normal') {

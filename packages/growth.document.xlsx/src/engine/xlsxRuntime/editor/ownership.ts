@@ -6,9 +6,7 @@ import type { XlsxPackageSource } from '../ast/packageSource.js';
 import { xlsxOwnership } from '../ast/contract.js';
 
 type Command = {kind:string;range?:string;direction?:string;sheetId?:string;beforeRow?:number;beforeColumn?:number;startRow?:number;startColumn?:number};
-type PivotSource = {id:string;partPath:string;source?:{sheetName?:string;reference?:string;definedName?:string}};
-type Pivot = {id:string;partPath:string;sourcePart?:string;location?:{reference?:string}};
-type Model = {workbook?:{advancedData?:{pivotCacheDefinitions?:readonly PivotSource[];pivotTables?:readonly Pivot[]}};source:XlsxPackageSource;worksheets:ReadonlyMap<string,{partPath:string;name?:string;opaqueSource?:boolean;tables?:readonly {name?:string;range?:string}[]}>};
+type Model = {source:XlsxPackageSource;worksheets:ReadonlyMap<string,{partPath:string;opaqueSource?:boolean}>};
 type Attribute = {name:{namespaceUri:string;localName:string};value:string};
 type Binding = {namespace:string;host:string;range:string};
 const bindings = new WeakMap<object,readonly Binding[]>();
@@ -67,20 +65,7 @@ export function assertXlsxOwnership(ast:Model,command:Command) {
     }
     return area.end.row<startRow||area.end.column<startColumn;
   };
-  const guard = (object:{id:string;partPath:string},binding?:string) => {
-    const area=binding && sheetRange(binding.replaceAll('$',''));
-    if (area && independent(area)) return;
-    throw Object.assign(new Error('无法安全移动数据透视表绑定 · '+object.id),{code:'XLSX_BOUND_OBJECT',
-      objectId:object.id,partPath:object.partPath,range:binding});
-  };
-  const data=ast.workbook?.advancedData;
-  for(const cache of data?.pivotCacheDefinitions??[]){
-    const source=cache.source;
-    if(source?.sheetName && source.sheetName===model.name) guard(cache,source.reference);
-    const table=source?.definedName && model.tables?.find(t=>t.name===source.definedName);
-    if (table) guard(cache,table.range);
-  }
-  for(const pivot of data?.pivotTables??[]) if(pivot.sourcePart===model.partPath) guard(pivot,pivot.location?.reference);
+  // Known pivot bindings are checked and relocated atomically by both axis editors.
   const part=ast.source.xmlParts.get(model.partPath);
   if(!part) return;
   for(const binding of foreignBindings(part.tree)) {

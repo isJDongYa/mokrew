@@ -331,7 +331,8 @@ function parseChartPlot(element) {
     const grouping = valueOf(firstChild(element, 'grouping'));
     const scatterStyle = valueOf(firstChild(element, 'scatterStyle'));
     const radarStyle = valueOf(firstChild(element, 'radarStyle'));
-    const holeSize = numberValue(firstChild(element, 'holeSize'));
+    const hole = firstChild(element, 'holeSize');
+    const holeSize = hole && finiteNumber(valueOf(hole)?.replace(/%$/u, ''));
     const firstSliceAngle = numberValue(firstChild(element, 'firstSliceAng'));
     const varyColors = booleanValue(firstChild(element, 'varyColors'));
     const labels = firstChild(element, 'dLbls');

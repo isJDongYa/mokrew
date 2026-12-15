@@ -325,6 +325,29 @@ export function shiftXlsxScopeRectangles(range: Rectangle, shift: BandedShift): 
   return parts;
 }
 
+// A relative rule is stored at the first cell of its first area. If that
+// cell is deleted, first evaluate the relative offset from the surviving
+// source cell. The ordinary reference rewrite then closes the deleted gap.
+export function rebaseDeletedRuleOrigins(root: Element, edit: Omit<BandedShift,'orthogonal'> & {
+  orthogonal?:BandedShift['orthogonal']}): void {
+  if (edit.mutation!=='delete') return;
+  const {axis,start,count}=edit;
+  const cross=axis==='row'?'column':'row';
+  const band=edit.orthogonal ?? {first:1,last:cross==='row'?MAX_XLSX_ROW:MAX_XLSX_COLUMN};
+  const inBand=(point:Address)=>point[cross]>=band.first && point[cross]<=band.last;
+  for (const {element,ranges} of locations(root)) {
+    const prior=ranges[0]!.start;
+    if (!inBand(prior) || prior[axis]<start || prior[axis]>=start+count) continue;
+    const next=ranges.flatMap(range=>shiftXlsxScopeRectangles(range,{...edit,orthogonal:band}))[0]?.start;
+    if (!next) continue;
+    const source=inBand(next) && next[axis]>=start ? {...next,[axis]:next[axis]+count} : next;
+    visitOoxmlElements(element,(node:Element)=>{
+      if (node.name.namespaceUri===element.name.namespaceUri || node.name.namespaceUri===xm && node.name.localName==='f')
+        rewriteFormulaHost(node,(text:string)=>translateXlsxFormulaA1References(text,source.row-prior.row,source.column-prior.column));
+    });
+  }
+}
+
 export function shiftXlsxRuleScopes(root: Element, shift: BandedShift): void {
   for (const { element,parent,ranges } of locations(root)) {
     const remaining = ranges.flatMap(range=>shiftXlsxScopeRectangles(range,shift));

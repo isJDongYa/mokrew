@@ -49,8 +49,11 @@ export const OOXML_NAMESPACE = Object.freeze({
     chart: 'http://schemas.openxmlformats.org/drawingml/2006/chart',
     strictChart: 'http://purl.oclc.org/ooxml/drawingml/chart',
     chartDrawing: 'http://schemas.openxmlformats.org/drawingml/2006/chartDrawing',
+    strictChartDrawing: 'http://purl.oclc.org/ooxml/drawingml/chartDrawing',
     diagram: 'http://schemas.openxmlformats.org/drawingml/2006/diagram',
+    strictDiagram: 'http://purl.oclc.org/ooxml/drawingml/diagram',
     spreadsheetDrawing: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
+    strictSpreadsheetDrawing: 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing',
     lockedCanvas: 'http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas',
     strictLockedCanvas: 'http://purl.oclc.org/ooxml/drawingml/lockedCanvas',
     wordprocessingGroup: 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup',
@@ -159,7 +162,14 @@ export const SUPPORTED_DOCX_NAMESPACES = new Set([
     OOXML_NAMESPACE.xmlns,
     OOXML_NAMESPACE.mokrewWordIdentifiers,
 ]);
+const strictSheetDrawingNamespaces = new Set([
+    OOXML_NAMESPACE.strictChartDrawing,
+    OOXML_NAMESPACE.strictDiagram,
+    OOXML_NAMESPACE.strictSpreadsheetDrawing,
+]);
 export const SUPPORTED_XLSX_NAMESPACES = new Set([
+    ...strictSheetDrawingNamespaces,
+    OOXML_NAMESPACE.strictLockedCanvas,
     ...packageNamespaces,
     ...spreadsheetNamespaces,
     ...drawingNamespaces,
@@ -203,7 +213,7 @@ export function classifyOoxmlName(name) {
         family = 'spreadsheetml';
     else if (presentationNamespaces.has(namespaceUri))
         family = 'presentationml';
-    else if (drawingNamespaces.has(namespaceUri) || namespaceUri === OOXML_NAMESPACE.strictLockedCanvas)
+    else if (drawingNamespaces.has(namespaceUri) || strictSheetDrawingNamespaces.has(namespaceUri) || namespaceUri === OOXML_NAMESPACE.strictLockedCanvas)
         family = 'drawingml';
     else if (namespaceUri === OOXML_NAMESPACE.math || namespaceUri === OOXML_NAMESPACE.strictMath)
         family = 'mathml';

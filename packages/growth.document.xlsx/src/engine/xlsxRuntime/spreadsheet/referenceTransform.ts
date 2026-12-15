@@ -37,11 +37,30 @@ export function transformXlsxGridCoordinate(coordinate, mutation) {
     return coordinate - mutation.count;
 }
 
+// A formula pointing at an occupied destination remains a reference to that
+// address. The old cell, axis formatting and its handle must instead retire.
+export function transformXlsxGridItem(index, mutation) {
+    const next = transformXlsxGridCoordinate(index,mutation);
+    if (mutation.mutation === 'move' && mutation.overwrite && next === index && mutation.before !== mutation.start
+        && index >= mutation.before && index < mutation.before + mutation.count) return undefined;
+    return next;
+}
+
 export function transformXlsxGridInterval(start, end, mutation) {
     validateXlsxGridMutation(mutation);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || start > end)
         throw new RangeError(`XLSX grid interval is invalid: ${start}:${end}`);
     if (mutation.mutation === 'move') {
+        if (mutation.overwrite) {
+            const sourceEnd = mutation.start + mutation.count - 1;
+            if (end < mutation.start || start > sourceEnd) return Object.freeze({start,end});
+            if (start >= mutation.start && end <= sourceEnd) {
+                const delta = mutation.before - mutation.start;
+                return Object.freeze({start:start+delta,end:end+delta});
+            }
+            if (start <= mutation.before && end >= mutation.before + mutation.count - 1) return Object.freeze({start,end});
+            throw new Error('行列覆盖会将已有引用拆成多个区域。');
+        }
         const edges = [...new Set([start, end + 1, mutation.start, mutation.start + mutation.count, mutation.before])]
             .filter(edge => edge >= start && edge <= end + 1).sort((left, right) => left - right);
         const spans = edges.slice(0, -1).map((edge,index) => {
@@ -161,8 +180,9 @@ export function validateXlsxGridMutation(mutation) {
         throw new RangeError('XLSX grid move destination must be a positive safe integer');
 }
 
-function reorderedCoordinate(index, {start,count,before}) {
+function reorderedCoordinate(index, {start,count,before,overwrite}) {
     const after = start + count;
+    if (overwrite) return index >= start && index < after ? before + index - start : index;
     if (before >= start && before <= after) return index;
     if (index >= start && index < after) return (before < start ? before : before - count) + index - start;
     if (index >= before && index < start) return index + count;

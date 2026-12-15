@@ -13,7 +13,8 @@ import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 type DateSystem = '1900' | '1904';
 type Address = { row: number; column: number };
 type Content = DocumentFields & { kind: string; index?: number; value?: unknown };
-type SemanticCell = Address & { reference: string; content?: Content; formula?: { kind: string; text?: string } };
+type SemanticCell = Address & { reference: string; content?: Content; formulaResultSource?:string;
+  formulaMembership?:{masterCell:string}; formula?: { kind: string; text?: string } };
 type Presentation = { effectiveStyleIndex?: number; resolvedStyle?: DocumentFields; displayValue?: unknown;
   temporal?: { kind?: string; value?: DocumentFields } };
 type ValidationRule = DocumentFields & { id?:string; ranges:readonly string[]; formula1?:string; formula2?:string };
@@ -92,14 +93,33 @@ export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields 
 }
 
 function pasteIssue(ast:Workbook,sheetId:string,cell:SemanticCell,environment?:XlsxFormulaEnvironment) {
-  if (!cell.formula) return;
+  if (!cell.formula && !cell.formulaMembership) return;
   const calculation = ast.workbook.calculation;
-  if (manualCalculationPending(ast,calculation)) return 'manual';
-  const issue = formulaIssue(formulaSnapshot(ast,environment),sheetId+'!'+cell.reference,ast.worksheets);
-  return issue?.code ?? (!cell.content || cell.content.kind==='blank' ? 'missing-result' : undefined);
+  if (manualCalculationPending(ast,calculation,sheetId)) return 'manual';
+  const snapshot = formulaSnapshot(ast,environment);
+  const key = sheetId+'!'+cell.reference;
+  const issue = formulaIssue(snapshot,cell.formulaMembership ? sheetId+'!'+cell.formulaMembership.masterCell : key,ast.worksheets);
+  if (issue) return issue.code;
+  const cached = cell.content;
+  if (!cached || cached.kind==='blank') return 'missing-result';
+  // Reading a clipboard must not recalculate into the active revision. A local
+  // result already belongs to that revision (including its volatile values).
+  // For imported caches, compare both type and value before freezing a scalar.
+  if (cell.formulaResultSource==='calculated') return;
+  const result = snapshot.results.get(key);
+  if (!result) return 'unverified-result';
+  if (result.kind==='text') {
+    const text = cached.kind==='inlineString' ? object(cached.value).text :
+      cached.kind==='sharedString' ? object(ast.sharedStrings[cached.index ?? -1]).text :
+      cached.kind==='formulaString' ? cached.value : undefined;
+    return text===result.value ? undefined : 'stale-cache';
+  }
+  if (result.kind!==cached.kind || (result.kind==='error' ? result.code!==cached.code : result.value!==cached.value))
+    return 'stale-cache';
 }
 function unavailableValue(reference:string,reason:string) {
-  return Object.assign(new Error('公式尚无可用的计算结果 · '+reference),{code:'XLSX_VALUE_UNAVAILABLE',cell:reference,reason});
+  const message=reason==='stale-cache' ? '公式缓存与当前计算结果不一致，请先重新计算' : '公式尚无可用的计算结果';
+  return Object.assign(new Error(message+' · '+reference),{code:'XLSX_VALUE_UNAVAILABLE',cell:reference,reason});
 }
 export function assertXlsxPasteValues(ast:Workbook,sheetId:string,area:Rectangle,environment?:XlsxFormulaEnvironment) {
   const sheet=ast.worksheets.get(sheetId);

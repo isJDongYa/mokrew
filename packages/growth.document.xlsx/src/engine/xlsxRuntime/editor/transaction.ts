@@ -30,7 +30,8 @@ import { assertWorkbookProtection } from '../spreadsheet/protection.js';
 import { readXlsxRtdFeed } from '../spreadsheet/realTimeFeed.js';
 import { editXlsxSourceParts } from './sourceTransaction.js';
 import { xlsxSourceEdit } from './sourceCommands.js';
-import { applyXlsxWorkbookAstCommand } from './workbook.js';
+import { applyXlsxWorkbookAstCommand, assertCellDestination, scalarFailure } from './workbook.js';
+import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 
 function stageSourceEdit(working, filePath, options, apply, allocateObjectIdentity) {
   let changedParts;
@@ -49,6 +50,12 @@ function visibleFormulaCell(ast, command) {
   if (typeof location?.reference !== 'string' || !ast.worksheets.has(location.sheetId)) return undefined;
   const reference = parseXlsxCellReference(location.reference);
   return { sheetId: location.sheetId, reference: formatXlsxCellReference(reference) };
+}
+
+function resetManualPass(ast) {
+  if (!ast.localManualPass && !ast.localManualSheets) return ast;
+  const { localManualPass, localManualSheets, ...rest } = ast;
+  return rest;
 }
 
 function updateCalculationCompletion(ast, calculationCompleted) {
@@ -152,12 +159,56 @@ function checkFilterDestination(ast, input) {
   }
 }
 
+// Formula groups and shared strings require edits to the source AST. Apply
+// the same grid restrictions and publish the same per-cell changes as the
+// scalar path, including targets on other sheets when explicitly requested.
+function sourceCellTargets(ast, input) {
+  const targets = [];
+  const append = (sheet, point, cell, clear = false) => {
+    assertCellDestination(ast, sheet, point, cell);
+    targets.push({sheet:sheet.id, cell, clear});
+  };
+  const owner = ast.worksheets.get(input.sheetId ?? input.sheet)
+    ?? [...ast.worksheets.values()].find(sheet=>sheet.name === input.sheet);
+  if (!owner || owner.opaqueSource) throw new Error('XLSX worksheet is unavailable');
+  if (input.kind === 'sheet.setRange') {
+    const start = parseXlsxCellReference(input.startCell);
+    for (const [r, row] of input.values.entries()) for (const [c, value] of row.entries()) {
+      const point = {row:start.row+r, column:start.column+c};
+      append(owner, point, formatXlsxCellReference(point), value === null);
+    }
+    return targets;
+  }
+  const location = parseXlsxCellReference(input.cell);
+  const address = formatXlsxCellReference(location);
+  if (input.kind !== 'sheet.setSharedString' || input.scope !== 'allReferences') append(owner, location, address);
+  else {
+    const source = owner.cells.find(cell => cell.reference === address)?.content;
+    if (source?.kind !== 'sharedString') throw new TypeError('XLSX cell must reference a shared string');
+    for (const sheet of ast.worksheets.values()) {
+      if (sheet.opaqueSource) throw new Error('Cannot inspect shared string references in unreadable worksheet');
+      for (const cell of sheet.cells) {
+        if (cell.content?.kind === 'sharedString' && cell.content.index === source.index)
+          append(sheet, cell, cell.reference);
+      }
+    }
+    if (targets.length !== ast.sharedStrings[source.index]?.referenceCount)
+      throw new Error('Incomplete XLSX shared string references');
+  }
+  return targets;
+}
+
 function applyOne(working, input, { filePath, options, calculateFeed, allocateObjectIdentity }) {
   assertXlsxOwnership(working.ast,input);
   checkFilterDestination(working.ast,input);
+  const shared = input.kind === 'sheet.setSharedString' ? sourceCellTargets(working.ast, input) : undefined;
   try {
-    assertWorkbookProtection(working.ast, xlsxArchiveView(working.sourceEntries, working.ast.source.xmlParts), input,
-      options.authorizeUnlock?.(working.ast,input) === true);
+    const entries = xlsxArchiveView(working.sourceEntries, working.ast.source.xmlParts);
+    if (shared) {
+      for (const {sheet, cell} of shared) {
+        assertWorkbookProtection(working.ast, entries, {kind:'sheet.setCell', sheet, cell});
+      }
+    } else assertWorkbookProtection(working.ast, entries, input, options.authorizeUnlock?.(working.ast,input) === true);
   } catch (error) {
     if (error instanceof Error && Object.isExtensible(error)) error.code ??= 'XLSX_PROTECTED';
     throw error;
@@ -195,9 +246,16 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
     if (command.kind === 'sheet.recalculate' && !working.ast.worksheets.has(sheetId)) throw new Error('找不到工作表');
     const result = recalculateXlsxAst(working.ast, { sheetId, recentCell: working.recentCell,
       visibleCell: visibleFormulaCell(working.ast, command) }, options);
+    // A sheet pass may read foreign precedents, but only the requested
+    // sheet has fresh caches. calcCompleted is workbook-wide.
+    if (sheetId && working.ast.workbook.calculation?.mode === 'manual' &&
+        working.ast.workbook.calculation.calculationCompleted === false && result.calculationFinished) {
+      const sheets = Object.freeze([...new Set([...(working.ast.localManualSheets ?? []), sheetId])]);
+      return { ...working, ast:{...result.ast,localManualSheets:sheets},result };
+    }
     if (!sheetId && working.ast.workbook.calculation?.mode === 'manual' && result.calculationFinished) {
       const completion = updateCalculationCompletion(result.ast,true);
-      return { ...working, ast:completion.ast, result:{ ...mergeChangeResults(command,[result,completion]),calculationFinished:true } };
+      return { ...working, ast:resetManualPass(completion.ast), result:{ ...mergeChangeResults(command,[result,completion]),calculationFinished:true } };
     }
     if (!sheetId && working.ast.workbook.calculation?.mode === 'manual' && !result.calculationFinished) {
       return {...working,ast:{...result.ast,localManualPass:true},result};
@@ -218,7 +276,13 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   } : xlsxSourceEdit(command, options.formulaEnvironment?.documentPath ?? filePath, working.ast, options.formulaEnvironment, options);
   if (!sourceEdit) throw Object.assign(new Error('XLSX does not support edit command ' + command.kind),{code:'XLSX_UNSUPPORTED_COMMAND'});
 
-  let { ast, sourceEntries, changedParts } = stageSourceEdit(working, filePath, options, sourceEdit.apply, allocateObjectIdentity);
+  const grid = ['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(input.kind);
+  const targets = shared ?? (grid ? sourceCellTargets(working.ast, input) : undefined);
+  const apply = grid && working.ast.sharedStrings.length ? entries => {
+    sourceEdit.apply(entries);
+    synchronizeSharedStringCounts(entries);
+  } : sourceEdit.apply;
+  let { ast, sourceEntries, changedParts } = stageSourceEdit(working, filePath, options, apply, allocateObjectIdentity);
   if (changedParts.length && ['sheet.insertCells', 'sheet.deleteCells'].includes(command.kind) && ast.workbook.calculation?.mode !== 'manual') {
     const calculated = recalculateXlsxAst(ast, { automatic: true }, options);
     ast = calculated.ast;
@@ -226,12 +290,12 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   }
   const { nodeId, property } = sourceEdit;
   const changed = changedParts.length > 0;
+  const nodes = changed ? targets?.map(({sheet,cell}) => 'xlsx:cell:' + sheet + ':' + cell) ?? [nodeId] : [];
   const result = Object.freeze({
     changed, changedParts,
-    ...(['sheet.setCell','sheet.setTypedCell'].includes(input.kind) && changed
-      ? {validationTargets:[{sheet:input.sheetId ?? input.sheet,cell:input.cell}]} : {}),
-    changedNodeIds: Object.freeze(changed ? [nodeId] : []),
-    structuralChanges: Object.freeze(changed ? [Object.freeze({ kind: 'property', nodeId, property })] : []),
+    ...(targets && changed ? {validationTargets:targets} : {}),
+    changedNodeIds: Object.freeze(nodes),
+    structuralChanges: Object.freeze(nodes.map(nodeId => Object.freeze({ kind: 'property', nodeId, property }))),
     inverse: Object.freeze({ kind: 'xlsx.internal.restore', commandKind: command.kind }),
   });
   return { ...working, ast, sourceEntries, result };
@@ -278,7 +342,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     if (working.ast.workbook.calculation?.mode === 'manual') {
       if (manualEdits && working.ast.worksheets.values().some(sheet=>sheet.cells.some(cell=>cell.formula))) {
         const completion = updateCalculationCompletion(working.ast,false);
-        working = { ...working, ast:completion.ast.localManualPass ? {...completion.ast,localManualPass:false} : completion.ast };
+        working = { ...working, ast:resetManualPass(completion.ast) };
         results.push(completion);
       }
     } else if (recalculateWorkbook || references.length) {
@@ -297,7 +361,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       results.push(result);
       if (resumedAutomatic && result.calculationFinished) {
         const completion = updateCalculationCompletion(working.ast,true);
-        working = { ...working, ast:completion.ast.localManualPass ? {...completion.ast,localManualPass:false} : completion.ast };
+        working = { ...working, ast:resetManualPass(completion.ast) };
         results.push(completion);
       }
     }
@@ -346,6 +410,9 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     } catch (error) {
       if (error && typeof error === 'object' && Object.isExtensible(error) && error.name !== 'AbortError') {
         error.code ??= error instanceof RangeError || error instanceof TypeError ? 'XLSX_INVALID_ARGUMENT' : 'XLSX_COMMAND_FAILED';
+        if (['sheet.setCell','sheet.setTypedCell'].includes(nested.kind)
+          && ['XLSX_INVALID_ARGUMENT','XLSX_MERGED_CELL','XLSX_PIVOT_CELL'].includes(error.code))
+          Object.assign(error,scalarFailure(error,nested));
         error.commandIndex = commandIndex;
         error.commandKind = nested.kind;
         error.sheetId ??= nested.sheetId ?? nested.sheet;
@@ -353,8 +420,8 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       }
       throw error;
     }
-    if (working.ast.localManualPass && nested.kind==='workbook.setCalculation' && working.result.changed)
-      working.ast={...working.ast,localManualPass:false};
+    if (nested.kind==='workbook.setCalculation' && working.result.changed)
+      working.ast=resetManualPass(working.ast);
     const { mode, calculationCompleted } = working.ast.workbook.calculation ?? {};
     if (command.revisionIdentity) for (const node of working.result.changedNodeIds ?? []) directNodes.push(node);
     results.push(working.result);
@@ -362,7 +429,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       for (const item of working.result.validationTargets ?? []) addValidation(item);
       for (const item of xlsxTransferValidationTargets(initial.ast,nested)) addValidation(item,true);
     }
-    if ((nested.kind === 'sheet.moveRange' || nested.kind === 'sheet.copyRange') && working.result.changed) {
+    if (['sheet.moveCell','sheet.moveRange','sheet.copyRange'].includes(nested.kind) && working.result.changed) {
       recalculateAll = true;
       working.recentCell = [nested.destinationSheetId, nested.destinationCell];
     }
@@ -415,13 +482,12 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       'sheet.insertColumns', 'sheet.deleteColumns', 'sheet.moveRows', 'sheet.moveColumns', 'sheet.setOutline'].includes(nested.kind)) {
       recalculateAll = true;
     }
-    if (working.result.changed && (nested.kind === 'sheet.moveCell' || nested.kind === 'sheet.copyCell'
-        && ['all','formulas','values'].includes(nested.paste))) {
+    if (working.result.changed && nested.kind === 'sheet.copyCell'
+        && ['all','formulas','values'].includes(nested.paste)) {
       working.recentCell = [nested.destinationSheetId,nested.destinationCell];
       references.push(working.recentCell);
-      if (nested.kind === 'sheet.moveCell') references.push([nested.sourceSheetId,nested.sourceCell]);
     }
-    if (['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.autoSumSelection', 'sheet.mergeCells', 'sheet.unmergeCells', 'sheet.textToColumns', 'sheet.removeDuplicates', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(nested.kind)) {
+    if (['sheet.setCell', 'sheet.setRange', 'sheet.setTypedCell', 'sheet.setSharedString', 'sheet.autoSumSelection', 'sheet.mergeCells', 'sheet.unmergeCells', 'sheet.textToColumns', 'sheet.removeDuplicates', 'sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(nested.kind)) {
       for (const nodeId of working.result.changedNodeIds ?? []) {
         const split = nodeId.lastIndexOf(':');
         if (nodeId.startsWith('xlsx:cell:')) {

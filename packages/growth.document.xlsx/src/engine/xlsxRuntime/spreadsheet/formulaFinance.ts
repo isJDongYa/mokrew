@@ -129,6 +129,7 @@ export function solveFinanceRate(equation: (logarithm: number) => number, guess:
 
 function annuityRate(periods: number, payment: number, present: number, future: number, timing: number, guess: number,
     observe?: (details:Record<string,string|number>)=>void): FinanceResult {
+    timing = Math.trunc(timing);
     if (periods <= 0 || !dueType(timing) || Math.max(payment, present, future) <= 0 || Math.min(payment, present, future) >= 0) {
         observe?.({name:'RATE',status:'invalid-domain',iterations:0});
         return '#NUM!';
@@ -196,6 +197,8 @@ export function evaluateFinanceFunction(name: string, values: (number | undefine
     const operation = functions.get(name)!;
     if (values.length < operation.required || values.length > operation.required + operation.defaults.length) return '#VALUE!';
     const required = values.slice(0, operation.required);
+    // ECMA-376 §18.17.7.270 permits an omitted payment only with an explicit future value.
+    if (name === 'RATE' && required[1] === undefined && values[3] !== undefined) required[1] = 0;
     if (required.includes(undefined)) return '#VALUE!';
     const optional = operation.defaults.map((fallback, index) => values[operation.required + index] ?? fallback);
     if(name==='RATE'&&observe)return annuityRate(required[0]!,required[1]!,required[2]!,optional[0]!,optional[1]!,optional[2]!,observe);

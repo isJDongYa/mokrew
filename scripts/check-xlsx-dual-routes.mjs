@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import {registerHooks} from 'node:module';
 import {zipSync,unzipSync} from 'fflate';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+if (!process.argv[2]) {
+  const results=['source','domain'].map(route=>{
+    const run=spawnSync(process.execPath,[fileURLToPath(import.meta.url),route],{encoding:'utf8'});
+    assert.equal(run.status,0,run.stderr);
+    const rows=run.stdout.trim().split('\n').map(line=>JSON.parse(line));
+    assert.equal(rows.length,8);
+    assert.ok(rows.every(item=>item.path===route));
+    return rows.map(({kind,state,after})=>({kind,state,after}));
+  });
+  assert.deepEqual(results[0],results[1]);
+  console.log('C-031 dual route comparisons',results[0].length);
+  process.exit(0);
+}
 const source=process.argv[2]==='source';
 assert.ok(source||process.argv[2]==='domain');
 let switched,observed;
@@ -18,6 +33,25 @@ const {createEmptyXlsxDocumentSession:blank,createXlsxDocumentSession:open}=awai
 hook.deregister();
 assert.ok(observed);
 const sheetId='workbook:sheet:1',read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell;
+function rollback(s,first,bytes) {
+  const before=s.state();
+  const bad={kind:'sheet.setCell',sheet:sheetId,cell:'XFE1',value:5};
+  const batch={kind:'document.batch',commands:[first,bad]};
+  for (const operation of [()=>s.prepare(batch),()=>s.apply(batch)]) {
+    assert.throws(operation,e=>e.commandIndex===1 && e.cell==='XFE1');
+    assert.deepEqual(s.state(),before);
+    assert.deepEqual(s.serialize(),bytes);
+  }
+}
+function assertScope(s,change,sourceBytes,output) {
+  const old=unzipSync(sourceBytes),current=unzipSync(output);
+  const allowed=new Set(change.summary.parts);
+  assert.ok(!allowed.has('xl/k2-local.xml'));
+  for(const path of new Set([...Object.keys(old),...Object.keys(current)])) {
+    if(!allowed.has(path)) assert.deepEqual(current[path],old[path],path);
+  }
+  assert.deepEqual(s.compile({mode:'incremental'}).report.unplanned,[]);
+}
 const commands=[
   {kind:'sheet.setCell',sheet:sheetId,cell:'A1',value:9},
   {kind:'sheet.setTypedCell',sheetId,cell:'A1',content:{kind:'number',value:9}},
@@ -43,6 +77,7 @@ for(const [idx,c] of commands.entries()){
   const bytes=Buffer.from(zipSync(z));
   const s=open('case.xlsx',bytes);
   assert.equal(read(s,'A1').value,1);
+  rollback(s,c,bytes);
   switched=false;
   const change=s.apply(c);
   const path=switched?'source':'domain';
@@ -57,7 +92,13 @@ for(const [idx,c] of commands.entries()){
   assert.ok(s.redo());
   const output=s.serialize();
   assert.deepEqual(Buffer.from(unzipSync(output)['xl/k2-local.xml']),opaque);
-  const after=describe(open('saved.xlsx',output));
+  assertScope(s,change,bytes,output);
+  if (xml.includes('urn:k2')) assert.match(Buffer.from(unzipSync(output)[file]).toString(),/urn:k2[^>]*>unchanged</u);
+  const copy=open('saved.xlsx',output);
+  const after=describe(copy);
+  copy.close();
+  s.close();
+  b.close();
   console.log(JSON.stringify({kind:c.kind,path,state,after,parts:change.summary.parts}));
   assert.deepEqual(after,state);
   assert.equal(path,source?'source':'domain',c.kind);
@@ -76,6 +117,7 @@ for(const [idx,c] of commands.entries()){
   assert.equal(!!s.ast().worksheets.get(sheetId).pages,!source);
   const command={kind:'sheet.sortRange',sheetId,range:'A1:A3600',keys:[{column:1,order:'ascending'}]};
   const describe=b=>b.ast().worksheets.get(sheetId).cells.map(c=>c.content.value);
+  rollback(s,command,bytes);
   switched=false;
   const change=s.apply(command);
   const path=switched?'source':'domain';
@@ -87,6 +129,7 @@ for(const [idx,c] of commands.entries()){
   assert.deepEqual(s.serialize(),bytes);
   assert.ok(s.redo());
   const out=s.serialize(),copy=open('sorted.xlsx',out,{paged:source});
+  assertScope(s,change,bytes,out);
   assert.deepEqual(Buffer.from(unzipSync(out)['xl/k2-local.xml']),opaque);
   assert.deepEqual(describe(copy),expected);
   const describeResult=b=>[read(b,'A1').value,read(b,'A1800').value,read(b,'A3600').value];

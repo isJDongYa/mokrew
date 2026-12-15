@@ -6,6 +6,7 @@ import { ooxmlContentTypeForPart, parseOoxmlPackageModel, } from '@mokrew/docume
 import { inspectOoxmlRelationshipGraph } from '@mokrew/document/opc/ooxml/relationships';
 import { inspectXlsxPackage, XLSX_MACROSHEET_CONTENT_TYPES } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
+import { parseXlsxStylesModel } from './styles.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 const WORKSHEET_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
@@ -23,10 +24,14 @@ export function validateXlsxPackageForSave(entries) {
         const model = parseOoxmlPackageModel(entries);
         const inspection = inspectXlsxPackage(entries);
         const workbook = parseXlsxWorkbookModel(entries);
+        validateWorkbookParts(model, inspection, entries);
         parseXlsxSharedStringTable(entries);
+        const dangling = parseXlsxStylesModel(entries)?.diagnostics?.find(item => item.code === 'XLSX_INVALID_STYLE_REFERENCE');
+        if (dangling) throw new Error(dangling.partPath + ': ' + dangling.message);
         for (const sheet of workbook.sheets) {
             if (sheet.kind === 'worksheet') {
                 const grid=indexedGrid(entries.get(sheet.partPath));
+                // Check grid order and cardinality on the selected MCE branch in the worksheet parser.
                 parseXlsxWorksheetModel(entries, sheet.id, undefined, {workbook,...(grid && {
                     readXmlPart: path => path===sheet.partPath ? grid.header() : inspectXlsxPartTree(entries,path),
                 })});
@@ -104,5 +109,43 @@ function assertPartContentType(contentTypes, partPath, expected, label) {
     const actual = ooxmlContentTypeForPart(contentTypes, partPath);
     if (actual !== expected) {
         throw new Error(`XLSX ${label} content type is invalid: ${actual ?? '<missing>'}`);
+    }
+}
+
+// ECMA-376 §12.3.1, .2, .7, .23, .24. Resolving a named target alone
+// does not detect a second workbook, an orphan sheet or a misplaced chain.
+function validateWorkbookParts(model, {parts, profile, contentType}, entries) {
+    const expected = new Map([[contentType, new Set([parts.workbook])],
+        [SHARED_STRINGS_CONTENT_TYPE, new Set(parts.sharedStrings ? [parts.sharedStrings] : [])],
+        [CALC_CHAIN_CONTENT_TYPE, new Set(parts.calcChain ? [parts.calcChain] : [])]]);
+    const sheetRoles = new Map([['worksheet', WORKSHEET_CONTENT_TYPE],
+        ['chartsheet', CHARTSHEET_CONTENT_TYPE], ['dialogsheet', DIALOGSHEET_CONTENT_TYPE]]);
+    const sheets = new Map(parts.sheets.map(sheet => [sheet.relationshipId, sheet]));
+    for (const [role, mime] of sheetRoles)
+        expected.set(mime, new Set(parts.sheets.filter(sheet => sheet.kind.toLowerCase() === role).map(sheet => sheet.partPath)));
+    for (const path of entries.keys()) {
+        if (path === '[Content_Types].xml') continue;
+        const type = ooxmlContentTypeForPart(model.contentTypes, path);
+        if (expected.has(type) && !expected.get(type).has(path))
+            throw new Error(`XLSX unreferenced or duplicate ${type} part: ${path}`);
+    }
+    for (const {sourcePart, relationships} of model.relationshipSets) {
+        for (const {type, id, resolvedTarget} of relationships) {
+            const match = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u.exec(type);
+            if (!match) continue;
+            const role = match[1];
+            if (parts.sharedStrings && sourcePart === parts.sharedStrings)
+                throw new Error(`XLSX shared strings must not reference another Office part: ${id}`);
+            if (role === 'sharedStrings' && sourcePart !== parts.workbook)
+                throw new Error(`XLSX sharedStrings relationship must originate at workbook: ${id}`);
+            if (parts.calcChain && sourcePart === parts.calcChain)
+                throw new Error(`XLSX calculation chain must not reference another Office part: ${id}`);
+            if (role === 'officeDocument' && sourcePart)
+                throw new Error(`XLSX officeDocument relationship must originate at package root: ${id}`);
+            if (role === 'calcChain' && sourcePart !== parts.workbook)
+                throw new Error(`XLSX calcChain relationship must originate at workbook: ${id}`);
+            if (sheetRoles.has(role) && (sourcePart !== parts.workbook || sheets.get(id)?.partPath !== resolvedTarget))
+                throw new Error(`XLSX ${role} relationship is not bound to a workbook sheet: ${sourcePart}#${id}`);
+        }
     }
 }
