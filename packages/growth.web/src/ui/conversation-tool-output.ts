@@ -1,5 +1,6 @@
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
+import { describeTool } from '@mokrew/workbench/tool-ui';
 import { button, element, icon, resourceIcon } from './dom.js';
 import { fileTarget, resultTarget, webTarget } from './conversation-tool-target.js';
 import type { ToolDisplay } from './conversation-tool-target.js';
@@ -28,6 +29,8 @@ function statusText(display: ToolDisplay, value: unknown): string | undefined {
   const { app } = display;
   switch (value) {
     case 'running': return app.tr('running');
+    case 'starting': return app.tr('toolTerminalJobStarting');
+    case 'uncertain': return app.tr('uncertain');
     case 'waiting': return app.tr('toolWaiting');
     case 'ready': case 'idle': return app.tr('toolIdle');
     case 'complete': case 'completed': case 'exited': return app.tr('completed');
@@ -232,16 +235,20 @@ function webOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult): HT
 
 function terminalOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult): HTMLElement | undefined {
   const { app } = display;
-  const value = obj(result.value);
+  const value = { ...result.summary, ...obj(result.value) };
   const location = value.presentation ?? tool.input.placement;
   const placement = location === 'dock' ? app.tr('toolTerminalDockLocation') : location === 'window' ? app.tr('terminalWindow')
     : location === 'external' ? app.tr('toolTerminalExternalLocation') : str(location);
   const fields = toolFields([[app.tr('toolWorkingDirectory'), str(value.cwd ?? tool.input.cwd)],
     [app.tr('toolShell'), str(value.shell)], [app.tr('toolHost'), str(value.host)],
-    [app.tr('toolPlacement'), placement], [app.tr('toolStatus'), statusText(display, value.status)],
+    [app.tr('toolPlacement'), placement], [app.tr('toolStatus'), tool.input.runId && tool.name.endsWith('_read')
+      ? describeTool(app.state, display.session, { ...tool, result }, (key, args) => app.tr(key, args)).statusText
+      : statusText(display, value.status)],
     [app.tr('name'), str(value.application)]]);
   if (tool.name.endsWith('_list')) {
-    return catalogue(display, array(value.terminals ?? result.value), row => catalogueItem(str(row.title ?? row.cwd), str(row.shell), statusText(display, row.status)));
+    return catalogue(display, array(value.terminals ?? result.value), row => catalogueItem(
+      typeof row.number === 'number' ? app.tr('terminalTab', { number: row.number }) + ' · ' + str(row.cwd) : str(row.title ?? row.cwd),
+      str(row.shell), statusText(display, row.status)));
   }
   if (!tool.name.endsWith('_read') || !result.text) return fields;
   const output = element('div', 'tool-structured');

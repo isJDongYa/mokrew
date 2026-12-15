@@ -4,6 +4,8 @@ import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { openShellTerminal } from '../dist/tree/node_modules/@mokrew/sand.process/dist/shell-terminal.js';
 import { approvalTargetLabel } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { checkTerminalCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/command-policy.js';
 import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/cmd-syntax.js';
@@ -31,11 +33,14 @@ test('a delayed shell prompt cannot mark a manually edited command line idle', a
   const ready = () => frame('cwd;' + dir);
   const signal = new AbortController().signal;
   ready();
+  session.write('\x0c');
+  assert.equal(session.idle, true, 'redrawing an empty prompt leaves it available');
   const run = session.startRun({}, dir, 'echo done', { finish: () => ({ text: 'done' }) }, { readOnly: true });
   frame('start;' + run.id);
   frame('exit;' + run.id + ';0;');
   assert.equal((await session.runResult(run.id, 0, signal)).ok, true);
   session.write('echo draft');
+  session.write('\x0c');
   ready(); // The previous command's prompt reached us after the user's keystrokes.
   assert.equal(session.idle, false);
   await assert.rejects(session.waitUntilReady(signal), /终端正在忙/u);
@@ -51,6 +56,77 @@ test('a delayed shell prompt cannot mark a manually edited command line idle', a
   ready();
   assert.equal(session.idle, true);
 });
+
+for (const path of shells) {
+  test('interactive ' + path + ' dispatches checked plans without typing the launcher', { timeout: 25_000 }, async t => {
+    const cwd = fixture(t);
+    const env = { ...environment, HOME: cwd, ZDOTDIR: cwd, TERM: 'xterm-256color', BASH_SILENCE_DEPRECATION_WARNING: '1' };
+    const shell = await openShellTerminal({ path, args: [], env }, 'posix', cwd, 112, 32);
+    const session = new TerminalSession(shell, { shell: { path } }, {}, undefined, cwd, { presentation: 'dock' }, () => {}, dir => dir);
+    t.after(() => session.release());
+    const signal = AbortSignal.timeout(20_000);
+    const screen = async () => (await session.text(false, 32)).trimEnd();
+    const expectLine = async suffix => {
+      for (let i = 0; i < 150; i++) {
+        if ((await screen()).endsWith(suffix)) return;
+        await delay(15);
+      }
+      assert.fail('Expected ' + suffix + ' at cursor, got ' + JSON.stringify(await screen()));
+    };
+    const run = async (source, script = source) => {
+      await session.waitUntilReady(signal);
+      const chunks = [];
+      const job = session.startRun({ path, args: ['-c', script], env }, cwd, source, {
+        write: chunk => chunks.push(chunk), finish: () => ({ text: Buffer.concat(chunks).toString() }),
+      }, { readOnly: true });
+      const result = await session.runResult(job.id, 4500, signal);
+      assert.equal(result.value.status, 'exited', JSON.stringify([result, await screen()]));
+      assert.equal(result.ok, true, result.text);
+      return result.text.trim();
+    };
+    await session.waitUntilReady(signal);
+    session.write('echo human-first\r');
+    await session.waitUntilReady(signal);
+    const original = "echo 'agent-one 中文'";
+    assert.equal(await run(original, 'echo checked'), 'checked', 'only the authorized plan executes');
+    assert.equal(await run('echo agent-two'), 'agent-two');
+    await session.waitUntilReady(signal);
+    const transcript = session.transcript().data;
+    assert.match(transcript, /\[Agent\]/u);
+    assert.ok(transcript.includes(original));
+    assert.doesNotMatch(transcript, /ELECTRON_RUN_AS_NODE|terminal-command\.js|mokrew-shell-|next\.json/u);
+    if (!['bash', 'zsh'].includes(basename(path))) return;
+    const recall = async (keys, suffix) => { session.write(keys); await expectLine(suffix) };
+    await recall('\x1b[A', 'echo agent-two');
+    await recall('\x1b[A', original);
+    await recall('\x1b[A', 'echo human-first');
+    await recall('\x1b[B', original);
+    await recall('\x1b[B', 'echo agent-two');
+    session.write('-edited\r');
+    await session.waitUntilReady(signal);
+    assert.match(await screen(), /\nagent-two-edited(\n|$)/u);
+    session.write('\x12agent-one\r');
+    await session.waitUntilReady(signal);
+    assert.match(await screen(), /\nagent-one 中文(\n|$)/u);
+    const multi = "echo 'line one'\necho 'line two'";
+    assert.match(await run(multi), /line one\r?\nline two/u);
+    await session.waitUntilReady(signal);
+    session.write('\x1b[A\r');
+    await session.waitUntilReady(signal);
+    assert.equal((await screen()).match(/\nline one\nline two(?=\n|$)/gu)?.length, 2,
+      'a multiline job is recalled as a single entry');
+    const history = await screen();
+    assert.doesNotMatch(history, /ELECTRON_RUN_AS_NODE|terminal-command\.js|mokrew-shell-/u);
+    if (basename(path) === 'bash') {
+      const exited = new Promise(resolve => session.exitWaiters.add(resolve));
+      session.write('exit\r');
+      await exited;
+      const saved = fs.readFileSync(join(cwd, '.bash_history'), 'utf8');
+      assert.ok(saved.includes('echo human-first\n' + original + '\necho agent-two\n'), saved);
+      assert.doesNotMatch(saved, /ELECTRON_RUN_AS_NODE|terminal-command\.js|mokrew-shell-|\[Agent\]/u);
+    }
+  });
+}
 
 function fixture(t) {
   const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'mokrew-command-check-')));

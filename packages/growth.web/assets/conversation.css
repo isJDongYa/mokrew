@@ -489,7 +489,7 @@
   color: var(--secondary);
 }
 .tool-target:empty { display: none }
-.tool-target-connector { color: var(--muted) }
+.tool-target-connector { flex: none; white-space: nowrap; color: var(--muted) }
 .tool-command-target { font: var(--ui-font-small)/1.6 var(--editor-font) }
 .tool-file-link {
   max-inline-size: 100%;

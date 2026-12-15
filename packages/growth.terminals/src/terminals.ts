@@ -153,7 +153,7 @@ export class Terminals {
     const revision = terminal?.revision;
     const check = await checkTerminalCommand(this.files, this.processes, this.probe, context, prepared, command, path, workspace?.path ?? path,
       { id: terminal?.id, connection: terminal?.location.connectionId,
-        label: terminal && this.host + ' · ' + (terminal.location.title ?? terminal.id) });
+        label: terminal && this.host + ' · ' + this.label(terminal, context) });
     const plan = this.tools.plan(context, check.readOnly, async () => {
       if (!terminal) return this.runOnce(prepared, check.launch, path, timeout, context);
       if (this.terminals.get(terminal.id) !== terminal || terminal.closed || terminal.revision !== revision || !terminal.idle) {
@@ -167,7 +167,7 @@ export class Terminals {
         readOnly: check.readOnly, timeout,
         permission: context.callId && !check.readOnly ? sessionPermissionMode(context.session) : undefined,
       });
-      try { return await terminal.runResult(run.id, wait, context.signal) }
+      try { return await terminal.runResult(run.id, wait, context.signal, context.onTerminalCompletion) }
       catch (error) {
         if (context.signal.aborted && terminal.active && terminal.describe().runId === run.id) terminal.interrupt(run.id);
         throw error;
@@ -233,7 +233,15 @@ export class Terminals {
           return information(await this.start(args, context, true));
         }), false, enabled);
       register(prefix + 'run', '在选中的' + name + '内执行完整命令。长任务可使用 runId 读取。', { ...select, ...commandFields, ...wait },
-        [...required, 'command'], (args, context) => this.prepareRun(args, context, this.target(kind, args, context)), 'per-call', enabled);
+        [...required, 'command'], async (args, context) => {
+          const terminal = this.target(kind, args, context);
+          try { return await this.prepareRun(args, context, terminal) }
+          catch (error) {
+            const summary = { id: terminal.id, number: terminal.location.number, cwd: typeof args.cwd === 'string'
+              ? resolve(terminal.cwd, args.cwd) : terminal.cwd };
+            throw new ToolExecutionError(error, { ok: false, text: '', value: summary, summary });
+          }
+        }, 'per-call', enabled);
       register(prefix + 'read', '读取' + name + '的屏幕、回滚记录或 runId 对应命令的输出。完整大输出用 file_read 分页。',
         { ...select, ...wait, runId: text, view: { ...text, enum: ['screen', 'history'] }, lines: { ...integer, minimum: 1, maximum: 1000 } },
         required, (args, context) => {
@@ -241,7 +249,7 @@ export class Terminals {
           return this.tools.plan(context, true, async () => {
             this.target(kind, args, context);
             if (args.runId !== undefined) return terminal.runResult(string(args.runId, '终端任务'),
-              bounded(args.waitMs, 0, 0, 5000, 'waitMs'), context.signal);
+              bounded(args.waitMs, 0, 0, 5000, 'waitMs'), context.signal, context.onTerminalCompletion);
             const history = args.view === 'history';
             const body = await terminal.text(history, bounded(args.lines, history ? 100 : terminal.rows, 1, 1000, '行数'));
             const capture = this.tools.capture(context, 'terminal-' + terminal.id + '-' + (history ? 'history' : 'screen') + '.txt');
@@ -258,6 +266,11 @@ export class Terminals {
     }
   }
 
+  private label(terminal: TerminalSession, context: ToolContext) {
+    const { number, title } = terminal.location;
+    return number ? (context.session.promptLanguage === 'en-US' ? 'Terminal ' : '终端 ') + number : title ?? terminal.id;
+  }
+
   private control(kind: Target, args: Args, context: ToolContext) {
     const terminal = this.target(kind, args, context);
     const action = string(args.action, '终端动作');
@@ -269,7 +282,7 @@ export class Terminals {
     const confirmOnce = context.callId !== undefined && userJob;
     const approvals = [{ kind: 'operation' as const, value: createHash('sha256')
       .update(JSON.stringify([terminal.id, terminal.revision, action, run])).digest('hex'),
-    label: [this.host, terminal.cwd, terminal.location.title ?? terminal.id, action].join('\n') }];
+    label: [this.host + ' · ' + this.label(terminal, context), terminal.cwd, action].join('\n') }];
     return { ...this.tools.plan(context, readOnly, async () => {
       this.target(kind, args, context);
       if (action === 'focus' && kind === 'internal') this.show(terminal);
@@ -352,14 +365,22 @@ export class Terminals {
     if (!kind) throw new Error('未能识别终端 Shell');
     if (kind === 'cmd' && cwd.startsWith('\\\\')) throw new Error('CMD 工作目录需要本地驱动器路径');
     context.signal.throwIfAborted();
-    const shell = await this.processes.openShellTerminal(prepared.launch, kind, cwd);
+    const owner = ownerOf(context);
+    // Start at the current panel size so the first prompt also wraps correctly.
+    const peer = location.presentation === 'dock' ? [...this.terminals.values()].findLast(item =>
+      !item.closed && item.location.presentation === 'dock' && matches(item, owner)) : undefined;
+    const shell = await this.processes.openShellTerminal(prepared.launch, kind, cwd, peer?.columns, peer?.rows);
     if (this.closing || context.signal.aborted) {
       shell.pty.onExit(shell.dispose);
       shell.pty.kill();
       context.signal.throwIfAborted();
       throw new Error('运行端正在退出');
     }
-    const item = new TerminalSession(shell, prepared, ownerOf(context), context.session.workspaceId, cwd, location, () => this.emit(), path => {
+    if (location.presentation !== 'external') {
+      const peers = [...this.terminals.values()].filter(item => !item.closed && matches(item, owner));
+      location.number = 1 + Math.max(0, ...peers.map(item => item.location.number ?? 0));
+    }
+    const item = new TerminalSession(shell, prepared, owner, context.session.workspaceId, cwd, location, () => this.emit(), path => {
       const real = this.files.realpathSync(path);
       if (!this.files.statSync(real).isDirectory()) throw new Error('终端目录不可用');
       return real;

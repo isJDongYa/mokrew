@@ -179,7 +179,10 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     terminalStderr.textContent = terminalText(str(value.stderr)
       ?? (fullResult?.ok === false && !terminalStdout.textContent && !fullResult.detailResource ? fullResult.text : ''));
     if (updateFields) {
-      const fields = toolFields([[app.tr('toolWorkingDirectory'), str(value.cwd ?? input.cwd) ?? display.root],
+      const cwd = str(value.cwd ?? fullResult?.summary?.cwd ?? input.cwd)
+        ?? (tool.name === 'terminal_run' ? display.root : app.state?.terminals.find(item =>
+          item.id === input.id && item.sessionId === session.id)?.cwd);
+      const fields = toolFields([[app.tr('toolWorkingDirectory'), cwd],
         [app.tr('toolShell'), str(value.shell)], [app.tr('toolHost'), str(value.host)]]);
       terminalMeta.replaceChildren(...(fields ? [fields] : []));
       terminalMeta.hidden = !fields;

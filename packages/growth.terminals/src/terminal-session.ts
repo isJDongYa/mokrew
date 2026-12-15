@@ -1,24 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import headless from '@xterm/headless';
+import headless, { type Terminal } from '@xterm/headless';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
 import type { PermissionMode, ToolResult } from '@mokrew/contracts/schema';
+import type { ToolContext } from '@mokrew/contracts/tool';
 import type { CapturedText, TextCapture } from '@mokrew/growth.resources/resources';
 import type { PreparedShell } from './command-policy.js';
 
 export type TerminalOwner = { sessionId?: string; homeWorkspaceId?: string };
 export type Presentation = 'dock' | 'window' | 'external';
 export type TerminalLocation = {
-  presentation: Presentation; connectionId?: string; applicationId?: string; windowId?: string; title?: string;
+  presentation: Presentation; connectionId?: string; applicationId?: string; windowId?: string; title?: string; number?: number;
 };
 type Exit = { code: number | null; signal: string | number | null };
 type RunStatus = 'starting' | 'running' | 'exited' | 'interrupted' | 'uncertain';
 interface Run {
   id: string; cwd: string; status: RunStatus; capture: TextCapture; tail: string; bytes: number;
   exit?: Exit; output?: CapturedText; captureError?: string; interruption?: 'cancelled' | 'timed-out';
-  permission?: PermissionMode;
+  permission?: PermissionMode; sentInterrupt?: boolean;
   timer?: NodeJS.Timeout; cancelTicket?: () => void; done: Promise<void>; complete(): void;
 }
 const maxDisplayCharacters = 240_000;
@@ -27,7 +28,7 @@ const terminalCols = 80;
 
 export class TerminalSession {
   readonly id = randomUUID();
-  readonly display = new headless.Terminal({ allowProposedApi: true, cols: terminalCols, rows: terminalRows, scrollback: 4000 });
+  readonly display: Terminal;
   readonly runs = new Map<string, Run>();
   readonly exitWaiters = new Set<() => void>();
   private readonly readyWaiters = new Set<() => void>();
@@ -49,6 +50,8 @@ export class TerminalSession {
     private readonly directory: (path: string) => string) {
     this.cwd = cwd;
     this.location = location;
+    this.display = new headless.Terminal({ allowProposedApi: true,
+      cols: this.columns || terminalCols, rows: this.rows || terminalRows, scrollback: 4000 });
     shell.pty.onData(data => this.consume(data));
     shell.pty.onExit(({ exitCode, signal }) => {
       this.ownExit = { code: exitCode, signal: signal ?? null };
@@ -127,15 +130,23 @@ export class TerminalSession {
     return run;
   }
 
-  async runResult(id: string, waitMs: number, signal: AbortSignal): Promise<ToolResult> {
+  async runResult(id: string, waitMs: number, signal: AbortSignal,
+    onCompletion?: ToolContext['onTerminalCompletion']): Promise<ToolResult> {
     const run = this.runs.get(id);
     if (!run) throw new Error('终端任务不存在或已过期');
     if (waitMs && (run.status === 'running' || run.status === 'starting')) {
       await Promise.race([run.done, delay(waitMs, undefined, { signal, ref: false })]);
     }
+    if (run.status === 'starting' || run.status === 'running') {
+      onCompletion?.(run.done.then(() => this.result(run)));
+    }
+    return this.result(run);
+  }
+
+  private result(run: Run): ToolResult {
     const output = run.output;
     const resource = output?.resource;
-    const summary = { id: this.id, runId: id, status: run.status, cwd: run.cwd, code: run.exit?.code ?? null,
+    const summary = { id: this.id, number: this.location.number, runId: run.id, status: run.status, cwd: run.cwd, code: run.exit?.code ?? null,
       signal: run.exit?.signal ?? null, bytes: output?.bytes ?? run.bytes };
     const pending = run.status === 'starting' || run.status === 'running';
     const ok = !run.captureError && (pending || run.status === 'exited' && run.exit?.code === 0);
@@ -161,7 +172,10 @@ export class TerminalSession {
   write(input: string): void {
     if (!this.active) throw new Error('终端进程已经结束');
     if (this.job?.status === 'starting') throw new Error('终端正在交接前台任务');
-    if (!this.job) {
+    if (this.job && input.includes('\x03')) this.job.sentInterrupt = true;
+    // Redrawing the current line does not change it. In particular, do not
+    // release a user's draft, or turn an empty prompt into a busy one.
+    if (!this.job && !/^\x0c+$/u.test(input)) {
       // A paste can submit one line while leaving the next one under edit.
       this.prompt = /[\r\n\x03]$/u.test(input) ? 'waiting' : 'editing';
       this.revision++;
@@ -261,7 +275,8 @@ export class TerminalSession {
       if (run.interruption) this.shell.pty.write('\x03');
     } else if (action === 'exit' && run.status === 'running') {
       run.exit = { code: code && /^[+-]?\d+$/u.test(code) ? Number(code) : null, signal: signal || null };
-      this.finish(run, run.interruption ? 'interrupted' : 'exited');
+      const interrupted = run.interruption || signal === 'SIGINT' || run.sentInterrupt && run.exit.code === 130;
+      this.finish(run, interrupted ? 'interrupted' : 'exited');
     }
   }
   private finish(run: Run, status: RunStatus): void {

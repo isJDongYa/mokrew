@@ -96,6 +96,7 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
   };
   return {
     folder, advertised, entry, pending, approvals: () => runtime.snapshot().approvals,
+    storedTurn: (sessionId, id) => runtime.store.read().sessions.find(session => session.id === sessionId).turns.find(turn => turn.id === id),
     async reopen() { await runtime.close(); runtime = new RunningTree(data, browserHost); },
     async workspace(name) {
       const path = join(folder, name);
@@ -334,11 +335,15 @@ test('interactive terminals share command policy, keep their shell, and page com
   assert.ok(pages > 1);
   assert.equal(joined.trim(), 'x'.repeat(50000) + 'TERMINAL-END');
 
-  const pending = await run('node -e "setTimeout(() => {}, 30000)"', 500);
+  const job = await f.send(full, 'internal_terminal_run', {
+    id: terminal.id, command: 'node -e "setTimeout(() => {}, 30000)"', waitMs: 500,
+  });
+  const pending = firstResult(await f.finish(job));
   assert.ok(['starting', 'running'].includes(pending.value.status), pending.text);
   await invoke(full, 'internal_terminal_control', { id: terminal.id, action: 'interrupt', runId: pending.value.runId });
   const stopped = await invoke(full, 'internal_terminal_read', { id: terminal.id, runId: pending.value.runId, waitMs: 5000 });
   assert.equal(stopped.value.status, 'interrupted', stopped.text);
+  assert.equal(firstResult(await f.finish(job)).value.status, 'interrupted');
   const again = await run('echo terminal-still-running');
   assert.match(again.text, /terminal-still-running/u);
   assert.equal((await f.entry('terminal.read', { session: full.id, id: terminal.id })).pid, terminal.pid);
@@ -351,6 +356,57 @@ test('interactive terminals share command policy, keep their shell, and page com
   assert.equal(afterRestriction.value.status, 'interrupted', afterRestriction.text);
   assert.equal((await f.entry('terminal.read', { session: full.id, id: terminal.id })).pid, terminal.pid);
 });
+
+test('interactive terminal run and read cards follow the job through completion, interruption and restart',
+  { timeout: 90_000 }, async t => {
+    const f = await fixture(t, undefined, 'web');
+    const session = await f.session(await f.workspace('terminal-cards'), 'full', 'Terminal jobs');
+    const { id, number, cwd } = await f.entry('terminal.start', { session: session.id });
+    assert.equal(number, 1);
+    const start = (command, timeoutMs) => f.send(session, 'internal_terminal_run', { id, command, waitMs: 0, timeoutMs });
+    const result = async request => firstResult(await f.finish(request));
+    const read = (runId, waitMs) => f.send(session, 'internal_terminal_read', { id, runId, waitMs });
+    const request = await start('node -e "setTimeout(() => console.log(12345), 1800)"');
+    const firstTurn = await f.finish(request);
+    const early = firstResult(firstTurn);
+    assert.ok(['starting', 'running'].includes(early.summary.status), early.text);
+    const observation = await read(early.summary.runId, 0);
+    assert.ok(['starting', 'running'].includes((await result(observation)).summary.status));
+    const done = await result(await read(early.summary.runId, 5000));
+    assert.equal(done.summary.status, 'exited', done.text);
+    assert.equal(done.text.trim(), '12345');
+    assert.equal(done.summary.number, 1);
+    assert.equal(done.summary.cwd, cwd);
+    assert.deepEqual(await result(request), done);
+    assert.deepEqual(await result(observation), done);
+    assert.deepEqual(firstResult(f.storedTurn(session.id, firstTurn.id)).summary, early.summary,
+      'the model keeps the observation it actually received');
+
+    const long = 'node -e "setTimeout(() => {}, 30000)"';
+    const timed = await start(long, 1300);
+    const timedId = (await result(timed)).summary.runId;
+    assert.equal((await result(await read(timedId, 5000))).failure, 'timed-out');
+    assert.equal((await result(timed)).failure, 'timed-out');
+    const manual = await start(long);
+    const manualId = (await result(manual)).summary.runId;
+    assert.equal((await result(await read(manualId, 500))).summary.status, 'running');
+    await f.entry('terminal.write', { session: session.id, id, input: '\x03' });
+    const interrupted = await result(await read(manualId, 5000));
+    assert.equal(interrupted.summary.status, 'interrupted', interrupted.text);
+    assert.deepEqual(await result(manual), interrupted);
+
+    const orphan = await start(long);
+    assert.ok(['starting', 'running'].includes((await result(orphan)).summary.status));
+    await f.reopen();
+    for (const item of [request, observation]) {
+      const restored = await result(item);
+      assert.deepEqual(restored.summary, done.summary);
+      assert.equal(restored.text, done.text);
+    }
+    assert.equal((await result(manual)).summary.status, 'interrupted');
+    assert.equal((await result(orphan)).summary.status, 'uncertain');
+    assert.deepEqual(firstResult(f.storedTurn(session.id, firstTurn.id)).summary, early.summary);
+  });
 
 test('read-only Agent uses one checked terminal command entry', { timeout: 120_000 }, async t => {
   const f = await fixture(t);

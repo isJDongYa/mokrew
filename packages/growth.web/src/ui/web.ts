@@ -57,7 +57,7 @@ declare global {
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
-    terminalWindow(id: string): Promise<void>;
+    terminalWindow(id: string, activate: boolean): Promise<void>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
     spellingLanguageOverride?: boolean;
@@ -206,6 +206,7 @@ export class Workbench {
   private management?: ReturnType<typeof createManagement>;
   private managementReturn?: HTMLElement;
   private terminalShow = 0;
+  private readonly terminalPopups = new Map<string, Window>();
   private terminalPair?: string;
   private compact = false;
 
@@ -757,7 +758,10 @@ export class Workbench {
     this.terminalShow = Math.max(this.terminalShow, ...snapshot.terminals.map(item => item.show ?? 0));
     let showDock = false;
     for (const terminal of requestedTerminals) {
-      if (terminal.presentation === 'dock' || terminal.presentation === 'window' && !this.openTerminalWindow(terminal.id)) showDock = true;
+      if (terminal.presentation === 'dock') showDock = true;
+      else if (terminal.presentation === 'window' && !this.openTerminalWindow(terminal.id, false)) {
+        this.act(() => this.api('terminal.present', { ...toolOwnerArgs(this.toolOwner), id: terminal.id, placement: 'dock' }));
+      }
     }
     if (showDock) {
       this.mutate({ type: 'show', window: 'terminal' });
@@ -1377,9 +1381,17 @@ export class Workbench {
     this.editorModes = readEditorModes(obj(value).editorModes);
     this.acceptTypography(value, revision);
   }
-  openTerminalWindow(id: string): boolean {
+  openTerminalWindow(id: string, activate = true): boolean {
     if (window.mokrew) {
-      this.act(() => window.mokrew!.terminalWindow(id));
+      this.act(() => window.mokrew!.terminalWindow(id, activate));
+      return true;
+    }
+    // The presentation event also arrives after a manual detach. Reuse the
+    // popup without navigating it again or changing focus on that event.
+    for (const [key, popup] of this.terminalPopups) if (popup.closed) this.terminalPopups.delete(key);
+    const existing = this.terminalPopups.get(id);
+    if (existing) {
+      if (activate) existing.focus();
       return true;
     }
     const url = new URL(location.href);
@@ -1387,6 +1399,10 @@ export class Workbench {
     url.searchParams.set('terminal', id);
     const opened = window.open(url.href, 'mokrew-terminal-' + id, 'popup,width=820,height=510');
     if (!opened) this.alert(this.tr('terminalWindowBlocked'));
+    else {
+      this.terminalPopups.set(id, opened);
+      if (!activate) window.focus();
+    }
     return Boolean(opened);
   }
   private showExternalTerminalRequest(): void {

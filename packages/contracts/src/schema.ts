@@ -241,6 +241,8 @@ export interface ToolCall {
   uncertainty?: 'interrupted' | 'cancelled' | 'timed-out';
   authorization?: ToolAuthorization;
   result?: ToolResult;
+  /** Final outcome for display when the original model observation was still in progress. */
+  completion?: ToolResult;
 }
 export interface TextBlock { type: 'text'; text: string }
 export interface MediaBlock {

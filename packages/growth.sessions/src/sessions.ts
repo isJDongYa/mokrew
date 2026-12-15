@@ -102,10 +102,38 @@ function lastUser(session: Session): Turn | undefined {
 function toolsIn(turn: Turn): ToolCall[] {
   return turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
 }
+const terminalJobTool = /^(internal|external)_terminal_(run|read)$/u;
+function pendingTerminalId(call: ToolCall) {
+  const summary = call.result?.summary;
+  if (!call.completion && typeof summary?.runId === 'string' && terminalJobTool.test(call.name)
+    && (summary.status === 'starting' || summary.status === 'running')) return summary.runId;
+}
+// A PTY cannot be reattached after a runtime restart. Older sessions may
+// already contain a final observation made by a later terminal_read.
+function recoverTerminalCalls(session: Session): void {
+  const outcomes = new Map<string, ToolResult>();
+  const calls = session.turns.flatMap(toolsIn);
+  for (const call of calls) {
+    const result = call.completion ?? call.result;
+    const summary = result?.summary;
+    if (result && typeof summary?.runId === 'string' && terminalJobTool.test(call.name)
+      && (summary.status === 'exited' || summary.status === 'interrupted' || summary.status === 'uncertain')) {
+      outcomes.set(summary.runId, result);
+    }
+  }
+  for (const call of calls) {
+    const id = pendingTerminalId(call);
+    if (!id) continue;
+    const summary = { ...call.result?.summary, status: 'uncertain' };
+    call.completion = outcomes.get(id) ?? {
+      ok: false, failure: 'failed', summary, value: summary, text: '运行端已重启，无法确认原终端任务的结果。',
+    };
+  }
+}
 function outputResources(call: ToolCall): string[] {
-  const result = call.result;
-  return [...(result?.resources ?? []), ...(result?.outputFiles?.map(file => file.resource) ?? []),
-    ...(result?.detailResource ? [result.detailResource] : [])];
+  return [call.result, call.completion].flatMap(result => [
+    ...(result?.resources ?? []), ...(result?.outputFiles?.map(file => file.resource) ?? []),
+    ...(result?.detailResource ? [result.detailResource] : [])]);
 }
 function completeCall(call: ToolCall, result: ToolResult): void {
   call.state = 'done';
@@ -190,6 +218,8 @@ type PendingStop = '停用' | '替换';
 function publicTurn(turn: Turn): Turn {
   return { ...turn, steps: turn.steps.map(step => step.kind === 'assistant' ? {
     ...step, reasoning: step.reasoning ?? reasoningFromContinuation(step.continuation), continuation: undefined,
+    // Keep the original observation intact for model history and replay.
+    tools: step.tools.map(call => call.completion ? { ...call, result: call.completion, completion: undefined } : call),
   } : step) };
 }
 function publicSession(value: Session): Session {
@@ -784,6 +814,9 @@ export class Sessions {
   }
   private async recoverActiveTurns(): Promise<void> {
     this.catalog.refresh();
+    if (this.store.read().sessions.some(session => session.turns.some(turn => toolsIn(turn).some(pendingTerminalId)))) {
+      this.store.write(next => { for (const session of next.sessions) recoverTerminalCalls(session) });
+    }
     // Older snapshots only created the goal when its first turn started.
     if (this.store.read().sessions.some(session => session.queue.some(input =>
       input.directive === 'goal' && input.requestId !== session.goal?.pendingRequestId))) {
@@ -1232,10 +1265,14 @@ export class Sessions {
       const call = currentStep.tools[index]!;
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
-      const context = { session: live, entry: turnEntry(snapshot), turnId: turn.id, callId: call.id,
-        callIndex: toolsIn(snapshot).indexOf(call), binding: call.binding, authorization: call.authorization, signal };
+      const callIndex = toolsIn(snapshot).indexOf(call);
+      let completion: Promise<ToolResult> | undefined;
+      const context: ToolContext = { session: live, entry: turnEntry(snapshot), turnId: turn.id, callId: call.id,
+        onTerminalCompletion: outcome => { completion = outcome },
+        callIndex, binding: call.binding, authorization: call.authorization, signal };
       let planned: PreparedTool | undefined;
       let planningError: string | undefined;
+      let planningDetail: ToolResult | undefined;
       let targets: ReturnType<typeof approvalTargets> | undefined;
       try {
         planned = await this.agent.tool(call.name, call.input, context);
@@ -1244,6 +1281,7 @@ export class Sessions {
         }
       } catch (error) {
         planningError = errorText(error);
+        if (error instanceof ToolExecutionError) planningDetail = error.result;
       }
       signal.throwIfAborted();
       const latest = this.live(session.id);
@@ -1256,7 +1294,7 @@ export class Sessions {
         continue;
       }
       if (!planned || planningError !== undefined) {
-        this.recordResult(session.id, turn.id, index, { ok: false, failure: 'failed', text: planningError ?? '工具未返回执行计划' });
+        this.recordResult(session.id, turn.id, index, { ...planningDetail, ok: false, failure: 'failed', text: planningError ?? '工具未返回执行计划' });
         continue;
       }
       const execution = planned;
@@ -1314,10 +1352,36 @@ export class Sessions {
         return false;
       }
       this.recordResult(session.id, turn.id, index, result);
+      if (completion && result.ok) this.trackTerminalCompletion(session.id, turn.id, callIndex, call.id, completion);
     }
     signal.throwIfAborted();
     this.change(session.id, turn.id, (_next, _live, active) => { active.stage = 'model' });
     return true;
+  }
+
+  private trackTerminalCompletion(sessionId: string, turnId: string, index: number, callId: string,
+    completion: Promise<ToolResult>): void {
+    void completion.then(result => {
+      const runId = result.summary?.runId;
+      if (this.closing || typeof runId !== 'string') return;
+      const session = this.store.read().sessions.find(item => item.id === sessionId);
+      const turn = session?.turns.find(item => item.id === turnId);
+      const call = turn && toolsIn(turn)[index];
+      if (!session || !call || call.id !== callId || pendingTerminalId(call) !== runId) return;
+      const bounded = this.toolkit.compactResult(result, { session, turnId, callId, signal: new AbortController().signal });
+      // A job can have many pending reads. Publish all its cards in one
+      // revision and reuse the same output resource for every observation.
+      this.store.write(next => {
+        const owner = next.sessions.find(item => item.id === sessionId);
+        if (!owner) return;
+        for (const turn of owner.turns) {
+          for (const item of toolsIn(turn)) if (pendingTerminalId(item) === runId) item.completion = bounded;
+        }
+      });
+    }).catch(error => {
+      if (!this.closing) this.diagnostics.publish({ scope: { sessionId, turnId }, level: 'error',
+        code: 'tool.completion', message: diagnosticMessage(error) });
+    });
   }
 
   private lastCall(turn: Turn, index: number): ToolCall {

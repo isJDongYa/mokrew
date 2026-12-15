@@ -11,6 +11,8 @@ export interface ToolContext {
   callIndex?: number;
   binding?: string;
   authorization?: ToolAuthorization;
+  /** Publish the eventual terminal outcome without rewriting the model's observation. */
+  onTerminalCompletion?: (outcome: Promise<ToolResult>) => void;
   signal: AbortSignal;
 }
 export interface PreparedTool {

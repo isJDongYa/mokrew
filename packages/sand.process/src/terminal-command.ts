@@ -15,7 +15,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 delete env.MOKREW_RUNTIME_TOKEN;
 for (const key of Object.keys(env)) if (/^MOKREW_TERMINAL_/u.test(key)) delete env[key];
 process.on('SIGINT', () => {});
-process.stdout.write('$ ' + job.source.replace(/[\x00-\x08\x0b-\x1f\x7f]/gu, '') + '\n');
+process.stdout.write('\x1b[36m[Agent]\x1b[0m $ ' + job.source.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, '') + '\n');
 frame('start;' + job.id);
 let finished = false;
 const complete = (code: number | null, signal: string | null) => {

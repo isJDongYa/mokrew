@@ -121,10 +121,13 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
       return query ? [element('span', 'tool-target-text', query), element('span', 'tool-target-connector', '·'), target] : [target];
     }
   }
+  const terminal = name.includes('_terminal_')
+    ? app.state?.terminals.find(entry => entry.id === input.id && entry.sessionId === session.id) : undefined;
   if (isTerminalRun(name) && typeof input.command === 'string') {
+    const number = integer(value.number ?? result?.summary?.number) ?? terminal?.number;
     const command = element('code', 'tool-target-text tool-command-target', input.command.split('\n')[0]);
-    command.title = str(input.cwd) ?? root ?? '';
-    return [command];
+    command.title = str(value.cwd ?? result?.summary?.cwd ?? input.cwd) ?? terminal?.cwd ?? root ?? '';
+    return number ? [element('span', 'tool-target-connector', app.tr('terminalTab', { number })), command] : [command];
   }
   const related = toolSession(app.state, tool);
   if (related && related.id !== session.id) {
@@ -150,9 +153,6 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
     const address = str(value.url ?? input.url ?? urls[0]);
     if (address) return [webTarget(address), ...(urls.length > 1 ? [element('span', 'tool-target-connector', '+' + (urls.length - 1))] : [])];
   }
-  if (name.includes('_terminal_')) {
-    const item = app.state?.terminals.find(entry => entry.id === input.id && entry.sessionId === session.id);
-    if (item) return [element('span', 'tool-target-text', item.title ?? workspacePathLabel(item.cwd, root))];
-  }
+  if (terminal && !terminal.number) return [element('span', 'tool-target-text', terminal.title ?? workspacePathLabel(terminal.cwd, root))];
   return defaultTarget ? [element('span', 'tool-target-text', defaultTarget.split('\n')[0])] : [];
 }

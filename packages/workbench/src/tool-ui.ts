@@ -148,7 +148,10 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   else if (tool.name.startsWith('computer_')) target = tool.authorization?.targets[0]?.label || str(input.windowId ?? input.display) || '';
   else if (tool.name.includes('_terminal_') && !isTerminalRun(tool.name)) {
     const value = obj(result?.value);
-    target = str(value.title ?? value.application ?? input.cwd ?? input.application ?? input.id) || '';
+    const number = integer(value.number ?? result?.summary?.number)
+      ?? state?.terminals.find(item => item.id === input.id && item.sessionId === session.id)?.number;
+    target = number ? tr('terminalTab', { number })
+      : str(value.title ?? value.application ?? input.cwd ?? input.application ?? input.id) || '';
   }
   if (tool.name === 'terminal_run' && !target) target = state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
@@ -158,12 +161,16 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   const signal = terminalJob ? str(value.signal) : undefined;
   const failure = result?.failure ?? tool.uncertainty;
   const status = tool.state !== 'done' ? tool.state
+    : terminalJob && value.status === 'uncertain' ? 'uncertain'
     : !result?.ok || failure || tool.authorization?.decision === 'deny' ? 'failed'
     : terminalJob && (value.status === 'running' || value.status === 'starting') ? 'running'
     : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
-  const statusText = terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
-    : terminalJob && value.status === 'starting' ? tr('toolTerminalJobStarting')
-    : exit !== undefined && !failure ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
+  const statusText = terminalJob && failure === 'timed-out' ? tr('toolTimedOut')
+    : terminalJob && value.status === 'interrupted' ? tr('toolInterrupted')
+    : terminalJob && value.status === 'uncertain' ? tr('uncertain')
+    : terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
+    : terminalJob && value.status === 'starting' ? tr('running')
+    : exit !== undefined && (!failure || value.status === 'exited') ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
     failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
       : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
   return { title, target, status, statusText } as const;

@@ -873,7 +873,9 @@ try {
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
   const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
-  if (!bundled) args.push(app);
+  // Electron's default app consumes argv[1]. A trailing absolute path would
+  // be treated as a file to open and add an editor to the initial layout.
+  if (!bundled) args.unshift(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
     const keys = ['MOKREW_DEFAULT_WORKSPACE_DIR','MOKREW_DATA_DIR','MOKREW_RUNTIME_URL','MOKREW_RUNTIME_TOKEN'];
@@ -1369,12 +1371,18 @@ try {
   })()`), 'the desktop stacks the terminal below the editor when the editor opens later');
   const terminalHeader = 'document.querySelector(".terminal-header")';
   assert.equal(await evaluate(`${terminalHeader}.getBoundingClientRect().height`), 28);
-  const addTerminal = () => evaluate(`${terminalHeader}.querySelector('button[aria-label=新建终端]').click()`);
+  const addTerminal = () => evaluate(`(() => {
+    const button = ${terminalHeader}.querySelector('button[aria-label=新建终端]');
+    button.focus();
+    button.click();
+  })()`);
   const terminalFor = session => host.runtime.snapshot().terminals.find(item => item.sessionId === session);
   await addTerminal();
   const primaryTerminal = await until(() => terminalFor(firstChat.id), 'terminal created for the first chat');
   assert.equal(primaryTerminal.cwd, project);
   await until(() => evaluate(`Boolean(${terminalHeader}.querySelector('[data-terminal-id="${primaryTerminal.id}"]'))`), 'terminal tab is shown in the toolbar');
+  await until(() => evaluate('document.activeElement?.matches(".terminal-pane .xterm-helper-textarea")'),
+    'a manually opened terminal accepts input immediately');
   await shot('terminal-right');
   await selectChat(secondChat.id);
   assert.equal(await evaluate(`${terminalHeader}.querySelectorAll('.terminal-tab').length`), 0);

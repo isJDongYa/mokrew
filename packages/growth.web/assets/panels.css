@@ -858,7 +858,7 @@
 .terminal-header { --tab-height: max(28px, calc(var(--ui-font-size) + 10px)) }
 .terminal-tab .tab-close { block-size: 100%; border-radius: 0 }
 .terminal-pane { background: var(--canvas) }
-.terminal-body { padding: 6px 8px; overflow: hidden }
+.terminal-body { box-sizing: content-box; padding: 6px 8px; overflow: hidden }
 .terminal-body .xterm { font-variant-ligatures: none }
 #workbench[data-terminal-window] { display: flex; flex-direction: column; grid-row: 1 / -1; min-block-size: 0 }
 .terminal-empty { flex: 1; min-block-size: 0; display: grid; place-items: center; padding: 10px; font-size: 12px }
