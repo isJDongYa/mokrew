@@ -49,8 +49,11 @@ export async function topEffects(context){
   await apply('删除线',null,superOnly,single);
   await apply('删除线',null,single,superOnly);
   await apply('删除线选项','双删除线',superOnly,double);
+  await apply('删除线',null,double,superOnly);
+  await apply('删除线',null,superOnly,double);
   await target();await click(action('删除线选项'));
   assert.equal(await read(item('双删除线'),'ariaChecked'),'true');
+  for(const kind of ['single','double']) assert.equal(await read('[data-word-strike-sample='+kind+']','style.textDecorationStyle'),kind==='single'?'solid':'double');
   await shot('t042-double');
   await click(item('单删除线'));
   await until(async()=>single(await word()),'replace double strike with single strike');
@@ -352,6 +355,22 @@ export async function topGlyph(context){
     await exit(form);
     assert.equal((await status()).cursor,position);
   }
+  assert.equal(await select(p,p,0,5,true),'START');
+  await click(action('文字效果'));
+  const at=await context.mousePoint(item('空心字'));
+  await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
+  await until(()=>context.evaluate('!!document.querySelector(".word-font-hover-preview")'),'outline preview on selected text');
+  assert.equal((await status()).cursor,position);
+  await shot('t045-hover');
+  await exit('[role=menu]');
+  assert.equal(await context.evaluate('!!document.querySelector(".word-font-hover-preview")'),false);
+  assert.equal(await context.evaluate('getSelection().toString()'),'START');
+  for(const [before,after] of [[clean,outline],[outline,clean]]){
+    assert.equal(await select(p,p,0,5,true),'START');
+    await click(action('空心字效果'));
+    await until(async()=>after(await word()),'outline text main button');
+    await roundtrip(before,after);
+  }
   for(const [label,before,after] of [['空心字',clean,outline],['清除填充与轮廓',outline,clean],['空心字',clean,outline]]){
     await menu(label);
     await until(async()=>after(await word()),label);
@@ -470,7 +489,7 @@ export async function topRhythm(context){
 
 export async function topReturn(context){
   const {evaluate,until,shot,passed}=context;
-  const {name,p,word,record,select,read,click,exit,status}=await setupWordRibbon(context);
+  const {name,p,word,record,select,read,click,exit,status,idle}=await setupWordRibbon(context);
   const before=await status(),base=await word();
   await click(tab('home'));assert.equal(await select(p,p,2,3,true),'交');
   await click(action('字体设置'));
@@ -504,6 +523,7 @@ export async function topReturn(context){
     for(const key of keys)assert.equal(await read(settings+' [name="'+key+'"]','checked'),true);
     await shot('t058-return-'+variant);
     await exit(settings);
+    await idle();
     await until(()=>evaluate('getSelection().toString()==='+JSON.stringify(value)),'return to '+variant+' range');
     assert.equal((await status()).cursor,before.cursor);
     assert.deepEqual((await word()).blocks[4],base.blocks[4]);
@@ -515,7 +535,7 @@ export async function topReturn(context){
 export async function topUnits(context){
   const {shot,passed,saveDocument,reopenSavedOffice,until}=context;
   const name='docx-04-multilingual-formatting.docx';
-  const {line,word,click,select,typing,fill,submit,roundtrip,history,status,record}=await setupWordRibbon(context,name);
+  const {line,word,click,select,typing,fill,submit,roundtrip,history,status,record,modal,read,exit,observe}=await setupWordRibbon(context,name);
   const p=line('E0000003'),base=(await word()).blocks[3].text;
   const source='鼠标 软件 ABC',plain='鼠標 軟件 ABC',localized='滑鼠 軟體 ABC';
   const text=w=>w.blocks[3].text;
@@ -523,9 +543,25 @@ export async function topUnits(context){
   await until(async()=>text(await word())===source+base,'Chinese unit sample typed on paper');
   const start=(await status()).cursor;
   await click(tab('review'));
+  const verifyInitial=async()=>{
+    await observe(modal);
+    assert.equal(await read(modal+' [name=action]','value'),'traditional');
+    assert.equal(await read(modal+' [name=unit]','value'),'word');
+    assert.equal(await read(modal+' [name=scope]','value'),'selection');
+  };
+  await select(p,p,0,source.length,true);
+  await clickWordRibbon(context,button('简繁转换设置')+':enabled');
+  await verifyInitial();
+  await fill('action','simplified');
+  await fill('unit','character');
+  await shot('t262-cancel');
+  await exit(modal);
+  assert.equal((await status()).cursor,start);
+  assert.equal(text(await word()),source+base);
   for(const [unit,result] of [['character',plain],['word',localized]]){
     assert.equal(await select(p,p,0,source.length,true),source);
     await clickWordRibbon(context,button('简繁转换设置')+':enabled');
+    await verifyInitial();
     await fill('unit',unit);await shot('t262-'+unit);await submit();
     await roundtrip(w=>text(w)===source+base,w=>text(w)===result+base);
     if(unit==='character'){
@@ -1068,16 +1104,20 @@ export async function topPaint(context){
   await click(settings+' '+button('文本效果…'));
   const child=settings+'[aria-label="设置文本效果格式"]';
   for(const [name,value] of Object.entries({fillMode:'gradient',fillEnd:'#1122cc',fillAlpha:25,outlineMode:'gradient',outlineEnd:'#ff0000',
-    outlineAlpha:30,glyphShadow:true,glyphGlow:true,glyphDepth:true,glyphReflection:true})){
+    outlineWidth:18,outlineAlpha:30,glyphShadow:true,glyphGlow:true,glyphDepth:true,glyphReflection:true})){
     if(name==='glyphShadow')await click(child+' [role=tab]:nth-child(2)');
     await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(child+' [name='+name+']')+');if(e.disabled)throw Error(e.name);if(e.type==="checkbox")e.checked=true;else e.value='+JSON.stringify(value)+';e.dispatchEvent(new Event("change",{bubbles:true}))})()');
   }
   await shot('t046-gradient');await click(child+' button[type=submit]');await submit();
   const changed=w=>{const r=first(w);return r.glyphFill?.endColor?.toLowerCase()==='#1122cc'&&r.glyphFill.transparency===25&&
-    r.glyphOutline?.endColor?.toLowerCase()==='#ff0000'&&r.glyphOutline.transparency===30&&r.glyphGlow&&r.glyphDepth&&r.glyphShadow&&r.glyphReflection};
+    r.glyphOutline?.endColor?.toLowerCase()==='#ff0000'&&r.glyphOutline.width===18&&r.glyphOutline.transparency===30&&r.glyphGlow&&r.glyphDepth&&r.glyphShadow&&r.glyphReflection};
   await until(async()=>changed(await word()),'gradient opacity and four effects');
   await roundtrip(w=>!first(w).glyphGlow,changed);await saveDocument();await reopenSavedOffice(name,p);
-  const final=await word();assert.ok(changed(final));await shot('t046-paper');
+  const final=await word();assert.ok(changed(final));
+  const filter=await evaluate('document.querySelector(".document-body [data-word-outline-filter]")?.dataset.wordOutlineFilter');
+  assert.match(filter,/-ff0000[0-9a-f]{2}-12-wide-/i);
+  const paper=await evaluate('(()=>{const s=document.querySelector(".document-body [data-word-outline-filter]"),f=document.getElementById(s.dataset.wordOutlineFilter);s.scrollIntoView({block:"center"});return [getComputedStyle(s).webkitTextStrokeWidth,f.querySelectorAll("feMorphology").length,f.querySelectorAll("feImage").length]})()');
+  assert.deepEqual(paper,['24px',0,2]);await shot('t046-paper');
   record('paint',name,first(final));passed('DOCX-T-046');
 }
 export async function topStops(context){

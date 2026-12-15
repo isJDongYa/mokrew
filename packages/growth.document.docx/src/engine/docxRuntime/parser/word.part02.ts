@@ -146,8 +146,15 @@ function parseRun(run, state, context) {
         });
     };
     let customMarkNode;
+    // A bracketed automatic mark is one editable object of source length two.
+    // Keep its native brackets, without counting either as another note.
+    const marked=run.children.length>=3 && run.children.some(child=>child.kind==='element' &&
+        ['footnoteReference','endnoteReference','footnoteRef','endnoteRef'].includes(child.name.localName))
+        ? childOoxmlElements(run).filter(child=>!isWord(child,'rPr')) : undefined;
+    const brackets=marked?.length===3 && isWord(marked[0],'t') && isWord(marked[2],'t') &&
+        elementText(marked[0])==='[' && elementText(marked[2])===']' && !wordAttribute(marked[1],'customMarkFollows');
     for (const child of run.children) {
-        if (child.kind !== 'element' || child === customMarkNode)
+        if (child.kind !== 'element' || child === customMarkNode || brackets && (child===marked[0] || child===marked[2]))
             continue;
         if (isWord(child, 't') || isWord(child, 'delText')) {
             if (context.hiddenFieldText.has(child)) continue;
@@ -272,12 +279,12 @@ function parseRun(run, state, context) {
                 customMarkNode = ['1','true','on'].includes(wordAttribute(child,'customMarkFollows')) && following && isWord(following,'t') ? following : undefined;
                 const customMark = customMarkNode ? elementText(customMarkNode) : '';
                 runs.push({
-                    text: customMark,
+                    text: brackets?'[]':customMark,
                     ...format,
                     verticalAlign: 'superscript',
                     noteReference: {
                         noteType: child.name.localName === 'footnoteReference' ? 'footnote' : 'endnote',
-                        noteId, ...(customMark ? {customMark} : {}),
+                        noteId, ...(customMark ? {customMark} : {}), ...(brackets?{brackets:true}:{}),
                     },
                     ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
                     ...(state.revision ? { revision: state.revision } : {}),
@@ -292,9 +299,9 @@ function parseRun(run, state, context) {
                 endnoteRef: 'endnote',
             };
             runs.push({
-                text: '',
+                text: brackets?'[]':'',
                 ...format,
-                storyReferenceMark: { kind: kinds[child.name.localName] },
+                storyReferenceMark: { kind: kinds[child.name.localName], ...(brackets?{brackets:true}:{}) },
                 ...(state.revision ? { revision: state.revision } : {}),
             });
         }

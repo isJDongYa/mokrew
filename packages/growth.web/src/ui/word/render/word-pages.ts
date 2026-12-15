@@ -1,3 +1,4 @@
+import { pageNumberText } from '../../word-page-number.js';
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
 import { paintWordDropCaps } from './word-typography-layout.js';
@@ -182,28 +183,6 @@ function blockSize(node: HTMLElement) {
     ...(available<required && node.tagName==='P' ? {narrow:{available,required}} : {}) };
 }
 
-function pageNumberText(value: number, format: unknown): string {
-  if (format === 'none') return '';
-  if (format === 'decimalZero') return String(value).padStart(2, '0');
-  if (format === 'numberInDash') return '- ' + value + ' -';
-  if (value > 0 && value <= 3999) {
-    if (format === 'upperLetter' || format === 'lowerLetter') {
-      return String.fromCharCode((format === 'upperLetter' ? 65 : 97) + (value - 1) % 26).repeat(Math.ceil(value / 26));
-    }
-    if (format === 'upperRoman' || format === 'lowerRoman') {
-      let roman = '';
-      let next = value;
-      for (const [amount, letter] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'],
-        [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) {
-        roman += letter.repeat(Math.floor(next / amount));
-        next %= amount;
-      }
-      return format === 'lowerRoman' ? roman.toLowerCase() : roman;
-    }
-  }
-  return String(value);
-}
-
 function paintNoteReferenceLabel(marker: HTMLAnchorElement, label: string): void {
   const current = marker.textContent ? ' ' + marker.textContent : '';
   const accessible = marker.getAttribute('aria-label') ?? '';
@@ -312,6 +291,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const {value,format} = countEndnotes({section});
         label = pageNumberText(value,format);
       }
+      if (marker.hasAttribute('data-word-note-brackets')) label='['+label+']';
       labels.set(key, label);
       marker.id = 'word-ref-' + key;
     }
@@ -444,6 +424,32 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           node.style.setProperty('--page-' + side, margin[side] + 'px');
         }
         if (marks.length) { node.style.isolation = 'isolate'; node.append(...marks) }
+        const manuscript = object(object(layout.grid).manuscript);
+        const rows = Number(manuscript.rows), columns = Number(manuscript.columns);
+        const width = paperWidth-margin.left-margin.right, height = paperHeight-margin.top-margin.bottom;
+        if ([rows,columns].every(n => Number.isInteger(n) && n >= 1 && n <= 100)
+          && /^[0-9a-f]{6}$/iu.test(String(manuscript.color)) && width > 0 && height > 0) {
+          // Real vector lines print even when browser background graphics are disabled.
+          const ns = 'http://www.w3.org/2000/svg';
+          const sheet = document.createElementNS(ns,'svg');
+          sheet.setAttribute('aria-hidden','true');
+          sheet.dataset.wordManuscriptGrid = columns+'x'+rows;
+          sheet.setAttribute('width',String(width));
+          sheet.setAttribute('height',String(height));
+          Object.assign(sheet.style,{position:'absolute',pointerEvents:'none',zIndex:'-1',
+            left:margin.left+'px',top:margin.top+'px',overflow:'visible'});
+          const path = document.createElementNS(ns,'path');
+          const lines: string[] = [];
+          for(let x=0;x<=columns;x++) lines.push('M'+(x*width/columns)+' 0V'+height);
+          for(let y=0;y<=rows;y++) lines.push('M0 '+(y*height/rows)+'H'+width);
+          path.setAttribute('d',lines.join(' '));
+          path.setAttribute('stroke','#'+manuscript.color);
+          path.setAttribute('stroke-width','0.65');
+          path.setAttribute('fill','none');
+          sheet.append(path);
+          node.style.isolation = 'isolate';
+          node.append(sheet);
+        }
       }
       return { node, section, margin, width: paperWidth, height: paperHeight, used: 0, notes: [], reserved: 0, stories, first, blank };
     }
@@ -1015,13 +1021,28 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     recordWordPageUsage(node,page.used,page.reserved);
     const layout = object(section.pageLayout);
     if (page.blank) { node.dataset.pageLabel = pageNumberText(nextPageNumber++,layout.pageNumberFormat); continue }
+    // Resolve alignment only after pagination. The paper edge, margin rulers,
+    // page borders and story anchors stay fixed while body content moves.
+    const free=Math.max(0,page.height-page.margin.top-page.margin.bottom-page.used-page.reserved);
+    const vertical=layout.verticalAlignment;
+    const shift=vertical==='bottom'?free:vertical==='center'?free/2:0;
+    let expanded=0;
+    if (shift) node.style.paddingBlockStart=page.margin.top+shift+'px';
+    if (vertical==='both' && free>0) {
+      const flow=[...node.querySelectorAll<HTMLElement>(':scope > p, :scope > table, :scope > .word-section-flow')];
+      if (flow.length>1) {
+        expanded=free;
+        // Relative offsets avoid collapsing authored paragraph margins.
+        for (const [i,block] of flow.entries()) if (i) block.style.translate='0 '+free*i/(flow.length-1)+'px';
+      }
+    }
     if (page.notes.length) {
       const region = element('div', 'word-notes word-page-notes');
       if (page.separator) region.append(page.separator);
       region.append(...page.notes);
       if (position(section,'footnote')==='beneathText') {
         region.style.insetBlockEnd='auto';
-        region.style.insetBlockStart=page.margin.top+page.used+'px';
+        region.style.insetBlockStart=page.margin.top+page.used+shift+expanded+'px';
       }
       node.append(region);
       const occupied = page.used + page.reserved + page.margin.top + page.margin.bottom;

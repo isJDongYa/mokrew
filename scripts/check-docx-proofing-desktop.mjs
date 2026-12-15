@@ -103,3 +103,93 @@ export async function checkDocxProofing({ openOffice, reopenSavedOffice, saveDoc
   await toggleMax(false);
   await resize(1280,900);
 }
+
+export async function checkDocxTopSpellCheck(context) {
+  const {localDocxDriver}=await import('./check-docx-visual-desktop.mjs');
+  const {resize,mouseClick,until,shot,evaluate,saveDocument,reopenSavedOffice,passed}=context;
+  const {scenario,word,status,record,roundtrip,observe,history}=localDocxDriver(context);
+  await resize(1810,980);
+  await scenario(name);
+  const start=(await status()).cursor;
+  const initial=await word();
+  const line=w=>w.blocks[1].text;
+  const source=line(initial);
+  const check='.word-spelling-dialog ';
+  const mark=check+'mark';
+  const click=async query=>{
+    await observe(query);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    await mouseClick(query);
+  };
+  const item=title=>check+'button[aria-label="'+title+'"]:enabled';
+  const entry=check+'input';
+  const at=async offset=>until(()=>evaluate('(()=>{const mark=document.querySelector('+JSON.stringify(mark)+');return mark?.textContent==="speling" && mark.previousSibling?.textContent.length==='+offset+'})()'),'spelling candidate at '+offset);
+  await click(review);
+  const launch=async()=>{
+    await click(action('Check spelling'));
+    await at(0);
+    await observe(entry+':enabled');
+  };
+  await launch();
+  await shot('top-239-suggestions');
+  await click(item('添加到词典'));
+  await until(()=>evaluate('document.querySelector(".word-spelling-dialog mark")?.textContent!=="speling"'),'local dictionary accepts both occurrences');
+  await click(item('自定义词典'));
+  const dict=check+'.word-dictionary ';
+  await observe(dict+'select[size]');
+  const savedWords=()=>evaluate('Array.from(document.querySelectorAll(".word-dictionary select[size] option"),o=>o.value)');
+  assert.deepEqual(await savedWords(),['speling']);
+  const setLocale=locale=>evaluate('(()=>{const e=document.querySelector(".word-dictionary select");e.value='+JSON.stringify(locale)+';e.dispatchEvent(new Event("change"));return e.value})()');
+  const alternate=await evaluate('Array.from(document.querySelector(".word-dictionary select").options,o=>o.value).find(s=>s!=="en-US")');
+  if (alternate) {
+    assert.equal(await setLocale(alternate),alternate);
+    assert.deepEqual(await savedWords(),[]);
+    await setLocale('en-US');
+    assert.deepEqual(await savedWords(),['speling']);
+  }
+  await shot('top-239-custom-dictionary');
+  await click(item('移除单词'));
+  assert.deepEqual(await savedWords(),[]);
+  await click(item('返回拼写检查'));
+  await at(0);
+  assert.equal((await status()).cursor,start);
+  await click(item('删除'));
+  const deleted=w=>line(w)===source.replace('speling','');
+  await until(async()=>deleted(await word()),'delete only the current misspelling');
+  await roundtrip(w=>line(w)===source,deleted);
+  await history('撤销');
+  await until(async()=>line(await word())===source,'restore first misspelling');
+  await launch();
+  await click(item('忽略'));
+  await at(source.lastIndexOf('speling'));
+  await shot('top-239-next');
+  await click(item('撤销忽略'));
+  await at(0);
+  assert.equal((await status()).cursor,start);
+  const set=()=>evaluate('(()=>{const e=document.querySelector('+JSON.stringify(entry)+');e.value="spelling";e.dispatchEvent(new Event("input",{bubbles:true}))})()');
+  await set();
+  await click(item('更改'));
+  const single=w=>line(w)===source.replace('speling','spelling');
+  await until(async()=>single(await word()),'replace only the first occurrence');
+  await roundtrip(w=>line(w)===source,single);
+  await history('撤销');
+  await until(async()=>line(await word())===source,'undo one replacement');
+  await observe(ribbon+' button[aria-label="重做"]:enabled');
+  await launch();
+  await click(item('全部忽略'));
+  await until(()=>evaluate('document.querySelector(".word-spelling-dialog mark")?.textContent!=="speling"'),'ignore every matching word');
+  await click(item('撤销忽略'));
+  await at(0);
+  await set();
+  await click(item('全部更改'));
+  const all=w=>line(w)===source.replaceAll('speling','spelling');
+  await until(async()=>all(await word()),'replace all matching words');
+  await roundtrip(w=>line(w)===source,all);
+  await saveDocument();await reopenSavedOffice(name,paragraph(2));
+  const saved=await word();
+  assert.ok(all(saved));
+  assert.equal(saved.blocks[3].text,initial.blocks[3].text);
+  await shot('top-240-spelling-reopen');
+  record('top-spelling-check',name,{before:source,after:line(saved),ignoredUndo:true});
+  passed('DOCX-T239-personal-dictionary','DOCX-T239-delete','DOCX-T239-ignore-undo','DOCX-T240-single-batch');
+}

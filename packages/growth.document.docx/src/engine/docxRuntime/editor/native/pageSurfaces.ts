@@ -1,10 +1,12 @@
 // @ts-nocheck
-import { childOoxmlElements, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { directWordChild, isWord, normalizeColor, removeNode, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
 const colors = ['color', 'themeColor', 'themeTint', 'themeShade'];
 const sides = ['top', 'left', 'bottom', 'right'];
+const artStyles=new Set(['stars','apples','hearts','snowflakes','mapleLeaf','chainLink','classicalWave',
+    'flowersDaisies','checkered','basicBlackDots','doubleDiamonds','trees']);
 const strokeStyles = new Set(['single', 'thick', 'double', 'dotted', 'dashed']);
 
 export function patchWordPageBackground(context, color) {
@@ -101,8 +103,12 @@ export function patchWordSectionPageBorders(context, command) {
         const existing = directWordChild(borders, side);
         const value = edges[side];
         if (value === null) { if (existing) removeNode(borders, existing); continue }
-        if (!value || !strokeStyles.has(value.style)) throw new TypeError('Invalid DOCX page border stroke');
-        const width = Math.round(bounded(value.size, .25, 12, 'page border width') * 8);
+        const original=existing && getOoxmlAttribute(existing,context.wordNamespace,'val');
+        const art=value && (artStyles.has(value.style) || value.art===true && original && original===value.style && !strokeStyles.has(original));
+        if (!value || !art && !strokeStyles.has(value.style)) throw new TypeError('Invalid DOCX page border stroke');
+        // w:sz is measured in points for art borders and eighths for strokes.
+        const width = art ? bounded(value.size,1,96,'art border width',true)
+            : Math.round(bounded(value.size, .25, 12, 'page border width') * 8);
         const gap = bounded(value.space, 0, 31, 'page border offset', true);
         const color = normalizeColor(value.color);
         if (!color) throw new TypeError('Invalid DOCX page border color');

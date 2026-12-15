@@ -1189,11 +1189,39 @@ export async function checkDocxTopFiles(context){
   writeFileSync(existing,archived,{flag:'wx'});
   await call('Input.insertText',{text:collision});
   await click(confirm);
-  await observe(picker+' .path-picker-error:not([hidden])');
-  assert.match(await read(picker+' .path-picker-error','textContent'),/已存在/);
+  const dialog='dialog.word-replace-file[open]';
+  await until(async()=>{
+    const error=await read(picker+' .path-picker-error:not([hidden])','textContent');
+    if (error) return error;
+    return evaluate('!!document.querySelector("dialog.word-replace-file[open]")');
+  },'same-name replacement confirmation').then(result=>assert.equal(result,true)).catch(async error=>{await shot('top-007-prompt-error');throw error});
+  assert.ok((await read(dialog,'textContent')).includes(existing));
+  assert.equal(await evaluate('document.activeElement.ariaLabel'),'取消');
+  await shot('top-007-occupied');
+  await press('Escape','Escape',27);
+  await observe(confirm);
+  assert.equal(await read(filename,'value'),collision);
   assert.deepEqual(readFileSync(existing),archived);
   assert.equal((await status()).cursor,before);
-  await shot('top-007-occupied');
+  await click(confirm);
+  await observe(dialog);
+  // Simulate a different writer changing the throwaway copy while the question is open.
+  const changed=Buffer.concat([archived,Buffer.from('changed-while-asking')]);
+  writeFileSync(existing,changed);
+  await click(dialog+' button[aria-label="替换"]');
+  await observe(picker+' .path-picker-error:not([hidden])');
+  assert.match(await read(picker+' .path-picker-error','textContent'),/已变更/);
+  assert.deepEqual(readFileSync(existing),changed);
+  await shot('top-007-stale');
+  await click(confirm);
+  await observe(dialog);
+  await click(dialog+' button[aria-label="替换"]');
+  await until(()=>evaluate('!document.querySelector(".path-picker[open]")'),'confirmed save as');
+  await until(async()=>(await status()).path===existing,'new document path after replacement');
+  assert.deepEqual(readFileSync(existing),original);
+  await shot('top-007-replaced');
+  await open('另存为');
+  await observe(picker+' .path-picker-list[aria-busy=false]');
   await evaluate('document.querySelector('+JSON.stringify(filename)+').select()');
   await call('Input.insertText',{text:basename});
   await shot('top-007-copy');
@@ -1208,6 +1236,7 @@ export async function checkDocxTopFiles(context){
   await saveDocument();
   assert.notDeepEqual(readFileSync(path),first);
   assert.deepEqual(readFileSync(join(project,name)),original);
+  assert.deepEqual(readFileSync(existing),original);
   await open('打开');await pick(localWordFixtures[1]);
   await until(async()=>await activeDocument()!==source,'other document from file menu');
   await shot('top-005-other');
@@ -1218,7 +1247,7 @@ export async function checkDocxTopFiles(context){
   await until(async()=>await activeDocument()===source,'already open copy comes back to front');
   assert.equal(await evaluate('Array.from(document.querySelectorAll(".tab button.title")).filter(n=>n.ariaLabel==="local-docx-top-007.docx").length'),1);
   await shot('top-005-duplicate');
-  record('top-files',name,{source,other:localWordFixtures[1],copy:basename+'.docx',originalUnchanged:true});
+  record('top-files',name,{source,other:localWordFixtures[1],copy:basename+'.docx',originalUnchanged:true,collision:{cancelled:true,staleRefused:true,confirmed:true}});
   passed('DOCX-T-002-005-007 file menu, cancellation, save as extension, retarget and deduplicate');
 }
 
@@ -2494,7 +2523,13 @@ export async function checkDocxTopRibbon(context){
       name:g.querySelector('[role=group]')?.ariaLabel,rect:rect(g),mode:g.dataset.officeGroup,
       buttons:[...g.querySelectorAll('button[aria-label],input[aria-label]')].filter(usable).map(b=>[b.ariaLabel,...rect(b)])
     }));
-    return {dock:[dock.left,dock.right,dock.width],active:active.map(t=>t.dataset.officeTab),
+    const clipped=[...ribbon.querySelectorAll('.word-command-split > button:first-child')].filter(usable).filter(b=>{
+      const label=b.querySelector('.office-action-label');
+      if(!label||!usable(label)) return false;
+      const r=b.getBoundingClientRect(),l=label.getBoundingClientRect();
+      return l.x<r.x-1||l.right>r.right+1;
+    }).map(b=>[b.ariaLabel,...rect(b)]);
+    return {clipped,dock:[dock.left,dock.right,dock.width],active:active.map(t=>t.dataset.officeTab),
       visible:tabs.filter(usable).map(t=>t.dataset.officeTab),all:tabs.map(t=>t.ariaLabel),
       top:rect(document.querySelector('.document-body'))[1],
       more:usable(ribbon.querySelector('.office-group-overflow')),groups};
@@ -2523,6 +2558,7 @@ export async function checkDocxTopRibbon(context){
       await click(tab(id));
       const result=await snapshot();
       assert.deepEqual(result.active,[id]);
+      assert.deepEqual(result.clipped,[],JSON.stringify({width,id,clipped:result.clipped}));
       assert.ok(result.visible.includes(id));
       assert.equal(result.top,top.top);
       for(const group of result.groups.filter(g=>g.mode!=='hidden')){
@@ -2878,4 +2914,200 @@ export async function checkDocxTopSizeMenu(context) {
   await shot('top-032-reopened');
   record('top-size-menu',name,{options,offset:13});
   passed('DOCX-T-032 size menu order, named and numeric options, keyboard, selection, undo/redo and reopen');
+}
+
+export async function checkDocxTopRevisionScopes(context) {
+  const {until,shot,passed,saveDocument,reopenSavedOffice,valueOf,resize}=context;
+  const {click,select,p,roundtrip,read,clickGlyph,history,record,exit,typing,observe,word,name,idle}=await setup(context,countRevisionFixtures[0]);
+  await resize(2200,1060);
+  const initial=await word();
+  const ids=w=>w.revisions.map(r=>r.id).sort().join(',');
+  const original=ids(initial);
+  const wait=async (test,desc)=>until(async()=>test(await word()),desc);
+  const form='.form-popover ';
+  const scope=form+'select[aria-label="处理范围"]';
+  const submit=form+'button[type="submit"]';
+  const plan=async(label,key,count)=>{
+    await idle();
+    await click(action(label+'修订')+':enabled');
+    await observe(scope);
+    await valueOf(scope,key);
+    assert.equal(await read(scope,'value'),key);
+    assert.equal(await read(submit,'textContent'),'确认'+label+' · '+count);
+    assert.equal(await read(form+'select[aria-label="修订"]','disabled'),true);
+  };
+  await click(tab('review'));
+  await click(action('审阅窗格选项'));
+  await click('[role=menuitem][aria-label="水平审阅窗格"]');
+  await observe('.word-local-review[data-orientation=horizontal]');
+  await click(action('审阅窗格选项'));
+  await click('[role=menuitem][aria-label="垂直审阅窗格"]');
+  await observe('.word-local-review[data-orientation=vertical]');
+  await click(action('审阅窗格选项'));
+  await click('[role=menuitem][aria-label="关闭审阅窗格"]');
+  await click(action('修订选项'));
+  await valueOf(form+'input[aria-label="本机修订作者"]','Local Editor');
+  await click(submit);
+  await click(action('修订'));
+  await wait(w=>w.trackChanges,'tracking active');
+  await observe(action('修订')+'[aria-pressed=true]');
+  await idle();
+  await clickGlyph(p,2);
+  await idle();
+  await typing('QX');
+  const added=w=>w.trackChanges && w.revisions.length===9 && w.revisions.some(r=>r.author==='Local Editor'&&r.text==='QX');
+  const tracked=w=>w.trackChanges && ids(w)===original;
+  await wait(added,'new insertion uses local author');
+  await roundtrip(tracked,added);
+  await shot('top-248-author');
+  await history('撤销');
+  await wait(tracked,'undo typed text');
+  await click(tab('review'));
+  await click(action('修订作者'));
+  await click('.office-word-review-authors input[aria-label="Marta Chen"]');
+  await exit('.office-word-review-authors');
+  const text=initial.blocks[4].text;
+  await select(p,p,text.indexOf('Dawn')+1,text.indexOf('11:45')+3,true);
+  await plan('拒绝','selection',1);
+  await shot('top-255-reject-selection');
+  await click(submit+':enabled');
+  const rejected=w=>ids(w)===original.replace('411,','') && w.blocks[4].text===text.replace('Midday window 11:45','');
+  await wait(rejected,'only the visible selected insertion is rejected');
+  await roundtrip(tracked,rejected);
+  await history('撤销');
+  await wait(tracked,'restore revisions to test visible batch');
+  await observe('[data-word-revision="411"][data-word-revision-visible=true]');
+  await plan('接受','visible',4);
+  await shot('top-253-visible');
+  await click(submit+':enabled');
+  const visible=w=>ids(w)==='410,412,414,417' && w.revisions.every(r=>r.author==='Marta Chen');
+  await wait(visible,'hidden revisions retained');
+  await roundtrip(tracked,visible);
+  await click(action('修订类型'));
+  await click('.word-review-filter '+button('显示所有标记'));
+  await exit('.word-review-filter');
+  await plan('拒绝','all',4);
+  await click(submit+':enabled');
+  const all=w=>w.trackChanges && !w.revisions.length;
+  await wait(all,'reject all leaves tracking active');
+  await roundtrip(visible,all);
+  await history('撤销');
+  await wait(visible,'restore hidden author for stop tracking');
+  await observe('[data-word-revision="410"][data-word-revision-visible=true]');
+  await plan('接受','stop',4);
+  await shot('top-253-stop');
+  await click(submit+':enabled');
+  const finished=w=>!w.trackChanges && !w.revisions.length && !w.blocks[4].text.includes('Dawn window') && w.blocks[4].text.includes('Midday window');
+  await wait(finished,'accept all + stop tracking');
+  await roundtrip(visible,finished);
+  await saveDocument();await reopenSavedOffice(name,p);
+  const after=await word();
+  assert.ok(finished(after));
+  assert.deepEqual(after.comments.map(c=>[c.id,c.text]),initial.comments.map(c=>[c.id,c.text]));
+  await shot('top-253-reopen');
+  record('top-revision-scopes',name,{original,accepted:'Luis Reed',selection:'411',resolved:ids(after),tracking:after.trackChanges,comments:after.comments.length});
+  passed('DOCX-T248-author','DOCX-T251-orientation','DOCX-T253-visible-stop','DOCX-T255-selection-all');
+}
+
+export async function checkDocxTopSplitKeyboard(context) {
+  const {evaluate,shot,until,passed,saveDocument,reopenSavedOffice}=context;
+  const {p,word,status,select,observe,read,record,roundtrip,name,press,idle}=await setup(context);
+  const initial=await word(),cursor=(await status()).cursor;
+  const selection=await select(p,p,0,4,true);
+  const main=action('下划线'),arrow=action('下划线样式');
+  const focus=async selector=>{
+    await observe(selector+':enabled');
+    await evaluate('document.querySelector('+JSON.stringify(selector)+').focus({preventScroll:true})');
+    await idle();
+  };
+  const active=async selector=>until(()=>evaluate('document.activeElement.matches('+JSON.stringify(selector)+')'),'keyboard focus on '+selector);
+  const key=async (...args)=>{
+    if(args[0]==='Enter') {
+      for(const type of ['keyDown','keyUp']) await context.call('Input.dispatchKeyEvent',{
+        type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,...(type==='keyDown'?{text:'\r'}:{})});
+    } else await press(...args);
+    await idle();
+  };
+  await focus(tab('home'));
+  await key('ArrowRight','ArrowRight',39);await active(tab('insert'));
+  await key('ArrowLeft','ArrowLeft',37);await active(tab('home'));
+  await focus(main);
+  await key('ArrowRight','ArrowRight',39);await active(arrow);
+  await key('ArrowLeft','ArrowLeft',37);await active(main);
+  await key('Tab','Tab',9);await active(arrow);
+  await key('Tab','Tab',9,8);await active(main);
+  await key('ArrowDown','ArrowDown',40);
+  const option='[role=menuitemradio][aria-label="双线"]';
+  await observe(option);
+  assert.equal(await read(arrow,'ariaExpanded'),'true');
+  await shot('top-419-keyboard');
+  await key('Escape','Escape',27);
+  await active(arrow);
+  assert.equal(await read(arrow,'ariaExpanded'),'false');
+  assert.equal((await status()).cursor,cursor);
+  await key('Enter','Enter',13);
+  await observe(option);
+  for(let i=0;i<12&&!await evaluate('document.activeElement.matches('+JSON.stringify(option)+')');i++)
+    await key('ArrowDown','ArrowDown',40);
+  await active(option);
+  await key('Enter','Enter',13);
+  const applied=w=>w.blocks[4].runs[0].underlineStyle==='double' && w.blocks[4].runs[0].text===selection;
+  await until(async()=>applied(await word())&&(await status()).cursor===cursor+1,'double underline on selected text only');
+  await roundtrip(w=>w.blocks[4].runs[0].underlineStyle===initial.blocks[4].runs[0].underlineStyle,applied);
+  await focus(main);
+  await key(' ','Space',32);
+  const off=w=>!w.blocks[4].runs[0].underlineStyle||w.blocks[4].runs[0].underlineStyle==='none';
+  await until(async()=>off(await word())&&(await status()).cursor===cursor+2,'space toggles once');
+  await roundtrip(applied,off);
+  await saveDocument();await reopenSavedOffice(name,p);
+  const saved=await word();
+  assert.ok(off(saved));
+  assert.equal(saved.blocks[4].text,initial.blocks[4].text);
+  await shot('top-419-reopen');
+  record('top-split-keyboard',name,{selection,steps:['arrows','Tab','Shift+Tab','down','Escape','Enter','Space'],edits:2});
+  passed('DOCX-T040-keyboard','DOCX-T419-keyboard');
+}
+
+export async function checkDocxTopOriginalMarkup(context) {
+  const {until,evaluate,shot,passed}=context;
+  const {name,word,status,record,select,p,click,read,observe,idle}=await setup(context,countRevisionFixtures[0]);
+  const initial=await word(),cursor=(await status()).cursor;
+  const selected=await select(p,p,4,14,true);
+  const pages=()=>evaluate('document.querySelectorAll(".document-body .office-page[data-document-page]").length');
+  const body=()=>evaluate('Array.from(document.querySelectorAll(".document-body .office-page p[data-paragraph]"),n=>n.textContent).join("|")');
+  const snapshot={};
+  const choose=async(label,mode)=>{
+    await click(action('修订显示'));
+    await click('[role=menuitem][aria-label="'+label+'"]');
+    await observe('.document-body[data-word-review-mode="'+mode+'"] .office-page[data-document-page="2"]');
+    await idle();
+    assert.equal((await status()).cursor,cursor);
+    snapshot[mode]={pages:await pages(),text:await body()};
+  };
+  await click(tab('review'));
+  await choose('最终稿','final');
+  await choose('原稿','original');
+  await choose('显示标记的原始状态','original-markup');
+  const original=snapshot.original;
+  assert.deepEqual(snapshot['original-markup'],original);
+  assert.ok(original.text.includes('Dawn window')&&!original.text.includes('Midday window'));
+  assert.ok(snapshot.final.text.includes('Midday window')&&!snapshot.final.text.includes('Dawn window'));
+  assert.equal(await read(action('接受'),'disabled'),true);
+  const pane='.word-local-review';
+  await observe(pane);
+  const ids=await evaluate('Array.from(document.querySelectorAll(".word-local-review [data-change]"),n=>n.dataset.change)');
+  assert.deepEqual(ids,initial.revisions.map(r=>r.id));
+  for(const id of ['410','411','413','414','417']){
+    await click(pane+' [data-change="'+id+'"]');
+    await observe('[data-word-original-visible][data-word-revision-located][data-word-original-changes~="'+id+'"]');
+  }
+  await shot('top-249-original-markup');
+  await choose('标记视图','markup');
+  assert.equal(await evaluate('document.querySelectorAll("[data-word-original-visible]").length'),0);
+  await until(()=>evaluate('getSelection().toString()==='+JSON.stringify(selected)),'restore markup selection');
+  assert.deepEqual((await word()).revisions,initial.revisions);
+  assert.equal((await status()).cursor,cursor);
+  await shot('top-249-markup-restored');
+  record('top-original-markup',name,{ids,cursor,selected,snapshot});
+  passed('DOCX-T249-four-projections','DOCX-T256-original-locations');
 }

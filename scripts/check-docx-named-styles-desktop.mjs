@@ -12,7 +12,11 @@ async function submitStyleForm({ evaluate, until, ui, waitForForm }, values) {
   await until(() => evaluate('Boolean(' + ui('.form-popover form') + ')'), 'the named style form is open');
   await evaluate(`(() => {
     const form = ${ui('.form-popover form')};
-    for (const [name, value] of Object.entries(${JSON.stringify(values)})) form.querySelector('[aria-label="' + name + '"]').value = value;
+    for (const [name, value] of Object.entries(${JSON.stringify(values)})) {
+      const field=form.querySelector('[aria-label="' + name + '"]');
+      field.value=value;
+      field.dispatchEvent(new Event('change',{bubbles:true}));
+    }
     form.requestSubmit();
   })()`);
   await waitForForm();
@@ -82,6 +86,13 @@ export async function checkDocxNamedStyles(context) {
 
   await selectParagraph('The recorded values');
   await valueOf(styleSelect, 'MeasurementBase');
+  const preview = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.word;
+  // The style mutation triggers repagination and replaces the ribbon. Wait for both
+  // the AST and the new picker before opening a popup anchored to the Design tab.
+  await until(async () => (await preview()).blocks.some(block =>
+    block.text?.startsWith('The recorded values') && block.styleId === 'MeasurementBase')
+    && await evaluate(ui(styleSelect) + '?.value === "MeasurementBase"'), 'the measured paragraph adopts MeasurementBase');
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 
   await hit('open Word named style settings', '[role=tab][aria-label="设计"]');
   await hit('show malformed inherited styles', 'button[aria-label="样式继承问题"]');
@@ -98,7 +109,6 @@ export async function checkDocxNamedStyles(context) {
   await hit('create a native paragraph style', 'button[aria-label="新建样式"]');
   await fillForm({ '样式名称': 'Night Dispatch' });
   await until(() => evaluate('Boolean(' + ui(styleSelect + ' option[value="NightDispatch"]') + ')'), 'new style is offered immediately');
-  const preview = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.word;
 
   await modify('MeasurementBase', { '样式字号（pt）': '20', '样式字体颜色（#RRGGBB）': '#0088C1', '样式段后距（pt）': '24' });
   await until(() => evaluate(`[ ${first}, ${sibling} ].every((p, index) => {
@@ -218,4 +228,97 @@ export async function checkDocxStrictNewStyleParts(context) {
   passed('DOCX-E289', 'DOCX-E290');
   await toggleMax(false);
   await resize(1280, 900);
+}
+
+export async function checkDocxStyleAlignment(context) {
+  const { localDocxDriver }=await import('./check-docx-visual-desktop.mjs');
+  const { resize, mouseClick, valueOf, evaluate, until, shot, saveDocument, reopenSavedOffice, passed }=context;
+  const { scenario, word, clickGlyph, line, observe, roundtrip, record, press, status }=localDocxDriver(context);
+  await resize(1920,980);
+  await scenario(name);
+  const ribbon='.document-ribbon:not([hidden])';
+  const tab=id=>ribbon+' [data-office-tab="'+id+'"]';
+  const action=label=>ribbon+' button[aria-label="'+label+'"]';
+  const pane='.word-style-pane:not([hidden])';
+  const field=key=>'.form-popover form [aria-label="'+key+'"]';
+  const confirm='.form-popover form button[type=submit]';
+  const close=()=>press('Escape','Escape',27);
+  const target=line('E0000004');
+  const block=w=>w.blocks.find(b=>b.id==='word:para:E0000004');
+  const base=await word(), before=(await status()).cursor;
+  await clickGlyph(target,2);
+  await mouseClick(tab('home'));
+  await mouseClick(action('样式窗格'));
+  await observe(pane);
+  await mouseClick(pane+' [aria-label="新建样式"]');
+  await observe(field('父样式'));
+  await valueOf(field('样式名称'),'TransferNote');
+  await observe(confirm+':disabled');
+  assert.match(await evaluate('document.querySelector(".form-popover output").textContent'),/同名/);
+  await shot('docx-t104-duplicate');
+  assert.equal((await status()).cursor,before);
+  await submitStyleForm(context,{'样式名称':'Desk Memo','父样式':'MeasurementBase','后续段落样式':'Normal','创建后':'apply'});
+  const style=w=>w.styleSheet.styles.find(s=>s.id==='DeskMemo');
+  const changed=w=>style(w)?.basedOn==='MeasurementBase' && style(w).next==='Normal' && block(w).styleId==='DeskMemo';
+  await until(async()=>changed(await word()),'create and apply a paragraph style in one transaction');
+  await observe(pane+' [data-word-pane-style=DeskMemo][aria-pressed=true]');
+  await shot('docx-t104-applied');
+  await roundtrip(w=>!style(w)&&block(w).styleId===block(base).styleId,changed);
+  await valueOf(pane+' select[aria-label="显示"]','used');
+  await mouseClick(pane+' input[aria-label="显示预览"]');
+  assert.equal(await evaluate('!!document.querySelector(".word-style-pane [data-word-pane-style=SpareJacket]")'),false);
+  await mouseClick(pane+' [aria-label="关闭样式窗格"]');
+  await mouseClick(tab('design'));
+  await mouseClick(action('删除未使用样式'));
+  await observe(field('要删除的样式'));
+  const reasons={};
+  for (const [id,message] of [['Normal',/内置/],['MeasurementBase',/继承/],['DeskMemo',/正文/],['FooterGuard',/页脚/]]) {
+    await valueOf(field('要删除的样式'),id);
+    await observe(confirm+':disabled');
+    reasons[id]=await evaluate('document.querySelector(".form-popover output").textContent');
+    assert.match(reasons[id],message);
+  }
+  await shot('docx-t107-protected');
+  await valueOf(field('要删除的样式'),'SpareJacket');
+  await observe(confirm+':enabled');
+  await close();
+  assert.equal((await status()).cursor,before+1);
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  assert.ok(changed(await word()));
+  await mouseClick('button.document-mode[aria-label="编辑"]');
+  await observe(tab('home'));
+  await mouseClick(tab('home'));
+  await mouseClick(action('样式窗格'));
+  await observe(pane);
+  assert.equal(await evaluate('document.querySelector(".word-style-pane select").value'),'used');
+  assert.equal(await evaluate('document.querySelector(".word-style-pane input[type=checkbox]").checked'),false);
+  await observe(pane+' [data-word-pane-style=DeskMemo]');
+  await shot('docx-t105-reopen');
+  await mouseClick(pane+' [aria-label="关闭样式窗格"]');
+  const {clickWordRibbon}=await import('./docx-ribbon-controls.mjs');
+  const homeControl=label=>clickWordRibbon(context,'button[aria-label="'+label+'"]');
+  const untouched=(await status()).cursor;
+  await clickGlyph(target,2);
+  await mouseClick(tab('design'));
+  await homeControl('样式图库');
+  const gallery='.word-style-gallery[role=dialog]';
+  await observe(gallery+' [aria-label="段落样式分类"]');
+  await valueOf(gallery+' [aria-label="段落样式分类"]','custom');
+  await observe(gallery+' [data-word-paragraph-style="DeskMemo"]');
+  assert.equal(await evaluate('document.querySelector(".word-style-gallery [data-word-paragraph-style=Normal]")!==null'),false);
+  await shot('docx-t101-custom');
+  await close();
+  await mouseClick(tab('home'));
+  await clickGlyph(target,2);
+  await homeControl('选择');
+  await mouseClick('[role=menuitem][aria-label="选择格式相似的文本"]');
+  const collected=await until(()=>evaluate('CSS.highlights.get("word-copy-selection")?.size'),'matching run highlights');
+  assert.ok(collected>=2);
+  await observe('.word-collected-status:not([hidden])');
+  assert.equal((await status()).cursor,untouched);
+  await shot('docx-t115-similar');
+  passed('DOCX-T101-custom-styles','DOCX-T115-similar-text');
+  record('docx-style-alignment',name,{style:style(await word()).id,reasons,collected});
+  passed('DOCX-T104-new-style-relations','DOCX-T105-filter-preview-memory','DOCX-T107-usage-diagnostics');
 }

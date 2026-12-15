@@ -1,3 +1,4 @@
+import { button, element, field, input } from './dom.js';
 import { object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
@@ -9,6 +10,7 @@ type GrammarIssue = { start: number; length: number; description: string; sugges
 type AutoCorrectRule = { word: string; replacement: string };
 export type WordProofing = {
   canSuggest: boolean;
+  scan(anchor: HTMLElement): void;
   suggest(anchor: HTMLElement): void;
   configure(anchor: HTMLElement): void;
 };
@@ -45,16 +47,48 @@ export function wordProofingRange(text: string, start: number, end: number): Wor
   return undefined;
 }
 
-export function wordSpellingIgnores() {
+const dictionaryEvent = 'word-dictionary-update';
+
+export function wordSpellingIgnores(app: Workbench) {
+  const prefix=app.storage(':word-dictionary:');
+  const dictionaries=new Map<string,Set<string>>();
+  function dictionary(locale:string) {
+    const saved=dictionaries.get(locale);
+    if(saved) return saved;
+    const values=new Set<string>();
+    try {
+      const data:unknown=JSON.parse(localStorage.getItem(prefix+locale)??'[]');
+      if(Array.isArray(data)) for(const word of data)
+        if(typeof word==='string'&&isWord(word)) values.add(word.normalize('NFC'));
+    } catch { /* Spell checking also works without local storage. */ }
+    dictionaries.set(locale,values);
+    return values;
+  }
+  function update(locale:string,word:string,add:boolean) {
+    const value=word.trim().normalize('NFC');
+    if(!isWord(value)) throw new Error(officeLabel(app,['请填写一个单词','Enter one word']));
+    const next=new Set(dictionary(locale));
+    if(add) next.add(value);
+    else next.delete(value);
+    if(next.size) localStorage.setItem(prefix+locale,JSON.stringify([...next]));
+    else localStorage.removeItem(prefix+locale);
+    dictionaries.set(locale,next);
+    window.dispatchEvent(new Event(dictionaryEvent));
+  }
+
   const words=new Set<string>();
   const occurrences=new Set<string>();
   const key=(language:string,word:string)=>language+'\u0000'+word.normalize('NFC');
   const at=(language:string,word:string,paragraph:string,start:number)=>key(language,word)+'\u0000'+paragraph+'\u0000'+start;
   return {
+    dictionary, update, invalidate:()=>dictionaries.clear(),
     has:(language:string,word:string,paragraph:string,start:number)=>
+      dictionary(language).has(word.normalize('NFC')) ||
       words.has(key(language,word)) || occurrences.has(at(language,word,paragraph,start)),
     once:(language:string,target:WordSpellingTarget)=>occurrences.add(at(language,target.word,target.paragraphId,target.start)),
     all:(language:string,word:string)=>words.add(key(language,word)),
+    unignoreAll:(language:string,word:string)=>words.delete(key(language,word)),
+    unignoreOnce:(language:string,target:WordSpellingTarget)=>occurrences.delete(at(language,target.word,target.paragraphId,target.start)),
     clear:()=>{ words.clear(); occurrences.clear() },
     get count(){ return words.size+occurrences.size },
   };
@@ -140,6 +174,12 @@ export function mountWordSpelling(root: HTMLElement, signal: AbortSignal, getPar
     const ticket = ++sequence;
     timer = window.setTimeout(() => void paint(ticket), 220);
   };
+  const dictionaryChanged=()=>{ ignored.invalidate();refresh() };
+  window.addEventListener(dictionaryEvent,dictionaryChanged,{signal});
+  window.addEventListener('storage',event=>{
+    if (!event.key || event.key.includes(':word-dictionary:')) dictionaryChanged();
+  },{signal});
+  ignored.invalidate();
   const observer = new ResizeObserver(refresh);
   observer.observe(root);
   root.addEventListener('scroll', refresh, { signal, passive: true });
@@ -298,4 +338,240 @@ export function correctWordOnInput(app: Workbench, editor: HTMLTextAreaElement, 
   if (editor.value.slice(end, caret) !== event.data) return;
   const rule=wordCorrection(app,editor.value,end,event.data,languageAt);
   if (rule) editor.setRangeText(rule.replacement,rule.start,rule.end,'preserve');
+}
+
+type SpellingIssue = WordSpellingTarget & { language: string; suggestions: string[]; text: string };
+export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fields,
+  ignored: ReturnType<typeof wordSpellingIgnores>, refresh: () => void,
+  current: () => boolean, locate: (issue: WordSpellingTarget) => void,
+  correct: (targets: WordSpellingTarget[], replacement: string) => Promise<void>) {
+  const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
+  const desktop = window.mokrew;
+  const panel = element('div','menu word-spelling-dialog');
+  panel.setAttribute('role','dialog');
+  const title = local('拼写检查','Spelling');
+  panel.setAttribute('aria-label',title);
+  const header = element('header');
+  header.append(element('strong','',title), button(local('关闭','Close'),()=>app.popups.close(true),'x'));
+  const language = element('select');
+  language.setAttribute('aria-label',local('词典语言','Dictionary language'));
+  language.add(new Option(local('使用原稿语言','Document languages'), ''));
+  const excerpt = element('p');
+  const output = element('output');
+  output.setAttribute('aria-live','polite');
+  const entry = input(local('更改为','Change to'));
+  entry.spellcheck = false;
+  entry.maxLength = 128;
+  const choices = element('select');
+  choices.setAttribute('aria-label',local('更改建议','Suggestions'));
+  choices.size = 4;
+  choices.onchange = () => { entry.value = choices.value; enable() };
+  const name = (issue: SpellingIssue) => [issue.language,issue.word].join('\0');
+  const issues: SpellingIssue[] = [];
+  const stack: (() => void)[] = [];
+  let index = 0, ticket = 0, busy = false;
+  const actions=element('footer');
+  const next = (all: boolean) => {
+    const issue = issues[index];
+    if (!issue || !current()) return;
+    const here = index;
+    if (all) {
+      ignored.all(issue.language,issue.word);
+      stack.push(() => {ignored.unignoreAll(issue.language,issue.word);index=here});
+    } else {
+      ignored.once(issue.language,issue);
+      stack.push(() => {ignored.unignoreOnce(issue.language,issue);index=here});
+    }
+    refresh();
+    render();
+  };
+  const change = (all: boolean, remove=false) => {
+    const issue = issues[index];
+    if (!issue || busy || !current()) return;
+    const matches=all ? issues.filter(item=>name(item)===name(issue)&&!ignored.has(item.language,item.word,item.paragraphId,item.start)) : [issue];
+    busy=true;
+    enable();
+    app.act(async()=>{
+      try {
+        await correct(matches,remove ? '' : entry.value);
+        if (panel.isConnected) app.popups.close();
+      } finally { busy=false; enable() }
+    });
+  };
+  const once=button(local('忽略','Ignore'),()=>next(false),undefined,'flat-button');
+  const every=button(local('全部忽略','Ignore all'),()=>next(true),undefined,'flat-button');
+  const undo=button(local('撤销忽略','Undo ignore'),()=>{stack.pop()?.();refresh();render()},'undo','flat-button');
+  const changeOne=button(local('更改','Change'),()=>change(false),undefined,'primary-button');
+  const changeAll=button(local('全部更改','Change all'),()=>change(true),undefined,'flat-button');
+  const remove=button(local('删除','Delete'),()=>change(false,true),'trash-2','flat-button');
+  const add=button(local('添加到词典','Add to dictionary'),()=>{
+    const item=issues[index];
+    if(!item || !current() || busy) return;
+    app.act(async()=>{ignored.update(item.language,item.word,true);lastAdded=item.language;render()});
+  },undefined,'flat-button');
+  const custom=button(local('自定义词典','Custom dictionary'),()=>editDictionary(),undefined,'flat-button');
+  actions.append(once,every,undo,add,custom,remove,changeOne,changeAll);
+  function editDictionary() {
+    const pane=element('section','word-dictionary');
+    const locale=element('select');
+    locale.setAttribute('aria-label',local('自定义词典语言','Custom dictionary language'));
+    const tag=lastAdded||language.value||issues[index]?.language||lastLocale||wordProofingLanguage(stringValue(object(word.defaultLanguage).language));
+    for (const key of new Set([tag,...Array.from(language.options,o=>o.value).filter(Boolean)]))
+      locale.add(new Option(key,key));
+    const list=element('select');
+    list.size=6;
+    list.setAttribute('aria-label',local('词典中的单词','Dictionary words'));
+    const value=input(local('添加单词','Add word'));
+    value.maxLength=128; value.spellcheck=false;
+    const create=button(local('新增单词','Add word'),()=>update(true),'plus','flat-button');
+    const drop=button(local('移除单词','Remove word'),()=>update(false),'trash-2','flat-button');
+    const back=button(local('返回拼写检查','Back to spelling'),()=>{
+      pane.remove();
+      for(const child of body) child.hidden=false;
+      void scan();
+    },'arrow-left','flat-button');
+    const updateButtons=()=>{
+      const candidate=value.value.trim().normalize('NFC');
+      create.disabled=!isWord(candidate)||ignored.dictionary(locale.value).has(candidate);
+      drop.disabled=!list.value;
+    };
+    function fill(){
+      list.replaceChildren();
+      for(const term of [...ignored.dictionary(locale.value)].sort((a,b)=>a.localeCompare(b))) list.add(new Option(term,term));
+      list.selectedIndex=list.options.length?0:-1;
+      value.value='';
+      updateButtons();
+    }
+    function update(insert:boolean) {
+      app.act(async()=>{
+        ignored.update(locale.value,insert?value.value:list.value,insert);
+        fill();
+      });
+    }
+    value.oninput=updateButtons;
+    list.onchange=updateButtons;
+    locale.onchange=fill;
+    const bar=element('footer');
+    bar.append(create,drop,back);
+    pane.append(element('strong','',local('自定义词典','Custom dictionary')),locale,list,value,bar);
+    const body=[...panel.children].filter((child): child is HTMLElement=>child instanceof HTMLElement && child!==header);
+    for(const child of body) child.hidden=true;
+    panel.append(pane);
+    fill();
+    value.focus();
+  }
+  let lastLocale='',lastAdded='';
+  entry.oninput=()=>enable();
+  function enable() {
+    const issue=issues[index];
+    const off=busy||!issue||!current();
+    once.disabled=every.disabled=entry.disabled=remove.disabled=add.disabled=off;
+    custom.disabled=busy||!current();
+    choices.disabled=off||!choices.options.length;
+    undo.disabled=busy||!stack.length||!current();
+    language.disabled=busy;
+    changeAll.disabled=changeOne.disabled=off||!entry.value.trim()||entry.value===issue?.word;
+  }
+  const unavailable=new Set<string>();
+  function render() {
+    while(index<issues.length) {
+      const candidate=issues[index]!;
+      if(!ignored.has(candidate.language,candidate.word,candidate.paragraphId,candidate.start)) break;
+      index++;
+    }
+    const item=issues[index];
+    excerpt.replaceChildren();
+    choices.replaceChildren();
+    entry.value='';
+    if (item) {
+      lastLocale=item.language;
+      output.textContent=item.language+' · '+local('单词不在词典中','Not in dictionary')+' · '+(index+1)+' / '+issues.length;
+      excerpt.append(item.text.slice(Math.max(0,item.start-75),item.start),element('mark','',item.word),item.text.slice(item.end,item.end+75));
+      for (const value of item.suggestions) choices.add(new Option(value,value));
+      choices.selectedIndex=choices.options.length ? 0 : -1;
+      entry.value=choices.value;
+      if (!item.suggestions.length) output.textContent+=' · '+local('没有更改建议','No suggestions');
+      locate(item);
+    } else output.textContent=local('检查完毕','Check complete');
+    if(unavailable.size) output.textContent+=' · '+local('无本机词典','No local dictionary')+' '+[...unavailable].join(', ');
+    enable();
+  }
+  panel.append(header,language,output,excerpt,field(local('更改为','Change to'),entry),choices,actions);
+  app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>{ticket++});
+
+  async function scan() {
+    const sequence=++ticket;
+    const active=()=>panel.isConnected && sequence===ticket && current();
+    issues.length=stack.length=index=0;
+    unavailable.clear();
+    busy=true;
+    enable();
+    output.textContent=local('正在使用本机词典检查…','Checking local dictionaries…');
+    try {
+      if(!desktop?.checkSpelling) throw new Error(local('本机拼写服务不可用','Local spell checker unavailable'));
+      const available=await desktop.wordDictionaries?.();
+      if(!active())return;
+      if (language.options.length===1) for(const tag of available??[]) language.add(new Option(tag,tag));
+      const fallback=stringValue(object(word.defaultLanguage).language);
+      const languages=new Map<string,string>();
+      const supported=available && new Set(available.map(tag=>tag.split('-')[0]?.toLowerCase()));
+      const batches=new Map<string,Set<string>>();
+      const pending:SpellingIssue[]=[];
+      function visit(blocks:Fields[]) {
+        for (const block of blocks) {
+          if(block.type!=='paragraph'){
+            for (const row of records(block.rows)) for (const cell of records(row.cells)) visit(records(cell.blocks));
+            continue;
+          }
+          const paragraphId=stringValue(block.id),text=stringValue(block.text);
+          let cursor=0;
+          const runs=records(block.runs).map(run=>{
+            const start=cursor;
+            cursor+=stringValue(run.text).length;
+            return {start,end:cursor,locale:stringValue(run.language)||fallback,
+              skip:run.noProof||object(run.style).noProof||run.revision||run.reviewMarkers||run.field||run.math||run.contentControl||run.drawing};
+          });
+          let pos=0;
+          for(const match of text.matchAll(wordToken)) {
+            const value=match[0],start=match.index,end=start+value.length;
+            while(pos<runs.length&&runs[pos]!.end<=start) pos++;
+            const first=runs[pos];
+            if(value.length>128||!first||first.skip||first.end<end&&runs.some(r=>r.end>start&&r.start<end&&(r.skip||r.locale!==first.locale)))continue;
+            const locale=language.value || languages.get(first.locale) || wordProofingLanguage(first.locale);
+            languages.set(first.locale,locale);
+            if(ignored.has(locale,value,paragraphId,start))continue;
+            if(supported&&!supported.has(locale.split('-')[0]?.toLowerCase())){
+              unavailable.add(locale);continue;
+            }
+            const group=batches.get(locale)??new Set<string>();
+            group.add(value);
+            batches.set(locale,group);
+            pending.push({text,paragraphId,word:value,start,end,language:locale,suggestions:[]});
+          }
+        }
+      }
+      visit(records(word.blocks));
+      const suggestions=new Map<string,string[]>();
+      for(const [locale,words] of batches) {
+        const unique=[...words];
+        for(let offset=0;offset<unique.length;offset+=96){
+          if(!active()) return;
+          for(const item of await desktop.checkSpelling(unique.slice(offset,offset+96),locale))
+            suggestions.set(locale+'\0'+item.word,item.suggestions);
+        }
+      }
+      if(!active())return;
+      for(const candidate of pending) {
+        const found=suggestions.get(name(candidate));
+        if(found) issues.push({...candidate,suggestions:found});
+      }
+      render();
+    } catch(error) {
+      if(active())output.textContent=error instanceof Error ? error.message : String(error);
+    } finally {
+      if(panel.isConnected&&sequence===ticket) {busy=false;enable()}
+    }
+  }
+  language.onchange=()=>{void scan()};
+  void scan();
 }

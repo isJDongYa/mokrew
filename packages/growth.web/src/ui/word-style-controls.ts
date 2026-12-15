@@ -16,7 +16,85 @@ const styleOption = (style: Fields): OfficeOption => {
 };
 const toggleValue = (value: unknown) => value === true ? 'on' : value === false ? 'off' : '';
 
-export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyleId: string): HTMLElement[] {
+export type WordStyleSource = { ids:string[]; paragraph:Fields; run:Fields };
+
+function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefined {
+  if (item.default || !item.customStyle) return ['内置样式和文档默认样式不能删除','Built-in and default styles cannot be deleted'];
+  const id=item.id;
+  const dependent=styles.find(s=>s.id!==id && s.basedOn===id);
+  if (dependent) {
+    const name=stringValue(dependent.name??dependent.id);
+    return ['正被“'+name+'”继承','Inherited by '+name];
+  }
+  if(styles.some(s=>s.id!==id && (s.link===id || s.next===id))) return ['正被其他样式链接或用作后续样式','Used as a linked or following style'];
+  const used=(content:unknown):boolean=>records(content).some(block=>
+    block.styleId===id || records(block.runs).some(run=>run.styleId===id) ||
+    records(block.rows).some(row=>records(row.cells).some(cell=>used(cell.blocks))));
+  if (used(word.blocks)) return ['正文或表格正在使用此样式','Used in the body or a table'];
+  const stories=records(word.sections).flatMap(s=>[...records(s.headers),...records(s.footers)]);
+  if ([...stories,...records(word.footnotes),...records(word.endnotes),...records(word.comments)].some(s=>used(s.blocks))) {
+    return ['页眉、页脚、注释或批注正在使用此样式','Used in a header, footer, note or comment'];
+  }
+}
+const fold=(value:string)=>value.trim().normalize('NFKC').toLocaleLowerCase();
+function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:string,source:()=>WordStyleSource|undefined) {
+  let active:WordStyleSource|undefined;
+  const candidates=styles.filter(style=>style.type==='paragraph' && !style.inheritanceCycle);
+  const defaults=candidates.find(style=>style.default) ?? candidates.find(style=>style.id==='Normal');
+  const parent=candidates.find(style=>style.id===current) ?? defaults;
+  const following=candidates.find(style=>style.id===parent?.next) ?? defaults;
+  const validate=(name:string)=>{
+    if (!name || name.length>253 || /[\u0000-\u001f\u007f]/u.test(name)) return tools.label(['请输入 1 到 253 个字符的样式名称','Enter a style name of 1 to 253 characters']);
+    if (styles.some(style=>style.type==='paragraph' && fold(stringValue(style.name??style.id))===fold(name)))
+      return tools.label(['已存在同名段落样式','This paragraph style name already exists']);
+  };
+  return tools.form(['新建样式','New style'],'plus',[
+    {id:'name',label:['样式名称','Style name']},
+    {id:'basedOn',label:['父样式','Parent style'],value:stringValue(parent?.id),options:[noParent,...candidates.map(styleOption)]},
+    {id:'next',label:['后续段落样式','Following paragraph style'],value:stringValue(following?.id),options:[
+      ['',['相同样式','Same style']],...candidates.map(styleOption)]},
+    {id:'apply',label:['创建后','After creation'],value:source()?.ids.length?'apply':'only',options:[
+      ['apply',['应用于当前段落','Apply to selected paragraphs']],['only',['仅创建样式','Create only']]]},
+  ],fields=>{
+    const name=fields.name!.trim(),problem=validate(name);
+    if (problem) throw new Error(problem);
+    const base=name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu,'').slice(0,200)||'Style';
+    const occupied=new Set(styles.map(item=>fold(stringValue(item.id))));
+    let styleId=base, suffix=1;
+    while (occupied.has(fold(styleId))) styleId=base+(++suffix);
+    const sample=active;
+    const create:Fields={kind:'word.createStyle',styleId,styleType:'paragraph',name,quickFormat:true,
+      ...(fields.basedOn?{basedOn:fields.basedOn}:{}),next:fields.next||styleId};
+    if (sample) {
+      const known=(format:Fields,keys:string[])=>Object.fromEntries(keys.filter(key=>format[key]!=null).map(key=>[key,format[key]]));
+      const runFormat=known(sample.run,['fontFamily','fontSize','bold','italic','strike','color','underlineStyle','characterSpacing','highlightName','verticalAlign']);
+      const paragraphFormat=known(sample.paragraph,['alignment','spaceBefore','spaceAfter','lineSpacing','lineRule','leftIndent','rightIndent',
+        'firstLineIndent','hangingIndent','bidi','keepWithNext','keepLines','widowControl','pageBreakBefore','outlineLevel']);
+      if(Object.keys(runFormat).length)create.runFormat=runFormat;
+      if(Object.keys(paragraphFormat).length)create.paragraphFormat=paragraphFormat;
+    }
+    if (fields.apply!=='apply' || !sample?.ids.length) return create;
+    return {kind:'document.batch',commands:[create,...sample.ids.map(paragraphId=>
+      ({kind:'word.setParagraphFormat',paragraphId,paragraphFormat:{styleId}}))]};
+  },'position',(form,read)=>{
+    active=source();
+    const feedback=element('output');
+    feedback.setAttribute('role','status');
+    const ok=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const check=()=>{
+      const warning=validate(read().name!.trim());
+      feedback.textContent=warning||'';
+      ok.disabled=!!warning;
+    };
+    form.insertBefore(feedback,ok);
+    form.addEventListener('input',check);
+    form.addEventListener('change',check);
+    check();
+    return undefined;
+  });
+}
+
+export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyleId: string, source?:()=>WordStyleSource|undefined): HTMLElement[] {
   const definitions = records(object(word.styleSheet).styles);
   const sorted = [...definitions].sort((a, b) => Number(Boolean(b.customStyle)) - Number(Boolean(a.customStyle))
     || stringValue(a.name).localeCompare(stringValue(b.name)));
@@ -25,7 +103,7 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
     const type = styleTypes.find(([id]) => id === style.type)?.[1];
     return stringValue(style.name ?? style.id) + (type ? ' · ' + tools.label(type) : '');
   };
-  const create = tools.form(['新建样式', 'New style'], 'plus', [
+  const create = source ? paragraphStyleCreator(tools,sorted,currentStyleId,source) : tools.form(['新建样式', 'New style'], 'plus', [
     { id: 'name', label: ['样式名称', 'Style name'] },
     { id: 'type', label: ['样式类型', 'Style type'], value: 'paragraph', options: styleTypes },
   ], fields => ({ kind: 'word.createStyle', name: fields.name, styleType: fields.type, ...(fields.type === 'paragraph' ? { quickFormat: true } : {}) }));
@@ -40,13 +118,31 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
     } })));
   }, { disabled: !sorted.length });
 
-  const deletable = sorted.filter(style => style.default !== true);
+  const deletable = sorted;
   const remove = tools.form(['删除未使用样式', 'Delete unused style'], 'trash-2', [
     { id: 'id', label: ['要删除的样式', 'Style to delete'], value: '', options: [['', ['选择样式', 'Choose a style']], ...deletable.map(styleOption)] },
   ], deletable.length ? fields => {
-    if (!deletable.some(style => style.id === fields.id)) throw new Error(tools.label(['请选择未使用的样式', 'Choose an unused style']));
+    const item=deletable.find(style => style.id === fields.id);
+    if (!item) throw new Error(tools.label(['请选择未使用的样式', 'Choose an unused style']));
+    const reason=deletionReason(word,definitions,item);
+    if (reason) throw new Error(tools.label(reason));
     return { kind: 'word.deleteStyle', styleId: fields.id };
-  } : undefined);
+  } : undefined,'position',(form,read)=>{
+    const feedback=element('output');
+    feedback.setAttribute('role','status');
+    const ok=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const check=()=>{
+      const item=deletable.find(style=>style.id===read().id);
+      const reason=item && deletionReason(word,definitions,item);
+      feedback.textContent=reason?tools.label(reason):'';
+      ok.disabled=!!reason || !item;
+    };
+    form.insertBefore(feedback,ok);
+    form.addEventListener('change',check);
+    form.addEventListener('input',check);
+    check();
+    return undefined;
+  });
   const cycles = Array.isArray(object(word.styleSheet).inheritanceCycles) ? object(word.styleSheet).inheritanceCycles as unknown[][] : [];
   const diagnosis = tools.menu(['样式继承问题', 'Style inheritance issues'], 'triangle-alert', cycles.map(cycle => ({
     label: [...cycle, cycle[0]].map(id => named.find(([value]) => value === id)?.[1][0] ?? String(id)).join(' → '),

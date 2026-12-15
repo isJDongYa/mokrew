@@ -16,7 +16,7 @@ export type WordComparisonEdit =
 type ChangeType = WordComparisonEdit['kind'] | 'structure';
 type FormatDifference = { name: string; before: unknown; after: unknown };
 type Change = { id: string; kind: ChangeType; row: number; left?: Span; right?: Span; before: string; after: string;
-  mergeable: boolean; properties?: FormatDifference[] };
+  areas?: string[]; mergeable: boolean; properties?: FormatDifference[] };
 type Row = { left?: Side; right?: Side; kind: 'paragraph' | 'table' | 'story' | 'object' };
 type Counterpart = { blocks?: unknown; revisions?: unknown; comments?: unknown; bookmarks?: unknown; sections?: unknown; footnotes?: unknown; endnotes?: unknown };
 type Token = Span & { text: string };
@@ -186,6 +186,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
   }
 
   function matchParagraph(a: Block, b: Block): void {
+    const startChange=changes.length;
     const row = rows.push({ left: side(a), right: side(b), kind: 'paragraph' }) - 1;
     const before = a.text ?? '', after = b.text ?? '';
     const owner = a.id && !protectedIds.has(a.id) ? { paragraphId: a.id, expected: before } : undefined;
@@ -223,6 +224,31 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
         if (rightRun.end <= leftRun.end) indexB++;
       }
     }
+    // A field result is also part of paragraph text. Keep ordinary edits in the
+    // same paragraph visible when the user excludes field comparisons.
+    function fieldRanges(p:Block) {
+      let at=0;
+      return records(p.runs).flatMap(run=>{
+        const start=at;
+        at+=string(run.text).length;
+        return run.field ? [{start,end:at,instruction:string(run.field)}] : [];
+      });
+    }
+    const fieldsA=fieldRanges(a), fieldsB=fieldRanges(b);
+    if (fieldsA.length || fieldsB.length) {
+      const inside=(s:Span|undefined,ranges:ReturnType<typeof fieldRanges>)=>s && s.start!==s.end &&
+        ranges.some(r=>s.start>=r.start && s.end<=r.end);
+      for(const c of changes.slice(startChange)) {
+        if(inside(c.left,fieldsA)||inside(c.right,fieldsB))c.areas=['fields'];
+      }
+      for(let i=0;i<Math.max(fieldsA.length,fieldsB.length);i++) {
+        const left=fieldsA[i],right=fieldsB[i];
+        if(left?.instruction===right?.instruction)continue;
+        add(row,'structure',left?.instruction??'',right?.instruction??'',undefined,
+          left&&{start:left.start,end:left.end},right&&{start:right.start,end:right.end});
+        changes.at(-1)!.areas=['fields'];
+      }
+    }
     const pFormat = differenceFormat(field(a.directParagraphFormat), field(b.directParagraphFormat), paragraphFormatKeys, () => null);
     if (pFormat && Object.keys(pFormat).length) add(row, 'paragraph-format', before, after, owner
       ? { kind: 'paragraph-format', ...owner, format: pFormat } : undefined, undefined, undefined,
@@ -234,15 +260,18 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
       matchParagraph(a, b);
     } else if (a.type === 'table' && b.type === 'table' && exact(a, b)) {
       rows.push({ left: { text: '▦' }, right: { text: '▦' }, kind: 'table' });
+      const startChange=changes.length;
       const originalRows = records(a.rows), revisedRows = records(b.rows);
       for (let y = 0; y < originalRows.length; y++) {
         const originalCells = records(originalRows[y]!.cells), revisedCells = records(revisedRows[y]!.cells);
         for (let x = 0; x < originalCells.length; x++) compareBlocks(blocks(originalCells[x]!.blocks), blocks(revisedCells[x]!.blocks), false);
       }
+      for(const c of changes.slice(startChange)) if(!c.areas?.includes('tables')) c.areas=[...(c.areas??[]),'tables'];
     } else {
       const row = rows.push({ left: side(a), right: side(b), kind: a.type === 'table' ? 'table' : 'object' }) - 1;
       if (JSON.stringify(objectIdentity(a)) !== JSON.stringify(objectIdentity(b)) || a.type === 'table' && !exact(a, b)) {
         add(row, 'structure', blockText(a), blockText(b));
+        if(a.type==='table'||b.type==='table')changes.at(-1)!.areas=['tables'];
       }
     }
   }
@@ -261,6 +290,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
           const safe = body && old.type === 'paragraph' && old.id && plain(old) && !protectedIds.has(old.id);
           add(row, old.type === 'paragraph' ? 'delete-paragraph' : 'structure', blockText(old), '', safe
             ? { kind: 'delete-paragraph', paragraphId: old.id!, expected: old.text ?? '' } : undefined);
+          if(old.type==='table')changes.at(-1)!.areas=['tables'];
         }
         for (const next of right.slice(y, toY)) {
           const row = rows.push({ right: side(next), kind: next.type === 'paragraph' ? 'paragraph' : 'object' }) - 1;
@@ -269,6 +299,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
           add(row, next.type === 'paragraph' ? 'insert-paragraph' : 'structure', '', blockText(next), safe
             ? { kind: 'insert-paragraph', afterId: previous?.id, beforeId: following?.id, runs: newRuns(next),
               format: comparableFormat(field(next.directParagraphFormat), paragraphFormatKeys), paragraphId: next.id! } : undefined);
+          if(next.type==='table')changes.at(-1)!.areas=['tables'];
         }
       });
     });
@@ -311,6 +342,19 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     for (const type of ['footnotes', 'endnotes', 'comments'] as const) {
       for (const [index, item] of records(doc[type]).entries()) stories.set(type + ':' + index, string(item.text) || blocks(item.blocks).map(blockText).join('\n'));
     }
+    let boxIndex=0;
+    function collectBoxes(items:Block[]) {
+      for (const block of items) {
+        if(block.type==='table') for(const row of records(block.rows))
+          for(const cell of records(row.cells)) collectBoxes(blocks(cell.blocks));
+        for(const run of records(block.runs)) {
+          const image=field(run.image);
+          if(image.drawingKind==='text-box') stories.set('boxes:'+boxIndex++,
+            records(field(image.box).paragraphs).map(p=>string(p.text)).join('\n'));
+        }
+      }
+    }
+    collectBoxes(blocks(doc.blocks));
     return stories;
   }
   const existing = storyText(original), proposed = storyText(revised);
@@ -319,6 +363,8 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     if (left === right) continue;
     const row = rows.push({ left: { text: left }, right: { text: right }, kind: 'story' }) - 1;
     add(row, 'structure', left, right);
+    const area=key.split(':')[0]!;
+    changes.at(-1)!.areas=[area==='footnotes'||area==='endnotes'?'notes':area==='headers'||area==='footers'?'stories':area];
   }
   return { rows, changes:changes.filter(c=>!consumed.has(c.id)), edits };
 }

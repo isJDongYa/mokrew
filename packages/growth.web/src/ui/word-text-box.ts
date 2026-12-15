@@ -220,9 +220,14 @@ export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates:
   if (object(drawing.box).wordArtPreset) return wordArtRibbon(view, drawing, readOnly);
   const tools = view.tools;
   const drawingId = stringValue(drawing.drawingId);
+  const linked = (item:Fields) => {
+    const box=object(item.box);
+    return box.continuation || typeof box.story==='number' && candidates.some(other=>
+      other.drawingId!==item.drawingId && object(other.box).story===box.story);
+  };
   const empty: OfficeOption[] = candidates.flatMap(item => {
     const id = stringValue(item.drawingId), box = object(item.box);
-    if (!id || id === drawingId || box.simple !== true || box.continuation || box.wordArtPreset || records(box.paragraphs).some(p => stringValue(p.text).trim())) return [];
+    if (!id || id === drawingId || box.simple !== true || linked(item) || box.wordArtPreset || records(box.paragraphs).some(p => stringValue(p.text).trim())) return [];
     const name = stringValue(item.name) || id;
     return [[id, [name, name]]];
   });
@@ -235,8 +240,8 @@ export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates:
   for (const field of dimensions.querySelectorAll('input')) field.min = '.01';
   return { ...tools.tab('word-text-box', ['文本框', 'Text box'],tools.group(['大小','Size'],dimensions),tools.group(['文本流', 'Text flow'],
     ...(['horz','eaVert'] as const).map(direction=>tools.command(direction==='horz'?['横排文字','Horizontal text']:['竖排文字','Vertical text'],
-      direction==='horz'?'align-left':'columns-3',readOnly||!drawingId||object(drawing.box).continuation||object(drawing.box).sequence!==undefined
-        ?undefined:{kind:'word.setTextBoxDirection',drawingId,direction},{pressed:object(drawing.box).direction===direction})),
+      direction==='horz'?'align-left':'columns-3',readOnly||!drawingId||linked(drawing)
+        ?undefined:{kind:'word.setTextBoxDirection',drawingId,direction},{pressed:direction==='horz'?object(drawing.box).direction==='horz':object(drawing.box).direction!=='horz'})),
     tools.form(['链接到空文本框', 'Link to an empty text box'], 'link-2', [
       { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, value: empty[0]?.[0] },
     ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({

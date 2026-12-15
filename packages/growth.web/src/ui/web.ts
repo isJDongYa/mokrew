@@ -39,7 +39,7 @@ import { AccountControl } from './account.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
-import { openPathPicker } from './path-picker.js';
+import { keepPathPickerOpen, openPathPicker } from './path-picker.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
@@ -1132,7 +1132,7 @@ export class Workbench {
     for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
   }
   private creatingWordDraft=false;
-  async newWordDraft(origin:Tab) {
+  async newWordDraft(origin:Tab, initialText?:string) {
     if (this.creatingWordDraft) return;
     this.creatingWordDraft=true;
     try {
@@ -1145,7 +1145,15 @@ export class Workbench {
       const scope={workspace:origin.workspaceId,...toolOwnerArgs(owner)};
       const value=await this.requestDocument(name,{...scope,editor:true,newWordDraft:name});
       if (!value) return;
-      await this.api('document.mode',{...scope,id:value.id,edit:true});
+      const address={...scope,id:value.id};
+      const edit=await this.api<{revision:number}>('document.mode',{...address,edit:true});
+      if(initialText){
+        const {wordPasteCommands}=await import('./word-clipboard.js');
+        const preview=await this.api<{content:{word:{blocks:{id:string}[]}}}>('document.preview',{...address,view:'workbench'});
+        const paragraphId=preview.content.word.blocks[0]!.id;
+        const commands=await wordPasteCommands({plain:initialText},'plain',{paragraphId,startOffset:0,endOffset:0},[]);
+        await this.api('document.command',{...address,revision:edit.revision,command:{kind:'document.batch',commands}});
+      }
       await this.openEditorTab({type:'document',resource:value.id,name:value.name,workspaceId:origin.workspaceId,
         sessionId:owner.sessionId,homeWorkspaceId:owner.homeWorkspaceId});
     } finally { this.creatingWordDraft=false }
@@ -1302,12 +1310,40 @@ export class Workbench {
     }
   }
 
+  private confirmWordReplacement(path: string): Promise<boolean> {
+    const english = this.language === 'en';
+    const dialog = element('dialog','word-settings word-replace-file');
+    const title = english ? 'Replace existing document?' : '替换同名文档？';
+    dialog.setAttribute('aria-label',title);
+    const target = element('p','',path);
+    target.style.overflowWrap = 'anywhere';
+    const cancel = button(this.tr('cancel'), () => dialog.close(), undefined, 'flat-button');
+    const replace = button(english ? 'Replace' : '替换', () => dialog.close('replace'), undefined, 'primary-button');
+    const footer = element('div','word-settings-footer');
+    footer.append(cancel, replace);
+    dialog.append(element('h2','',title),target,element('p','',english
+      ? 'This file already exists. Replacing it will overwrite its contents.'
+      : '文件已存在。替换后，目标文件的内容将被当前文档覆盖。'),footer);
+    return new Promise(resolve => {
+      dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'replace') };
+      document.body.append(dialog);
+      dialog.showModal();
+      cancel.focus();
+    });
+  }
+
   saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string },
     accepted: () => void | Promise<void>): void {
     openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
       name: document.name, path: document.path, confirm: async ([path]) => {
         if (document.format==='docx' && !/\.docx$/iu.test(path)) path += '.docx';
-        const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path });
+        const replaceWordTarget = document.format === 'docx'
+          ? await this.api<{path:string;version:string;revision:number}|null>('document.save', {...scope, path, checkWordTarget:true})
+          : undefined;
+        if (replaceWordTarget && !await this.confirmWordReplacement(replaceWordTarget.path)) return keepPathPickerOpen;
+        const saved = await this.api<{ name: string; path: string }>('document.save', {
+          ...scope, path, ...(replaceWordTarget ? {replaceWordTarget} : {}),
+        });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
           editor.files = editor.files.map(tab => {

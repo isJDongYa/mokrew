@@ -89,6 +89,7 @@ function parseShading(element) {
         ...optional('pattern', pattern),
         ...optional('color', color),
         ...optional('fill', fill),
+        ...optional('themeFill', wordAttribute(element,'themeFill')),
     };
 }
 
@@ -582,6 +583,11 @@ function noteBodyText(note) {
     const cloneWithoutMarkers = (node) => {
         if (node.kind !== 'element')
             return '';
+        if (isWord(node,'r') && node.children.length>=3) {
+            const parts=childOoxmlElements(node).filter(child=>!isWord(child,'rPr'));
+            if (parts.length===3 && (isWord(parts[1],'footnoteRef') || isWord(parts[1],'endnoteRef')) &&
+                isWord(parts[0],'t') && elementText(parts[0])==='[' && isWord(parts[2],'t') && elementText(parts[2])===']') return '';
+        }
         if (isWord(node, 'footnoteRef') || isWord(node, 'endnoteRef')
             || isWord(node, 'separator') || isWord(node, 'continuationSeparator'))
             return '';

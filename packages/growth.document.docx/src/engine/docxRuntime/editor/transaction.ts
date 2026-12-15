@@ -40,6 +40,7 @@ const nativeCommands = new Set([
   'word.deleteHardBreak',
   'word.insertSectionBreak',
   'word.deleteSectionBreak',
+  'word.deleteSection',
   'word.insertTable',
   'word.setTableProperties',
   'word.setTableRowProperties',

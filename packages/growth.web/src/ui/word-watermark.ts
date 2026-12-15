@@ -30,6 +30,7 @@ export function renderWordWatermark(mark: Fields, picture: (id: string) => HTMLI
   if (source) {
     const image = picture(source);
     image.alt = '';
+    if (mark.washout) image.style.filter='contrast(30%) brightness(150%)';
     layer.append(image);
   } else {
     const value = element('span','word-watermark-text',label);

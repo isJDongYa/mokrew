@@ -9,13 +9,14 @@ import { createTableCell, ensureWordTableGrid, setTableCellVerticalMerge, tableC
 import { directWordChild, ensureWordChild, findParent, insertAfter, isWord,
   assertGridSize, deterministicWordIdentifier, pointsToTwips, removeDirectWordChild, removeNode, visit, wordAttribute, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
-const commands = new Set(['word.reshapeTable', 'word.positionTable', 'word.splitTable', 'word.distributeTableRows', 'word.distributeTableColumns',
+const commands = new Set(['word.deleteLastTableBand', 'word.reshapeTable', 'word.positionTable', 'word.splitTable', 'word.distributeTableRows', 'word.distributeTableColumns',
   'word.resizeTableColumn', 'word.resizeTable', 'word.moveTable', 'word.reorderTableBand', 'word.autoFitTable',
   'word.setTableOuterBorders', 'word.setTableBorderEdge']);
 export const isWordTableLayoutEdit = command => commands.has(command.kind);
 
 export function writeWordTableLayoutEdit(context, table, command) {
   switch (command.kind) {
+    case 'word.deleteLastTableBand': return deleteLastTableBand(context, table, command);
     case 'word.reshapeTable': return reshapeTable(context,table,command);
     case 'word.positionTable': return positionTable(context,table,command.position);
     case 'word.splitTable': return splitTable(context, table, command.rowId);
@@ -36,6 +37,28 @@ const tableBandBoundaries = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRan
   'sdt', 'ins', 'del', 'moveFrom', 'moveTo', 'moveFromRangeStart', 'moveFromRangeEnd', 'moveToRangeStart', 'moveToRangeEnd',
   'fldSimple', 'fldChar', 'instrText']);
 const uniqueBandElements = new Set(['drawing', 'pict', 'object', 'footnoteReference', 'endnoteReference', 'commentReference', 'id']);
+
+// Deleting the last band removes this one table only. Keep surrounding
+// paragraphs separate, and refuse ambiguous, stale or range-bearing targets.
+function deleteLastTableBand(context, table, { axis, rowId, cellId }) {
+  const parent=findParent(context.root,table);
+  if (parent!==context.body) throw new Error('请先选择正文中的独立表格。');
+  const rowIndex=requireTableRowIndex(table,rowId);
+  const position=requireTableCellPosition(table,cellId);
+  const grid=directWordChild(table,'tblGrid');
+  const last=axis==='row' ? tableRows(table).length===1 : axis==='column' &&
+    grid && childOoxmlElements(grid).filter(n=>isWord(n,'gridCol')).length===1;
+  if (!last || rowIndex!==position.rowIndex) throw new Error('表格结构已改变，请重新选择最后一行或一列。');
+  visit(table,n=>{
+    if (tableBandBoundaries.has(n.name.localName) || uniqueBandElements.has(n.name.localName) || isWord(n,'tbl')) {
+      throw new Error('表格含嵌套对象、域或范围标记，不能直接删除最后一行或一列。');
+    }
+  });
+  if (!childOoxmlElements(parent).some(n=>isWord(n,'p'))) {
+    insertAfter(context.root,table,createParagraph(context,[{text:''}]));
+  }
+  removeNode(parent,table);
+}
 
 function reorderTableBand(context, table, { axis, fromId, toId, position, copy = false }) {
   if (!['row', 'column'].includes(axis) || !['before', 'after'].includes(position)

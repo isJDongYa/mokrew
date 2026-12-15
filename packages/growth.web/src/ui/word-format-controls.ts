@@ -25,6 +25,32 @@ const emphasis = [
 export type WordFormatRange = { paragraph?: Fields; start: number; end: number };
 const batch = (commands: Fields[]): Fields | undefined => commands.length > 1 ? { kind: 'document.batch', commands } : commands[0];
 
+// Keep disjoint ranges separate so applying a format cannot touch an intervening run.
+export function wordSimilarText(source:Fields, from:number, to:number, paragraphs:Fields[]) {
+  const sample=wordRunFormatting([{paragraph:source,start:from,end:to}]).formats[0];
+  if (!sample) return [];
+  const signature=(run:Fields)=>JSON.stringify([
+    run.fontFamily,run.eastAsiaFont,run.asciiFont,run.fontSize,!!run.bold,!!run.italic,!!run.strike,!!run.doubleStrike,
+    run.underlineStyle??'none',stringValue(run.color).replace(/^#/u,'').toUpperCase(),
+    run.highlightName??'none',run.verticalAlign??'baseline',run.characterSpacing??0,run.scaling??100,
+  ]);
+  const expected=signature(sample);
+  const matched:{id:string;start:number;end:number}[]=[];
+  for (const paragraph of paragraphs) {
+    const id=stringValue(paragraph.id);
+    let offset=0;
+    for (const run of records(paragraph.runs)) {
+      const start=offset;
+      offset+=stringValue(run.text).length;
+      if (!id || offset===start || !isWordTextEditable([run]) || signature({...run,...object(run.style)})!==expected) continue;
+      const previous=matched.at(-1);
+      if (previous && previous.id===id && previous.end===start) previous.end=offset;
+      else matched.push({id,start,end:offset});
+    }
+  }
+  return matched;
+}
+
 export function wordParagraphStyles(word: Fields): OfficeOption[] {
   return [['', ['默认段落样式', 'Default paragraph style']], ...records(word.styles)
     .filter(style => style.type === 'paragraph' && typeof style.id === 'string')
@@ -50,7 +76,13 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
     const search = input(searchLabel, '', 'search');
     search.placeholder = searchLabel;
     search.spellcheck = false;
-    panel.append(search);
+    const filter=element('select','office-select');
+    filter.setAttribute('aria-label',tools.label(['段落样式分类','Paragraph style category']));
+    for (const [key,label] of [
+      ['all',['全部样式','All styles']],['headings',['标题','Headings']],
+      ['body',['正文样式','Body styles']],['custom',['自定义样式','Custom styles']],
+    ] as const) filter.append(new Option(tools.label(label),key));
+    panel.append(search,filter);
     const list = element('div', 'word-style-gallery-tiles');
     list.setAttribute('role', 'radiogroup');
     list.setAttribute('aria-label', tools.label(['段落样式', 'Paragraph style']));
@@ -62,8 +94,12 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
       tile.dataset.wordParagraphStyle = id;
       const sample = element('span', 'word-style-gallery-sample', title);
       const format = object(style?.runFormat);
-      tile.addEventListener('pointerenter', () => previewFont?.(format, true));
-      tile.addEventListener('pointerleave', () => previewFont?.());
+      const heading=/^(?:heading|标题)\s*[1-9]$/iu.test(id) || /^(?:heading|标题)\s*[1-9]$/iu.test(title)
+        || Number(object(style?.paragraphFormat).outlineLevel)<9;
+      tile.dataset.styleGroup=heading?'headings':'body';
+      if (style?.customStyle) tile.dataset.customStyle='';
+      for(const event of ['pointerenter','focus'])tile.addEventListener(event, () => previewFont?.(format,true));
+      for(const event of ['pointerleave','blur'])tile.addEventListener(event, () => previewFont?.());
       if (format.bold === true) sample.style.fontWeight = '700';
       if (format.italic === true) sample.style.fontStyle = 'italic';
       if (typeof format.fontFamily === 'string') sample.style.fontFamily = format.fontFamily;
@@ -81,22 +117,24 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
     const more = button(tools.label(['更多样式', 'More styles']), () => {
       expanded = true;
       showMatches();
-      tiles[initial]?.focus();
+      list.querySelectorAll('button')[initial]?.focus();
     }, undefined, 'word-style-gallery-more');
     const empty = element('div', 'muted', tools.label(['没有匹配样式', 'No matching styles']));
     empty.setAttribute('role', 'status');
     panel.append(list, empty, more);
     function showMatches() {
       const query = search.value.trim().toLocaleLowerCase();
-      const matches = query ? tiles.filter(tile =>
-        (tile.textContent + ' ' + tile.dataset.wordParagraphStyle).toLocaleLowerCase().includes(query))
-        : expanded ? tiles : tiles.slice(0, initial);
-      list.replaceChildren(...matches);
+      previewFont?.();
+      const matches=tiles.filter(tile=>(filter.value==='all' || filter.value===tile.dataset.styleGroup ||
+        filter.value==='custom' && tile.dataset.customStyle!==undefined) &&
+        (!query || (tile.textContent+' '+tile.dataset.wordParagraphStyle).toLocaleLowerCase().includes(query)));
+      list.replaceChildren(...(expanded || query ? matches : matches.slice(0,initial)));
       empty.hidden = matches.length !== 0;
-      more.hidden = Boolean(query) || expanded || tiles.length <= initial;
+      more.hidden = Boolean(query) || expanded || matches.length <= initial;
     }
     showMatches();
     search.addEventListener('input', showMatches);
+    filter.addEventListener('change',showMatches);
     search.addEventListener('keydown', event => {
       if (event.isComposing) return;
       const shown = [...list.querySelectorAll<HTMLButtonElement>('button')];
@@ -117,7 +155,9 @@ export function wordParagraphStyleGallery(tools: OfficeTools, word: Fields, curr
         event.target.click();
         return;
       }
-      const directions: Record<string, number> = { ArrowDown: 3, ArrowUp: -3, ArrowLeft: -1, ArrowRight: 1 };
+      const columns=getComputedStyle(list).gridTemplateColumns.split(' ').length;
+      const directions: Record<string, number> = { ArrowDown: columns, ArrowUp: -columns, ArrowLeft: -1, ArrowRight: 1,
+        Home:-tiles.length,End:tiles.length };
       const delta = directions[event.key];
       if (!delta) return;
       event.preventDefault();
@@ -234,12 +274,12 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
   return { canFormat, format, formats, patch, pressed, toggle, uniform, stepSize, underlined, mixedUnderline, toggleUnderline };
 }
 
-type LastFormat = { script:'superscript'|'subscript'; underlineStyle:string; underlineColor?:string; color:Fields; highlightName:string };
+type LastFormat = { strike:'single'|'double'; script:'superscript'|'subscript'; underlineStyle:string; underlineColor?:string; color:Fields; highlightName:string };
 const lastFormats=new WeakMap<OfficeTools,LastFormat>();
 export function lastWordFormat(tools:OfficeTools):LastFormat {
   let last=lastFormats.get(tools);
   if(!last) {
-    last={script:'superscript',underlineStyle:'single',color:{color:'#FF0000',themeColor:null},highlightName:'yellow'};
+    last={strike:'single',script:'superscript',underlineStyle:'single',color:{color:'#FF0000',themeColor:null},highlightName:'yellow'};
     lastFormats.set(tools,last);
   }
   return last;

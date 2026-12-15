@@ -1,18 +1,19 @@
 import { button, element, input } from './dom.js';
 import { type Fields, type OfficeTools, records, stringValue, numeric } from './office-ribbon.js';
-import { wordStyleControls } from './word-style-controls.js';
+import { wordStyleControls, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleShortcuts } from './word-paragraph-layout.js';
 
 type State = {
   word:Fields; current:string;
   apply?:(id:string)=>void;
   clear?:Fields;
+  source?:WordStyleSource;
   canEdit:boolean;
 };
 
 // Each document owns a pane. Keep the keyboard focus, filter and list position
 // across ribbon rebuilds, but bind every click to the latest selection.
-export function wordStylePane(tools:OfficeTools, workspace:HTMLElement) {
+export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:string) {
   const pane=element('aside','word-style-pane');
   const caption=tools.label(['样式','Styles']);
   pane.setAttribute('aria-label',caption);
@@ -28,7 +29,8 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement) {
   display.append(new Option(tools.label(['全部段落样式','All paragraph styles']),'all'),
     new Option(tools.label(['使用中的样式','Styles in use']),'used'));
   const sample=input(tools.label(['显示预览','Show preview']),'','checkbox');
-  sample.checked=true;
+  sample.checked=localStorage.getItem(key+':preview')!=='false';
+  display.value=localStorage.getItem(key+':filter')==='used'?'used':'all';
   label.append(sample,element('span','',sample.placeholder));
   const list=element('div','word-style-options');
   const clear=button(tools.label(['清除格式','Clear formatting']),()=>{
@@ -44,15 +46,23 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement) {
   pane.addEventListener('pointerdown',event=>{
     if(event.target instanceof Element&&event.target.closest('button'))event.preventDefault();
   });
-  sample.onchange=()=>{list.toggleAttribute('data-preview',sample.checked)};
-  display.onchange=()=>paint(true);
+  sample.onchange=()=>{
+    const y=list.scrollTop;
+    list.toggleAttribute('data-preview',sample.checked);
+    list.scrollTop=y;
+    localStorage.setItem(key+':preview',String(sample.checked));
+  };
+  display.onchange=()=>{
+    localStorage.setItem(key+':filter',display.value);
+    paint(true);
+  };
   function paint(force=false) {
     if(!state||pane.hidden)return;
     if(!pane.isConnected)workspace.append(pane);
     const {word,current,apply,canEdit}=state;
     const changed=force||rendered?.word!==word;
     if(changed||rendered?.canEdit!==canEdit||rendered.current!==current) {
-      const [create,edit]=wordStyleControls(tools,word,current);
+      const [create,edit]=wordStyleControls(tools,word,current,()=>state?.source);
       actions.replaceChildren(...(canEdit?[create!,edit!]:[]),clear);
     }
     clear.disabled=!state.clear;

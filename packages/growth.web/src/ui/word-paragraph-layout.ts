@@ -57,6 +57,7 @@ export function wordStyleShortcuts(word: Fields): { id: string; name: string; le
   return styles.sort((a,b) => rank(a) - rank(b));
 }
 
+const wordStylePages = new WeakMap<OfficeTools,{id:string;page:number}>();
 export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string, apply?: (value: string) => void,
   update?: (anchor: HTMLElement) => void, gallery?: HTMLElement) {
   const strip = element('div', 'word-quick-styles');
@@ -80,6 +81,7 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
   strip.append(samples,pages);
   function show(index: number) {
     page = Math.max(0, Math.min(Math.ceil(choices.length / pageSize) - 1, index));
+    wordStylePages.set(tools,{id:current,page});
     previous.disabled = !page;
     next.disabled = (page+1)*pageSize >= choices.length;
     const visible = choices.slice(page*pageSize,(page+1)*pageSize);
@@ -112,7 +114,8 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
     tile.style.fontSize = Math.max(11, Math.min(21, numeric(style.format.fontSize) || 13)) + 'px';
     return tile;
   }
-  show(0);
+  const last=wordStylePages.get(tools);
+  show(last?.id===current?last.page:0);
   strip.setAttribute('aria-label', tools.label(['常用段落样式','Quick paragraph styles']));
   return strip;
 }
@@ -132,6 +135,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     cancelDrag?.();
     if (!active) return;
     active = false;
+    layer.hidden = true;
     refresh(false);
     root.focus({ preventScroll:true });
   };
@@ -379,7 +383,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
   observer.observe(root);
   root.addEventListener('scroll',schedule,{signal,capture:true});
   host.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || !active || event.isComposing || event.defaultPrevented) return;
+    if (event.key !== 'Escape' || !active || event.isComposing || event.defaultPrevented ||
+        event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
     event.preventDefault();
     event.stopPropagation();
     if (cancelDrag) cancelDrag(); else close();
@@ -405,21 +410,38 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       const {id,block,siblings,grid} = state;
       const adjacent = siblings.filter(item => item.type === 'paragraph');
       const index = adjacent.findIndex(item => item.id === id);
+      const progress = element('span','word-layout-progress',label([
+        '第 '+(index+1)+' / '+adjacent.length+' 段', 'Paragraph '+(index+1)+' of '+adjacent.length,
+      ]));
+      progress.setAttribute('role','status');
+      progress.dataset.wordLayoutParagraph = id;
       const nav = (by: number, name: Caption) => {
         const other = adjacent[index+by];
         return tools.action(name,by === 1 ? 'chevron-down' : 'chevron-up',() => go(stringValue(other?.id)),{disabled:!other});
       };
       const props = vals();
       const measure = measureParagraph(block);
+      const bindNumber = (node:HTMLInputElement, change:(value:number)=>Fields) => {
+        const original = node.value;
+        node.addEventListener('keydown',event=>{
+          if (event.isComposing || !['Escape','Enter'].includes(event.key)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === 'Escape') node.value = original;
+          node.blur();
+        });
+        node.addEventListener('change',()=>{
+          if (!active || state?.id !== id || !node.value || !node.checkValidity()) { node.value=original; return }
+          if (original === '' || Number(original)!==node.valueAsNumber) patch(change(node.valueAsNumber));
+        });
+      };
       const distance = (side:Side) => {
         const node = input(label(labels[side])+' (pt)',String(Number(measure.value(side).toFixed(2))),'number');
         node.className = 'word-layout-distance';
         node.step='any';
         node.min=side==='firstLineIndent'?String(-measure.start):'0';
         node.max=side.startsWith('space')?'720':'1584';
-        node.addEventListener('change',()=>{
-          if (node.reportValidity() && node.value) patch(measure.format(side,node.valueAsNumber));
-        });
+        bindNumber(node,n=>measure.format(side,n));
         const row=element('label','word-layout-number',label(labels[side]));
         row.append(node);
         return row;
@@ -436,15 +458,24 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
         amount.title = mixed ? amount.placeholder : label(props.lineRule==='exact'?['固定值','Exact']:['最小值','At least']) + ' ' + amount.placeholder;
       }
       amount.min = '0.1'; amount.step = '0.01'; amount.max = '100';
-      amount.addEventListener('change', () => {
-        if (amount.reportValidity() && amount.value) patch({lineSpacing:amount.valueAsNumber,lineRule:'auto'});
-      });
+      bindNumber(amount,lineSpacing=>({lineSpacing,lineRule:'auto'}));
       const line = (name:Caption, glyph:string, v:number) => tools.action(name,glyph,() =>
-        patch({lineSpacing: Math.max(.1,Math.round(v*100)/100),lineRule:'auto'}),{compact:true});
+        patch({lineSpacing:Math.min(100,Math.max(.1,Math.round(v*100)/100)),lineRule:'auto'}),
+        {compact:true,disabled:!mixed && (v<spacing ? spacing<=.1 : spacing>=100)});
+      const displayGrid=tools.action(['显示网格线','Show document grid'],'grid-3x3',anchor=>{
+        anchor.setAttribute('aria-pressed',String(root.toggleAttribute('data-word-show-grid')));
+      },{disabled:!grid,pressed:grid && root.hasAttribute('data-word-show-grid')});
+      const snap=tools.action(['与网格对齐','Snap to grid'],'grid-3x3',() => patch({snapToGrid:props.snapToGrid === false}),
+        {disabled:!grid,pressed:grid && props.snapToGrid !== false});
+      if (!grid) for (const action of [displayGrid,snap]) {
+        const reason=label(['当前节未启用文档网格，请先在页面设置中启用。','Enable the document grid for this section in Page setup.']);
+        action.dataset.hint=action.title=reason;
+        action.setAttribute('aria-description',reason);
+      }
       const levels = Array.from({length:9},(_,i) => [String(i),[String(i+1),String(i+1)]] as const);
       return { ...tools.tab('paragraph-layout',caption,
         tools.group(['布局','Layout'],tools.primary(tools.action(['关闭段落布局','Close paragraph layout'],'x',close)),
-          nav(-1,['上一段','Previous paragraph']),nav(1,['下一段','Next paragraph'])),
+          tools.rows([progress],[nav(-1,['上一段','Previous paragraph']),nav(1,['下一段','Next paragraph'])])),
         tools.group(['段落间距','Paragraph spacing'],tools.rows([
           line(['减小行距','Decrease spacing'],'minus',spacing-.1),amount,line(['增大行距','Increase spacing'],'plus',spacing+.1),
         ],[tools.action(['紧凑','Compact'],'chevrons-down-up',() => patch({spaceBefore:0,spaceAfter:0,lineSpacing:1,lineRule:'auto'})),
@@ -454,11 +485,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
           [distance('spaceBefore'),distance('spaceAfter'),distance('hangingIndent')])),
         tools.group(['大纲与网格','Outline and grid'],tools.select(['大纲级别','Outline level'],String(block.outlineLevel ?? 9),
           [['9',['普通文本','Body text']], ...levels], level => patch({outlineLevel:Number(level)})),
-          tools.action(['显示网格线','Show document grid'],'grid-3x3',anchor=>{
-            anchor.setAttribute('aria-pressed',String(root.toggleAttribute('data-word-show-grid')));
-          },{disabled:!grid,pressed:grid && root.hasAttribute('data-word-show-grid')}),
-          tools.action(['与网格对齐','Snap to grid'],'grid-3x3',() => patch({snapToGrid:props.snapToGrid === false}),
-            {disabled:!grid,pressed:grid && props.snapToGrid !== false})),
+          displayGrid,snap),
         tools.group(['对齐','Alignment'],...alignment.map(([a,zh,en,glyph]) =>
           tools.action([zh,en],glyph,() => patch({alignment:a}),{compact:true,pressed:props.alignment === a})))
       ), contextual:true };

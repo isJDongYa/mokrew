@@ -1,3 +1,4 @@
+import {predefinedWordPageBorder} from './word-page-art-borders.js';
 import {button,element} from './dom.js';
 import {object,stringValue,type Caption,type Fields,type OfficeTools} from './office-ribbon.js';
 import {changes,flag,openWordSettings,opt,unit,type Field,type Values} from './word-settings.js';
@@ -39,7 +40,7 @@ function strokeFields(prefix:string,edges:Fields,enabled:boolean) {
 }
 
 export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fields[],sectionId:string,layout:Fields,
-  paragraph:Fields,format?: (data:Fields)=>Fields|undefined) {
+  paragraph:Fields,format?: (data:Fields)=>Fields|undefined,flags:Fields={}) {
   const page=object(layout.pageBorders),edges=object(page.edges);
   const shade=object(paragraph.shading);
   const shading:Field[]=[
@@ -50,18 +51,31 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
   ];
   if(!format)for(const field of shading)field.disabled=()=>true;
   const offset=page.offsetFrom??'text';
+  const firstEdge=object(edges[sides.find(side=>edges[side])??'top']);
+  const sourceArt=predefinedWordPageBorder(stringValue(firstEdge.style),'top')?stringValue(firstEdge.style):'';
+  const artStyles=opt(['','无','None'],['stars','星星','Stars'],['apples','苹果','Apples'],['hearts','心形','Hearts'],
+    ['snowflakes','雪花','Snowflakes'],['mapleLeaf','枫叶','Maple leaf'],['chainLink','链条','Chain link'],
+    ['classicalWave','波浪','Classical wave'],['flowersDaisies','雏菊','Daisies'],['checkered','棋盘格','Checkered'],
+    ['basicBlackDots','圆点','Dots'],['doubleDiamonds','菱形','Double diamonds'],['trees','树木','Trees']);
   const options:Field[]=[
     ...sides.map(side=>({...unit('gap'+side,titles[side],object(edges[side]).space??(offset==='page'?24:textGaps[side]),0,31),step:1})),
     {key:'offset',title:['度量依据','Measure from'],value:offset,options:opt(['text','文字','Text'],['page','页边','Page edge']),
       link:d=>Object.fromEntries(sides.map(s=>['gap'+s,String(d.offset==='page'?24:textGaps[s])]))},
     flag('front',['总在前面显示','Always display in front'],page.zOrder!=='back'),
+    flag('surroundHeader',['环绕页眉','Surround header'],!flags.bordersDoNotSurroundHeader,d=>d.offset==='page'),
+    flag('surroundFooter',['环绕页脚','Surround footer'],!flags.bordersDoNotSurroundFooter,d=>d.offset==='page'),
+    flag('alignEdges',['对齐段落和表格边界','Align paragraph and table edges'],!!flags.alignBordersAndEdges,d=>d.offset==='page'),
   ];
   const display=page.display==='firstPage'||page.display==='notFirstPage'?page.display:
     sections.length>1&&Object.keys(edges).length?'section':'all';
   openWordSettings(tools,owner,['边框和底纹','Borders and shading'],[
     {name:['边框','Borders'],fields:strokeFields('p',object(paragraph.borders),!!format)},
     {name:['页面边框','Page border'],initial:true,fields:[
-      ...strokeFields('b',edges,true),
+      ...strokeFields('b',edges,true).map(f=>['bstyle','bwidth','bcolor'].includes(f.key)?
+        {...f,disabled:(d:Values)=>!!d.art,...(sourceArt&&f.key==='bstyle'?{value:'single'}:{}),...(sourceArt&&f.key==='bwidth'?{value:.5}:{})}:f),
+      {key:'art',title:['艺术型','Art'],options:artStyles,value:sourceArt,
+        link:(d):Values=>d.art&&d.bmode==='none'?{bmode:'box',btop:'true',bleft:'true',bright:'true',bbottom:'true'}:{}},
+      {...unit('artSize',['艺术边框宽度（磅）','Art width (pt)'],sourceArt?firstEdge.sizeValue:12,1,96),step:1,visible:d=>!!d.art},
       {key:'scope',title:['应用于','Apply to'],value:display,options:opt(['all','整篇文档','Whole document'],
         ['section','本节','This section'],['firstPage','本节 - 只有首页','This section – first page only'],
         ['notFirstPage','本节 - 除首页外所有页','This section – all except first page'])},
@@ -81,17 +95,26 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
           if(all||dirty.has(key))result[side]=prefix==='b'?null:{style:'nil'};
           continue;
         }
+        if (prefix==='b' && d.art) {
+          result[side]={style:d.art,art:true,size:Number(d.artSize),space:Number(d['gap'+side]),color:d.bcolor};
+          continue;
+        }
         if(!all&&!dirty.has(key)&&!dirty.has('gap'+side)&&!['style','color','width'].some(f=>dirty.has(prefix+f)))continue;
-        const prop=(field:string,original:unknown)=>has&&!dirty.has(prefix+field)&&original!==undefined?original:d[prefix+field];
+        const prop=(field:string,original:unknown)=>has&&!(prefix==='b'&&dirty.has('art'))&&!dirty.has(prefix+field)&&original!==undefined?original:d[prefix+field];
         result[side]={style:prop('style',previous.style),size:Number(prop('width',previous.size)),
           color:colorValue(prop('color',previous.color)),space:prefix==='b'?Number(d['gap'+side]):Number(previous.space??2)};
       }
       return result;
     };
-    if(changed('b')||changed('gap')||dirty.has('offset')||dirty.has('front')||dirty.has('scope')){
+    const pageFlags:Fields={};
+    if (dirty.has('surroundHeader')) pageFlags.bordersDoNotSurroundHeader=d.surroundHeader!=='true';
+    if (dirty.has('surroundFooter')) pageFlags.bordersDoNotSurroundFooter=d.surroundFooter!=='true';
+    if (dirty.has('alignEdges')) pageFlags.alignBordersAndEdges=d.alignEdges==='true';
+    if (Object.keys(pageFlags).length) commands.push({kind:'word.setSectionLayout',sectionId,...pageFlags});
+    if(changed('b')||changed('art')||changed('gap')||dirty.has('offset')||dirty.has('front')||dirty.has('scope')){
       const entire=d.scope==='all';
       const targets=entire?sections:sections.filter(s=>s.id===sectionId);
-      const patch=paint('b',edges,(entire&&sections.length>1)||dirty.has('front')||dirty.has('scope')||dirty.has('offset'));
+      const patch=paint('b',edges,(entire&&sections.length>1)||dirty.has('art')||dirty.has('front')||dirty.has('scope')||dirty.has('offset'));
       const clear=d.bmode==='none';
       for(const section of targets){
         if(clear && !object(section.pageLayout).pageBorders)continue;
@@ -136,6 +159,13 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
   const sample=node.firstElementChild as HTMLElement;
   sample.style.backgroundColor=current===2&&values.pattern!=='nil'?values.fill!:'';
   sample.style.color=sample.style.backgroundColor?'#222':'';
+  const art=current===1&&values.art?values.art:'';
+  sample.style.backgroundImage=art?sides.filter(side=>values['b'+side]==='true').map(side=>
+    'url("'+predefinedWordPageBorder(art,side)+'")').join(','):'';
+  const activeSides=sides.filter(side=>values['b'+side]==='true');
+  sample.style.backgroundPosition=art?activeSides.map(s=>s+' center').join(','):'';
+  sample.style.backgroundRepeat=art?activeSides.map(s=>s==='left'||s==='right'?'repeat-y':'repeat-x').join(','):'';
+  sample.style.backgroundSize=art?activeSides.map(()=>Math.min(24,Number(values.artSize))+'px').join(','):'';
   for(const side of sides){
     const control=node.querySelector<HTMLButtonElement>('[data-side='+side+']')!;
     control.hidden=current===2;
@@ -146,6 +176,6 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
     const style=values[prefix+'style'];
     const stroke=style==='thick'||style==='single'?'solid':style;
     const width=Math.max(style==='double'?3:1,Number(values[prefix+'width'])*(style==='thick'?3:2));
-    sample.style.setProperty('border-'+side,enabled?width+'px '+stroke+' '+values[prefix+'color']:'1px dashed #bbc1c6');
+    sample.style.setProperty('border-'+side,enabled&&art?'1px solid transparent':enabled?width+'px '+stroke+' '+values[prefix+'color']:'1px dashed #bbc1c6');
   }
 }

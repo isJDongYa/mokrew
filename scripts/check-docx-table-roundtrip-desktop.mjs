@@ -286,7 +286,7 @@ export async function checkDocxSparseTable({
   })()`), 'rectangular merge preserves all original paragraphs and both spans');
   passed('DOCX-E154');
   await target('North inlet task');
-  await hitButton('拆分单元格');
+  await submit('拆分单元格', { '拆分为几行': '2', '拆分为几列': '2' });
   await until(() => evaluate(`${cell('North inlet task')}.rowSpan === 1 && ${cell('North inlet task')}.colSpan === 1`), 'unmerging restores the original native grid');
   await target('Field team');
   await submit('拆分单元格', { '拆分为几行': '2', '拆分为几列': '2' });

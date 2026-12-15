@@ -28,7 +28,14 @@ export function readWordPictureStyle(target) {
   const color=drawingChild(drawingChild(line,'solidFill'),'srgbClr');
   const effects=drawingChild(properties,'effectLst');
   const light=drawingChild(target.blip,'lum');
+  const alpha=drawingChild(target.blip,'alphaModFix');
   const result={};
+  // DrawingML stores the remaining opacity. An absent amount defaults to 100%.
+  if (alpha && getOoxmlAttribute(alpha,'','amt') !== undefined) {
+    const amount=percentage(alpha,'amt');
+    if (Number.isFinite(amount) && amount>=0 && amount<=100)
+      result.transparency=Math.round((100-amount)*1000)/1000;
+  }
   if (color) {
     result.borderColor=getOoxmlAttribute(color,'','val');
     result.borderWidth=Number(getOoxmlAttribute(line,'','w')??12700)/12700;
@@ -62,7 +69,13 @@ export function writeWordPictureStyle(target,changes) {
       parent.children.splice(index<0?parent.children.length:index,0,node);
     }
   }
-  const {borderWidth,borderColor,effect,grayscale,brightness,contrast}=changes;
+  const {borderWidth,borderColor,effect,grayscale,brightness,contrast,transparency}=changes;
+  if (transparency!==undefined) {
+    if (!Number.isFinite(transparency)||transparency<0||transparency>100) throw new RangeError('Invalid picture transparency');
+    const remaining=100_000-Math.round(transparency*1000);
+    const amt=blip.name.namespaceUri===OOXML_NAMESPACE.strictDrawingml ? remaining/1000+'%' : remaining;
+    replace(blip,'alphaModFix',remaining===100_000?undefined:draw('alphaModFix',{amt}),['extLst']);
+  }
   if (borderWidth!==undefined) {
     if (!Number.isFinite(borderWidth)||borderWidth<0||borderWidth>96||borderWidth && !/^[a-f0-9]{6}$/iu.test(borderColor))
       throw new Error('Invalid DOCX picture border');

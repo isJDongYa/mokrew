@@ -8,7 +8,7 @@ import type { WordWatermarkXmlElement } from '../../wordWatermarks.js';
 
 type Commands = Record<string,unknown>;
 type Options = { type: 'remove' } | { type: 'text'; text: string; color: string; rotation: number; opacity: number }
-  | { type: 'picture'; fileName: string; base64: string; mimeType: string; width: number; height: number; opacity: number };
+  | { type: 'picture'; fileName: string; base64: string; mimeType: string; width: number; height: number; opacity: number; washout:boolean };
 type StoryContext = { root: WordWatermarkXmlElement; wordNamespace: string; wordPrefix: string };
 const raw = (name: string) => ooxmlName('',name,'');
 const childElements = (node: WordWatermarkXmlElement): WordWatermarkXmlElement[] =>
@@ -40,7 +40,7 @@ export function wordWatermarkRequest(command: Commands): Options {
     if (typeof fileName!=='string' || typeof base64!=='string' || typeof mimeType!=='string'
       || typeof width!=='number' || typeof height!=='number' || !Number.isFinite(width) || !Number.isFinite(height)
       || width <= 0 || height <= 0 || width > 720 || height > 720) throw new TypeError('Invalid DOCX picture watermark');
-    return {type:'picture',fileName,base64,mimeType,width,height,opacity};
+    return {type:'picture',fileName,base64,mimeType,width,height,opacity,washout:command.washout===true};
   }
   throw new TypeError('Invalid DOCX watermark operation');
 }
@@ -115,6 +115,12 @@ function pictureShape(entries: Map<string,Uint8Array>,path: string,context: Stor
   const alpha=make(ooxmlName(image.name.prefix,'alphaModFix',image.name.namespaceUri));
   setOoxmlAttribute(alpha,raw('amt'),String(Math.round(option.opacity*1000)));
   image.children.unshift(alpha);
+  if (option.washout) {
+    const lum=make(ooxmlName(image.name.prefix,'lum',image.name.namespaceUri));
+    setOoxmlAttribute(lum,raw('bright'),'70000');
+    setOoxmlAttribute(lum,raw('contrast'),'-70000');
+    image.children.unshift(lum);
+  }
 }
 
 export function updateWordHeaderWatermark(entries: Map<string,Uint8Array>,path: string,context: StoryContext, option: Options): string[] {

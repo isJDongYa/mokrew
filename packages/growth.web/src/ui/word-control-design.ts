@@ -9,19 +9,33 @@ export function isWordFillControl(control: Fields) {
   return wordFillControlTypes.has(stringValue(control.type)) && !['content', 'both'].includes(stringValue(control.lock));
 }
 
+export function wordControlValue(control?:Fields):string {
+  if (!control || control.showingPlaceholder) return '';
+  if (control.type==='checkbox') return String(control.checked===true);
+  if (control.type==='date') return stringValue(object(control.date).fullDate).slice(0,10);
+  const match=records(control.listItems).find(item=>item.displayText===control.text);
+  return stringValue(control.selectedValue ?? match?.value ?? control.text);
+}
+
 export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, control: Fields) {
   const { tools } = view;
   const write = (fields: Fields) => {
-    if (anchor.isConnected) tools.app.act(() => tools.dispatch({
-      kind: 'word.updateContentControl', contentControlId: control.contentControlId, ...fields,
-    }));
+    const paper=anchor.closest('.document-body');
+    if (anchor.isConnected) tools.app.act(async ()=>{
+      await tools.dispatch({kind:'word.updateContentControl',contentControlId:control.contentControlId,...fields});
+      // Reflow replaces the inline span. Space must continue to target the same checkbox.
+      if (control.type==='checkbox' && paper?.isConnected) {
+        const owner=CSS.escape(stringValue(control.contentControlId));
+        paper.querySelector<HTMLElement>('[data-word-fill-control="'+owner+'"]')?.focus({preventScroll:true});
+      }
+    });
   };
   if (control.type === 'checkbox') {
     write({ checked: control.checked !== true });
   } else if (control.type === 'dropdown' || control.type === 'combo-box') {
     tools.app.popups.menu(anchor, records(control.listItems).map(item => ({
       label: stringValue(item.displayText ?? item.value),
-      checked: stringValue(control.selectedValue ?? control.text) === stringValue(item.value),
+      checked: wordControlValue(control) === stringValue(item.value),
       run: () => write({ value: stringValue(item.value) }),
     })));
   } else if (control.type === 'date') {
@@ -30,12 +44,15 @@ export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, 
     date.type = 'date';
     date.value = stringValue(object(control.date).fullDate).slice(0, 10);
     date.setAttribute('aria-label', stringValue(control.title) || tools.label(['日期', 'Date']));
-    date.addEventListener('change', () => {
-      if (!date.value) return;
+    const existing=date.value;
+    const commit=(value:string)=>{
       tools.app.popups.close();
-      write({ value: date.value });
-    });
-    picker.append(date);
+      if (value!==existing) write(value ? {value} : {value:'',emptyPrompt:tools.label(['请选择日期','Choose a date'])});
+    };
+    date.addEventListener('change', () => { if (date.validity.valid) commit(date.value) });
+    const clear=textButton(tools.label(['清空日期','Clear date']),()=>commit(''),'x');
+    clear.disabled=!existing;
+    picker.append(date,clear);
     tools.app.popups.open(anchor, picker);
     date.focus();
   }
@@ -50,7 +67,38 @@ export function renderWordControlDesigner(view: OfficeView, word: Fields, active
     openMapping(view, anchor, stores, controls, word.trackChanges === true
       || object(object(word.settings).documentProtection).enforcement === true);
   }, { disabled: !stores.length });
-  return tools.group(['控件设计', 'Control design'], mode, mapping);
+  if (!stores.length) {
+    const why=tools.label(['当前文档没有可映射的自定义 XML 部件。','This document has no mappable custom XML parts.']);
+    mapping.dataset.hint=mapping.title=why;
+    mapping.setAttribute('aria-description',why);
+  }
+  const available=records(word.contentControls).filter(c=>isWordFillControl(c) &&
+    ['plain-text','text','rich-text','date'].includes(stringValue(c.type)));
+  const prompt=active && tools.form(['编辑占位文字','Edit placeholder text'],'text-cursor-input',[
+    {id:'id',label:['内容控件','Control'],options:available.map(c=>{
+      const title=stringValue(c.title||c.tag||c.contentControlId);
+      return [stringValue(c.contentControlId),[title,title]] as const;
+    })},
+    {id:'prompt',label:['占位文字','Placeholder text']},
+  ], !available.length || word.trackChanges || object(object(word.settings).documentProtection).enforcement
+      ? undefined : values=>({kind:'word.updateContentControl',contentControlId:values.id,newPlaceholder:values.prompt}),
+  'element',(form,read)=>{
+    const choice=form.querySelector('select')!;
+    const field=form.querySelector('input')!;
+    const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    field.maxLength=255;
+    const sync=()=>{submit.disabled=!read().prompt?.trim()};
+    const load=()=>{
+      const c=available.find(c=>c.contentControlId===choice.value);
+      field.value=c?.showingPlaceholder ? stringValue(c.text) : '';
+      sync();
+    };
+    choice.onchange=load;
+    field.oninput=field.onchange=sync;
+    load();
+    return undefined;
+  });
+  return tools.group(['控件设计', 'Control design'], mode, prompt || undefined, mapping);
 }
 
 function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], controls: Fields[], locked: boolean) {

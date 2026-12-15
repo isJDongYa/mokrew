@@ -123,7 +123,7 @@ function summarizeSection(section: Section, endBlockIndex: number) {
   }));
   return {
     id: section.id, startBlockIndex: section.startBlockIndex, endBlockIndex,
-    pageLayout: pickProperties(section.pageLayout, ['width', 'height', 'orientation', 'margins', 'gutter', 'sectionStart', 'pageNumberStart']),
+    pageLayout: pickProperties(section.pageLayout, ['width', 'height', 'orientation', 'margins', 'gutter', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'headerDistance', 'footerDistance']),
     differentFirstPage: section.differentFirstPage === true, headers: stories(section.headers), footers: stories(section.footers),
   };
 }

@@ -25,8 +25,16 @@ export function writeWordTextBoxCommand(context, command) {
     const box = requireTextBox(context, command.drawingId);
     if (command.kind === 'word.setTextBoxDirection') {
         const body = shapeChild(box,'bodyPr');
-        if (!body || wordArtPreset(box) || !['horz','eaVert'].includes(command.direction) || shapeChild(box,'linkedTxbx')
-            || attribute(shapeChild(box,'txbx')??{attributes:[]},'id')) throw new Error('Select an unlinked Word text box');
+        const story = shapeChild(box,'txbx');
+        const id = story && attribute(story,'id');
+        // A standalone text box may have an authored story id. Only a linked
+        // continuation or an ambiguous start makes a local direction edit unsafe.
+        const linked = id !== undefined && (findOoxmlElements(context.body, shapeNamespace, 'linkedTxbx')
+            .some(node => Number(attribute(node,'id')) === Number(id))
+            || findOoxmlElements(context.body, shapeNamespace, 'txbx')
+                .some(node => node !== story && Number(attribute(node,'id')) === Number(id)));
+        if (!body || !story || wordArtPreset(box) || !['horz','eaVert'].includes(command.direction)
+            || shapeChild(box,'linkedTxbx') || linked) throw new Error('Select an unlinked Word text box');
         setOoxmlAttribute(body,property('vert'),command.direction);
         return;
     }
@@ -72,9 +80,23 @@ export function writeWordTextBoxCommand(context, command) {
         if (wordArtPreset(box)) {
             const target = wordArtTextNode(box);
             if (!target) throw new Error('This WordArt has rich or linked content that requires its source application');
-            setElementText(target, validatedWordArtText(command.text));
+            const text = validatedWordArtText(command.text);
+            if (command.preset !== undefined) {
+                if (!wordArtPresets.includes(command.preset)) throw new TypeError('Choose a supported WordArt preset');
+                const warp = childOoxmlElements(shapeChild(box,'bodyPr')).find(node => node.name.localName === 'prstTxWarp'
+                    && [OOXML_NAMESPACE.drawingml,OOXML_NAMESPACE.strictDrawingml].includes(node.name.namespaceUri));
+                setOoxmlAttribute(warp,property('prst'),command.preset);
+            }
+            setElementText(target,text);
+            if (command.color !== undefined) {
+                const color = String(command.color).replace(/^#/u,'');
+                if (!/^[0-9a-f]{6}$/iu.test(color)) throw new TypeError('Enter a hex WordArt color');
+                const paragraph = findOoxmlElements(shapeChild(box,'txbx'),context.wordNamespace,'p')[0];
+                formatWordRunRange(context,paragraph,{startOffset:0,endOffset:text.length,format:{color}},false);
+            }
             return;
         }
+        if (command.color !== undefined || command.preset !== undefined) throw new TypeError('Select a WordArt shape');
         const contents = plainStory(context, box);
         if (!contents) throw new Error('Edit rich text or linked continuations in the first text box using its source application');
         contents.children = storyParagraphs(context, command.text);

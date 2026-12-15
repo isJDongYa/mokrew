@@ -574,3 +574,53 @@ test('DOCX table of figures can use a TC identifier and retain the filter on ref
   check(reload(s));const tableId=s.ast().word.contentsTables[0].id;
   s.apply({kind:'word.updateHeadingContents',tableId,scope:'all',pagination});check(reload(s));
 });
+
+test('DOCX can finish review in one undo step only after resolving every change', () => {
+  for (const resolution of ['accept','reject']) {
+    const s = documentSession();
+    s.apply({kind:'word.setTrackChanges',enabled:true});
+    const [a,b] = s.ast().word.blocks;
+    const edit = (p,author) => ({kind:'word.setParagraph',paragraphId:p.id,runs:[{text:p.text+'X'}],
+      revisionAuthor:author,revisionDate:'2026-12-13T00:00:00Z'});
+    s.apply(edit(a,'A'));
+    s.apply(edit(b,'B'));
+    const ids = s.ast().word.revisions.map(r => r.id);
+    assert.equal(ids.length,2);
+    const resolve = ids => ({kind:'word.resolveRevisions',scope:{ids},resolution});
+    const stop = {kind:'word.setTrackChanges',enabled:false};
+    const run = (...commands) => s.apply({kind:'document.batch',commands});
+    assert.throws(()=>run(resolve(ids.slice(0,1)),stop),/explicitly/);
+    assert.throws(()=>run(stop,edit(b,'C')),/explicitly/);
+    assert.throws(()=>run(resolve(ids),stop,edit(b,'C')),/explicitly/);
+    assert.deepEqual(s.ast().word.revisions.map(r=>r.id),ids);
+    assert.equal(s.ast().word.trackChanges,true);
+    run(resolve(ids),stop);
+    assert.equal(s.ast().word.trackChanges,false);
+    assert.equal(s.ast().word.revisions.length,0);
+    s.undo();
+    assert.equal(s.ast().word.trackChanges,true);
+    assert.deepEqual(s.ast().word.revisions.map(r=>r.id),ids);
+    s.redo();
+    const saved = reload(s);
+    assert.equal(saved.trackChanges,false);
+    assert.equal(saved.revisions.length,0);
+    assert.equal(saved.blocks[1].text,b.text+(resolution==='accept'?'X':''));
+  }
+});
+
+test('DOCX comparison distinguishes tables, fields, text boxes, comments and notes without making stories writable', async()=>{
+  const {compareWordDocuments}=await import('../packages/growth.document.docx/dist/engine/docxRuntime/wordComparison.js');
+  const example=(s)=>({
+    blocks:[
+      {type:'paragraph',id:'f',text:'1',runs:[{text:'1',field:'SEQ '+s}]},
+      {type:'paragraph',id:'b',text:'',runs:[{text:'',image:{drawingKind:'text-box',box:{paragraphs:[{text:s}]}}}]},
+      {type:'table',rows:[{cells:[{blocks:[{type:'paragraph',id:'p',text:s,runs:[{text:s}]}]}]}]},
+    ],
+    comments:[{text:s}],footnotes:[{text:s}],endnotes:[{text:s}],
+    sections:[{headers:[{type:'default',blocks:[{type:'paragraph',text:s}]}]}],
+  });
+  const orig=example('Original');
+  const {changes,edits}=compareWordDocuments(orig,example('Revised'),orig);
+  assert.deepEqual(changes.map(c=>c.areas?.[0]).sort(),['boxes','comments','fields','notes','notes','stories','tables']);
+  for(const change of changes)assert.equal(edits.has(change.id),change.areas[0]==='tables');
+});

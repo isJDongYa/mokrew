@@ -192,6 +192,12 @@ export class Popups {
     const wordLayers = document.fullscreenElement?.querySelector<HTMLElement>(':scope > [data-word-full-overlays]');
     (wordLayers ?? this.host).append(layer);
     const restore = !passive && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    const wordTrigger = !passive && anchor instanceof HTMLElement && anchor.hasAttribute('data-word-split-arrow')
+      ? anchor : restore?.hasAttribute('data-word-split-arrow') ? restore : undefined;
+    if (wordTrigger) {
+      wordTrigger.setAttribute('aria-expanded', 'true');
+      wordTrigger.setAttribute('aria-haspopup', body.getAttribute('role') === 'menu' ? 'menu' : 'dialog');
+    }
     const update = () => {
       if (anchor instanceof HTMLElement && (!anchor.isConnected || !anchor.getClientRects().length)) {
         if (this.layers.at(-1)?.element === layer) this.close();
@@ -242,13 +248,16 @@ export class Popups {
         window.visualViewport?.removeEventListener('resize', update);
         window.visualViewport?.removeEventListener('scroll', update);
         if (preserveFocus) document.removeEventListener('pointerdown', outside, true);
+        wordTrigger?.setAttribute('aria-expanded', 'false');
         onClose?.();
       },
     };
     this.layers.push(entry);
     if (preserveFocus) document.addEventListener('pointerdown', outside, true);
     update();
-    if (!passive && !preserveFocus) body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+    if (!passive && !preserveFocus) body.querySelector<HTMLElement>(wordTrigger
+      ? 'input:not([type="hidden"]):enabled, textarea:enabled, select:enabled, button:enabled'
+      : 'input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {

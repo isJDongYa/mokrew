@@ -114,14 +114,69 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     const panel=element('div','menu word-style-gallery');
     const search=input(tools.label(['筛选表格样式','Filter table styles']),'','search');
     const grid=element('div','word-style-gallery-tiles');
-    panel.append(search,grid);
+    const filters=element('div');
+    filters.style.cssText='display:flex;gap:6px;align-items:center;justify-content:space-between';
+    const categories=element('select','office-select');
+    categories.setAttribute('aria-label',tools.label(['表格样式分类','Table style category']));
+    for (const [value,caption] of [
+      ['all',['全部','All']],['banded',['带状行或列','Banded rows or columns']],
+      ['header',['标题行或首列','Header row or first column']],['plain',['基础样式','Basic styles']],
+    ] as const) categories.append(new Option(tools.label(caption),value));
+    const clearFilter=button(tools.label(['清除筛选','Clear filters']),()=>{
+      search.value='';
+      categories.value='all';
+      filter();
+      search.focus();
+    });
+    const empty=element('div','',tools.label(['没有匹配的表格样式','No matching table styles']));
+    empty.setAttribute('role','status');
+    filters.append(categories,clearFilter);
+    panel.append(search,filters,empty,grid);
+    const accepts=(item:Fields)=>{
+      const types=records(object(item.computed).conditions).map(c=>stringValue(c.type));
+      switch(categories.value) {
+        case 'banded': return types.some(type=>/^band[12](Horz|Vert)$/u.test(type));
+        case 'header': return types.includes('firstRow') || types.includes('firstCol');
+        case 'plain': return !types.some(type=>type!=='wholeTable');
+        default: return true;
+      }
+    };
     const filter=()=>{
       reset();
       const query=search.value.toLowerCase().trim();
-      grid.replaceChildren(...styles.filter(s=>[s.id,s.name].some(v=>stringValue(v).toLowerCase().includes(query))).map(s=>tile(s,true)));
+      const matched=styles.filter(s=>accepts(s) && [s.id,s.name].some(v=>stringValue(v).toLowerCase().includes(query)));
+      grid.replaceChildren(...matched.map(s=>tile(s,true)));
+      empty.hidden=matched.length>0;
+      clearFilter.disabled=!query && categories.value==='all';
     };
     filter();
     search.addEventListener('input',filter);
+    categories.addEventListener('change',filter);
+    panel.addEventListener('keydown',event=>{
+      if(event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const tiles=Array.from(grid.querySelectorAll('button'));
+      if (!tiles.length) return;
+      const at=tiles.findIndex(tile=>tile===event.target);
+      let next:number;
+      if (event.target===search && (event.key==='ArrowDown' || event.key==='Enter')) next=0;
+      else if (at<0) return;
+      else {
+        const columns=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+        switch(event.key) {
+          case 'ArrowUp': next=at-columns; break;
+          case 'ArrowDown': next=at+columns; break;
+          case 'ArrowLeft': next=Math.max(0,at-1); break;
+          case 'ArrowRight': next=at+1; break;
+          case 'Home': next=0; break;
+          case 'End': next=tiles.length-1; break;
+          default: return;
+        }
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (next<0) search.focus();
+      else tiles[Math.min(next,tiles.length-1)]!.focus();
+    });
     tools.app.popups.toolbar(()=>anchor.isConnected?anchor.getBoundingClientRect():undefined,panel,reset,anchor);
     search.focus({preventScroll:true});
   },{disabled:readOnly||!styles.length});

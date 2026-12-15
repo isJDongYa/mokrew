@@ -44,7 +44,7 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
   const indices = [...new Set(cells.map(c=>numeric(c.gridColumnIndex)))];
   const uniform = (items:number[])=>items.length && items.every(num=>cm(num)===cm(items[0]!)) ? items[0] : undefined;
   const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,r.height]));
-  return wordCentimeters(tools,[
+  const sizes=wordCentimeters(tools,[
     {name:['行高（厘米）','Row height (cm)'],value:uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0)),
       update:next=>changes(rows.map(row=>({kind:'word.setTableRowProperties',tableId:table.id,rowId:row.id,
         properties:{height:next,heightRule:row.heightRule === 'exact'?'exact':'at-least'}})))},
@@ -52,13 +52,16 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
       disabled:indices.some(i=>!columns[i]) || cells.some(c=>numeric(c.colSpan)>1),
       update:next=>changes(columnChanges(table,columns,new Map(indices.map(i=>[i,next]))))},
   ],enabled && rows.length>0 && !cells.some(c=>c.verticalMerge));
+  for (const input of sizes.querySelectorAll('input')) input.min='.01';
+  return sizes;
 }
 export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
   if (!target.table || !target.cell || !target.row) return;
   const {table,row,cell,columns,column,setTable,setCell} = cellMetrics(target);
   const columnKey = (index:number)=>index===column?'column':'column'+index;
   const rows = records(table.rows), index = rows.findIndex(r=>r.id === row.id);
-  const inherited = object(table.cellMargins), direct = object(object(cell.directCellProperties).margins);
+  const inherited:Fields = {top:0,bottom:0,left:5.4,right:5.4,...object(table.cellMargins)};
+  const direct = object(object(cell.directCellProperties).margins);
   const margins = {...inherited,...object(cell.margins)};
   const tableWidth = object(table.width);
   const position = object(table.floatingPosition);
@@ -90,6 +93,27 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
         !header(d,at) && at>0 && !header(d,at-1) || !!current.repeatHeader && header(d,at) && at+1<rows.length && header(d,at+1)),
     ];
   }
+  const gridWidth=columns.reduce((total,width)=>total+width,0);
+  const percent=(width:number)=>Number((width*100/gridWidth).toFixed(2));
+  function columnFields(i:number):Field[] {
+    const width=columns[i]!, key=columnKey(i), unitKey=key+'Unit';
+    const disabled=()=>!width || !gridWidth;
+    let previous='cm';
+    const changed=(d:Record<string,string>):Record<string,string>=>{
+      const next=d[unitKey]!;
+      if (next===previous) return {};
+      previous=next;
+      if (!d[key] || disabled()) return {};
+      const value=Number(d[key]);
+      return {[key]:String(next==='percent' ? percent(value===cm(width)?width:pts(value)) :
+        cm(value===percent(width)?width:gridWidth*value/100))};
+    };
+    return [
+      {key:unitKey,title:['列宽单位','Column width unit'],value:'cm',disabled,
+        options:opt(['cm','厘米','cm'],['percent','百分比','Percent']),link:changed},
+      {...unit(key,['第 '+(i+1)+' 列宽','Column '+(i+1)+' width'],cm(width),.01),disabled},
+    ];
+  }
   const fixedWidth = tableWidth.type !== 'auto' && tableWidth.value!==undefined;
   openWordSettings(tools,anchor,title,[
     { name:['表格','Table'],fields:[
@@ -111,8 +135,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     }},
     { name:['列','Column'],fields:[],sequence:{
       current:column,count:columns.length,previous:['上一列','Previous column'],next:['下一列','Next column'],
-      fields:i=>[{...unit(columnKey(i),[`第 ${i+1} 列宽（厘米）`,`Column ${i+1} width (cm)`],cm(columns[i]!),.01),
-        disabled:()=>!columns[i]}],
+      fields:columnFields,
     }},
     { name:['单元格','Cell'],fields:[
       {key:'verticalAlign',title:['垂直对齐','Vertical alignment'],value:cell.verticalAlign??'top',
@@ -172,7 +195,34 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     commands.push(...rowCommands);
     if (Object.keys(c).length) commands.push(setCell(c));
     const widths = new Map<number,number>();
-    columns.forEach((_,i)=>{ if (dirty.has(columnKey(i))) widths.set(i,pts(Number(d[columnKey(i)]))) });
+    let relative=false;
+    columns.forEach((width,i)=>{
+      const key=columnKey(i);
+      if (!dirty.has(key) && !dirty.has(key+'Unit')) return;
+      const value=Number(d[key]);
+      if (d[key+'Unit']==='percent') {
+        if (value===percent(width)) return;
+        if (!(value>0 && value<=100)) throw new Error(tools.label(['请输入 0 到 100 之间的列宽百分比','Enter a column percentage from 0 to 100']));
+        widths.set(i,Math.round(gridWidth*value/5)/20);
+        relative=true;
+      } else if (value!==cm(width)) widths.set(i,pts(value));
+    });
+    if (relative) {
+      // Percentage widths refer to the whole grid. Retain its total and divide the remainder proportionally.
+      const free=columns.flatMap((width,i)=>widths.has(i)?[]:[i]);
+      let remaining=Math.round(gridWidth*20)-[...widths.values()].reduce((sum,w)=>sum+Math.round(w*20),0);
+      let source=free.reduce((sum,i)=>sum+columns[i]!,0);
+      if (remaining<free.length || !free.length && Math.abs(remaining)>1 || [...widths.values()].some(w=>w<=0)) {
+        throw new Error(tools.label(['请为各列保留可用宽度，整表列宽合计应为 100%','Leave space for every column. Total width must be 100%.']));
+      }
+      for (const i of free) {
+        const twips=Math.round(remaining*columns[i]!/source);
+        if (twips<1) throw new Error(tools.label(['列宽过小','Column width is too small']));
+        widths.set(i,twips/20);
+        remaining-=twips;
+        source-=columns[i]!;
+      }
+    }
     commands.push(...columnChanges(table,columns,widths));
     if (commands.length) return changes(commands);
   },undefined,restore);

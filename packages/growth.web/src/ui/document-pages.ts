@@ -120,7 +120,7 @@ export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage:
 
 function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement, storage: string,
   dimensions: () => { width: number; height: number; gap?: number }, apply: (scale: number) => void,
-  signal: AbortSignal, paperStack?: HTMLElement) {
+  signal: AbortSignal, paperStack?: HTMLElement, setPaperMode?:(mode:'single'|'spread')=>void) {
   const paper = Boolean(paperStack);
   type Zoom = 'width' | 'page' | 'text' | 'natural' | number;
   const saved = localStorage.getItem(storage);
@@ -192,7 +192,11 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   });
   if (paperStack) bindWordZoom(toolbar, {
     read:()=>({ mode, percent:Math.round(scale*100) }),
-    apply:next=>change(next),
+    apply:(next,layout)=>{
+      if (layout) setPaperMode?.(layout);
+      change(next);
+      if (layout) viewport.scrollTop=0;
+    },
   },signal);
   function zoomAt(percent: number, point: { clientX: number; clientY: number }, target: EventTarget | null) {
     if (!paperStack) return;
@@ -335,6 +339,12 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
     if (detail) {
       const label = options.papers?.[current - 1]?.label ?? '';
       detail.textContent = label;
+      const pageField=controls.bar.querySelector<HTMLInputElement>('input[type=number]');
+      if (pageField) {
+        const physical=title('实际页序','Physical page')+' '+current+' / '+count;
+        pageField.title=label && label!==String(current) ? physical+' · '+title('文档页码','Document page label')+' '+label : physical;
+        pageField.setAttribute('aria-description',pageField.title);
+      }
       detail.hidden = !label || label === String(current);
       detail.setAttribute('aria-label', title('文档编号 ', 'Document page label ') + label);
     }
@@ -594,7 +604,16 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
         page.style.setProperty('--word-scale-block', (paintedScale - 1) * paper.height + 'px');
       }
       for (const row of spreadRows) if (row.spacer) row.spacer.style.inlineSize = row.spacerWidth! * scale + 'px';
-    }), options.signal, stack);
+    }), options.signal, stack, next=>{
+      // A caret can be on a later sheet than the one at the top of the viewport.
+      const selection=viewport.ownerDocument.getSelection();
+      const anchor=selection?.focusNode;
+      const owner=anchor?.nodeType===1?anchor as Element:anchor?.parentElement;
+      const page=owner?.closest<HTMLElement>('.office-page[data-document-page]');
+      if (page && stack.contains(page)) current=Number(page.dataset.documentPage);
+      setMode(next);
+      jump(current);
+    });
   } else {
     mountZoomControls(app, toolbar, zoomKey + ':zoom', scale => {
       stack.style.zoom = String(scale);

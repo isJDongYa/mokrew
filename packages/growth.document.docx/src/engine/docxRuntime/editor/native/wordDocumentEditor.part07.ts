@@ -286,7 +286,7 @@ function patchSectionLayout(context, command) {
         const foot = noteType === 'footnote';
         if (!foot && noteType !== 'endnote' || !Number.isInteger(start) || start < 1 || start > 32767
             || !(foot ? ['pageBottom','beneathText'] : ['sectEnd','docEnd']).includes(position)
-            || !['decimal','lowerRoman','upperRoman','lowerLetter','upperLetter','decimalZero'].includes(format)
+            || !['decimal','lowerRoman','upperRoman','lowerLetter','upperLetter','decimalZero','decimalEnclosedCircle','decimalFullWidth','numberInDash'].includes(format)
             || !['continuous','eachSect'].includes(restart) && !(foot && restart === 'eachPage')) throw new Error('Invalid DOCX note settings');
         const key = noteType + 'Pr';
         let properties = directWordChild(section,key);
@@ -368,7 +368,13 @@ function patchSectionLayout(context, command) {
         if (grid) removeNode(section, grid);
     } else if (command.grid !== undefined) {
         const value = normalizeWordDocumentGrid(command.grid);
+        const manuscript = value.manuscript;
+        if (manuscript) ensureIgnorableNamespace(context.root, 'eink', OOXML_NAMESPACE.mokrewWordIdentifiers);
         const grid = ensureWordChild(context, section, 'docGrid');
+        for (const key of ['rows','columns','color','previousOrientation','previousDirection']) {
+            const attr = ooxmlName('eink', 'manuscript_' + key, OOXML_NAMESPACE.mokrewWordIdentifiers);
+            setOoxmlAttribute(grid, attr, manuscript ? String(manuscript[key]) : undefined);
+        }
         setOoxmlAttribute(grid, wordName(context, 'type'), value.type);
         setOoxmlAttribute(grid, wordName(context, 'linePitch'), value.linePitch === undefined ? undefined : String(pointsToTwips(value.linePitch)));
         setOoxmlAttribute(grid, wordName(context, 'charSpace'), value.characterSpace === undefined ? undefined : String(value.characterSpace));
@@ -376,6 +382,21 @@ function patchSectionLayout(context, command) {
     if (command.sectionStart !== undefined) {
         const sectionType = ensureWordChild(context, section, 'type');
         setOoxmlAttribute(sectionType, wordName(context, 'val'), command.sectionStart);
+    }
+    for (const [key, tag, attr] of [
+        ['pageNumberFormat','pgNumType','fmt'],
+        ['verticalAlignment','vAlign','val'],
+    ]) {
+        if (command[key] === undefined) continue;
+        let node = directWordChild(section, tag);
+        if (!node && command[key] !== null) {
+            node = wordElement(context, tag);
+            insertWordPropertyChild(context, section, node);
+        }
+        if (node) {
+            setOoxmlAttribute(node, wordName(context, attr), command[key] ?? undefined);
+            if (!node.attributes.length && !node.children.length) removeNode(section, node);
+        }
     }
     if (command.pageNumberStart !== undefined) {
         let numbering = directWordChild(section, 'pgNumType');
@@ -493,7 +514,67 @@ function sectionBreakAtWordCaret(context, paragraph, bodyIndex, offset) {
     return paragraph;
 }
 
-function deleteWordSectionBreak(context, sectionId) {
+// Removing a section is distinct from removing its trailing break. Keep
+// the previous layout and the following section's own start/numbering.
+function deleteSectionContent(context, sections, index) {
+    if (index <= 0 || index >= sections.length) throw new Error('Cannot delete the first DOCX section');
+    const body = context.body;
+    const previous = sections[index - 1];
+    const boundaryIndex = section => {
+        if (body.children.includes(section)) return body.children.indexOf(section);
+        const properties = findParent(context.root, section);
+        const paragraph = properties && findParent(context.root, properties);
+        if (!paragraph || !isWord(paragraph, 'p')) return -1;
+        return body.children.indexOf(paragraph);
+    };
+    const start = boundaryIndex(previous) + 1;
+    const end = boundaryIndex(sections[index]);
+    if (start < 1 || end < start) throw new Error('The section is not a contiguous range of body blocks');
+    const removed = body.children.slice(start, end + 1);
+    // A crossing anchor or a locked content control must not be cut in half.
+    const anchors = new Set();
+    let depth = 0;
+    const inspect = node => {
+        if (node.kind !== 'element') return;
+        if (isWord(node, 'lock') || isWord(node, 'permStart') || isWord(node, 'permEnd')) {
+            throw new Error('Cannot remove protected content with a section');
+        }
+        const name = node.name.localName;
+        if (isWord(node, name) && /^(bookmark|commentRange|moveFromRange|moveToRange)(Start|End)$/u.test(name)) {
+            const key = name.replace(/(Start|End)$/u, '') + ':' + getOoxmlAttribute(node, context.wordNamespace, 'id');
+            if (name.endsWith('Start')) anchors.add(key);
+            else if (!anchors.delete(key)) throw new Error('A range crosses the section boundary');
+        }
+        if (isWord(node, 'fldChar')) {
+            const type = getOoxmlAttribute(node, context.wordNamespace, 'fldCharType');
+            if (type === 'begin') depth++;
+            if (type === 'end' && --depth < 0) throw new Error('A field crosses the section boundary');
+        }
+        for (const child of childOoxmlElements(node)) inspect(child);
+    };
+    for (const child of removed) inspect(child);
+    if (anchors.size || depth) throw new Error('A range crosses the section boundary');
+    const next = sections[index + 1];
+    if (next) {
+        // The next section may have inherited a variant from the one being
+        // removed. Materialize only that reference, not a fresh story part.
+        for (const name of ['headerReference', 'footerReference']) {
+            const type = node => getOoxmlAttribute(node, context.wordNamespace, 'type');
+            const existing = new Set(directWordChildrenInEngine(next, name).map(type));
+            for (const ref of directWordChildrenInEngine(sections[index], name)) {
+                if (!existing.has(type(ref))) insertWordPropertyChild(context, next, cloneOoxmlNode(ref));
+            }
+        }
+        body.children.splice(start, removed.length);
+    } else {
+        const properties = findParent(context.root, previous);
+        removeNode(properties, previous);
+        if (!properties.attributes.length && !properties.children.length) removeNode(context.root, properties);
+        body.children.splice(start, removed.length, previous);
+    }
+}
+
+function deleteWordSectionBreak(context, sectionId, wholeSection = false) {
     const sections = context.body.children.flatMap(node => {
         if (node.kind !== 'element') return [];
         if (isWord(node, 'sectPr')) return [node];
@@ -505,6 +586,7 @@ function deleteWordSectionBreak(context, sectionId) {
         sections.push(ensureWordChild(context, context.body, 'sectPr'));
     }
     const index = validatedWordSectionIndex(sectionId, sections.length);
+    if (wholeSection) return deleteSectionContent(context, sections, index);
     if (index >= sections.length - 1)
         throw new Error('The final DOCX section properties cannot be deleted');
     const section = sections[index];
@@ -665,9 +747,10 @@ function insertWordNote(entries, documentPartPath, context, command) {
         throw new Error('DOCX note identity is invalid or already in use');
     }
     const story = notePartContext(context, notes.root);
-    const mark = command.customMark ?? '';
+    const mark = command.brackets && command.customMark ? '['+command.customMark+']' : command.customMark ?? '';
+    const brackets=command.brackets===true && !mark;
     if (typeof mark !== 'string' || [...mark].length > 10 || /[\s\p{Cc}]/u.test(mark)) throw new Error('Invalid DOCX custom note mark');
-    notes.root.children.push(createWordNoteElement(story, command.noteType, noteId, text, mark));
+    notes.root.children.push(createWordNoteElement(story, command.noteType, noteId, text, mark, brackets));
     const referenceRun = wordElement(context, 'r', [], [
         wordElement(context, `${command.noteType}Reference`, [wordAttribute(context, 'id', noteId)]),
     ]);
@@ -677,6 +760,10 @@ function insertWordNote(entries, documentPartPath, context, command) {
     if (mark) {
         referenceRun.children[0].attributes.push(wordAttribute(context,'customMarkFollows','1'));
         referenceRun.children.push(...createRun(context,{text:mark}).children.filter(node=>isWord(node,'t')));
+    }
+    if (brackets) {
+        referenceRun.children.unshift(wordElement(context,'t',[],[textNode('[')]));
+        referenceRun.children.push(wordElement(context,'t',[],[textNode(']')]));
     }
     referenceRun.children.unshift(properties);
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
@@ -726,7 +813,14 @@ function updateWordNote(entries, documentPartPath, context, command) {
             writeWordTextSelectionEdit(story, { expectedLength: wordVisibleTextLength(paragraph), ...command, kind }, paragraph);
         }
     } else {
-        note.children = createWordNoteElement(story, command.noteType, command.noteId, validatedWordNoteText(command.text)).children;
+        const reference=findOoxmlElements(context.document,context.wordNamespace,command.noteType+'Reference')
+            .find(node=>getOoxmlAttribute(node,context.wordNamespace,'id')===command.noteId);
+        const run=reference && findParent(context.root,reference);
+        const custom=run && directWordChild(run,'t');
+        const mark=custom && ['1','true','on'].includes(getOoxmlAttribute(reference,context.wordNamespace,'customMarkFollows'))
+            ? textContentInEngine(custom) : '';
+        note.children = createWordNoteElement(story, command.noteType, command.noteId, validatedWordNoteText(command.text),
+            mark,run && bracketedNoteRun(run,reference)).children;
     }
     writeWordNotePart(context, notes);
 }
@@ -797,6 +891,12 @@ function nextWordSpecialNoteId(used, preferred) {
     return String(candidate);
 }
 
+function bracketedNoteRun(run, reference) {
+    const children=childOoxmlElements(run).filter(node=>!isWord(node,'rPr'));
+    return children.length===3 && children[1]===reference && isWord(children[0],'t') && isWord(children[2],'t')
+        && textContentInEngine(children[0])==='[' && textContentInEngine(children[2])===']';
+}
+
 function deleteWordNote(entries, documentPartPath, context, command) {
     const notes = openWordNotesPart(entries, documentPartPath, context, command.noteType);
     if (!notes)
@@ -810,6 +910,10 @@ function deleteWordNote(entries, documentPartPath, context, command) {
         throw new Error(`DOCX ${command.noteType} reference does not exist: ${command.noteId}`);
     for (const reference of references) {
         const run = findParent(context.root, reference);
+        if (run && bracketedNoteRun(run,reference)) {
+            removeNode(context.root,run);
+            continue;
+        }
         if (run && ['1','true','on'].includes(getOoxmlAttribute(reference, context.wordNamespace,'customMarkFollows'))) {
             const next = run.children.slice(run.children.indexOf(reference)+1).find(node=>node.kind==='element');
             if (next && isWord(next,'t')) removeNode(run,next);
@@ -898,7 +1002,7 @@ function ensureWordSpecialNoteSettings(entries, documentPartPath, context, noteT
     writeWordSettingsPart(entries, context, settings);
 }
 
-function createWordNoteElement(context, noteType, id, text, mark = '') {
+function createWordNoteElement(context, noteType, id, text, mark = '', brackets = false) {
     const referenceStyle = noteType === 'footnote' ? 'FootnoteReference' : 'EndnoteReference';
     const textStyle = noteType === 'footnote' ? 'FootnoteText' : 'EndnoteText';
     return wordElement(context, noteType, [wordAttribute(context, 'id', id)], [
@@ -906,7 +1010,9 @@ function createWordNoteElement(context, noteType, id, text, mark = '') {
             wordElement(context, 'pPr', [], [wordElement(context, 'pStyle', [wordAttribute(context, 'val', textStyle)])]),
             wordElement(context, 'r', [], [
                 wordElement(context, 'rPr', [], [wordElement(context, 'rStyle', [wordAttribute(context, 'val', referenceStyle)])]),
+                ...(brackets?[wordElement(context,'t',[],[textNode('[')])]:[]),
                 ...(mark ? createRun(context,{text:mark}).children.filter(node=>isWord(node,'t')) : [wordElement(context, `${noteType}Ref`)]),
+                ...(brackets?[wordElement(context,'t',[],[textNode(']')])]:[]),
             ]),
             wordElement(context, 'r', [], [wordElement(context, 'tab')]),
             createRun(context, { text }),

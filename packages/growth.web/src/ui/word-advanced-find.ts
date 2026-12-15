@@ -117,8 +117,24 @@ export function wordFindMatches(groups: WordFindGroup[], query: string, options:
       const startOffset = start - first.start;
       const endOffset = end - last.start;
       const simple = first === last;
-      if (options.format && (!simple || !matchesFormat(first.source, startOffset, endOffset, options.format))) continue;
-      if (options.font && (!simple || !matchesFormat(first.source, startOffset, endOffset, {fontFamily: options.font}))) continue;
+      if (options.format || options.font) {
+        // A paragraph mark has no separate run in the rendered text. Match it
+        // against the preceding paragraph, never the first character after it.
+        let accepted=true;
+        for (let i=index;i<=endIndex;i++) {
+          const row=boundaries[i]!;
+          let from=Math.max(0,start-row.start);
+          const to=Math.min(end,row.end)-row.start;
+          if (from===to && i===endIndex) continue;
+          if (from===to && to>0) from--;
+          if ((options.format && !matchesFormat(row.source,from,to,options.format)) ||
+              (options.font && !matchesFormat(row.source,from,to,{fontFamily:options.font}))) {
+            accepted=false;
+            break;
+          }
+        }
+        if (!accepted) continue;
+      }
       const raw = content.slice(start, end);
       const replace = simple && first.source.id && first.source.editable ? {
         paragraphId: first.source.id, startOffset, endOffset, expected: raw,
@@ -380,6 +396,14 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     const replaceable = current.filter(hit => hit.replace).length;
     status.textContent = current.length + ' ' + label(['处匹配','matches']) + (replace ? ' · ' + replaceable + ' ' +
       label(['处可替换','replaceable']) : '');
+    const conditions:string[]=[];
+    if (state.options.font) conditions.push(label(['字体 ','Font '])+state.options.font);
+    if (state.options.format) conditions.push(label(['所选格式','Selected formatting']));
+    if (/\^p/iu.test(query.value)) conditions.push(label(['段落标记','Paragraph break']));
+    if (state.options.selection) conditions.push(label(['当前选区','Selection']));
+    if (conditions.length) status.textContent+=' · '+conditions.join(' · ');
+    if (replace && replaceable<current.length) status.textContent+=' · '+label(['将跳过 ','Will skip '])+(current.length-replaceable);
+    if (!current.length && query.value) status.textContent+=' · '+label(['未找到匹配项','No matches found']);
     summary = status.textContent;
     status.dataset.wordFindCount = String(current.length);
     status.dataset.wordReplaceableCount = String(replaceable);

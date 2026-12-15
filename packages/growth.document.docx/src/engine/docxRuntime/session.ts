@@ -254,8 +254,12 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       try {
         const before = working.ast;
         assertWordReadOnlyRangeEdit(before.word, nested);
+        // Finishing review is a single undo step. Only allow stopping as the
+        // last step after resolving every change, never before an untracked edit.
+        const finishesReview = index === 1 && commands.length === 2 && commands[0].kind === 'word.resolveRevisions'
+          && results[0].changed && before.word.revisions.length === 0;
         if (nested.materializeDirect === true || (before.word.trackChanges && commands.length > 1
-          && nested.kind === 'word.setTrackChanges' && nested.enabled === false))
+          && nested.kind === 'word.setTrackChanges' && nested.enabled === false && !finishesReview))
           throw new Error('Turn off change tracking explicitly before editing untracked text');
         working = withWordIdentifiers(before, operation, () => applyOne(working, nested));
         docxStage(working.result.changed ? 'command-changed' : 'command-noop');
@@ -662,7 +666,8 @@ function sessionFromAst(filePath, documentAst, sourceEntries, compressed, origin
       const projection = session.reviewAst(reviewMode);
       const result = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);
       if (projection === documentAst) return result;
-      return { ...result, word: { ...result.word, revisions: documentAst.word.revisions } };
+      return { ...result, word: { ...result.word, revisions: documentAst.word.revisions,
+        ...(reviewMode === 'original' ? { reviewAnchors: originalReviewAnchors(documentAst.word, projection.word) } : {}) } };
     },
     readPart(partPath) {
       const normalized = normalizePartPath(partPath);
@@ -729,6 +734,44 @@ export function inspectDocxContainer(input) {
   const compound = inspectOfficeCompoundContainer(input);
   if (!compound) return Object.freeze({ kind: 'ooxml' });
   return Object.freeze({ kind: compound.kind, ...(compound.kind === 'encrypted' ? { method: compound.method, version: compound.version } : {}) });
+}
+
+// Original view omits inserted paragraphs and rows. Anchor their markup
+// to a surviving neighbour in source order without modifying either AST.
+function originalReviewAnchors(source, original) {
+  const present = new Set();
+  const collect = node => {
+    if (node.type === 'paragraph') present.add(node.id);
+    for (const child of node.blocks ?? node.rows ?? node.cells ?? []) collect(child);
+  };
+  collect(original);
+  const paragraphs = [];
+  const start = new Map();
+  const visit = node => {
+    const index = paragraphs.length;
+    if (node.type === 'paragraph') {
+      paragraphs.push(node.id);
+      start.set(node.id, index);
+    }
+    for (const marker of node.reviewMarkers ?? []) start.set(marker.id, index);
+    for (const child of node.blocks ?? node.rows ?? node.cells ?? []) visit(child);
+  };
+  visit(source);
+  const near = [];
+  let previous;
+  for (const [i, id] of paragraphs.entries()) {
+    if (present.has(id)) previous = id;
+    near[i] = previous;
+  }
+  const first = near.findIndex(Boolean);
+  if (first > 0) near.fill(near[first], 0, first);
+  const anchors = [];
+  for (const change of source.revisions) {
+    const pos = start.get(change.paragraphId) ?? start.get(change.id);
+    const paragraphId = pos !== undefined && near[pos];
+    if (paragraphId) anchors.push({ id: change.id, paragraphId });
+  }
+  return anchors;
 }
 
 function validateDocumentBatch(command) {

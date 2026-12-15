@@ -45,6 +45,9 @@ export function editWordStyles(entries, context, command) {
         if (parts.some(part => value(part.nodes.get(id), 'default') && !['0', 'false', 'off'].includes(value(part.nodes.get(id), 'default')))) {
             throw new Error('The default DOCX style is in use');
         }
+        if (!['1', 'true', 'on'].includes(value(selected, 'customStyle'))) {
+            throw new Error('The built-in DOCX style is in use: ' + id);
+        }
         guardStyleDeletion(entries, context.partChanges, parts, id, childValue(selected, 'name'));
         for (const part of parts) {
             const node = part.nodes.get(id);

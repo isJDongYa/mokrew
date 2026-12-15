@@ -438,7 +438,13 @@ function validateWordBreakEdit(edit) {
     }
 }
 
-function createTable(context, rows, columns, firstParagraphId) {
+function createTable(context, rows, columns, firstParagraphId, {tableSizing, columnWidth} = {}) {
+    if (tableSizing !== undefined && !['fixed','contents','window'].includes(tableSizing))
+        throw new TypeError('Invalid DOCX table sizing');
+    if (tableSizing === 'fixed' && (!Number.isFinite(columnWidth) || columnWidth < .25 || columnWidth > 1584))
+        throw new RangeError('DOCX fixed column width must be between 0.25 and 1584 points');
+    const fixed = tableSizing === 'fixed', window = tableSizing === 'window';
+    const gridWidth = fixed ? Math.round(columnWidth*20) : 2400;
     const table = wordElement(context, 'tbl');
     assignNewStructuralIdentity(table);
     const properties = wordElement(context, 'tblPr');
@@ -450,16 +456,23 @@ function createTable(context, rows, columns, firstParagraphId) {
         ]));
     }
     properties.children.push(borders);
+    if (tableSizing) patchWordTableProperties(context, properties, {
+        layout: fixed ? 'fixed' : 'autofit',
+        width: fixed ? {type:'points',value:gridWidth*columns/20} : window ? {type:'percent',value:100} : {type:'auto'},
+    });
     table.children.push(properties);
     const grid = wordElement(context, 'tblGrid');
     for (let column = 0; column < columns; column += 1)
-        grid.children.push(wordElement(context, 'gridCol', [wordAttribute(context, 'w', '2400')]));
+        grid.children.push(wordElement(context, 'gridCol', [wordAttribute(context, 'w', String(gridWidth))]));
     table.children.push(grid);
     for (let row = 0; row < rows; row += 1) {
         const rowElement = wordElement(context, 'tr');
         assignNewStructuralIdentity(rowElement);
         for (let column = 0; column < columns; column += 1) {
-            rowElement.children.push(createTableCell(context, '2400', row === 0 && column === 0 ? firstParagraphId : undefined));
+            const cell=createTableCell(context,String(gridWidth),row === 0 && column === 0 ? firstParagraphId : undefined);
+            if (tableSizing && !fixed) patchWordTableWidth(context,directWordChild(cell,'tcPr'),'tcW',
+                window ? {type:'percent',value:100/columns} : {type:'auto'});
+            rowElement.children.push(cell);
         }
         table.children.push(rowElement);
     }
@@ -666,6 +679,12 @@ function patchWordShading(context, properties, shading) {
         target.attributes.push(wordAttribute(context, 'color', validatedOoxmlColor(shading.color)));
     if (shading.fill !== undefined)
         target.attributes.push(wordAttribute(context, 'fill', validatedOoxmlColor(shading.fill)));
+    if (shading.themeFill !== undefined) {
+        if (!/^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u.test(shading.themeFill)) {
+            throw new TypeError('Invalid DOCX shading theme color');
+        }
+        target.attributes.push(wordAttribute(context, 'themeFill', shading.themeFill));
+    }
     if (!existing)
         insertWordPropertyChild(context, properties, target);
 }
@@ -824,12 +843,25 @@ function insertWordPropertyChild(context, properties, child) {
     properties.children.splice(insertionIndex < 0 ? properties.children.length : insertionIndex, 0, child);
 }
 
-function insertWordTableRow(context, table, rowIndex) {
+// Copy direct appearance only. Identity, grid structure, conditional style flags,
+// revisions, fields and the contents of the reference cell stay with its owner.
+function inheritTableCellAppearance(context, target, source) {
+    const base = source && directWordChild(source, 'tcPr');
+    if (!base) return;
+    const properties = ensureWordChild(context, target, 'tcPr', 0);
+    for (const key of ['tcBorders', 'shd', 'noWrap', 'tcMar', 'textDirection', 'tcFitText', 'vAlign', 'hideMark']) {
+        const property = directWordChild(base, key);
+        if (property) insertWordPropertyChild(context, properties, cloneOoxmlNode(property));
+    }
+}
+
+function insertWordTableRow(context, table, rowIndex, referenceIndex) {
     const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
     const index = validatedStructureIndex(rowIndex, rows.length, true, 'rowIndex');
     const grid = ensureWordTableGrid(context, table);
     const widths = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'))
         .map((column) => getOoxmlAttribute(column, context.wordNamespace, 'w') ?? '2400');
+    const sourceRow = rows[referenceIndex];
     const added = [];
     for (let column = 0; column < widths.length;) {
         const previous = tableCellAtGridColumn(rows[index - 1], column, widths.length);
@@ -842,8 +874,24 @@ function insertWordTableRow(context, table, rowIndex) {
             setTableCellGridSpan(context, cell, span);
             setTableCellVerticalMerge(context, cell, 'continue');
         }
+        const reference = tableCellAtGridColumn(sourceRow, column, widths.length);
+        inheritTableCellAppearance(context, cell, reference?.cell);
         added.push(cell);
         column += span;
+    }
+    const prior = sourceRow && directWordChild(sourceRow, 'trPr');
+    if (prior) {
+        const inherited = wordElement(context, 'trPr');
+        for (const key of ['cantSplit', 'trHeight', 'tblCellSpacing', 'jc']) {
+            const property = directWordChild(prior, key);
+            if (property) insertWordPropertyChild(context, inherited, cloneOoxmlNode(property));
+        }
+        // Inserting before a repeated heading extends the leading header band.
+        // Inserting just below the last heading creates an ordinary body row.
+        const following = rows[index] && directWordChild(rows[index], 'trPr');
+        const header = following && directWordChild(following, 'tblHeader');
+        if (header) insertWordPropertyChild(context, inherited, cloneOoxmlNode(header));
+        if (inherited.children.length) added.unshift(inherited);
     }
     const row = wordElement(context, 'tr', [], added);
     assignNewStructuralIdentity(row);
@@ -888,11 +936,11 @@ function deleteWordTableRow(context, table, rowIndex) {
     table.children.splice(table.children.indexOf(rows[index]), 1);
 }
 
-function insertWordTableColumn(context, table, columnIndex) {
+function insertWordTableColumn(context, table, columnIndex, referenceIndex) {
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
     const index = validatedStructureIndex(columnIndex, columns.length, true, 'columnIndex');
-    const reference = columns[Math.min(index, columns.length - 1)];
+    const reference = columns[referenceIndex ?? Math.min(index, columns.length - 1)];
     const width = reference
         ? getOoxmlAttribute(reference, context.wordNamespace, 'w') ?? '2400'
         : '2400';
@@ -902,9 +950,12 @@ function insertWordTableColumn(context, table, columnIndex) {
     grid.children.splice(gridInsertion, 0, wordElement(context, 'gridCol', [wordAttribute(context, 'w', width)]));
     const insertedCells = [];
     for (const row of childOoxmlElements(table).filter((element) => isWord(element, 'tr'))) {
+        const source = referenceIndex === undefined ? undefined : tableCellAtGridColumn(row, referenceIndex, columns.length);
         const cell = insertWordTableCellAtGridColumn(context, row, index, width, columns.length);
-        if (cell)
+        if (cell) {
+            inheritTableCellAppearance(context, cell, source?.cell);
             insertedCells.push(cell);
+        }
     }
     offsetWordTableWidth(context, table, Number(width));
     return insertedCells;
@@ -1077,15 +1128,81 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
             targets.push(candidate);
         }
     }
-    for (const target of targets) {
-        setTableCellGridSpan(context, target.cell, 1);
-        setTableCellVerticalMerge(context, target.cell, undefined);
-        setCellGridWidth(context, target.cell, Number(getOoxmlAttribute(columns[logicalColumn], context.wordNamespace, 'w') ?? '2400'));
+    const rowCount = requested.rows ?? targets.length;
+    const columnCount = requested.columns ?? span;
+    if (!Number.isSafeInteger(rowCount) || !Number.isSafeInteger(columnCount) ||
+        rowCount < 1 || columnCount < 1 || rowCount * columnCount < 2 ||
+        rowCount > Math.max(16, targets.length) || columnCount > Math.max(16, span)) {
+        throw new RangeError('请输入有效的拆分行列数，且至少形成两个单元格。');
+    }
+    // Extend the last physical row, continuing adjacent cells across all new rows.
+    if (rowCount > targets.length) {
+        const last = startRow + targets.length - 1;
+        splitUnmergedWordTableCell(context, table, rows, grid, columns, last, targets.at(-1), 1 + rowCount - targets.length, 1);
+        const updated = childOoxmlElements(table).filter(row => isWord(row, 'tr'));
+        while (targets.length < rowCount) {
+            const next = tableCellAtGridColumn(updated[startRow + targets.length], logicalColumn, columns.length);
+            inheritTableCellAppearance(context, next.cell, first.cell);
+            targets.push(next);
+        }
+    }
+    const rowStarts = new Map(Array.from({length:rowCount}, (_, group) => {
+        const from = Math.floor(group * targets.length / rowCount);
+        return [from, Math.floor((group+1) * targets.length / rowCount) - from];
+    }));
+    const edges = [0];
+    for (const col of columns.slice(logicalColumn, logicalColumn+span)) {
+        const w = Number(getOoxmlAttribute(col, context.wordNamespace, 'w'));
+        edges.push(edges.at(-1) + (Number.isSafeInteger(w) && w > 0 ? w : 2400));
+    }
+    const total = edges.at(-1);
+    if (total < columnCount) throw new RangeError('拆分后的列宽过小。');
+    const boundaries = Array.from({length:columnCount+1}, (_, i) => span % columnCount === 0
+        ? edges[i*span/columnCount] : Math.round(i * total / columnCount));
+    // Refine only the tracks cut by a new boundary. Cells on unaffected rows span
+    // the refined tracks and retain their original physical width.
+    const refined = [...new Set([...edges, ...boundaries])].sort((a,b) => a-b);
+    if (refined.length !== edges.length) {
+        const updated = childOoxmlElements(table).filter(row => isWord(row, 'tr'));
+        const shift = pos => pos <= logicalColumn ? 0 : pos >= logicalColumn+span
+            ? refined.length-edges.length : refined.indexOf(edges[pos-logicalColumn]) - (pos-logicalColumn);
+        for (const row of updated) {
+            const shape = wordTableRowGrid(row, columns.length);
+            let cursor = shape.before;
+            if (shift(cursor)) changeWordRowGap(context, row, 'Before', cursor + shift(cursor), 0);
+            for (const cell of shape.cells) {
+                const next = cursor + tableCellGridSpan(cell);
+                if (shift(next) !== shift(cursor)) setTableCellGridSpan(context, cell, next-cursor+shift(next)-shift(cursor));
+                cursor = next;
+            }
+            const extra = shift(columns.length)-shift(cursor);
+            if (shape.after && extra) changeWordRowGap(context, row, 'After', shape.after + extra, 0);
+        }
+        for (let i = 0; i < span; i++) {
+            const col = columns[logicalColumn+i];
+            const start = refined.indexOf(edges[i]), end = refined.indexOf(edges[i+1]);
+            if (end === start+1) continue;
+            setOoxmlAttribute(col, wordName(context,'w'), String(refined[start+1]-refined[start]));
+            const newCols = refined.slice(start+1,end).map((w,k) => wordElement(context,'gridCol',[
+                wordAttribute(context,'w',String(refined[start+2+k]-w))]));
+            grid.children.splice(grid.children.indexOf(col)+1,0,...newCols);
+        }
+    }
+    const widths = boundaries.slice(1).map((v,i) => v-boundaries[i]);
+    const sizes = boundaries.slice(1).map((v,i) => refined.indexOf(v)-refined.indexOf(boundaries[i]));
+    for (const [index, target] of targets.entries()) {
+        const groupSize = rowStarts.get(index);
+        const merge = groupSize === 1 ? undefined : groupSize ? 'restart' : 'continue';
+        setTableCellGridSpan(context, target.cell, sizes[0]);
+        setTableCellVerticalMerge(context, target.cell, merge);
+        setCellGridWidth(context, target.cell, widths[0]);
         let insertionPoint = target.row.children.indexOf(target.cell) + 1;
-        for (let offset = 1; offset < span; offset += 1) {
-            const width = getOoxmlAttribute(columns[logicalColumn + offset], context.wordNamespace, 'w') ?? '2400';
-            target.row.children.splice(insertionPoint, 0, createTableCell(context, width));
-            insertionPoint += 1;
+        for (let offset = 1; offset < columnCount; offset += 1) {
+            const cell = createTableCell(context, String(widths[offset]));
+            inheritTableCellAppearance(context, cell, target.cell);
+            if (sizes[offset] > 1) setTableCellGridSpan(context, cell, sizes[offset]);
+            if (merge) setTableCellVerticalMerge(context, cell, merge);
+            target.row.children.splice(insertionPoint++, 0, cell);
         }
     }
 }
@@ -1115,7 +1232,11 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
         }
         setCellGridWidth(context, target.cell, widths[0]);
     }
-    const added = widths.slice(1).map(width => createTableCell(context, String(width)));
+    const added = widths.slice(1).map(width => {
+        const cell = createTableCell(context, String(width));
+        inheritTableCellAppearance(context, cell, target.cell);
+        return cell;
+    });
     const insertion = row.children.indexOf(target.cell);
     row.children.splice(insertion + 1, 0, ...added);
     if (rowCount === 1) return;

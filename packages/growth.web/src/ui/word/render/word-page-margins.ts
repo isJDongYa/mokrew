@@ -20,7 +20,7 @@ const imageResource = (value: unknown): string => {
 };
 const px = (points: number) => points * 4 / 3;
 
-function drawPageBorder(paper: Paper, loadImage?: BorderImage): void {
+function drawPageBorder(paper: Paper, flags:Fields, loadImage?: BorderImage): void {
   const properties = object(object(paper.section.pageLayout).pageBorders);
   if (properties.display === 'firstPage' && !paper.first || properties.display === 'notFirstPage' && paper.first) return;
   const edges = object(properties.edges);
@@ -40,7 +40,19 @@ function drawPageBorder(paper: Paper, loadImage?: BorderImage): void {
     const width = bordersArt ? Math.max(1, Math.min(96, numeric(edge.sizeValue) || 12))
       : pattern ? Math.max(.25, Math.min(12, numeric(edge.size) || .5)) : 0;
     const distance = width ? Math.max(0, Math.min(31, numeric(edge.space))) : 0;
-    const inset = properties.offsetFrom === 'page' ? px(distance) : Math.max(0, paper.margin[side] - px(distance + width));
+    let limit=paper.margin[side];
+    if (side==='top' || side==='bottom') {
+      const header=side==='top';
+      const region=paper.node.querySelector<HTMLElement>(header?'header.word-page-story':'footer.word-page-story');
+      const exclude=header?flags.bordersDoNotSurroundHeader:flags.bordersDoNotSurroundFooter;
+      if (!exclude && region && !region.hasAttribute('data-empty') && region.childElementCount) {
+        const position=parseFloat(region.style[side]);
+        if (Number.isFinite(position)) limit=Math.min(limit,position);
+      }
+    }
+    const align=flags.alignBordersAndEdges && (side==='left'||side==='right') &&
+      paper.node.querySelector(':scope > table, :scope > p[data-word-borders]');
+    const inset = properties.offsetFrom === 'page' ? px(distance) : Math.max(0, limit - px((align?0:distance) + width));
     return { side, edge, style, pattern, image, corners, width, inset };
   });
   if (regions.every(({width}) => width === 0)) return;
@@ -158,7 +170,7 @@ export function paintWordPageMargins(word: Fields, papers: readonly Paper[], vie
   if (measureLabels) viewport.append(measure);
   try {
     for (const [index, paper] of papers.entries()) {
-      drawPageBorder(paper, loadImage);
+      drawPageBorder(paper, object(object(word.settings).flags), loadImage);
       if (paper.blank || !measureLabels) continue;
       const groups = bodyColumns(paper, sections);
       if (!groups.some(group => numbering(group.section))) { cursor = undefined; continue }

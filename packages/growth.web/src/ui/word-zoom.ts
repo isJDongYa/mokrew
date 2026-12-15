@@ -4,7 +4,7 @@ import type { Caption, OfficeTools } from './office-ribbon.js';
 type ZoomChoice = number | 'width' | 'page' | 'text';
 type PageZoom = {
   read: () => { mode: ZoomChoice | 'natural'; percent: number };
-  apply: (mode: ZoomChoice) => void;
+  apply: (mode: ZoomChoice, layout?:'single'|'spread') => void;
 };
 
 // The status bar, wheel and ribbon share one controller per open document.
@@ -19,8 +19,8 @@ export function bindWordZoom(root:HTMLElement, zoom:PageZoom, signal:AbortSignal
 export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
   const label=(c:Caption)=>tools.label(c);
   const available=zooms.has(root);
-  const action=(caption:Caption,icon:string,value:ZoomChoice)=>
-    tools.action(caption,icon,()=>zooms.get(root)?.apply(value),{disabled:!available});
+  const action=(caption:Caption,icon:string,value:ZoomChoice,layout?:'single'|'spread')=>
+    tools.action(caption,icon,()=>zooms.get(root)?.apply(value,layout),{disabled:!available});
   const show=tools.action(['显示比例','Zoom'],'zoom-in',owner=>{
     const zoom=zooms.get(root);
     if (!zoom) return;
@@ -36,16 +36,37 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
       [200,['200%','200%']],[150,['150%','150%']],[125,['125%','125%']],[100,['100%','100%']],[75,['75%','75%']],
       ['width',['页宽','Page width']],['text',['文字宽度','Text width']],['page',['整页','Whole page']],
     ];
+    options.setAttribute('role','radiogroup');
+    options.setAttribute('aria-label',heading);
     let choice=current.mode==='natural'?current.percent:current.mode;
-    const buttons=choices.map(([v,title])=>button(label(title),()=>{
-      choice=v;
-      if (typeof v==='number') entry.value=String(v);
-      refresh();
-    }));
+    let manual=!choices.some(([v])=>v===choice);
+    const buttons=choices.map(([v,title])=>{
+      const radio=button(label(title),()=>{
+        choice=v;
+        manual=false;
+        refresh();
+      });
+      radio.setAttribute('role','radio');
+      return radio;
+    });
     function refresh() {
-      buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(choices[i]![0]===choice)));
+      buttons.forEach((b,i)=>{
+        const checked=!manual && choices[i]![0]===choice;
+        b.setAttribute('aria-checked',String(checked));
+        b.tabIndex=checked || manual && i===0?0:-1;
+      });
     }
-    entry.oninput=()=>{choice=entry.valueAsNumber;refresh()};
+    // Presets are mutually exclusive with the percentage stepper. Retain its
+    // own draft so toggling a preset never overwrites a previously typed value.
+    entry.oninput=()=>{manual=true;choice=entry.valueAsNumber;refresh()};
+    options.addEventListener('keydown',event=>{
+      const i=buttons.indexOf(event.target as HTMLButtonElement);
+      if (i<0 || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const next=buttons[(i+buttons.length+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1))%buttons.length]!;
+      next.click();
+      next.focus();
+    });
     refresh();
     options.append(...buttons);
     const footer=element('div','word-settings-footer');
@@ -54,8 +75,10 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     footer.append(button(label(['取消','Cancel']),()=>dialog.close()),ok);
     form.append(element('h2','',heading),options,field(label(['百分比（10–400）','Percent (10–400)']),entry),footer);
     dialog.append(form);
+    form.noValidate=true;
     form.onsubmit=e=>{
       e.preventDefault();
+      if (manual && !entry.reportValidity()) return;
       if (zooms.get(root)===zoom) zoom.apply(choice);
       dialog.close();
     };
@@ -67,5 +90,5 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
   },{disabled:!available});
   show.setAttribute('aria-haspopup','dialog');
   return [show,tools.rows([action(['100%','100%'],'ratio',100),action(['页宽','Page width'],'move-horizontal','width')],
-    [action(['单页','One page'],'maximize-2','page')])];
+    [action(['单页','One page'],'maximize-2','page','single'),action(['多页','Multiple pages'],'book-open','page','spread')])];
 }

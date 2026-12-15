@@ -158,8 +158,9 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
       decorateWordRun(node,line?{style:d.underlineStyle!,color:d.underlineColor||''}:undefined,
         d.strike==='true',d.doubleStrike==='true');
       paintGlyphEffects(node,{
-        glyphFill:{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)},
-        glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha)},
+        glyphFill:d.fillMode==='solid'||d.fillMode==='gradient'?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)}:d.fillMode,
+        glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha),
+          ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{})},
         glyphShadow:d.glyphShadow==='true',glyphReflection:d.glyphReflection==='true',glyphGlow:d.glyphGlow==='true',glyphDepth:d.glyphDepth==='true',
       },true);
       const missing=[...new Set([d.eastAsiaFont,d.asciiFont,d.complexScriptFont].map(v=>v?.trim()).filter(name=>
@@ -331,17 +332,108 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
   },paragraphs.length>0);
 }
 
+// A CSS text stroke accepts one color. Mask a vertical gradient with the
+// glyph silhouette instead, leaving the native editable text and line wrapping intact.
+function gradientStroke(span:HTMLElement,start:string,end:string,width:number,hollow:boolean,body?:[string,string]) {
+  const doc=span.ownerDocument;
+  const svg='http://www.w3.org/2000/svg';
+  const radius=Math.max(1,Math.round(width*2/3));
+  const id='word-outline-'+start.slice(1)+'-'+end.slice(1)+'-'+radius+(hollow?'-open':body?'-wide-'+body.map(c=>c.slice(1)).join('-'):'');
+  let root=doc.getElementById('word-outline-filters');
+  if (!root) {
+    const defs=doc.createElementNS(svg,'svg');
+    defs.setAttribute('id','word-outline-filters');
+    defs.setAttribute('aria-hidden','true');
+    defs.style.cssText='position:absolute;width:0;height:0;overflow:hidden;pointer-events:none';
+    doc.body.append(defs);
+    root=doc.getElementById('word-outline-filters')!;
+  }
+  if (!doc.getElementById(id)) {
+    const filter=doc.createElementNS(svg,'filter');
+    filter.id=id;
+    filter.setAttribute('color-interpolation-filters','sRGB');
+    const primitive=(tag:string,attributes:Record<string,string>)=>{
+      const node=doc.createElementNS(svg,tag);
+      for (const [key,value] of Object.entries(attributes))node.setAttribute(key,value);
+      filter.append(node);
+    };
+    let mask='SourceAlpha';
+    if (body || hollow && width>12) {
+      // The browser rasterizes the wide stroke as white on black glyphs.
+      // Separate the two masks in constant passes, independent of stroke width.
+      filter.setAttribute('x','-50%');filter.setAttribute('y','-50%');
+      filter.setAttribute('width','200%');filter.setAttribute('height','200%');
+    }
+    if(body) {
+      primitive('feColorMatrix',{in:'SourceGraphic',type:'matrix',values:'0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0',result:'white'});
+      primitive('feComposite',{in:'SourceAlpha',in2:'white',operator:'in',result:'rim'});
+      primitive('feComposite',{in:'SourceAlpha',in2:'white',operator:'out',result:'core'});
+      mask='rim';
+    } else if (!hollow) {
+      primitive('feMorphology',{in:'SourceAlpha',operator:'dilate',radius:String(radius),result:'outer'});
+      primitive('feMorphology',{in:'SourceAlpha',operator:'erode',radius:String(radius),result:'inner'});
+      primitive('feComposite',{in:'outer',in2:'inner',operator:'out',result:'rim'});
+      mask='rim';
+    }
+    const paint=(start:string,end:string,result:string)=>{const image='<svg xmlns="'+svg+'" viewBox="0 0 1 1" preserveAspectRatio="none">'+
+      '<linearGradient id="line" x2="0" y2="1"><stop stop-color="'+start+'"/><stop offset="1" stop-color="'+end+'"/></linearGradient>'+
+      '<rect width="1" height="1" fill="url(#line)"/></svg>';
+    primitive('feImage',{href:'data:image/svg+xml,'+encodeURIComponent(image),preserveAspectRatio:'none',result});
+    };
+    paint(start,end,'paint');
+    primitive('feComposite',{in:'paint',in2:mask,operator:'in',result:'stroke'});
+    if (body) {
+      paint(body[0],body[1],'innerPaint');
+      primitive('feComposite',{in:'innerPaint',in2:'core',operator:'in',result:'body'});
+    }
+    if (!hollow) primitive('feComposite',{in:'stroke',in2:body?'body':'SourceGraphic',operator:'over'});
+    root.append(filter);
+    // Color pickers can generate many transient previews. Reclaim unused definitions in batches.
+    if(root.childElementCount>64 && !root.hasAttribute('data-purge')) {
+      root.setAttribute('data-purge','');
+      queueMicrotask(()=>{
+        root!.removeAttribute('data-purge');
+        const used=new Set(Array.from(doc.querySelectorAll<HTMLElement>('[data-word-outline-filter]'),el=>el.dataset.wordOutlineFilter));
+        for (const child of Array.from(root!.children)) if(child.id!==id && !used.has(child.id)) child.remove();
+      });
+    }
+  }
+  span.dataset.wordOutlineFilter=id;
+  span.style.filter='url("#'+id+'")';
+}
+
 export function paintGlyphEffects(span:HTMLElement,run:Fields,preview=false){
   const fill=object(run.glyphFill),outline=object(run.glyphOutline);
   const tint=(color:unknown,alpha:unknown)=>solidColor(color)+Math.round(255*(1-numeric(alpha)/100)).toString(16).padStart(2,'0');
-  if(preview){span.style.backgroundImage='';span.style.backgroundClip='';span.style.textShadow='';span.style.removeProperty('-webkit-box-reflect')}
+  if(preview){delete span.dataset.wordOutlineFilter;span.style.filter='';span.style.backgroundImage='';span.style.backgroundClip='';span.style.textShadow='';span.style.removeProperty('-webkit-box-reflect')}
   if(fill.endColor){
     span.style.backgroundImage='linear-gradient('+tint(fill.color,fill.transparency)+','+tint(fill.endColor,fill.transparency)+')';
     span.style.backgroundClip='text';span.style.webkitTextFillColor='transparent';
   }else if(fill.transparency)span.style.webkitTextFillColor=tint(fill.color,fill.transparency);
-  if(outline.width&&solidColor(outline.color))span.style.webkitTextStroke=outline.width+'pt '+tint(outline.color,outline.transparency);
+  if (outline.width && solidColor(outline.color)) {
+    const first=tint(outline.color,outline.transparency);
+    if (solidColor(outline.endColor)) {
+      const hollow=run.glyphFill==='none'||span.style.webkitTextFillColor==='transparent'&&!fill.endColor;
+      span.style.webkitTextStroke=hollow?outline.width+'pt currentColor':'0 transparent';
+      const width=numeric(outline.width);
+      let body:[string,string]|undefined;
+      if (!hollow && width>12) {
+        const rgb=span.style.color.match(/^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/);
+        const color=solidColor(run.glyphFill)||solidColor(run.color)||(rgb?'#'+rgb.slice(1).map(n=>Number(n).toString(16).padStart(2,'0')).join(''):'#000000');
+        body=[tint(color,fill.transparency),tint(fill.endColor||color,fill.transparency)];
+        span.style.backgroundImage='';
+        span.style.webkitTextFillColor='#000';
+        span.style.webkitTextStroke=width+'pt #fff';
+      }
+      gradientStroke(span,first,tint(outline.endColor,outline.transparency),width,hollow,body);
+    } else span.style.webkitTextStroke=outline.width+'pt '+first;
+  }
   const shadows=[run.glyphShadow&&'1.5pt 1.5pt 3pt #0007',run.glyphGlow&&'0 0 5pt #5385D4',
     run.glyphDepth&&'1px 1px #999,2px 2px #777,3px 3px #555'].filter(Boolean);
-  if(shadows.length)span.style.textShadow=shadows.join(',');
+  if(shadows.length) {
+    if (span.dataset.wordOutlineFilter) {
+      span.style.filter+=' '+shadows.flatMap(shadow=>String(shadow).split(',')).map(value=>'drop-shadow('+value+')').join(' ');
+    } else span.style.textShadow=shadows.join(',');
+  }
   if(run.glyphReflection)span.style.setProperty('-webkit-box-reflect','below 1px linear-gradient(transparent 20%,#0007)');
 }

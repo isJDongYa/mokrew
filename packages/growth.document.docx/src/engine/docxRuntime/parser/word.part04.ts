@@ -226,6 +226,16 @@ function parsePageLayout(section, relationships, context) {
     const lineNumbering = directWordChild(section, 'lnNumType');
     const pageBorders = directWordChild(section, 'pgBorders');
     const grid = directWordChild(section, 'docGrid');
+    const manuscriptAttr = key => grid && getOoxmlAttribute(grid, OOXML_NAMESPACE.mokrewWordIdentifiers, 'manuscript_' + key);
+    const manuscriptRows = Number(manuscriptAttr('rows')), manuscriptColumns = Number(manuscriptAttr('columns'));
+    const manuscript = grid && wordAttribute(grid, 'type') === 'linesAndChars'
+        && [manuscriptRows,manuscriptColumns].every(n => Number.isInteger(n) && n >= 1 && n <= 100)
+        && /^[0-9a-f]{6}$/iu.test(manuscriptAttr('color'))
+        && ['portrait','landscape'].includes(manuscriptAttr('previousOrientation'))
+        && ['lrTb','tbRl','tbRlV','btLr','tbLrV'].includes(manuscriptAttr('previousDirection'))
+        ? {rows:manuscriptRows, columns:manuscriptColumns, color:manuscriptAttr('color'),
+           previousOrientation:manuscriptAttr('previousOrientation'), previousDirection:manuscriptAttr('previousDirection')}
+        : undefined;
     const textDirection = wordAttribute(directWordChild(section, 'textDirection'), 'val');
     const verticalAlignment = wordAttribute(directWordChild(section, 'vAlign'), 'val');
     const rightToLeftGutter = directWordChild(section, 'rtlGutter');
@@ -274,6 +284,7 @@ function parsePageLayout(section, relationships, context) {
                 type: wordAttribute(grid, 'type') ?? 'default',
                 ...optional('linePitch', points(wordAttribute(grid, 'linePitch'))),
                 ...optional('characterSpace', numberAttribute(grid, 'charSpace')),
+                ...optional('manuscript', manuscript),
             } } : {}),
         ...(pageBorders ? { pageBorders: {
                 display: wordAttribute(pageBorders, 'display') ?? 'allPages',

@@ -194,6 +194,8 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (['word.updateContentControl', 'word.updateContentControlOptions', 'word.insertRepeatingSectionItem', 'word.deleteRepeatingSectionItem'].includes(command.kind)) {
     const control = ast.word.contentControls.find(item => item.contentControlId === command.contentControlId);
     if (!control) throw new Error(`DOCX content control was not found: ${command.contentControlId}`);
+    if (command.newPlaceholder !== undefined && (ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges))
+      throw new Error('Stop protection and tracking before editing a content control placeholder');
     if (control.lock === 'content' || control.lock === 'both') throw new Error('DOCX content control content is locked');
     return reparseWordChange(ast, command, `docx:${control.contentControlId}`, 'replace');
   }
@@ -336,6 +338,10 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (!table) throw new Error(`DOCX table was not found: ${command.tableId}`);
     if (TABLE_GRID_EDITS.has(command.kind)) checkWordGridEdit(table,command);
     if (ast.word.trackChanges && isWordTableLayoutEdit(command)) throw new Error('Turn off change tracking before changing DOCX table layout');
+    if (command.kind === 'word.deleteLastTableBand') {
+      if (ast.word.settings?.documentProtection?.enforcement) throw new Error('受保护的表格不可删除。');
+      checkWordGridEdit(table,command);
+    }
     if (command.kind === 'word.reorderTableBand' && ast.word.settings?.documentProtection?.enforcement) {
       throw new Error('此 Word 文档已启用保护，无法拖动重排行列。');
     }
@@ -502,11 +508,20 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const marker = command.kind === 'word.markIndexEntry';
     const type = typeof command.identifier === 'string' ? command.identifier.trim() : '';
     if (type && !/^\p{L}$/u.test(type)) throw new Error('DOCX index type must be a letter');
+    const columns=command.columns??1;
+    if(!marker && (!Number.isInteger(columns)||columns<1||columns>4 ||
+        command.sortBy!==undefined&&!['pinyin','stroke'].includes(command.sortBy))) throw new Error('Invalid DOCX index settings');
+    const matching=marker?[]:ast.word.fields.filter(field=>field.referenceEntry?.kind==='index' &&
+      field.sourcePartPath===ast.container.documentPart && field.referenceEntry.identifier.toLowerCase()===(type||'i').toLowerCase());
+    const sortCode=command.sortBy==='pinyin'?'2052':command.sortBy==='stroke' &&
+      matching.some(field=>field.referenceEntry.entry.some(item=>/\p{Script=Han}/u.test(item)))?'133124':'';
     const instruction = marker ? nativeIndexEntryInstruction(command.entry, command.subentry, type, command.crossReference)
-      : 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (command.runIn === true ? ' \\r' : '');
+      : 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (command.runIn === true ? ' \\r' : '')
+        + (columns>1?' \\c "'+columns+'"':'')+(sortCode?' \\z "'+sortCode+'"':'')
+        + (command.rightAlign===true && command.runIn!==true?' \\e "\t"':'');
     // An empty index is still an editable INDEX field. A later update can
     // populate it after the first XE marker has been added.
-    const empty = !ast.word.fields.some(field => field.referenceEntry?.kind === 'index');
+    const empty = !matching.length;
     const result = marker || empty ? '' : evaluateWordReferenceField(ast, instruction, command);
     if (result === undefined) throw new Error('No available DOCX index entries for the current page layout');
     return Object.freeze({ ...reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert'),
@@ -579,8 +594,17 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     });
   }
   if (command.kind === 'word.applyFieldEdits') throw new Error('Use a DOCX field edit or refresh command');
+  if (command.kind === 'word.deleteSection') {
+    const index = ast.word.sections.findIndex(section => section.id === command.sectionId);
+    if (index <= 0) throw new Error('Select a section after the first section');
+    if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('Cannot delete an entire section while tracking or protected');
+    }
+    return reparseWordChange(ast, command, ast.word.sections[index].meta.nodeId, 'remove');
+  }
   if (command.kind === 'word.setSectionLayout') {
-    if (command.mirrorMargins !== undefined || command.gutterAtTop !== undefined || command.textDirection !== undefined || command.noteNumbering !== undefined) {
+    if (command.mirrorMargins !== undefined || command.gutterAtTop !== undefined ||
+        command.bordersDoNotSurroundHeader!==undefined || command.bordersDoNotSurroundFooter!==undefined || command.alignBordersAndEdges!==undefined || command.textDirection !== undefined || command.noteNumbering !== undefined) {
       setSectionLayout(ast,command);
       return reparseWordChange(ast,command,ast.meta.nodeId,'replace');
     }
@@ -904,7 +928,7 @@ function settingsChange(ast, { field, before, after, inverse }) {
 
 const SECTION_LAYOUT_FIELDS = Object.freeze([
   'orientation', 'pageWidth', 'pageHeight', 'margins', 'gutter',
-  'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'grid',
+  'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'grid',
 ]);
 
 function setSectionLayout(ast, command) {
@@ -950,6 +974,15 @@ function setSectionLayout(ast, command) {
   if (command.sectionStart !== undefined) pageLayout.sectionStart = command.sectionStart;
   if (command.pageNumberStart === null) delete pageLayout.pageNumberStart;
   else if (command.pageNumberStart !== undefined) pageLayout.pageNumberStart = command.pageNumberStart;
+  for (const [key, accepted] of [
+    ['pageNumberFormat', ['decimal','decimalZero','upperRoman','lowerRoman','upperLetter','lowerLetter','numberInDash','none']],
+    ['verticalAlignment', ['top','center','bottom','both']],
+  ]) {
+    if (command[key] === undefined) continue;
+    if (command[key] === null) delete pageLayout[key];
+    else if (accepted.includes(command[key])) pageLayout[key] = command[key];
+    else throw new TypeError('Unsupported DOCX section property: ' + key);
+  }
   if (JSON.stringify(before) === JSON.stringify(pageLayout)) return noChange(ast);
 
   const inverse = { kind: 'word.setSectionLayout', sectionId: section.id };
@@ -959,7 +992,7 @@ function setSectionLayout(ast, command) {
     else if (field === 'margins') inverse.margins = Object.fromEntries(
       Object.keys(command.margins).map((side) => [side, before.margins[side]]),
     );
-    else if (field === 'pageNumberStart' || field === 'grid') inverse[field] = before[field] ?? null;
+    else if (['pageNumberStart','pageNumberFormat','verticalAlignment','grid'].includes(field)) inverse[field] = before[field] ?? null;
     else inverse[field] = structuredClone(before[field]);
   }
   return Object.freeze({

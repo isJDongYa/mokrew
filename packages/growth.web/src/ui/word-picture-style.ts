@@ -4,6 +4,7 @@ import {flag,openWordSettings,opt,unit} from './word-settings.js';
 export function paintPictureStyle(surface:HTMLElement,style:Fields) {
   const width=numeric(style.borderWidth);
   const image=surface.querySelector('img');
+  if (image) image.style.opacity=style.transparency ? String((100-numeric(style.transparency))/100) : '';
   if (image) image.style.filter=[style.grayscale?'grayscale(1)':'',style.brightness?'brightness('+(1+numeric(style.brightness)/100)+')':'',
     style.contrast?'contrast('+(1+numeric(style.contrast)/100)+')':''].filter(Boolean).join(' ');
   surface.style.border=width>0?width+'pt solid #'+stringValue(style.borderColor):'';
@@ -21,14 +22,17 @@ export function pictureStyleTool(tools:OfficeTools,picture:Fields,readOnly:boole
     const frame=pane.querySelector<HTMLElement>('[data-word-picture="'+CSS.escape(id)+'"][data-selected] .word-picture-surface');
     const preview=frame?.cloneNode(true) as HTMLElement|undefined;
     const style=(d:Record<string,string>)=>({borderWidth:Number(d.borderWidth),borderColor:d.borderColor!.slice(1).toUpperCase(),effect:d.effect,
-      grayscale:d.grayscale==='true',brightness:Number(d.brightness),contrast:Number(d.contrast)});
+      grayscale:d.grayscale==='true',brightness:Number(d.brightness),contrast:Number(d.contrast),transparency:Number(d.transparency)});
     openWordSettings(tools,anchor,title,[
-      {name:['边框与效果','Border and effects'],fields:[
+      {name:['填充与线条','Fill and line'],fields:[
         unit('borderWidth',['边框宽度（磅）','Border width (pt)'],numeric(original.borderWidth),0,96),
         {key:'borderColor',title:['边框颜色','Border color'],value:'#'+(original.borderColor||'40576A'),type:'color'},
+      ]},
+      {name:['效果','Effects'],fields:[
         {key:'effect',title:['效果','Effect'],value:original.effect??'none',options:opt(['none','无','None'],['shadow','外阴影','Outer shadow'],['glow','发光','Glow'])},
       ]},
-      {name:['颜色','Color'],fields:[
+      {name:['图片','Picture'],fields:[
+        {...unit('transparency',['透明度（%）','Transparency (%)'],numeric(original.transparency),0,100),step:.001},
         flag('grayscale',['灰度','Grayscale'],!!original.grayscale),
         unit('brightness',['亮度（%）','Brightness (%)'],numeric(original.brightness),-100,100),
         unit('contrast',['对比度（%）','Contrast (%)'],numeric(original.contrast),-100,100),

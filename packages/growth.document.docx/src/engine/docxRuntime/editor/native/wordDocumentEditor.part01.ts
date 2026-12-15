@@ -261,7 +261,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.insertTable') {
         assertGridSize(command.rows, command.columns);
-        insertBodyBlock(context, command.afterParagraphId, createTable(context, command.rows, command.columns, command.firstParagraphId), command.position === 'before');
+        insertBodyBlock(context, command.afterParagraphId, createTable(context, command.rows, command.columns, command.firstParagraphId, command), command.position === 'before');
     }
     else if (command.kind === 'word.setTableProperties') {
         setWordTableProperties(context, requireTable(context, command.tableId), command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
@@ -290,7 +290,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertTableRow') {
         const table = requireTable(context, command.tableId);
         const rowIndex = requireTableRowIndex(table, command.referenceRowId);
-        const inserted = insertWordTableRow(context, table, rowIndex + (command.position === 'after' ? 1 : 0));
+        const inserted = insertWordTableRow(context, table, rowIndex + (command.position === 'after' ? 1 : 0), rowIndex);
         if (trackChanges) {
             markWordTableRowRevision(context, inserted, 'ins', {
                 author: command.revisionAuthor,
@@ -316,7 +316,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         const cell = requireTableCellPosition(table, command.referenceCellId);
         const span = tableCellGridSpan(cell.cell);
         const offset = validatedStructureIndex(command.gridOffset, span, true, 'gridOffset');
-        const insertedCells = insertWordTableColumn(context, table, cell.gridColumnIndex + offset);
+        const insertedCells = insertWordTableColumn(context, table, cell.gridColumnIndex + offset, offset > 0 ? cell.gridColumnIndex + offset - 1 : cell.gridColumnIndex);
         if (trackChanges) {
             if (insertedCells.length !== tableRows(table).length) {
                 throw new Error('Tracked DOCX column insertion cannot split a horizontally merged cell');
@@ -377,8 +377,8 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertSectionBreak') {
         insertWordSectionBreak(context, command);
     }
-    else if (command.kind === 'word.deleteSectionBreak') {
-        deleteWordSectionBreak(context, command.sectionId);
+    else if (command.kind === 'word.deleteSectionBreak' || command.kind === 'word.deleteSection') {
+        deleteWordSectionBreak(context, command.sectionId, command.kind === 'word.deleteSection');
     }
     else if (command.kind === 'word.insertNote') {
         insertWordNote(entries, partPath, context, command);
@@ -625,7 +625,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.setSectionLayout') {
         patchSectionLayout(context, command);
-        for (const name of ['mirrorMargins','gutterAtTop']) {
+        for (const name of ['mirrorMargins','gutterAtTop','alignBordersAndEdges','bordersDoNotSurroundHeader','bordersDoNotSurroundFooter']) {
             if (command[name] === undefined) continue;
             if (typeof command[name] !== 'boolean') throw new Error('Invalid page binding setting');
             removeWordDocumentSetting(entries, partPath, context, name);
@@ -779,11 +779,8 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
         ]);
     }
     else if (command.controlType === 'date') {
-        const date = new Date(command.value);
-        if (!/^\d{4}-\d{2}-\d{2}$/u.test(command.value) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== command.value) {
-            throw new TypeError('DOCX date control requires a calendar date');
-        }
-        kind = wordElement(context, 'date', [wordAttribute(context, 'fullDate', command.value + 'T00:00:00Z')], [
+        if (command.value || !command.emptyPrompt) checkedControlDate(command.value);
+        kind = wordElement(context, 'date', command.value ? [wordAttribute(context, 'fullDate', command.value + 'T00:00:00Z')] : [], [
             wordValElement(context, 'dateFormat', 'yyyy-MM-dd'),
         ]);
     }
@@ -799,7 +796,10 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     }
     else throw new TypeError('Unsupported DOCX content control type');
     const properties = wordElement(context, 'sdtPr', [], [wordValElement(context, 'alias', command.title), wordValElement(context, 'id', id), kind]);
-    const contents = wordElement(context, 'sdtContent', [], content ?? [createParagraph(context, [{ text: command.value }])]);
+    const prompt = !command.value && ['text','rich-text','date'].includes(command.controlType) && command.emptyPrompt
+        ? validateControlPrompt(command.emptyPrompt) : '';
+    if (prompt) properties.children.splice(properties.children.indexOf(kind),0,wordElement(context,'showingPlcHdr'));
+    const contents = wordElement(context, 'sdtContent', [], content ?? [createParagraph(context, [{ text: prompt || command.value }])]);
     insertBodyBlock(context, command.afterParagraphId, wordElement(context, 'sdt', [], [properties, contents]));
 }
 
@@ -852,21 +852,48 @@ function setWordContentControlBinding(entries, pkg, context, command) {
     updateWordContentControlValue(entries, pkg, context, target, { value: wordCustomXmlSelectionValue(selection) }, false);
 }
 
+function validateControlPrompt(value) {
+    if (typeof value !== 'string' || !value.trim() || value.length>255 || !value.isWellFormed() || /[\u0000-\u001F\uFFFE\uFFFF]/u.test(value))
+        throw new TypeError('A content control prompt must be one line of up to 255 characters');
+    return value;
+}
+
 function updateWordContentControl(entries, pkg, mainContext, command) {
     const target = openWordContentControl(entries, mainContext, command.contentControlId);
     assertWordContentControlEditable(target.sdt);
+    if (command.newPlaceholder !== undefined) {
+        if (command.range !== undefined || command.value !== undefined || command.checked !== undefined)
+            throw new TypeError('Change a placeholder separately from the filled value');
+        const properties = directWordChild(target.sdt,'sdtPr');
+        if (!properties || !['plain-text','rich-text','date'].includes(wordContentControlType(properties)))
+            throw new Error('Select a text or date control');
+        const prompt=validateControlPrompt(command.newPlaceholder);
+        const marker=directWordChild(properties,'showingPlcHdr');
+        const empty=marker && ['1','true','on'].includes(getOoxmlAttribute(marker,undefined,'val') ?? '1')
+            || !wordVisibleTextValue(directWordChild(target.sdt,'sdtContent'));
+        if (!contentControlPlaceholder(entries,pkg,mainContext,target,properties,prompt))
+            throw new Error('Cannot edit the content control glossary');
+        if (empty) {
+            replaceWordContentControlText(target.sdt,prompt);
+            const ref=directWordChild(properties,'placeholder');
+            const showing=ensureWordChild(mainContext,properties,'showingPlcHdr',properties.children.indexOf(ref)+1);
+            setOoxmlAttribute(showing,wordName(mainContext,'val'),undefined);
+        }
+        target.write();
+        return;
+    }
     updateWordContentControlValue(entries, pkg, mainContext, target, command);
 }
 
 // Preserve an authored fallback even when the source only stores its text
 // in sdtContent. Use a native glossary part so clearing still works after a
 // cold open. Never persist an entered value as the placeholder.
-function contentControlPlaceholder(entries, pkg, context, target, properties) {
+function contentControlPlaceholder(entries, pkg, context, target, properties, replacement) {
     const parts = context.partChanges;
     const reference = directWordChild(properties,'placeholder');
     const marker = directWordChild(properties,'showingPlcHdr');
     const showing = marker && ['1','true','on'].includes(getOoxmlAttribute(marker,undefined,'val') ?? '1');
-    if (!showing && !reference) return;
+    if (!showing && !reference && replacement===undefined) return;
     const document = parts.documentPart;
     const directory = path.posix.dirname(document);
     const existing = [...parseRelationships(pkg,document).values()].find(rel=>
@@ -879,14 +906,14 @@ function contentControlPlaceholder(entries, pkg, context, target, properties) {
     const nameOf = entry => getOoxmlAttribute(directWordChild(directWordChild(entry,'docPartPr') ?? entry,'name'),undefined,'val');
     const group = ensureWordChild(context,root,'docParts');
     const items = childOoxmlElements(group).filter(node=>isWord(node,'docPart'));
-    if (reference) {
+    if (reference && replacement===undefined) {
         const name = getOoxmlAttribute(directWordChild(reference,'docPart'),undefined,'val');
         const matches = items.filter(entry=>name && nameOf(entry)===name);
         const body = matches.length===1 && directWordChild(matches[0],'docPartBody');
         return body ? wordVisibleTextValue(body) : undefined;
     }
     const source = directWordChild(target.sdt,'sdtContent');
-    const value = source && wordVisibleTextValue(source);
+    const value = replacement ?? (source && wordVisibleTextValue(source));
     if (!value) return;
     let name = 'MokrewPlaceholder' + (getOoxmlAttribute(directWordChild(properties,'id'),undefined,'val') ?? items.length);
     while (items.some(item=>nameOf(item)===name)) name+='_';
@@ -902,8 +929,14 @@ function contentControlPlaceholder(entries, pkg, context, target, properties) {
             path.posix.relative(directory,file),undefined,parts);
     }
     parts.write(file,tree ?? {kind:'document',children:[root]});
-    properties.children.splice(properties.children.indexOf(showing),0,
-        wordElement(context,'placeholder',[],[wordValElement(context,'docPart',name)]));
+    // Never mutate a glossary entry shared with other controls.
+    if (reference) setOoxmlAttribute(ensureWordChild(context,reference,'docPart'),wordName(context,'val'),name);
+    else {
+        const index=properties.children.findIndex(node=>node.kind==='element' &&
+            ['temporary','showingPlcHdr','dataBinding','label','tabIndex','text','date','richText'].includes(node.name.localName));
+        properties.children.splice(index<0 ? properties.children.length : index,0,
+            wordElement(context,'placeholder',[],[wordValElement(context,'docPart',name)]));
+    }
     return value;
 }
 
@@ -979,7 +1012,9 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         storedValue = current.slice(0, start) + inserts + current.slice(end);
         if (storedValue.length > 1_000_000) throw new RangeError('DOCX content control value exceeds 1,000,000 characters');
     }
-    const fallback = contentControlPlaceholder(entries,pkg,mainContext,target,properties);
+    const fallback = contentControlPlaceholder(entries,pkg,mainContext,target,properties) ??
+        (!storedValue && type==='date' && command.emptyPrompt && !directWordChild(properties,'placeholder')
+            ? contentControlPlaceholder(entries,pkg,mainContext,target,properties,validateControlPrompt(command.emptyPrompt)) : undefined);
     let displayValue = storedValue;
     if (type === 'checkbox') {
         const checked = command.checked ?? parseContentControlBoolean(command.value);

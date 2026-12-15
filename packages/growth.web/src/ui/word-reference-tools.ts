@@ -1,5 +1,5 @@
 import { referenceNumber } from '@mokrew/document/docx/reference-number';
-import { element } from './dom.js';
+import { button, element } from './dom.js';
 import { numeric, object, records, stringValue, type Fields, type Caption, type OfficeOption, type OfficeTools } from './office-ribbon.js';
 import { changes,flag,openWordSettings,opt, type Values } from './word-settings.js';
 
@@ -21,20 +21,34 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
   const table=target.objectKind==='table';
   const categories=[tools.label(['图','Figure']),tools.label(['表','Table']),tools.label(['公式','Equation'])];
   const blocks=records(word.blocks);
-  const labels=[...new Set([...categories,...blocks.map(captionLabel).filter((s):s is string=>!!s)])];
+  const key='mokrew.word.caption-labels.v1';
+  const normalize=(label:string)=>label.normalize('NFC').toLowerCase();
+  const valid=(label:string)=>/^[\p{L}_][\p{L}\p{M}\p{N}_-]{0,39}$/u.test(label);
+  const builtins=new Set([...categories,'图','图表','表','公式','Figure','Table','Equation'].map(normalize));
+  const custom=new Set<string>();
+  const removed=new Set<string>();
+  try {
+    const saved=JSON.parse(localStorage.getItem(key)??'{}');
+    for(const [items,target] of [[saved.labels,custom],[saved.removed,removed]] as const)
+      if(Array.isArray(items))for(const item of items)if(typeof item==='string'&&valid(item))target.add(item);
+  } catch { /* A damaged local preference must not prevent inserting a caption. */ }
+  const labels=[...new Set([...categories,tools.label(['图表','Chart']),...custom,...blocks.map(captionLabel)
+    .filter((s):s is string=>!!s && !removed.has(normalize(s)))])];
+  const numbers=['ARABIC','ROMAN','roman','ALPHABETIC','alphabetic'].map((v,i):OfficeOption=>
+    [v,labelOf(['1, 2, 3','I, II, III','i, ii, iii','A, B, C','a, b, c'][i]!)]);
+  const invalid=()=>new Error(tools.label(['标签须以字母或下划线开头，最多 40 个字符，不能包含空格。','Use up to 40 letters, digits, underscores or hyphens. Start with a letter or underscore.']));
   const actual=(d:Values)=>d.label||d.custom?.trim()||'';
-  openWordSettings(tools,anchor,['题注','Insert caption'],[{name:['题注','Caption'],fields:[
+  const dialog=openWordSettings(tools,anchor,['题注','Insert caption'],[{name:['题注','Caption'],fields:[
     {key:'label',title:['标签','Label'],value:categories[table?1:target.objectKind==='equation'?2:0],
       options:[...labels.map((s):OfficeOption=>[s,labelOf(s)]),['',['新建标签','New label']]]},
     {key:'custom',title:['新标签','New label'],disabled:d=>!!d.label},
     {key:'placement',title:['位置','Placement'],disabled:()=>target.objectKind==='paragraph',value:table?'before':'after',
       options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
-    {key:'format',title:['编号','Numbering'],value:'ARABIC',options:['ARABIC','ROMAN','roman','ALPHABETIC','alphabetic'].map((v,i):OfficeOption=>
-      [v,labelOf(['1, 2, 3','I, II, III','i, ii, iii','A, B, C','a, b, c'][i]!)])},
+    {key:'format',title:['编号','Numbering'],value:'ARABIC',options:numbers},
     flag('omitLabel',['不含标签','Exclude label'],false),flag('omitSpace',['不含空格','Omit space'],false,d=>d.omitLabel==='true'),
     {key:'text',title:['题注文字','Caption text']},
   ]}],d=>{
-    if (!actual(d)) throw new Error(tools.label(['请填写标签','Enter a label']));
+    if (!valid(actual(d))) throw invalid();
     return {kind:'word.insertCaption',paragraphId,...target,label:actual(d),placement:d.placement,format:d.format,text:d.text,
       omitLabel:d.omitLabel==='true',omitSpace:d.omitSpace==='true'};
   },(node,d)=>{
@@ -51,13 +65,60 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     }
     node.textContent=(d.omitLabel==='true'?'':actual(d)+(d.omitSpace==='true'?'':' '))+sequenceLabel(count+1,d.format!)
       +(d.text?.trim()?' — '+d.text.trim():'');
+  },undefined,d=>{
+    // Label management is a local preference, separate from the document's SEQ fields.
+    // Apply the draft only after a successful caption command, never on cancel.
+    const name=actual(d);
+    if(!builtins.has(normalize(name)))custom.add(name);
+    removed.delete(normalize(name));
+    try {localStorage.setItem(key,JSON.stringify({labels:[...custom],removed:[...removed]}))} catch { /* local storage unavailable */ }
   });
+  const select=dialog.querySelector<HTMLSelectElement>('select[name=label]')!;
+  const format=dialog.querySelector<HTMLSelectElement>('select[name=format]')!;
+  const set=(field:HTMLSelectElement,value:string)=>{
+    field.value=value;
+    field.dispatchEvent(new Event('change',{bubbles:true}));
+  };
+  const add=button(tools.label(['新建标签','New label']),()=>{
+    openWordSettings(tools,add,['新建标签','New label'],[{name:['标签','Label'],fields:[
+      {key:'name',title:['标签名称','Label name'],required:true},
+    ]}],draft=>{
+      const name=draft.name!.trim();
+      if(!valid(name))throw invalid();
+      if([...select.options].some(option=>normalize(option.value)===normalize(name)))
+        throw new Error(tools.label(['该标签已存在。','This label already exists.']));
+      custom.add(name);
+      removed.delete(normalize(name));
+      select.add(new Option(name,name),select.options.length-1);
+      set(select,name);
+      return undefined;
+    });
+  });
+  const remove=button(tools.label(['删除标签','Delete label']),()=>{
+    if (!select.value || builtins.has(normalize(select.value))) return;
+    const name=select.value;
+    custom.delete(name);
+    removed.add(normalize(name));
+    select.remove(select.selectedIndex);
+    set(select,categories[table?1:target.objectKind==='equation'?2:0]!);
+  });
+  const syncDelete=()=>{remove.disabled=!select.value||builtins.has(normalize(select.value))};
+  select.addEventListener('input',syncDelete);
+  select.addEventListener('change',syncDelete);
+  syncDelete();
+  const numbering=button(tools.label(['编号…','Numbering…']),()=>{
+    openWordSettings(tools,numbering,['题注编号','Caption numbering'],[{name:['编号','Numbering'],fields:[
+      {key:'numberStyle',title:['格式','Format'],value:format.value,options:numbers},
+    ]}],draft=>{set(format,draft.numberStyle!);return undefined},
+    (node,draft)=>{node.textContent=[1,2,3].map(n=>sequenceLabel(n,draft.numberStyle!)).join(', ')});
+  });
+  dialog.querySelector('.word-settings-footer')!.prepend(add,remove,numbering);
 }
 
 function pageLabel(pane:Element|null,id:string) {
   const node = pane?.querySelector<HTMLElement>('.document-body [data-paragraph="'+ CSS.escape(id)+'"]');
   const owner = node?.closest<HTMLElement>('[data-document-page]');
-  return owner?.dataset.wordPageLabel ?? owner?.dataset.documentPage;
+  return owner?.dataset.pageLabel ?? owner?.dataset.wordPageLabel ?? owner?.dataset.documentPage;
 }
 
 export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,table:Fields|undefined,
@@ -207,7 +268,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     sources.set(id,b);
   }
   const kinds = opt(['list','编号项','Numbered item'],['heading','标题','Heading'],['bookmark','书签','Bookmark'],
-    ['footnote','脚注','Footnote'],['endnote','尾注','Endnote'],['table','表格','Table'],['picture','图','Figure'],['equation','公式','Equation']);
+    ['footnote','脚注','Footnote'],['endnote','尾注','Endnote'],['table','表格','Table'],['picture','图','Figure'],['equation','公式','Equation'],['caption','题注','Caption']);
   const add=(candidate:Omit<Candidate,'key'>)=>entries.push({...candidate,key:candidate.kind+'-'+entries.length});
   const position = (id:string)=>positions.get(id)??-1;
   for (const b of blocks) {
@@ -237,7 +298,10 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     if (typeof b.outlineLevel==='number'&&b.outlineLevel<9&&text) add({...base,kind:'heading'});
     if (b.listMarker && b.listType!=='bullet' && object(b.listMarker).numberFormat!=='bullet' && text) add({...base,kind:'list',title:[number,base.title].filter(Boolean).join(' ')});
     const label=captionLabel(b);
-    if (label) add({...base,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
+    if (label) {
+      add({...base,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
+      add({...base,kind:'caption'});
+    }
     let runStart=0;
     for (const run of records(b.runs)) {
       const runEnd=runStart+stringValue(run.text).length;
@@ -278,7 +342,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
       ...entries.filter(e=>e.kind===v.kind).map((e):OfficeOption=>[e.key,labelOf(e.title)])]},
     {key:'mode',title:['引用内容','Insert reference to'],value:'page',choices:v=>[
       ...(['footnote','endnote'].includes(v.kind!)?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
-        opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':'段落文字','Text'])),
+        opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':v.kind==='caption'?'整项题注':'段落文字','Text'])),
       ...opt(['page','页码','Page number'],['relative','上方或下方','Above/below']),
       ...(selected(v)?.number?opt(['relativeNumber','段落编号（相对上下文）','Paragraph number (relative context)'],
         ['number','段落编号（无上下文）','Paragraph number (no context)'],['fullNumber','段落编号（完整上下文）','Paragraph number (full context)']):[])]},

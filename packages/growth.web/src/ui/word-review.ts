@@ -7,6 +7,7 @@ import type { Workbench } from './web.js';
 export const wordReviewModes = [
   ['markup', ['标记视图', 'All markup']],
   ['final', ['最终稿', 'Final']],
+  ['original-markup', ['显示标记的原始状态', 'Original showing markup']],
   ['original', ['原稿', 'Original']],
 ] as const;
 
@@ -135,11 +136,45 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     })));
   }
 
+  function showTracking(anchor: HTMLElement) {
+    const key = app.storage(':word-revision-author');
+    app.form(anchor, [
+      { id: 'author', label: label(['本机修订作者', 'Local revision author']), value: localStorage.getItem(key) || 'mokrew' },
+    ], values => {
+      const name = values.author?.trim() ?? '';
+      if (!name || name.length > 255 || /[\u0000-\u001f]/u.test(name)) {
+        throw new Error(label(['请输入 1 至 255 个字符的作者姓名', 'Enter an author name of 1–255 characters']));
+      }
+      localStorage.setItem(key, name);
+    });
+  }
+
+  function showOrientation(anchor: HTMLElement) {
+    const options = [
+      ['vertical', ['垂直审阅窗格', 'Vertical reviewing pane']],
+      ['horizontal', ['水平审阅窗格', 'Horizontal reviewing pane']],
+      [undefined, ['关闭审阅窗格', 'Close reviewing pane']],
+    ] as const;
+    app.popups.menu(anchor, options.map(([value, caption]) => ({
+      label: label(caption), icon: orientation === value ? 'check' : undefined,
+      run: () => setOrientation(value),
+    })));
+  }
+
   function showAuthors(anchor: HTMLElement, revisions: Fields[]): void {
     const panel = element('div', 'menu office-word-review-authors');
     panel.setAttribute('aria-label', label(['修订作者', 'Review authors']));
     panel.append(element('strong', '', label(['修订作者', 'Review authors'])));
-    for (const author of wordRevisionAuthors(revisions)) {
+    const authors = wordRevisionAuthors(revisions);
+    const all = button(label(['显示所有作者', 'Show all authors']), () => {
+      hidden.clear();
+      save();
+      for (const toggle of panel.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) toggle.checked = true;
+      for (const node of doc.querySelectorAll<HTMLElement>('[data-word-revision]')) paint(node);
+      filtersChanged(revisions);
+    }, 'users');
+    panel.append(all);
+    for (const author of authors) {
       const name = author || unknownAuthor;
       const row = element('div', 'office-word-review-author');
       const toggleLabel = element('label');
@@ -204,7 +239,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     app.popups.open(anchor.getBoundingClientRect(), panel);
   }
 
-  const visible = (revision: Fields) => mode === 'markup' && wordRevisionMembers(revision).some(member =>
+  const marked = () => mode === 'markup' || mode === 'original-markup';
+  const visible = (revision: Fields) => marked() && wordRevisionMembers(revision).some(member =>
     !hidden.has(stringValue(member.author)) && !hiddenKinds.has(stringValue(member.type)));
   function filtersChanged(revisions:Fields[]) {
     if (activeId && !wordLogicalRevisions(revisions).some(r=>visible(r) && wordRevisionMembers(r).some(m=>m.id===activeId))) {
@@ -214,6 +250,14 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   }
   function showKinds(anchor:HTMLElement,revisions:Fields[]) {
     const panel=element('div','menu word-review-filter');
+    panel.append(button(label(['显示所有标记', 'Show all markup']), () => {
+      hidden.clear();
+      hiddenKinds.clear();
+      save();
+      for (const toggle of panel.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) toggle.checked = true;
+      for (const node of doc.querySelectorAll<HTMLElement>('[data-word-revision]')) paint(node);
+      filtersChanged(revisions);
+    }, 'check-check'));
     for (const name of new Set(revisions.flatMap(wordRevisionMembers).map(r=>stringValue(r.type)))) {
       const item=element('label');
       const toggle=element('input');
@@ -232,7 +276,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     }
     app.popups.open(anchor.getBoundingClientRect(),panel);
   }
-  let orientation:'vertical'|'horizontal'|undefined;
+  let orientation:'vertical'|'horizontal'|undefined = mode === 'original-markup' ? 'vertical' : undefined;
+  let priorOrientation: 'vertical' | 'horizontal' | undefined;
   const pane=element('aside','word-local-review');
   pane.setAttribute('aria-label',label(['审阅窗格','Reviewing pane']));
   const list=element('div','word-local-review-list');
@@ -255,7 +300,15 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     button(label(['关闭审阅窗格','Close reviewing pane']),()=>setOrientation(undefined),'x'));
   pane.append(header,list);
   function renderPane(workspace:HTMLElement,center:HTMLElement,revisions:Fields[],jump:(id:string,members:string[])=>void) {
-    if (!orientation || mode!=='markup') {pane.remove();return}
+    if (mode === 'original-markup') {
+      const ids = new Set(revisions.filter(visible).map(item => stringValue(item.id)));
+      for (const node of doc.querySelectorAll<HTMLElement>('[data-word-original-changes]')) {
+        const shown = node.dataset.wordOriginalChanges!.split(' ').some(id => ids.has(id));
+        node.toggleAttribute('data-word-original-visible', shown);
+        if (!shown) node.removeAttribute('data-word-revision-located');
+      }
+    }
+    if (!orientation || !marked()) {pane.remove();return}
     const filtered=wordLogicalRevisions(revisions).filter(visible);
     pane.dataset.orientation=orientation;
     header.querySelectorAll('button').forEach((button,i)=>{
@@ -293,13 +346,23 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
 
   return {
     get mode() { return mode },
+    get marked() { return marked() },
+    get projection() { return mode === 'original-markup' ? 'original' : mode },
     get activeId() { return activeId },
-    setMode(value: WordReviewMode) { mode = value; resolvedIndex = undefined; save() },
+    setMode(value: WordReviewMode) {
+      if (value === 'original-markup' && mode !== value) {
+        priorOrientation = orientation;
+        orientation ??= 'vertical';
+      } else if (mode === 'original-markup' && value !== mode) orientation = priorOrientation;
+      mode = value;
+      resolvedIndex = undefined;
+      save();
+    },
     resolveCurrent,
     get resolvedIndex() { return resolvedIndex },
     select(id?: string, index?: number) { activeId = id; resolvedIndex = index },
     visible,showKinds,renderPane,hidePane,setOrientation,get orientation(){return orientation},
-    mark, badge, showAuthors, showModes, showMoves, modeButton, caption,
+    mark, badge, showTracking, showOrientation, showAuthors, showModes, showMoves, modeButton, caption,
   };
 }
 

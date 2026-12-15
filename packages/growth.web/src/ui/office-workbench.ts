@@ -25,6 +25,10 @@ export type OfficeView = {
   wordFullScreen?:()=>void;
   wordClip?:(target:Fields)=>void;
   wordPen?:ReturnType<typeof import('./word-draw-tools.js').bindWordPen>;
+  wordSectionNavigation?:()=>void;
+  wordNavigationPane?:(mode:'outline'|'pages'|'sections'|'bookmarks'|'find')=>void;
+  wordNavigationPosition?:()=> 'left'|'right'|'hidden';
+  wordDockNavigation?:(position:'left'|'right'|'hidden')=>void;
   wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout')=>void;
   wordStepNote?: (type:'footnote'|'endnote',direction:-1|1)=>void;
   wordGoTo?: (anchor:HTMLElement)=>void;

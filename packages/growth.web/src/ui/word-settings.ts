@@ -326,6 +326,7 @@ export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption
     if (!control.disabled && item.value === undefined) control.placeholder = tools.label(['混合','Mixed']);
     control.dataset.officeCommand = label;
     control.addEventListener('keydown',event => {
+      if(event.isComposing)return;
       if(increment!==.01 && (event.key==='ArrowUp'||event.key==='ArrowDown') && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
@@ -339,19 +340,25 @@ export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption
     });
     control.addEventListener('change',() => {
       if (!control.value || !control.reportValidity()) { control.value = saved; return }
-      if (saved === '' || control.valueAsNumber !== Number(saved)) tools.app.act(()=>tools.dispatch(item.update(pts(control.valueAsNumber))));
+      if (saved === '' || control.valueAsNumber !== Number(saved)) tools.app.act(async()=>{
+        try {await tools.dispatch(item.update(pts(control.valueAsNumber)))}
+        catch (error) {control.value=saved; throw error}
+      });
     });
     // Native spinners normally snap to the nearest valid step. Use a
     // separate increment so that a 1.98 cm source can step to 2.08 cm.
     if(increment!==.01) {
-      let spinner=false;
-      control.addEventListener('pointerdown',()=>{spinner=true});
+      let spinner=false,last=0;
+      control.addEventListener('pointerdown',()=>{spinner=true;last=control.valueAsNumber});
       control.addEventListener('pointerup',()=>{spinner=false});
       control.addEventListener('pointercancel',()=>{spinner=false});
       control.addEventListener('input',()=>{
         if(!spinner || !saved)return;
-        const direction=Math.sign(control.valueAsNumber-Number(saved));
-        if(direction)control.value=String(Number(Math.min(352,Math.max(0,Number(saved)+direction*increment)).toFixed(2)));
+        const direction=Math.sign(control.valueAsNumber-last);
+        if(direction) {
+          last=Number(Math.min(352,Math.max(0,last+direction*increment)).toFixed(2));
+          control.value=String(last);
+        }
       });
     }
     const row = element('label');

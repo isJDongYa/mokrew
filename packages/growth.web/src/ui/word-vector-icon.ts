@@ -1,3 +1,4 @@
+import { maxSvgBytes, staticSvgSource, staticSvgElement, staticSvgAttribute } from '@mokrew/document/docx/static-svg';
 import { rasterizeOfficeSvg } from './office-svg-file.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
@@ -10,13 +11,31 @@ const library: Array<[string, Caption]> = [
 ];
 const pickFile: Caption = ['从 SVG 文件插入', 'Insert from SVG file'];
 
+// Validate before Image.decode or preview creation. Never add parsed nodes to the live document.
+export async function rasterizeWordSvg(view:OfficeView,base64:string) {
+  const error=()=>new Error(view.tools.label(['仅可使用不含外部引用或脚本的静态 SVG。','Choose a static SVG with only local references.']));
+  if (base64.length>Math.ceil(maxSvgBytes/3)*4)
+    throw new Error(view.tools.label(['矢量图标不能超过 2 MiB','SVG icons must be at most 2 MiB']));
+  const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  if (bytes.length>maxSvgBytes || !staticSvgSource(source)) throw error();
+  const root=new DOMParser().parseFromString(source,'image/svg+xml').documentElement;
+  let count=0;
+  function validate(node:Element,depth:number):void {
+    if (depth>64 || ++count>8000 || !staticSvgElement(node.namespaceURI,node.localName)) throw error();
+    for(const attr of node.attributes)
+      if (!staticSvgAttribute(attr.namespaceURI,attr.localName,attr.value)) throw error();
+    for(const child of node.children) validate(child,depth+1);
+  }
+  if (root.localName!=='svg') throw error();
+  validate(root,1);
+  return rasterizeOfficeSvg(base64);
+}
+
 export function wordVectorIconTool(view: OfficeView, target: Fields, editable: boolean): HTMLButtonElement {
   const tools = view.tools;
   const insert = async (fileName: string, alt: string, svgBase64: string, limit: number) => {
-    if (svgBase64.length > Math.ceil(2 * 1024 * 1024 / 3) * 4) {
-      throw new Error(tools.label(['矢量图标不能超过 2 MiB', 'SVG icons must be at most 2 MiB']));
-    }
-    const { width, height, pngBase64 } = await rasterizeOfficeSvg(svgBase64);
+    const { width, height, pngBase64 } = await rasterizeWordSvg(view,svgBase64);
     const scale = limit / Math.max(width, height);
     await tools.dispatch({ kind: 'word.insertImage', ...target, fileName, alt, svgBase64, mimeType: 'image/png',
       base64: pngBase64, width: width * scale, height: height * scale });

@@ -59,6 +59,10 @@
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
+    "./docx/static-svg": {
+      "types": "./src/docx/static-svg.ts",
+      "default": "./dist/docx/static-svg.js"
+    },
     "./docx/equation-latex": {
       "types": "./src/docx/equation-latex.ts",
       "default": "./dist/docx/equation-latex.js"

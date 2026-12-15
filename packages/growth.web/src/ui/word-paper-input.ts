@@ -37,7 +37,7 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
   history: (direction: 'undo' | 'redo') => void;
 }) {
   let composition: { range?: WordPaperRange; anchor?: { node: Node; offset: number }; focus?: { node: Node; offset: number };
-    observer: MutationObserver; changes: MutationRecord[] } | undefined;
+    observer: MutationObserver; changes: MutationRecord[]; marked?: string; handoff?: string } | undefined;
   let settleComposition = 0;
   const editing = (event: Event) => {
     if (!(event.target instanceof HTMLElement) || !event.target.isContentEditable || event.target.closest('input,textarea,select')) return false;
@@ -86,9 +86,16 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
     observer.observe(root, { subtree: true, childList: true, characterData: true, characterDataOldValue: true });
     composition = { range, anchor, focus, observer, changes };
   }, { signal });
+  root.addEventListener('compositionupdate', event => {
+    if (composition && event.isTrusted) composition.marked = event.data;
+  }, { signal });
   root.addEventListener('compositionend', event => {
     if (!composition || settleComposition) return;
-    const activeEditor = editing(event);
+    // On macOS, programmatic blur can echo the in-progress phonetic spelling
+    // in an untrusted compositionend. Only discard that unchanged preedit
+    // during a tool switch. Explicit keyboard commits have no handoff.
+    const echoedPreedit = !event.isTrusted && composition.handoff === event.data;
+    const activeEditor = editing(event) && !echoedPreedit;
     // Blink still owns the native marked range until the event has returned.
     settleComposition = window.setTimeout(() => {
       const range = restoreComposition();
@@ -115,6 +122,10 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
     get composing() { return Boolean(composition) },
     async finish() {
       if (!composition) return true;
+      const marked = composition.marked;
+      if (!settleComposition && marked && /^Mac/u.test(navigator.platform) && /^[a-zü]+(?:[ '’][a-zü]*)*$/iu.test(marked)) {
+        composition.handoff = marked;
+      }
       const active = root.ownerDocument.activeElement;
       if (active instanceof HTMLElement && root.contains(active)) active.blur();
       // Blur fires compositionend. Its queued handler restores the DOM and

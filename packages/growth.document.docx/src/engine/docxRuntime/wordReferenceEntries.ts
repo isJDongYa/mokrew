@@ -100,7 +100,7 @@ export function nativeIndexEntryInstruction(entry: unknown, subentry: unknown, i
 export function wordReferenceFieldResult(instruction: string, options: ReferenceOptions): string | undefined {
   const keyword = instruction.trim().split(/\s/u, 1)[0]?.toUpperCase();
   if (keyword !== 'INDEX' && keyword !== 'TOA' && keyword !== 'TOC') return undefined;
-  const values = keyword === 'INDEX' ? ['b', 'e', 'f', 'g', 'h', 'k', 'l', 'p']
+  const values = keyword === 'INDEX' ? ['b', 'c', 'e', 'f', 'g', 'h', 'k', 'l', 'p', 'z']
     : keyword === 'TOA' ? ['b', 'c', 'e', 'g', 'l'] : ['b', 'l', 'o', 'p', 't'];
   const flags = keyword === 'INDEX' ? ['r'] : keyword === 'TOA' ? ['h'] : ['u', 'w', 'x', 'z'];
   const optional = keyword === 'TOC' ? ['f', 'n'] : [];
@@ -174,7 +174,11 @@ export function wordReferenceFieldResult(instruction: string, options: Reference
     return output.join('\n');
   }
 
-  const collator = new Intl.Collator(options.locale ?? 'en-US', { sensitivity: 'base', numeric: true });
+  const sortCode=keyword==='INDEX'?value(field,'z'):undefined;
+  if (keyword==='INDEX' && (field.switches.has('c')&&!smallPositiveInteger(value(field,'c'),4)
+      || sortCode!==undefined && !['2052','133124'].includes(sortCode))) return undefined;
+  const sortLocale=sortCode==='133124'?'zh-CN-u-co-stroke':sortCode==='2052'?'zh-CN-u-co-pinyin':options.locale??'en-US';
+  const collator = new Intl.Collator(sortLocale, { sensitivity: 'base', numeric: true });
   const groups = new Map<string, IndexedEntry>();
   const candidateType = lower(value(field, 'f') ?? 'i');
   const category = keyword === 'TOA' ? smallPositiveInteger(value(field, 'c'), 16) : undefined;

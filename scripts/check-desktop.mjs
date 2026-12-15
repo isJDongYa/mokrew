@@ -309,6 +309,7 @@ try {
       localReviewOrientation: ['./check-docx-visual-desktop.mjs', 'paperReviewNavigationFixtures', 'checkDocxLocalReviewOrientation'],
       localProofing: ['./check-docx-visual-desktop.mjs', 'paperSpellingFixtures', 'checkDocxLocalProofing'],
       localProtectionModes: ['./check-docx-visual-desktop.mjs', 'paperPermissionFixtures', 'checkDocxLocalProtectionModes'],
+      localAutoMark: ['./check-docx-visual-desktop.mjs', 'localAutoMarkFixtures', 'checkDocxLocalAutoMark'],
       localIndexEntries: ['./check-docx-visual-desktop.mjs', 'localIndexFixtures', 'checkDocxLocalIndexEntries'],
       localNoteScope: ['./check-docx-visual-desktop.mjs', 'localNumberedNoteFixtures', 'checkDocxLocalNoteScope'],
       localDiagramNode: ['./check-docx-visual-desktop.mjs', 'localNodeFixtures', 'checkDocxLocalDiagramNode'],
@@ -317,6 +318,7 @@ try {
       localCrossNumbers: ['./check-docx-visual-desktop.mjs', 'localNumberReferenceFixtures', 'checkDocxLocalCrossNumbers'],
       localCompositionFocus: ['./check-docx-visual-desktop.mjs', 'localCompositionFocusFixtures', 'checkDocxLocalCompositionFocus'],
       localImeReflow: ['./check-docx-visual-desktop.mjs', 'localImeReflowFixtures', 'checkDocxLocalImeReflow'],
+      nativeCompositionCommands: ['./check-docx-visual-desktop.mjs','localTypographyFixtures','checkDocxNativeCompositionCommands'],
       localCompositionCommands: ['./check-docx-visual-desktop.mjs', 'localTypographyFixtures', 'checkDocxLocalCompositionCommands'],
       localHorizontalIme: ['./check-docx-visual-desktop.mjs', 'paperLinkedBoxFixtures', 'checkDocxLocalHorizontalIme'],
       localWriting: ['./check-docx-visual-desktop.mjs', 'localWordFixtures', 'checkDocxLocalWriting'],
@@ -370,6 +372,22 @@ try {
       localOverlayModes: ['./check-docx-visual-desktop.mjs', 'localOverlayFixtures', 'checkDocxLocalOverlayModes'],
       localNavigationEdit: ['./check-docx-visual-desktop.mjs', 'localNavigationEditFixtures', 'checkDocxLocalNavigationEdit'],
       localCjkBreaks: ['./check-docx-visual-desktop.mjs', 'localCharacterFixtures', 'checkDocxLocalCjkBreaks'],
+      referenceAlignment: ['./check-docx-reference-alignment-desktop.mjs','referenceAlignmentFixtures','checkDocxReferenceAlignment'],
+      viewAlignment: ['./check-docx-view-alignment-desktop.mjs','viewAlignmentFixtures','checkDocxViewAlignment'],
+      surfaceAlignment: ['./check-docx-layout-alignment-desktop.mjs','surfaceAlignmentFixtures','checkDocxSurfaceAlignment'],
+      layoutAlignment: ['./check-docx-layout-alignment-desktop.mjs','layoutAlignmentFixtures','checkDocxLayoutAlignment'],
+      topPaintOptions: ['./check-docx-painter-alignment-desktop.mjs','paintOptionFixtures','checkDocxPaintOptions'],
+      manuscriptAlignment: ['./check-docx-context-alignment-desktop.mjs','manuscriptAlignmentFixtures','manuscriptAlignment'],
+      controlAlignment: ['./check-docx-context-alignment-desktop.mjs','controlAlignmentFixtures','controlAlignment'],
+      insertAlignment: ['./check-docx-context-alignment-desktop.mjs','insertAlignmentFixtures','insertAlignment'],
+      topPainterAlignment: ['./check-docx-painter-alignment-desktop.mjs','painterAlignmentFixtures','checkDocxPainterAlignment'],
+      topTableAlignment: ['./check-docx-table-alignment-desktop.mjs','tableAlignmentFixtures','checkDocxTableAlignment'],
+      paragraphLayoutAlignment: ['./check-docx-context-alignment-desktop.mjs','paragraphLayoutAlignmentFixtures','paragraphLayoutAlignment'],
+      equationAlignment: ['./check-docx-context-alignment-desktop.mjs','equationAlignmentFixtures','equationAlignment'],
+      textBoxAlignment: ['./check-docx-context-alignment-desktop.mjs','textBoxAlignmentFixtures','textBoxAlignment'],
+      pictureCropAlignment: ['./check-docx-picture-alignment-desktop.mjs','pictureCropAlignmentFixtures','pictureCropAlignment'],
+      pictureStyleAlignment: ['./check-docx-picture-alignment-desktop.mjs','pictureStyleAlignmentFixtures','pictureStyleAlignment'],
+      pictureWrapAlignment: ['./check-docx-picture-alignment-desktop.mjs','pictureWrapAlignmentFixtures','pictureWrapAlignment'],
       topEffects: ['./check-docx-controls-desktop.mjs', 'effectFixtures', 'topEffects'],
       topInventory: ['./check-docx-controls-desktop.mjs', 'localWordFixtures', 'topInventory'],
       topFootSteps: ['./check-docx-controls-desktop.mjs', 'noteFlowFixtures', 'topFootSteps'],
@@ -403,6 +421,11 @@ try {
       topPaint: ['./check-docx-controls-desktop.mjs', 'localWordFixtures', 'topPaint'],
       topStops: ['./check-docx-controls-desktop.mjs', 'localWordFixtures', 'topStops'],
       topSortKeys: ['./check-docx-controls-desktop.mjs', 'localWordFixtures', 'topSortKeys'],
+      topSplitKeyboard: ['./check-docx-top-desktop.mjs','localWordFixtures','checkDocxTopSplitKeyboard'],
+      topSpellCheck: ['./check-docx-proofing-desktop.mjs','proofingFixtures','checkDocxTopSpellCheck'],
+      topOriginalMarkup: ['./check-docx-top-desktop.mjs', 'countRevisionFixtures', 'checkDocxTopOriginalMarkup'],
+      topStyleAlignment: ['./check-docx-named-styles-desktop.mjs','namedStyleFixtures','checkDocxStyleAlignment'],
+      topRevisionScopes: ['./check-docx-top-desktop.mjs', 'countRevisionFixtures', 'checkDocxTopRevisionScopes'],
       topAccept: ['./check-docx-top-desktop.mjs', 'countRevisionFixtures', 'checkDocxTopAccept'],
       topCountMultilingual: ['./check-docx-top-desktop.mjs', 'topCountLanguages', 'checkDocxTopCountMultilingual'],
       topCountRevision: ['./check-docx-top-desktop.mjs', 'countRevisionFixtures', 'checkDocxTopCountRevision'],
@@ -423,6 +446,7 @@ try {
       topHistory: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopHistory'],
       topRows: ['./check-docx-top-desktop.mjs', 'paperTableHandleFixtures', 'checkDocxTopRows'],
       topParagraph: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopParagraph'],
+      topComparisonReport: ['./check-docx-review-edits-desktop.mjs','reviewEditFixtures','checkDocxComparisonReport'],
       topCompare: ['./check-docx-review-edits-desktop.mjs','reviewEditFixtures','checkDocxComparison'],
       topFiles: ['./check-docx-top-desktop.mjs', 'localWordFixtures', 'checkDocxTopFiles'],
       topImages: ['./check-docx-top-desktop.mjs', 'topImageFixtures', 'checkDocxTopImages'],
@@ -1303,7 +1327,7 @@ try {
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
-  const docxPinyin = docxScenarioOnly && ['coreMacIme','paperImeProjection'].includes(process.env.MOKREW_DOCX_SCENARIO);
+  const docxPinyin = docxScenarioOnly && ['coreMacIme','paperImeProjection','nativeCompositionCommands'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const visible = docxPinyin || process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;

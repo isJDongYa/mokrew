@@ -33,6 +33,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   place: (paragraph: string, offset: number) => void;
   prepare: () => Promise<void>;
   history: (direction:'undo'|'redo')=>void;
+  editableText:(id:string)=>string|undefined;
+  replaceText:(id:string,before:string,after:string)=>Promise<void>;
   changed: () => void;
 }) {
   const local = (caption: Caption) => officeLabel(app,caption);
@@ -80,6 +82,8 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   let stopped = false;
   let reversed = pair?.right === tab;
   let ratio = 50;
+  let splitAxis:'horizontal'|'vertical'='horizontal';
+  const vertical=()=>layout==='compare'||splitAxis==='vertical';
   let drag: { id: number; initial: number } | undefined;
   let restoring = !!pair;
   const active = () => layout !== 'primary' && handlers.available();
@@ -87,6 +91,10 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   const align = () => {
     center.toggleAttribute('data-word-paired-reverse',dual() && reversed);
     center.style.setProperty('--word-split-height',ratio+'%');
+    if (dual() && applied!=='primary') center.dataset.wordSplitAxis=vertical()?'vertical':'horizontal';
+    else delete center.dataset.wordSplitAxis;
+    divider.setAttribute('aria-orientation',vertical()?'vertical':'horizontal');
+    divider.setAttribute('aria-label',local(vertical()?['调整窗格宽度','Resize pane widths']:['调整拆分窗口高度','Resize split panes']));
     divider.setAttribute('aria-valuenow',String(ratio));
   };
   function resize(next: number) {
@@ -101,7 +109,9 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     divider.setPointerCapture(event.pointerId);
   });
   divider.addEventListener('pointermove',event=>{
-    if (drag?.id===event.pointerId) resize(100*(event.clientY-center.getBoundingClientRect().top)/Math.max(1,center.clientHeight));
+    if (drag?.id!==event.pointerId) return;
+    const rect=center.getBoundingClientRect();
+    resize(100*(vertical()?(event.clientX-rect.left)/Math.max(1,rect.width):(event.clientY-rect.top)/Math.max(1,rect.height)));
   });
   function finish(cancel=false) {
     if (!drag) return;
@@ -112,9 +122,12 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   divider.addEventListener('pointerup',()=>finish());
   divider.addEventListener('lostpointercapture',()=>finish());
   divider.addEventListener('pointercancel',()=>finish(true));
+  divider.addEventListener('dblclick',()=>resize(50));
   divider.addEventListener('keydown',event=>{
     if (event.key==='Escape' && drag) finish(true);
-    else if (event.key==='ArrowUp' || event.key==='ArrowDown') resize(ratio+(event.key==='ArrowUp'?-5:5));
+    else if (event.key===(vertical()?'ArrowLeft':'ArrowUp')) resize(ratio-5);
+    else if (event.key===(vertical()?'ArrowRight':'ArrowDown')) resize(ratio+5);
+    else if (event.key==='Home'||event.key==='End') resize(event.key==='Home'?20:80);
     else return;
     event.preventDefault();
     event.stopPropagation();
@@ -136,11 +149,16 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
         app.open(other);
         return;
       }
+      // A quick handoff can precede the pending mount/resize frame. The
+      // active pane now owns its scroll position, so do not replay that frame.
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(ready);
       const current = position(primary), target = position(viewport);
       reversed=!reversed;
       align();
       restore(viewport,current);
       restore(primary,target);
+      primaryScroll=primary.scrollTop;
       secondaryScroll=viewport.scrollTop;
       if (caret) handlers.place(caret.paragraph,caret.offset);
       else primary.focus({preventScroll:true});
@@ -241,7 +259,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     center.dataset.wordPairedLayout = shown;
     primary.hidden = shown === 'secondary';
     section.hidden = shown === 'primary';
-    divider.hidden = shown !== 'split';
+    divider.hidden = shown !== 'split' && shown !== 'compare';
     align();
     if (!section.hidden && !mounted) refresh();
     cancelAnimationFrame(frame);
@@ -279,10 +297,28 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     secondaryScroll = 0;
     if (wasDual) { restore(primary,at); primary.focus({preventScroll:true}) }
   }
-  function split() {
-    if (layout==='split') { close(); return }
+  function splitAs(axis:'horizontal'|'vertical') {
+    finish();
+    splitAxis=axis;
+    ratio=50;
+    if (layout==='split') {
+      align();
+      handlers.changed();
+      return;
+    }
     reversed=true;
     set('split');
+  }
+  function split() {
+    if (layout==='split') { close(); return }
+    splitAs('horizontal');
+  }
+  function splitOptions(anchor:HTMLElement) {
+    app.popups.menu(anchor,[
+      {label:local(['水平拆分','Split horizontally']),icon:'rows-2',checked:layout==='split'&&!vertical(),run:()=>splitAs('horizontal')},
+      {label:local(['垂直拆分','Split vertically']),icon:'columns-2',checked:layout==='split'&&vertical(),run:()=>splitAs('vertical')},
+      {label:local(['取消拆分','Remove split']),separated:true,disabled:layout!=='split',run:close},
+    ]);
   }
   function compare(anchor: HTMLElement) {
     if (pair) { close(); return }
@@ -290,6 +326,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
     const start=(other:Tab)=>{
       if (!peers().includes(other)) return;
       forget(comparisons.get(other));
+      ratio=50;
       pair={left:tab,right:other,positions:new Map(),linked:false};
       comparisons.set(tab,pair);
       comparisons.set(other,pair);
@@ -318,13 +355,86 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       ...(enabled ? [{label:local(['关闭第二视图','Close second view']), icon:'x', separated:true, run:close}] : []),
     ]);
   }
-  let detached:{child:Window;frame:string;body:HTMLElement;controller?:AbortController;other?:Tab}|undefined;
+  type ChildView={
+    child:Window; frame:string; body:HTMLElement; controller?:AbortController; other?:Tab; zoom:number;
+    pending:number; composing:boolean; writes:Promise<void>;
+  };
+  let detached:ChildView|undefined;
+  // The native window owns its DOM and caret. Its edits use the main document's
+  // command queue and history, never a second document model or a file write.
+  function childCaret(body:HTMLElement) {
+    const doc=body.ownerDocument;
+    const selection=doc.getSelection();
+    if (!selection?.rangeCount || !body.contains(selection.focusNode)) return;
+    const range=selection.getRangeAt(0);
+    const start=range.startContainer;
+    const block=(start.nodeType===1?start as HTMLElement:start.parentElement)?.closest<HTMLElement>('[data-word-child-editor]');
+    if (!block?.dataset.paragraph || !block.contains(range.endContainer)) return;
+    const prefix=doc.createRange();
+    prefix.selectNodeContents(block);
+    prefix.setEnd(start,range.startOffset);
+    return {paragraph:block.dataset.paragraph,offset:prefix.toString().length,length:range.toString().length};
+  }
+  function restoreChildCaret(body:HTMLElement,caret:ReturnType<typeof childCaret>){
+    if (!caret) return;
+    const p=body.querySelector<HTMLElement>('[data-word-child-editor][data-paragraph="'+CSS.escape(caret.paragraph)+'"]');
+    if (!p) return;
+    const doc=body.ownerDocument;
+    const point=(offset:number):[Node,number]=>{
+      const texts=doc.createTreeWalker(p,4);
+      while(texts.nextNode()) {
+        const node=texts.currentNode as Text;
+        if(offset<=node.length)return [node,offset];
+        offset-=node.length;
+      }
+      return [p,p.childNodes.length];
+    };
+    p.focus({preventScroll:true});
+    doc.getSelection()?.setBaseAndExtent(...point(caret.offset),...point(caret.offset+caret.length));
+  }
+  function prepareChildText(state:ChildView,signal:AbortSignal) {
+    if (state.other) return;
+    for(const block of state.body.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
+      const id=block.dataset.paragraph!;
+      let current=handlers.editableText(id);
+      // Read-only fallback for a split paragraph or an object-bearing run. A
+      // double click there routes to the full editor with its inline handlers.
+      if(current===undefined || block.textContent!==current || block.hasAttribute('data-word-fragment-start')
+          || block.closest('.word-page-story,.word-page-notes,[data-word-repeated-header]') ||
+          block.querySelector('a,button,input,img,br,[data-word-inline-length]')) continue;
+      block.dataset.wordChildEditor='';
+      block.contentEditable='plaintext-only';
+      const commit=()=>{
+        const after=block.textContent??'';
+        if (signal.aborted || state.composing || current===after || current===undefined) return;
+        const before=current;
+        current=after;
+        state.pending++;
+        state.writes=state.writes.then(()=>handlers.replaceText(id,before,after)).catch(error=>{
+          app.act(async()=>{throw error});
+        }).finally(()=>{
+          state.pending--;
+          if (!state.pending && detached===state) refreshWindow();
+        });
+      };
+      block.addEventListener('compositionstart',()=>{state.composing=true},{signal});
+      block.addEventListener('compositionend',()=>{state.composing=false;commit()},{signal});
+      block.addEventListener('beforeinput',event=>{
+        if (event.inputType==='historyUndo'||event.inputType==='historyRedo') {
+          event.preventDefault();
+          handlers.history(event.inputType==='historyUndo'?'undo':'redo');
+        } else if (['insertParagraph','insertLineBreak','insertFromDrop','deleteByDrag'].includes(event.inputType) ||
+            event.inputType==='insertFromPaste' && /[\r\n]/u.test(event.dataTransfer?.getData('text/plain')??event.data??'')) event.preventDefault();
+      },{signal});
+      block.addEventListener('input',commit,{signal});
+    }
+  }
   let pendingWindow=false;
   const native=window.mokrew?.wordWindow;
   const hasWindow=()=>!!detached&&!detached.child.closed;
   function refreshWindow(){
     const state=detached;
-    if(!state||state.child.closed||stopped||!handlers.available())return;
+    if(!state||state.child.closed||state.pending||state.composing||stopped||!handlers.available())return;
     state.controller?.abort();
     const controller=state.controller=new AbortController();
     const {signal}=controller;
@@ -333,11 +443,16 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if(signal.aborted||state.child.closed)return;
       const body=state.body;
       const at=position(body);
+      const caret=childCaret(body);
       const pages=handlers.render(body,source);
+      for (const page of pages) page.style.zoom=String(state.zoom/100);
       body.replaceChildren(...pages);
+      prepareChildText(state,signal);
       const stream=wordPageWindow(pages,body,undefined,(resource,abort)=>handlers.readAsset(resource,abort,state.other),app.tr('retryDocumentPage'),signal);
-      stream.select(1);
+      const selected=caret?pages.findIndex(p=>p.querySelector('[data-paragraph="'+CSS.escape(caret.paragraph)+'"]')):-1;
+      stream.select(selected<0?1:selected+1);
       restore(body,at);
+      restoreChildCaret(body,caret);
       state.child.document.documentElement.dataset.theme=document.documentElement.dataset.theme??'';
       state.child.document.title=(state.other??tab).name+' · 2';
     });
@@ -369,13 +484,27 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       header.append(element('strong','',(other??tab).name),element('span','spacer'));
       const body=element('div','document-body word-paired-body');
       body.dataset.wordSecondary='';
+      const state:ChildView={child,frame,body,other,zoom:100,pending:0,composing:false,writes:Promise.resolve()};
+      const zoomLevel=button('100%',()=>zoom(100));
+      const zoom=(value:number)=>{
+        const next=Math.min(400,Math.max(10,value));
+        const scale=next/state.zoom;
+        const top=body.scrollTop*scale;
+        state.zoom=next;
+        for (const page of body.querySelectorAll<HTMLElement>('.office-page')) page.style.zoom=String(next/100);
+        body.scrollTop=top;
+        zoomLevel.textContent=next+'%';
+        zoomLevel.setAttribute('aria-label',local(['还原为 100%','Reset zoom to 100%']));
+      };
+      header.append(button(local(['缩小','Zoom out']),()=>zoom(state.zoom-10),'minus'),zoomLevel,
+        button(local(['放大','Zoom in']),()=>zoom(state.zoom+10),'plus'));
       if(!other){
         const history=(label:Caption,direction:'undo'|'redo')=>button(local(label),()=>handlers.history(direction),direction==='undo'?'undo-2':'redo-2');
         header.append(history(['撤销','Undo'],'undo'),history(['重做','Redo'],'redo'));
         body.addEventListener('dblclick',event=>{
           const caret=doc.caretRangeFromPoint(event.clientX,event.clientY);
           const p=caret?.startContainer.parentElement?.closest<HTMLElement>('p[data-paragraph]');
-          if(p?.dataset.paragraph&&caret){
+          if(p?.dataset.paragraph&&caret&&!p.hasAttribute('data-word-child-editor')){
             const offset=wordSourceOffset(p,{node:caret.startContainer,offset:caret.startOffset});
             window.focus();handlers.place(p.dataset.paragraph,offset);
           }
@@ -384,7 +513,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       header.append(button(local(['关闭窗口','Close window']),()=>child.close(),'x'));
       frameNode.append(header,body);
       doc.body.replaceChildren(frameNode);
-      detached={child,frame,body,other};
+      detached=state;
       child.addEventListener('pagehide',()=>{
         if(detached?.child!==child)return;
         detached.controller?.abort();detached=undefined;
@@ -409,11 +538,11 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   }
   function reset(){
     if(hasWindow())tile('reset');
-    if(dual()){reversed=false;resize(50);align()}
+    if(dual()){reversed=pair?.right===tab;resize(50)}
   }
   let otherCount=peers().length;
   return {
-    open,split,compare,sync,swap,arrange,reset,canReset:()=>dual()||hasWindow(),
+    open,split,splitOptions,compare,sync,swap,arrange,reset,canReset:()=>dual()||hasWindow(),
     newWindow:native?()=>app.act(()=>openWindow()):undefined,
     hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',
@@ -425,6 +554,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       const others=peers();
       if (otherCount!==others.length) { otherCount=others.length; handlers.changed() }
       if (pair && !others.includes(peer()!)) close();
+      if (detached?.other && !others.includes(detached.other)) {closeWindow();handlers.changed()}
     },
     rebuild() {
       if(hasWindow())requestAnimationFrame(refreshWindow);

@@ -1320,12 +1320,31 @@ export class Documents {
     return { path: target, name: basename(target), size: bytes.length, version: versionOf(bytes) };
   }
 
-  async save(id: string, target?: string, context?: ToolContext, signal = context?.signal): Promise<ReturnType<Documents['view']>> {
+  // A Save As confirmation applies only to the destination revision shown in
+  // the picker. Ordinary saves and the document_save tool never opt into this.
+  wordSaveTarget(id: string, destination: string, context: ToolContext) {
+    const entry = this.get(id);
+    const path = this.tools.path(context, destination, {mode: 'write'});
+    if (entry.format !== 'docx' || extname(path).toLowerCase() !== '.docx') throw new Error('请指定 DOCX 文件');
+    if (path === entry.path || !this.files.existsSync(path)) return null;
+    if (entry.docxRecovery?.source === path) throw new Error('请另存到其他位置，保留原稿。');
+    if (!this.files.lstatSync(path).isFile()) throw new Error('目标不是普通文件，请选择其他文件名。');
+    const file = readWordVersion(path, this.files);
+    if (file.state !== 'available') throw new Error('无法核对同名文件，请重试或选择其他名称。');
+    return { path, version: file.file.version, revision: entry.revision };
+  }
+
+  async save(id: string, target?: string, context?: ToolContext, signal = context?.signal,
+    replace?: { path: string; version: string; revision: number }): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
     if (entry.format === 'docx') signal?.throwIfAborted();
     const destination = target ?? entry.path;
     if (!destination) throw new Error('请为资源副本选择保存路径');
     const path = context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
+    if (replace && (!context || entry.format !== 'docx' || path === entry.path
+      || replace.path !== path || replace.revision !== entry.revision || !replace.version)) {
+      throw new Error('原稿或另存位置已变更，请重新确认。');
+    }
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
@@ -1359,7 +1378,17 @@ export class Documents {
       }
     }
     const found = this.files.existsSync(path);
-    const current = historyFormat(entry.format) && path === entry.path ? readWordVersion(path, this.files) : undefined;
+    const current = historyFormat(entry.format) && (path === entry.path || replace) ? readWordVersion(path, this.files) : undefined;
+    const checkReplacement = () => {
+      if (!replace) return;
+      if (!this.files.existsSync(path) || !this.files.lstatSync(path).isFile()
+        || current?.state !== 'available' || current.file.version !== replace.version) {
+        throw new Error('同名文件已变更，未替换。请重新确认。');
+      }
+      if (this.store.read().documents?.some(peer => peer.id !== id && peer.path === path &&
+        (peer.cursor !== peer.cleanCursor || peer.pending))) throw new Error('同名文档有未保存的修改，请先保存或关闭它。');
+    };
+    checkReplacement();
     const externalChange = () => {
       const error = new Error('磁盘文件已外部修改，请选择另存或重新打开');
       const code = entry.format === 'docx' ? wordSaveConflictCode : entry.format === 'xlsx' ? xlsxSaveConflictCode
@@ -1371,8 +1400,8 @@ export class Documents {
         : found && versionOf(this.files.readFileSync(path)) === entry.version;
       if (!matches) throw externalChange();
     }
-    if (!bytes || current && entry.cleanCursor === entry.cursor) return this.view(entry);
-    if (path !== entry.path && found) throw new Error('另存目标已存在');
+    if (!bytes || current && !replace && entry.cleanCursor === entry.cursor) return this.view(entry);
+    if (path !== entry.path && found && !replace) throw new Error('另存目标已存在');
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
       ? this.wordBackups.stage(current.bytes) : undefined;
@@ -1380,7 +1409,7 @@ export class Documents {
     try {
       if (wordBackup) {
         const latest = readWordVersion(path, this.files);
-        if (latest.state !== 'available' || latest.file.version !== entry.version) throw externalChange();
+        if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
       }
       this.update(id, entry.revision, item => { item.pending = pending });
     }
@@ -1395,13 +1424,14 @@ export class Documents {
       const staged = readWordVersion(staging, this.files);
       if (staged.state !== 'available' || staged.file.version !== hash)
         throw Object.assign(new Error('Word 临时文件校验失败，未写入目标文件。'), { code: 'docx-save-verification' });
-      if (path === entry.path) {
+      if (path === entry.path || replace) {
+        checkReplacement();
         const latest = readWordVersion(path, this.files);
-        if (latest.state !== 'available' || latest.file.version !== entry.version) throw externalChange();
+        if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
       }
     } : undefined;
     try {
-      if (path === entry.path) {
+      if (path === entry.path || replace) {
         const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
         this.files.atomicWrite(path, bytes, mode, verify);
       } else this.files.atomicWriteNew(path, bytes, 0o644, verify);
@@ -1886,7 +1916,11 @@ export const documentOperations = {
       return owner.saveProtectedOfficeCopy(id, path, documentPassword(args.password), args.revision, signal);
     }
     const context = owner.context(args, signal);
-    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context);
+    if (args.checkWordTarget === true) return owner.wordSaveTarget(id, string(args.path, '保存路径'), context);
+    const replace = args.replaceWordTarget === undefined ? undefined : record(args.replaceWordTarget);
+    if (replace && typeof replace.revision !== 'number') throw new Error('请确认同名文档版本');
+    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context, signal,
+      replace ? {path: string(replace.path, '目标路径'), version: string(replace.version, '目标版本'), revision: Number(replace.revision)} : undefined);
   },
   'document.download': (owner, args, signal) => owner.download(documentId(owner, args, signal)),
   'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal), args.revision),

@@ -309,7 +309,11 @@ export async function checkDocxRevisionBatches({ mouseClick, openOffice, activeD
 }
 
 // DOCX-28 compare independent snapshots and merge only the chosen differences.
-export async function checkDocxComparison({ openOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
+export async function checkDocxComparisonReport(context){
+  return checkDocxComparison({...context,reportOnly:true});
+}
+
+export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice, call, openOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
   hit, toggleMax, resize, project, savedChecklistSamples, host, ui, valueOf, workspace, waitForFolder, pickerRow,
   pickerButton }) {
   const source = comparisonSource;
@@ -321,24 +325,118 @@ export async function checkDocxComparison({ openOffice, activeDocument, saveDocu
   const action = title => 'button[aria-label="' + title + '"]';
   const expected = ['text', 'text', 'insert-paragraph', 'delete-paragraph', 'run-format', 'paragraph-format', 'text'];
   const changes = () => evaluate(`Array.from(document.querySelectorAll('${dialog} [data-word-compare-change]'), item => item.dataset.kind)`);
-  const choose = async toolbar => {
+  const choose = async (toolbar,cancel=false) => {
     await hit('open the Word comparison source picker', toolbar + ' ' + action('比对 DOCX'));
     await waitForFolder(project);
     const candidate = pickerRow(join(project, revised));
     await until(() => evaluate(`Boolean(${candidate})`), 'the revised DOCX is available in the workspace');
     await evaluate(`${candidate}.click(); ${pickerButton('确认')}.click()`);
+    const prompt=dialog+' .word-compare-warning:not([hidden])';
+    await until(()=>evaluate('!!'+ui(prompt)),'existing revisions are treated as accepted for comparison');
+    assert.deepEqual(await changes(),[]);
+    if(cancel){
+      await shot('top-235-existing-changes');
+      await hit('cancel comparison without accepting revisions',prompt+' '+action('取消'));
+      await until(()=>evaluate('!'+ui(dialog)),'return without comparing');
+      assert.deepEqual(readFileSync(join(project,source)),sourceBytes);
+      assert.deepEqual(readFileSync(join(project,revised)),revisedBytes);
+      return;
+    }
+    await hit('compare projected final versions only',prompt+' '+action('继续比较'));
     await until(async () => JSON.stringify(await changes()) === JSON.stringify(expected), 'the Word comparison shows seven independent changes');
+    const layout=dialog+' select[aria-label="结果视图"]';
+    assert.equal(await evaluate('document.querySelectorAll(".word-compare-source").length'),2);
+    assert.ok(await evaluate('document.querySelector(".word-compare-combined").textContent.includes("08:15")'));
+    const prefix=toolbar==='.document-reading-controls'?'top-235-':'top-235-edit-';
+    const mark=()=>evaluate('Array.from(document.querySelectorAll(".word-compare-combined [data-active=true]"),e=>[e.localName,e.textContent])');
+    for(const [index,[direction,tag,term]] of [['下一处差异','del','07:30'],['下一处差异','ins','08:15'],['上一处差异','del','07:30']].entries()){
+      await hit('comparison navigation '+(index+1),dialog+' '+action(direction));
+      assert.deepEqual(await mark(),[[tag,term]]);
+      await shot(prefix+'step-'+(index+1));
+    }
+    await shot(prefix+'three-views');
+    await valueOf(layout,'parallel');
+    assert.equal(await evaluate('document.querySelectorAll(".word-compare-source").length'),0);
+    await valueOf(layout,'result');
   };
   await resize(1536, 960);
   await openOffice(source, '.office-page[data-document-page="2"]');
   if (await evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]') + ')')) await hit('show the original in the reader', '.document-mode[aria-label="只读"]');
+  if(!reportOnly)await choose('.document-reading-controls',true);
   await choose('.document-reading-controls');
   const id = await activeDocument();
+  const more=dialog+' '+action('更多');
+  await hit('show individual comparison options',more);
+  const option=name=>dialog+' .word-compare-options input[name="'+name+'"]';
+  assert.equal(await evaluate(ui(option('insertions'))+'.disabled'),true);
+  for (const key of ['insertions','tables','comments','notes','boxes','matchCase','fields','stories'])
+    assert.equal(await evaluate(ui(option(key))+'.checked'),true);
+  await hit('exclude the table without losing text changes',option('tables'));
+  assert.deepEqual(await changes(),expected.slice(0,-1));
+  assert.equal(await evaluate('document.querySelectorAll(".word-compare-excerpts mark").length>0'),true);
+  await shot('top-235-filter-table');
+  if(reportOnly){
+    await hit('generate a new DOCX report from the six visible changes',dialog+' '+action('新建差异报告'));
+    const body='.document-body .office-page';
+    const report=()=>evaluate('Array.from(document.querySelectorAll("'+body+' p[data-word-paper-text]"),n=>n.innerText).join("\\n")');
+    await until(async()=>await activeDocument()!==id && (await report()).includes('文档比较'),'show new comparison report');
+    const text=await report();
+    assert.ok(text.includes('07:30')&&text.includes('08:15')&&text.includes('blue')&&text.includes('green'),text);
+    assert.ok(text.includes(source)&&text.includes(revised)&&!text.includes('SR-18')&&!text.includes('SR-27'));
+    await hit('undo comparison report generation','.office-quick-actions '+action('撤销')+':enabled');
+    await until(async()=>!(await report()).trim(),'new draft is blank after undo');
+    await hit('redo comparison report generation','.office-quick-actions '+action('重做')+':enabled');
+    await until(async()=>await report()===text,'redo restores only the filtered report');
+    assert.deepEqual(readFileSync(join(project,source)),sourceBytes);
+    assert.deepEqual(readFileSync(join(project,revised)),revisedBytes);
+    await shot('top-235-new-report');
+    const reportLines=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.word.blocks.map(p=>p.text);
+    const contents=await reportLines();
+    const base='DOCX-T235-comparison';
+    await hit('open file menu for report','.document-ribbon:not([hidden]) .office-file-menu');
+    await hit('save comparison report separately','[role=menuitem][aria-label="另存为"]');
+    await waitForFolder(project);
+    await evaluate('document.querySelector(".path-picker[open] .path-picker-details input").select()');
+    await call('Input.insertText',{text:base});
+    await hit('save a new comparison file','.path-picker[open] .path-picker-accept:enabled');
+    const fileName=base+'.docx';
+    await until(()=>evaluate('!!document.querySelector(\'.tab button.title[aria-label="'+fileName+'"]\')'),'report tab now points to a file');
+    await reopenSavedOffice(fileName,body);
+    assert.deepEqual(await reportLines(),contents,'saved AST retains all paragraphs and their order');
+    const visible=await evaluate('Array.from(document.querySelectorAll(".document-body .office-page"),n=>n.textContent).join("")');
+    assert.ok(visible.includes('07:30')&&visible.includes('08:15')&&visible.includes('blue')&&visible.includes('green')&&!visible.includes('SR-27'),visible);
+    assert.deepEqual(readFileSync(join(project,source)),sourceBytes);
+    assert.deepEqual(readFileSync(join(project,revised)),revisedBytes);
+    if(savedChecklistSamples)copyFileSync(join(project,fileName),join(savedChecklistSamples,fileName));
+    await shot('top-235-report-reopened');
+    passed('DOCX-T235-report');
+    return;
+  }
+  await hit('restore the table and its merge address',option('tables'));
+  assert.deepEqual(await changes(),expected);
+  await hit('collapse individual comparison options',more);
   const located = () => evaluate(`Array.from(document.querySelectorAll('${dialog} mark[data-active="true"]'), mark => mark.textContent)`);
   await hit('locate the second difference in the same paragraph', change(2) + ' [data-word-compare-locate]');
   assert.deepEqual(await located(), ['blue', 'green']);
   await hit('locate the changed value in the two-page Word table', change(7) + ' [data-word-compare-locate]');
   assert.deepEqual(await located(), ['SR-18', 'SR-27']);
+  const swap = dialog+' '+action('互换原稿与修订稿');
+  const verifyOrder = async (left,right) => {
+    await until(async () => (await changes()).length === expected.length, 'compare with swapped AST inputs');
+    const names=await evaluate('Array.from(document.querySelectorAll("'+dialog+' .word-compare-columns span"),n=>n.textContent)');
+    assert.ok(names[0].includes(left) && names[1].includes(right));
+  };
+  await hit('swap original and revised snapshots',swap);
+  await verifyOrder(revised,source);
+  await hit('second difference in reverse order',change(2)+' [data-word-compare-locate]');
+  assert.deepEqual(await located(),['green','blue']);
+  await hit('previous in reversed order',dialog+' '+action('上一处差异'));
+  assert.notDeepEqual(await located(),['green','blue']);
+  await hit('next in reversed order',dialog+' '+action('下一处差异'));
+  assert.deepEqual(await located(),['green','blue']);
+  await shot('top-235-reversed');
+  await hit('swap both snapshots back',swap);
+  await verifyOrder(source,revised);
   const filter = dialog+' select[aria-label="差异类型"]';
   await valueOf(filter,'format');
   assert.deepEqual(await changes(),['run-format','paragraph-format']);
@@ -361,6 +459,14 @@ export async function checkDocxComparison({ openOffice, activeDocument, saveDocu
   await hit('edit the original DOCX to select changes for merge', '.document-mode[aria-label="编辑"]');
   await hit('switch to the review ribbon', '[role="tab"][aria-label="审阅"]');
   await choose('.office-ribbon-body');
+  await hit('select one change before switching', change(1) + ' input[type="checkbox"]');
+  await hit('swap from edit mode',swap);
+  await verifyOrder(revised,source);
+  assert.ok(await evaluate(ui(dialog+' '+action('合并所选差异'))+'.disabled'));
+  assert.ok(await evaluate(ui(change(1)+' input[type=checkbox]')+'.disabled'));
+  await hit('return to the open source',swap);
+  await verifyOrder(source,revised);
+  assert.equal(await evaluate(ui(change(1)+' input[type=checkbox]')+'.checked'),false);
   await hit('select only the new time', change(1) + ' input[type="checkbox"]');
   await hit('select only the changed character format', change(5) + ' input[type="checkbox"]');
   assert.equal(await evaluate(`document.querySelectorAll('${dialog} [data-word-compare-change] input:checked').length`), 2);

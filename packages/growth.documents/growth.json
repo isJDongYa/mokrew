@@ -294,7 +294,8 @@
           "statSync",
           "unlinkSync",
           "atomicWrite",
-          "atomicWriteNew"
+          "atomicWriteNew",
+          "lstatSync"
         ]
       }
     },

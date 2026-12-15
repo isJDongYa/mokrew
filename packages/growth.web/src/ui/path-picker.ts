@@ -3,6 +3,9 @@ import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, resourceIcon } from './dom.js';
 import type { Workbench } from './web.js';
 
+// A secondary confirmation can leave the current picker open with its selection intact.
+export const keepPathPickerOpen = Symbol('keepPathPickerOpen');
+
 interface PickerOptions {
   title: string;
   accept: string;
@@ -351,7 +354,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     saving = true;
     report();
     sync();
-    try { await options.confirm([first, ...rest]) }
+    try { if (await options.confirm([first, ...rest]) === keepPathPickerOpen) return }
     catch (failure) { report(failure); return }
     finally { saving = false; sync() }
     confirmed = true;

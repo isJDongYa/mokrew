@@ -44,6 +44,29 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   if (!storyActions.has(command.action) || !storyKinds.has(command.story) || !storyTypes.has(command.type)) {
     throw new TypeError('Invalid DOCX page story action');
   }
+  if (command.action === 'deletePageNumbers' && command.scope === 'document') {
+    // A single part may back multiple sections or variants. Update it in
+    // place exactly once so inherited stories and shared references stay linked.
+    const seen = new Set();
+    let removed = 0;
+    for (const owner of sections) for (const kind of storyKinds) for (const variant of storyTypes) {
+      const ref = storyReference(owner, context, kind, variant);
+      const id = ref && relationshipId(ref, context);
+      const path = id && relationshipTargetById(entries, documentPartPath, id, parts);
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      const doc = parts.read(path);
+      const root = doc.children.find(node => node.kind === 'element');
+      if (!root || !isWord(root, kind === 'header' ? 'hdr' : 'ftr')) throw new Error('Invalid DOCX page story part');
+      const count = removePageNumbers(root, context);
+      if (count) {
+        parts.write(path, doc);
+        removed += count;
+      }
+    }
+    if (!removed) throw new Error('文档中没有可移除的 PAGE 页码域。');
+    return;
+  }
   const reference = storyReference(section, context, command.story, command.type);
   if (command.action === 'link') {
     if (index === 0) throw new Error('The first DOCX section has no preceding section');

@@ -22,12 +22,19 @@ export function wordArtRibbon(view: OfficeView, drawing: Fields, readOnly: boole
   const { tools } = view;
   const box = object(drawing.box);
   const drawingId = stringValue(drawing.drawingId);
-  const value = stringValue(records(box.paragraphs)[0]?.text);
+  const paragraph=records(box.paragraphs)[0];
+  const value = stringValue(paragraph?.text);
+  const preset=stringValue(box.wordArtPreset);
+  const color=stringValue(records(paragraph?.runs)[0]?.color).toLowerCase() || '#125a7c';
   const tab = tools.tab('word-text-box', ['艺术字格式', 'WordArt format'],
     tools.group(['文本', 'Text'], tools.form(['编辑艺术字', 'Edit WordArt text'], 'square-pen',
-      [{ id: 'text', label: ['艺术字正文', 'WordArt text'], value }],
+      [{ id: 'text', label: ['艺术字正文', 'WordArt text'], value },
+       { id: 'preset', label: ['形态','Transform'],options:presets,value:preset },
+       { id: 'color', label: ['文字颜色','Text color'],type:'color',value:color }],
       !readOnly && drawingId && box.simple === true
-        ? ({ text }) => ({ kind: 'word.setTextBoxText', drawingId, text }) : undefined)));
+        ? values => ({ kind: 'word.setTextBoxText', drawingId,text:values.text,
+          ...(values.preset!==preset ? {preset:values.preset} : {}),
+          ...(values.color!==color ? {color:values.color} : {}) }) : undefined)));
   return { ...tab, contextual: true };
 }
 

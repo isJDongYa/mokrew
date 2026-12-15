@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { localDocxDriver } from './check-docx-visual-desktop.mjs';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -25,8 +26,11 @@ export async function checkDocxFields(context) {
     await hit('Word native field editor', command('编辑', 'button.document-mode'));
     await hit('references ribbon', '[role=tab][aria-label="引用"]');
   };
+  // Narrow ribbons collapse the Fields group. A synthetic click on its
+  // hidden original button has no live anchor for the popover.
+  const { command:fieldCommand }=localDocxDriver(context);
   const selectFieldForm = async (label, instruction, args = {}) => {
-    await hit(label, command(label));
+    await fieldCommand(label);
     const form = ui('.form-popover form');
     await until(() => evaluate('Boolean(' + form + ')'), 'field form ' + label);
     await evaluate(`(() => {
@@ -59,7 +63,7 @@ export async function checkDocxFields(context) {
   await waitForValue('Author', 'Rina Patel');
   await waitForValue('Created', 'Pending');
   passed('DOCX-E218');
-  await hit('recalculate the actual fields on all physical pages', command('更新所有正文域'));
+  await fieldCommand('更新所有正文域');
 
   const fixedValues = fieldCases.filter(([,label]) => label !== 'Live date' && label !== 'Live time');
   const waitForFixedValues = () => until(() => evaluate(`(() => {
@@ -82,7 +86,7 @@ export async function checkDocxFields(context) {
   await until(() => evaluate(`${linkExpression}?.dataset.wordBookmarkRef === 'ReserveRecord'`), 'the new bookmark route paints as a native link');
   passed('DOCX-E201');
   await selectFieldForm('锁定或解锁域', 'REVNUM', { 状态: 'lock' });
-  await hit('the locked revision no longer appears in the update selection', command('更新选定域'));
+  await fieldCommand('更新选定域');
   assert.equal(await evaluate(`Array.from(${ui('.form-popover select[aria-label="域"]')}.options).some(option => option.text === 'REVNUM')`), false);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -103,7 +107,7 @@ export async function checkDocxFields(context) {
     return line.classList.contains('office-active-object');
   })()`), 'place the Word insertion point at the end of the signoff');
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
-  await hit('insert a native dynamic date at the signoff', command('动态日期'));
+  await fieldCommand('动态日期');
   await until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(signoff)})].some(p =>
     p.textContent.startsWith('Inspected by') && ${/\d{4}-\d{2}-\d{2}/u}.test(p.textContent))`), 'rendered native dynamic date in the edited signoff');
   await saveDocument();

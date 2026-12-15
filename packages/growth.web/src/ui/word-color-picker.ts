@@ -14,16 +14,22 @@ const standardColors = ['#000000', '#FFFFFF', '#C00000', '#FF0000', '#FFC000', '
   '#92D050', '#00B050', '#00B0F0', '#0070C0', '#002060', '#7030A0'];
 type Swatch = { color: string; label?: Caption; themeColor?: string };
 
+export function wordShadingColor(choice:Fields) {
+  return choice.color ? {pattern:'clear',fill:choice.color,...(choice.themeColor?{themeFill:choice.themeColor}:{})} : null;
+}
+
 export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown,
-  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false) {
-  const storage = tools.app.storage(':word-font-color-history');
+  change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined, split=false, surface?:'paragraph'|'cell') {
+  const storage = tools.app.storage(':word-'+(surface??'font')+'-color-history');
+  const option:Caption=surface==='paragraph' ? ['段落底纹选项','Paragraph shading options'] :
+    surface==='cell' ? ['单元格底纹选项','Cell shading options'] : ['字体颜色选项','Font color options'];
   const current = solidColor(value);
-  const trigger = tools.action(split?['字体颜色选项','Font color options']:['字体颜色', 'Font color'], split?'chevron-down':'type', anchor => {
+  const trigger = tools.action(surface || split ? option : ['字体颜色', 'Font color'], surface==='cell'?'paint-bucket':split?'chevron-down':'type', anchor => {
     if (!change) return;
     const restore = holdTarget?.();
     const panel = element('div', 'menu word-font-palette');
     panel.setAttribute('role', 'dialog');
-    panel.setAttribute('aria-label', tools.label(['字体颜色', 'Font color']));
+    panel.setAttribute('aria-label', tools.label(surface ? option : ['字体颜色', 'Font color']));
     let recent: string[] = [];
     try {
       const saved = JSON.parse(localStorage.getItem(storage) ?? '[]');
@@ -62,9 +68,10 @@ export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown
     section(['标准色', 'Standard colors'], standardColors.map(color => ({ color })));
     section(['最近使用', 'Recent colors'], recent.map(color => ({ color })));
     const actions = element('div', 'word-palette-actions');
-    actions.append(button(tools.label(['自动', 'Automatic']), () => pick('auto')),
+    if (surface) actions.append(button(tools.label(['无填充','No fill']),()=>pick(null)));
+    else actions.append(button(tools.label(['自动', 'Automatic']), () => pick('auto')),
       button(tools.label(['无色', 'Clear color']), () => pick(null)));
-    const label = tools.label(['自定义字体颜色', 'Custom font color']);
+    const label = tools.label(surface ? ['自定义底纹颜色','Custom shading color'] : ['自定义字体颜色', 'Custom font color']);
     const custom = input(label, current || '#202126', 'color');
     custom.addEventListener('input', () => preview?.(custom.value));
     custom.addEventListener('change', () => pick(custom.value));

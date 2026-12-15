@@ -8,13 +8,13 @@ type Span = { start: number; end: number };
 type Side = { id?: string; text: string };
 type Change = {
   id: string; kind: string; row: number; left?: Span; right?: Span;
-  before: string; after: string; mergeable: boolean;
+  before: string; after: string; mergeable: boolean; areas?: string[];
   properties?: { name: string; before: unknown; after: unknown }[];
 };
 export type WordComparison = {
   document: { name: string; revision: number };
   reference: { name: string; revision: number; version?: string };
-  content: { rows: { left?: Side; right?: Side; kind: string }[]; changes: Change[] };
+  content: { hasRevisions?: boolean; rows: { left?: Side; right?: Side; kind: string }[]; changes: Change[] };
 };
 
 const names: Record<string, Caption> = {
@@ -40,7 +40,9 @@ const properties: Record<string, Caption> = {
 
 export function openWordComparison(app: Workbench, options: {
   editable: () => boolean;
-  read: (granularity: Granularity, signal: AbortSignal) => Promise<WordComparison>;
+  read: (granularity: Granularity, signal: AbortSignal, reversed: boolean) => Promise<WordComparison>;
+  allowSwap?: boolean;
+  createReport?: (text:string)=>Promise<void>;
   merge?: (comparison: WordComparison, ids: string[], granularity: Granularity) => Promise<void>;
   title?: Caption;
   columns?: readonly [Caption, Caption];
@@ -70,9 +72,58 @@ export function openWordComparison(app: Workbench, options: {
     active=changes()[0]?.id??'';
     render();
   });
-  toolbar.append(mode,filter,previous,next,reload);
+  let reversed = false;
+  const swap = button(local(['互换原稿与修订稿', 'Swap original and revised documents']), () => {
+    reversed = !reversed;
+    void load();
+  }, 'arrow-left-right');
+  toolbar.append(mode, filter, previous, next, reload);
+  const categories: Record<string, Caption> = {
+    insertions: ['插入和删除','Insertions and deletions'], tables:['表格','Tables'], comments:['批注','Comments'],
+    notes:['脚注和尾注','Footnotes and endnotes'], boxes:['文本框','Text boxes'], matchCase:['区分大小写','Match case'],
+    fields:['域','Fields'], stories:['页眉和页脚','Headers and footers'],
+  };
+  const disabledAreas=new Set<string>();
+  const settings=element('div','word-compare-options');
+  settings.hidden=true;
+  const expand=button(local(['更多','More']),()=>{
+    settings.hidden=!settings.hidden;
+    expand.setAttribute('aria-expanded',String(!settings.hidden));
+  },'chevron-down');
+  expand.setAttribute('aria-expanded','false');
+  for(const [key,caption] of Object.entries(categories)){
+    const input=element('input');
+    input.type='checkbox';
+    input.name=key;
+    input.checked=true;
+    input.disabled=key==='insertions';
+    input.addEventListener('change',()=>{
+      if(input.checked)disabledAreas.delete(key);
+      else disabledAreas.add(key);
+      selection.clear();
+      active=changes()[0]?.id??'';
+      render();
+    });
+    const label=element('label');
+    label.append(input,local(caption));
+    settings.append(label);
+  }
+  if (options.allowSwap) {
+    toolbar.prepend(swap);
+    toolbar.append(expand,settings);
+  }
 
   const area = element('div', 'word-compare-area');
+  const combined = element('div','word-compare-result');
+  const mergedText = element('div','word-compare-combined');
+  combined.append(element('header','',local(['比较结果文档','Comparison result'])), mergedText);
+  const display=element('select','office-select');
+  display.setAttribute('aria-label',local(['结果视图','Results view']));
+  display.append(new Option(local(['比较结果和源稿','Result and sources']),'result'),
+    new Option(local(['并排查看','Side by side']),'parallel'));
+  display.value=options.allowSwap && window.innerWidth>=1100 ? 'result':'parallel';
+  if(options.allowSwap)toolbar.insertBefore(display,previous);
+  display.onchange=()=>render();
   const documents = element('div', 'word-compare-documents');
   const columns = element('header', 'word-compare-columns');
   const excerpts = element('div', 'word-compare-excerpts');
@@ -87,7 +138,27 @@ export function openWordComparison(app: Workbench, options: {
   allLabel.append(all, element('span', '', local(['全选可合并差异', 'Select mergeable differences'])));
   listHeading.append(allLabel);
   differences.append(listHeading, list);
-  area.append(documents, differences);
+  area.append(combined, documents, differences);
+  const notice=element('section','word-compare-warning');
+  notice.setAttribute('role','alertdialog');
+  notice.hidden=true;
+  let pending:WordComparison|undefined;
+  const acknowledged=new Set<string>();
+  const revisions=(v:WordComparison)=>JSON.stringify([v.document,v.reference].map(x=>[x.name,x.revision]).sort());
+  const cancel=button(local(['取消','Cancel']),()=>dialog.close(),undefined,'flat-button');
+  const proceed=button(local(['继续比较','Continue comparison']),()=>{
+    if(!pending)return;
+    acknowledged.add(revisions(pending));
+    comparison=pending;
+    pending=undefined;
+    notice.hidden=true;
+    active='';
+    render();
+    mode.focus();
+  },undefined,'primary-button');
+  notice.append(element('strong','',local(['文稿含有修订','Tracked changes detected'])),
+    element('p','',local(['比较时将现有修订视为已接受。两份文稿中的修订记录会保留。','The comparison treats existing changes as accepted. Both documents retain their revisions.'])),cancel,proceed);
+  area.append(notice);
 
   const footer = element('div', 'word-compare-footer');
   const state = element('span', 'word-compare-status muted');
@@ -96,37 +167,60 @@ export function openWordComparison(app: Workbench, options: {
   error.setAttribute('role', 'alert');
   const merge = textButton(local(['合并所选差异', 'Merge selected differences']), () => { void apply() }, 'git-merge');
   merge.hidden = !options.merge;
-  footer.append(state, error, merge);
+  footer.append(state, error);
+  const report=textButton(local(['新建差异报告','New comparison report']),()=>{void createReport()},'file-plus');
+  if(options.createReport)footer.append(report);
+  footer.append(merge);
   if (options.action) footer.append(textButton(local(options.action.caption), options.action.run, 'save-all'));
   dialog.append(heading, toolbar, area, footer);
 
   let comparison: WordComparison | undefined;
   let stateError = '';
   let active = '';
+  let part: 'del'|'ins'|undefined;
   let controller: AbortController | undefined;
   let merging = false;
   let granularity: Granularity = 'word';
   const selection = new Set<string>();
-  const changes = () => (comparison?.content.changes ?? []).filter(change => filter.value==='all' ||
-    (filter.value==='format') === ['run-format','paragraph-format'].includes(change.kind));
+  const changes = () => (comparison?.content.changes ?? []).filter(change => {
+    if(change.areas?.some(tag=>disabledAreas.has(tag)))return false;
+    if(disabledAreas.has('matchCase')&&change.before!==change.after&&change.before.toLowerCase()===change.after.toLowerCase()
+      && (change.kind==='text'||change.kind==='structure'))return false;
+    return filter.value==='all'||(filter.value==='format')===['run-format','paragraph-format'].includes(change.kind);
+  });
   const scope = () => changes().filter(change => change.mergeable);
-  const label = (change: Change) => local(names[change.kind] ?? names.structure!);
+  const label = (change: Change) => local((change.kind==='structure'&&change.areas?.[0]&&categories[change.areas[0]])
+    || names[change.kind] || names.structure!);
   const formatValue = (value: unknown) => value === undefined || value === null ? local(['默认', 'Default'])
     : typeof value === 'boolean' ? local(value ? ['开启', 'On'] : ['关闭', 'Off'])
     : String(value);
 
   function controls(): void {
-    const busy = Boolean(controller) || merging;
+    const busy = Boolean(controller) || merging || Boolean(pending);
+    display.disabled=busy;
+    toolbar.inert=footer.inert=Boolean(pending);
+    notice.hidden=!pending;
+    documents.inert=differences.inert=Boolean(pending);
     const eligible = scope();
+    swap.disabled = expand.disabled = busy;
+    report.disabled=busy||!comparison||!changes().length;
+    for(const control of settings.querySelectorAll('input'))control.disabled=busy||control.name==='insertions';
+    swap.setAttribute('aria-pressed', String(reversed));
+    merge.hidden = listHeading.hidden = reversed || !options.merge;
     all.checked = eligible.length > 0 && eligible.every(change => selection.has(change.id));
     all.indeterminate = selection.size > 0 && !all.checked;
-    all.disabled = busy || !options.editable() || !eligible.length;
-    merge.disabled = busy || !options.editable() || !selection.size;
+    all.disabled = reversed || busy || !options.editable() || !eligible.length;
+    merge.disabled = reversed || busy || !options.editable() || !selection.size;
     previous.disabled = next.disabled = busy || !changes().length;
     reload.disabled = mode.disabled = filter.disabled = busy;
     error.textContent = stateError;
-    if (busy) {
+    if (pending) {
+      state.textContent='';
+      cancel.focus();
+    } else if (busy) {
       state.textContent = merging ? local(['正在合并…', 'Merging…']) : local(['正在比对…', 'Comparing…']);
+    } else if (reversed && comparison) {
+      state.textContent = changes().length + ' ' + local(['处差异 · 互换后只能查看，换回原稿可合并', 'differences · Swap back to merge into the open document']);
     } else if (!options.merge && comparison && changes().length) {
       state.textContent = changes().length + ' ' + local(['处差异', 'differences']);
     } else if (!options.editable() && changes().length) {
@@ -140,10 +234,13 @@ export function openWordComparison(app: Workbench, options: {
     }
   }
 
-  function pick(id: string): void {
+  function pick(id: string, fragment?:'del'|'ins'): void {
     const choice = changes().find(change => change.id === id);
     if (!choice) return;
     active = id;
+    part=fragment;
+    if(part)state.dataset.fragment=part;
+    else delete state.dataset.fragment;
     state.dataset.position=String(changes().findIndex(change=>change.id===id)+1);
     for (const row of list.querySelectorAll<HTMLElement>('[data-word-compare-change]')) {
       row.dataset.active = String(row.dataset.wordCompareChange === id);
@@ -151,15 +248,30 @@ export function openWordComparison(app: Workbench, options: {
     for (const mark of excerpts.querySelectorAll<HTMLElement>('[data-word-comparison-mark]')) {
       mark.dataset.active = String((mark.dataset.wordComparisonMark ?? '').split(' ').includes(id));
     }
-    excerpts.querySelector('[data-word-compare-row="' + choice.row + '"]')?.scrollIntoView({ block: 'nearest' });
+    for(const row of area.querySelectorAll('[data-word-compare-row="'+choice.row+'"]'))row.scrollIntoView({block:'nearest'});
+    for(const entry of mergedText.querySelectorAll<HTMLElement>('[data-change]')) {
+      const on=entry.dataset.change===id && (!fragment || entry.localName===fragment);
+      entry.dataset.active=String(on);
+      if(on&&fragment)entry.scrollIntoView({block:'nearest'});
+    }
     list.querySelector('[data-word-compare-change="' + CSS.escape(id) + '"]')?.scrollIntoView({ block: 'nearest' });
   }
 
   function step(delta: -1 | 1): void {
-    const items = changes();
-    const selected = items.findIndex(item => item.id === active);
-    const index = selected < 0 ? (delta === 1 ? 0 : items.length - 1) : (selected + delta + items.length) % items.length;
-    if (items[index]) pick(items[index]!.id);
+    // Navigate the two revision marks separately. Their merge operation and
+    // history entry remain atomic so one half cannot lose the original text.
+    const stops: {id:string;fragment?:'del'|'ins'}[]=[];
+    for(const item of changes()){
+      if(display.value==='result' && item.kind==='text' && item.before && item.after)
+        stops.push({id:item.id,fragment:'del'},{id:item.id,fragment:'ins'});
+      else stops.push({id:item.id});
+    }
+    if(!stops.length)return;
+    const matches=(stop:typeof stops[number])=>stop.id===active && (!part || stop.fragment===part);
+    const selected=delta===1?stops.findLastIndex(matches):stops.findIndex(matches);
+    const index=selected<0?(delta===1?0:stops.length-1):(selected+delta+stops.length)%stops.length;
+    const stop=stops[index]!;
+    pick(stop.id,stop.fragment);
   }
 
   function column(side: Side | undefined, items: Change[], key: 'left' | 'right'): HTMLElement {
@@ -185,7 +297,42 @@ export function openWordComparison(app: Workbench, options: {
     return cell;
   }
 
+  function resultRow(left:Side|undefined,right:Side|undefined,items:Change[],index:number) {
+    const row=element('div','word-compare-excerpt');
+    row.dataset.wordCompareRow=String(index);
+    const text=right?.text??'';
+    let cursor=0;
+    function mark(kind:'del'|'ins'|'span',value:string,item:Change) {
+      const node=element(kind,'',value);
+      node.dataset.change=item.id;
+      node.onclick=()=>pick(item.id,kind==='span'?undefined:kind);
+      row.append(node);
+    }
+    for(const item of items) {
+      if(item.kind==='structure'||item.kind==='paragraph-format'||item.kind==='move-paragraph')continue;
+      const start=item.right?.start??0;
+      if(start<cursor)continue;
+      row.append(text.slice(cursor,start));
+      if(item.kind==='run-format')mark('span',item.after,item);
+      else {
+        if(item.before)mark('del',item.before,item);
+        if(item.after)mark('ins',item.after,item);
+      }
+      cursor=item.right?.end??text.length;
+    }
+    row.append(text.slice(cursor));
+    for(const item of items) {
+      if(item.kind!=='structure'&&item.kind!=='paragraph-format'&&item.kind!=='move-paragraph')continue;
+      mark('span',' · '+label(item)+(item.kind==='structure'&&left?.text?' · '+left.text:''),item);
+    }
+    return row;
+  }
+
   function render(): void {
+    const stacked=display.value==='result' && Boolean(comparison);
+    area.dataset.view=stacked?'result':'parallel';
+    combined.hidden=!stacked;
+    mergedText.replaceChildren();
     if (!comparison) {
       columns.replaceChildren();
       excerpts.replaceChildren();
@@ -198,7 +345,7 @@ export function openWordComparison(app: Workbench, options: {
     const right = element('span', '', local(options.columns?.[1] ?? ['对照稿', 'Revised']) + ' · ' + reference.name
       + (reference.version ? ' · ' + reference.version.slice(0, 12) : ''));
     if (reference.version) right.title = reference.version;
-    if (options.merge) left.append(' · '+local(['合并到此稿','Merge destination']));
+    if (options.merge && !reversed) left.append(' · '+local(['合并到此稿','Merge destination']));
     columns.replaceChildren(left, right);
     const byRow = new Map<number, Change[]>();
     for (const item of changes()) {
@@ -206,7 +353,20 @@ export function openWordComparison(app: Workbench, options: {
       previous.push(item);
       byRow.set(item.row, previous);
     }
-    excerpts.replaceChildren(...content.rows.map(({ left, right, kind }, index) => {
+    if(stacked){
+      const original=element('div','word-compare-source');
+      const revision=element('div','word-compare-source');
+      content.rows.forEach(({left,right},index)=>{
+        const items=byRow.get(index)??[];
+        mergedText.append(resultRow(left,right,items,index));
+        for(const [parent,key,side] of [[original,'left',left],[revision,'right',right]] as const){
+          const cell=column(side,items,key);
+          cell.dataset.wordCompareRow=String(index);
+          parent.append(cell);
+        }
+      });
+      excerpts.replaceChildren(original,revision);
+    } else excerpts.replaceChildren(...content.rows.map(({ left, right, kind }, index) => {
       const row = element('div', 'word-compare-row');
       row.dataset.wordCompareRow = String(index);
       row.dataset.kind = kind;
@@ -218,12 +378,12 @@ export function openWordComparison(app: Workbench, options: {
       const row = element('div', 'word-compare-change');
       row.dataset.wordCompareChange = item.id;
       row.dataset.kind = item.kind;
-      row.dataset.mergeable = String(Boolean(options.merge) && item.mergeable);
+      row.dataset.mergeable = String(!reversed && Boolean(options.merge) && item.mergeable);
       const checkbox = element('input');
       checkbox.type = 'checkbox';
-      checkbox.hidden = !options.merge;
+      checkbox.hidden = reversed || !options.merge;
       checkbox.checked = selection.has(item.id);
-      checkbox.disabled = !item.mergeable || !options.editable();
+      checkbox.disabled = reversed || !item.mergeable || !options.editable();
       checkbox.setAttribute('aria-label', local(['选择差异', 'Select difference']) + ' · ' + label(item) + ' · ' + (item.after || item.before).slice(0, 100));
       checkbox.addEventListener('change', () => {
         if (checkbox.checked) selection.add(item.id);
@@ -246,6 +406,8 @@ export function openWordComparison(app: Workbench, options: {
       return row;
     }));
     delete state.dataset.position;
+    delete state.dataset.fragment;
+    part=undefined;
     if (active) pick(active);
     controls();
   }
@@ -271,10 +433,11 @@ export function openWordComparison(app: Workbench, options: {
     stateError = '';
     render();
     try {
-      const value = await options.read(granularity, loading.signal);
+      const value = await options.read(granularity, loading.signal, reversed);
       if (controller !== loading || loading.signal.aborted) return;
-      comparison = value;
-      active = changes()[0]?.id ?? '';
+      if(options.allowSwap&&value.content.hasRevisions&&!acknowledged.has(revisions(value)))pending=value;
+      else comparison = value;
+      active = options.allowSwap ? '' : changes()[0]?.id ?? '';
     } catch (reason) {
       if (!loading.signal.aborted) stateError = reason instanceof Error ? reason.message : String(reason);
     } finally {
@@ -285,8 +448,43 @@ export function openWordComparison(app: Workbench, options: {
     }
   }
 
+  async function createReport():Promise<void>{
+    if(!comparison||!options.createReport||merging||controller)return;
+    const visible=changes();
+    if(!visible.length)return;
+    const lines=[
+      local(['文档比较','Document comparison'])+' · '+visible.length,
+      local(['原稿','Original'])+' · '+comparison.document.name,
+      local(['修订稿','Revised'])+' · '+comparison.reference.name,
+    ];
+    for(const [index,item] of visible.entries()){
+      const details=(item.properties??[]).map(p=>local(properties[p.name]??[p.name,p.name])+' '+formatValue(p.before)+' → '+formatValue(p.after));
+      lines.push((index+1)+'. '+label(item)+' · '+(item.before||'∅')+' → '+(item.after||'∅')+
+        (details.length?'  ('+details.join(', ')+')':''));
+    }
+    const draft=lines.map(line=>line.replace(/[\r\n]+/gu,' ↵ ')).join('\n');
+    if(lines.length>1000||draft.length>5_000_000){
+      stateError=local(['差异过多，请先筛选差异。','Filter the differences before creating this report.']);
+      controls();
+      return;
+    }
+    merging=true;
+    stateError='';
+    controls();
+    state.textContent=local(['正在创建报告…','Creating report…']);
+    try {
+      await options.createReport(draft);
+      if(dialog.open)dialog.close();
+    } catch(reason) {
+      stateError=reason instanceof Error?reason.message:String(reason);
+    } finally {
+      merging=false;
+      if(dialog.isConnected)render();
+    }
+  }
+
   async function apply(): Promise<void> {
-    if (!options.merge || !comparison || !selection.size || !options.editable() || merging) return;
+    if (reversed || !options.merge || !comparison || !selection.size || !options.editable() || merging) return;
     stateError = '';
     merging = true;
     controls();

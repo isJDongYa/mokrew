@@ -1,7 +1,9 @@
+import {button} from './dom.js';
+import {pageNumberText} from './word-page-number.js';
 import {defaultWordNoteFormat} from './word/render/word-footnote-numbering.js';
 import {wordFragmentStart,wordSourceOffset} from './word/render/word-paragraph-flow.js';
 import {object,records,stringValue,type OfficeTools,type Fields,type Caption} from './office-ribbon.js';
-import {changes,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
+import {changes,flag,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
 
 export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,paragraphId:string,offset:number,canInsert:boolean) {
   const sections=records(word.sections);
@@ -27,12 +29,17 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
         {key:type+'Position',title:['位置','Position'],value:props.position??(foot?'pageBottom':'docEnd'),
           options:foot?opt(['pageBottom','页面底端','Bottom of page'],['beneathText','文字下方','Below text']):
             opt(['sectEnd','节的结尾','End of section'],['docEnd','文档结尾','End of document'])},
+        {key:type+'Symbol',title:['符号','Symbol'],value:'',
+          options:opt(['','自动编号','Automatic'],...['*','†','‡','§','※','★','①','②','③'].map((m):[string,string,string]=>[m,m,m])),
+          link:d=>({[type+'Mark']:d[type+'Symbol']!})},
         {key:type+'Mark',title:['自定义标记','Custom mark'],value:''},
+        flag(type+'Brackets',['添加方括号','Enclose mark in brackets'],false),
         {key:type+'Format',disabled:d=>!!d[type+'Mark'],title:['编号格式','Number format'],value:props.format??defaultWordNoteFormat(type),
           options:opt(['decimal','1, 2, 3','1, 2, 3'],['lowerRoman','i, ii, iii','i, ii, iii'],['upperRoman','I, II, III','I, II, III'],
-            ['lowerLetter','a, b, c','a, b, c'],['upperLetter','A, B, C','A, B, C'],['decimalZero','01, 02, 03','01, 02, 03'])},
+            ['lowerLetter','a, b, c','a, b, c'],['upperLetter','A, B, C','A, B, C'],['decimalZero','01, 02, 03','01, 02, 03'],
+            ['decimalEnclosedCircle','①, ②, ③','①, ②, ③'],['decimalFullWidth','１, ２, ３','１, ２, ３'],['numberInDash','- 1 -, - 2 -','- 1 -, - 2 -'])},
         {...unit(type+'Start',['起始编号','Start at'],props.start??1,1,32767),step:1,disabled:d=>!!d[type+'Mark']},
-        {key:type+'Restart',title:['编号方式','Numbering'],value:props.restart??'continuous',
+        {key:type+'Restart',disabled:d=>!!d[type+'Mark'],title:['编号方式','Numbering'],value:props.restart??'continuous',
           options:[...opt(['continuous','连续','Continuous'],['eachSect','每节重新编号','Restart each section']),
             ...foot?opt(['eachPage','每页重新编号','Restart each page']):[]]},
         {key:type+'Scope',title:['应用于','Apply to'],value:'all',options:sections.length>1?opt(['all','整篇文档','Whole document'],['section','本节','This section']):opt(['all','整篇文档','Whole document'])},
@@ -44,13 +51,13 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
           value:records(story?.blocks).map(b=>stringValue(b.text)).join('')});
       }
       return {name:title(foot),fields,submitName:['应用','Apply'] as const,requireChanges:true,
-        submitDisabled:(d:Values)=>Boolean(d.footnoteMark||d.endnoteMark),
+        submitDisabled:(d:Values)=>Boolean(d.footnoteMark||d.endnoteMark||d.footnoteBrackets==='true'||d.endnoteBrackets==='true'),
         insert:{name:['插入','Insert'] as const,disabled:!canInsert}};
     });
     const rules=(d:Values,dirty:Set<string>)=>{
       const commands:Fields[]=[];
       for (const type of types) {
-        if (['Position','Format','Start','Restart','Scope'].some(k=>dirty.has(type+k))) {
+        if (!d[type+'Mark'] && ['Position','Format','Start','Restart','Scope'].some(k=>dirty.has(type+k))) {
           for (const section of d[type+'Scope']==='all'?sections:[current]) {
             commands.push({kind:'word.setSectionLayout',sectionId:section?.id,noteNumbering:{noteType:type,
               position:d[type+'Position'],start:Number(d[type+'Start']),format:d[type+'Format'],restart:d[type+'Restart']}});
@@ -66,11 +73,39 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
       const commands=rules(d,dirty);
       return commands.length?changes(commands):undefined;
     },(node,d)=>{
-      node.textContent=types.map(t=>tools.label(title(t==='footnote'))+' '+(d[t+'Mark']||d[t+'Start'])+' · '+(d[t+'separator']||'────')).join('     ');
+      node.textContent=types.map(t=>{
+        const mark=d[t+'Mark']||pageNumberText(Number(d[t+'Start']),d[t+'Format']);
+        return tools.label(title(t==='footnote'))+' '+(d[t+'Brackets']==='true'?'['+mark+']':mark)+' · '+(d[t+'separator']||'────');
+      }).join('     ');
     },undefined,undefined,(d,dirty,index)=>{
       const noteType=types[index]!;
-      return changes([...rules(d,dirty),{kind:'word.insertNote',paragraphId,offset,noteType,customMark:d[noteType+'Mark'],text:''}]);
+      return changes([...rules(d,dirty),{kind:'word.insertNote',paragraphId,offset,noteType,customMark:d[noteType+'Mark'],
+        brackets:d[noteType+'Brackets']==='true',text:''}]);
     });
+    const foot=records(word.footnotes).filter(n=>n.paragraphId);
+    const end=records(word.endnotes).filter(n=>n.paragraphId);
+    const conversion=button(tools.label(['转换…','Convert…']),()=>{
+      const chooser=openWordSettings(tools,conversion,['转换注释','Convert notes'],[{name:['转换','Convert'],fields:[
+        {key:'direction',title:['转换类型','Convert'],value:foot.length?'footnote':'endnote',options:opt(
+          ['footnote','将所有脚注转换成尾注','Convert all footnotes to endnotes'],
+          ['endnote','将所有尾注转换成脚注','Convert all endnotes to footnotes'],
+          ['swap','脚注和尾注相互转换','Swap footnotes and endnotes'])},
+      ]}],d=>{
+        const commands:Fields[]=[];
+        // Capture the original IDs on both sides before moving any note. The
+        // writer assigns fresh IDs if the destination already owns an ID.
+        if (d.direction!=='endnote') for(const note of foot) commands.push({kind:'word.convertFootnoteToEndnote',noteId:note.id});
+        if (d.direction!=='footnote') for(const note of end) commands.push({kind:'word.convertEndnoteToFootnote',noteId:note.id});
+        return commands.length?changes(commands):undefined;
+      },node=>{node.textContent=tools.label(['脚注','Footnotes'])+' '+foot.length+' · '+tools.label(['尾注','Endnotes'])+' '+end.length},
+        undefined,()=>dialog.close());
+      const selector=chooser.querySelector<HTMLSelectElement>('[name=direction]')!;
+      for (const option of selector.options) option.disabled=option.value==='footnote'?!foot.length:
+        option.value==='endnote'?!end.length:!foot.length||!end.length;
+    });
+    conversion.disabled=!foot.length&&!end.length;
+    conversion.type='button';
+    dialog.querySelector('.word-settings-footer')?.prepend(conversion);
     dialog.querySelector<HTMLInputElement>('[name=footnoteMark]')?.focus();
   },!disabled&&!!current);
   const separators=tools.action(['脚注和尾注分隔线','Footnote and endnote separators'],'separator-horizontal',anchor=>{

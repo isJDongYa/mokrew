@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { solidColor, type Fields } from './office-ribbon.js';
+import { numeric, object, solidColor, type Fields } from './office-ribbon.js';
 
 export function paintWordFontHover(range: Range, format: Fields): (() => void) | undefined {
   const owner = range.commonAncestorContainer;
@@ -20,6 +20,11 @@ export function paintWordFontHover(range: Range, format: Fields): (() => void) |
     if (typeof format.bold === 'boolean') sample.style.fontWeight = format.bold ? '700' : '400';
     if (typeof format.italic === 'boolean') sample.style.fontStyle = format.italic ? 'italic' : 'normal';
     if (solidColor(format.color)) sample.style.color = solidColor(format.color);
+    if ('glyphFill' in format) {
+      sample.style.webkitTextFillColor=format.glyphFill==='none'?'transparent':'currentColor';
+      const line=object(format.glyphOutline);
+      sample.style.webkitTextStroke=numeric(line.width)>0 ? line.width+'pt '+(solidColor(line.color)||'currentColor') : '0 transparent';
+    }
     const before = document.createTextNode(node.data.slice(0, first));
     const after = document.createTextNode(node.data.slice(last));
     node.replaceWith(before, sample, after);

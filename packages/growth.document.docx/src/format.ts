@@ -97,15 +97,21 @@ export function create() {
       if (request.view === 'word-document-inspection') return inspectWordDocument(native?.preview?.());
       const reviewMode = request.reviewMode;
       const compared = () => (native?.preview?.({ resourceUrlBuilder: resourceUrl, reviewMode: 'final' }) as { word?: Word } | undefined)?.word;
-      if (request.view === 'compare-docx-source') return compared();
+      if (request.view === 'compare-docx-source') {
+        const source = compared();
+        return source && { ...source, hasRevisions:Boolean((native as WordSession).ast().word.revisions?.length) };
+      }
       if (request.view === 'compare-docx' || request.view === 'merge-docx-comparison') {
         if (typeof request.reference !== 'function') throw new Error('请选择对照 DOCX 文档');
         const original = compared();
-        const revised = await request.reference() as Word | undefined;
+        const revised = await request.reference() as (Word & { hasRevisions?: boolean }) | undefined;
         const markup = (native?.preview?.({ resourceUrlBuilder: resourceUrl }) as { word?: Word } | undefined)?.word;
         if (!original || !revised || !markup) throw new Error('无法读取两份 DOCX 文档');
         const { edits, ...comparison } = compareWordDocuments(original, revised, markup, request.granularity === 'character' ? 'character' : 'word');
-        if (request.view === 'compare-docx') return comparison;
+        if (request.view === 'compare-docx') {
+          const hasRevisions=Boolean(revised.hasRevisions || (native as WordSession).ast().word.revisions?.length);
+          return { ...comparison, hasRevisions };
+        }
         const ids = request.ids;
         if (!Array.isArray(ids) || !ids.length || ids.length > 10_000 || new Set(ids).size !== ids.length
           || ids.some(id => typeof id !== 'string' || !edits.has(id))) throw new Error('请选择可以合并的 DOCX 差异');

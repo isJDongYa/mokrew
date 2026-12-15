@@ -4203,6 +4203,9 @@ export async function checkDocxPaperTableMerge(context) {
   await clickGlyph(table + ' [data-word-cell=' + JSON.stringify(primary) + '] p:first-child', 2);
   await mouseClick('[role=tab][aria-label="表格工具"]');
   await mouseClick(action('拆分单元格'));
+  await observe('.form-popover form button[type=submit]:enabled');
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".form-popover form input[type=number]"),el=>el.valueAsNumber)'),[2,1]);
+  await mouseClick('.form-popover form button[type=submit]');
   await until(async () => !await merged(), 'split restores separate cells and positions the caret');
   const caret = await cursor();
   assert.equal(caret?.offset, 0);
@@ -4211,10 +4214,27 @@ export async function checkDocxPaperTableMerge(context) {
   await until(merged, 'undo restores the prior merged cell');
   await mouseClick(action('重做'));
   await until(async () => !await merged(), 'redo restores the split grid');
+  await mouseClick(action('撤销'));
+  await until(merged, 'undo to test non-divisible split');
+  await clickGlyph(cell(primary) + ' p:first-child',2);
+  await mouseClick('[role=tab][aria-label="表格工具"]');
+  await mouseClick(action('拆分单元格'));
+  await observe('.form-popover form button[type=submit]:enabled');
+  await evaluate('Array.from(document.querySelectorAll(".form-popover form input[type=number]"),(el,i)=>{el.value=i?"2":"3";el.dispatchEvent(new Event("input",{bubbles:true}))})');
+  await mouseClick('.form-popover form button[type=submit]');
+  const refined=async()=>{
+    const rows=await measure();
+    return rows.length===before.length+1 && rows[1].length===before[1].length+1 &&
+      rows[2].length===3 && /Primary seal check.*Inspect/u.test(rows[1][0][2]);
+  };
+  await until(refined,'split a 1 × 2 merged region into 2 × 3 cells without losing text');
+  await mouseClick(action('撤销'));
+  await until(merged,'undo restores merged grid after track refinement');
+  await mouseClick(action('重做'));
+  await until(refined,'redo restores the refined grid');
   await saveDocument();
   await reopenSavedOffice(fixture, table);
-  assert.equal(await merged(), false);
-  assert.equal((await measure())[1].length, before[1].length);
+  assert.equal(await refined(), true);
   await shot('docx-table-selection-split-reopened');
   record('paper-table-merge-split', fixture, { fixture, primary, invalid, before, split: await measure(), caret });
   passed('DOCX-063-paper-table-quick-toolbar', 'DOCX-066-merge-split-focus-history-and-reopen');
@@ -10143,8 +10163,14 @@ export async function checkDocxLocalSplit(context) {
   await until(async()=>(await cursor())?.id==='word:para:E0000001'&&(await bounds())[0].top<(await bounds())[1].top,'first pane takes editing focus');
   await until(()=>evaluate(`${ui(other+last)}?.textContent.includes("下窗")`),'same revision on opposite paper');
   assert.equal((await status()).cursor,before+1);
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  const switched=await bounds();
+  assert.ok(switched[1].y>2500,JSON.stringify({modified,switched}));
   await mouseClick(action('切换窗口'));
-  await until(async()=> (await bounds())[0].y>2500,'the bottom location becomes active again');
+  await until(async()=> (await bounds())[0].y>2500,'the bottom location becomes active again').catch(async error=>{
+    await shot('docx-split-switch-error');
+    throw new Error(error.message+' '+JSON.stringify({modified,switched,actual:await bounds()}));
+  });
   await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   await mouseClick(action('拆分窗口'));
   await shot('docx-split-closed');
@@ -10814,13 +10840,64 @@ export async function checkDocxLocalIndexEntries(context) {
   await until(async()=>updated(await word()),'duplicate index pages and new entry');
   const result=indexes(await word())[0].result;
   await roundtrip(w=>indexes(w)[0].result===indexes(before)[0].result,updated);
-  await clickGlyph(line('E0000014'),15);
-  await command('插入索引');
-  await observe(field('子条目布局'));
-  await valueOf(field('子条目布局'),'runIn');
+  const form=async()=>{
+    await clickGlyph(line('E0000014'),15);
+    await command('插入索引');
+    await observe(field('子条目布局'));
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  };
+  const right=field('页码右对齐'),leader=field('前导符');
+  const value=name=>evaluate(ui(field(name))+'.value');
+  const undo=async()=>{
+    await localDocxDriver(context).history('撤销');
+    await until(async()=>indexes(await word()).length===1,'undo index insertion');
+    await observe(action('重做')+':enabled');
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  };
+  await form();
+  assert.equal(await value('子条目布局'),'indented');
+  assert.equal(await value('栏数'),'1');
+  assert.equal(await value('排序依据'),'stroke');
+  assert.equal(await evaluate(ui(right)+'.checked'),false);
+  await observe(leader+':disabled');
+  await shot('docx-t228-defaults');
+  await valueOf(field('条目类别'),'Q');
   await mouseClick('.form-popover button[type=submit]');
-  const doubled=w=>indexes(w).length===2 && indexes(w)[1].result.includes('Floodgate: Protocols, 2');
-  await until(async()=>doubled(await word()),'second index result');
+  const empty=w=>indexes(w).length===2 && !!indexes(w)[1].instruction.includes('\\f "Q"') && !indexes(w)[1].result;
+  await until(async()=>empty(await word()),'empty category creates an updatable INDEX field');
+  await roundtrip(w=>indexes(w).length===1,empty);
+  await undo();
+  await form();
+  await mouseClick(right);
+  await observe(leader+':enabled');
+  await valueOf(leader,'hyphen');
+  await valueOf(field('栏数'),'2');
+  await valueOf(field('排序依据'),'pinyin');
+  await shot('docx-t228-aligned');
+  await mouseClick('.form-popover button[type=submit]');
+  const aligned=w=>{
+    const field=indexes(w)[1];
+    const format=w.blocks.find(b=>b.id===field?.paragraphId)?.directParagraphFormat;
+    return field?.instruction.includes('\\c "2"')&&field.instruction.includes('\\z "2052"')
+      && field.result.includes('Inspection\t1, 2') && format?.tabStops?.some(s=>s.alignment==='right'&&s.leader==='hyphen');
+  };
+  await until(async()=>aligned(await word()),'field switches, page numbers and right-aligned tab stop');
+  await roundtrip(w=>indexes(w).length===1,aligned);
+  await undo();
+  await form();
+  await mouseClick(right);
+  await observe(leader+':enabled');
+  await valueOf(field('子条目布局'),'runIn');
+  await observe(right+':disabled');
+  await observe(leader+':disabled');
+  await valueOf(field('栏数'),'2');
+  await valueOf(field('排序依据'),'pinyin');
+  await shot('docx-t228-run-in');
+  await mouseClick('.form-popover button[type=submit]');
+  const doubled=w=>indexes(w).length===2 && indexes(w)[1].result.includes('Floodgate: Protocols, 2') &&
+    indexes(w)[1].instruction==='INDEX \\r \\c "2" \\z "2052"';
+  await until(async()=>indexes(await word()).length===2,'insert the run-in INDEX field');
+  assert.ok(doubled(await word()),JSON.stringify(indexes(await word())[1]));
   await roundtrip(w=>indexes(w).length===1,doubled);
   await command('定位索引');
   const second='[role=menuitem][aria-label^="索引 2"]';
@@ -10834,7 +10911,40 @@ export async function checkDocxLocalIndexEntries(context) {
   assert.ok(doubled(reopened)&&entries(reopened).length===prior+1);
   assert.equal(indexes(reopened)[0].result,result);
   record('docx-index-entries',name,{shown,result,second:indexes(reopened)[1].result});
-  passed('DOCX-L2-136-index-entries-pages-and-location');
+  passed('DOCX-L2-136-index-entries-pages-and-location','DOCX-T228-empty-alignment-layout');
+}
+
+export const localAutoMarkFixtures=['docx-49-reference-handbook.docx','docx-27-spillway-relay-comment-threads.docx'];
+export async function checkDocxLocalAutoMark(context) {
+  const {resize,mouseClick,evaluate,shot,until,saveDocument,reopenSavedOffice,passed,waitForFolder,pickerRow,pickerButton,project}=context;
+  const {scenario,word,line,command,clickGlyph,record,roundtrip,observe}=localDocxDriver(context);
+  const [name,table]=localAutoMarkFixtures;
+  const original=readFileSync(join(project,table));
+  const entries=w=>w.fields.filter(f=>f.instruction==='XE "Required evidence"');
+  await resize(1840,980);
+  await scenario(name);
+  assert.equal(entries(await word()).length,0);
+  await clickGlyph(line('E0000014'),15);
+  await command('插入索引');
+  const auto='.form-popover button[aria-label="自动标记…"]';
+  await observe(auto);
+  await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  await mouseClick(auto);
+  await waitForFolder(project);
+  const candidate=pickerRow(join(project,table));
+  await until(()=>evaluate('Boolean('+candidate+')'),'two-column local concordance is available');
+  await evaluate(candidate+'.click(); '+pickerButton('确认')+'.click()');
+  const marked=w=>entries(w).length===1&&w.blocks.find(p=>p.id===entries(w)[0].paragraphId)?.text.startsWith('Check the inspection register');
+  await until(async()=>marked(await word()),'AutoMark uses the second column as the XE entry');
+  await roundtrip(w=>!entries(w).length,marked);
+  await saveDocument();
+  await reopenSavedOffice(name,paper);
+  const reopened=await word();
+  assert.ok(marked(reopened));
+  assert.deepEqual(readFileSync(join(project,table)),original);
+  await shot('docx-t228-automark');
+  record('docx-t228-automark',name,{table,entry:entries(reopened)[0].instruction});
+  passed('DOCX-T228-auto-mark');
 }
 
 export const localNumberedNoteFixtures = [localWordFixtures[0],...paperNoteFixtures];
@@ -11372,6 +11482,72 @@ export async function checkDocxLocalImeReflow(context) {
     await record('docx-ime-flow-'+i,name,{start,landed,deleted,split,continued,left:style(original.runs[0]),right});
   }
   passed('DOCX-L2-055-composition-reflow');
+}
+
+export async function checkDocxNativeCompositionCommands(context) {
+  const {resize,call,evaluate,hit,mouseClick,shot,passed,until,saveDocument,reopenSavedOffice,desktopPid}=context;
+  const {scenario,line,word,record,observe,status,press,clickGlyph}=localDocxDriver(context);
+  const helper=process.env.MOKREW_DOCX_MACOS_IME_HELPER;
+  assert.ok(process.platform==='darwin'&&helper);
+  const name=localTypographyFixtures[0];
+  await resize(1740,960);
+  await scenario(name);
+  const target=line('E0000003');
+  const block=w=>w.blocks.find(p=>p.id?.endsWith('E0000003'));
+  const initial=await word();
+  const current=async()=>block(await word());
+  const field='.office-properties:not([hidden]) input[aria-label="段前间距"]';
+  const results=[];
+  for(const control of ['size','style','inspector']) {
+    if(control==='inspector'){
+      await mouseClick(ribbon+' .office-file-menu');
+      await hit('open properties for native input','[role=menuitem][aria-label="文档属性"]');
+      await observe(field);
+    }
+    for(const confirm of [false,true]){
+      await clickGlyph(target,2);
+      const before=(await current()).text;
+      const start=(await status()).cursor;
+      const withWord=before.slice(0,2)+'中文'+before.slice(2);
+      const tile=control==='style'?await evaluate('Array.from(document.querySelectorAll(".word-quick-styles [data-word-style-tile]")).find(b=>b.getClientRects().length && b.getAttribute("aria-pressed")!=="true" && b.dataset.wordStyleTile!=="Normal")?.dataset.wordStyleTile'):undefined;
+      const selector=control==='inspector'?field:control==='size'?ribbon+' input[aria-label="字号"]':ribbon+' button[data-word-style-tile="'+tile+'"]';
+      await observe(selector+':enabled');
+      const trace=()=>evaluate('window.docxCompositionEvents');
+      await evaluate('(()=>{window.docxCompositionEvents=[];window.docxTestEvents?.abort();window.docxTestEvents=new AbortController();for(const type of ["compositionstart","compositionupdate","compositionend"])document.querySelector(".document-body[data-word-paper-editor]").addEventListener(type,e=>docxCompositionEvents.push([type,e.isTrusted,e.data]),{capture:true,signal:docxTestEvents.signal})})()');
+      await call('Page.bringToFront');
+      await useMacInput(helper,desktopPid,async send=>{
+        await until(()=>evaluate('document.hasFocus()&&document.activeElement.matches(".document-body[data-word-paper-editor]")'),'native paper focus');
+        await send('compose');
+        await until(async()=>(await trace()).some(([type,ok,data])=>type==='compositionupdate'&&ok&&/zhong ?wen/iu.test(data)),'native marked text');
+        assert.equal((await status()).cursor,start);
+        if(confirm){
+          await send('confirm');
+          await until(async()=>(await current()).text===withWord,'exactly one native Chinese candidate');
+        }
+        await mouseClick(selector);
+        if(control==='size')await observe('.word-font-combo-menu input[aria-label="输入字号"]');
+        if(control==='style')await until(async()=>(await current()).styleId===tile,'style applied to correct paragraph');
+        if(control==='inspector')await until(()=>evaluate('document.activeElement===document.querySelector('+JSON.stringify(field)+')'),'move to inspector');
+        const after=(await current()).text;
+        const eventList=await trace();
+        const item={control,confirm,before,after,events:eventList,cursorChange:(await status()).cursor-start};
+        results.push(item);
+        record('native-tool-ime',name,results);
+        assert.ok(after===withWord||!confirm&&after===before,JSON.stringify(item));
+        assert.equal(eventList.filter(([t])=>t==='compositionend').length,1);
+        await shot('docx-t411-'+control+(confirm?'-chosen':'-marked'));
+      });
+      if(control==='size')await press('Escape','Escape',27);
+    }
+  }
+  const final=await word();
+  const other=w=>w.blocks.filter(p=>p.id!==block(w).id).map(p=>p.text);
+  assert.deepEqual(other(final),other(initial));
+  await saveDocument();
+  await reopenSavedOffice(name,paper);
+  assert.equal((await current()).text,block(final).text);
+  await shot('docx-t411-reopened');
+  passed('DOCX-T411-native-commands');
 }
 
 export async function checkDocxLocalCompositionCommands(context) {

@@ -3,6 +3,40 @@ import { records, stringValue, type Caption, type Fields } from './office-ribbon
 import { wordPaperPoint, type WordPaperPoint } from './word-paper-input.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 
+export const wordMarkKinds = [
+  ['paragraph',['段落标记','Paragraph marks']], ['space',['空格','Spaces']],
+  ['tab',['制表符','Tab characters']], ['soft',['手动换行符','Manual line breaks']],
+  ['page',['分页符','Page breaks']], ['column',['分栏符','Column breaks']],
+  ['section',['分节符','Section breaks']], ['bookmark',['书签标记','Bookmark marks']],
+] as const;
+type WordMarkKind = typeof wordMarkKinds[number][0];
+
+export function wordMarkOptions(key:string, visible:()=>boolean, change:(show:boolean)=>void) {
+  const all=wordMarkKinds.map(([kind])=>kind);
+  const allowed=new Set<WordMarkKind>(all);
+  let chosen=new Set(all);
+  try {
+    const saved:unknown=JSON.parse(localStorage.getItem(key)??'null');
+    if (Array.isArray(saved)) {
+      const valid=saved.filter(kind=>allowed.has(kind));
+      if (valid.length) chosen=new Set(valid);
+    }
+  } catch { /* Keep all marks when the local view setting cannot be read. */ }
+  return {
+    includes:(kind:WordMarkKind)=>chosen.has(kind),
+    toggle:(kind?:WordMarkKind)=>{
+      if (!kind) chosen=new Set(all);
+      else if (!visible()) chosen=new Set([kind]);
+      else if (!chosen.delete(kind)) chosen.add(kind);
+      const enabled=chosen.size>0;
+      if (!enabled) chosen=new Set(all);
+      localStorage.setItem(key,JSON.stringify([...chosen]));
+      change(enabled);
+    },
+  };
+}
+export type WordMarkOptions=ReturnType<typeof wordMarkOptions>;
+
 type BookmarkBoundary = { name: string; offset: number; opening: boolean };
 export type WordBreakTarget = { sectionId: string } | { paragraphId: string; breakType: 'page' | 'column'; ordinal?: number };
 
@@ -35,6 +69,7 @@ export function wordBookmarkMarks(word: Fields) {
 
 export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal, options: {
   enabled: () => boolean;
+  filter?: WordMarkOptions;
   label: (caption: Caption) => string;
   select: (point: WordPaperPoint) => void;
   removeBreak?: (target: WordBreakTarget, button: HTMLElement) => void;
@@ -92,6 +127,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
   function paint(): void {
     frame = 0;
     const marksEnabled = options.enabled();
+    const includes = (kind:WordMarkKind)=>options.filter?.includes(kind)??true;
     if (!marksEnabled) selectedBreak = '';
     if (!marksEnabled && !options.bookmarks.missing.size) { layer.remove(); return }
     const viewport = root.getBoundingClientRect();
@@ -146,13 +182,13 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
         const bounds = node.getBoundingClientRect();
         const kind = node.dataset.wordHardBreakBefore;
         const paragraphId = node.dataset.wordHardBreakParagraph;
-        if (kind === 'page' || kind === 'column') {
+        if ((kind === 'page' || kind === 'column') && includes(kind)) {
           const ordinal = node.dataset.wordHardBreakOrdinal;
           place(kind, options.label(kind === 'column' ? ['分栏符', 'Column break'] : ['分页符', 'Page break']), bounds, undefined,
             paragraphId ? { paragraphId, breakType: kind, ...(ordinal !== undefined ? { ordinal: Number(ordinal) } : {}) } : undefined);
         }
         const sectionId = node.dataset.wordSectionBreakBefore;
-        if (sectionId !== undefined) {
+        if (sectionId !== undefined && includes('section')) {
           const box = kind ? new DOMRect(bounds.x, bounds.y - 13, bounds.width, bounds.height) : bounds;
           const start=node.dataset.wordSectionStart;
           const title=options.label(start==='continuous'?['分节符（连续）','Section break (continuous)']:
@@ -167,7 +203,7 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
         if (!bounds.height || bounds.bottom < viewport.top || bounds.top > viewport.bottom) continue;
         const start = wordFragmentStart(paragraph);
         const finish = wordFragmentEnd(paragraph);
-        if (!paragraph.closest('[data-word-repeated-header]')) for (const mark of options.bookmarks.boundaries.get(paragraph.dataset.paragraph!) ?? []) {
+        if (includes('bookmark') && !paragraph.closest('[data-word-repeated-header]')) for (const mark of options.bookmarks.boundaries.get(paragraph.dataset.paragraph!) ?? []) {
           if (mark.offset < start || mark.offset > finish
             || (mark.opening ? mark.offset === finish && paragraph.hasAttribute('data-word-continues')
               : mark.offset === start && start > 0)) continue;
@@ -182,24 +218,26 @@ export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal,
             bracket.title = options.label(['书签 ', 'Bookmark ']) + mark.name;
           }
         }
-        const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-        for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
-          if (node.parentElement?.closest('[hidden],[data-word-inline-length], [contenteditable=false], .word-list-marker')) continue;
-          for (const space of node.data.matchAll(/[ \u00a0]/gu)) {
-            range.setStart(node, space.index);
-            range.setEnd(node, space.index + 1);
-            const rect = range.getBoundingClientRect();
-            if (rect.height) place('space', '·', rect, { node, offset: space.index });
+        if (includes('space')) {
+          const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+          for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+            if (node.parentElement?.closest('[hidden],[data-word-inline-length], [contenteditable=false], .word-list-marker')) continue;
+            for (const space of node.data.matchAll(/[ \u00a0]/gu)) {
+              range.setStart(node, space.index);
+              range.setEnd(node, space.index + 1);
+              const rect = range.getBoundingClientRect();
+              if (rect.height) place('space', '·', rect, { node, offset: space.index });
+            }
           }
         }
-        for (const tab of paragraph.querySelectorAll<HTMLElement>('[data-word-tab]')) {
+        if (includes('tab')) for (const tab of paragraph.querySelectorAll<HTMLElement>('[data-word-tab]')) {
           place('tab', '→', tab.getBoundingClientRect(), { node: tab, offset: 0 });
         }
-        for (const soft of paragraph.querySelectorAll<HTMLElement>('[data-word-soft-break]')) {
+        if (includes('soft')) for (const soft of paragraph.querySelectorAll<HTMLElement>('[data-word-soft-break]')) {
           const rect = [...soft.getClientRects()].find(box => box.height);
           if (rect) place('soft', '↵', rect, { node: soft, offset: 0 });
         }
-        if (!paragraph.hasAttribute('data-word-continues')) {
+        if (includes('paragraph') && !paragraph.hasAttribute('data-word-continues')) {
           const end = wordTextPoint(paragraph, wordFragmentEnd(paragraph));
           range.setStart(end.node, end.offset);
           range.collapse(true);
