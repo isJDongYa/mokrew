@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxTextLinks } from './textHyperlinks.js';
 import { validateParagraphs, replaceTextBodyParagraphs, createTextBody } from '../presentation/editorXmlSupport.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
@@ -30,6 +31,7 @@ export function planWholeText(ast, slide, input, entries) {
     runs: paragraph.runs.map(run => ({
       ...run,
       ...(run.hyperlink != null ? { hyperlink: linkFor(run.hyperlink) } : {}),
+      ...(run.hyperlink?.kind === 'internal' && run.action == null ? { action: 'ppaction://hlinksldjump' } : {}),
       ...(run.textPaint?.kind === 'image' ? { textPaint: imageFor(run.textPaint) } : {}),
     })),
   }));
@@ -50,6 +52,26 @@ export function planWholeText(ast, slide, input, entries) {
 }
 
 export function replaceDrawingText(ast, slide, command, entries) {
+  if (command.paragraphSlice) {
+    const { start, end, expectedCount, number } = command.paragraphSlice;
+    if (command.paragraphs !== undefined || ![start, end, expectedCount].every(Number.isSafeInteger)
+      || start < 0 || end <= start || end > expectedCount) throw new RangeError('Invalid PPTX paragraph slice');
+    // Keep the original syntax of each retained paragraph, including local
+    // list overrides, soft breaks, run formatting and link relationships.
+    return editPptxAstTextRange(ast, command, entries, (body, profile) => {
+      const named = (node, name) => node.kind === 'element' && node.name.localName === name && node.name.namespaceUri === profile.drawingml;
+      const paragraphs = body.children.filter(n => named(n, 'p'));
+      if (paragraphs.length !== expectedCount) throw new Error('PPTX paragraph count changed');
+      if (number !== undefined) {
+        const properties = paragraphs[start].children.find(n => named(n, 'pPr'));
+        const marker = properties?.children.find(n => named(n, 'buAutoNum'));
+        if (!marker || !Number.isSafeInteger(number) || number < 1 || number > 32767) throw new Error('Cannot preserve automatic list numbering');
+        setOoxmlAttribute(marker, ooxmlName('', 'startAt', ''), String(number));
+      }
+      const keep = new Set(paragraphs.slice(start, end));
+      body.children = body.children.filter(n => !named(n, 'p') || keep.has(n));
+    });
+  }
   const { pending, paragraphs } = planWholeText(ast, slide, command.paragraphs, entries);
   const edit = editPptxAstTextRange(pending, command, entries, (body, profile) =>
     replaceTextBodyParagraphs(body, paragraphs, profile));

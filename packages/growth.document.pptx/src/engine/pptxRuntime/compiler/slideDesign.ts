@@ -334,6 +334,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     const from = command.all === true ? null : pptxTypefaceKey(validatedName(command.from));
     const destination = validatedName(command.to);
     for (const part of previous.keys()) {
+      if (command.partPaths && !command.partPaths.includes(part)) continue;
       if (!pptxTypefacePart(part, ooxmlContentTypeForPart(packageModel.contentTypes, part))) continue;
       const document = load(part);
       const parent = root(document);

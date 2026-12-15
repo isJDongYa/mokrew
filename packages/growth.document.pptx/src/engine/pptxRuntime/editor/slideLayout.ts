@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { matchPptxSlot } from '../ast/placeholder.js';
 import { pptxAuthoredElementsForLayout } from '../ast/slideLayout.js';
 import { addPptxAstSlide } from '../ast/slideLifecycle.js';
 import { createPptxSlidePlaceholderMarkup } from '../ast/drawingCreation.js';
@@ -22,16 +23,24 @@ export function addPptxAstLayoutSlide(ast, command, sourceEntries) {
 
 function addMissingLayoutPlaceholders(result, slideId, layout, sourceEntries) {
   const slide = result.ast.presentation.slides.find(item => item.id === slideId);
-  const assigned = new Set((slide.directElements ?? slide.elements).flatMap(shape =>
-    shape.placeholder ? [shape.placeholder.index ?? 0] : []));
+  const assigned = new Set();
+  const match = placeholder => {
+    const found = matchPptxSlot(placeholder, layout?.elements ?? [], shape => shape.placeholder, 'layout');
+    if (found.ambiguous.length) throw new Error('Ambiguous PPTX layout placeholder: ' + found.ambiguous.map(shape => shape.id).join(', '));
+    return found.shape;
+  };
+  for (const shape of slide.directElements ?? slide.elements) {
+    if (shape.placeholder && shape.placeholder.index !== 0xffffffff) assigned.add(match(shape.placeholder));
+  }
   const slots = layout?.elements.filter(shape => shape.type === 'shape' && !shape.hidden && shape.placeholder
-    && shape.placeholder.index !== 0xffffffff && !assigned.has(shape.placeholder.index ?? 0)
+    && shape.placeholder.index !== 0xffffffff && !assigned.has(shape)
     && !templateOnlyPlaceholders.has(shape.placeholder.type)) ?? [];
   if (!slots.length) return result;
   let next = result.ast;
   const changedNodeIds = [...result.changedNodeIds];
   const structuralChanges = [...result.structuralChanges];
   for (const slot of slots) {
+    match(slot.placeholder);
     const created = addPptxAstDrawing(next, { slideId, name: slot.name, placeholder: slot.placeholder },
       sourceEntries, createPptxSlidePlaceholderMarkup);
     next = created.ast;
@@ -137,7 +146,7 @@ function projectSlidePaint(shapes, slideId, dirtyFields, theme) {
   return Object.freeze(shapes.map(shape => {
     const fields = dirtyFields[`pptx:shape:${slideId}:${shape.id}`] ?? [];
     const next = { ...shape };
-    for (const key of ['fill', 'line', 'effects', 'appearance3d']) {
+    for (const key of ['fill', 'line', 'effects', 'appearance3d', 'chartAppearance']) {
       if (!fields.includes(key) && shape[key]) next[key] = projectPptxSchemeColors(shape[key], theme);
     }
     if (shape.children) next.children = projectSlidePaint(shape.children, slideId, dirtyFields, theme);

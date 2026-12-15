@@ -56,6 +56,7 @@ export async function checkPptxImportSlidesDesktop(context) {
       'open a gallery of actual source slide thumbnails');
     assert.equal(await evaluate(ui(insert) + '.disabled'), true);
     assert.match(await evaluate(ui(card(1)) + '.getAttribute("aria-label")'), /第 1 页/u);
+    assert.match(await evaluate(ui(card(1) + ' [data-import-layout]') + '.textContent'), /→/u);
   }
 
   async function chooseSlides(theme, selectedPages = []) {

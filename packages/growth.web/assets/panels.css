@@ -1610,9 +1610,9 @@
 .office-master-stage { display: flex; justify-content: center; inline-size: 100%; padding: 16px; min-inline-size: 0 }
 .office-master-paper { inline-size: min(100%, 1100px); margin: 0; align-self: start }
 .office-master-paper[data-master-canvas="notes"], .office-master-paper[data-master-canvas="handout"] { inline-size: min(100%, 620px) }
-.office-handout-master-layout { position: absolute; inset: 14% 12% 16%; display: grid; gap: 8px; align-content: start; pointer-events: none }
+.office-handout-master-layout { position: absolute; inset: 14% 12% 16%; display: grid; gap: 8px; place-items: center; container-type: size; pointer-events: none }
 .office-handout-master-layout[data-handout-count="3"] { inset-inline-end: 44% }
-.office-handout-master-layout > .slide-surface { margin: 0; inline-size: 100% }
+.office-handout-master-layout > .slide-surface { margin: 0; inline-size: min(100%, calc((100cqh - var(--slot-gaps)) * var(--slot-aspect))) }
 .office-slide-print-preview .panel-toolbar { flex-wrap: wrap }
 .office-slide-print-preview .panel-toolbar input[type="text"] { inline-size: 94px }
 .office-slide-print-checkbox { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap }
@@ -1643,6 +1643,7 @@
   inline-size: min(340px, calc(100vw - 16px)); display: grid; gap: 10px; padding: 12px;
   white-space: normal; overflow-wrap: anywhere;
 }
+.office-slide-embedded-panel :is(select, input) { min-width: 0; width: 100%; padding: 6px; box-sizing: border-box }
 .office-slide-embedded-panel p { line-height: 1.45; color: var(--muted) }
 .office-slide-embedded-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px }
 .office-slide-diagram-node-hit {

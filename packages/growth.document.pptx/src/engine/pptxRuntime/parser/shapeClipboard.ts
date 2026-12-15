@@ -12,7 +12,21 @@ export const pptxShapeClipboardLimits = Object.freeze({
 });
 export const pptxShapeClipboardManifestPath = 'echoink/shape-clipboard.json';
 
-export function decodePptxShapeClipboard(dataBase64) {
+export function decodePptxShapeClipboard(dataBase64, native) {
+  if (native) {
+    const { manifest, source, relationships, assets } = native;
+    if (manifest.version !== 1) throw new Error('Unsupported PPTX drawing snapshot');
+    const fragment = new Map();
+    const contentTypes = { overrides: {}, overrideKeys: new Map(), defaults: {} };
+    const relationshipSets = [{ sourcePart: manifest.slidePart, relationships }];
+    for (const asset of assets) {
+      contentTypes.overrides['/' + asset.part] = asset.mimeType;
+      relationshipSets.push({ sourcePart: asset.part, relationships: asset.relationships });
+      fragment.set(asset.part, Buffer.from(asset.dataBase64, 'base64'));
+    }
+    // ID and namespace remapping writes into a private tree on every paste.
+    return { fragment, manifest, sourceModel: { relationshipSets, contentTypes }, source: structuredClone(source) };
+  }
   const { maxArchiveBytes, maxContentBytes, maxParts } = pptxShapeClipboardLimits;
   if (typeof dataBase64 !== 'string' || !dataBase64.length || dataBase64.length > Math.ceil(maxArchiveBytes / 3) * 4) {
     throw new TypeError('PPTX object paste requires a clipboard fragment');

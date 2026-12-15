@@ -1,3 +1,4 @@
+import { assertPptxUnicode, textBoundaries } from './textBoundaries.js';
 import { pptxLiteralPattern } from '../presentation/search.js';
 
 type Run = { text: string; break?: boolean; fieldId?: string; fieldType?: string; math?: unknown };
@@ -6,6 +7,7 @@ type TextMatch = Readonly<{ paragraph: number; offset: number; length: number }>
 
 export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | undefined, search: string,
   replacement: string, matchCase: boolean, limit: number, match?: TextMatch) {
+  assertPptxUnicode(replacement);
   const pattern = pptxLiteralPattern(search, matchCase);
   let count = 0;
   let changed = false;
@@ -13,6 +15,7 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
     if (count >= limit || match && paragraphIndex !== match.paragraph) return paragraph;
     const runs = paragraph.runs;
     const updated = [...runs];
+    let bounds: ReturnType<typeof textBoundaries> | undefined;
     const isProtected = (run: Run) => run.math || run.break || run.fieldId !== undefined || run.fieldType !== undefined;
     let paragraphOffset = 0;
     for (let start = 0; start < runs.length && count < limit;) {
@@ -30,6 +33,9 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
       const hits: { index: number; length: number }[] = [];
       for (const hit of plain.matchAll(pattern)) {
         if (match && (paragraphOffset + hit.index !== match.offset || hit[0].length !== match.length)) continue;
+        bounds ??= textBoundaries(paragraph.text);
+        const from = paragraphOffset + hit.index;
+        if (!bounds.valid(from, from + hit[0].length)) continue;
         hits.push({ index: hit.index, length: hit[0].length });
         if (++count >= limit) break;
       }

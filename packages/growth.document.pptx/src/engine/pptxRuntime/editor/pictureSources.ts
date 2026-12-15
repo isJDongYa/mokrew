@@ -15,6 +15,17 @@ import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShap
 
 export function editPptxAstPictureSources(ast, command, sourceEntries) {
   if (!['presentation.addImage', 'presentation.replaceImage'].includes(command.kind)) return undefined;
+  if (command.imageResourceId !== undefined) {
+    const path = command.imageResourceId;
+    const mimeType = ast.resourceMimeTypes[path];
+    if (command.dataBase64 !== undefined || command.svgBase64 !== undefined || typeof path !== 'string' ||
+        !ast.resourcePaths.includes(path) || !Object.hasOwn(IMAGE_FORMATS, mimeType)) {
+      throw new Error('当前快照没有可用的内嵌图像资源。');
+    }
+    const bytes = readPptxResourceBytes(ast, sourceEntries, path);
+    if (!bytes) throw new Error('当前快照缺少图像内容。');
+    command = { ...command, mimeType, dataBase64: Buffer.from(bytes).toString('base64') };
+  }
   return stagePictureSources(ast, command, sourceEntries);
 }
 
@@ -123,6 +134,11 @@ function validateReplacement(picture, command, ast, entries) {
 function prepareSources(ast, id, asset, command) {
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
   const usedParts = new Set([...ast.source.parts.map(part => part.partPath), ...Object.keys(ast.pictureAssets ?? {})]);
+  // Missing targets are reserved too. A new image must not silently repair an
+  // unrelated drawing that happened to reference the same absent path.
+  for (const set of ast.source.relationshipSets) for (const link of set.relationships) {
+    if (link.targetMode === 'Internal') usedParts.add(link.resolvedTarget.split(/[?#]/u, 1)[0]);
+  }
   // A duplicated slide can already own picture relationships staged on the
   // source slide. Reserve both original and staged IDs across the presentation.
   const usedIds = new Set(ast.source.relationshipSets.flatMap(set => set.relationships.map(relation => relation.id)));
@@ -173,4 +189,42 @@ function replacePicture(elements, picture) {
     return children === item.children ? item : Object.freeze({ ...item, children });
   });
   return next.every((item, index) => item === elements[index]) ? elements : Object.freeze(next);
+}
+
+// Fit adds transparent margins and fill crops, both in source coordinates.
+// Unit focus coordinates describe the source point to center where possible.
+export function pictureReplacementEdits(ast, { slideId, shapeId, replacementMode, focalPoint }) {
+  if (!['retain','fit','fill'].includes(replacementMode)) throw new Error('未知的图片替换方式。');
+  if (focalPoint !== undefined && (replacementMode !== 'fill' || !focalPoint ||
+      ![focalPoint.x, focalPoint.y].every(v => Number.isFinite(v) && v >= 0 && v <= 1))) {
+    throw new Error('填充图片焦点应是 0 至 1 之间的源图坐标。');
+  }
+  if (replacementMode === 'retain') return [];
+  const slide = ast.presentation.slides.find(slide => slide.id === slideId);
+  const image = findDrawing(slide.elements, shapeId);
+  const { bounds, naturalSize } = image;
+  if (!naturalSize || ![bounds.width,bounds.height,naturalSize.width,naturalSize.height].every(v=>Number.isFinite(v) && v>0)) {
+    throw new Error('无法确定替换图像的原始比例。');
+  }
+  const ref = { slideId, shapeId };
+  const edits = [];
+  if (image.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
+  const crop = { left:0, top:0, right:0, bottom:0 };
+  const aspect = (bounds.width / bounds.height) / (naturalSize.width / naturalSize.height);
+  if (replacementMode === 'fit') {
+    // Keep the native frame, rotation pivot, links and noChangeAspect lock.
+    const margin = Math.round((1 - Math.max(aspect,1/aspect))*50000)/1000;
+    if (aspect < 1) crop.top = crop.bottom = margin;
+    else crop.left = crop.right = margin;
+  } else {
+    const visible = Math.min(aspect,1/aspect);
+    const axis = aspect < 1 ? 'x' : 'y';
+    const offset = Math.min(1 - visible, Math.max(0,(focalPoint?.[axis] ?? .5) - visible / 2));
+    const leading = Math.round(offset * 100000);
+    const trailing = Math.round((1-visible)*100000) - leading;
+    crop[axis === 'x' ? 'left' : 'top'] = leading/1000;
+    crop[axis === 'x' ? 'right' : 'bottom'] = trailing/1000;
+  }
+  edits.push({kind:'presentation.setImageCrop', ...ref, crop});
+  return edits;
 }

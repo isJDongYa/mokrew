@@ -30,6 +30,8 @@ export async function checkPptxOverlayBoundaryDesktop(context) {
   const visible = selector => evaluate(`Boolean(${ui(selector)}?.getClientRects().length)`);
   const focus = (selector, label) => until(() => evaluate(`document.activeElement === ${ui(selector)}`), label).catch(async cause => {
     const actual = await evaluate(`({
+      active: document.activeElement?.outerHTML.slice(0,200),
+      tab: document.querySelector('.document-ribbon:not([hidden]) [role="tab"][aria-selected=true]')?.ariaLabel,
       role: document.activeElement?.tagName, label: document.activeElement?.getAttribute('aria-label'),
       target: ${ui(selector)}?.getAttribute('aria-label'),
     })`);
@@ -112,8 +114,12 @@ export async function checkPptxOverlayBoundaryDesktop(context) {
   assert.deepEqual((await deck()).slides[0].transition, initial.slides[0].transition);
 
   await tab('插入');
+  let returnTarget;
   const browse = async () => {
-    await mouseClick(control('图片'));
+    const compact = await evaluate(`${ui(control('图片'))}.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`);
+    returnTarget = compact ? control('媒体') + '.office-group-trigger' : control('图片');
+    if (compact) await mouseClick(returnTarget);
+    await mouseClick(compact ? '.office-group-popup ' + button('图片') : control('图片'));
     await until(() => visible(picker), 'open the workbench file dialog at the workspace');
     await evaluate(`(() => { const field = ${pickerAddress}; field.value = ${JSON.stringify(project)}; field.form.requestSubmit() })()`);
     await waitForFolder(project);
@@ -127,7 +133,7 @@ export async function checkPptxOverlayBoundaryDesktop(context) {
   await mouseClick(pickRow(image));
   await mouseClick(picker + ' ' + button('取消'));
   await closed(picker, 'cancel the selected picture before import');
-  await focus(control('图片'), 'return to the picture command after cancelling its dialog');
+  await focus(returnTarget, 'return to the picture command after cancelling its dialog');
   await unchanged(starting);
   assert.equal(await imageModel(), undefined);
 
@@ -139,12 +145,15 @@ export async function checkPptxOverlayBoundaryDesktop(context) {
   assert.equal((await state()).cursor, starting.cursor + 1);
   assert.equal((await deck()).slides[1].elements.length, initial.slides[1].elements.length);
   await until(() => complete(imageView(paper(1), inserted.id)), 'paint the selected image on the authoring canvas');
-  await focus(control('图片'), 'after insertion return to the live picture command');
+  const insertedControl = control('图片');
+  const grouped = await evaluate(`${ui(insertedControl)}?.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`);
+  await focus(grouped ? control('图片') + '.office-group-trigger' : insertedControl, 'after insertion return to the live picture command');
   await history('撤销');
   await until(async () => !await imageModel(), 'undo the single picture insertion');
   await history('重做');
   await until(async () => (await imageModel())?.id === inserted.id, 'redo the same native image identity');
 
+  await until(() => complete(imageView(paper(1), inserted.id)), 'finish repainting the restored picture and contextual ribbon');
   await tab('放映');
   const setup = control('设置放映');
   const beforeRange = await state();

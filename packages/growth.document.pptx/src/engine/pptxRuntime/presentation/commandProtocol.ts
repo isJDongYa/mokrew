@@ -23,7 +23,7 @@ const groups: Readonly<Record<string, readonly string[]>> = {
     'moveSection', 'replaceText', 'setCustomProperty', 'setPrintProperties', 'setShowProperties', 'setSlideSize',
     'setViewProperties', 'updateCustomShow', 'updateSection'],
   'resource': ['addAttachment', 'addAudio', 'addImage', 'addMediaCaption', 'addVideo', 'processPictures',
-    'replaceAudio', 'replaceImage', 'replaceVideo', 'restoreImageSize', 'setImageCrop', 'setImageFillMode',
+    'replaceAudio', 'replaceImage', 'replaceVideo', 'restoreImageSize', 'setEmbeddedWorkbookCells', 'setImageCrop', 'setImageFillMode',
     'setImageLuminance', 'setImageTransparency', 'setImageTransparentColor', 'setMediaBookmarks',
     'setMediaPlayback', 'setMediaPoster', 'setMediaTrim', 'setSlideTransitionSound', 'setSvgPaint'],
   'shape': ['addConnector', 'addInk', 'addShape', 'addTextShape', 'alignShapes', 'deleteShape',

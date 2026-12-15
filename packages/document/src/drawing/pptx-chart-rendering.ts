@@ -1,5 +1,5 @@
-import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
+import { numeric, object, records, solidColor, stringValue } from './chart-values.js';
+import type { Fields } from './chart-values.js';
 import { addChartSeriesRegion, chartBoxIntersection, chartBoxUnion, chartManualPosition, chartTextAtLayout, chartTextBox } from './slide-chart-scene.js';
 import type { ChartBox, ChartElement, ChartRegion, ChartScene } from './slide-chart-scene.js';
 
@@ -143,7 +143,8 @@ export function paintPptxChart(
       return '#' + [0, 2, 4].map(at => Math.round(parseInt(base.slice(at, at + 2), 16) * (1 - amount)
         + 255 * amount).toString(16).padStart(2, '0')).join('');
     }
-    const explicit = solidColor(models.find(s => s.index === series[index]!.index)?.fillColor);
+    const model = models.find(s => s.index === series[index]!.index);
+    const explicit = solidColor(model?.fillColor ?? model?.fillPaint);
     if (explicit) return explicit;
     return palette.length ? palette[source % palette.length]!
       : solidColor(theme['accent' + (source % colors.length + 1)]) || colors[source % colors.length]!;
@@ -217,7 +218,10 @@ export function paintPptxChart(
       const zero = mapY(logarithmic ? min : Math.max(0,min));
       const x = mapX(index) + (linePlot ? 0 : (i - (series.length-1)/2) * barWidth);
       const pointIndex = Array.isArray(dominant?.indices) ? dominant.indices[index] ?? index : index;
-      context.fillStyle = solidColor(object(dominant?.pointColors)[pointIndex]) || fill(i,zero,y);
+      const override = object(dominant?.pointColors)[pointIndex] ?? object(dominant?.pointPaints)[pointIndex];
+      const paint = object(override ?? dominant?.fillPaint);
+      context.globalAlpha = 1 - Math.max(0,Math.min(100,numeric(paint.transparency))) / 100;
+      context.fillStyle = solidColor(override) || fill(i,zero,y);
       let region: ChartBox;
       if (linePlot) {
         const marker = object(dominant?.marker);
@@ -228,6 +232,7 @@ export function paintPptxChart(
         region = { x: x - barWidth / 2, y: Math.min(y, zero), width: barWidth, height: Math.abs(zero - y) };
         context.fillRect(region.x, region.y, region.width, region.height);
       }
+      context.globalAlpha = 1;
       if (scene) {
         const box = chartBoxIntersection(region, plot);
         if (box) {

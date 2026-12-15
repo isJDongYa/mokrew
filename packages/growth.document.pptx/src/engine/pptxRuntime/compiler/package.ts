@@ -1,8 +1,10 @@
-import { writeOoxmlArchive, writeOoxmlArchiveReusingParts } from '@mokrew/document/opc/opc/package';
+import { readOoxmlArchive, writeOoxmlArchive, writeOoxmlArchiveReusingParts } from '@mokrew/document/opc/opc/package';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { discoverOoxmlDigitalSignatureParts } from '@mokrew/document/opc/ooxml/packageModel';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
+import { writeDeliveryCopy } from './deliveryCopy.js';
+import { restorePptxOpaqueMarkup } from './opaqueMarkup.js';
 import { materializePptxPresentationAst } from './presentationMaterializer.js';
 
 type Parts = ReadonlyMap<string, Uint8Array>;
@@ -35,9 +37,29 @@ function assessSignatures(original: Parts, source: Parts, compiled: Parts, ast: 
   return 'preserved';
 }
 
+// Validate the actual writer output against the exact parts whose declarations,
+// references and signatures were checked above. Never publish a reparsed AST.
+function verifyPptxArchive(bytes: Uint8Array, expected: Parts) {
+  let written: Parts;
+  try {
+    written = readOoxmlArchive(bytes);
+  } catch (cause) {
+    throw new Error('PPTX 输出归档校验失败。', { cause });
+  }
+  if (written.size !== expected.size) throw new Error('PPTX 输出归档部件数量与编译结果不符。');
+  for (const [path, payload] of expected) {
+    const actual = written.get(path);
+    if (!actual || Buffer.compare(actual, payload) !== 0) {
+      throw new Error('PPTX 输出归档与已校验部件不符 ' + path);
+    }
+  }
+}
+
 export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, originalEntries: Parts = sourceEntries,
   options: { readonly incrementalFrom?: Uint8Array } = {}) {
   const entries = materializePptxPresentationAst(ast, sourceEntries) as Map<string, Uint8Array>;
+  restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup);
+  if (ast.deliveryCopy) writeDeliveryCopy(entries, ast.deliveryCopy);
   const validated = validatePptxPackageForSave(entries);
   if (validated.conformance !== ast.presentation.conformance) {
     throw new Error('Compiled PPTX conformance differs from the presentation AST');
@@ -46,6 +68,7 @@ export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, original
   const signatureState = assessSignatures(originalEntries, sourceEntries, entries, ast, changes);
   const archive = options.incrementalFrom ? writeOoxmlArchiveReusingParts(entries, options.incrementalFrom)
     : { bytes: writeOoxmlArchive(entries), reusedParts: [] };
+  verifyPptxArchive(archive.bytes, entries);
   return Object.freeze({
     bytes: archive.bytes,
     archiveMode: archive.reusedParts.length ? 'incremental' : 'full',

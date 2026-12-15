@@ -3,7 +3,7 @@ import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { clearTableCell, tableCellMatrix, writePptxMergedCellParagraphs } from '../presentation/editorImagesTables.js';
 import { attribute, elementChildren, firstChild, firstDescendant, removeNode, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
-import { preparePptxTableTrackClone } from '../presentation/tableTracks.js';
+import { preparePptxTableTrackClone, writePptxTableTrackId } from '../presentation/tableTracks.js';
 
 export function writePptxTableGrid(entries, edit) {
   const { slideId, shapeId, table, gridChange, mergedText, promotions, clearedCells, mergeChanged, frameHeight } = edit;
@@ -20,8 +20,14 @@ export function writePptxTableGrid(entries, edit) {
   if (rows.length !== table.rows.length || columns.length !== table.columns.length) {
     throw new Error(`PPTX table grid does not match its AST: ${shapeId}`);
   }
-  for (const [index, row] of rows.entries()) writeSize(row, 'h', table.rows[index].height);
-  for (const [index, column] of columns.entries()) writeSize(column, 'w', table.columns[index].width);
+  for (const [index, row] of rows.entries()) {
+    writeSize(row, 'h', table.rows[index].height);
+    writePptxTableTrackId(row, 'row', table.rows[index].nativeId);
+  }
+  for (const [index, column] of columns.entries()) {
+    writeSize(column, 'w', table.columns[index].width);
+    writePptxTableTrackId(column, 'column', table.columns[index].nativeId);
+  }
 
   if (mergeChanged) {
     const matrix = tableCellMatrix(native);

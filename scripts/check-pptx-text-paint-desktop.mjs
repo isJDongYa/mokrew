@@ -35,8 +35,15 @@ export async function checkPptxTextPaintDesktop(context) {
     await until(() => evaluate('Boolean(' + control + ')'), 'reader slide navigation is present');
     await evaluate(`${control}.value = ${JSON.stringify(String(number))}; ${control}.dispatchEvent(new Event('change', { bubbles: true }))`);
   };
+  const paintCommand = async label => {
+    await until(() => evaluate('Boolean(' + ui(button(label)) + ')'), 'ready character paint button');
+    if (await evaluate(`${ui(button(label))}.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`)) {
+      await hit('open the condensed WordArt controls', '.office-group-trigger[aria-label="艺术字"]');
+      await hit(label, '.office-group-popup button[aria-label="' + label + '"]:not(:disabled)');
+    } else await hit(label, button(label));
+  };
   const form = async (label, values) => {
-    await hit(label, button(label));
+    await paintCommand(label);
     await until(() => evaluate('Boolean(document.querySelector(".form-popover form"))'), label + ' popover');
     await evaluate(`(() => {
       const form = document.querySelector('.form-popover form');
@@ -99,7 +106,7 @@ export async function checkPptxTextPaintDesktop(context) {
   await shot('checklist-pptx-76-pattern-glyphs');
 
   await select(3);
-  await hit('select a local image for picture-filled glyphs', button('文字图片填充'));
+  await paintCommand('文字图片填充');
   const picker = '.path-picker[open]';
   const file = picker + ' .path-picker-row[data-path=' + JSON.stringify(bitmapPath) + ']';
   await until(() => evaluate('Boolean(' + ui(file) + ')'), 'the unified picker lists the real extracted texture');

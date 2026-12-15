@@ -102,11 +102,38 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
   function leaves(node: Element, predicate: (node: Element) => boolean): Element[] {
     return children(node).flatMap(child => group(child) ? leaves(child, predicate) : predicate(child) ? [child] : []);
   }
-  function record(node: Element, fallbackId?: string) {
+  function display(node: Element) {
+    const properties = (parent: Element | undefined, names: string[]) => {
+      if (!parent) return;
+      return Object.freeze(Object.fromEntries(names.flatMap(key => {
+        const value = read(parent, key);
+        return value === undefined ? [] : [[key, value.slice(0, 128)]];
+      })));
+    };
+    const child = (p: Element | undefined, name: string) => children(p, pptxModel3dNamespace, name)[0];
+    const camera = child(node, 'camera'), transform = child(node, 'trans');
+    const xyz = ['x', 'y', 'z'];
+    const viewport = child(node, 'objViewport') ?? child(node, 'winViewport');
+    return Object.freeze({
+      camera: camera && Object.freeze({
+        position: properties(child(camera, 'pos'), xyz), up: properties(child(camera, 'up'), ['dx', 'dy', 'dz']),
+        lookAt: properties(child(camera, 'lookAt'), xyz), perspective: properties(child(camera, 'perspective'), ['fov']),
+        orthographic: properties(child(camera, 'orthographic'), ['zoom']),
+      }),
+      transform: transform && Object.freeze({ rotation: properties(child(transform, 'rot'), ['ax', 'ay', 'az']),
+        units: properties(child(transform, 'meterPerModelUnit'), ['n','d']) }),
+      viewport: viewport && Object.freeze({ kind: viewport.name.localName, ...properties(viewport, ['viewportSz']) }),
+      lighting: Object.freeze(children(node, pptxModel3dNamespace).filter(light => light.name.localName.endsWith('Light'))
+        .slice(0, 32).map(light => Object.freeze({ kind: light.name.localName,
+          color: properties(children(child(light, 'clr'))[0], ['val']), illuminance: properties(child(light, 'illuminance'), ['n', 'd']) }))),
+    });
+  }
+  function record(node: Element, fallbackId?: string, pairedDrawing = false) {
     const model = modelFor(node);
     if (!model) return;
     const primaryDrawingId = shapeId(node, presentationNamespace);
-    output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, ...describePptxModel3d(model, source) }));
+    output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, pairedDrawing,
+      display: display(model), ...describePptxModel3d(model, source) }));
   }
   function visit(node: Element) {
     if (group(node)) {
@@ -121,7 +148,9 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
         const frames = leaves(choice, candidate => Boolean(modelFor(candidate)));
         for (const [index, candidate] of frames.entries()) {
           const id = shapeId(candidate, presentationNamespace);
-          record(candidate, aliases.includes(id) ? id : aliases.length === frames.length ? aliases[index] : undefined);
+          const single = children(node).length === 2 && children(choice).length === 1 && children(choice)[0] === candidate &&
+            children(fallback).length === 1 && children(fallback)[0]?.name.localName === 'pic' && aliases.length === 1 && !!aliases[0] && !!id;
+          record(candidate, aliases.includes(id) ? id : aliases.length === frames.length ? aliases[index] : undefined, single);
         }
         leaves(choice, child => child.name.namespaceUri === mc && child.name.localName === 'AlternateContent').forEach(visit);
       }

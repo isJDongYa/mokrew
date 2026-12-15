@@ -1,3 +1,5 @@
+import { effectivePptxRun } from './textCascade.js';
+import { masterPlaceholderType, matchPptxSlot, type PptxPlaceholder } from './placeholder.js';
 import type { Shape, Slide, Presentation } from './agentView.js';
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -8,21 +10,23 @@ const known = new Set(['shape', 'image', 'table', 'chart', 'group', 'connector',
 // Candidates describe the selected AST node, not permission to write. The
 // service checks mode, revision and modification credentials on every preflight.
 export function objectCapabilities(presentation: Presentation, shape: Shape, options: Fields, unsigned: boolean,
-  cell?: Fields, ancestors: readonly Shape[] = []) {
+  cell?: Fields, ancestors: readonly Shape[] = [], model?: Slide['models3d']) {
+  const drawing = model?.find(item => item.drawingId === shape.id);
   const properties = presentation.package?.properties?.custom;
   const final = properties?.some(p => p.name === '_MarkAsFinal' && p.value === true);
   const signed = !unsigned && !!presentation.package?.specialParts?.signatures?.length;
   const locks = new Set([shape, ...ancestors].flatMap(drawing =>
     Object.entries(fields(drawing.locks)).filter(([, enabled]) => enabled === true).map(([name]) => name)));
   const blocked = signed ? 'signed' : final ? 'marked-final' : locks.has('noSelect') ? 'noSelect' : undefined;
-  const possible = known.has(shape.type);
+  const workbookValues = shape.type === 'embedded-object' && !!fields(shape.embeddedObject).editableWorkbook;
+  const possible = known.has(shape.type) || workbookValues;
   const operations: { command: string; status: string; reason?: string; target?: Fields }[] = [];
   function offer(name: string, reason?: string, target?: Fields) {
     const restriction = blocked || reason;
     operations.push({ command: 'presentation.' + name, status: restriction ? 'blocked' : 'candidate', reason: restriction, target });
   }
   const lock = (name: string) => locks.has(name) ? name : undefined;
-  if (possible) {
+  if (possible && !workbookValues) {
     offer('setShapeTransform', !shape.bounds ? 'missing-bounds' : lock('noMove') && lock('noResize') && lock('noRot') ? 'transform-locked' : undefined);
     offer('setShapeName');
   }
@@ -38,13 +42,16 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
     offer('setImageCrop', lock('noCrop'));
     offer('setPictureEffect', shape.canEditPictureEffects === false ? 'unsupported-effects' : undefined);
   }
+  if (workbookValues) offer('setEmbeddedWorkbookCells', lock('noSelect'));
   if (shape.type === 'audio' || shape.type === 'video') {
     offer('setMediaPlayback');
-    offer('setMediaTrim', shape.externalSource ? 'external-media' : undefined);
+    // Trimming changes timing metadata only. It can be saved without
+    // following the link or claiming that the external file is playable.
+    offer('setMediaTrim');
     offer(shape.type === 'audio' ? 'replaceAudio' : 'replaceVideo');
   }
   if (shape.type === 'diagram') {
-    offer('setDiagramNodeText', !shape.diagram ? 'missing-diagram' : undefined);
+    offer('setDiagramNodeText', !shape.diagram ? 'missing-diagram' : shape.diagram.readOnlyReason);
     offer('insertDiagramNode', shape.diagram?.canInsert ? undefined : 'unsupported-diagram-layout');
   }
   let chart;
@@ -58,9 +65,17 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
     const target = { seriesIndex: series?.index, pointIndex: options.pointIndex };
     const workbook = shape.workbookAst;
     const dataReason = multiple ? 'multiple-plots' : !workbook ? 'no-local-workbook' : workbook.signed ? 'signed-workbook' : undefined;
-    chart = { type: shape.chartType, plot: appearance?.plot, source: fields(shape.sourceWorkbook).kind,
+    const convertible = !!shape.canChangeChartType && !appearance?.hiddenSeries?.length && !reason && !blocked;
+    const family = multiple ? 'combination' : shape.chartType === 'bar' && shape.direction !== 'bar' ? 'column' : shape.chartType;
+    const formats = ['column','bar','line','pie','area','scatter','combination'].map(type => ({
+      type, read:true, desktopPreview:true, create:['column','line','pie'].includes(type),
+      convertFromSelection: convertible && type !== family && ['column','line'].includes(type),
+      nativeDataEdit:type === family && shape.editableData === true && !blocked,
+    }));
+    chart = { family, formats, type: shape.chartType, plot: appearance?.plot, source: fields(shape.sourceWorkbook).kind,
       embeddedWorkbook: !!workbook, seriesIndex: series?.index, seriesPosition: options.seriesIndex ?? 0,
       pointIndex: options.pointIndex, canAddSeries: appearance?.canAddSeries === true };
+    offer('setChartData', multiple ? 'multiple-plots' : shape.editableData !== true ? dataReason ?? 'unsupported-source' : undefined);
     offer('setChartElementFill', reason ?? (appearance?.plot !== 'column' ? 'column-only' : !native ? 'missing-series'
       : options.pointIndex !== undefined && !native.indices.includes(Number(options.pointIndex)) ? 'missing-point' : undefined), target);
     offer('setChartType', reason ?? (!shape.canChangeChartType || appearance?.hiddenSeries?.length ? 'non-convertible' : undefined));
@@ -71,16 +86,20 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
   }
   const linked = !!shape.externalSource;
   return {
-    readable: true, preview: !possible ? 'unverified' : linked ? 'external-dependency' : 'projection',
+    readable: true, preview: drawing || workbookValues ? 'fallback-picture' : !possible ? 'unverified' : linked ? 'external-dependency' : 'projection',
+    ...(drawing ? { model: { drawingId: drawing.primaryDrawingId, geometry: 'preserve-only',
+      placement: drawing.pairedDrawing ? 'paired-frame' : 'preserve-only', imageEdits: 'fallback-only' } } : {}),
+    ...(linked ? { external: { fetched: false, playback: 'unverified',
+      ...(shape.type === 'video' || shape.type === 'audio' ? { trim: 'metadata-only' } : {}) } } : {}),
     editing: !possible ? 'preserve-only' : blocked ? 'blocked' : 'partial',
     reason: !possible ? 'unsupported-object' : blocked, restrictions: [...locks], operations, chart,
     next: signed ? 'remove-signatures-explicitly' : final ? 'resume-editing' : !possible ? 'preserve-original'
-      : linked ? 'check-local-source' : 'preflight-command', requiresPreflight: true,
+      : blocked ? 'inspect-locks' : workbookValues ? 'inspect-workbook-cells' : drawing ? 'inspect-model3d' : linked ? 'check-local-source' : 'preflight-command', requiresPreflight: true,
   };
 }
 
-type Slot = { type: string; index?: number };
-function slot(shape: Shape): Slot | undefined {
+
+function slot(shape: Shape): PptxPlaceholder | undefined {
   if (!shape.placeholder) return;
   const { type, index } = fields(shape.placeholder);
   return { type: strings(type) ?? 'obj', index: Number.isSafeInteger(index) ? Number(index) : undefined };
@@ -96,35 +115,66 @@ export function slideTemplate(presentation: Presentation, slide: Slide, layoutPa
   const current = layout !== undefined && slide.layout?.partPath === path;
   const live = current ? slide.elements.filter(s => slot(s)) : [];
   const definitions = (layout?.effectiveElements ?? layout?.elements ?? []).filter(s => slot(s));
+  const bindings = live.map(liveShape => ({ liveShape, match: matchPptxSlot(slot(liveShape)!, definitions, slot, 'layout') }));
   const slots = definitions.map(shape => {
     const info = slot(shape)!;
-    const same = (s: Shape) => info.index !== undefined && slot(s)?.index === info.index;
-    const matches = live.filter(same);
-    const ambiguous = info.index === undefined || definitions.filter(same).length > 1 || matches.length > 1;
-    const bound = ambiguous ? undefined : matches[0];
-    const compatible = !bound || slot(bound)!.type === info.type || info.type === 'obj';
+    const matches = bindings.filter(item => item.match.shape === shape);
+    const ambiguous = matchPptxSlot(info, definitions, slot, 'layout').ambiguous.length > 0
+      || bindings.some(item => item.match.ambiguous.includes(shape)) || matches.length > 1;
+    const bound = ambiguous ? undefined : matches[0]?.liveShape;
+    const compatible = !bound || masterPlaceholderType(slot(bound)!.type) === masterPlaceholderType(info.type) || info.type === 'obj';
     const status = ambiguous ? 'ambiguous' : !current ? 'template' : !compatible ? 'type-mismatch' : !bound ? 'empty' : 'bound';
-    return { ...info, status, layoutShapeId: shape.id, source: shape.placeholderSources, bounds: shape.bounds,
+    const locks = fields(bound?.locks);
+    const restrictions = [
+      ...(!['bound','template'].includes(status) ? [status] : []),
+      ...(['noSelect', 'noTextEdit', 'noChangeAspect', 'noResize'].filter(key => locks[key] === true)),
+      ...(info.index === undefined ? ['implicit-index'] : []),
+    ];
+    const accepts = info.type === 'obj' ? ['text','image','table','chart','diagram','media']
+      : ['title','ctrTitle','subTitle','body'].includes(info.type) ? ['text']
+      : ({ pic:['image'], tbl:['table'], chart:['chart'], media:['media'], dgm:['diagram'] } as Record<string,string[]>)[info.type] ?? [];
+    return { ...info, status, layoutShapeId: shape.id, source: bound?.placeholderSources ?? shape.placeholderSources,
+      bounds: bound?.bounds ?? shape.bounds, accepts, restrictions,
+      binding: { masterPartPath: layout?.master?.partPath, layoutPartPath: path, layoutShapeId: shape.id,
+        type: info.type, index: info.index ?? 0, explicitIndex: info.index !== undefined },
       shapeId: compatible ? bound?.id : undefined, contentType: compatible ? bound?.type : undefined,
       text: compatible ? bound?.text?.slice(0, 200) : undefined };
   });
   const type = layout?.type;
   const nativeTitle = slots.some(item => ['title', 'ctrTitle'].includes(item.type));
-  const fields = slots.filter(item => !['title', 'ctrTitle', 'subTitle', 'dt', 'ftr', 'sldNum', 'hdr'].includes(item.type));
+  const contentSlots = slots.filter(item => !['title', 'ctrTitle', 'subTitle', 'dt', 'ftr', 'sldNum', 'hdr'].includes(item.type));
   const roles: string[] = [];
   const reasons: string[] = [];
+  const evidence: string[] = [];
+  const section = presentation.sections?.find(item => item.slideIds.includes(slide.id));
+  const sectionStart = section?.slideIds[0] === slide.id;
+  const title = slots.find(item => ['title','ctrTitle'].includes(item.type) && item.status === 'bound');
+  const nativeText = title?.text?.trim();
+  const first = presentation.slides[0]?.id === slide.id;
+  if (current && first) evidence.push('first-slide');
+  if (current && sectionStart) evidence.push('section-start');
+  if (title) evidence.push('title-placeholder');
   if (!layout) reasons.push('missing-layout');
   else {
-    if (type === 'title' || nativeTitle && slots.some(item => item.type === 'subTitle')) roles.push('cover');
-    if (type === 'secHead') roles.push('section');
-    if (fields.length) roles.push('content');
+    if (type === 'title' || nativeTitle && slots.some(item => item.type === 'subTitle')
+      || current && first && title && !contentSlots.length && !sectionStart) roles.push('cover');
+    if (type === 'secHead' || current && sectionStart && title && !contentSlots.length) roles.push('section');
+    if (nativeText && /^(?:目录|议程|目次|agenda|(?:table of )?contents|outline)$/iu.test(nativeText)) {
+      roles.push('agenda');
+      evidence.push('agenda-title');
+    }
+    if (current && !title && slide.elements.some(shape => !shape.placeholder && shape.text?.trim())) {
+      reasons.push('unclassified-freeform-text');
+    }
+    if (contentSlots.length) roles.push('content');
     if (type === 'blank' && !slots.length && (!current || !slide.elements.length)) roles.push('blank');
     if (type === 'blank' && current && slide.elements.length) reasons.push('freeform-content');
     if (slots.some(item => item.status === 'ambiguous')) reasons.push('ambiguous-placeholders');
     if (!roles.length) reasons.push('insufficient-evidence');
   }
   return { masterPartPath: layout?.master?.partPath, layoutPartPath: path, nativeType: type,
-    name: layout?.name, current, roles, reasons, slots };
+    name: layout?.name, current, roles, reasons, slots, evidence,
+    ...(current && section ? { section: { id:section.id, start:sectionStart } } : {}) };
 }
 
 function runStyle(value: unknown, fonts: Fields) {
@@ -144,7 +194,15 @@ function runStyle(value: unknown, fonts: Fields) {
 // not evidence that a typeface is missing from the user's computer.
 export function inspectTextStyles(presentation: Presentation, selected: number | undefined, offset: number, limit: number) {
   const counts = { slide: 0, table: 0, layout: 0, master: 0 };
-  const frequencies = { fonts: new Map<string, number>(), sizes: new Map<string, number>(), colors: new Map<string, number>() };
+  const buckets = () => ({ fonts: new Map<string, number>(), sizes: new Map<string, number>(), colors: new Map<string, number>() });
+  const frequencies = buckets();
+  const breakdown = Object.fromEntries(Object.keys(counts).map(owner => [owner,
+    { direct:buckets(), effective:buckets(), theme:new Map<string, number>() }]));
+  const add = (bucket:ReturnType<typeof buckets>, style:ReturnType<typeof runStyle>, direct = false) => {
+    count(bucket.fonts, direct ? style.themeFont ?? style.fontFamily : style.fontFamily);
+    count(bucket.sizes, style.fontSize === undefined ? undefined : String(style.fontSize));
+    count(bucket.colors, style.color);
+  };
   const count = (map: Map<string, number>, value: string | undefined) => { if (value) map.set(value, (map.get(value) ?? 0) + 1) };
   const top = (map: Map<string, number>) => ({ distinct: map.size, mostUsed: [...map.entries()]
     .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0)).slice(0, 20)
@@ -164,16 +222,21 @@ export function inspectTextStyles(presentation: Presentation, selected: number |
             if (!element.text) continue;
             const kind = owner === 'slide' && cellId ? 'table' : owner;
             counts[kind]++;
-            const style = runStyle(element, fonts);
-            count(frequencies.fonts, style.fontFamily);
-            count(frequencies.sizes, style.fontSize === undefined ? undefined : String(style.fontSize));
-            count(frequencies.colors, style.color);
-            if (!style.fontFamily) unresolvedFonts++;
-            if (style.themeFont) themeReferences++;
-            if (total++ < offset || items.length >= limit) continue;
+            const cascade = effectivePptxRun(block, element, fonts);
+            const style = runStyle(cascade.values, fonts);
             const direct = original?.runs?.[run];
+            const bucket = breakdown[kind]!;
+            add(frequencies, style);
+            add(bucket.effective, style);
+            if (direct?.text === element.text) add(bucket.direct, runStyle(direct,fonts), true);
+            if (!style.fontFamily) unresolvedFonts++;
+            if (style.themeFont) {
+              themeReferences++;
+              count(bucket.theme,style.themeFont);
+            }
+            if (total++ < offset || items.length >= limit) continue;
             items.push({ ...target, owner: kind, cellId, paragraph, run, text: element.text.slice(0, 96),
-              effective: style, ...(direct?.text === element.text ? { direct: runStyle(direct, fonts) } : {}) });
+              effective: style, sources: cascade.sources, ...(direct?.text === element.text ? { direct: runStyle(direct, fonts) } : {}) });
           }
         }
       }
@@ -194,7 +257,13 @@ export function inspectTextStyles(presentation: Presentation, selected: number |
     for (const layout of presentation.layouts) visit('layout', { layoutPartPath: layout.partPath, masterPartPath: layout.master?.partPath },
       layout.effectiveElements ?? layout.elements, layout.elements, fields(layout.theme?.fonts));
   }
-  return { counts, themeReferences, unresolvedFonts, fontSizeUnit: 'pt', measure: 'nonempty-runs',
+  const report = (bucket:ReturnType<typeof buckets>) => ({
+    fonts:top(bucket.fonts), sizes:top(bucket.sizes), colors:top(bucket.colors),
+  });
+  const byOwner = Object.fromEntries(Object.entries(breakdown).map(([owner,bucket])=>[owner,{
+    direct:report(bucket.direct), effective:report(bucket.effective), themeFonts:top(bucket.theme),
+  }]));
+  return { counts, byOwner, themeReferences, unresolvedFonts, fontSizeUnit: 'pt', measure: 'nonempty-runs',
     fonts: top(frequencies.fonts), sizes: top(frequencies.sizes), colors: top(frequencies.colors),
     excludes: ['speaker-notes', 'chart-labels', 'rendered-glyph-fallback'],
     runs: { total, offset, items, ...(offset + items.length < total ? { nextOffset: offset + items.length } : {}) } };

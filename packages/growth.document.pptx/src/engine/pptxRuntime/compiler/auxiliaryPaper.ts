@@ -6,7 +6,7 @@ import {
 import type { PptxAuxiliaryPaperEdit, PptxPaperBounds } from '../ast/auxiliaryPaper.js';
 import { scalePaperCoordinate } from '../ast/auxiliaryPaper.js';
 import { parsePptxCoordinate } from '../presentation/coordinates.js';
-import { elementChildren, firstChildInNamespace, insertBeforeNamedChildren, requiredShape, root } from '../presentation/editorXmlSupport.js';
+import { directShapeIdentity, elementChildren, firstChildInNamespace, insertBeforeNamedChildren, requiredShape, root } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage } from '../presentation/package.js';
 
 type Profile = ReturnType<typeof inspectPptxPackage>['profile'];
@@ -143,4 +143,41 @@ function drawingElement(name: string, profile: Profile) {
 
 function setValue(node: ReturnType<typeof root>, field: string, value: string | number): void {
   setOoxmlAttribute(node, ooxmlName('', field, ''), String(value));
+}
+
+type FramePlane = { partPath: string; elements: readonly { id: string; bounds?: PptxPaperBounds; transformExplicit?: boolean }[] };
+
+// Use final AST frames, never replay a resize against edited XML. A later edit,
+// a second resize or an inherited placeholder must not apply the ratio twice.
+export function writePptxSlideFrames(entries: Map<string,Uint8Array>,
+  deck: { masters: readonly FramePlane[]; layouts: readonly FramePlane[]; slides: readonly FramePlane[] }) {
+  const { profile } = inspectPptxPackage(entries);
+  const { presentationml:pml, drawingml:dml } = profile;
+  for (const plane of [...deck.masters,...deck.layouts,...deck.slides]) {
+    const frames = new Map(plane.elements.filter(e => e.transformExplicit && e.bounds).map(e => [e.id,e.bounds!]));
+    if (!frames.size) continue;
+    const document = parseOoxmlXml(readArchiveText(entries,plane.partPath),plane.partPath);
+    const tree = firstChildInNamespace(firstChildInNamespace(root(document),'cSld',pml),'spTree',pml);
+    let changed = false;
+    for (const shape of paperDrawings(tree,pml)) {
+      const ident = directShapeIdentity(shape);
+      const id = ident && getOoxmlAttribute(ident,'','id');
+      const frame = id && frames.get(id);
+      if (!frame) continue;
+      const local = shape.name.localName;
+      const transform = local === 'graphicFrame' ? firstChildInNamespace(shape,'xfrm',pml)
+        : firstChildInNamespace(firstChildInNamespace(shape,local === 'grpSp' ? 'grpSpPr' : 'spPr',pml),'xfrm',dml);
+      if (!transform) continue;
+      for (const [name,fields] of [['off',{x:frame.x,y:frame.y}],['ext',{cx:frame.width,cy:frame.height}]] as const) {
+        const node = firstChildInNamespace(transform,name,dml);
+        if (!node) continue;
+        for (const [key,value] of Object.entries(fields)) {
+          if (parsePptxCoordinate(getOoxmlAttribute(node,'',key)) === value) continue;
+          setValue(node,key,value);
+          changed = true;
+        }
+      }
+    }
+    if (changed) writeArchiveText(entries,plane.partPath,serializeOoxmlXml(document));
+  }
 }

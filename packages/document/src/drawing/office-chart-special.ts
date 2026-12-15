@@ -1,4 +1,4 @@
-import { object, records, stringValue } from './office-ribbon.js';
+import { object, records, stringValue } from './chart-values.js';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 

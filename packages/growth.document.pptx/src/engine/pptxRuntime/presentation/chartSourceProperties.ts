@@ -62,11 +62,11 @@ export function readPptxTransitionalChartProperties(entries: Entries, pkg: Packa
   });
   const declaration = child(child(root, 'printSettings'), 'legacyDrawingHF');
   const id = declaration && getOoxmlAttribute(declaration, OOXML_NAMESPACE.relationshipAttributes, 'id');
-  const relationship = (pptxRelationshipsFor(pkg, part) as Relationship[]).find(item =>
+  const relationship = (pptxRelationshipsFor(pkg, part) as readonly Relationship[]).find(item =>
     item.id === id && item.type === OOXML_NAMESPACE.relationshipAttributes + '/vmlDrawing');
   const legacy = linkedPart(entries, relationship);
   const legacyDrawing = id && Object.freeze({ relationshipId: id, ...legacy, ...(legacy ? {
-    imageParts: Object.freeze((pptxRelationshipsFor(pkg, legacy.partPath) as Relationship[])
+    imageParts: Object.freeze((pptxRelationshipsFor(pkg, legacy.partPath) as readonly Relationship[])
       .filter(item => item.type === OOXML_NAMESPACE.relationshipAttributes + '/image')
       .flatMap(item => { const link = linkedPart(entries,item); return link ? [link] : []; })),
   } : {}) });
@@ -99,7 +99,7 @@ function readStylePart(entries: Entries, model: PackageModel, relation: Relation
 }
 
 export function readPptxChartStyleParts(entries: Entries, model: PackageModel, part: string) {
-  const relations = pptxRelationshipsFor(model,part) as Relationship[];
+  const relations = pptxRelationshipsFor(model,part) as readonly Relationship[];
   const read = (kind: string, localName: string) => readStylePart(entries,model,
     relations.find(relation => relation.type === chartStyleRelationship + kind), localName);
   const style = read('chartStyle','chartStyle');

@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/package.mjs
+import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { PptxParseError, pptxParseFailure } from '../parser/diagnostics.js';
@@ -422,7 +423,7 @@ export function pptxRelationshipsFor(packageModel, sourcePart) {
 }
 
 function relationshipsFor(packageModel, sourcePart) {
-  return packageModel.relationshipSets.find(({ sourcePart: candidate }) => candidate === sourcePart)?.relationships ?? [];
+  return pptxOwnerRelationships(packageModel, sourcePart);
 }
 
 export function parsePptxPart(entries, partPath) {

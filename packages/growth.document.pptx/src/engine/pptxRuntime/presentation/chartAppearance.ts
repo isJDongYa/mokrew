@@ -82,7 +82,11 @@ function supportsLogScale(axis, plot) {
     && points.every(series => series.length > 0 && series.every(point => positive(elementText(firstChild(point,'v')))));
 }
 
-export function readPptxChartAppearance(root, area) {
+export function readPptxChartAppearance(root, area, parsePaint) {
+  const schemePaint = item => {
+    const scheme = firstChild(firstChild(firstChild(item,'spPr'),'solidFill'),'schemeClr');
+    return scheme && parsePaint ? Object.freeze(parsePaint(scheme)) : undefined;
+  };
   const plot = supportedPlot(area), chart = firstChild(root,'chart');
   if (!plot || !chart) return undefined;
   const layout = readManualLayout(area), axes = chartAxes(area,plot);
@@ -91,11 +95,16 @@ export function readPptxChartAppearance(root, area) {
   const series = pptxChartSeriesNodes(plot).map((element,index) => {
     const labels = firstChild(element,'dLbls');
     const marker = firstChild(element,'marker');
+    const paints = elementChildren(element,'dPt').flatMap(point => {
+      const index = number(valueOf(point,'idx')), paint = schemePaint(point);
+      return paint && Number.isInteger(index) ? [[index, paint]] : [];
+    });
     const overrides = elementChildren(element,'dPt').flatMap(point => {
       const index = number(valueOf(point, 'idx')), color = fillColor(point);
       return color && Number.isInteger(index) ? [[index, color]] : [];
     });
     return compact({
+      fillPaint: schemePaint(element), pointPaints: paints.length ? Object.fromEntries(paints) : undefined,
       fillColor: fillColor(element), pointColors: overrides.length ? Object.fromEntries(overrides) : undefined,
       index: number(valueOf(element,'idx')) ?? index,
       indices: elementChildren(pointCache(element),'pt').map(node => number(attribute(node,'idx')))

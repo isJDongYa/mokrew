@@ -220,6 +220,15 @@ export function openOfficeCustomProperties(app: Workbench, name: string, values:
     status.textContent = '';
   }
   function finish(command: Fields): void {
+    const selected = values.find(property => property.name === existing.value);
+    if (kind === 'presentation.setCustomProperty') {
+      if (!selected && values.some(property => property.name === String(command.name).trim())) {
+        status.textContent = local(['同名属性已存在，请在现有属性中选择。', 'Select the existing property to change it.']);
+        return;
+      }
+      command = selected ? { ...command, expectedPropertyId: selected.propertyId, expectedValueType: selected.valueType }
+        : { ...command, createOnly: true };
+    }
     dialog.close();
     app.act(() => apply({ kind, ...command }));
   }

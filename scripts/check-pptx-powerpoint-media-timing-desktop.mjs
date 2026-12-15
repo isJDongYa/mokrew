@@ -8,7 +8,7 @@ const expectedPoster = 'pptx-80-background-inspection.png';
 export const pptxPowerPointMediaTimingFixtures = [media,timing].map(name => join('powerpoint-interop', name)).concat(expectedPoster);
 
 export async function checkPptxPowerPointMediaTimingDesktop(context) {
-  const { call,evaluate,hit,mouseClick,openOffice,passed,project,resize,shot,toggleMax,ui,until } = context;
+  const { call,evaluate,hit,mouseClick,openOffice,passed,project,resize,shot,toggleMax,ui,until,valueOf } = context;
   const slide = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
   const poster = `${slide} .office-slide-media-frame img`;
   const dialog = '.office-slideshow[open]';
@@ -56,6 +56,35 @@ export async function checkPptxPowerPointMediaTimingDesktop(context) {
   await until(() => evaluate(`${ui(target)}?.textContent.includes("Process check") && getComputedStyle(${ui(target)}).opacity === "1"`),
     'render the target on the same slide after the authored delay and fade');
   await shot('pptx-v016-after-intake-gate');
+  const at = id => until(() => evaluate(ui(stage) + '?.dataset.slideId === ' + JSON.stringify(id)), 'reach V16 slide ' + id);
+  const previous = dialog + ' button[aria-label="上一页"]';
+  const picker = dialog + ' select[aria-label="跳转幻灯片"]';
+  const state = opacity => until(() => evaluate(`(() => {
+    const stage = ${ui(stage)}, trigger = ${ui(trigger)}, target = ${ui(target)};
+    return trigger?.getAttribute('role') === 'button' && target &&
+      getComputedStyle(target).opacity === '${opacity}' &&
+      stage.querySelectorAll('.slide-surface').length === 1 &&
+      !stage.querySelector('.office-slide-transition-layer') &&
+      target.getAnimations().length === ${Number(opacity)};
+  })()`), 'verify one live V16 target with opacity ' + opacity);
+  await state(1);
+  await mouseClick(dialog + ' button[aria-label="下一页"]');
+  await at('257');
+  await mouseClick(previous);
+  await at('256');
+  await state(1);
+  await mouseClick(previous);
+  await state(0);
+  await mouseClick(trigger);
+  await state(1);
+  await valueOf(picker, '1');
+  await at('257');
+  await valueOf(picker, '0');
+  await at('256');
+  await state(0);
+  await mouseClick(trigger);
+  await state(1);
+  await shot('pptx-v016-revealed-after-jump');
   await hit('exit slideshow',`${dialog} button[aria-label="关闭"]`);
   await toggleMax(false);
   passed('PPTX V015/V016 exact-file mokrew rendering and trigger preflight');

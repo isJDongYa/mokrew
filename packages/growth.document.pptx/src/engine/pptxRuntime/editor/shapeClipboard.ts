@@ -12,6 +12,7 @@ import {
 import { applyPptxShapeTransformEdit } from '../presentation/editorTextTransition.js';
 import { applyGroupTransformToChild } from '../presentation/shapeGrouping.js';
 import { pptxRelationshipsFor } from '../presentation/package.js';
+import { capturePptxShapeFormat, pptxDrawingFormatProperties } from '../ast/shapeFormatPainter.js';
 import { captureSelectedTiming } from '../ast/shapeClipboardTiming.js';
 
 import { pptxShapeClipboardLimits, pptxShapeClipboardManifestPath as manifestPath } from '../parser/shapeClipboard.js';
@@ -160,6 +161,20 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
     if (placeholder) removeNode(findParent(copy, placeholder), placeholder);
     copied.push(copy);
   }
+  // A brush never needs the source object's text, embedded file or image.
+  if (request.native && request.purpose === 'format') {
+    const shape = copied[0];
+    const style = capturePptxShapeFormat(shape, profile, false, copyNamespaces);
+    const properties = pptxDrawingFormatProperties(shape);
+    properties.children = style.properties;
+    shape.children = style.style ? [properties, style.style] : [properties];
+  } else if (request.native && request.purpose === 'animation') {
+    const shape = copied[0];
+    const identity = identityNodes(shape)[0];
+    identity.children = [];
+    identity.attributes = identity.attributes.filter(({ name }) => name.localName === 'id');
+    shape.children = [identity];
+  }
   const retained = new Map(copied.flatMap(shape => identityNodes(shape).map(node => {
     const id = attribute(node, 'id');
     return [id, id];
@@ -176,20 +191,32 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   tree.children = elementChildren(tree).filter(({ name }) => ['nvGrpSpPr', 'grpSpPr'].includes(name.localName)).concat(copied);
   common.children = [tree];
   slideRoot.children = timing ? [common, timing] : [common];
-  const fragment = new Map();
-  writeArchiveText(fragment, contentTypes, '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
-  writeArchiveText(fragment, manifestPath, JSON.stringify({ version: 1, conformance: profile.conformance, slidePart }));
-  writeArchiveText(fragment, slidePart, serializeOoxmlXml(slideDocument));
-  const overrides = { [manifestPath]: 'application/json', [slidePart]: partTypes(packageModel, slidePart) };
-  let contentBytes = [...fragment.values()].reduce((sum, bytes) => sum + bytes.byteLength, 0);
+  const result = { count: copied.length, hasTiming: !!timing,
+    ...(detachedEndpoints || omittedTriggers ? { loss: { detachedEndpoints, omittedTriggers } } : {}) };
+  const manifest = { version: 1, conformance: profile.conformance, slidePart };
+  let contentBytes = Buffer.byteLength(JSON.stringify(slideRoot));
+  if (contentBytes > maxContentBytes) throw new Error('PPTX copied object data is too large');
   const resources = trackParts(editableEntries, packageModel, relationships.filter(value =>
     value.targetMode === 'Internal' && !originalSlideParts.has(relationTarget(value))).map(relationTarget), part => {
-    const bytes = editableEntries.get(part);
-    contentBytes += bytes.byteLength;
+    contentBytes += editableEntries.get(part).byteLength;
     if (contentBytes > maxContentBytes) throw new Error('PPTX copied object data is too large');
-    fragment.set(part, bytes);
-    overrides[part] = partTypes(packageModel, part);
   });
+  if (request.native) {
+    const assets = [...resources].map(part => ({
+      part, mimeType: partTypes(packageModel, part), relationships: pptxRelationshipsFor(packageModel, part),
+      dataBase64: Buffer.from(editableEntries.get(part)).toString('base64'),
+    }));
+    return { ...result, fragment: { manifest, source: slideRoot, relationships, assets } };
+  }
+  const fragment = new Map();
+  writeArchiveText(fragment, contentTypes, '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
+  writeArchiveText(fragment, manifestPath, JSON.stringify(manifest));
+  writeArchiveText(fragment, slidePart, serializeOoxmlXml(slideDocument));
+  const overrides = { [manifestPath]: 'application/json', [slidePart]: partTypes(packageModel, slidePart) };
+  for (const part of resources) {
+    fragment.set(part, editableEntries.get(part));
+    overrides[part] = partTypes(packageModel, part);
+  }
   updateOoxmlContentTypes(fragment, { overrides });
   if (relationships.length) updateOoxmlRelationships(fragment, slidePart, { upsert: relationships });
   for (const resource of resources) {
@@ -198,8 +225,7 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   }
   const bytes = writeOoxmlArchive(fragment);
   if (bytes.byteLength > maxArchiveBytes) throw new Error('PPTX copied object data is too large');
-  return { dataBase64: Buffer.from(bytes).toString('base64'), count: copied.length, hasTiming: !!timing,
-    ...(detachedEndpoints || omittedTriggers ? { loss: { detachedEndpoints, omittedTriggers } } : {}) };
+  return { ...result, dataBase64: Buffer.from(bytes).toString('base64') };
 }
 
 export { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey, pruneShapeLinks,

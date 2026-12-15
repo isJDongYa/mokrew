@@ -1,11 +1,24 @@
-import { hasOoxmlZipSignature, readOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { hasOoxmlZipSignature, readOoxmlArchive, withOoxmlReadBudget, type OoxmlReadLimits } from '@mokrew/document/opc/opc/package';
 import type { PhysicalEntry } from '../presentation/packageInspection.js';
 import { inspectPptxPackage } from '../presentation/package.js';
-import { validatePptxPackageForSave } from '../presentation/validation.js';
+import { validatePptxPackageForOpen } from '../presentation/validation.js';
 import { PptxParseError, pptxParseFailure } from './diagnostics.js';
 import { parsePptxPresentationAst } from './presentation.js';
 
-export function parsePptxDocument(input: Uint8Array) {
+export function parsePptxDocument(input: Uint8Array, options: {limits?:OoxmlReadLimits; signal?:AbortSignal} = {}) {
+  try {
+    return withOoxmlReadBudget(options,budget=>{
+      const document = parseParts(input);
+      budget.graph(document.ast.source.relationshipSets);
+      return document;
+    });
+  } catch (cause) {
+    options.signal?.throwIfAborted();
+    throw pptxParseFailure('invalid-presentation',cause,{});
+  }
+}
+
+function parseParts(input:Uint8Array) {
   if (!hasOoxmlZipSignature(input)) {
     throw new PptxParseError({
       code: 'invalid-signature',
@@ -27,9 +40,10 @@ export function parsePptxDocument(input: Uint8Array) {
   }
   try {
     const inspection = inspectPptxPackage(entries);
-    validatePptxPackageForSave(entries, inspection);
+    const conflicts = validatePptxPackageForOpen(entries, inspection);
+    const ast = parsePptxPresentationAst(entries, inspection);
     return Object.freeze({
-      ast: parsePptxPresentationAst(entries, inspection),
+      ast: conflicts.length ? Object.freeze({ ...ast, identityConflicts: conflicts }) : ast,
       entries,
       physicalEntries: Object.freeze(physicalEntries),
     });

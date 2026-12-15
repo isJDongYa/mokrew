@@ -1,3 +1,4 @@
+import { pptxTransitionPlayback } from '@mokrew/document/drawing/pptx-transition';
 import { finalCommand, finalPresentation } from './slide-local-review.js';
 import { slideCustomShows } from './slide-show-controls.js';
 import { slideStyleStrip, slideIconLibrary, slideEquationButton } from './slide-ribbon-gallery.js';
@@ -321,6 +322,16 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const hasTextBody = writable && !textCell && !target.placedText;
   const writableCell = writable && textCell && !slideTextNeedsNativeEdit(paragraphs);
   const hasMath = runs.some(part => Boolean(part.math));
+  const formulaGaps = hasMath && hasTextBody ? paragraphs.flatMap((p, paragraph) => {
+    const parts = records(p.runs);
+    return parts.flatMap((part,i) => {
+      const next = parts[i+1];
+      if (!part.math || !next?.math) return [];
+      const equation = numeric(object(part.math).ordinal);
+      const left = stringValue(part.text), right = stringValue(next.text);
+      return [{ paragraph,equation,left,right }];
+    });
+  }) : [];
   const canFormat = target.textEditing && range?.start === range?.end ? Boolean(target.insertionFormat)
     : (hasTextBody || writableCell || target.placedText) && !hasMath && runs.some(part => !part.break && stringValue(part.text));
   const multiParagraphs = keys.length > 1 ? target.shapes.map(item => object(item.locks).noTextEdit ? [] : shapeParagraphs(item)) : [];
@@ -650,8 +661,11 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const action = event === 'click' ? clickAction : hoverAction;
       const page = slides.find(item => item.partPath === action.target || item.id === action.targetSlideId);
       // Retain imported external, relative and unresolved links unless the user explicitly replaces them.
-      const value = action.kind === 'slide' && page ? stringValue(page.id) : action.kind ? 'keep' : '';
+      const media = event === 'click' && (shape?.type === 'audio' || shape?.type === 'video');
+      const value = action.kind === 'slide' && page ? stringValue(page.id)
+        : media && object(action.actionSetting).kind === 'media' ? 'media' : action.kind ? 'keep' : '';
       const choices: OfficeOption[] = [['', ['无动作', 'No action']], ...slideLinkOptions];
+      if (media) choices.splice(1, 0, ['media', ['播放媒体', 'Play media']]);
       if (value === 'keep') choices.unshift(['keep', ['保留原动作', 'Keep existing action']]);
       return { id: event, label: tools.label(event === 'click' ? ['单击时', 'On click'] : ['鼠标悬停时', 'On hover']),
         value, options: choices.map(([value, caption]) => ({ value, label: tools.label(caption) })) };
@@ -659,7 +673,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     tools.app.form(anchor.getBoundingClientRect(), fields, async values => {
       const commands = fields.filter(({ id, value }) => values[id] !== value && values[id] !== 'keep')
         .map(({ id }) => shapeCommand('setShapeAction', { event: id,
-          action: values[id] ? { kind: 'slide', targetSlideId: values[id] } : null }));
+          action: values[id] === 'media' ? { kind: 'media' } : values[id] ? { kind: 'slide', targetSlideId: values[id] } : null }));
       if (commands.length) await tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
     });
   }, { disabled: keys.length !== 1 || !shapeId });
@@ -673,19 +687,22 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     `${slideSizeLabel} 英寸 · 全部 ${slides.length} 页`, `${slideSizeLabel} in · All ${slides.length} slides`,
   ]));
   sizeSummary.title = tools.label([
-    '尺寸应用于整份文稿，并保留对象原有坐标。', 'The size applies to the entire presentation and preserves object coordinates.',
+    '尺寸应用于整份文稿，默认保留对象原坐标。自定义尺寸可选等比适配或覆盖裁切。', 'Changes all slides. Choose how to fit drawing frames under Custom size.',
   ]);
   const customSizeCaption = ['自定义尺寸', 'Custom size'] as const;
   const customSlideSize = tools.form(customSizeCaption, 'ruler', [
     field('width', ['宽（英寸）', 'Width (in)'], String(width / emuPerInch), 'number'),
     field('height', ['高（英寸）', 'Height (in)'], String(height / emuPerInch), 'number'),
+    field('mode', ['对象位置与大小', 'Drawing frames'], 'paper', 'text', [
+      ['paper', ['保留原坐标', 'Keep coordinates']], ['fit', ['等比适配', 'Fit to page']], ['cover', ['覆盖裁切', 'Fill and crop']],
+    ]),
   ], values => {
     const inches = [Number(values.width), Number(values.height)];
     if (!inches.every(value => value >= 1 && value <= 56)) {
       throw new RangeError(tools.label(['宽和高均须在 1 至 56 英寸之间。', 'Width and height must each be between 1 and 56 inches.']));
     }
     const [width, height] = inches.map(value => Math.round(value * emuPerInch));
-    return { kind: 'presentation.setSlideSize', width, height, type: 'custom' };
+    return { kind: 'presentation.setSlideSize', width, height, type: 'custom', mode: values.mode };
   }, 'element', undefined, () => undefined);
   const bounds = { x: Math.round(width * .15), y: Math.round(height * .18), width: Math.round(width * .62), height: Math.round(height * .38) };
   const insert = (kind: string, extra: Fields = {}) => slideCommand(kind, { bounds, ...extra });
@@ -1020,6 +1037,19 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const previewTransition = tools.action(['预览切换', 'Preview transition'], 'play', canvas.previewTransition,
     { disabled: !slideId || transitionType === 'none' && !transitionSound.resourceId, pressed: false });
   previewTransition.dataset.slideTransitionPreview = '';
+  if (slide && !mixedTransition) {
+    const previous = slides[slides.findIndex(item => item.id === slide.id) - 1];
+    const plan = pptxTransitionPlayback(currentTransition, object(slide.transitionFallback), records(slide.elements), records(previous?.elements));
+    if (plan.mode !== 'direct') {
+      const label = optionsForTransition.find(([type]) => type === plan.type)?.[1];
+      const effect = label ? tools.label(label) : plan.type;
+      const pairs = plan.matches.length;
+      previewTransition.title = tools.label(plan.mode === 'object'
+        ? [`平滑切换匹配 ${pairs} 个对象，其余淡入`, `Morph matches ${pairs} objects. Others fade in.`]
+        : [`本机预览和放映使用“${effect}”，保留原始切换设置`, `Local preview and playback use ${effect}. Original settings are preserved.`]);
+      previewTransition.setAttribute('aria-description', previewTransition.title);
+    }
+  }
   const pickTransitionSound = (anchor: HTMLElement, loop: boolean) => view.file(
     ['选择切换声音', 'Choose transition sound'], anchor, ['wav'], data => tools.dispatch(
       slideCommand('setSlideTransitionSound', {
@@ -1590,6 +1620,13 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       }) : undefined),
       drawConnector,
       slideEquationButton(tools, slideId ? text => slideCommand('insertMath', { text, bounds: availableObjectBounds() }) : undefined),
+      formulaGaps.length ? tools.form(['公式间插入文字','Insert text between equations'], 'text', [
+        { id:'pair', label:['相邻公式','Adjacent equations'], value:'0', options: formulaGaps.map((gap,i) => {
+          const label = (gap.paragraph+1) + ' · ' + gap.left.slice(0,28) + ' … ' + gap.right.slice(0,28);
+          return [String(i), [label,label]] as const;
+        }) },
+        field('text',['文字','Text'],''),
+      ], values => shapeCommand('insertTextToken', { token: { kind:'betweenEquations', ...formulaGaps[Number(values.pair)], text:values.text } })!) : undefined,
       tools.form(['符号', 'Symbol'], 'omega', [field('symbol', ['符号字符', 'Symbol character'], 'Ω')],
         hasTextBody && !hasMath ? values => insertTextToken('symbol', values.symbol ?? '')! : undefined, 'position'),
       tools.action(['日期字段', 'Date field'], 'calendar-days', () => {
@@ -1633,7 +1670,13 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       tools.form(['替换全稿字体', 'Replace presentation fonts'], 'type', [
         field('from', ['原字体', 'Find font'], stringValue(object(masterTheme.fonts).minorLatin)),
         field('to', ['新字体', 'Replace with font']),
-      ], slides.length ? ({ from, to }) => ({ kind: 'presentation.replacePresentationFonts', from, to }) : undefined)),
+        field('scope',['替换范围','Replace in'],'deck','text',[
+          ['deck',['整份文稿（含主题）','Entire presentation including themes']],
+          ['page',['当前页直接格式','Current slide direct formatting']],
+          ['master',['同一母版页面的直接格式','Direct formatting on slides using this master']],
+        ]),
+      ], slides.length ? ({ from, to, scope }) => ({ kind:'presentation.replacePresentationFonts', from, to,
+        ...(scope === 'page' ? {slideId} : scope === 'master' ? {masterPartPath} : {}) }) : undefined)),
       tools.group(['版式与母版', 'Layout and master'], layoutAction(),
         tools.action(['幻灯片母版', 'Slide Master'], 'panels-top-left', () => enterMaster('slide'), { disabled: !masterPartPath })),
       tools.group(['幻灯片大小', 'Slide size'], tools.menu(['宽高比', 'Aspect ratio'], 'ratio', [
@@ -1971,6 +2014,25 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     }
     if (target.shapes.every(item => item.type === 'image')) {
       const single = target.shapes.length === 1;
+      const replacePicture = () => {
+        const standard = fileAction(['替换图片', 'Replace image'], 'image-up', ['png', 'jpg', 'jpeg', 'gif'], 'replaceImage', { shapeId }, single);
+        if (!single) return standard;
+        const options = tools.action(['图片替换方式','Picture replacement options'],'chevron-down',anchor => {
+          const choices = [
+            ['retain','保留原有裁剪和大小','Keep crop and size'],
+            ['fit','等比适应原框','Fit within frame'],
+            ['fill','居中填满原框','Fill frame from center'],
+          ] as const;
+          tools.app.popups.menu(anchor,choices.map(([replacementMode,zh,en]) => ({
+            label:tools.label([zh,en]), run:() => view.file([zh,en],anchor,['png','jpg','jpeg','gif'],file =>
+              tools.dispatch(slideCommand('replaceImage',{ shapeId, replacementMode, name:file.name, mimeType:file.mime, dataBase64:file.base64 }))),
+          })));
+        },{compact:true});
+        options.setAttribute('aria-haspopup','menu');
+        const group = element('div','office-slide-list-split');
+        group.append(standard,options);
+        return group;
+      };
       const canCrop = target.shapes.every(item => object(item.locks).noCrop !== true);
       const defaultCrop = single ? object(shape?.crop) : {};
       const canRasterEdit = canProcessPictures(target.shapes) && canCrop && target.shapes.every(item => {
@@ -2079,8 +2141,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         ...(single ? [dimensions()] : []),
         tools.group(['图片', 'Picture'],
           tools.action(['图片压缩', 'Compress pictures'], 'shrink', () => canvas.compressPictures(slideId, keys.map(stringValue))),
-          fileAction(['替换图片', 'Replace image'], 'image-up', ['png', 'jpg', 'jpeg', 'gif'], 'replaceImage',
-          { shapeId }, single), ...(single && object(object(shape?.pictureSources).vector).resourceId ? [svgAction(true)] : []),
+          replacePicture(), ...(single && object(object(shape?.pictureSources).vector).resourceId ? [svgAction(true)] : []),
           ...(single ? [cropSplitButton(tools, visualCrop(), crop)] : [crop]), insertContent('picture'),
           rotation(),
           tools.command(['还原原始尺寸', 'Restore original size'], 'rotate-ccw', canResize ? shapeCommand('restoreImageSize') : undefined),
@@ -2269,6 +2330,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           tools.select(['预设表格样式', 'Table style preset'],
             !shape.inlineTableStyle && tableOptions.some(([id]) => id === styleId) ? styleId : '', tableOptions,
             value => { if (value) runCommand(shapeCommand('setTableStyle', { styleId: value })) }),
+          tools.command(['清除本格填充与边框', 'Reset cell fill and borders'], 'eraser',
+            activeCell && !tableRange ? cellCommand('clearTableDirectStyle', {}) : undefined),
           tools.command(['清除直接样式', 'Clear direct style'], 'eraser',
             physicalCells.some(cell => cell.fill || cell.borders) ? shapeCommand('clearTableDirectStyle') : undefined),
           tools.command(['标题行', 'Header row'], 'rows-3', shapeCommand('setTableStyle', { firstRow: !shape.firstRow }), { pressed: Boolean(shape.firstRow) }),
@@ -2420,6 +2483,16 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             return shapeCommand('setChartPointLabel',{seriesIndex,pointIndex,text:values.text ?? ''})!;
           } : undefined)),
         tools.group(['坐标轴与系列','Axes and series'],
+          ...records(shape.axes).filter(axis=>axis.type === 'value' && !!axis.id &&
+            (axis.id === valueAxisId || records(shape.plots).some(plot=>Array.isArray(plot.axisIds) && plot.axisIds.includes(axis.id))))
+            .map(axis=>tools.form(axis.position === 'right' ? ['次轴范围','Secondary axis bounds'] : ['主轴范围','Primary axis bounds'], 'sliders-horizontal', [
+              field('minimum',['最小值','Minimum'],String(axis.minimum ?? ''),'number'),
+              field('maximum',['最大值','Maximum'],String(axis.maximum ?? ''),'number'),
+              field('majorUnit',['主要单位','Major unit'],String(axis.majorUnit ?? ''),'number'),
+              field('minorUnit',['次要单位','Minor unit'],String(axis.minorUnit ?? ''),'number'),
+              field('base',['对数底数（留空为线性）','Log base (blank for linear)'],String(axis.logBase ?? ''),'number'),
+            ],values=>shapeCommand('setChartLogScale',{axisId:axis.id,base:values.base ? Number(values.base) : null,
+              bounds:Object.fromEntries(['minimum','maximum','majorUnit','minorUnit'].map(key=>[key,values[key]?Number(values[key]):null]))})!)),
           tools.form(['系列标记','Series marker'],'shapes',[
             field('seriesIndex',['系列','Series'],stringValue(localSeries?.index) || markerSeries[0]?.[0],'text',markerSeries),
             field('symbol',['标记形状','Marker shape'],stringValue(marker.symbol) || 'circle','text',markerChoices),
@@ -2458,7 +2531,14 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         arrangement()), contextual: true });
       const playCurrent = tools.action(['播放', 'Play'], 'play', canvas.playMedia, { disabled: !shape.resourceId });
       playCurrent.dataset.slidePlayCurrent = '';
-      const changePlayback = (settings: Fields) => runCommand(shapeCommand('setMediaPlayback', { playback: settings }));
+      const changePlayback = (settings: Fields) => {
+        const change = shapeCommand('setMediaPlayback', { playback: settings });
+        if (settings.autoplay === false && !clickAction.kind && change) {
+          const action = shapeCommand('setShapeAction', { event: 'click', action: { kind: 'media' } });
+          if (action) return runCommand({ kind: 'document.batch', commands: [change, action] });
+        }
+        return runCommand(change);
+      };
       tabs.push({ ...tools.tab('media', video ? ['视频工具', 'Video tools'] : ['音频工具', 'Audio tools'],
         tools.group(['播放', 'Playback'], tools.primary(playCurrent),
           tools.primary(tools.action(video ? ['裁剪视频', 'Trim video'] : ['裁剪音频', 'Trim audio'], 'scissors', anchor =>

@@ -28,7 +28,7 @@ const SERIES_LABEL_BEFORE = ['trendline', 'errBars', 'cat', 'val', 'shape', 'smo
 export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit: PptxChartAppearanceEdit): void {
   const { part, document, plotArea, chartSpace, context } = isolatedChart(entries, edit);
   const plot = supportedPlot(plotArea);
-  if (!plot) throw new Error('PPTX appearance editing requires a single column or line plot');
+  if (!plot && edit.kind !== 'chartValueScale') throw new Error('PPTX appearance editing requires a single column or line plot');
   const chart = firstChild(chartSpace, 'chart');
   const { prefix, namespaceUri } = chartSpace.name;
   const chartElement = (local, children = []) => ooxmlElement(ooxmlName(prefix, local, namespaceUri), [], children);
@@ -249,8 +249,20 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       break;
     }
     case 'chartValueScale': {
-      const scaling = firstChild(selectedAxis(edit.axisId), 'scaling');
+      const axes = elementChildren(plotArea,'valAx').filter(axis=>attribute(firstChild(axis,'axId'),'val')===edit.axisId);
+      const associated = elementChildren(plotArea).some(item=>/Chart$/u.test(item.name.localName)
+        && elementChildren(item,'axId').some(id=>attribute(id,'val')===edit.axisId));
+      if (axes.length !== 1 || !associated) throw new Error('PPTX value axis changed before writeback');
+      const axis = axes[0];
+      const scaling = firstChild(axis, 'scaling');
       if (!scaling) throw new Error('PPTX value axis scaling was not found');
+      for (const [key,field] of [['minimum','min'],['maximum','max'],['majorUnit','majorUnit'],['minorUnit','minorUnit']]) {
+        const value = edit.bounds?.[key];
+        if (value === undefined) continue;
+        const owner = key.endsWith('Unit') ? axis : scaling;
+        if (value !== null) upsert(owner,field,value,owner===axis ? GRID_BEFORE : SCALE_ORDER);
+        else if (firstChild(owner,field)) removeNode(owner,firstChild(owner,field));
+      }
       const current = firstChild(scaling, 'logBase');
       if (edit.base !== null) upsert(scaling, 'logBase', edit.base, SCALE_ORDER);
       else if (current) removeNode(scaling, current);

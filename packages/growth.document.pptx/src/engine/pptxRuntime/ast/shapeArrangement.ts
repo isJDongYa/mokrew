@@ -34,7 +34,10 @@ export function arrangePptxAstShapes(ast, command) {
     ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta) })
     : shape));
   const slides = [...ast.presentation.slides];
-  slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
+  const directElements = slide.directElements && Object.freeze(slide.directElements.map(shape =>
+    changedIds.has(shape.id) ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true,
+      ...(shape.meta && { meta: dirtyNodeMeta(shape.meta) }) }) : shape));
+  slides[slideIndex] = Object.freeze({ ...slide, elements, directElements, meta: dirtyNodeMeta(slide.meta) });
   const rootMeta = dirtyNodeMeta(ast.meta);
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   let dirtyFields = ast.dirtyFields;

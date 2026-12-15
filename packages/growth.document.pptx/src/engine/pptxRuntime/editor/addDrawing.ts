@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
+import { pptxSelectedPictureSource, resolvePptxPictureSelection } from '../ast/pictureBatch.js';
+import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import {
@@ -24,6 +27,18 @@ export function addPptxAstDrawing(ast, command, sourceEntries, makeMarkup = cons
   const slideIndex = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
+  // OCR stays a disposable draft. A confirmed conversion is a normal
+  // text creation edit, guarded by the original picture's current identity.
+  if (command.fromPicture !== undefined) {
+    if (command.kind !== 'presentation.addTextShape' || !command.fromPicture) throw new TypeError('Invalid picture text conversion');
+    const { shapeId, resourceId, sourceHash } = command.fromPicture;
+    const [image] = resolvePptxPictureSelection(ast, { slideId: slide.id, shapeIds: [shapeId] });
+    const { part } = pptxSelectedPictureSource(image);
+    const bytes = part === resourceId && readPptxResourceBytes(ast, sourceEntries, part);
+    if (!bytes || image.locks?.noSelect || sha256Hex(bytes) !== sourceHash) {
+      throw new Error('图片已修改或不可用，请重新识别。');
+    }
+  }
   const id = allocatePptxSlideShapeId(ast, slide, command.shapeId);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const isMath = command.kind === 'presentation.insertMath';

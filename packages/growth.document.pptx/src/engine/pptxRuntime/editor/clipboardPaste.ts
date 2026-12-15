@@ -1,15 +1,12 @@
 // @ts-nocheck
 import { posix as path } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
-import { mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
+import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { decodePptxShapeClipboard, parsePptxClipboardDrawings, pptxShapeClipboardManifestPath } from '../parser/shapeClipboard.js';
@@ -18,13 +15,11 @@ import { pptxRelationshipsFor } from '../presentation/package.js';
 import { copyNamespaces, directShapes, identityNodes, partTypes, partsComparisonKey,
   pruneShapeLinks, relationTarget, remapRelationshipAttributes, trackParts, usedRelationships } from './shapeClipboard.js';
 
-const contentTypesSeed = Buffer.from('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
-
-export function pastePptxAstShapes(ast, command, sourceEntries) {
+export function pastePptxAstShapes(ast, command, sourceEntries, drawingFragment) {
   const slideIndex = ast.presentation.slides.findIndex(item => item.id === command.slideId);
   if (slideIndex < 0) throw new Error('PPTX slide was not found: ' + command.slideId);
   const slide = ast.presentation.slides[slideIndex];
-  const data = decodePptxShapeClipboard(command.dataBase64);
+  const data = decodePptxShapeClipboard(command.dataBase64, drawingFragment);
   const { source, manifest } = data;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   if (manifest.conformance !== ast.source.conformance || source.name.namespaceUri !== profile.presentationml) {
@@ -131,12 +126,12 @@ export function pastePptxAstShapes(ast, command, sourceEntries) {
   });
 }
 
-export function paintPptxAstShapeAnimation(ast, command, sourceEntries) {
+export function paintPptxAstShapeAnimation(ast, command, sourceEntries, drawingFragment) {
   const slide = ast.presentation.slides.find(item => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const target = flattenDrawings(slide.elements).find(shape => shape.id === command.shapeId);
   if (!target) throw new Error('PPTX shape was not found: ' + command.shapeId);
-  const data = decodePptxShapeClipboard(command.dataBase64);
+  const data = decodePptxShapeClipboard(command.dataBase64, drawingFragment);
   const { source, manifest } = data;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   if (manifest.conformance !== ast.source.conformance || source.name.namespaceUri !== profile.presentationml) {
@@ -188,7 +183,9 @@ export function prepareClipboardGraph(ast, slide, command, sourceEntries, data, 
   const usedParts = new Set([...sourceEntries.keys(), ...Object.keys(ast.clipboardAssets ?? {}),
     ...ast.presentation.slides.map(item => item.partPath)].map(partsComparisonKey));
   const assigned = new Map();
-  const graphEntries = new Map([['[Content_Types].xml', contentTypesSeed]]);
+  // Only stage asset bytes and semantic relationships. The compiler owns the
+  // destination content type manifest and every generated .rels part.
+  const graphEntries = new Map();
   const overrides = {};
   let nextPart = 0;
   const assign = part => {
@@ -216,21 +213,21 @@ export function prepareClipboardGraph(ast, slide, command, sourceEntries, data, 
     const source = relationTarget(relation);
     const target = assigned.get(source);
     if (!target) throw new Error('PPTX clipboard resource graph is incomplete');
-    return { ...relation, target: relativeTarget(owner, target) + relation.resolvedTarget.slice(source.length) };
+    const suffix = relation.resolvedTarget.slice(source.length);
+    return { ...relation, target: relativeTarget(owner, target) + suffix, resolvedTarget: target + suffix };
   };
   const parts = [...copied].map(part => {
     const partPath = assigned.get(part);
     const relationships = Object.freeze(pptxRelationshipsFor(sourceModel, part).map(item => Object.freeze(dependency(item, partPath))));
-    if (relationships.length) updateOoxmlRelationships(graphEntries, partPath, { upsert: relationships });
     return Object.freeze({ partPath, mimeType: overrides[partPath], dataBase64: Buffer.from(fragment.get(part)).toString('base64'),
       relationships });
   });
-  const packageModel = parseOoxmlPackageModel(sourceEntries);
+  const packageModel = ast.source;
   const usedIds = new Set(pptxRelationshipsFor(packageModel, slide.partPath).map(item => item.id));
-  for (const edit of ast.shapeStructureEdits) {
-    if (['insertClipboardShapes', 'paintClipboardFormat'].includes(edit.kind) && edit.slideId === slide.id) {
-      for (const relation of edit.relationships) usedIds.add(relation.id);
-    }
+  for (const relation of ast.importedRelationships?.[slide.partPath] ?? []) usedIds.add(relation.id);
+  for (const edit of ast.shapeStructureEdits) if (edit.slideId === slide.id) {
+    for (const relation of edit.relationships ?? []) usedIds.add(relation.id);
+    for (const relation of edit.pictures?.relationships ?? []) usedIds.add(relation.id);
   }
   const relationIds = new Map();
   const relationships = [];
@@ -243,21 +240,20 @@ export function prepareClipboardGraph(ast, slide, command, sourceEntries, data, 
       if (target !== slide.partPath && (!command.sameDocument || !ast.presentation.slides.some(item => item.partPath === target))) continue;
       mapped = { ...relation, target: relativeTarget(slide.partPath, target) + relation.resolvedTarget.slice(previous.length),
         resolvedTarget: target + relation.resolvedTarget.slice(previous.length) };
-    } else {
-      mapped = dependency(relation, slide.partPath);
-      if (relation.targetMode === 'Internal') {
-        const source = relationTarget(relation);
-        mapped.resolvedTarget = assigned.get(source) + relation.resolvedTarget.slice(source.length);
-      }
-    }
+    } else mapped = dependency(relation, slide.partPath);
     let id;
     do { id = 'rIdMokrewPaste' + rootId + '_' + (++nextId); } while (usedIds.has(id));
     usedIds.add(id);
     relationIds.set(relation.id, id);
     relationships.push(Object.freeze({ ...mapped, id }));
   }
-  updateOoxmlContentTypes(graphEntries, { overrides });
-  const model = parseOoxmlPackageModel(graphEntries);
+  const model = {
+    contentTypes: { defaults: {}, overrides: Object.fromEntries(parts.map(part => ['/' + part.partPath, part.mimeType])),
+      overrideKeys: new Map(parts.map(part => [partsComparisonKey(part.partPath), part.mimeType])) },
+    relationshipSets: parts.filter(part => part.relationships.length).map(part => ({
+      sourcePart: part.partPath, relationshipPart: relationshipPart(part.partPath), relationships: part.relationships,
+    })),
+  };
   for (const relation of relationships) {
     if (isSlide(relation) && !graphEntries.has(relation.resolvedTarget)) {
       // A slide staged in the destination still resolves as a current native action target.
@@ -270,6 +266,17 @@ export function prepareClipboardGraph(ast, slide, command, sourceEntries, data, 
 function pasteTiming(slide, timing, source, ids, relationships, profile, brushTarget) {
   copyNamespaces(timing, [source]);
   remapRelationshipAttributes(timing, profile.relationshipAttributes, relationships);
+  return mergeDrawingTiming(slide, timing, ids, profile, brushTarget);
+}
+
+// Same-page copies keep the page's existing sound and media relationships.
+// Capture once for the whole selection so that click triggers can cross roots.
+export function duplicatePptxDrawingTiming(slide, ids, conformance) {
+  const timing = captureSelectedTiming(slide.timing, ids);
+  if (timing) return mergeDrawingTiming(slide, timing, ids, pptxDrawingMarkupProfile(conformance));
+}
+
+function mergeDrawingTiming(slide, timing, ids, profile, brushTarget) {
   const frame = ooxmlElement(ooxmlName(slide.timingPrefix ?? 'p', 'sld', profile.presentationml),
     slide.timingAttributes ?? [], slide.timing ? [cloneOoxmlNode(slide.timing)] : []);
   const positions = brushTarget && replacePaintedTiming(frame, brushTarget);

@@ -1,23 +1,30 @@
 // @ts-nocheck
+import { remapPptxCopiedImages } from '../ast/copiedImages.js';
+import { writePptxClipboardDependencies } from './clipboardPaste.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
   allDescendants, allShapeNodes, attribute, directShapeIdentity, ensureTransform, findParent, firstChild, removeNode,
-  requiredShape, slideEditContext,
+  insertBeforeNamedChildren, requiredShape, slideEditContext, pairedModelDrawing, synchronizeModelFrame,
 } from '../presentation/editorXmlSupport.js';
 
 export function writePptxGroupCopy(entries, edit) {
   const context = slideEditContext(entries, edit.slideId);
   const source = requiredShape(context.slideRoot, edit.shapeId);
-  const parent = findParent(context.slideRoot, source);
+  const original = edit.pairedModel ? pairedModelDrawing(context.slideRoot, source)?.wrapper : source;
+  if (!original) throw new Error('PPTX model could not be paired with its preview');
+  const parent = findParent(context.slideRoot, original);
   if (!parent || !['spTree', 'grpSp', 'Choice', 'Fallback'].includes(parent.name.localName)) {
     throw new Error(`PPTX copied group has no native drawing parent: ${edit.shapeId}`);
   }
-  const duplicate = cloneOoxmlNode(source);
+  const envelope = cloneOoxmlNode(original);
+  const duplicate = edit.pairedModel ? firstChild(firstChild(envelope, 'Fallback'), 'pic') : envelope;
+  const pair = edit.pairedModel && pairedModelDrawing(envelope, duplicate);
+  if (edit.pairedModel && !pair) throw new Error('PPTX model copy has an ambiguous fallback');
   const shapeIds = new Map(Object.entries(edit.identities));
   const liveIds = new Set(edit.availableShapeIds);
   const present = new Set();
-  for (const element of [duplicate, ...allShapeNodes(duplicate)]) {
+  for (const element of [envelope, ...allShapeNodes(envelope)]) {
     const identity = directShapeIdentity(element);
     if (!identity) continue;
     const sourceId = attribute(identity, 'id');
@@ -38,6 +45,7 @@ export function writePptxGroupCopy(entries, edit) {
     else if (!liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
   }
   setOoxmlAttribute(directShapeIdentity(duplicate), plain('name'), edit.name);
+  if (pair) setOoxmlAttribute(directShapeIdentity(pair.frame), plain('name'), edit.name);
   if (edit.bounds) {
     const transform = source.name.localName === 'grpSp'
       ? firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm') : ensureTransform(duplicate, context.inspection.profile);
@@ -46,8 +54,14 @@ export function writePptxGroupCopy(entries, edit) {
     for (const field of ['x','y']) setOoxmlAttribute(offset, plain(field), String(edit.bounds[field]));
     setOoxmlAttribute(extent, plain('cx'), String(edit.bounds.width));
     setOoxmlAttribute(extent, plain('cy'), String(edit.bounds.height));
+    if (pair) synchronizeModelFrame(pair, transform);
   }
-  parent.children.splice(parent.children.indexOf(source) + 1, 0, duplicate);
+  if (edit.pictures) {
+    remapPptxCopiedImages(duplicate, context.inspection.profile.relationshipAttributes, new Map(edit.pictures.links));
+    writePptxClipboardDependencies(entries, context, edit.pictures);
+  }
+  if (edit.append) insertBeforeNamedChildren(parent, envelope, ['extLst']);
+  else parent.children.splice(parent.children.indexOf(original) + 1, 0, envelope);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

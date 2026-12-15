@@ -20,6 +20,7 @@ export async function checkPptxFreeformDesktop(context) {
     await tool('形状');
     const selector = '.office-slide-shape-picker button[data-slide-shape-preset="' + id + '"]:not(:disabled)';
     await wait(selector, 'offer a real freeform tool in the shape gallery');
+    await nextFrame();
     await mouseClick(selector);
     await wait('.document-body[data-slide-draw-tool="' + id + '"]', 'activate the draft tool on the current slide');
   };

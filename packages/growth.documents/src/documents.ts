@@ -68,7 +68,7 @@ const nativeDocumentCommandSchema = {
   required: ['kind'],
   properties: {
     kind: { type: 'string', pattern: commandKind.source,
-      description: '原生命令类型，例如 word.setRunFormat、sheet.setCell、presentation.insertTextToken 或 pdf.replaceText。PDF 正文替换使用当前 AST 或页面预览返回的 editTarget。' },
+      description: '原生命令类型，例如 word.setRunFormat、sheet.setCell、presentation.insertTextToken 或 pdf.replaceText。presentation.formatTextRange 的 style.fontSize 使用磅，传 null 可单独清除字号并恢复继承。PDF 正文替换使用当前 AST 或页面预览返回的 editTarget。' },
     paragraphId: { type: 'string', description: 'Word 段落 ID，从 document_read 的正文块中读取。' },
     startOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区起点，使用 UTF-16 偏移。' },
     endOffset: { type: 'integer', minimum: 0, description: 'Word 正文选区终点，不含该位置。' },
@@ -98,20 +98,57 @@ const pptxReadSelectorSchema = {
   type: 'object',
   description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。公式子式、表格、文本、图表数据、图示、单页批注、母版和版式可翻页读取。template 查询版式槽位和匹配状态，capabilities 查询对象限制，quality 检查页面，styles 按非空文字段统计字体、字号和颜色。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search', 'quality', 'capabilities', 'template', 'styles'] },
-    pointIndex: { type: 'integer', minimum: 0, description: 'capabilities 查询图表原生数据点索引，可搭配 seriesIndex。返回候选命令，正式执行前可传 dryRun 预检。' },
-    issueKind: { type: 'string', description: 'quality 默认检查所有页面，也可指定 slideId 或 page。重叠只表示文字框相交，实际字形、字体和外部依赖仍需另行检查。',
-      enum: ['hidden-slide', 'comments', 'invalid-frame', 'outside', 'overflow', 'bleed', 'text-overlap', 'missing-resource', 'broken-link', 'unsupported', 'incomplete'] },
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search', 'quality', 'region', 'capabilities', 'template', 'styles', 'layout', 'comparison', 'delivery', 'plan'] },
+    action: { type: 'string', enum: ['fill-template', 'split-table', 'split-text', 'title-styles', 'role-styles'],
+      description: 'plan 需要已打开文稿的 snapshot。只返回经过预检的方案，确认后将 command 和当前文稿 revision 交给 document_edit。' },
+    pages: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', required: ['bindings'], additionalProperties: false, properties: {
+      bindings: { type: 'array', minItems: 1, items: { type: 'object', properties: {
+        shapeId: { type: 'string' }, slotIndex: { type: 'integer', minimum: 0 }, text: { type: 'string' }, imageResourceId: { type: 'string' },
+      }, additionalProperties: false } },
+    } }, description: '按当前模板页复制新页。绑定形状 ID 或唯一槽位，填写纯文本或当前 AST 内的图像资源 ID。' },
+    requiredShapeIds: { type: 'array', items: { type: 'string' }, uniqueItems: true, description: '模板每页都必须绑定的对象。' },
+    maxHeight: { type: 'integer', minimum: 1, description: '续页内容可用高度，单位 EMU，表格包含重复表头。' },
+    maxLines: { type: 'integer', minimum: 1, description: 'split-text 每页行数上限，按原生段落与列表项分页。' },
+    constraints: { type: 'object', additionalProperties: false, properties: {
+      minFontSize: { type: 'number', exclusiveMinimum: 0 }, minScale: { type: 'number', exclusiveMinimum: 0, maximum: 1 },
+      maxLines: { type: 'integer', minimum: 1 }, maxHeight: { type: 'integer', minimum: 1 },
+    }, description: 'fill-template 排版约束，无法满足时返回冲突和建议，不产生写入命令。' },
+    rowsPerPage: { type: 'integer', minimum: 1, description: '表格每页总行数，包含重复表头。' },
+    headerRows: { type: 'integer', minimum: 0 }, sectionId: { type: 'string' }, includeHidden: { type: 'boolean' },
+    role: { type:'string',enum:['title','subtitle','body','text-box'],description:'role-styles 目标角色，可再指定母版、分节、页面或对象。' },
+    exceptions: { type:'array',maxItems:500,items:{ type:'object',properties:{slideId:{type:'string'},shapeId:{type:'string'}},
+      required:['slideId','shapeId'],additionalProperties:false },description:'有意保留现有样式的对象。' },
+    style: { type: 'object', description: '按角色检查样式。省略时只报告与多数样式的差异。显式指定只改变局部属性。', properties: {
+      alignment:{type:'string'}, marginLeft:{type:'number'},marginRight:{type:'number'},indent:{type:'number'},
+      lineSpacing:{type:'object',properties:{kind:{type:'string'},value:{type:'number'}},required:['kind','value'],additionalProperties:false},
+      fontFamily: { type: 'string' }, fontSize: { type: 'number' }, color: { type: 'string' }, bold: { type: 'boolean' }, italic: { type: 'boolean' },
+    }, additionalProperties: false },
+    against: { type: 'object', properties: { id: { type: 'string' }, path: { type: 'string' } }, additionalProperties: false,
+      description: 'comparison 默认对比最近保存的版本，也可指定另一份已授权稿的 id 或 path。' },
+    baselineSnapshot: { type: 'string', description: '比较续页时同时传入上次 baseline.snapshot 和当前稿 snapshot。' },
+    ignoreStyles: { type: 'boolean', description: 'comparison 忽略样式差异。' },
+    characterOffset: { type: 'integer', minimum: 0, description: 'layout 详情选中一个形状或单元格时返回字符多边形。续读需要原快照。' },
+    characterLimit: { type: 'integer', minimum: 1, maximum: 256, description: '一页字符区域数量，默认 64。start、end 使用 UTF-16 偏移。' },
+    tablePolicy: { type: 'string', enum: ['fixed', 'grow', 'manual'], description: 'layout 返回实测行框和表格行高建议。grow 可返回需预检的批量编辑命令，默认固定。' },
+    compareSaved: { type: 'boolean', description: 'layout 同时对照已保存快照的排版与超出边界的变化。' },
+    pointIndex: { type: 'integer', minimum: 0, description: 'chart 或 capabilities 查询图表原生数据点索引，可搭配 seriesIndex。返回候选命令，正式执行前可传 dryRun 预检。' },
+    region: { type: 'object', description: 'region 反查需同时传 snapshot 和页码或 slideId。坐标从页面左上角起，默认 EMU。像素模式须提供整页 pixelWidth 和 pixelHeight。按层级返回相交对象框及合并主格。detail 为 true 时测量本机文字范围，复杂排版限制见 limitations。',
+      properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' },
+        pixelWidth: { type: 'integer', minimum: 1 }, pixelHeight: { type: 'integer', minimum: 1 } },
+      required: ['x', 'y', 'width', 'height'], additionalProperties: false },
+    issueKind: { type: 'string', description: 'delivery 汇总交付风险，含字体回退和实测排版。quality 只查结构和几何，默认检查所有页面，也可指定 slideId 或 page。重叠只表示文字框相交，实际字形、字体和外部依赖仍需另行检查。',
+      enum: ['hidden-slide', 'comments', 'invalid-frame', 'outside', 'overflow', 'bleed', 'text-overlap', 'missing-resource', 'broken-link', 'unsupported', 'incomplete',
+        'font-fallback', 'text-overflow', 'render-limitation', 'external-dependency', 'unmeasured', 'unavailable-image', 'accessibility', 'unsupported-font'] },
     range: { type: 'object', description: 'text 查询可传文字范围。按整框或单元格的 UTF-16 偏移，含 start、不含 end，段间换行占一位。',
       properties: { start: { type: 'integer', minimum: 0 }, end: { type: 'integer', minimum: 0 } },
       required: ['start', 'end'], additionalProperties: false },
     snapshot: { type: 'string', description: 'offset 大于 0 时必须回传上次的 snapshot。文稿变化后从第一页重新读取。' },
-    cellId: { type: 'string', description: 'table 查询返回单元格及合并归属，text 查询可按主格 ID 读取富文本。' },
+    cellId: { type: 'string', description: 'table 返回位置 id 与稳定 cellKey。跨插删行列时将 cellKey 作为 cellId 使用，合并格使用 ownerCellKey。text 与表格命令支持相同地址。' },
     slideId: { type: 'string', description: '演示 AST 返回的幻灯片 ID。' },
     shapeId: { type: 'string', description: '当前幻灯片、母版或版式中的形状 ID。model3d 范围可按原生模型 ID 或兼容预览形状 ID 查找源关系。' },
     masterPartPath: { type: 'string', description: 'master 或 auxiliary-master 范围可选。省略时列出对应母版，传入返回的路径可读取该母版的形状。' },
-    layoutPartPath: { type: 'string', description: 'master 范围可选。可按母版返回的版式路径读取该版式的形状。' },
-    commentId: { type: 'string', description: '在 comments 范围传入批注列表的 nodeId 或 commentId，可读取此批注和分页回复。' },
+    layoutPartPath: { type: 'string', description: 'master 范围可选。按版式路径查询形状，指定母版或版式并传 detail 可分页查询引用页。' },
+    commentId: { type: 'string', description: 'comments 可按 nodeId 或 commentId 读批注或单条回复。按页传 detail 可预览每条的前 3 条回复，按父批注 ID 可分页读取全部回复。' },
     nodeId: { type: 'string', description: '在 diagram 范围按原生图示节点 ID 读取。省略时按图示顺序分页读取可编辑内容。' },
     page: { type: 'integer', minimum: 1 },
     paragraph: { type: 'integer', minimum: 0, description: 'math 或 text 范围的段落序号，从 0 开始。text 可对该段的文字片段分页。' },
@@ -119,9 +156,10 @@ const pptxReadSelectorSchema = {
     address: { type: 'string', maxLength: 447, description: 'chart 范围可传工作表名和地址（如 Review Data!B3）读取嵌入源格。math 范围使用返回的子式地址读取单个节点。节点的 expected 可用于 presentation.setMathSlot。' },
     offset: { type: 'integer', minimum: 0, description: '使用上一页结果的 nextOffset 继续读取。' },
     limit: { type: 'integer', minimum: 1, maximum: 100 },
-    detail: { type: 'boolean', description: 'timing 范围分页读取时间轴节点。shape 范围分页读取当前几何。diagram 范围分页读取原生节点关系。' },
+    detail: { type: 'boolean', description: 'text 范围保留文字直接属性，并用 effective、sources、placeholderSources 给出有效值、继承层级和槽位。overview 范围列出自定义属性名称、ID 和类型。slides 范围同时读取实际放映顺序、方案、分节及计时设置。timing 范围分页读取时间轴节点。shape 范围分页读取当前几何。diagram 范围分页读取原生节点关系。' },
     pathIndex: { type: 'integer', minimum: 0, description: 'shape 范围读取这一条自定义路径的原生命令和坐标。使用路径摘要返回的序号，从 0 开始。' },
     query: { type: 'string', maxLength: 512, description: 'search 搜索正文、表格和备注并返回可定位的命中，timing 按节点名、原生类型或结构路径搜索。' },
+    plotIndex: { type:'integer', minimum:0, description:'chart 范围可选，按原生绘图区顺序选取组合图中的一组系列，从 0 开始。' },
     seriesIndex: { type: 'integer', minimum: 0, description: '要读取的数据系列序号，从 0 开始。' },
     cacheLevel: { type: 'integer', minimum: 0, description: 'chart 范围可选。多级分类缓存的层级序号，从 0 开始。' },
   },
@@ -730,7 +768,18 @@ export class Documents {
     for (let attempt = 0; attempt < 4; attempt++) {
       signal?.throwIfAborted();
       const before = this.get(id);
-      const content = await provider.project(id, request, signal);
+      let content;
+      try {
+        content = await provider.project(id, request, signal);
+      } catch (error) {
+        signal?.throwIfAborted();
+        // Retry an unpinned live read only when the very same document
+        // advanced during projection. Never retry a scope or session mismatch.
+        if (error instanceof Error && 'code' in error && error.code === 'pptx-stale-projection' &&
+            !(request.selector as Fields | undefined)?.snapshot && this.engines.get(id)?.provider === provider &&
+            before.revision !== this.get(id).revision) continue;
+        throw error;
+      }
       const after = this.get(id);
       if (before.revision === after.revision && this.engines.get(id)?.provider === provider) {
         const revision = content && typeof content === 'object' && 'revision' in content ? content.revision : undefined;
@@ -913,15 +962,20 @@ export class Documents {
   private async renderImage({ id, name, format, revision }: Pick<DocumentEntry, 'id' | 'name' | 'format'> & { revision?: number },
     provider: DocumentEngine, args: Fields, context: ToolContext) {
     if (format === 'pptx') {
-      const resource = string(args.resource, '图像资源');
-      const asset = await provider.project(id, { view: 'pptx-agent-resource', resource,
-        selector: { snapshot: args.snapshot }, savedSource: revision === undefined }, context.signal) as
-        { bytes: Uint8Array; mimeType: string };
+      const page = args.resource === undefined;
+      const asset = await provider.project(id, page ? { view: 'pptx-agent-page', savedSource: revision === undefined,
+        selector: { snapshot: args.snapshot, page: args.page, slideId: args.slideId, width: args.width, height: args.height,
+          compareSaved: args.compareSaved, expectedRegion: args.expectedRegion } } :
+        { view: 'pptx-agent-resource', resource: string(args.resource, '图像资源'), selector: { snapshot: args.snapshot },
+          savedSource: revision === undefined }, context.signal) as
+        { bytes: Uint8Array; mimeType: string; snapshot: string; revision: number; metadata: Fields };
       context.signal.throwIfAborted();
       if (revision !== undefined && (this.get(id).revision !== revision || this.engines.get(id)?.provider !== provider)) {
         throw new Error('演示文稿版本已更改，请重新读取资源。');
       }
       if (!asset?.mimeType.startsWith('image/')) throw new Error('所选资源不是图像');
+      if (page) return { ...this.resources.create(name + '-page-' + asset.metadata.page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType),
+        pptx: { ...asset.metadata, snapshot: asset.snapshot, revision: asset.revision } };
       return this.resources.create(name + '-image', asset.bytes, this.tools.scope(context), asset.mimeType);
     }
     if (format === 'pdf') {
@@ -1003,6 +1057,9 @@ export class Documents {
       throw new Error('请先读取当前演示文稿版本');
     }
     if (args.dryRun !== undefined && typeof args.dryRun !== 'boolean') throw new TypeError('dryRun 必须是布尔值。');
+    if (args.checkQuality !== undefined && (typeof args.checkQuality !== 'boolean' || args.checkQuality && !args.dryRun)) {
+      throw new TypeError('检查编辑前后的差异需要同时指定 dryRun 和 checkQuality。');
+    }
     if (args.dryRun && (entry.format !== 'pptx' || args.direction !== undefined || args.requestId !== undefined)) {
       throw new Error('预检只接受 PPTX 编辑命令，不能附带撤销、重做或请求标识。');
     }
@@ -1089,9 +1146,9 @@ export class Documents {
       if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
       signal?.throwIfAborted();
       if (args.dryRun && !native.preflight) throw new Error('当前引擎不支持命令预检。');
-      const result = args.dryRun ? native.preflight!(id, change, signal) : native.apply(id, change);
+      const result = args.dryRun ? native.preflight!(id, change, signal, args.checkQuality === true) : native.apply(id, change);
       if (entry.format === 'pptx' && result && typeof result === 'object') {
-        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges } = result as Fields;
+        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges, quality } = result as Fields;
         // Return semantic locations, never old/new text, undo snapshots or embedded files.
         const changes = (Array.isArray(structuralChanges) ? structuralChanges : []).flatMap(item => {
           if (!item || typeof item.nodeId !== 'string' || typeof item.kind !== 'string') return [];
@@ -1104,6 +1161,7 @@ export class Documents {
         if (args.dryRun) return { ...this.view(entry), preflight: {
           valid: true, wouldChange: changed, baseRevision: entry.revision, requiresEdit: entering,
           changedNodeIds: receipt.changedNodeIds, changes, affectedSlideIds, resourceChanges,
+          ...(args.checkQuality ? { quality } : {}),
         } };
         if (changed === false) return { ...this.view(entry), receipt };
       }
@@ -1319,8 +1377,14 @@ export class Documents {
         } : undefined);
       } else this.files.atomicWriteNew(path, bytes, 0o644);
     } catch (error) {
-      this.get(id);
-      throw error;
+      // An adapter can fail after the atomic rename. Settle pending from the
+      // on-disk hash before acknowledging exactly the version we tried to save.
+      const settled = this.get(id);
+      if (entry.format !== 'pptx' || path !== entry.path || hash === entry.version ||
+          settled.version !== hash || settled.path !== path || settled.cleanCursor !== entry.cursor ||
+          settled.cursor !== entry.cursor || this.engines.get(id)?.provider !== engine) throw error;
+      engine.saved(id);
+      return this.view(settled);
     }
     const result = this.get(id);
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
@@ -1612,6 +1676,9 @@ export class Documents {
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
       const request = context.callId === undefined && entry ? args : {};
+      const selector = args.pptx as Fields | undefined;
+      const other = selector?.against === undefined ? undefined : target(selector.against as Fields, context);
+      if (other && selector?.scope !== 'comparison') throw new Error('仅 comparison 可选择另一份演示文稿。');
       const readRequest = (format: Format) => {
         const expected = format === 'docx' ? 'word' : format;
         const requested = ['word', 'pdf', 'pptx', 'xlsx'].filter(key => args[key] !== undefined);
@@ -1626,6 +1693,32 @@ export class Documents {
       };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
+          if (other && selector) {
+            const openSide = async <T>(side: ReturnType<typeof target>, run: (id: string, document: Fields, provider: DocumentEngine) => Promise<T>) => {
+              if (side.entry) {
+                const current = this.get(side.entry.id);
+                if (current.format !== 'pptx') throw new Error('比较双方都需要是 PPTX 演示文稿。');
+                const engine = await this.engine(current);
+                const output = await run(current.id, { ...this.view(current), readSource: 'live' }, engine);
+                if (this.get(current.id).revision !== current.revision || this.engines.get(current.id)?.provider !== engine) {
+                  throw new Error('比较期间文稿版本已变更，请重新读取。');
+                }
+                return output;
+              }
+              return this.withSavedDocument(side.path!, context.signal, async ({ id, ...saved }, engine) => {
+                if (saved.format !== 'pptx') throw new Error('比较双方都需要是 PPTX 演示文稿。');
+                return run(id, { ...saved, readSource: 'saved' }, engine);
+              });
+            };
+            const value = await openSide({ entry, path, view } as ReturnType<typeof target>, (id, document, provider) =>
+              openSide(other, async (otherId, baseline, otherProvider) => {
+                if (provider !== otherProvider || !provider.compare) throw new Error('无法在当前引擎比较两份演示文稿。');
+                const content = await provider.compare(id, otherId, { ...selector, page: selector.page ?? args.page }, !entry, context.signal);
+                return { document, baseline, content };
+              }));
+            context.signal.throwIfAborted();
+            return { ok: true, text: JSON.stringify(value), value, views: [view, other.view] };
+          }
           const content = entry ? await this.preview(entry.id, readRequest(entry.format), context.signal)
             : await this.withSavedDocument(path!, context.signal, async ({ id, ...document }, provider) => ({
               document: document.format === 'pptx' ? { ...document, readSource: 'saved' } : document,
@@ -1635,8 +1728,11 @@ export class Documents {
         }),
       };
     }, true));
-    this.tools.register(tool('document_render', '按 id 或本地 path 渲染 PDF 页或 Office 文档内的图像资源。', {
+    this.tools.register(tool('document_render', '按 id 渲染当前稿或按 path 渲染保存稿。支持 PDF 页、PPTX 整页和 Office 图像资源。PPTX 省略 resource 生成本机页面 PNG，返回字体、主题、资源和结果摘要。', {
       id: text, path: text, page: { type: 'integer' }, resource: text,
+      slideId: text, width: { type: 'integer', minimum: 1, maximum: 4096 }, height: { type: 'integer', minimum: 1, maximum: 4096 },
+      compareSaved: { type: 'boolean', description: '对比当前 PPTX 与保存版本的同一页，返回高亮差异图。' },
+      expectedRegion: pptxReadSelectorSchema.properties.region,
       snapshot: { type: 'string', description: 'PPTX 可回传 document_read 的 content.snapshot，防止误取其他会话或版本的图像。' },
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
@@ -1645,7 +1741,7 @@ export class Documents {
           : await this.withSavedDocument(path!, context.signal, async (document, provider) => ({
             image: await this.renderImage(document, provider, args, context), format: document.format,
           }));
-        return { ok: true, text: rendered.image.name, resources: [rendered.image.id],
+        return { ok: true, text: 'pptx' in rendered.image ? JSON.stringify(rendered.image.pptx) : rendered.image.name, resources: [rendered.image.id],
           summary: { name: view.name, format: rendered.format }, views: [view] };
       }) };
     }, true));
@@ -1655,6 +1751,7 @@ export class Documents {
       if (args.dryRun !== undefined && (typeof args.dryRun !== 'boolean' || args.command === undefined && args.dryRun)) {
         throw new Error('预检必须提供 PPTX 命令和有效的 dryRun 参数。');
       }
+      if (args.checkQuality && args.command === undefined) throw new Error('检查编辑差异需要 PPTX 命令。');
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
       if ((context.callId !== undefined || command === undefined || revision !== undefined)
@@ -1664,12 +1761,13 @@ export class Documents {
       return this.tools.plan(context, false, () => withTarget(view, async () => {
         const result = command === undefined
           ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
-          : await this.command(value.id, { command, revision, requestId: args.requestId, enterEdit: args.enterEdit, dryRun: args.dryRun }, true, context.signal);
+          : await this.command(value.id, { command, revision, requestId: args.requestId, enterEdit: args.enterEdit, dryRun: args.dryRun, checkQuality: args.checkQuality }, true, context.signal);
         return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
       }), [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      checkQuality: { type: 'boolean', description: '仅限 PPTX dryRun。比较当前与候选 AST 的整稿诊断，返回新增、消除和变化的问题，并实测最多 8 个变更页的文字排版。检查不完整时不推断问题已解决。' },
       dryRun: { type: 'boolean', description: '仅 PPTX。以相同权限和版本校验试运行命令或批处理，返回预计变化，不进入编辑、不修改历史。预检不能带 requestId。' },
       enterEdit: { type: 'boolean', description: 'PPTX 在阅读模式下修改时须明确选择进入编辑模式。仍要提供 revision 并通过文稿保护校验。' },
       requestId: { type: 'string', maxLength: 128, description: 'PPTX 编辑可指定请求标识。超时重试时原样提交标识、版本和命令。' },

@@ -112,6 +112,46 @@ export async function checkPptxDependencyBundleDesktop(context) {
   const font = manifest.assets.find(asset=>asset.category==='font');
   assert.ok(strFromU8(bundle[font.licensePath]).includes(terms));
   assert.equal(Object.keys(bundle).length,5);
+  const reasons = Object.fromEntries(manifest.excluded.map(row => [row.reason,row.count]));
+  assert.equal(reasons['not-fetched'],1);
+  assert.equal(reasons['font-document-only'],1);
+  assert.equal(reasons['not-selected'],1);
+  assert.doesNotMatch(JSON.stringify(manifest),/example\.invalid|unselected-draft|document-only-EOT/u);
+  const audio = manifest.assets.find(item => item.category === 'audio');
+  const picture = manifest.assets.find(item => item.category === 'image');
+  const encoded = item => JSON.stringify(Buffer.from(bundle[item.path]).toString('base64'));
+  await call('Network.enable');
+  await call('Network.emulateNetworkConditions', {offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
+  try {
+    const offline = await evaluate(`(async () => {
+      const bytes = data => Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      const ctx = new OfflineAudioContext(1,48000,48000);
+      const decoded = await ctx.decodeAudioData(bytes(${encoded(audio)}).buffer);
+      const source = ctx.createBufferSource();
+      source.buffer = decoded;
+      source.connect(ctx.destination);
+      source.start();
+      const track = await ctx.startRendering();
+      const image = await createImageBitmap(new Blob([bytes(${encoded(picture)})],{type:'image/png'}));
+      const face = await new FontFace('TransferTest',bytes(${encoded(font)}).buffer).load();
+      return { audible: track.getChannelData(0).some(value=>Math.abs(value)>.001), width:image.width, loaded: face.status };
+    })()`);
+    assert.deepEqual(offline,{audible:true,width:260,loaded:'loaded'});
+    // The desktop shell talks to its own loopback document service. Keep that
+    // channel up for reopening while blocking every external URI in this file.
+    await call('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+    const { external } = (await dispatch('presentation-dependencies')).content;
+    assert.equal(external.length,1);
+    await call('Network.setBlockedURLs', { urls:external });
+    await reopenSavedOffice(name,surface);
+    await checkRendered();
+    await hit('play the embedded cue in a cold offline copy', paper + ' .office-slide-media-frame button.office-slide-play');
+    await until(() => evaluate(ui(paper + ' .office-slide-media-frame audio') + '?.currentTime > 0.05'), 'advance native media offline');
+    await edit();
+  } finally {
+    await call('Network.setBlockedURLs', {urls:[]});
+    await call('Network.emulateNetworkConditions', {offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  }
   const latest = await dispatch('presentation-dependencies');
   assert.equal(latest.document.dirty,false);
   assert.ok(nativeSaved.equals(readFileSync(path)));
@@ -122,6 +162,27 @@ export async function checkPptxDependencyBundleDesktop(context) {
   passed('PPTX-E352');
   await until(() => evaluate('!' + ui(dialog)), 'leave the dependencies inspector after writing the zip');
 
+  const beforeCopy = await dispatch('presentation-revision');
+  await hit('open File for an isolated delivery copy',ribbon + '.office-file-menu');
+  await hit('inspect what will be removed','[role=menuitem][aria-label="清理交付副本"]');
+  const deliver = dialog + ' button[aria-label="下载清理后的副本"]';
+  await until(() => evaluate(ui(deliver) + '?.disabled === true'), 'require an explicit cleanup scope');
+  await hit('choose author fields',dialog + ' input[name=personalProperties]');
+  await until(() => evaluate(ui(deliver) + '?.disabled === false'), 'review the AST-bound impact before export');
+  await shot('checklist-pptx-83-delivery-scope');
+  const target = join(dest,name.replace('.pptx','-交付副本.pptx'));
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:dest});
+  try {
+    await hit('export a delivery copy',deliver);
+    await until(() => existsSync(target), 'save the separate delivery PPTX');
+  } finally { await call('Page.setDownloadBehavior',{behavior:'default'}) }
+  const delivered = unzipSync(readFileSync(target));
+  if (delivered['docProps/core.xml']) assert.doesNotMatch(strFromU8(delivered['docProps/core.xml']),/:(creator|lastModifiedBy)>/u);
+  assert.match(strFromU8(delivered['ppt/slides/slide1.xml']),/descr="Harbor cue illustration"/u);
+  const afterCopy = await dispatch('presentation-revision');
+  assert.equal(afterCopy.content.revision,beforeCopy.content.revision);
+  assert.equal(afterCopy.document.dirty,false);
+  assert.ok(nativeSaved.equals(readFileSync(path)));
   const decorative = ribbon + 'button[aria-label="标记为装饰性"]';
   const mark = async (pressed, next) => {
     await selectBeacon();

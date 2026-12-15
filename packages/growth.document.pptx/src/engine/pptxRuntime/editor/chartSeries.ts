@@ -1,6 +1,6 @@
 import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
-import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { PptxChartSeriesSources, PptxChartSourceEdit } from '../ast/chartSources.js';
 import { withChartCache } from '../ast/chartSources.js';
@@ -152,7 +152,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     }
     for (const [offset, value] of data.entries()) {
       if (value === previous[offset]) continue;
-      const address = sheetColumn(range.start.column + (columns ? offset : 0)) + (range.start.row + (rows ? offset : 0));
+      const address = sheetSeriesCell(range, offset)!.reference;
       const key = range.sheet.toLowerCase() + '!' + address;
       if (assigned.has(key) && assigned.get(key) !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
       assigned.set(key, value);

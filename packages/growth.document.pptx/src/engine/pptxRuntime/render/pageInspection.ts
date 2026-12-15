@@ -1,0 +1,227 @@
+import { chartHit, chartSize } from '@mokrew/document/drawing/slide-chart-scene';
+import { convertDrawingPoint, pageFrame } from '@mokrew/document/drawing/drawing-frame';
+import { localToPage } from './textLayout.js';
+import { readPptxAgentView, selectPptxPage } from '../ast/agentView.js';
+import { area, clip, corners } from '../ast/frameGeometry.js';
+import { pptxPageRectangle } from '../ast/region.js';
+import { hash, renderPage } from './pageRaster.js';
+import type { Raster, Source, TextBox } from './pageRaster.js';
+import { ranges } from './textLayout.js';
+import type { Frame, Props, Point } from './textLayout.js';
+
+function reference(saved: Source, id: string, options: Props, signal?: AbortSignal) {
+  const slides = saved.ast.presentation.slides.filter((s: Props) => s.id === id);
+  if (slides.length !== 1) return;
+  return renderPage(saved, slides[0], options, signal);
+}
+
+// Compare actual pixels before marking the image. The optional expected area
+// never suppresses changes, even when a tile crosses the boundary.
+export function difference(now: Raster, before: Raster, expected?: Frame, annotate = true) {
+  const { width, height } = now.metadata;
+  const current = now.ctx.getImageData(0, 0, width, height);
+  const previous = before.ctx.getImageData(0, 0, width, height).data;
+  const next = current.data;
+  let changedPixels = 0, outsidePixels = 0;
+  const tiles = new Map<number, { x: number; y: number; right: number; bottom: number; outside: boolean }>();
+  const stride = Math.ceil(width / 32);
+  for (let i = 0; i < next.length; i += 4) {
+    if (next[i] === previous[i] && next[i + 1] === previous[i + 1] && next[i + 2] === previous[i + 2] && next[i + 3] === previous[i + 3]) continue;
+    const x = i / 4 % width, y = Math.floor(i / 4 / width);
+    const px = (x + 0.5) / now.page.sx, py = (y + 0.5) / now.page.sy;
+    const outside = !expected || px < expected.x || px >= expected.x + expected.width || py < expected.y || py >= expected.y + expected.height;
+    changedPixels++;
+    if (outside) outsidePixels++;
+    const key = Math.floor(y / 32) * stride + Math.floor(x / 32);
+    const rect = tiles.get(key) ?? { x, y, right: x + 1, bottom: y + 1, outside };
+    rect.x = Math.min(rect.x, x); rect.right = Math.max(rect.right, x + 1);
+    rect.bottom = y + 1; rect.outside ||= outside;
+    tiles.set(key, rect);
+    next[i] = outside ? 223 : 20; next[i + 1] = outside ? 42 : 165; next[i + 2] = outside ? 74 : 122; next[i + 3] = 255;
+  }
+  if (annotate && changedPixels) now.ctx.putImageData(current, 0, 0);
+  const resources = new Set([...Object.keys(before.metadata.resources), ...Object.keys(now.metadata.resources)]);
+  return { changedPixels, outsidePixels, units: 'px', totalRegions: tiles.size, truncated: tiles.size > 256,
+    regions: [...tiles.values()].slice(0, 256).map(({ x, y, right, bottom, outside }) => ({ x, y, width: right - x, height: bottom - y, outside })),
+    fontChange: before.metadata.fontHash !== now.metadata.fontHash, themeChange: before.metadata.themeHash !== now.metadata.themeHash,
+    resourceChanges: [...resources].filter(id => before.metadata.resources[id] !== now.metadata.resources[id]),
+    baselineLimitations: before.metadata.limitations };
+}
+
+export function pageImage(current: Source, saved: Source, options: Props, signal?: AbortSignal) {
+  const { slide, position } = selectPptxPage(current.ast.presentation, options);
+  if (options.expectedRegion && options.compareSaved !== true) throw new Error('预期区域需要同时启用保存版本对比。');
+  const expected = options.expectedRegion && pptxPageRectangle(current.ast.presentation.slideSize, options.expectedRegion);
+  const now = renderPage(current, slide, options, signal);
+  let comparison;
+  if (options.compareSaved === true) {
+    const before = reference(saved, slide.id, { ...options, width: now.metadata.width, height: now.metadata.height }, signal);
+    if (!before) throw new Error('保存版本中没有唯一对应的幻灯片。');
+    comparison = { snapshot: saved.snapshot, ...difference(now, before, expected) };
+  }
+  const bytes = now.ctx.canvas.encodeSync('png');
+  signal?.throwIfAborted();
+  return { bytes, mimeType: 'image/png', metadata: { page: position + 1, ...now.metadata, sha256: hash(bytes), comparison } };
+}
+
+export function overlaps(raster: Raster) {
+  const viewport = corners(raster.metadata.size);
+  const candidates: Props[] = [];
+  let tested = 0;
+  for (const lower of raster.boxes) {
+    const visible = lower.glyphs.map(g => clip(g.visible, viewport)).filter(p => Math.abs(area(p)) > 1);
+    const total = visible.reduce((n, p) => n + Math.abs(area(p)), 0);
+    if (!total) continue;
+    for (const upper of raster.surfaces) {
+      if (upper.layer <= lower.layer) continue;
+      if ((tested += visible.length) > 250_000 || candidates.length >= 200) return { candidates, truncated: true };
+      const cover = visible.reduce((n, p) => n + Math.abs(area(clip(p, upper.polygon))), 0);
+      if (cover < 1) continue;
+      const lines = raster.boxes.filter(b => b.layer === upper.layer && !b.inherited).flatMap(b => b.lines);
+      let shared = 0;
+      for (const line of lines) {
+        if ((tested += visible.length) > 250_000) return { candidates, truncated: true };
+        shared += visible.reduce((n, p) => n + Math.abs(area(clip(p, line.polygon))), 0);
+      }
+      const reason = upper.role === 'decorative' ? 'decorative-overlay' : shared > 1 ? 'text-on-text' : !upper.opacity ? 'transparent' :
+        upper.role === 'background' ? 'background' : upper.opacity < 1 ? 'translucent' : 'opaque-frame';
+      candidates.push({ lower: lower.shapeId, lowerCell: lower.cellId, upper: upper.shapeId, reason,
+        lowerGroupPath: lower.groupPath, upperGroupPath: upper.groupPath,
+        lowerLayer:lower.layer, upperLayer:upper.layer, role: upper.role, opacity: upper.opacity, frameRatio: Math.min(1, cover / total),
+        textRatio: Math.min(1, shared / total), full: cover / total > 0.99999, basis: 'visible-character-boxes' });
+    }
+  }
+  return { candidates, truncated: false };
+}
+
+const matches = (a: TextBox, b: Props) => !a.inherited && (b.shapeId === undefined || b.shapeId === a.shapeId) &&
+  (b.cellId === undefined || b.cellId === a.cellId);
+
+function summarize(box: TextBox, slide: Props, page: Props, before?: Raster) {
+  const { glyphs: _glyphs, lines, ...item } = box;
+  const previous = before?.boxes.find(b => matches(b, box) && b.cellId === box.cellId);
+  const change = previous && { lineDelta: box.lineCount - previous.lineCount, previousOverflow: previous.overflow,
+    previousScale: previous.scale, previousFonts: previous.fonts, previousClippedRanges: previous.clippedRanges };
+  let resize;
+  if (box.expansion.amount > 0 && !box.cellId && !box.groupPath.length && box.measured) {
+    const shape = slide.elements.find((node: Props) => node.id === box.shapeId);
+    if (shape?.bounds && shape.geometry?.preset === 'rect' && !shape.rotation && !shape.flipVertical &&
+      !box.rotated && !shape.locks?.noResize && !shape.locks?.noSelect && !box.limitations.length) {
+      const bounds = { ...shape.bounds, height: shape.bounds.height + box.expansion.amount };
+      if (bounds.y >= 0 && bounds.y + bounds.height <= page.height) {
+        resize = { kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: box.shapeId, bounds };
+      }
+    }
+  }
+  return { ...item, lines: lines.slice(0, 256), truncated: lines.length > 256, change, resize };
+}
+
+export function inspectPage(current: Source, saved: Source, options: Props, fallbackPage?: number, signal?: AbortSignal) {
+  const { scope, offset = 0, limit = 24 } = options;
+  if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit < 1 || limit > 100) throw new RangeError('排版查询分页无效。');
+  if (!['fixed', 'grow', 'manual'].includes(options.tablePolicy ?? 'fixed')) throw new Error('未知的表格行高策略。');
+  const { slide, position } = selectPptxPage(current.ast.presentation, options, fallbackPage);
+  if (scope === 'region') {
+    const result: Props = readPptxAgentView(current.ast, options, fallbackPage).pptx;
+    const raster = renderPage(current, slide, { width: 1280 }, signal);
+    const items = result.hits.items.map((hit: Props) => {
+      if (hit.type === 'chart') {
+        const chart = raster.charts.find(c=>!c.inherited && c.shapeId===hit.shapeId &&
+          JSON.stringify(c.groupPath)===JSON.stringify(hit.groupPath));
+        if (!chart) return { ...hit, limitations:['chart-unmeasured'] };
+        const rect = result.region;
+        const center = convertDrawingPoint({ x:rect.x+rect.width/2, y:rect.y+rect.height/2 },pageFrame,chart.frame);
+        if (!center) return hit;
+        const scaleX = chart.width/chartSize.width, scaleY = chart.height/chartSize.height;
+        const item = chartHit(chart.scene,{x:center.x/scaleX,y:center.y/scaleY},{x:1,y:1});
+        if (!item) return hit;
+        const { target, box } = item;
+        const polygon = localToPage(chart.frame)({x:box.x*scaleX,y:box.y*scaleY,width:box.width*scaleX,height:box.height*scaleY});
+        const plots: Props[] = chart.shape.plots?.length ? chart.shape.plots : [chart.shape];
+        const locations = plots.flatMap((plot,plotIndex) => (plot.series ?? []).flatMap((series:Props,index:number) =>
+          target.seriesIndex !== undefined && (series.index ?? index) === target.seriesIndex ? [{plotIndex,seriesIndex:index}] : []));
+        const selector = locations.length===1 ? {scope:'chart',slideId:slide.id,shapeId:hit.shapeId,...locations[0],
+          ...(target.pointIndex !== undefined ? {pointIndex:target.pointIndex} : {}),snapshot:current.snapshot} : undefined;
+        return { ...hit, chartElement:{ ...target, polygon, selector,
+          ...(locations.length>1 ? {limitation:'ambiguous-series-index'} : {}) } };
+      }
+      const box = raster.boxes.find(b => matches(b, hit) && b.cellId === hit.cellId);
+      if (!box || !box.measured || Math.abs(area(hit.intersection)) < 1) return hit;
+      return { ...hit, textRanges: ranges(box.glyphs.filter(g => Math.abs(area(clip(g.visible, hit.intersection as Point[]))) > 1)),
+        limitations: box.limitations };
+    });
+    return { ...result, basis: 'drawing-frames+measured-character-boxes', hits: { ...result.hits, items },
+      unchecked: ['glyph-outlines', 'pixel-occlusion', 'nonrectangular-masks', 'inherited-drawings'] };
+  }
+  const raster = renderPage(current, slide, options, signal);
+  const before = options.compareSaved === true ? reference(saved, slide.id, options, signal) : undefined;
+  const selected = raster.boxes.filter(b => matches(b, options));
+  const tables = raster.tables.filter(t => !options.shapeId || t.shapeId === options.shapeId);
+  if ((options.shapeId || options.cellId) && !selected.length && (!tables.length || options.cellId) &&
+     !(options.detail && !options.cellId && raster.charts.some(c=>c.shapeId===options.shapeId))) throw new Error('指定对象没有可测量的文字或表格。');
+  const {characterOffset = 0, characterLimit = 64} = options;
+  if (!Number.isSafeInteger(characterOffset) || characterOffset < 0 ||
+      !Number.isSafeInteger(characterLimit) || characterLimit < 1 || characterLimit > 256) {
+    throw new RangeError('排版字符区域分页无效。');
+  }
+  if (characterOffset && !options.snapshot) throw new Error('字符分页需要原始快照。');
+  const items = selected.slice(offset, offset + limit).map(box => {
+    const summary = summarize(box, slide, raster.page, before);
+    if (!options.shapeId || options.detail !== true || selected.length !== 1) return summary;
+    const total=box.glyphs.length;
+    return { ...summary, characters:{ total, offset:characterOffset,
+      items:box.glyphs.slice(characterOffset, characterOffset+characterLimit),
+      ...(characterOffset+characterLimit < total ? {nextOffset:characterOffset+characterLimit} : {}) } };
+  });
+  const charts = options.detail === true ? raster.charts.filter(c=>!c.inherited && (!options.shapeId || c.shapeId===options.shapeId))
+    .slice(0,limit).map(c=>({shapeId:c.shapeId,groupPath:c.groupPath,total:c.scene.length,offset,
+      ...(c.scene.length > offset+limit ? {nextOffset:offset+limit} : {}),
+      items:c.scene.slice(offset,offset+limit).map(({target,box})=>({ ...target,
+        polygon:localToPage(c.frame)({x:box.x*c.width/chartSize.width,y:box.y*c.height/chartSize.height,
+          width:box.width*c.width/chartSize.width,height:box.height*c.height/chartSize.height}) })) })) : [];
+  return { scope, page: position + 1, ...raster.metadata, units: 'EMU', fontUnits: 'pt',
+    baseline: before ? saved.snapshot : undefined, boxes: { total: selected.length, items, offset,
+      ...(offset + items.length < selected.length ? { nextOffset: offset + items.length } : {}) },
+    ...(options.detail === true ? { drawings: { total:raster.description.drawings.length, offset,
+      items:raster.description.drawings.slice(offset,offset+limit),
+      ...(offset+limit < raster.description.drawings.length ? { nextOffset:offset+limit } : {}) },
+      backgroundHash:raster.description.background } : {}),
+    ...(charts.length ? {charts} : {}), tables, overlaps: overlaps(raster) };
+}
+
+function summary(box: TextBox) {
+  return { shapeId: box.shapeId, cellId: box.cellId, scale: box.scale, lineCount: box.lineCount, requiredHeight: box.requiredHeight,
+    overflow: box.overflow, clippedRanges: box.clippedRanges, measured: box.measured, limitations: box.limitations,
+    sizes: [...new Set(box.fonts.map(f => f.size))] };
+}
+
+// Bounded candidate diagnostics. Never publish the candidate or return its text.
+export function compareLayout(before: Source, after: Source, affected: string[], signal?: AbortSignal) {
+  const changes: Props[] = [], skipped: string[] = [];
+  let tested = 0, total = 0;
+  for (const id of new Set(affected)) {
+    signal?.throwIfAborted();
+    if (tested >= 8) { skipped.push(id); continue }
+    try {
+      const base = reference(before, id, { width: 640 }, signal);
+      const next = reference(after, id, { width: 640 }, signal);
+      if (!next) { skipped.push(id); continue }
+      tested++;
+      const previous = new Map(base?.boxes.filter(b => !b.inherited).map(b => [JSON.stringify([b.shapeId, b.cellId]), summary(b)]));
+      for (const box of next.boxes) {
+        if (box.inherited) continue;
+        const old = previous.get(JSON.stringify([box.shapeId, box.cellId])), value = summary(box);
+        if (JSON.stringify(old) === JSON.stringify(value)) continue;
+        const overflow = !!(box.overflow.x || box.overflow.y || box.clippedRanges.length);
+        const alternatives = !box.measured ? ['manual-review'] : !overflow ? [] :
+          box.cellId ? ['adjust-row-heights', 'split-content'] : ['shorten-text', 'enlarge-frame', 'continue-on-next-slide'];
+        total++;
+        if (changes.length < 100) changes.push({ slideId: id, before: old, after: value, alternatives });
+      }
+    } catch {
+      signal?.throwIfAborted();
+      skipped.push(id);
+    }
+  }
+  return { basis: 'local-character-boxes', units: 'EMU', tested, skipped, total, changes, truncated: changes.length < total };
+}

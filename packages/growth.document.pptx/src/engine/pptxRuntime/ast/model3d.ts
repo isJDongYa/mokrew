@@ -14,6 +14,13 @@ type SourceChoices = Readonly<{ embedded?: PptxModel3dSource; linked?: PptxModel
 
 export type PptxModel3d = Readonly<{
   drawingId?: string;
+  pairedDrawing?: boolean;
+  display?: Readonly<{
+    camera?: Readonly<Record<string, unknown>>;
+    transform?: Readonly<Record<string, unknown>>;
+    viewport?: Readonly<Record<string, unknown>>;
+    lighting?: readonly Readonly<Record<string, unknown>>[];
+  }>;
   primaryDrawingId?: string;
   relationshipId?: string;
   relationshipType?: string;

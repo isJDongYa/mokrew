@@ -274,6 +274,8 @@ export async function checkPptxTransitionsDesktop(context) {
   await mouseClick(show + ' button[aria-label="下一页"]');
   await content(stage, 'Mooring plan morph');
   assert.equal(await evaluate('window.showTransitionForTest.animation.playState'), 'idle');
+  await until(() => evaluate(`!${ui(stage)}?.querySelector('.office-slide-transition-layer,[data-transition-playback]') &&
+    !window.showTransitionForTest.surface.isConnected`), 'remove the interrupted transition surface and the outgoing layer');
   await stop();
   await until(() => evaluate('window.showTransitionForTest.audio.paused && !window.showTransitionForTest.audio.hasAttribute("src")'),
     'release the active show audio on close');

@@ -187,7 +187,36 @@ export async function checkPptxMediaTrimDesktop(context) {
   assert.ok((await host.runtime.dispatch('document.status', { id: await activeDocument() })).revision > revision);
   await until(() => evaluate('window.previousTrimPlayer.paused && !window.previousTrimPlayer.hasAttribute("src")'),
     'the superseded revision stops and releases the playing media');
-  const proof = { stopped, looped, held, late, tone };
+  await select(video);
+  const status = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
+  const beforeCancel = await status();
+  await hit('cancel video trim', ribbon + ' [aria-label="剪裁媒体"]:not(:disabled)');
+  await evaluate(`(() => {
+    const form = ${ui('.form-popover form')};
+    form.querySelector('input').value = '770';
+    form.querySelector('input').focus();
+  })()`);
+  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await waitForForm();
+  assert.equal((await status()).revision, beforeCancel.revision);
+  assert.deepEqual((await model(video)).mediaTrim, trim(video));
+  const fromCue = { ...video, startMs: 770, endMs: 0 };
+  await setTrim(fromCue);
+  await saveDocument();
+  const final = unzipSync(readFileSync(file));
+  const film = 'ppt/media/inspection-original.mp4';
+  assert.ok(final[film]?.length);
+  assert.deepEqual(final[film], secondSave[film]);
+  await reopenSavedOffice(fixture, canvas);
+  assert.deepEqual((await model(video)).mediaTrim, trim(fromCue));
+  await evaluate('void (window.trimTrace.length = 0)');
+  await play(fromCue);
+  await until(async () => (await readings(fromCue))?.seeks.length > 0, 'seek to the 770 ms cue');
+  const cue = await readings(fromCue);
+  opensAt(fromCue, cue);
+  assert.equal(Math.round(cue.duration * 1000), 3200);
+  assert.equal(Math.round(cue.duration * 1000) - fromCue.startMs - fromCue.endMs, 2430);
+  const proof = { stopped, looped, held, late, tone, cue };
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'pptx-55-media-trim-desktop.json'), JSON.stringify(proof, null, 2) + '\n');
   console.log(JSON.stringify(proof));
   passed('PPTX-E521');

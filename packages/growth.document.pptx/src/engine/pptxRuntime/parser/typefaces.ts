@@ -5,6 +5,7 @@ import { pptxTypefaceAttribute, pptxTypefacePart, pptxTypefaceRoot, type PptxTyp
 export function capturePptxTypefaces(entries: ReadonlyMap<string, Uint8Array>,
   parts: readonly { readonly partPath: string; readonly contentType?: string }[]) {
   const families = new Set<string>();
+  const byPart: Record<string,readonly string[]> = {};
   for (const { partPath, contentType } of parts) {
     if (!pptxTypefacePart(partPath, contentType)) continue;
     const source = readArchiveText(entries, partPath);
@@ -12,10 +13,12 @@ export function capturePptxTypefaces(entries: ReadonlyMap<string, Uint8Array>,
     const document = parseOoxmlXml(source, partPath);
     const root = childOoxmlElements(document, undefined, undefined)[0];
     if (!pptxTypefaceRoot(root)) continue;
+    const local = new Set<string>();
     visitOoxmlElements(document, (node: PptxTypefaceElement) => {
       const face = pptxTypefaceAttribute(node)?.value;
-      if (face) families.add(face);
+      if (face) { families.add(face); local.add(face) }
     });
+    if (local.size) byPart[partPath]=Object.freeze([...local]);
   }
-  return Object.freeze([...families]);
+  return { authoredTypefaces:Object.freeze([...families]), typefacesByPart:Object.freeze(byPart) };
 }

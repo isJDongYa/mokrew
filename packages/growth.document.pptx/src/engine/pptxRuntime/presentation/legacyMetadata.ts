@@ -34,7 +34,7 @@ export function readPptxAttachedMetadata(
   entries: Entries, packageModel: PackageModel, profile: Profile,
   ownerPart: string, owner: XmlElement | undefined, commonSlide?: XmlElement,
 ) {
-  const relationships: Relationship[] = pptxRelationshipsFor(packageModel, ownerPart);
+  const relationships: readonly Relationship[] = pptxRelationshipsFor(packageModel, ownerPart);
   const p = profile.presentationml;
   const ownerData = commonSlide ?? owner;
   const customerData = ownerData && firstOoxmlElement(ownerData, p, 'custDataLst');

@@ -1,3 +1,4 @@
+import { configureHandoutGrid } from './slide-handout-layout.js';
 import { waitForSlideBackgrounds } from './slide-background.js';
 import { button, element, input } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
@@ -27,6 +28,7 @@ type PrintOptions = {
   name: string;
   presentation: Fields;
   renderSlide: (slide: Fields) => HTMLElement;
+  renderPrintImage: (slideId: string, signal: AbortSignal) => Promise<{ base64: string; hash: string; limitations: string[] }>;
   writeSettings?: (settings: PrintSettings) => Promise<void>;
 };
 
@@ -223,8 +225,8 @@ function printPages(options: PrintOptions, settings: PrintSettings, source: read
       const paper = masterCanvas(master, size, render, pages.length + 1);
       paper.dataset.slidePrintLayout = 'handout';
       const grid = element('div', 'office-handout-master-layout');
-      grid.dataset.handoutCount = String(count);
-      grid.style.gridTemplateColumns = 'repeat(' + (count >= 9 ? 3 : count >= 4 ? 2 : 1) + ', minmax(0, 1fr))';
+      const slideSize = object(deck.slideSize);
+      configureHandoutGrid(grid, count, numeric(slideSize.width) || 12_192_000, numeric(slideSize.height) || 6_858_000);
       for (const { slide, index } of source.slice(start, start + count)) {
         const canvas = render({ ...slide, hidden: false, paperThumbnail: true });
         canvas.dataset.printSourceSlide = String(index + 1);
@@ -316,6 +318,10 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
   };
   const hidden = checkbox(['打印隐藏幻灯片', 'Print hidden slides'], ['隐藏页', 'Hidden slides'], stored.printHiddenSlides === true);
   const background = checkbox(['打印幻灯片背景', 'Print slide backgrounds'], ['背景', 'Backgrounds'], true);
+  const engine = checkbox(['使用引擎位图打印', 'Use engine bitmap for printing'], ['引擎位图', 'Engine bitmap'], false);
+  engine.field.title = local(['每页一张并包含背景。文字和矢量将转为图像，链接不可点击。', 'One slide per sheet with backgrounds. Text and vectors are rasterized. Links are inactive.']);
+  const warnings = element('span', 'office-slide-print-warnings');
+  warnings.setAttribute('role', 'status');
   const comments = checkbox(['打印批注', 'Print comments'], ['批注', 'Comments'], false);
   const view = select(['纸面查看方式', 'Page display'], [
     ['continuous', ['连续查看', 'Continuous']], ['single', ['单页查看', 'Single page']],
@@ -331,6 +337,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     printer.hidden = false;
   }, () => { /* The system print dialog remains available. */ });
   let pages: PrintablePage[] = [];
+  let rendering: AbortController | undefined;
   let current = 0;
   const settings = (): PrintSettings => ({
     printWhat: layout.value, colorMode: color.value, printHiddenSlides: hidden.control.checked,
@@ -348,32 +355,78 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     await Promise.allSettled(planned.flatMap(({ node }) => [
       waitForSlideBackgrounds(node), ...[...node.querySelectorAll('img')].map(image => image.decode()),
     ]));
+    await document.fonts.ready;
     controller.signal.throwIfAborted();
+    if (planned !== pages) throw new Error(local(['打印范围已变化', 'Print range changed']));
     return planned.map(page => ({ ...page, node: printableClone(page.node) }));
   };
   const print = button(local(['打印', 'Print']), () => app.act(async () => {
     const device = printer.value;
     const output = await readyPages();
-    if (device) await printSlidePagesWithDevice(options.name, output, controller.signal, device);
+    // An empty device requests the system panel with the plan's physical paper size.
+    if (window.mokrew?.wordPrint) await printSlidePagesWithDevice(options.name, output, controller.signal, device);
     else await printOfficePages(options.name, output, [], 'slide');
   }), 'printer');
   const pdf = button(local(['导出 PDF', 'Export PDF']), () => app.act(async () =>
     exportSlidePrintPdf(options.name, await readyPages(), controller.signal)), 'download');
   const save = options.writeSettings && button(local(['保存打印设置', 'Save print settings']), () =>
     app.act(() => options.writeSettings!(settings())), 'save');
+  async function loadBitmaps(source: readonly PrintSlide[], planned: PrintablePage[], signal: AbortSignal) {
+    const issues = new Set<string>();
+    let total = 0;
+    try {
+      for (const [i, { slide }] of source.entries()) {
+        signal.throwIfAborted();
+        const result = await options.renderPrintImage(stringValue(slide.id), signal);
+        signal.throwIfAborted();
+        total += result.base64.length;
+        if (total > 96 * 1024 * 1024) throw new Error(local(['位图总量过大，请缩小打印范围', 'Reduce the print range for bitmap output']));
+        const image = new Image();
+        image.style.cssText = 'display:block;width:100%;height:100%';
+        image.dataset.slideLayoutHash = result.hash;
+        image.src = 'data:image/png;base64,' + result.base64;
+        await image.decode();
+        signal.throwIfAborted();
+        planned[i]!.node.replaceChildren(image);
+        for (const issue of result.limitations) issues.add(issue);
+      }
+      warnings.textContent = issues.size ? local(['部分效果简化', 'Simplified effects']) + ' (' + issues.size + ')' : '';
+      warnings.title = [...issues].join(', ');
+      print.disabled = pdf.disabled = false;
+    } catch (error) {
+      if (!signal.aborted) warnings.textContent = String(error);
+    }
+  }
   const update = () => {
+    rendering?.abort();
+    warnings.textContent = warnings.title = '';
+    engine.control.disabled = layout.value !== 'slides' || !background.control.checked;
+    if (engine.control.disabled) engine.control.checked = false;
     try {
       const plan = settings();
       const deck = options.presentation;
       const source = slidesInPrintRange(deck, range.value, plan.printHiddenSlides);
       const size = plan.printWhat === 'slides' ? dimensions(object(deck.slideSize), [12_192_000, 6_858_000])
         : dimensions(object(deck.notesSize), [6_858_000, 9_144_000]);
-      pages = printPages(options, plan, source, size, background.control.checked);
+      pages = engine.control.checked
+        ? source.map(({ index }, page) => {
+          const node = element('div');
+          node.dataset.printSourceSlide = String(index + 1);
+          return paintPage(node, page, plan.colorMode, size);
+        })
+        : printPages(options, plan, source, size, background.control.checked);
       current = 0;
       viewport.replaceChildren(...pages.map(({ node }) => node));
       if (comments.control.checked) appendPrintComments(viewport, pages, source, size, plan.colorMode, local);
       range.setAttribute('aria-invalid', 'false');
       pageRepaint();
+      if (engine.control.checked && source.length) {
+        print.disabled = pdf.disabled = true;
+        warnings.textContent = local(['正在绘制位图…', 'Rendering bitmaps…']);
+        rendering = new AbortController();
+        void loadBitmaps(source, pages, rendering.signal);
+        return;
+      }
       if (!pages.length) status.textContent = local(['当前范围没有可打印页', 'No printable pages in this range']);
     } catch {
       pages = [];
@@ -384,14 +437,14 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     }
     print.disabled = pdf.disabled = pages.length === 0;
   };
-  for (const control of [layout, color, range, hidden.control, background.control, comments.control]) {
+  for (const control of [layout, color, range, hidden.control, background.control, engine.control, comments.control]) {
     control.addEventListener('change', update, { signal: controller.signal });
   }
   view.addEventListener('change', pageRepaint, { signal: controller.signal });
-  toolBar.append(layout, color, range, hidden.field, background.field, comments.field, view, previous, next, status, printer,
+  toolBar.append(layout, color, range, hidden.field, background.field, engine.field, comments.field, warnings, view, previous, next, status, printer,
     print, pdf, ...(save ? [save] : []), button(app.tr('close'), () => dialog.close(), 'x'));
   dialog.append(toolBar, viewport);
-  dialog.addEventListener('close', () => { controller.abort(); dialog.remove() }, { once: true });
+  dialog.addEventListener('close', () => { rendering?.abort(); controller.abort(); dialog.remove() }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
   update();

@@ -21,7 +21,8 @@ export function editPptxAstThemeDesign(ast, command, sourceEntries) {
     if (!changes) return unchanged(ast);
     const { command: normalized, ...updated } = changes;
     return finish(ast, updated, normalized, emptyPlan(),
-      [{ nodeId: 'pptx:presentation', property: 'typefaces', before: normalized.from, after: normalized.to }]);
+      (normalized.changedSlides ?? [null]).map(id=>({ nodeId:id ? 'pptx:slide:' + id : 'pptx:presentation',
+        property:'typefaces', before:normalized.from, after:normalized.to })));
   }
   const { presentation } = ast;
   const plan = newPptxDesignPlan(ast);

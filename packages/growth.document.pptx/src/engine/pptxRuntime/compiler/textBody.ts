@@ -43,8 +43,15 @@ export function writeTextRelationships(context, written, oldRelationships, pictu
   const slideId = slide.id;
   const nextRelationships = referencedPptxRelationshipIds(written);
   const additions = [];
-  for (const link of Object.values(links ?? {})) {
-    if (!nextRelationships.has(link.id)) continue;
+  for (const pending of Object.values(links ?? {})) {
+    if (!nextRelationships.has(pending.id)) continue;
+    // Created slides have no physical part name until structure is emitted.
+    let link = pending;
+    if (pending.targetSlideId) {
+      const page = context.inspection.parts.slides.find(item => item.id === pending.targetSlideId);
+      if (!page) throw new Error('PPTX text hyperlink has no live destination: ' + pending.targetSlideId);
+      link = { ...pending, target: relativeTarget(slide.partPath, page.partPath), resolvedTarget: page.partPath };
+    }
     const previous = slide.relationships.find(rel => rel.id === link.id);
     if (!previous) additions.push(link);
     else if (previous.target !== link.target || previous.targetMode !== link.targetMode || previous.type !== link.type) {
@@ -71,7 +78,7 @@ export function writeTextRelationships(context, written, oldRelationships, pictu
   }
   if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
   if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {
-    reconcilePptxTextRelationships(context, oldRelationships, additions);
+    reconcilePptxTextRelationships(context, oldRelationships, additions, ['slide']);
   }
 }
 

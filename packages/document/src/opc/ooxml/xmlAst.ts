@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/xmlAst.mjs
+import { activeOoxmlBudget } from '../readBudget.js';
 import { SaxesParser } from 'saxes';
 import { OOXML_NAMESPACE } from './namespaces.js';
 
@@ -29,6 +30,8 @@ export function decodeOoxmlXmlSource(bytes: Uint8Array): string {
 }
 
 export function parseOoxmlXml(source, fileName, limits = {}) {
+    const request = activeOoxmlBudget();
+    request?.checkpoint();
     const budget = xmlBudget(limits);
     const label = fileName ?? '<xml>';
     if (source.length > budget.maxSourceCharacters) {
@@ -50,6 +53,7 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
     });
     parser.on('opentag', (tag) => {
         const depth = stack.length;
+        request?.element(label,depth,elementCount);
         if (depth > budget.maxDepth) {
             throw new Error(`OOXML XML depth limit exceeded in ${label}: ${depth} > ${budget.maxDepth}`);
         }
@@ -67,6 +71,7 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
             throw new Error(`OOXML XML attribute count limit exceeded in ${label}: ${attributeCount} > ${budget.maxAttributes}`);
         }
         for (const item of tagAttributes) {
+            request?.attribute(label,item.value);
             assertXmlNameLength(item.name, budget, label);
             totalAttributeCharacters += item.name.length + item.value.length;
         }

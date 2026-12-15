@@ -15,8 +15,9 @@ export type PptxChartDataTable = Readonly<Record<(typeof PPTX_CHART_DATA_TABLE_F
 export type PptxChartMinorGridlines = Readonly<{ color?: string; dash?: string; hidden: boolean }>;
 export type PptxChartScale = Readonly<{ min?: number; max?: number; step?: number; logBase?: number; minorStep?: number }>;
 export type PptxChartValueAxis = Readonly<{
-  id: string; type: string; minimum?: number; maximum?: number; logBase?: number;
+  id: string; type: string; minimum?: number; maximum?: number; logBase?: number; majorUnit?: number; minorUnit?: number;
 }>;
+export type PptxAxisBounds = Readonly<Partial<Record<'minimum'|'maximum'|'majorUnit'|'minorUnit',number|null>>>;
 export type PptxChartAxisRole = 'category' | 'value';
 export type PptxChartType = 'bar' | 'line';
 type LegendPosition = (typeof PPTX_CHART_LEGEND_POSITIONS)[number];
@@ -24,7 +25,10 @@ type ChartLabels = Readonly<Partial<Record<(typeof PPTX_CHART_LABEL_FLAGS)[numbe
   separator?: string; position?: string; hidden?: boolean;
 }>;
 type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean; layout?: ChartLayout }>;
+type ChartThemePaint = Readonly<{ color?: string; scheme: string; transparency?: number;
+  schemeTransforms?: readonly { type: string; amount: number }[] }>;
 type ChartSeriesStyle = Readonly<{
+  fillPaint?: ChartThemePaint; pointPaints?: Readonly<Record<number,ChartThemePaint>>;
   fillColor?: string; pointColors?: Readonly<Record<number, string>>;
   index: number; marker?: Readonly<{ symbol?: string; size?: number }>;
   labels?: ChartLabels; indices: readonly number[]; points: readonly ChartPointLabel[];
@@ -76,7 +80,7 @@ export type PptxChartAppearanceCommand = Target & (
   (Readonly<{ kind: 'presentation.setChartDataLabels'; seriesIndex?: number }> & LabelSettings) |
   Readonly<{ kind: 'presentation.setChartPointLabel'; seriesIndex: number; pointIndex: number; text: string }> |
   Readonly<{ kind: 'presentation.setChartMarker'; seriesIndex: number; symbol: PptxChartMarkerSymbol; size: number }> |
-  Readonly<{ kind: 'presentation.setChartLogScale'; axisId?: string; base: number | null }> |
+  Readonly<{ kind: 'presentation.setChartLogScale'; axisId?: string; base: number | null; bounds?: PptxAxisBounds }> |
   Readonly<{ kind: 'presentation.setChartMinorGridlines'; axisId?: string; visible: boolean }> |
   (Readonly<{ kind: 'presentation.setChartDataTable'; visible: boolean }> & Partial<PptxChartDataTable>)
 );
@@ -93,7 +97,7 @@ export type PptxChartAppearanceEdit = Target & (
   Readonly<{ kind: 'chartLabels'; seriesIndex?: number; labels: LabelSettings }> |
   Readonly<{ kind: 'chartPointLabel'; seriesIndex: number; pointIndex: number; text: string; position: 'outEnd' | 't' }> |
   Readonly<{ kind: 'chartSeriesMarker'; seriesIndex: number; marker: PptxChartMarker }> |
-  Readonly<{ kind: 'chartValueScale'; axisId: string; base: number | null }> |
+  Readonly<{ kind: 'chartValueScale'; axisId: string; base: number | null; bounds?: PptxAxisBounds }> |
   Readonly<{ kind: 'chartMinorGridlines'; axisId: string; gridlines: PptxChartMinorGridlines | null }> |
   Readonly<{ kind: 'chartDataTable'; flags: Partial<PptxChartDataTable> | null }>
 );

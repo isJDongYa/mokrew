@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/slideLifecycle.mjs
+import { pptxSlideRemoval } from './slideRemoval.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
   inheritedPptxSlideElements,
@@ -228,7 +229,9 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
       : children ? { ...drawing, children } : drawing;
   });
   const copy = Object.freeze({
-    ...deepFreeze(structuredClone(source)),
+    // The source is immutable. In particular, the theme retains the
+    // master's font-scheme identity (including any layout overrides).
+    ...source,
     id: slideId,
     relationshipId: undefined,
     partPath,
@@ -414,6 +417,13 @@ export function deletePptxAstSlide(ast, command) {
   const position = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (position < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[position];
+  const removal = pptxSlideRemoval(ast.presentation, slide);
+  if (!removal.allowed) {
+    const first = removal.blocked[0];
+    throw new Error(`Cannot delete PPTX slide ${slide.id}: ${first.reason} (${first.source} ${first.id}${first.shapeId ? '/' + first.shapeId : ''}, ${removal.blocked.length} blocked)`);
+  }
+  const showNode = 'pptx:presentation:show-properties';
+  const dependentNodes = removal.range ? [showNode] : [];
   const slides = ast.presentation.slides.filter(({ id }) => id !== slide.id);
   const sections = Object.freeze(ast.presentation.sections.map((section) => Object.freeze({
     ...section,
@@ -453,12 +463,17 @@ export function deletePptxAstSlide(ast, command) {
         slideCount: slides.length,
         sections,
         customShows,
+        ...(removal.range ? { showProperties: Object.freeze({
+          ...ast.presentation.showProperties, selection: removal.range,
+        }) } : {}),
       }),
       dirtyNodeIds: Object.freeze([...new Set([
+        ...dependentNodes,
         ...ast.dirtyNodeIds.filter((nodeId) => nodeId !== slideNodeId && !nodeId.startsWith(shapeNodePrefix)),
         'pptx:presentation:slides',
       ])]),
-      dirtyFields: addDirtyField(dirtyFields, 'pptx:presentation:slides', 'children'),
+      dirtyFields: addDirtyField(removal.range ? addDirtyField(dirtyFields, showNode, 'selection') : dirtyFields,
+        'pptx:presentation:slides', 'children'),
       structuralEdits: Object.freeze([
         ...ast.structuralEdits,
         Object.freeze({ kind: 'presentation.deleteSlide', slideId: slide.id }),
@@ -475,9 +490,10 @@ export function deletePptxAstSlide(ast, command) {
       chartDataEdits: filterSlideEdits(ast.chartDataEdits, slide.id),
     }),
     changed: true,
-    changedNodeIds: Object.freeze(['pptx:presentation:slides', slideNodeId]),
+    changedNodeIds: Object.freeze(['pptx:presentation:slides', slideNodeId, ...dependentNodes]),
     structuralChanges: Object.freeze([Object.freeze({
       kind: 'delete',
+      impacts: Object.freeze(removal.impacts.map(item => Object.freeze(item))),
       nodeId: slideNodeId,
       parentNodeId: 'pptx:presentation:slides',
       position,

@@ -1,3 +1,4 @@
+import { configureHandoutGrid } from './slide-handout-layout.js';
 import { button, element } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
@@ -112,8 +113,8 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
   if (kind === 'handout') {
     const count = numeric(object(part.printLayout).count) || 6;
     const thumbnails = element('div', 'office-handout-master-layout');
-    thumbnails.dataset.handoutCount = String(count);
-    thumbnails.style.gridTemplateColumns = 'repeat(' + (count >= 9 ? 3 : count >= 4 ? 2 : 1) + ', minmax(0, 1fr))';
+    const slideSize = object(presentation.slideSize);
+    configureHandoutGrid(thumbnails, count, numeric(slideSize.width) || 12_192_000, numeric(slideSize.height) || 6_858_000);
     for (const slide of records(presentation.slides).filter(slide => slide.hidden !== true).slice(0, count)) {
       thumbnails.append(render({ ...slide, paperThumbnail: true }));
     }

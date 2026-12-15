@@ -145,6 +145,31 @@ export async function checkPptxAttachmentsDesktop(context) {
   assert.equal((await status()).cursor, untouched.cursor);
   assert.deepEqual(readFileSync(filePath), source);
 
+  await doubleClick(await hitShape('4'));
+  await exists(panel + ' ' + caption('编辑嵌入数据'), 'workbook values are editable separately from the poster');
+  await mouseClick(panel + ' ' + caption('编辑嵌入数据'));
+  const valueSelector = panel + ' input[aria-label="单元格新值"]';
+  const selectCell = panel + ' select[aria-label="嵌入单元格"]';
+  await exists(selectCell, 'load typed worksheet cells from the live shape AST');
+  const prior = await evaluate(`(() => {
+    const picker = ${ui(selectCell)};
+    picker.selectedIndex = Array.from(picker.options).findIndex(o => o.text.startsWith('Review!C4 '));
+    picker.dispatchEvent(new Event('change'));
+    return ${ui(valueSelector)}.value;
+  })()`);
+  assert.equal(prior, '17');
+  await evaluate(ui(valueSelector) + '.value = "28"');
+  await mouseClick(panel + ' ' + caption('应用数据'));
+  await until(async () => (await drawing('4')).embeddedObject.pendingWorkbook, 'apply the edited child workbook');
+  const raster = shape('4') + ' .office-slide-object-preview img';
+  await until(() => evaluate(ui(raster) + '?.naturalWidth === 956'), 'refresh native poster without saving the parent');
+  await shot('pptx-266-embedded-native-values');
+  await history('撤销');
+  await until(async () => !(await drawing('4')).embeddedObject.pendingWorkbook, 'undo workbook and its picture together');
+  await until(() => evaluate(ui(raster) + '?.naturalWidth !== 956'), 'restore original poster pixels');
+  assert.equal((await status()).cursor, untouched.cursor);
+  assert.deepEqual(readFileSync(filePath), source);
+
   await hit('activate Insert ribbon',ribbon + '[role=tab][data-office-tab=insert]');
   await hit('insert a chosen local file',ribbon + caption('插入附件'));
   const address = picker + ' .path-picker-toolbar input';

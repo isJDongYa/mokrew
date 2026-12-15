@@ -1,3 +1,4 @@
+import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { NativeSession } from '@mokrew/document/native';
@@ -14,6 +15,7 @@ type PresentationSession = NativeSession & {
 
 export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>) {
   const slideClipboard = new PptxSlideClipboard();
+  const drawingClipboard = new PptxDrawingClipboard();
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
     originalIfUnchanged: true,
@@ -24,11 +26,11 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (compound && compound.kind !== 'encrypted') throw new Error('OLE 复合文件缺少可识别的 PowerPoint 文稿或 Office 加密记录。');
       if (/\.ppt$/iu.test(name)) throw new Error('扩展名 .ppt 与 Office Open XML 封装不符，请核对原文件的 PowerPoint 格式。');
       const engine = await import('./engine/pptxRuntime/session.js');
-      if (compound?.kind !== 'encrypted') return engine.createPptxDocumentSession(name, bytes, { slideClipboard, archiveMode: 'incremental' }) as unknown as NativeSession;
+      if (compound?.kind !== 'encrypted') return engine.createPptxDocumentSession(name, bytes, { slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession;
       if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
       const prompt = () => Object.assign(new Error('此演示文稿需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { password, slideClipboard, archiveMode: 'incremental' }) as unknown as NativeSession }
+      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { password, slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;
@@ -36,7 +38,9 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     },
     projection({ native }, request, signal) {
       const presentation = native as PresentationSession | undefined;
-      if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'selection-reference') return native?.preview?.(request);
+      if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'pptx-agent-page' || request.view === 'selection-reference') return native?.preview?.({ ...request, signal });
+      if (request.view === 'presentation-print-page') return native?.preview?.({ ...request, signal, deferred: true });
+      if (request.view === 'presentation-delivery-plan' || request.view === 'presentation-export-copy') return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-export-pictures') return native?.preview?.(request);
       if (request.view === 'presentation-attachment') return native?.preview?.(request);
       if (request.view === 'presentation-shape-merge') return native?.preview?.(request);

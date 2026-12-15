@@ -67,7 +67,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   }, inspection, readMarkup,
   (slideId, text) => { textBodiesBySlide[slideId] = text; },
   (slideId, media) => { mediaSourcesBySlide[slideId] = media; },
-  inherited => { textInheritance = inherited; }, selectedSlideIds);
+  inherited => { textInheritance = inherited; }, selectedSlideIds, incomingMarkup);
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),
@@ -117,7 +117,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }),
     source,
     ...(modifyVerifier ? { modifyVerifier } : {}),
-    authoredTypefaces: capturePptxTypefaces(entries, source.parts),
+    ...capturePptxTypefaces(entries, source.parts),
     resourcePaths: Object.freeze([...resourcePaths].sort()),
     resourceMimeTypes: Object.freeze(resourceMimeTypes),
     dirtyNodeIds: Object.freeze([]),

@@ -101,6 +101,18 @@ export async function checkPptxTransitionCompatibilityDesktop(context) {
   assert.equal(created.transitionFallback.type, 'push');
   assert.equal(created.transitionFallback.direction, 'l');
   assert.equal(created.transition.advanceAfterMs, 3500);
+  const preview = control('预览切换');
+  assert.match(await evaluate(ui(preview) + '.title'), /匹配 [1-9]/u);
+  const match = await evaluate(`(() => {
+    ${ui(preview)}.click();
+    const surface = ${ui(slide(2))};
+    const objects = [...surface.querySelectorAll('[data-slide-text-object]')].flatMap(node => node.getAnimations())
+      .filter(a => a.effect.getKeyframes().every(f => f.translate && f.scale));
+    return { mode: surface.dataset.transitionPlayback, count: objects.length };
+  })()`);
+  assert.equal(match.mode,'object');
+  assert.ok(match.count > 0);
+  await until(() => evaluate('!' + ui(slide(2)) + '.dataset.transitionPlayback'), 'remove every morph track after preview');
   assert.deepEqual(readFileSync(path), original);
   await saveDocument();
   await reopenSavedOffice(name, slide(1));

@@ -1,3 +1,4 @@
+import { textBoundaries } from './textBoundaries.js';
 import { pptxLiteralPattern } from '../presentation/search.js';
 
 type TextBody = { text?: string; paragraphs?: readonly { text?: string }[] };
@@ -50,11 +51,14 @@ export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, q
     const notes = includeNotes && slide.notes?.text;
     const sources = notes ? [...segments, { shape: '', name: '', inherited: false, value: notes }] : segments;
     for (const { value, ...segment } of sources) {
+      let bounds: ReturnType<typeof textBoundaries> | undefined;
       for (const hit of value.matchAll(pattern)) {
         const offset = hit.index;
         const length = hit[0].length;
-        const start = Math.max(0, offset - 24);
-        const end = Math.min(value.length, offset + length + 38);
+        bounds ??= textBoundaries(value);
+        if (!bounds.valid(offset, offset + length)) continue;
+        const start = bounds.ceil(Math.max(0, offset - 24));
+        const end = bounds.floor(Math.min(value.length, offset + length + 38));
         const excerpt = (start ? '…' : '') + value.slice(start, end).replace(/\s+/gu, ' ') + (end < value.length ? '…' : '');
         const nodeId = !slide.id || segment.inherited ? undefined : segment.shape
           ? 'pptx:shape:' + slide.id + ':' + segment.shape : 'pptx:slide:' + slide.id;

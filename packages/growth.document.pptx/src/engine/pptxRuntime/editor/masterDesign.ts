@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { pptxSourceGraph } from '../ast/sourceGraph.js';
 import { isDeepStrictEqual } from 'node:util';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -337,8 +338,8 @@ function projectSlidePlaceholders(slide, directElements, layout, master) {
 function externallyUsed(ast, parts, exceptions, ignoreSlides = false) {
   const except = new Set(exceptions);
   if (ignoreSlides) for (const part of ast.source.parts) if (part.contentType?.endsWith('.slide+xml')) except.add(part.partPath);
-  return ast.source.relationshipSets.some(set => !parts.has(set.sourcePart) && !except.has(set.sourcePart)
-    && set.relationships.some(relation => relation.targetMode === 'Internal' && parts.has(relation.resolvedTarget.replace(/[?#].*$/u, ''))));
+  const index = pptxSourceGraph(ast.source);
+  return [...parts].some(part => index.incoming(part).some(({ owner }) => !parts.has(owner) && !except.has(owner)));
 }
 
 function updateShapeTree(elements, replace) {
@@ -386,10 +387,8 @@ export function isPptxThemeShared(ast, themePart, sourceMaster) {
   const retired = new Set(ast.structuralEdits.filter(edit => edit.kind === 'pptx.masterDesign'
     && edit.command.kind === 'presentation.deleteSlideMaster').map(edit => edit.command.masterPartPath));
   if (ast.presentation.masters.some(master => master.partPath !== sourceMaster && master.theme?.partPath === themePart)) return true;
-  return ast.source.relationshipSets.some(({ sourcePart, relationships }) => sourcePart !== sourceMaster
-    && sourcePart !== themePart && !retired.has(sourcePart) && relationships.some(relation => relation.targetMode === 'Internal'
-      && relation.resolvedTarget.split(/[?#]/u, 1)[0] === themePart
-      && !(current.has(sourcePart) && relation.type.endsWith('/theme'))));
+  return pptxSourceGraph(ast.source).incoming(themePart).some(({ owner, link }) => owner !== sourceMaster
+    && owner !== themePart && !retired.has(owner) && !(current.has(owner) && link.type.endsWith('/theme')));
 }
 
 function editMasterFonts(ast, command, master, plan, update) {
@@ -479,6 +478,7 @@ function resetSlidePlaceholders(ast, command) {
     const own = Object.freeze({ ...shape, bounds: Object.freeze({ x: 0, y: 0, width: 0, height: 0 }),
       rotation: 0, flipHorizontal: false, flipVertical: false, transformExplicit: false });
     const [inherited] = resolvePptxSlidePlaceholders([own], layout?.elements ?? [], master?.elements ?? []);
+    if (inherited.placeholderSources?.ambiguous) throw new Error('Ambiguous PPTX placeholder for shape ' + shape.id);
     if (!inherited.transformExplicit) return shape;
     const nodeId = `pptx:shape:${slide.id}:${shape.id}`;
     const graph = ['table', 'chart', 'diagram', 'embeddedObject', 'unknownGraphic'].includes(shape.type);

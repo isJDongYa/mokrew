@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { pptxSourceGraph } from '../ast/sourceGraph.js';
 import { relationshipPart } from '../presentation/editorXmlSupport.js';
 import { allocatePptxPresentationPropertiesPath } from '../ast/printProperties.js';
 import { assertPptxPresentationAst } from '../ast/model.js';
@@ -63,6 +64,13 @@ function designParts(before, after, command, change, add, rel) {
   const old = before.presentation, current = after.presentation;
   const edit = after.structuralEdits.at(-1);
   const plan = after.structuralEdits !== before.structuralEdits ? edit : undefined;
+  if (command.kind === 'presentation.replacePresentationFonts') {
+    const scoped = plan?.command?.partPaths;
+    if (scoped) for (const part of scoped) add(part);
+    else for (const [part,faces] of Object.entries(before.typefacesByPart ?? {})) {
+      if (after.typefacesByPart?.[part] !== faces) add(part);
+    }
+  }
   const layout = command.layoutPartPath;
   const master = command.masterPartPath;
   for (const part of plan?.parts ?? []) {
@@ -159,8 +167,7 @@ export function planPptxEdit(before, after, command, change) {
         if (item.type === 'chart' && item.partPath && (!was || was.series !== item.series || was.chartAppearance !== item.chartAppearance
             || was.chartType !== item.chartType || was.title !== item.title)) {
           if (was && was.partPath === item.partPath && kind !== 'presentation.setChartData' && /Chart/u.test(kind)) {
-            const owners = after.source.relationshipSets.flatMap(set => set.relationships.filter(link =>
-              link.resolvedTarget === item.partPath && link.targetMode === 'Internal'));
+            const owners = pptxSourceGraph(after.source).incoming(item.partPath);
             const uses = [...shapes.values()].filter(shape => shape.type === 'chart' && shape.partPath === item.partPath);
             if (owners.length > 1 || uses.length !== 1) throw new Error('PPTX chart shares its native part with another drawing');
           }
@@ -168,14 +175,19 @@ export function planPptxEdit(before, after, command, change) {
           if (!was || kind === 'presentation.setChartData') add(item.sourceWorkbook?.partPath);
           if (!was) { rel(item.partPath); rel(page.partPath); add(manifest, page.partPath); }
         }
+        if (item.type === 'embedded-object' && was && item.workbookAst !== was.workbookAst) {
+          add(item.embeddedObject.sourcePartPath, item.embeddedObject.fallback.resourceId);
+          if (item.embeddedObject.fallback.resourceId !== was.embeddedObject.fallback.resourceId) { rel(page.partPath); add(manifest); }
+        }
         if (item.type === 'diagram' && item.diagramMarkup !== was?.diagramMarkup) {
           for (const slot of item.diagramChangedSlots ?? []) add(item.diagramMarkup?.[slot]?.partPath);
         }
       }
     }
-    if (original && !design && !['presentation.setHandoutPaper','presentation.setAuxiliaryMasterPlaceholder'].includes(kind)) {
-      if (kind === 'presentation.setNotesText') add(page.notes?.partPath);
-      else if (!/Chart|Diagram/u.test(kind) || !dirty.size) add(page.partPath);
+    if (original && !design && !['presentation.setSlideSize','presentation.setHandoutPaper','presentation.setAuxiliaryMasterPlaceholder'].includes(kind)) {
+      if (original.notes !== page.notes) add(page.notes?.partPath);
+      if (original.notes !== page.notes && original.elements === page.elements) continue;
+      if (!/Chart|Diagram|EmbeddedWorkbook/u.test(kind) || !dirty.size) add(page.partPath);
       if (original.layout?.partPath !== page.layout?.partPath || change.textRelationshipsRemoved || change.textRelationshipsAdded
         || ['presentation.setShapeAction','presentation.setSlideTransitionSound'].includes(kind)) rel(page.partPath);
     }
@@ -202,7 +214,13 @@ export function planPptxEdit(before, after, command, change) {
   if (kind === 'document.removeDigitalSignatures') add(manifest, '_rels/.rels');
   if (after.auxiliaryPaperEdits !== before.auxiliaryPaperEdits) add(after.auxiliaryPaperEdits.at(-1)?.partPath ?? next.partPath);
   if (after.structuralEdits !== before.structuralEdits && last?.kind === 'presentation.importSlides') {
+    if (last.commentAuthors) add(last.commentAuthors.partPath);
+    if (last.modernCommentAuthors) add(last.modernCommentAuthors.partPath);
     for (const part of last.parts) { add(part.partPath); if (part.relationships.length) rel(part.partPath); }
+  }
+  if (kind === 'presentation.duplicateShape' && after.shapeStructureEdits.at(-1)?.pictures) {
+    add(manifest);
+    rel(next.slides.find(slide => slide.id === command.slideId).partPath);
   }
   if (before.attachmentAssets !== after.attachmentAssets) {
     const assets = new Set([...Object.keys(before.attachmentAssets ?? {}), ...Object.keys(after.attachmentAssets ?? {})]);

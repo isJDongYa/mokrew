@@ -16,6 +16,11 @@ export function copiedPptxCommentId(id: string, slideId: string): string {
 export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, original: string, target: string,
   originalSlideId: string, copySlideId: string): void {
   const document = parseOoxmlXml(readArchiveText(entries, original), original) as { children: XmlNode[] };
+  rebindPptxModernCommentPart(document, originalSlideId, copySlideId);
+  writeArchiveText(entries, target, serializeOoxmlXml(document));
+}
+
+export function rebindPptxModernCommentPart(document: { children: XmlNode[] }, originalSlideId: string, copySlideId: string): void {
   const attribute = (name: string) => ooxmlName('', name, '');
   const visit = (nodes: XmlNode[]) => {
     for (const raw of nodes) {
@@ -34,5 +39,4 @@ export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, orig
     }
   };
   visit(document.children);
-  writeArchiveText(entries, target, serializeOoxmlXml(document));
 }

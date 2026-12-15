@@ -27,7 +27,10 @@ export async function checkPptxPrintOptionsDesktop(context) {
   const directory = savedChecklistSamples || join(project, 'print-options');
   mkdirSync(directory, { recursive: true });
   const pdfAction = control('button', '导出 PDF') + ':not(:disabled)';
-  const open = () => hit('open real presentation print preview', '.document-reading-controls button[aria-label="打印预览"]');
+  const open = async () => {
+    await hit('open real presentation print preview', '.document-reading-controls button[aria-label="打印预览"]');
+    await until(()=>evaluate(`Boolean(${ui(layout)})`),'mount page settings in print preview');
+  };
   const close = () => hit('close presentation print preview', control('button', '关闭'));
   const paperList = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper)}), sheet => ({
     side: Number(sheet.dataset.slidePrintPaper),
@@ -90,6 +93,16 @@ print(String(decoding: try JSONEncoder().encode(pages), as: UTF8.self))
   assert.equal(background?.length, 3);
   assert.notDeepEqual(background, [255, 255, 255]);
   const withBackground = await exportPdf(name, 'background-enabled', 1);
+  const bitmap = control('input', '使用引擎位图打印');
+  await mouseClick(bitmap);
+  await valueOf(range, '1');
+  await valueOf(range, '2');
+  await until(() => evaluate(`Boolean(${ui(paper + '[data-print-source-slide="2"] img[data-slide-layout-hash]')}?.naturalWidth && ${ui(pdfAction)})`),
+    'the final requested slide has an engine image and enables PDF output');
+  assert.equal(await evaluate(`${ui(paper + ' img')}.naturalWidth`), 1920);
+  const imagePdf = await exportPdf(name, 'engine-bitmap', 1);
+  assert.ok(pixelsOfColor(raster(imagePdf, 1), background) > .7);
+  await mouseClick(bitmap);
   await mouseClick(backgrounds);
   const [off] = await paperList();
   assert.deepEqual(off, { ...on, background: 'rgb(255, 255, 255)' });
@@ -172,7 +185,7 @@ export async function checkPptxNativePrintDesktop(context) {
   await call('Page.bringToFront');
   await evaluate(`window.pptxNativePrintPlan = undefined;
     const observer = new MutationObserver(() => {
-      const output = document.querySelector('.office-print-frame')?.contentDocument;
+      const output = document.querySelector('.office-print-export.slide-print-export');
       if (!output) return;
       window.pptxNativePrintPlan = Array.from(output.querySelectorAll('.print-page'), sheet => ({
         width: sheet.style.width, height: sheet.style.minHeight,
@@ -190,7 +203,7 @@ export async function checkPptxNativePrintDesktop(context) {
   if (click.status === 'rejected' && !String(click.reason).includes('Window script timed out: Input.dispatchMouseEvent')) throw click.reason;
   const native = JSON.parse(observed.value.stdout);
   assert.ok(native.cancelled && native.controls.includes('PDF'), 'verify and cancel the native print panel');
-  await until(() => evaluate('Boolean(window.pptxNativePrintPlan) && !document.querySelector(".office-print-frame") && Boolean(' + ui(modal) + ')'),
+  await until(() => evaluate('Boolean(window.pptxNativePrintPlan) && !document.querySelector(".office-print-frame, .office-print-export") && Boolean(' + ui(modal) + ')'),
     'cancel native printing and clean up its presentation-only output');
   const plan = await evaluate('window.pptxNativePrintPlan');
   assert.deepEqual(plan, [
@@ -487,4 +500,191 @@ export async function checkPptxPrintThemeDesktop(context) {
     }, null, 2) + '\n');
   }
   passed('PPTX-UI-038 live print controls and pixel-identical handout PDFs');
+}
+
+// K173 / K201. Exercise the paper and the field values users see before printing.
+const paper57 = 'pptx-57-handout-paper-slide-fields-and-notes.pptx';
+export const pptxPaperPrintFixtures = [paper57];
+export async function checkPptxPaperPrintDesktop({ activeDocument, evaluate, hit, host, openOffice, passed, project, ui, valueOf }) {
+  const path = join(project, paper57), bytes = readFileSync(path);
+  await openOffice(paper57, '.slide-surface[data-document-page="1"]');
+  const id = await activeDocument();
+  const status = () => host.runtime.dispatch('document.status', { id });
+  const inspect = async () => {
+    const { slideSize, notesSize, printProperties } = (await host.runtime.dispatch('document.preview', { id })).content.presentation;
+    return { slideSize, notesSize, printProperties, revision: (await status()).revision };
+  };
+  const before = await inspect();
+  const open = () => hit('preview the authored handout plan', '.document-reading-controls button[aria-label="打印预览"]');
+  const close = () => hit('discard temporary paper choices', control('button', '关闭'));
+  const plan = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper)}), sheet => {
+    const items = [sheet, ...sheet.querySelectorAll('[data-print-source-slide]')].filter(n=>n.dataset.printSourceSlide);
+    const bounds = sheet.getBoundingClientRect(), grid = sheet.querySelector('.office-handout-master-layout')?.getBoundingClientRect();
+    return {
+      slides: items.map(n=>Number(n.dataset.printSourceSlide)), text:sheet.textContent,
+      width:bounds.width, height:bounds.height, sheet:Number(sheet.dataset.slidePrintPaper),
+      number:sheet.querySelector(':scope > .slide-shape [data-slide-field="slidenum"]')?.textContent,
+      fits:!grid || items.every(n=>{const r=n.getBoundingClientRect();return r.width>5 && r.height>5 &&
+        r.top>=grid.top-1 && r.left>=grid.left-1 && r.bottom<=grid.bottom+1 && r.right<=grid.right+1}),
+      slot:items[0]?.getBoundingClientRect().width
+    };
+  })`);
+  await open();
+  const visible = [1, 2, 3, 5, 6];
+  for (const format of ['slides', 'notes']) {
+    await valueOf(layout, format);
+    const pages = await plan();
+    assert.deepEqual(pages.map(p=>p.slides), visible.map(i=>[i]));
+    const { width, height } = format === 'notes' ? before.notesSize : before.slideSize;
+    assert.ok(pages.every(p=>Math.abs(p.width / p.height - width / height)<0.002));
+    if (format === 'notes') assert.ok(pages.every((p,i)=>p.text.includes('Slide '+visible[i]+' briefing notes')));
+  }
+  for (const n of [1, 2, 3, 4, 6, 9]) {
+    await valueOf(layout, 'handouts' + n);
+    const pages = await plan();
+    assert.deepEqual(pages.map(p=>p.slides),Array.from({length:Math.ceil(visible.length/n)},(_,i)=>visible.slice(i*n,i*n+n)));
+    assert.ok(pages.every((p,i)=>p.fits && p.sheet===i+1 && p.number===String(i+1) && Math.abs(p.slot-pages[0].slot)<1),
+      'stable handout slots and paper numbers '+n+' '+JSON.stringify(pages.map(({text,...p})=>p)));
+  }
+  await valueOf(layout,'handouts2');
+  await valueOf(range,'2–6');
+  await hit('include the hidden slide just for this preview',hidden);
+  assert.deepEqual((await plan()).map(p=>p.slides),[[2,3],[4,5],[6]]);
+  await close();
+  assert.deepEqual(await inspect(),before);
+  await open();
+  assert.equal(await evaluate(ui(layout)+'.value'),'handouts3');
+  assert.deepEqual((await plan()).map(p=>p.slides),[[1,2,3],[5,6]]);
+  await close();
+  assert.deepEqual(readFileSync(path),bytes);
+  passed('K173 K201 57 slides, notes and six handout layouts, printed numbers, slot bounds and temporary overrides');
+}
+
+export const pptxPageProofFixtures=['pptx-73-native-shape-picture-appearance.pptx'];
+export async function checkPptxPageProofDesktop(context) {
+  const {activeDocument,call,evaluate,hit,host,mouseClick,openOffice,passed,project,resize,ui,until,valueOf,toggleMax,savedChecklistSamples}=context;
+  const engine=join(process.cwd(),process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree','node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js');
+  const {createPptxDocumentSession:open}=await import(pathToFileURL(engine));
+  const file=pptxPageProofFixtures[0], path=join(project,file);
+  const title='按季度检查数据更新情况保证本机演示页面完整清楚';
+  const d=open(file,readFileSync(path));
+  const target={slideId:'256',shapeId:'2'};
+  const settings={radius:8,color:'#19263B',opacity:85,direction:0,distance:22};
+  d.apply({kind:'document.batch',commands:[
+    {kind:'presentation.setShapeEffect',...target,shapeId:'4',effect:'outerShdw',settings},
+    {kind:'presentation.setShapeStyle',...target,shapeId:'5',fill:{color:'#0080FF',transparency:50}},
+    {kind:'presentation.setShapeTransform',...target,bounds:{x:700000,y:100000,width:2290000,height:1320000}},
+    {kind:'presentation.setShapeText',...target,paragraphs:[{runs:[{text:title,fontSize:18,fontFamily:'PingFang SC'}]}]},
+    {kind:'presentation.setShapeTransform',...target,shapeId:'3',bounds:{x:3800000,y:410000,width:7200000,height:900000}},
+    {kind:'presentation.setTextHyperlink',...target,shapeId:'3',range:{start:0,end:5},hyperlink:{kind:'external',target:'https://example.invalid/slides'}}
+  ]});
+  const source=d.serialize();
+  const query=width=>d.preview({view:'pptx-agent-ast',selector:{scope:'layout',detail:true,page:1,shapeId:'2',width}}).pptx.boxes.items[0];
+  const expected=query(1280);
+  const breaks=expected.lines.map(line=>title.slice(line.start,line.end));
+  assert.equal(breaks.length,3);
+  assert.deepEqual(expected.clippedRanges,[]);
+  assert.deepEqual(expected.overflow,{x:0,y:0});
+  for(const w of [640,1920,2560]) {
+    assert.deepEqual(query(w).lines,expected.lines);
+    assert.deepEqual(query(w).characters,expected.characters);
+  }
+  const png=d.preview({view:'pptx-agent-page',selector:{page:1,width:1920,output:'print'}});
+  d.close();
+  writeFileSync(path,source);
+  const first='.document-body .slide-surface[data-document-page="1"]:not([hidden])';
+  const output=savedChecklistSamples || join(project,'proof-73');
+  mkdirSync(output,{recursive:true});
+  await resize(1600,960);
+  await openOffice(file,first);
+  const id=await activeDocument();
+  const status=()=>host.runtime.dispatch('document.status',{id});
+  const anchor=async()=> (await host.runtime.dispatch('document.preview',{id,view:'pptx-agent-ast',selector:{scope:'slide',page:1}})).content;
+  const initial=await anchor();
+  const before=await status();
+  const measure=selector=>evaluate(`(async()=>{
+    await document.fonts.ready;
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const root=${ui(selector)};
+    const p=[...root.querySelectorAll('.slide-text-paragraph')].find(el=>el.textContent===${JSON.stringify(title)});
+    if (!p) return {error:'no title',text:root.innerText.slice(0,200)};
+    const lines=new Map(), walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+    const range=document.createRange();
+    let node;
+    while((node=walker.nextNode()))for(let i=0;i<node.length;i++){
+      range.setStart(node,i); range.setEnd(node,i+1);
+      const y=Math.round(range.getBoundingClientRect().y);
+      lines.set(y,(lines.get(y)||'')+range.toString());
+    }
+    const shape=p.closest('.slide-shape');
+    return {lines:[...lines.values()],overflow:!!shape.querySelector('.slide-text-overflow:not([hidden])')};
+  })()`);
+  if (before.mode!=='read') await hit('view in read mode','.document-mode[aria-label="只读"]');
+  for (const mode of ['read','edit']) {
+    if(mode==='edit')await hit('enter native edit','.document-mode[aria-label="编辑"]');
+    const zoom=(mode==='edit'?'.slide-status-tools':'.document-reading-controls:not([hidden])')+' input[data-zoom]';
+    await until(()=>evaluate('Boolean('+ui(zoom)+')'),'mount '+mode+' zoom controls');
+    for(const scale of [50,100,200]) {
+      await valueOf(zoom,scale+'%');
+      await until(()=>evaluate(ui(zoom)+'.value==="'+scale+'%"'),'apply '+scale+'%');
+      const actual=await measure(first);
+      console.log(mode,scale,actual);
+      assert.deepEqual(actual,{lines:breaks,overflow:false});
+    }
+  }
+  await hit('leave editor without changing the slide','.document-mode[aria-label="只读"]');
+  await hit('print from the same revision','.document-reading-controls button[aria-label="打印预览"]');
+  await until(()=>evaluate('Boolean('+ui(layout)+')'),'mount print layout');
+  await valueOf(layout,'slides');
+  await valueOf(range,'1');
+  assert.deepEqual(await measure(paper),{lines:breaks,overflow:false});
+  const bitmap=control('input','使用引擎位图打印');
+  const pdfAction=control('button','导出 PDF')+':not(:disabled)';
+  for(const mode of ['standard','bitmap']){
+    if(mode==='bitmap') {
+      await mouseClick(bitmap);
+      await until(()=>evaluate(`Boolean(${ui(paper+' img[data-slide-layout-hash]')}?.naturalWidth && ${ui(pdfAction)})`),'load snapshot bitmap');
+      assert.equal(await evaluate(ui(paper+' img')+'.dataset.slideLayoutHash'),png.metadata.layoutHash);
+    }
+    const directory=join(output,mode);
+    mkdirSync(directory,{recursive:true});
+    const pdf=join(directory,file.replace('.pptx','.pdf'));
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
+    try {
+      await hit('export the '+mode+' PDF',pdfAction);
+      await until(()=>existsSync(pdf)&&readFileSync(pdf).subarray(-32).includes(Buffer.from('%%EOF')),'complete PDF',30000);
+    } finally {await call('Page.setDownloadBehavior',{behavior:'default'})}
+    const result=JSON.parse(execFileSync('swift',['-e',`
+import Foundation
+import PDFKit
+let doc = PDFDocument(url: URL(fileURLWithPath: CommandLine.arguments[1]))!
+let p = doc.page(at: 0)!
+let size = p.bounds(for: .mediaBox)
+let report: [String:Any] = ["pages":doc.pageCount, "width":size.width, "height":size.height, "text":p.string ?? "",
+  "urls":p.annotations.compactMap { $0.url?.absoluteString ?? ($0.action as? PDFActionURL)?.url?.absoluteString }]
+print(String(decoding: try JSONSerialization.data(withJSONObject: report), as: UTF8.self))
+`,pdf],{encoding:'utf8'}));
+    console.log(mode,result);
+    assert.equal(result.pages,1);
+    assert.ok(Math.abs(result.width-960)<1 && Math.abs(result.height-540)<1);
+    if (mode==='standard') {
+      for (const line of breaks) assert.ok(result.text.replace(/\s/gu,'').includes(line));
+      assert.ok(result.urls.includes('https://example.invalid/slides'));
+    } else assert.equal(result.text.trim(),'');
+    const bytes=execFileSync('pdftoppm',['-singlefile','-r','72',pdf],{maxBuffer:4000000});
+    const start=bytes.indexOf(Buffer.from('\n255\n'))+5;
+    const rgb=(x,y)=>[...bytes.subarray(start+3*(960*y+x),start+3*(960*y+x)+3)];
+    const translucent=rgb(342,261);
+    const shadow=rgb(199,261);
+    console.log('pixels',translucent,shadow);
+    assert.ok(Math.abs(translucent[0]-126)<15 && Math.abs(translucent[1]-190)<15 && translucent[2]>230);
+    assert.ok(shadow[0]<140 && shadow[2]>shadow[0]);
+  }
+  await hit('leave print preview',control('button','关闭'));
+  const after=await status();
+  assert.deepEqual([after.cursor,after.dirty],[before.cursor,before.dirty]);
+  assert.deepEqual(await anchor(),initial);
+  assert.deepEqual(readFileSync(path),source);
+  await toggleMax(false);
+  passed('K119 K129 K200 Chinese line ranges, zoom, transparency, shadows, searchable and raster PDF');
 }

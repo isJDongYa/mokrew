@@ -39,6 +39,11 @@ export async function checkPptxGroupingDesktop(context) {
     await evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
     const inline = '.document-ribbon:not([hidden]) ' + control(label);
     if (await reachable(inline)) return pointer(inline, 'click the actual ' + label + ' control');
+    const menu = '.document-ribbon:not([hidden]) ' + control('排列') + ':not(.office-group-trigger)';
+    if (await reachable(menu)) {
+      await pointer(menu, 'open the Arrange menu on Home');
+      return pointer('[role="menuitem"][aria-label=' + JSON.stringify(label) + ']:not(:disabled)', 'choose ' + label);
+    }
     const trigger = 'button.office-group-trigger[aria-label="排列"]';
     await pointer(trigger, 'open the compact Arrange ribbon');
     await pointer('.office-group-popup ' + control(label), 'click the actual ' + label + ' control').catch(async cause => {

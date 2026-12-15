@@ -67,6 +67,30 @@
       "types": "./src/drawing/drawing-frame.ts",
       "default": "./dist/drawing/drawing-frame.js"
     },
+    "./drawing/pptx-reading-order": {
+      "types": "./src/drawing/pptx-reading-order.ts",
+      "default": "./dist/drawing/pptx-reading-order.js"
+    },
+    "./drawing/office-chart": {
+      "types": "./src/drawing/office-chart.ts",
+      "default": "./dist/drawing/office-chart.js"
+    },
+    "./drawing/slide-chart-scene": {
+      "types": "./src/drawing/slide-chart-scene.ts",
+      "default": "./dist/drawing/slide-chart-scene.js"
+    },
+    "./drawing/pptx-table-style": {
+      "types": "./src/drawing/pptx-table-style.ts",
+      "default": "./dist/drawing/pptx-table-style.js"
+    },
+    "./drawing/pptx-timeline": {
+      "types": "./src/drawing/pptx-timeline.ts",
+      "default": "./dist/drawing/pptx-timeline.js"
+    },
+    "./drawing/pptx-show": {
+      "types": "./src/drawing/pptx-show.ts",
+      "default": "./dist/drawing/pptx-show.js"
+    },
     "./drawing/pptx-transition": {
       "types": "./src/drawing/pptx-transition.ts",
       "default": "./dist/drawing/pptx-transition.js"

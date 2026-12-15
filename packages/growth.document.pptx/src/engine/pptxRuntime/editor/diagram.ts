@@ -21,6 +21,7 @@ export const diagramEditCommands = new Set([
 ]);
 
 export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
+  if (shape.diagram?.readOnlyReason) throw new Error('Unsupported PPTX diagram layout is read-only');
   const original = shape.diagramMarkup;
   if (!original?.drawing || !original.data) throw new Error('Native diagram source or drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);

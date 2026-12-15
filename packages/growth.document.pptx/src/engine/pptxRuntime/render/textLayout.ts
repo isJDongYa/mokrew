@@ -1,0 +1,517 @@
+import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
+import { createRequire } from 'node:module';
+import type { SKRSContext2D } from '@napi-rs/canvas';
+import { drawMath, layoutMath } from './mathLayout.js';
+import { effectivePptxRun } from '../ast/textCascade.js';
+import { pptxGraphemes as graphemes } from '../ast/textBoundaries.js';
+import { coversText } from './fontCoverage.js';
+import type { PageFonts } from './pageFonts.js';
+import { corners, envelope } from '../ast/frameGeometry.js';
+
+const require = createRequire(import.meta.url);
+
+const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
+const complex = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
+// A theme collection can omit ea/cs and instead list script-specific
+// typefaces. Use the same major/minor collection before falling back to Latin.
+function scriptFor(text: string, language: string) {
+  if (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(text)) return 'Jpan';
+  if (/\p{Script=Hangul}/u.test(text)) return 'Hang';
+  if (/\p{Script=Arabic}/u.test(text)) return 'Arab';
+  if (/\p{Script=Hebrew}/u.test(text)) return 'Hebr';
+  if (!eastAsian.test(text)) return;
+  if (/^ja\b/iu.test(language)) return 'Jpan';
+  if (/^ko\b/iu.test(language)) return 'Hang';
+  return /^zh[-_](TW|HK|MO|Hant)\b/iu.test(language) ? 'Hant' : 'Hans';
+}
+
+export const EMU = 12700;
+export type Props = Readonly<Record<string, any>>;
+export type Point = { x: number; y: number };
+export type Frame = { x: number; y: number; width: number; height: number };
+export type LayoutPage = { frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
+type Piece = { math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
+  shift: number; tracking: number; kerning: 'none' | 'normal' | 'auto'; index: number; gap?: number;
+  ascent: number; descent: number; rtl: boolean; underline: boolean; strike: boolean };
+type Line = { column: number; prefix?: Piece; indent: number; pieces: Piece[]; x: number; y: number; height: number; width: number; ascent: number; paragraph: number; rtl: boolean };
+type Glyph = { start: number; end: number; polygon: Point[]; visible: Point[]; clipped: boolean };
+const spacing = (spec: Props | undefined, base: number, fallback: number) =>
+  !spec ? fallback : spec.kind === 'points' ? spec.value : spec.value * base / 100;
+
+// Segment the whole paragraph before wrapping, even when a combining mark
+// or a variation selector is in the next formatted run. One cluster uses
+// the leading run's metrics and remains a single selectable interval.
+function* layoutTokens(runs: readonly Props[], limitations: Set<string>) {
+  const text = runs.map(run => run.text ?? '').join('');
+  let runIndex = 0, end = runs[0]?.text?.length ?? 0;
+  let word = '', type = '', style: Props | undefined;
+  for (const { index, segment } of graphemes.segment(text)) {
+    while (index >= end && runIndex + 1 < runs.length) end += runs[++runIndex]?.text?.length ?? 0;
+    const run = runs[runIndex]!;
+    if (run.math) {
+      if (word) { yield { run: style!, word }; word = ''; }
+      if (index === end - run.text.length) yield { run, word: String(run.text) };
+      continue;
+    }
+    if (index + segment.length > end) limitations.add('cross-run-grapheme');
+    const next = eastAsian.test(segment) || nonBreaking.test(segment) || /^[\t\v\r\n]/u.test(segment) ? 'single'
+      : /^\s/u.test(segment) ? 'space' : complex.test(segment) ? scriptFor(segment, '')!
+        : /^[\p{L}\p{M}\p{N}_’'-]/u.test(segment) ? 'word' : 'single';
+    if (word && (next !== type || run !== style || next === 'single' || word.length >= 128)) {
+      yield { run: style!, word };
+      word = '';
+    }
+    word += segment;
+    type = next;
+    style = run;
+  }
+  if (word) yield { run: style!, word };
+}
+
+const nonBreaking = /[\u00a0\u202f\u2060\ufeff\u2011]/u;
+const cannotEnd = /[（《「【〔〈『〖〘“‘(\[{]$/u;
+const cannotStart = /^[，。、！？：；）》」】〕〉』〗〙”’…,.!?:;%％)\]}]/u;
+const numberSeparator = /^[.,，．]$/u;
+const digit = /^[0-9０-９]/u;
+const eastLetter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+function breakForbidden(tokens: Piece[], i: number, para: Props, language: string) {
+  const a = tokens[i-1]?.text, b = tokens[i]?.text;
+  if (!a || !b || /[\t\r\n\v]/u.test(a + b)) return false;
+  if (nonBreaking.test(a) || nonBreaking.test(b) || cannotEnd.test(a)) return true;
+  if (numberSeparator.test(a) && digit.test(b) && digit.test(tokens[i-2]?.text ?? '')) return true;
+  if (cannotStart.test(b)) return !para.hangingPunctuation;
+  if (/^ja\b/iu.test(language) && /^[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮー]/u.test(b)) return true;
+  if (para.eastAsianLineBreak === false && eastLetter.test(a) && eastLetter.test(b)) return true;
+  return para.latinLineBreak === false && /[a-zA-Z0-9０-９]$/u.test(a) && /^[a-zA-Z0-9０-９]/u.test(b);
+}
+
+// Logical hit boxes must not round-trip through the device's float matrix.
+// Compose in document units, rounding only the published EMU coordinates.
+export function localToPage(frame:DrawingFrame, origin:Point = {x:0,y:0}, angle = 0,
+  scale = 1, offset:Point = {x:0,y:0}) {
+  if (!frame.toPage) throw new Error('Missing PPTX drawing frame');
+  const [a,b,c,d,e,f] = frame.toPage;
+  const cos = Math.cos(angle)*scale, sin = Math.sin(angle)*scale;
+  return ({ x, y, width, height }: Frame) => corners({ width, height }).map(p => {
+    const u = x+p.x+offset.x, v = y+p.y+offset.y;
+    const dx = origin.x+cos*u-sin*v, dy = origin.y+sin*u+cos*v;
+    return { x: Math.round(a*dx+c*dy+e), y: Math.round(b*dx+d*dy+f) };
+  });
+}
+
+export function ranges(glyphs: Pick<Glyph, 'start' | 'end'>[]) {
+  const spans: { start: number; end: number }[] = [];
+  for (const glyph of glyphs) {
+    const last = spans.at(-1);
+    if (last && last.end === glyph.start) last.end = glyph.end;
+    else spans.push({ start: glyph.start, end: glyph.end });
+  }
+  return spans;
+}
+
+// A list marker occupies the first-line indent. It is never part of the
+// UTF-16 address space of the editable paragraph.
+function marker(para: Props, counters: Map<number, { type: string; value: number }>, limitations: Set<string>) {
+  const level = para.level ?? 0, bullet = para.bullet;
+  for (const n of counters.keys()) if (n > level) counters.delete(n);
+  if (bullet?.kind !== 'number') {
+    counters.delete(level);
+    if (bullet?.kind === 'picture') limitations.add('picture-bullet');
+    return bullet?.kind === 'character' ? String(bullet.character) : '';
+  }
+  const type = bullet.type ?? '', last = counters.get(level);
+  const value = bullet.explicitStart ?? (last && last.type === type ? last.value + 1 : bullet.startAt ?? 1);
+  if (!Number.isSafeInteger(value) || value < 1) { limitations.add('invalid-numbering'); return ''; }
+  counters.set(level, { type, value });
+  let label = String(value);
+  if (/^alpha/u.test(type)) {
+    label = '';
+    for (let n = value; n > 0; n = Math.floor((n - 1) / 26)) label = String.fromCharCode(65 + (n - 1) % 26) + label;
+    if (type.startsWith('alphaLc')) label = label.toLowerCase();
+  } else if (!type.startsWith('arabic')) limitations.add('numbering-scheme');
+  return type.endsWith('ParenBoth') ? '(' + label + ')' : label + (type.endsWith('ParenR') ? ')' : type.endsWith('Plain') ? '' : '.');
+}
+
+// Measurements are in typographic points, independent of output resolution.
+// Emit page coordinates at the last step, after the shape/group transforms.
+export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props) {
+  const { GlobalFonts } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
+  const p = body.properties ?? {};
+  const top = cell?.marginTop ?? p.topInset ?? 3.6, bottom = cell?.marginBottom ?? p.bottomInset ?? 3.6;
+  const left = cell?.marginLeft ?? p.leftInset ?? 7.2, right = cell?.marginRight ?? p.rightInset ?? 7.2;
+  const vertical = cell?.vertical ?? p.vertical;
+  const turned = vertical && vertical !== 'horizontal';
+  const initialScale = Math.max(0.01, Math.min(1, (p.fontScale ?? 100) / 100));
+  const limitations = new Set<string>();
+  const upright = vertical === 'east-asian-vertical';
+  if (turned && !upright && !['vertical', 'vertical-270'].includes(vertical)) limitations.add('vertical-glyph-orientation');
+  if (p.textWarp) limitations.add('text-warp');
+  if (p.textRotation3d || p.textFormat3d) limitations.add('text-3d');
+  for (const para of body.paragraphs ?? []) for (const run of para.runs ?? []) {
+    if ((page.remaining -= run.text?.length ?? 0) < 0) throw new RangeError('单页文字超出本机排版上限。');
+  }
+  ctx.save();
+  const origin = {x:frame.x + frame.width / 2,y:frame.y + frame.height / 2};
+  const angle = ((p.rotation ?? 0) + (turned ? vertical === 'vertical-270' ? -90 : 90 : 0)) * Math.PI / 180;
+  ctx.translate(origin.x,origin.y);
+  ctx.rotate(angle);
+  ctx.scale(EMU, EMU);
+  const w = (turned ? frame.height : frame.width) / EMU, h = (turned ? frame.width : frame.height) / EMU;
+  ctx.translate(-w / 2 + left, -h / 2 + top);
+  const allWidth = Math.max(0, w - left - right), allHeight = Math.max(0, h - top - bottom);
+  const columns = Number.isSafeInteger(p.columns) ? Math.min(16, Math.max(1, p.columns)) : 1;
+  const gutter = Math.max(0, p.columnSpacing ?? 0);
+  const width = turned ? allWidth : Math.max(0, (allWidth - (columns - 1) * gutter) / columns);
+  const height = turned ? Math.max(0, (allHeight - (columns - 1) * gutter) / columns) : allHeight;
+  const toPage = localToPage(page.frame,origin,angle,EMU,{x:-w/2+left,y:-h/2+top});
+  function flow(scale: number) {
+    const lines: Line[] = [];
+    const fonts: Props[] = [], cache = new Map<string, { font: string; index: number }>();
+    const counters = new Map<number, { type: string; value: number }>();
+    let offset = 0, cursor = 0, maxWidth = 0;
+    function measure(style: Props, text: string, start: number): Piece {
+      const cjk = eastAsian.test(text), rtl = complex.test(text);
+      const role = cjk ? 'eastAsian' : rtl ? 'complexScript' : 'latin';
+      const token = style.fontRoles?.[role] || style.fontFamily || '+mn-lt';
+      const collection = token.startsWith('+mj') ? 'major' : 'minor';
+      const key = collection + (cjk ? 'EastAsian' : rtl ? 'ComplexScript' : 'Latin');
+      const script = scriptFor(text, style.language ?? style.alternativeLanguage ?? '');
+      const supplemental = script && page.theme.supplementalFonts?.[collection]?.[script];
+      const requested = token.startsWith('+') ? page.theme.fonts?.[key] || supplemental
+        || page.theme.fonts?.[collection + 'Latin'] || 'Arial' : token;
+      const originalSize = style.fontSize ?? 18;
+      const base = Math.min(4096, Math.max(0.1, originalSize * scale));
+      const shift = base * (style.baseline ?? 0) / 100;
+      const size = shift ? base * 0.65 : base;
+      const tracking = style.spacing ?? 0;
+      const kerning = style.kerning === undefined ? 'auto' : base >= style.kerning ? 'normal' : 'none';
+      const variant = style.bold ? style.italic ? 'boldItalic' : 'bold' : style.italic ? 'italic' : 'regular';
+      const embedded = page.typefaces.resolve(requested, variant);
+      const missing = embedded?.alias && coversText(embedded.covers,text) === false;
+      const useEmbedded = embedded?.alias && !missing ? embedded : undefined;
+      let family = requested, local: ReturnType<PageFonts['system']>, covered = coversText(useEmbedded?.covers,text);
+      let substituted = false;
+      if (!useEmbedded) {
+        const cjkCandidates = script === 'Jpan' ? ['Hiragino Sans','Yu Gothic','Noto Sans CJK JP']
+          : script === 'Hang' ? ['Apple SD Gothic Neo','Malgun Gothic','Noto Sans CJK KR']
+          : script === 'Hant' ? ['PingFang TC','Heiti TC','Noto Sans CJK TC'] : [];
+        const common = cjk ? [...cjkCandidates,'PingFang SC','Heiti SC','Noto Sans CJK SC','Microsoft YaHei','Arial Unicode MS']
+          : ['Arial','Liberation Sans','DejaVu Sans','Arial Unicode MS','Apple Symbols','Noto Sans Symbols 2'];
+        const candidates = [requested,...(/\p{Extended_Pictographic}/u.test(text) ?
+          ['Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji'] : []),...common];
+        let unverified;
+        family = 'sans-serif';
+        for (const name of candidates) {
+          if (!GlobalFonts.has(name)) continue;
+          const face = page.typefaces.system(name,variant);
+          const coverage = coversText(face?.covers,text);
+          if (coverage === false) {
+            if (name === requested) substituted = true;
+            continue;
+          }
+          if (!coverage && name !== requested) { unverified ??= name; continue }
+          family = name;
+          local = face;
+          covered = coverage;
+          break;
+        }
+        if (family === 'sans-serif' && unverified) family = unverified;
+      }
+      const reason = embedded?.reason ?? (missing || substituted ? 'missing-glyph'
+        : requested !== family ? 'family-substitution' : undefined);
+      const code = JSON.stringify([requested, family, role, script, token, originalSize, size, variant, shift, tracking, kerning, reason, covered]);
+      let choice = cache.get(code);
+      if (!choice) {
+        if (family === 'sans-serif') limitations.add('unresolved-font');
+        if (embedded?.reason) limitations.add(embedded.reason);
+        const flags = useEmbedded ? '' : (style.italic ? 'italic ' : '') + (style.bold ? 'bold ' : '');
+        const font = flags + size + 'px "' + (useEmbedded?.alias ?? family).replace(/["\\]/gu, '') + '"';
+        choice = { font, index: fonts.length };
+        fonts.push({ requested, family, role, script, token, fallback: !!reason, size, originalSize, variant, shift, tracking, kerning,
+          source: useEmbedded ? 'embedded' : 'system', reason, coverage: covered ? 'cmap' : 'unverified',
+          encoding: useEmbedded?.encoding, digest: useEmbedded?.digest ?? local?.digest, face:local?.face,
+          actualWeight:local?.weight, actualItalic:local?.italic, resourceId: embedded?.resourceId, access: embedded?.access });
+        cache.set(code, choice);
+      }
+      ctx.font = choice.font;
+      ctx.letterSpacing = tracking + 'px';
+      ctx.fontKerning = kerning;
+      ctx.direction = rtl ? 'rtl' : 'ltr';
+      const m = ctx.measureText(text);
+      let ascent = Math.max(m.fontBoundingBoxAscent, m.actualBoundingBoxAscent);
+      let descent = Math.max(m.fontBoundingBoxDescent, m.actualBoundingBoxDescent);
+      if (!Number.isFinite(ascent + descent + m.width) || ascent + descent <= 0) {
+        limitations.add('metrics-unavailable');
+        ascent = size; descent = 0;
+      }
+      return { text, start, end: start + text.length, index: choice.index, font: choice.font, size, shift, tracking, kerning, width: m.width || 0, ascent, descent,
+        rtl, color: style.color ?? style.textPaint?.color ?? '#000000', underline: !!style.underline && style.underline !== 'none', strike: !!style.strike && style.strike !== 'none' };
+    }
+    for (const [paragraph, para] of (body.paragraphs ?? []).entries()) {
+      // Keep inherited East Asian and complex-script slots when a run only
+      // overrides its Latin face. Resolve once per run, not once per glyph.
+      const styles = new Map<Props, Props>();
+      function styleFor(run: Props) {
+        let style = styles.get(run);
+        if (!style) {
+          style = { ...(cell?.styleText as Props | undefined), ...effectivePptxRun(para, run, page.theme.fonts).values };
+          styles.set(run, style);
+        }
+        return style;
+      }
+      const sampleStyle = styleFor(para.runs?.[0] ?? {});
+      const sample = measure(sampleStyle, 'M', offset);
+      const label = marker(para, counters, limitations);
+      let prefix = label ? measure(sampleStyle, label, offset) : undefined;
+      if (para.rightToLeft || complex.test(para.text)) limitations.add('bidi-selection');
+      const margin = para.marginLeft ?? 0, endMargin = para.marginRight ?? 0;
+      const indent = margin + (para.indent ?? 0);
+      const textStart = prefix ? Math.max(margin, indent + prefix.width + sample.size * 0.25) : margin;
+      let startX = prefix ? textStart : indent;
+      let used = 0, pieces: Piece[] = [];
+      cursor += spacing(para.spaceBefore, sample.size, 0);
+      function finish(wrapped = false) {
+        let ascent = 0, descent = 0;
+        for (const part of pieces.length ? pieces : [sample]) {
+          ascent = Math.max(ascent, part.ascent + part.shift);
+          descent = Math.max(descent, part.descent - part.shift);
+        }
+        const natural = ascent + descent;
+        const lineHeight = Math.max(0, spacing(para.lineSpacing, natural, natural) - natural * (p.lineSpaceReduction ?? 0) / 100);
+        let space = width - startX - endMargin - used;
+        if (space > 0 && (para.alignment === 'distributed' || wrapped && para.alignment === 'justify')) {
+          const gaps = pieces.slice(0, -1).filter(piece => para.alignment === 'distributed' || /^ +$/u.test(piece.text) || eastAsian.test(piece.text));
+          if (gaps.length) {
+            for (const gap of gaps) gap.gap = space / gaps.length;
+            used += space;
+            space = 0;
+          }
+        } else if (!['left', 'center', 'right', 'justify', 'distributed'].includes(para.alignment ?? 'left')) limitations.add('justification');
+        const x = startX + (para.alignment === 'right' ? space : para.alignment === 'center' ? space / 2 : 0);
+        lines.push({ pieces, x, y: cursor, height: lineHeight, width: used, ascent, paragraph, rtl: !!para.rightToLeft,
+          prefix, indent: indent + x - startX, column: 0 });
+        // Hanging punctuation retains its glyph box and hit area but may
+        // extend outside the text margin without forcing the whole title to shrink.
+        const last = pieces.at(-1);
+        const overhang = para.hangingPunctuation && last && pieces.length > 1 && cannotStart.test(last.text)
+          ? Math.min(last.width, Math.max(0, startX + used + endMargin - width)) : 0;
+        maxWidth = Math.max(maxWidth, startX + used + endMargin - overhang);
+        cursor += lineHeight;
+        prefix = undefined;
+        pieces = []; used = 0; startX = textStart;
+      }
+      const wrap = p.wrap !== 'none';
+      const tokens: Piece[] = [];
+      for (const { run, word } of layoutTokens(para.runs ?? [], limitations)) {
+        const style = styleFor(run);
+        const part = measure(style, word, offset);
+        if (run.math) {
+          const box = layoutMath(ctx,run.math,part.font,part.size,limitations);
+          if (box.width > 0) {
+            part.math=box;
+            part.mathId=run.math.id;
+            part.width=box.width;
+            part.ascent=box.ascent;
+            part.descent=box.descent;
+          } else limitations.add('math-unavailable');
+          tokens.push(part);
+          offset+=word.length;
+          continue;
+        }
+        const splitFallback = fonts[part.index]?.reason === 'missing-glyph' && word.length > 1;
+        if (splitFallback || word.length > 128 || wrap && para.latinLineBreak && /^[a-zA-Z0-9]/u.test(word)
+            || wrap && part.width > width - margin - endMargin && !/^[\t\r\n\v]/u.test(word)) {
+          for (const { segment, index } of graphemes.segment(word)) tokens.push(measure(style, segment, offset + index));
+        } else tokens.push(part);
+        offset += word.length;
+      }
+      // Plan the next legal break only once, including punctuation and
+      // unbreakable spans across runs. A long span must not cause quadratic
+      // backtracking. Explicit breaks take precedence over paragraph options.
+      const language = para.defaultRunProperties?.language ?? para.runs?.find((r:Props) => r.language)?.language ?? '';
+      const span = new Float64Array(tokens.length);
+      for (let i=tokens.length-1; i>=0; --i) {
+        span[i] = tokens[i]!.width + (breakForbidden(tokens,i+1,para,language) ? span[i+1]! : 0);
+      }
+      for (const [i, part] of tokens.entries()) {
+        if (/^[\r\n\v]/u.test(part.text)) { finish(); continue }
+        if (part.text === '\t') {
+          const step = para.defaultTabSize > 0 ? para.defaultTabSize : 36;
+          const pen = startX + used;
+          const tab = para.tabStops?.find((tab: Props) => tab.position > pen);
+          let advance = (tab?.position ?? (Math.floor(pen / step) + 1) * step) - pen;
+          if (tab && tab.alignment !== 'left') {
+            let runWidth = 0;
+            for (let j = i + 1; j < tokens.length; j++) {
+              const field = tokens[j]!;
+              if (/^[\t\r\n\v]/u.test(field.text) || tab.alignment === 'decimal' && /^[.,．]/u.test(field.text)) break;
+              runWidth += field.width;
+            }
+            advance -= tab.alignment === 'center' ? runWidth / 2 : runWidth;
+          }
+          part.width = Math.max(0, advance);
+        }
+        const space = !part.text.trim() && !nonBreaking.test(part.text);
+        if (wrap && pieces.length && !space && used + span[i]! > width - startX - endMargin
+            && !breakForbidden(tokens,i,para,language) && !(para.hangingPunctuation && cannotStart.test(part.text))) finish(true);
+        if (space && part.text !== '\t' && wrap && used + part.width > width - startX - endMargin) part.width = 0;
+        pieces.push(part);
+        used += part.width;
+      }
+      finish();
+      cursor += spacing(para.spaceAfter, sample.size, 0);
+      offset++;
+    }
+
+    // Keep logical order independent of the physical direction of the columns.
+    const extents = Array<number>(columns).fill(0);
+    let column = 0, origin = 0;
+    for (const line of lines) {
+      if (column + 1 < columns && extents[column]! > 0 && line.y - origin + line.height > height) {
+        column++;
+        origin = line.y;
+      }
+      line.column = column;
+      line.y -= origin;
+      extents[column] = Math.max(extents[column]!, line.y + line.height);
+    }
+    extents[column] = Math.max(extents[column]!, cursor - origin);
+    return { fonts, lines, extents, scale, maxWidth, usedHeight: Math.max(...extents) };
+  }
+
+  let result = flow(initialScale);
+  const fits = (layout: typeof result) => layout.maxWidth <= width + 1e-6 && layout.usedHeight <= height + 1e-6;
+  if (p.overflow === 'text-autofit' && !fits(result)) {
+    let low = 0.01, high = initialScale;
+    result = flow(low);
+    for (let i = 0; i < 9 && low < high; i++) {
+      const candidate = flow((low + high) / 2);
+      if (fits(candidate)) { low = candidate.scale; result = candidate; }
+      else high = candidate.scale;
+    }
+  }
+  const { lines, fonts, scale, maxWidth, usedHeight } = result;
+  const anchor = cell?.anchor ?? p.anchor ?? 'top';
+  const grownHeight = p.overflow === 'shape-autofit' && !cell && columns === 1 ? Math.max(height, usedHeight) : height;
+  if (p.overflow === 'shape-autofit' && columns > 1) limitations.add('multicolumn-autogrow');
+  const visualHeight = allHeight + grownHeight - height;
+  const clipX = p.horizontalOverflow === 'clip' || !width;
+  const clipY = ['clip', 'ellipsis'].includes(p.verticalOverflow) || !grownHeight;
+  if (p.verticalOverflow === 'ellipsis') limitations.add('ellipsis');
+  const mask = { x: clipX ? 0 : -1e6, y: clipY ? 0 : -1e6, width: clipX ? allWidth : 2e6, height: clipY ? visualHeight : 2e6 };
+  if (clipX || clipY) {
+    ctx.beginPath();
+    ctx.rect(mask.x, mask.y, mask.width, mask.height);
+    ctx.clip();
+  }
+  const lineCounts = Array<number>(columns).fill(0), indices = lineCounts.slice();
+  for (const line of lines) lineCounts[line.column]!++;
+  for (const line of lines) {
+    const reverse = turned && vertical !== 'vertical-270' ? !p.rightToLeftColumns : !!p.rightToLeftColumns;
+    const col = reverse ? columns - 1 - line.column : line.column;
+    const x = turned ? 0 : col * (width + gutter);
+    const y = turned ? col * (height + gutter) : 0;
+    const extra = Math.max(0, grownHeight - result.extents[line.column]!);
+    const index = indices[line.column]!++, count = lineCounts[line.column]!;
+    const factor = anchor === 'middle' ? 0.5 : anchor === 'bottom' ? 1 : anchor === 'distributed' ? (index + 1) / (count + 1)
+      : anchor === 'justified' && count > 1 ? index / (count - 1) : 0;
+    line.x += x;
+    line.indent += x;
+    line.y += y + extra * factor;
+  }
+  const glyphs: Glyph[] = [];
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+  const fontRanges: { start: number; end: number; font: number; direction:string }[] = [];
+  const boxes = lines.map(line => {
+    let x = line.rtl ? line.x + line.width : line.x;
+    const y = line.y, baseline = y + line.ascent;
+    const equations: Props[] = [];
+    const tabs: { offset: number; start: Point; end: Point }[] = [];
+    if (line.prefix) {
+      ctx.font = line.prefix.font;
+      ctx.fillStyle = line.prefix.color;
+      ctx.letterSpacing = line.prefix.tracking + 'px';
+      ctx.direction = 'ltr';
+      ctx.fillText(line.prefix.text, line.indent, baseline);
+    }
+    for (const piece of line.pieces) {
+      if (line.rtl) x -= piece.width + (piece.gap ?? 0);
+      const lastRange = fontRanges.at(-1);
+      if (lastRange && lastRange.font === piece.index && lastRange.end === piece.start) lastRange.end = piece.end;
+      else fontRanges.push({ start: piece.start, end: piece.end, font: piece.index, direction:piece.rtl ? 'rtl' : 'ltr' });
+      const pen = baseline - piece.shift;
+      if (piece.text === '\t' && tabs.length < 32) {
+        const [start, end] = toPage({ x, y: pen, width: piece.width, height: 0 });
+        tabs.push({ offset: piece.start, start: start!, end: end! });
+      }
+      ctx.letterSpacing = piece.tracking + 'px';
+      ctx.fontKerning = piece.kerning;
+      ctx.font = piece.font;
+      ctx.direction = piece.rtl ? 'rtl' : 'ltr';
+      ctx.fillStyle = piece.color;
+      if (piece.text.trim()) {
+        if (piece.math) {
+          drawMath(ctx,piece.math,x,pen);
+          equations.push({ id:piece.mathId, start:piece.start, end:piece.end,
+            baseline:toPage({x,y:pen,width:piece.width,height:0}).slice(0,2),
+            rules:piece.math.rules.map(rule=>({kind:rule.kind,polygon:toPage({...rule,x:x+rule.x,y:pen+rule.y})})) });
+        } else if (upright && eastAsian.test(piece.text)) {
+          ctx.save();
+          ctx.translate(x + piece.width / 2, pen + (piece.descent - piece.ascent) / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.fillText(piece.text, -piece.width / 2, (piece.ascent - piece.descent) / 2);
+          ctx.restore();
+        } else ctx.fillText(piece.text, x, pen);
+        if (piece.underline) ctx.fillRect(x, pen + 1, piece.width, piece.size / 16);
+        if (piece.strike) ctx.fillRect(x, pen - piece.size / 3, piece.width, piece.size / 16);
+      }
+      // Joining scripts and ligatures can make an isolated prefix wider
+      // than the complete shaped run. In that case partition the measured
+      // advance by grapheme weights, retaining monotonic selection edges.
+      const clusters = piece.math ? [{segment:piece.text,index:0}] : [...graphemes.segment(piece.text)];
+      const edges = clusters.map(({segment,index}) => index+segment.length === piece.text.length
+        ? piece.width : ctx.measureText(piece.text.slice(0,index+segment.length)).width);
+      if (piece.width > 0 && edges.some((value,i)=>value <= (edges[i-1] ?? 0))) {
+        const weights = clusters.map(({segment})=>Math.max(0.01,ctx.measureText(segment).width));
+        const total = weights.reduce((sum,n)=>sum+n,0);
+        let advanced = 0;
+        weights.forEach((n,i)=>{ advanced += n; edges[i] = piece.width * advanced / total; });
+        limitations.add('estimated-cluster-advances');
+      }
+      let last = 0;
+      for (const [i,{segment,index}] of clusters.entries()) {
+        const end = index + segment.length;
+        const right = edges[i]!;
+        const gx = x + (piece.rtl ? piece.width - right : last);
+        const box = { x: gx, y: pen - piece.ascent, width: Math.max(0, right - last), height: piece.ascent + piece.descent };
+        const polygon = toPage(box);
+        // Intersect in the shared, unrounded local coordinate system. An
+        // EMU-rounded rotated edge can otherwise cut off part of a glyph that
+        // sits exactly on the edge of the original column.
+        const leftEdge = clipX ? Math.max(0, box.x) : box.x;
+        const topEdge = clipY ? Math.max(0, box.y) : box.y;
+        const rightEdge = clipX ? Math.min(allWidth, box.x+box.width) : box.x+box.width;
+        const bottomEdge = clipY ? Math.min(visualHeight, box.y+box.height) : box.y+box.height;
+        const clipped = rightEdge-leftEdge < box.width-1e-8 || bottomEdge-topEdge < box.height-1e-8;
+        const visible = !clipped ? polygon : rightEdge<=leftEdge || bottomEdge<=topEdge ? [] :
+          toPage({x:leftEdge,y:topEdge,width:rightEdge-leftEdge,height:bottomEdge-topEdge});
+        glyphs.push({ start: piece.start + index, end: piece.start + end, polygon, visible, clipped });
+        last = right;
+      }
+      if (!line.rtl) x += piece.width + (piece.gap ?? 0);
+    }
+    const polygon = toPage({ x: line.x, y, width: line.width, height: line.height });
+    return { paragraph: line.paragraph, ...(equations.length ? {equations} : {}), tabs: tabs.length ? tabs : undefined, column: line.column, marker: line.prefix?.text, start: line.pieces[0]?.start, end: line.pieces.at(-1)?.end,
+      bounds: envelope(polygon), polygon, baseline: toPage({ x: line.x, y: baseline, width: line.width, height: 0 }).slice(0, 2) };
+  });
+  ctx.restore();
+  return { lines: boxes, lineCount: lines.length, lastBaseline: boxes.at(-1)?.baseline, glyphs, scale,
+    fonts, fontRanges: fontRanges.slice(0, 1024), fontRangesTruncated: fontRanges.length > 1024, columns, anchor,
+    fit: p.overflow ?? 'none', initialScale, lineSpaceReduction: p.lineSpaceReduction ?? 0,
+    expansion: { axis: turned ? 'x' : 'y', amount: Math.ceil((grownHeight - height) * EMU) },
+    limitations: [...limitations], measured: !limitations.has('metrics-unavailable') && !limitations.has('unresolved-font'),
+    clippedRanges: ranges(glyphs.filter(g => g.clipped)), overflow: { x: Math.max(0, Math.ceil((maxWidth - width) * EMU)),
+      y: Math.max(0, Math.ceil((usedHeight - grownHeight) * EMU)) }, requiredHeight: Math.ceil((usedHeight + top + bottom) * EMU),
+    rotated: !!turned || !!p.rotation };
+}

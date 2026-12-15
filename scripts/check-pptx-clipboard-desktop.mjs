@@ -47,7 +47,15 @@ export async function checkPptxClipboardDesktop(context) {
   const nav = async page => {
     const selector = '.office-nav .office-nav-item[data-slide-number=' + JSON.stringify(String(page)) + ']';
     await pointer(selector, 'navigate to visible slide ' + page);
-    await until(() => evaluate('Boolean(' + ui(selector + '[aria-current=page]') + ')'), 'make slide current ' + page);
+    // Navigation updates the selected thumbnail before the page surface is
+    // repainted. Wait for both before focusing the canvas or starting a show.
+    await until(() => evaluate(`(async () => {
+      for (let frame = 0; frame < 3; frame++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (!${ui(selector + '[aria-current=page]')} || !${ui(paper(page))}?.getClientRects().length) return false;
+      }
+      return true;
+    })()`), 'make slide current ' + page);
   };
   const select = async (page, items) => {
     await tab('视图');
@@ -67,9 +75,17 @@ export async function checkPptxClipboardDesktop(context) {
       document.querySelector(selector)?.classList.contains('office-active-object'))`), 'select every source identity on the actual page');
   };
   const copy = async () => {
+    const marker = () => evaluate(`(async () => {
+      const type = 'web application/x-mokrew-presentation-selection';
+      const item = (await navigator.clipboard.read()).find(item => item.types.includes(type));
+      return item ? (await item.getType(type)).text() : '';
+    })()`);
+    const previous = await marker();
     await control('复制');
-    await until(() => evaluate(`navigator.clipboard.read().then(items =>
-      items.some(item => item.types.includes('web application/x-mokrew-presentation-selection')))`),
+    await until(async () => {
+      const next = await marker();
+      return !!next && next !== previous;
+    },
       'publish the native drawing clipboard before leaving the source slide');
   };
   const paste = async () => {

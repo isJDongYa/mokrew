@@ -130,12 +130,25 @@ export async function checkPptxMediaEditingDesktop(context) {
   }
   assert.deepEqual((await drawing('91')).bounds, originalAudio.bounds);
   assert.deepEqual((await drawing('90')).playback, originalVideo.playback);
+  await select('90');
+  await tab('插入');
+  await tool('动作设置');
+  const form = '.form-popover form';
+  await wait(form + ' select', 'offer native media action on click');
+  assert.deepEqual(await evaluate(`Array.from(${ui(form)}.querySelectorAll('select'), s =>
+    !!s.querySelector('option[value="media"]'))`), [true, false]);
+  await context.valueOf(form + ' select', 'media');
+  await mouseClick(form + ' button[type="submit"]');
+  await until(async () => (await drawing('90')).clickAction?.actionSetting?.kind === 'media',
+    'apply a media click action using the action dialog');
+  await painted();
   await saveDocument();
   const original = unzipSync(source), saved = unzipSync(readFileSync(native));
   assert.deepEqual(Object.keys(saved).sort(), Object.keys(original).sort());
   assert.deepEqual(Object.keys(original).filter(part => !Buffer.from(saved[part]).equals(Buffer.from(original[part]))), ['ppt/slides/slide1.xml']);
   await reopenSavedOffice(name, canvas);
   assert.deepEqual((await drawing('90')).bounds, resized);
+  assert.equal((await drawing('90')).clickAction.rawAction, 'ppaction://media');
   assert.deepEqual((await drawing('90')).playback, originalVideo.playback);
   assert.equal((await deck()).slides[0].layout.partPath, originalLayout);
   const slideSize = (await deck()).slideSize;
@@ -152,7 +165,16 @@ export async function checkPptxMediaEditingDesktop(context) {
   })()`);
   assert.ok(Math.abs(stage.width - resized.width / slideSize.width) < .001, JSON.stringify(stage));
   assert.ok(Math.abs(stage.height - resized.height / slideSize.height) < .001, JSON.stringify(stage));
-  await mouseClick(showVideo + ' .office-slide-play');
+  const poster = await evaluate(`(() => {
+    const region = ${ui(showVideo + ' .office-slide-media-frame')};
+    const rect = region.getBoundingClientRect();
+    const x = rect.left + rect.width * .2, y = rect.top + rect.height * .25;
+    const target = document.elementFromPoint(x, y);
+    return region.contains(target) && !target.closest('button') && {x,y};
+  })()`);
+  assert.ok(poster, 'click the poster outside the play button');
+  await mouse('mousePressed', poster);
+  await mouse('mouseReleased', poster);
   await until(() => evaluate(`${ui(showVideo + ' video')}?.videoWidth > 0 && ${ui(showVideo + ' video')}.currentTime > .04`),
     'decode the original resource at the resized audience geometry');
   await shot('pptx-095-reopened-video-resized-in-slideshow');
@@ -163,7 +185,7 @@ export async function checkPptxMediaEditingDesktop(context) {
     }, null, 2) + '\n');
   }
   await hit('close the audience presentation', '.office-slideshow[open] button[aria-label="关闭"]');
-  passed('PPTX-095 selected video and audio editor controls, focused time and volume, native resize and reopened playback');
+  passed('PPTX-095 selected video and audio editor controls, focused time and volume, native resize and reopened poster click playback');
 }
 
 export async function checkPptxMediaDesktop(context) {

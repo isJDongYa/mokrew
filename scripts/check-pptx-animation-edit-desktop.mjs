@@ -92,6 +92,16 @@ export async function checkPptxAnimationBookmarkDesktop(context) {
   await mouseClick(single);
   const decoded = await playing(previewMedia, 'single');
   assert.equal(decoded.tracks, 1);
+  const pausedAt = await evaluate(`(() => {
+    const player=window.bookmarkPlayers.single;
+    player.pause();
+    return player.currentTime;
+  })()`);
+  assert.ok(pausedAt < .418);
+  await evaluate('new Promise(resolve => setTimeout(resolve,520))');
+  assert.equal(await evaluate('window.bookmarkTrace.length'),0);
+  assert.equal(await evaluate('window.bookmarkPlayers.single.currentTime'),pausedAt);
+  await evaluate('window.bookmarkPlayers.single.play().then(()=>true)');
   assert.equal(await evaluate(ui(single) + '?.getAttribute("aria-pressed")'), 'true');
   assert.equal(await evaluate(ui(stop) + '?.disabled'), false);
   const singleCue = await cue(0, { stage: false, delay: 100, duration: 800 });
@@ -99,6 +109,7 @@ export async function checkPptxAnimationBookmarkDesktop(context) {
   await until(async () => await translation(editShape('2')) !== base, 'move the object in the live preview');
   await shot('pptx-101-media-bookmark-canvas-preview');
   await released('single');
+  assert.equal(await evaluate('window.bookmarkTrace.length'),1);
   assert.equal(await translation(editShape('2')), base);
   assert.equal(await evaluate(ui(stop) + '?.disabled'), true);
   assert.equal(await evaluate(`getComputedStyle(${ui(poster)}).visibility`), 'visible');
@@ -331,6 +342,7 @@ export async function checkPptxAnimationEditDesktop(context) {
   await mouseClick(editShape('4'));
   await hasActiveRow(emphasis.id);
   const drag = async (selector, destination, whileHeld) => {
+    await waitForPaint();
     const from = await until(() => evaluate(`(() => {
       const node = ${ui(selector)};
       if (!node?.getClientRects().length) return;
@@ -340,6 +352,7 @@ export async function checkPptxAnimationEditDesktop(context) {
       return node.contains(document.elementFromPoint(x, y)) ? { x, y } : undefined;
     })()`), 'animation drag handle is visible and hit-testable');
     const to = await destination(from);
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...from, buttons: 0 });
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 });
     for (const step of [.3, .65, 1]) {
       await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + step * (to.x - from.x),

@@ -18,7 +18,7 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
   download: (asset: Blob, name: string) => void,
 ): Promise<void> {
   const label = (zh: string,en: string) => officeLabel(app,[zh,en]);
-  const { content } = await app.api<{ content: { assets: Asset[] } }>('document.preview',
+  const { content } = await app.api<{ content: { assets: Asset[]; external: string[]; embedded: string[] } }>('document.preview',
     { ...scope,view:'presentation-dependencies' },signal);
   signal.throwIfAborted();
   const dialog = element('dialog','office-dependency-bundle');
@@ -29,6 +29,13 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
   header.append(element('strong','',title),button(app.tr('close'),close,'x'));
   const rows = element('div','office-dependency-bundle-assets');
   if (!content.assets.length) rows.append(element('p','',label('当前文稿没有嵌入的媒体或字体','This presentation has no embedded media or fonts')));
+  if (content.external.length) rows.append(element('p','',label('不访问或打包外部引用，共 ','External references excluded without fetching · ') + content.external.length));
+  for (const target of content.embedded) {
+    const description = label('嵌入文档，保留在原稿内','Embedded document, retained in the presentation');
+    const row = element('section','office-dependency-bundle-row');
+    row.append(element('strong','',target),element('small','',description));
+    rows.append(row);
+  }
   const picks: { asset: Asset; check: HTMLInputElement; notice: HTMLTextAreaElement | undefined }[] = [];
   for (const asset of content.assets) {
     const row = element('section','office-dependency-bundle-row');

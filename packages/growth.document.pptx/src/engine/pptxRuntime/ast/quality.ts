@@ -1,5 +1,6 @@
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/document/drawing/drawing-frame';
 import type { DrawingFrame, DrawingBounds, DrawingPoint as Point } from '@mokrew/document/drawing/drawing-frame';
+import { area, clip, corners, envelope, lineIntersects } from './frameGeometry.js';
 import type { PptxDrawingAction } from './drawingAction.js';
 
 type Size = { width: number; height: number };
@@ -16,6 +17,7 @@ type Shape = Readonly<Record<string, unknown>> & {
 };
 type Page = {
   readonly id: string;
+  readonly partPath?: string;
   readonly hidden?: boolean;
   readonly comments?: readonly unknown[];
   readonly modernComments?: readonly unknown[];
@@ -24,54 +26,6 @@ type Page = {
 type Subject = { page: number; slideId: string; shapeId?: string; nodeId: string; groupPath?: readonly string[]; name?: string };
 type Issue = Subject & { code: string; severity: 'info' | 'warning' | 'error'; [key: string]: unknown };
 type Frame = { subject: Subject; polygon: Point[]; area: number; box: DrawingBounds; layer: number };
-
-const cross = (a: Point, b: Point, p: Point) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-const area = (polygon: readonly Point[]) => polygon.reduce((sum, p, i) => {
-  const next = polygon[(i + 1) % polygon.length]!;
-  return sum + p.x * next.y - p.y * next.x;
-}, 0) / 2;
-
-// Sutherland–Hodgman on convex transformed drawing frames. A flip changes
-// winding. Clipping both frames to the page excludes off-slide intersections.
-function clip(subject: Point[], mask: Point[]) {
-  let result = subject;
-  const winding = Math.sign(area(mask));
-  for (let i = 0; i < mask.length && result.length; i++) {
-    const a = mask[i]!, b = mask[(i + 1) % mask.length]!;
-    const input = result;
-    result = [];
-    let previous = input.at(-1)!;
-    let distance = winding * cross(a, b, previous);
-    for (const point of input) {
-      const next = winding * cross(a, b, point);
-      if ((distance < 0) !== (next < 0)) {
-        const t = distance / (distance - next);
-        result.push({ x: previous.x + t * (point.x - previous.x), y: previous.y + t * (point.y - previous.y) });
-      }
-      if (next >= 0) result.push(point);
-      previous = point;
-      distance = next;
-    }
-  }
-  return result;
-}
-
-const corners = ({ width, height }: Size) => [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
-function envelope(points: Point[]): DrawingBounds {
-  const xs = points.map(p => p.x), ys = points.map(p => p.y);
-  const x = Math.min(...xs), y = Math.min(...ys);
-  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
-}
-function lineIntersects(a: Point, b: Point, size: Size) {
-  let low = 0, high = 1;
-  for (const [start, delta, limit] of [[a.x, b.x - a.x, size.width], [a.y, b.y - a.y, size.height]] as const) {
-    if (!delta) { if (start < 0 || start > limit) return false; continue }
-    const from = -start / delta, to = (limit - start) / delta;
-    low = Math.max(low, Math.min(from, to));
-    high = Math.min(high, Math.max(from, to));
-  }
-  return low <= high;
-}
 
 export const qualityCodes = ['hidden-slide', 'comments', 'invalid-frame', 'outside', 'overflow', 'bleed',
   'text-overlap', 'missing-resource', 'broken-link', 'unsupported', 'incomplete'] as const;
@@ -82,6 +36,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
   const size = presentation.slideSize;
   const viewport = corners(size);
   const pageIds = new Set(presentation.slides.map(page => page.id));
+  const pageParts = new Set(presentation.slides.map(page => page.partPath).filter(Boolean));
   const resources = new Set(paths);
   const totals: Record<string, number> = {};
   const items: Issue[] = [];
@@ -110,9 +65,17 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         const subject = { ...location, shapeId: shape.id, name: shape.name?.slice(0, 120),
           nodeId: 'pptx:shape:' + page.id + ':' + shape.id, groupPath: parents };
         for (const [trigger, action] of [['click', shape.clickAction], ['hover', shape.hoverAction]] as const) {
-          if (action?.kind === 'unresolved' || action?.kind === 'slide' && (!action.targetSlideId || !pageIds.has(action.targetSlideId))) {
+          const broken = action?.kind === 'slide' && (action.targetSlideId
+            ? !pageIds.has(action.targetSlideId) : !action.target || !pageParts.has(action.target));
+          if (action?.kind === 'unresolved' || broken) {
             add({ ...subject, code: 'broken-link', severity: 'error', trigger, targetSlideId: action.targetSlideId });
           }
+        }
+        const pictures = shape.pictureSources as Record<string, { missingPart?: string; relationshipId?: string }> | undefined;
+        for (const role of ['embedded', 'vector', 'original', 'link', 'vectorLink']) {
+          const source = pictures?.[role];
+          if (source?.missingPart) add({ ...subject, code: 'missing-resource', severity: 'error',
+            resourceId: source.missingPart, relationshipId: source.relationshipId, role });
         }
         if (typeof shape.resourceId === 'string' && !resources.has(shape.resourceId)) {
           add({ ...subject, code: 'missing-resource', severity: 'error', resourceId: shape.resourceId });
@@ -185,4 +148,45 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
   return { pages, drawings, skippedHidden, testedPairs, complete, totals, units: 'EMU', textFrameOverlapThreshold: 0.05,
     unchecked: ['glyph-coverage', 'text-overflow', 'pixel-occlusion', 'external-file-availability', 'inherited-drawings'],
     issues: { total, offset, items, ...(offset + items.length < total ? { nextOffset: offset + items.length } : {}) } };
+}
+
+type QualitySnapshot = {
+  readonly presentation: Parameters<typeof inspectPptxQuality>[0];
+  readonly resourcePaths: readonly string[];
+};
+
+// Compare both complete decks. A slide deletion may break links on pages
+// whose own AST was not touched. Never infer a fix from a truncated scan.
+export function comparePptxQuality(before: QualitySnapshot, after: QualitySnapshot, signal?: AbortSignal) {
+  const scan = (snapshot: QualitySnapshot) => {
+    signal?.throwIfAborted();
+    const report = inspectPptxQuality(snapshot.presentation, snapshot.resourcePaths, undefined, 0, 4096);
+    const { issues, complete, totals } = report;
+    return { issues, summary: { complete, total: issues.total, totals }, unchecked: report.unchecked };
+  };
+  const first = scan(before), last = before === after ? first : scan(after);
+  signal?.throwIfAborted();
+  const summary = { before: first.summary, after: last.summary, unchecked: last.unchecked, units: 'EMU' };
+  if (!first.summary.complete || !last.summary.complete || first.issues.nextOffset || last.issues.nextOffset) {
+    return { ...summary, complete: false, reason: first.issues.nextOffset || last.issues.nextOffset ? 'issue-limit' : 'pair-limit' };
+  }
+  // Match stable node identities across page moves. User text, asset data
+  // and shape names do not belong in the command receipt.
+  const key = (issue: Issue) => JSON.stringify([issue.code, issue.nodeId, issue.otherNodeId, issue.trigger]);
+  function evidence(issue: Issue) {
+    const { nodeId, slideId, shapeId, code, severity, otherNodeId, trigger, bounds, excess, visibleRatio,
+      ratio, lowerFraction, upperFraction, count, targetSlideId } = issue;
+    return { nodeId, slideId, shapeId, code, severity, otherNodeId, trigger, bounds, excess, visibleRatio,
+      ratio, lowerFraction, upperFraction, count, targetSlideId };
+  }
+  const remaining = new Map(first.issues.items.map(issue => [key(issue), evidence(issue)]));
+  const introduced = [], changed = [];
+  for (const issue of last.issues.items) {
+    const id = key(issue), previous = remaining.get(id), current = evidence(issue);
+    remaining.delete(id);
+    if (!previous) introduced.push(current);
+    else if (JSON.stringify(previous) !== JSON.stringify(current)) changed.push({ before: previous, after: current });
+  }
+  const take = <T>(items: T[]) => ({ total: items.length, items: items.slice(0, 50), truncated: items.length > 50 });
+  return { ...summary, complete: true, resolved: take([...remaining.values()]), introduced: take(introduced), changed: take(changed) };
 }

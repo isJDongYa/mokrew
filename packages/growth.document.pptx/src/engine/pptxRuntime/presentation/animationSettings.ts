@@ -1,7 +1,11 @@
-export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'color', 'motionPath', 'paragraphBuild'] as const;
+export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'autoReverse', 'color', 'motionPath', 'paragraphBuild'] as const;
 
 export function validatePptxAnimationSettings(source: Record<string, unknown>, preset: string) {
-  const checked: Record<string, string | number | null> = {};
+  const checked: Record<string, string | number | boolean | null> = {};
+  if (source.autoReverse !== undefined) {
+    if (typeof source.autoReverse !== 'boolean' && source.autoReverse !== null) throw new TypeError('PPTX autoReverse must be boolean or null');
+    checked.autoReverse = source.autoReverse;
+  }
   for (const field of ['repeatTimes', 'accelerate', 'decelerate'] as const) {
     const value = source[field];
     if (value === undefined) continue;

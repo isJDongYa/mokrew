@@ -133,6 +133,9 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         ['whole', ['作为整个对象', 'As one object']], ['allAtOnce', ['同时显示段落', 'All paragraphs at once']], ['p', ['按段落', 'By paragraph']],
       ]));
     }
+    fields.push(field('reverse', ['自动反向', 'Auto-reverse'], effect.autoReverse ? 'yes' : 'no', 'text', [
+      ['no', ['否', 'No']], ['yes', ['是', 'Yes']],
+    ]));
     const command = (kind: string, values: Fields = {}): Fields => ({ kind, slideId: slide.id, animationId: id, ...values });
     row.addEventListener('keydown', event => {
       if (event.defaultPrevented || event.isComposing || event.altKey || !(event.target instanceof Element)
@@ -164,6 +167,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
             : { trigger, triggerShapeId: values.target || null }),
           delayMs: Number(values.delay), durationMs: Number(values.duration),
           ...(repeatTimes === (effect.repeatTimes ?? 1) ? {} : { repeatTimes }),
+          ...((values.reverse === 'yes') === !!effect.autoReverse ? {} : { autoReverse: values.reverse === 'yes' }),
           ...(accelerate === numeric(effect.accelerate) ? {} : { accelerate }),
           ...(decelerate === numeric(effect.decelerate) ? {} : { decelerate }),
         };
@@ -232,7 +236,9 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
             if (control.hasPointerCapture(start.pointerId)) control.releasePointerCapture(start.pointerId);
             if (!row.isConnected) return;
             paintTimeline(timings);
-            if (event && moved) apply(adjusted((event.clientX - start.clientX) * unit));
+            if (event && (moved || Math.abs(event.clientX - start.clientX) >= 3)) {
+              apply(adjusted((event.clientX - start.clientX) * unit));
+            }
           });
         });
         control.addEventListener('keydown', event => {
@@ -277,7 +283,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
         moved = true;
         preview(() => { clear(); destination(event) });
       }, event => {
-        const drop = event && moved ? destination(event) : undefined;
+        const drop = event && (moved || Math.abs(event.clientY - start.clientY) >= 4) ? destination(event) : undefined;
         clear();
         if (event && drop !== undefined && drop !== index && row.isConnected) {
           app.act(() => dispatch(command('presentation.moveAnimation', { position: drop })));

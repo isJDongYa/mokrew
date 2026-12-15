@@ -17,6 +17,10 @@ type Page = { id: string; partPath: string; relationshipId: string };
 // Walk outwards from the selected pages only. Rebuild the package root so
 // document properties, signatures, macros, custom shows and previews stay out.
 export function compilePptxSlideFragment(entries: ReadonlyMap<string, Uint8Array>, ids: readonly string[]) {
+  return writeOoxmlArchive(selectedPptxSlideParts(entries, ids));
+}
+
+export function selectedPptxSlideParts(entries: ReadonlyMap<string, Uint8Array>, ids: readonly string[]) {
   const { parts, packageModel, profile } = inspectPptxPackage(entries);
   const main = parts.presentation;
   const pages: Page[] = parts.slides;
@@ -30,7 +34,7 @@ export function compilePptxSlideFragment(entries: ReadonlyMap<string, Uint8Array
   const output = new Map<string, Uint8Array>();
   writeArchiveText(output, '[Content_Types].xml', '<Types xmlns="' + OOXML_NAMESPACE.contentTypes + '"/>');
   const overrides: Record<string, string> = {};
-  const links = (part: string): Link[] => pptxRelationshipsFor(packageModel, part);
+  const links = (part: string): readonly Link[] => pptxRelationshipsFor(packageModel, part);
   const target = (link: Link) => link.resolvedTarget.replace(/[?#].*$/u, '');
   const pending = new Set(selected.map(page => page.partPath));
   const mainLinks = links(main);
@@ -93,5 +97,5 @@ export function compilePptxSlideFragment(entries: ReadonlyMap<string, Uint8Array
     id: 'rPresentation', type: profile.documentRelationships + '/officeDocument', target: main, targetMode: 'Internal',
   }] });
   validatePptxPackageForSave(output);
-  return writeOoxmlArchive(output);
+  return output;
 }

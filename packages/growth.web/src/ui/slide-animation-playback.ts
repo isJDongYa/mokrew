@@ -1,3 +1,4 @@
+import { pptxEffectTimeline, pptxEffectDuration } from '@mokrew/document/drawing/pptx-timeline';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { transitionStart } from './slide-transition-player.js';
@@ -47,10 +48,7 @@ function entranceClip(preset: string): Keyframe[] | undefined {
   });
 }
 
-export function slideEffectDuration(effect: Fields): number {
-  const repeat = effect.repeatCount === 'indefinite' ? Infinity : Math.max(1, numeric(effect.repeatTimes));
-  return Math.max(1, numeric(effect.durationMs)) * repeat * (effect.autoReverse === true ? 2 : 1);
-}
+export const slideEffectDuration = pptxEffectDuration;
 
 export function supportedSlideEffect(effect: Fields): boolean {
   return ['entr', 'exit'].includes(stringValue(effect.presetClass))
@@ -63,33 +61,12 @@ export function slideAnimationTargets(node: HTMLElement, effect: Fields): { targ
   const byParagraph = effect.paragraphBuild === 'p' && effect.presetClass === 'entr';
   const targets = typeof effect.paragraphStart === 'number'
     ? paragraphs.slice(effect.paragraphStart, numeric(effect.paragraphEnd ?? effect.paragraphStart) + 1)
-    : byParagraph && paragraphs.length ? paragraphs : [node];
+    : byParagraph ? paragraphs : [node];
   return { targets, byParagraph };
 }
 
 export function slideAnimationTimeline(effects: Fields[], length: (effect: Fields) => number = slideEffectDuration) {
-  let group = 0;
-  let previous = { start: 0, end: 0 };
-  const interactive = new Map<string, typeof previous>();
-  return effects.map(effect => {
-    const delay = Math.max(0, numeric(effect.delayMs));
-    const duration = Math.max(0, numeric(effect.durationMs ?? 500));
-    const byShape = effect.trigger === 'shapeClick';
-    const trigger = stringValue(byShape ? effect.sequenceTrigger : effect.trigger);
-    if (!byShape && ['onClick', 'clickEffect'].includes(trigger)) {
-      group += 1;
-      previous = { start: 0, end: 0 };
-    }
-    const branch = byShape ? 'trigger:' + stringValue(effect.triggerShapeId) : 'click:' + group;
-    const last = byShape ? interactive.get(branch) ?? { start: 0, end: 0 } : previous;
-    const offset = trigger === 'afterPrevious' || trigger === 'afterEffect' ? last.end
-      : trigger === 'withPrevious' || trigger === 'withEffect' ? last.start : 0;
-    const start = (Number.isFinite(offset) ? offset : last.start) + delay;
-    const end = start + length(effect);
-    if (byShape) interactive.set(branch, { start, end });
-    else if (effect.trigger !== 'mediaBookmark') previous = { start, end };
-    return { branch, start, end, delay, duration };
-  });
+  return pptxEffectTimeline(effects,length);
 }
 
 export function playSlideEffect(node: HTMLElement, surface: HTMLElement, effect: Fields, delay: number,
@@ -171,7 +148,9 @@ async function playBookmarkPreview(frame: HTMLElement, shape: Fields, cues: Book
       }
       lifetime.addEventListener('abort', () => finish(), { once: true });
       media.addEventListener('error', () => finish(), events);
-      media.addEventListener('pause', () => finish(), events);
+      // Pausing suspends the media clock. Only a completed clip, cancellation
+      // or a playback failure should dispose the player before a bookmark.
+      media.addEventListener('slide-clip-finished', () => finish(), events);
       media.addEventListener('ended', () => finish(), events);
       mountSlideMediaPlayback(media, { startMs, endMs: numeric(trim.endMs), loop: false }, lifetime, finish);
       media.src = src;
@@ -270,7 +249,8 @@ function motionFrames(surface: HTMLElement, source: string): Keyframe[] {
   path.setAttribute('d', rawPath);
   const length = path.getTotalLength();
   if (!Number.isFinite(length) || length <= 0) return [];
-  const rect = surface.getBoundingClientRect();
+  // CSS translations are in the unscaled surface coordinate system.
+  const rect = { width: surface.offsetWidth, height: surface.offsetHeight };
   return Array.from({ length: 31 }, (_, index) => {
     const point = path.getPointAtLength(index * length / 30);
     return { translate: `${point.x * rect.width}px ${point.y * rect.height}px` };

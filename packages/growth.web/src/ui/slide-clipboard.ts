@@ -2,7 +2,7 @@ import type { SlideClipboardText } from './slide-clipboard-text.js';
 import type { Workbench } from './web.js';
 
 type NativeSlideData =
-  | { kind: 'objects'; origin: string; dataBase64: string; loss?: { detachedEndpoints: number; omittedTriggers: number } }
+  | { kind: 'objects'; token: string; loss?: { detachedEndpoints: number; omittedTriggers: number } }
   | { kind: 'slides'; origin: string; token: string; slideIds: string[]; active: string };
 
 export type SlideClipboardData = SlideClipboardText & { native?: NativeSlideData; image?: Blob };

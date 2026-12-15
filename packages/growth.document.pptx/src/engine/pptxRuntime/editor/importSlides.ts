@@ -13,12 +13,18 @@ import {
   insertionPosition, relativeTarget, relationshipPart, root,
 } from '../presentation/editorXmlSupport.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
+import { rebindPptxModernCommentPart } from '../presentation/modernCommentCopies.js';
+import {
+  PPTX_MODERN_COMMENTS_CONTENT_TYPE, PPTX_MODERN_AUTHORS_RELATIONSHIP, PPTX_MODERN_COMMENTS_RELATIONSHIP,
+  PPTX_MODERN_COMMENTS_NAMESPACE,
+} from '../presentation/modernComments.js';
 import { removeImportedLinks } from '../presentation/selectionLinks.js';
 import { validatePptxPackageForSave } from '../presentation/validation.js';
 import { parsePptxPresentationAst } from '../parser/presentation.js';
 import { allocatePptxNativeId, PPTX_MAX_SLIDE_ID } from '../ast/nodeIdentity.js';
 import { freezePptxTiming } from '../ast/timingModel.js';
 import { projectPptxSlideDesign } from './slideLayout.js';
+import { pptxLayoutMatches } from '../ast/layoutMatch.js';
 import { bindImportedPresentation } from './importBindings.js';
 
 export const maxPptxSlideImportBytes = 20 * 1024 * 1024;
@@ -36,10 +42,10 @@ export function pptxSlideImportBytes(dataBase64) {
   return input;
 }
 
-export function importPptxAstSlides(entries, previousAst, command) {
-  const input = pptxSlideImportBytes(command.dataBase64);
+export function importPptxAstSlides(entries, previousAst, command, selected) {
   if (!['source', 'destination'].includes(command.theme)) throw new TypeError('PPTX import requires a theme choice');
-  const source = readOoxmlArchive(input, { maxCompressedBytes: maxPptxSlideImportBytes });
+  const source = selected ? new Map(selected.parts.map(([path, data]) => [path, Buffer.from(data, 'base64')]))
+    : readOoxmlArchive(pptxSlideImportBytes(command.dataBase64), { maxCompressedBytes: maxPptxSlideImportBytes });
   validatePptxPackageForSave(source);
   const from = inspectPptxPackage(source);
   const live = previousAst.presentation;
@@ -52,7 +58,6 @@ export function importPptxAstSlides(entries, previousAst, command) {
   const anchorSlide = previousAst.presentation.slides[position - 1] ?? previousAst.presentation.slides[position];
   const useDestination = command.theme === 'destination';
   const destinationLayouts = previousAst.presentation.layouts;
-  const preferred = destinationLayouts.filter(layout => layout.master?.partPath === anchorSlide?.master?.partPath);
   if (useDestination && !destinationLayouts.length) throw new Error('PPTX destination has no slide layout');
 
   const currentPart = live.partPath;
@@ -77,12 +82,15 @@ export function importPptxAstSlides(entries, previousAst, command) {
   const copiedMasters = new Set();
   const masterIds = new Set(live.masters.flatMap(master =>
     [master.id, ...master.layoutDeclarations.map(layout => layout.id)].map(Number)));
-  const namedLayouts = new Map();
+  const deferredLayouts = [];
   const slideIds = new Set([...live.slides.map(slide => slide.id), ...previousAst.retiredIdentities.slides]);
   let nextMasterId = MASTER_ID_START;
   let importedNotesMaster;
   let legacyAuthorIds;
+  let legacyRoster;
   let legacyAuthorImport;
+  let modernAuthorImport;
+  const threadOwners = new Map();
 
   function reserve(part) {
     const existing = imported.get(part);
@@ -105,38 +113,29 @@ export function importPptxAstSlides(entries, previousAst, command) {
     return copied;
   }
 
-  function addPresentationRelationship(kind, destination) {
+  function addPresentationRelationship(kind, destination, type = documentRelationships + '/' + kind) {
     const id = allocateRelationshipId(mainRelationships);
-    const relationship = { id, type: documentRelationships + '/' + kind, target: relativeTarget(currentPart, destination), targetMode: 'Internal', resolvedTarget: destination };
+    const relationship = { id, type, target: relativeTarget(currentPart, destination), targetMode: 'Internal', resolvedTarget: destination };
     mainRelationships.push(relationship);
     upsert.push(relationship);
     return id;
   }
 
-  function layoutFor(part) {
-    const known = namedLayouts.get(part);
-    if (known) return known;
-    if (command.preferExistingLayout === true && destinationLayouts.some(layout => layout.partPath === part)) return part;
-    const sourceRoot = root(load(source, part));
-    const name = attribute(firstChildInNamespace(sourceRoot, 'cSld', presentationml), 'name')?.toLocaleLowerCase();
-    const type = attribute(sourceRoot, 'type') ?? 'cust';
-    const candidates = preferred.length ? preferred : destinationLayouts;
-    const fallback = preferred.find(layout => layout.partPath === anchorSlide?.layout?.partPath) ?? candidates[0];
-    const match = candidates.find(layout => name && layout.name?.toLocaleLowerCase() === name && layout.type === type)
-      ?? candidates.find(layout => layout.type === type) ?? candidates.find(layout => name && layout.name?.toLocaleLowerCase() === name) ?? fallback;
-    namedLayouts.set(part, match.partPath);
-    return match.partPath;
-  }
-
   const declarations = slides.map(slide => {
     const id = allocatePptxNativeId(slideIds, 256, PPTX_MAX_SLIDE_ID);
     slideIds.add(id);
+    for (const link of slide.relationships) {
+      if (link.type !== PPTX_MODERN_COMMENTS_RELATIONSHIP) continue;
+      if (threadOwners.has(link.resolvedTarget)) throw new Error('PPTX modern comments cannot be shared by two slides');
+      threadOwners.set(link.resolvedTarget, { original: slide.id, id });
+    }
     const copied = reserve(slide.partPath);
     unselected.delete(slide.partPath);
     const relationshipId = addPresentationRelationship('slide', copied);
     return { id, relationshipId };
   });
   const insertedSlides = declarations.map(({ id }) => id);
+  if (threadOwners.size) modernAuthorImport = importModernAuthors();
 
   for (let index = 0; index < copyQueue.length; index++) {
     const part = copyQueue[index];
@@ -162,7 +161,12 @@ export function importPptxAstSlides(entries, previousAst, command) {
         continue;
       }
       let destination;
-      if (kind === 'slideLayout' && useDestination) destination = layoutFor(target);
+      if (kind === 'slideLayout' && useDestination) {
+        const link = { ...relationship };
+        relationships.push(link);
+        deferredLayouts.push({link, copied, target, suffix});
+        continue;
+      }
       else if (kind === 'notesMaster' && notesMaster) destination = notesMaster;
       else destination = reserve(target);
       if (kind === 'notesMaster' && !notesMaster) importedNotesMaster = destination;
@@ -173,11 +177,17 @@ export function importPptxAstSlides(entries, previousAst, command) {
     record.relationships = relationships;
     const type = record.contentType;
     const isSlide = type?.endsWith('.slide+xml');
-    const isLegacyComments = type?.endsWith('.comments+xml');
-    if (omittedLinks.size || isLegacyComments || (useDestination && isSlide)) {
+    const isModernComments = type === PPTX_MODERN_COMMENTS_CONTENT_TYPE;
+    const isLegacyComments = !isModernComments && type?.endsWith('.comments+xml');
+    if (omittedLinks.size || isModernComments || isLegacyComments || (useDestination && isSlide)) {
       const copiedDocument = load(source, part);
       if (omittedLinks.size) removeImportedLinks(copiedDocument, omittedLinks, omittedSlides, relationshipAttributes);
       if (useDestination && isSlide) useDestinationColorMapping(copiedDocument, from.profile);
+      if (isModernComments) {
+        const owner = threadOwners.get(part);
+        if (!owner) throw new Error('PPTX imported comment thread has no owning slide');
+        rebindPptxModernCommentPart(copiedDocument, owner.original, owner.id);
+      }
       if (isLegacyComments) {
         legacyAuthorIds ??= importLegacyAuthors();
         for (const comment of elementChildrenInNamespace(root(copiedDocument), 'cm', presentationml)) {
@@ -187,6 +197,48 @@ export function importPptxAstSlides(entries, previousAst, command) {
       }
       record.syntax = copiedDocument;
     }
+  }
+
+  function importModernAuthors() {
+    const roster = pptxRelationshipsFor(from.packageModel, from.parts.presentation)
+      .find(link => link.type === PPTX_MODERN_AUTHORS_RELATIONSHIP);
+    if (!roster) throw new Error('PPTX imported modern comments require an author list');
+    const sourcePart = roster.resolvedTarget;
+    const existing = mainRelationships.find(link => link.type === PPTX_MODERN_AUTHORS_RELATIONSHIP)?.resolvedTarget;
+    if (!existing) {
+      addPresentationRelationship('authors', reserve(sourcePart), PPTX_MODERN_AUTHORS_RELATIONSHIP);
+      return;
+    }
+    // One author roster per presentation. Refuse a GUID collision rather
+    // than attributing the pasted conversation to a different person.
+    imported.set(sourcePart, existing);
+    const known = new Map(live.modernCommentAuthors.map(author => [author.id.toUpperCase(), author]));
+    const list = root(load(source, sourcePart));
+    // A new reply's author may exist only in the live AST. Cutting the
+    // original page also removes the pending change that would write it.
+    const staged = new Set(priorImports.flatMap(item => item.modernCommentAuthors?.authors ?? [])
+      .map(author => attribute(author, 'id')?.toUpperCase()));
+    const additions = [];
+    for (const author of elementChildrenInNamespace(list, 'author', PPTX_MODERN_COMMENTS_NAMESPACE)) {
+      const id = attribute(author, 'id')?.toUpperCase();
+      const prior = known.get(id);
+      if (prior) {
+        if (['providerId','userId','name','initials'].some(field => prior[field] !== attribute(author, field))) {
+          throw new Error('Conflicting PPTX modern comment author: ' + id);
+        }
+        if (prior.meta?.dirtyState !== 'created' || staged.has(id)) continue;
+      }
+      additions.push(copyAuthor(list, author));
+    }
+    if (additions.length) return { partPath: existing, authors: additions };
+  }
+
+  function copyAuthor(list, author) {
+    const copy = cloneOoxmlNode(author);
+    for (const declaration of list.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
+      if (!copy.attributes.some(({ name }) => name.qualifiedName === declaration.name.qualifiedName)) copy.attributes.push(declaration);
+    }
+    return copy;
   }
 
   function importLegacyAuthors() {
@@ -201,16 +253,18 @@ export function importPptxAstSlides(entries, previousAst, command) {
       addPresentationRelationship('commentAuthors', authorsPart);
       return ids;
     }
+    // Parse the comments against the same renumbered roster that will be
+    // emitted. Otherwise live reads lose author names until the first save.
+    imported.set(sourcePart, authorsPart);
+    legacyRoster = authors;
     let next = Math.max(-1, ...live.commentAuthors.map(author => Number(author.id)).filter(Number.isSafeInteger)) + 1;
     const additions = [];
     for (const author of elementChildrenInNamespace(root(authors), 'cmAuthor', presentationml)) {
       const id = String(next++);
-      const copy = cloneOoxmlNode(author);
-      for (const declaration of root(authors).attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)) {
-        if (!copy.attributes.some(({ name }) => name.qualifiedName === declaration.name.qualifiedName)) copy.attributes.push(declaration);
-      }
+      const copy = copyAuthor(root(authors), author);
       setOoxmlAttribute(copy, ooxmlName('', 'id', ''), id);
       ids.set(attribute(author, 'id'), id);
+      setOoxmlAttribute(author, ooxmlName('', 'id', ''), id);
       additions.push(freezePptxTiming(copy));
     }
     legacyAuthorImport = Object.freeze({ partPath: authorsPart, authors: Object.freeze(additions) });
@@ -229,12 +283,31 @@ export function importPptxAstSlides(entries, previousAst, command) {
   }
   const notesMasterDeclaration = importedNotesMaster
     ? Object.freeze({ relationshipId: addPresentationRelationship('notesMaster', importedNotesMaster) }) : undefined;
+  // Parse only the donor. Bind its selected slides and retained syntax directly
+  // to allocated identities. No target entries are constructed or written here.
+  const syntax = new Map([...importParts.values()].filter(part => part.syntax)
+    .map(part => [part.sourcePart, part.syntax]));
+  if (legacyRoster) syntax.set(from.parts.commentAuthors.partPath, legacyRoster);
+  const donor = parsePptxPresentationAst(source, { ...from, parts: { ...from.parts,
+    slides: slides.map((slide, index) => ({ ...slide, ...declarations[index] })),
+  } }, new Set(insertedSlides), syntax);
+  const layouts = useDestination && pptxLayoutMatches(donor.presentation, live, position, command.preferExistingLayout === true);
+  function layoutFor(path) {
+    const destination = layouts.get(path)?.target?.partPath;
+    if (!destination) throw new Error('PPTX destination layout is unavailable for ' + path);
+    return destination;
+  }
+  for (const {link,copied,target,suffix} of deferredLayouts) {
+    const destination = layoutFor(target);
+    link.target = relativeTarget(copied,destination) + suffix;
+    link.resolvedTarget = destination + suffix;
+  }
   const edit = Object.freeze({
     kind: 'presentation.importSlides', position, presentationPart: currentPart, relationshipAttributes,
     slides: Object.freeze(declarations.map(Object.freeze)), masters: Object.freeze(masters.map(Object.freeze)),
     notesMaster: notesMasterDeclaration,
     relationships: Object.freeze(upsert.map(Object.freeze)),
-    commentAuthors: legacyAuthorImport,
+    commentAuthors: legacyAuthorImport, modernCommentAuthors: modernAuthorImport,
     parts: Object.freeze([...importParts.values()].map(({ partPath, sourcePart, contentType, syntax, relationships }) => Object.freeze({
       partPath, contentType, relationships: Object.freeze(relationships.map(Object.freeze)),
       ...(syntax ? { syntax: freezeDocument(syntax) } : { bytes: Buffer.from(source.get(sourcePart)).toString('base64') }),
@@ -242,14 +315,7 @@ export function importPptxAstSlides(entries, previousAst, command) {
   });
   const owner = previousAst.presentation.sections.find(section => section.slideIds.includes(anchorSlide?.id));
 
-  // Parse only the donor. Bind its selected slides and retained syntax directly
-  // to allocated identities. No target entries are constructed or written here.
-  const syntax = new Map([...importParts.values()].filter(part => part.syntax)
-    .map(part => [part.sourcePart, part.syntax]));
-  const donor = parsePptxPresentationAst(source, { ...from, parts: { ...from.parts,
-    slides: slides.map((slide, index) => ({ ...slide, ...declarations[index] })),
-  } }, new Set(insertedSlides), syntax);
-  const imports = bindImportedPresentation(donor, edit, imported, legacyAuthorIds);
+  const imports = bindImportedPresentation(donor, edit, imported);
   if (useDestination) {
     imports.presentation.slides = imports.presentation.slides.map((page, i) => {
       const previous = slides[i].layout?.partPath;
@@ -257,7 +323,9 @@ export function importPptxAstSlides(entries, previousAst, command) {
       const layout = destinationLayouts.find(item => item.partPath === layoutFor(previous));
       const master = live.masters.find(item => item.partPath === layout.master?.partPath);
       const themeSource = { ...page.themeSource, override: undefined, overridePart: undefined,
-        useMasterMapping: true, mapping: undefined };
+        // A missing clrMapOvr inherits the destination layout. The native
+        // writer only replaces a present override with masterClrMapping.
+        useMasterMapping: !!(page.themeSource?.useMasterMapping || page.themeSource?.mapping), mapping: undefined };
       const sourceSlide = donor.presentation.slides[i];
       const projected = projectPptxSlideDesign({ ...donor, presentation: live },
         { ...sourceSlide, themeSource }, layout, master,

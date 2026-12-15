@@ -1,8 +1,8 @@
-import { object, records, stringValue } from './office-ribbon.js';
+import { object, records, stringValue } from './chart-values.js';
 import type { ChartSeries } from './office-chart-special.js';
 
 type Fields = Record<string, unknown>;
-type Scale = { minimum: number; maximum: number; reversed: boolean; number: (value: number) => number; baseline: number };
+type Scale = { ticks: number[]; minor: number[]; minimum: number; maximum: number; reversed: boolean; number: (value: number) => number; baseline: number };
 
 export function chartValueScales(chart: Fields, series: ChartSeries[], top: number, bottom: number) {
   const axes = records(chart.axes).filter(item => item.type === 'value' && item.hidden !== true);
@@ -18,12 +18,28 @@ export function chartValueScales(chart: Fields, series: ChartSeries[], top: numb
         upper = Math.max(upper, value + plus);
       }
     }
-    const minimum = typeof axis?.minimum === 'number' ? axis.minimum : lower;
-    const maximum = typeof axis?.maximum === 'number' ? axis.maximum : upper;
-    const range = maximum - minimum > 0 ? maximum - minimum : 1;
+    const base = typeof axis?.logBase === 'number' && axis.logBase >= 2 && axis.logBase <= 1000 ? axis.logBase : undefined;
+    const positive = base ? inputs.flatMap(item=>item.values).filter(n=>n>0) : undefined;
+    const minValue = positive?.reduce((min,v)=>Math.min(min,v),Infinity);
+    const floor = base && minValue && Number.isFinite(minValue) ? base ** Math.floor(Math.log(minValue)/Math.log(base)) : lower;
+    const minimum = typeof axis?.minimum === 'number' && (!base || axis.minimum > 0) ? axis.minimum : base ? floor || 1 : lower;
+    const upperLimit = typeof axis?.maximum === 'number' ? axis.maximum : upper;
+    const maximum = upperLimit > minimum ? upperLimit : base ? minimum * base : minimum + 1;
     const reversed = axis?.reversed === true;
-    return { minimum, maximum: minimum + range, reversed,
-      number: value => reversed ? top + (value - minimum) / range * (bottom - top) : bottom - (value - minimum) / range * (bottom - top),
+    const transform = (v:number) => base ? Math.log(Math.max(v,Number.MIN_VALUE))/Math.log(base) : v;
+    const lo = transform(minimum), hi = transform(maximum);
+    const fraction = (value:number) => (transform(value) - lo) / (hi - lo || 1);
+    const marks = (unit:number, cap:number) => {
+      if (!Number.isFinite(unit) || unit<=0) return [];
+      const count = Math.floor((hi-lo)/unit + 1e-9);
+      if (count>cap || count<1) return [];
+      return Array.from({length:count+1},(_,i)=>base ? base ** (lo+i*unit) : lo+i*unit);
+    };
+    const major = marks(base ? 1 : Number(axis?.majorUnit),Math.max(2,Math.floor((bottom-top)/14)));
+    const ticks = major.length ? major : marks((hi-lo)/4,4);
+    const minor = base ? [] : marks(Number(axis?.minorUnit),120).filter(v=>!ticks.some(t=>Math.abs(v-t)<1e-9));
+    return { minimum, maximum, reversed, ticks, minor,
+      number: value => reversed ? top + fraction(value)*(bottom-top) : bottom - fraction(value)*(bottom-top),
       baseline: Math.max(minimum, Math.min(maximum, 0)),
     };
   }

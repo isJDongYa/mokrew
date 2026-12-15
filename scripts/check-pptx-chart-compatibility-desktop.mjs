@@ -68,6 +68,26 @@ export async function checkPptxChartCompatibilityDesktop(context) {
 
   await hit('edit the source presentation','.document-mode[aria-label="编辑"]');
   await seek(2,true);
+  await hit('select the dual plot for axis editing',page(2)+' [data-slide-shape="5"]');
+  await hit('chart tools for the combo chart',ribbon+' [data-office-tab="chart"]');
+  const boundsButton=ribbon+' button[aria-label="次轴范围"]:not(:disabled)';
+  await ready(boundsButton);
+  await evaluate(`(() => {
+    const button = ${ui(boundsButton)};
+    const group = button.closest('[data-office-group="compact"]');
+    if (group) group.querySelector('.office-group-trigger').click();
+    button.click();
+  })()`);
+  await ready(form+' input[aria-label="最大值"]');
+  await valueOf(form+' input[aria-label="最大值"]','130');
+  await valueOf(form+' input[aria-label="主要单位"]','30');
+  await hit('apply only secondary value axis',form+' button[type=submit]');
+  await waitForForm();
+  await until(()=>evaluate(ui(chart(2))+`?.dataset.secondaryAxisTicks === '10:40:70:100:130'`),'native secondary ticks reflect the chosen interval');
+  assert.equal(await evaluate(ui(chart(2))+'.dataset.valueAxisBounds'),rendered.first);
+  await shot('checklist-pptx-79-secondary-bounds');
+  await hit('undo the secondary bounds','.office-quick-actions button[aria-label="撤销"]');
+  await until(()=>evaluate(ui(chart(2))+`?.dataset.secondaryAxisBounds === '10:100'`),'restore original secondary bounds before preservation checks');
   await nativeName(2,'Survey axes verified');
   await seek(3,true);
   await nativeName(3,'Compatible chart verified');

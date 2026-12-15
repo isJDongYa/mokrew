@@ -37,7 +37,10 @@ export async function checkPptxFormatBrushDesktop(context) {
   };
   const measure = async selector => {
     await until(() => reachable(selector), 'make the receiver visible for pixel measurement');
-    const location = await evaluate(`(() => {
+    // Wait for fonts and the compositor to settle after slide navigation.
+    const location = await evaluate(`(async () => {
+      await document.fonts.ready;
+      for (let i = 0; i < 3; i++) await new Promise(resolve => requestAnimationFrame(resolve));
       const box = ${ui(selector)}.getBoundingClientRect();
       return { x: box.x, y: box.y, width: box.width, height: box.height, viewportWidth: innerWidth, viewportHeight: innerHeight };
     })()`);
@@ -54,7 +57,7 @@ export async function checkPptxFormatBrushDesktop(context) {
         .reduce((total, value) => total + value, 0) / 9));
     };
     return { under: [[.858, .867], [.873, .857], [.849, .878]].map(([u, v]) => samplePixel(u, v)),
-      outside: samplePixel(.97, .94), fill: samplePixel(.34, .62) };
+      outside: samplePixel(.97, .94), fill: samplePixel(.5, .18) };
   };
   const clickBrush = async () => {
     await pointer(ribbon + '[role=tab][aria-label="开始"]', 'show native clipboard commands');
@@ -96,7 +99,15 @@ export async function checkPptxFormatBrushDesktop(context) {
     'the composited pixels outside the ellipse become darker with the copied shadow');
   assert.ok(paintedLive.outside.every((value, index) => Math.abs(value - paintedBefore.outside[index]) <= 2),
     'the distant paper remains within raster sampling tolerance');
+  // The center band intersects glyphs on machines with different fallback fonts.
+  const checkFill = (painted, shape) => {
+    const rgb = Buffer.from(shape.fill.color.slice(1), 'hex');
+    assert.ok(painted.fill.every((value, i) => Math.abs(value - rgb[i]) <= 3),
+      'ellipse fill ' + painted.fill.join(',') + ' must match ' + shape.fill.color);
+  };
   assert.notDeepEqual(paintedLive.fill, paintedBefore.fill);
+  checkFill(paintedBefore, to);
+  checkFill(paintedLive, from);
   await shot('checklist-pptx-format-brush-live');
   await saveDocument();
   const compiled = read();
@@ -110,10 +121,11 @@ export async function checkPptxFormatBrushDesktop(context) {
   assert.deepEqual(style(cold), style(after));
   for (const key of ['id', 'bounds', 'geometry', 'textBody']) assert.deepEqual(cold[key], to[key]);
   const paintedCold = await measure(receiver);
+  checkFill(paintedCold, from);
   assert.ok(Math.max(...shade(paintedBefore.under, paintedCold.under)) >= 12,
     'reopened pixels outside the restored ellipse include its native shadow');
   assert.ok(shade(paintedLive.under, paintedCold.under).every(value => Math.abs(value) <= 6),
-    'live and reopened shadow colors agree within raster sampling tolerance');
+    'live and reopened shadow colors agree within raster sampling tolerance ' + JSON.stringify([paintedLive, paintedCold]));
   await shot('checklist-pptx-format-brush-cold');
   await toggleMax(false);
   if (savedChecklistSamples) {

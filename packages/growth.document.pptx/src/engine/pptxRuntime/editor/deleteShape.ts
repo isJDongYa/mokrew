@@ -14,6 +14,14 @@ export function deletePptxAstShape(ast, command) {
     for (const child of element.children ?? []) collect(child);
   }
   collect(located.shape);
+  const models = slide.models3d?.filter(model => removed.has(model.drawingId)) ?? [];
+  for (const model of models) {
+    if (!model.pairedDrawing || !model.primaryDrawingId || (model.primaryDrawingId !== model.drawingId && locate(slide.elements, model.primaryDrawingId))) {
+      throw new Error('Cannot delete an ambiguous 3D model branch');
+    }
+    removed.add(model.primaryDrawingId);
+  }
+  const survivingModels = models.length ? { models3d: Object.freeze(slide.models3d.filter(model => !models.includes(model))) } : {};
   const connectorChanges = new Map();
   const patchedElements = removeDrawings(slide.elements, removed, connectorChanges);
   const directElements = slide.directElements && removeDrawings(slide.directElements, removed);
@@ -57,7 +65,7 @@ export function deletePptxAstShape(ast, command) {
       ...ast, meta:root,
       presentation: Object.freeze({
         ...ast.presentation, meta:root, slides:Object.freeze(ast.presentation.slides.map(item => item !== slide ? item
-          : Object.freeze({ ...slide, ...timing, elements:patchedElements, directElements, meta:modified(slide.meta) }))),
+          : Object.freeze({ ...slide, ...timing, ...survivingModels, elements:patchedElements, directElements, meta:modified(slide.meta) }))),
       }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds.filter(id => !removedKeys.has(id)), slideKey, ...survivors])]),
       dirtyFields: Object.freeze(dirtyFields),
@@ -72,6 +80,7 @@ export function deletePptxAstShape(ast, command) {
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
         ...(located.shape.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.math)) ? { math: true } : {}),
+        ...(models.some(model => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),
     }),

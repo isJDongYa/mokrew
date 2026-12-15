@@ -2,6 +2,7 @@
 // Each suite runs against an installed tree in a separate process. A command is
 // counted only after its transaction returns successfully, never at dispatch.
 import assert from 'node:assert/strict';
+import { collectPptxCorpus, writePptxReleaseEvidence } from './pptx-core-evidence.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -28,6 +29,15 @@ const suites = [
   'picture-batch', 'picture-lifecycle', 'picture-processing', 'presentation-graph', 'scene3d', 'shape-appearance',
   'import-slides', 'lifecycle', 'preview-revisions', 'chart-ownership', 'transitions',
   'timing', 'table-style-ast', 'new-and-view', 'modify-verifier-lifecycle',
+  'auxiliary-masters', 'chart-compatibility', 'companion-sorter', 'connector-anchors', 'cross-group-connectors',
+  'delete-shape-timing', 'diagrams', 'drawing-actions', 'drawing-order', 'drawing-tree',
+  'editor-controls', 'embedded-fonts', 'font-mtx', 'gradient-native', 'grouping',
+  'image-only', 'interactive-sequence', 'large-geometry', 'layer-dependencies', 'layout-ast',
+  'media-fallback', 'media-fidelity', 'metadata', 'native-model3d', 'objects',
+  'ole-fallback', 'package', 'parser-ast', 'path-points', 'powerpoint-media-timing',
+  'shape-adjustments', 'slide-notes', 'slide-relationships', 'table-style-presence', 'text-effects',
+  'text-paint', 'transitional-compatibility', 'visual-reference', 'vml-group-clip', 'vml-source-inspection',
+  'vml', 'wordart',
 ];
 const scripts = join(root, 'scripts');
 async function run(suite) {
@@ -35,6 +45,7 @@ async function run(suite) {
   const artifact = join(output, suite);
   const input = ['ast-io', 'core-ast', 'preview-revisions'].includes(suite) ? test1
     : suite === 'new-and-view' ? artifact
+    : suite === 'slide-notes' ? join(fixtures, 'regressions/pptx-94-native-notes-paragraph-navigation.pptx')
     : suite === 'modify-verifier-lifecycle' ? join(fixtures, 'regressions/xsd-modify-verifier/pptx-strict-portable-modify-verifier.pptx')
     : fixtures;
   mkdirSync(artifact);
@@ -48,7 +59,19 @@ async function run(suite) {
     stream.setEncoding('utf8');
     stream.on('data', chunk => { log += chunk; });
   }
-  const [status] = await once(child, 'close');
+  let [status] = await once(child, 'close');
+  if (suite === 'core-ast' && status === 0) {
+    // Guarantee the writing process has exited. No in-memory model, render
+    // cache or clipboard from that process can make the output appear valid.
+    const cold = spawn(process.execPath, [join(scripts, 'pptx-edit-fidelity.mjs'), artifact], {
+      cwd: root, env: { ...process.env, MOKREW_DOCUMENT_TREE: tree }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    for (const stream of [cold.stdout,cold.stderr]) {
+      stream.setEncoding('utf8');
+      stream.on('data', chunk => { log += chunk; });
+    }
+    [status] = await once(cold, 'close');
+  }
   writeFileSync(join(output, suite + '.log'), log);
   if (status !== 0) console.error(suite + ' failed\n' + log.slice(-1600));
   const evidence = existsSync(report) ? readFileSync(report, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
@@ -65,7 +88,15 @@ const failures = results.filter(item => item.status !== 0).map(item => item.suit
 const coverage = catalog.map(({ kind, scope }) => {
   const scripts = results.filter(item => item.status === 0).flatMap(item =>
     item.evidence.filter(row => row.commands.includes(kind)).map(row => basename(row.script)));
-  return { kind, scope, scripts: [...new Set(scripts)].sort() };
+  const traces = results.filter(item => item.status === 0).flatMap(item =>
+    item.evidence.flatMap(row => row.traces ?? [])).filter(step => step.kind === kind);
+  const collect = field => [...new Set(traces.flatMap(step => step[field] ?? []))].sort();
+  return {
+    kind, scope, scripts: [...new Set(scripts)].sort(), calls: traces.length,
+    changed: traces.filter(step => step.changed).length, handlers: collect('handlers'),
+    inputs: collect('inputs'), nodes: collect('nodes'), fields: collect('fields'),
+    plannedParts: collect('parts'), inverse: collect('inverse'), output: 'explicit-compile-only',
+  };
 });
 const missing = coverage.filter(row => !row.scripts.length).map(row => row.kind);
 // The design directory may live outside the worktree. Opt into reconciliation
@@ -109,11 +140,27 @@ const passed = results.filter(item => item.status === 0).flatMap(item => item.ev
 const preflight = [...new Set(passed.flatMap(row => row.preflight ?? []))].sort();
 const registered = new Set(catalog.map(row => row.kind));
 const unregistered = [...new Set(passed.flatMap(row => row.commands).filter(kind => !registered.has(kind)))].sort();
+const untraced = coverage.filter(row => !row.calls || !row.handlers.length).map(row => row.kind);
+const phases = {};
+for (const row of passed) for (const [field, count] of Object.entries(row.phases ?? {})) phases[field] = (phases[field] ?? 0) + count;
+const violations = results.flatMap(item => item.evidence.flatMap(row => row.violations ?? []));
 const build = readFileSync(join(tree, 'tree-lock.sha256'), 'utf8').trim();
-writeFileSync(join(output, 'report.json'), JSON.stringify({ build, suites, failures, missing, coverage, preflight, unregistered, checklist }, null, 2) + '\n');
+const blockers = [...failures, ...missing, ...unregistered, ...untraced, ...violations, ...(checklist?.errors ?? [])];
+const inventory = await collectPptxCorpus(tree, fixtures, output, build, process.env.MOKREW_PPTX_LOCAL_CORPUS);
+const findingsFile = process.env.MOKREW_PPTX_FINDINGS;
+const findings = findingsFile ? JSON.parse(readFileSync(findingsFile,'utf8')) : [];
+if (!Array.isArray(findings)) throw new Error('Expected an array of scoped PPTX findings');
+const release = checklistPath ? writePptxReleaseEvidence(checklistPath, output, build, inventory, blockers,
+  {findings,reviewer:process.env.MOKREW_PPTX_REVIEWER}) : undefined;
+if (release) console.log('PPTX release ' + release.release + ', ' + release.pending + ' unverified, ' + release.rows + ' indexed inputs');
+writeFileSync(join(output, 'report.json'), JSON.stringify({ build, release, suites, failures, missing, coverage, preflight, unregistered, untraced, phases, violations, checklist }, null, 2) + '\n');
 if (checklist) console.log('PPTX checklist ' + checklist.tasks + ' items, ' + checklist.errors.length + ' discrepancies');
 console.log('PPTX transaction coverage ' + (coverage.length - missing.length) + '/' + coverage.length);
 assert.deepEqual(failures, []);
 assert.deepEqual(missing, []);
 assert.deepEqual(unregistered, []);
+assert.deepEqual(untraced, []);
+assert.deepEqual(violations, []);
+assert.equal(phases.transactions, phases.changed + phases.unchanged + phases.rejected);
+for (const field of ['changed', 'unchanged', 'rejected', 'batches', 'dryRuns']) assert.ok(phases[field] > 0, 'unexercised transaction path ' + field);
 assert.deepEqual(checklist?.errors ?? [], []);

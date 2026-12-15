@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto';
+import { freezePptxSnapshot } from './ast/immutable.js';
 
 type Fragment = { dataBase64: string; slideNumbers: readonly number[] };
 type Reference = { duplicateIds: readonly string[]; revision: number };
+type Selection = { parts: [string, string][] };
 type Entry = {
   token: string;
   owner?: string;
-  resolve: (sameSession: boolean) => Fragment | Reference;
+  resolve: (sameSession: boolean, native?: boolean) => Fragment | Reference | Selection;
+  selection?: Selection;
 };
 
 // Scoped to one format provider. The web clipboard marker never contains the
@@ -17,12 +20,27 @@ export class PptxSlideClipboard {
     this.current = { token, owner, resolve };
     return token;
   }
-  read(token: string, owner: string, sameDocument: boolean) {
+  read(token: string, owner: string, sameDocument: boolean, native = false) {
     const entry = this.current;
     if (!entry || entry.token !== token) throw new Error('复制的幻灯片已失效，请重新复制。');
-    const result = entry.resolve(sameDocument && entry.owner === owner);
+    const local = sameDocument && entry.owner === owner;
+    if (native && local && entry.selection) return { clipboardToken: token };
+    const result = entry.resolve(local, native && local);
+    if ('parts' in result) {
+      entry.selection = freezePptxSnapshot(result);
+      return { clipboardToken: token };
+    }
     return 'duplicateIds' in result ? { ...result, duplicateIds: [...result.duplicateIds] }
       : { ...result, slideNumbers: [...result.slideNumbers] };
+  }
+  // Build the isolated donor at preview time. A transaction can only consume
+  // an already prepared immutable selection belonging to the same session.
+  prepared(token: string, owner: string) {
+    const entry = this.current;
+    if (!entry?.selection || entry.token !== token || entry.owner !== owner) {
+      throw new Error('复制的幻灯片已失效，请重新复制。');
+    }
+    return { kind: 'presentation.importSlides', sameDocument: true, fragment: entry.selection };
   }
   detach(owner: string, retain: boolean) {
     const entry = this.current;

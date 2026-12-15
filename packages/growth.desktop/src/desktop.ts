@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -54,6 +55,26 @@ function prepareDesktopData(): void {
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
+}
+
+// AppKit can show the panel, including Save as PDF, without an installed
+// printer. Pass the same paged document used for export over a private pipe.
+function showSlidePrintPanel(owner: BrowserWindow, pdf: Uint8Array, sheets: number): Promise<boolean> {
+  if (owner.isDestroyed()) throw new Error('The presentation window was closed.');
+  return new Promise((resolve, reject) => {
+    const helper = spawn(fileURLToPath(new URL('./print-slides-macos', import.meta.url)), [String(sheets)],
+      { stdio: ['pipe', 'ignore', 'ignore'] });
+    const cancel = () => helper.kill();
+    owner.once('closed', cancel);
+    helper.once('error', reject);
+    helper.once('close', code => {
+      owner.removeListener('closed', cancel);
+      if (code === 0 || code === 1) resolve(code === 0);
+      else reject(new Error('Could not print the prepared slide pages.'));
+    });
+    helper.stdin.on('error', reject);
+    helper.stdin.end(pdf);
+  });
 }
 
 async function launch(): Promise<void> {
@@ -244,6 +265,10 @@ async function launch(): Promise<void> {
         if (!paper || !paper.every(side => Number.isFinite(side) && side > 0)
           || sizes.some(([width,height]) => width !== paper[0] || height !== paper[1])) {
           throw new Error('The slide print preview has no consistent paper size.');
+        }
+        if (process.platform === 'darwin' && !opts.silent) {
+          const pdf = await event.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
+          return await showSlidePrintPanel(owner, pdf, sizes.length);
         }
         const micronsPerPixel = 25_400 / 96;
         opts.pageSize = { width: Math.round(paper[0] * micronsPerPixel), height: Math.round(paper[1] * micronsPerPixel) };

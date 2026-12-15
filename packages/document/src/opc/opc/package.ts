@@ -1,6 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/opc/package.mjs
 import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
+import { activeOoxmlBudget } from '../readBudget.js';
+export { withOoxmlReadBudget, type OoxmlReadLimits } from '../readBudget.js';
 import { crc32 } from 'node:zlib';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { zipCompressedPayload, zipDirectory } from './zipCentralDirectory.js';
@@ -31,6 +33,8 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
         && input[7] === 0xE1) {
         throw new Error('Encrypted Office package detected; decrypt the document before opening it in mokrew');
     }
+    const request = activeOoxmlBudget();
+    request?.archive();
     const budget = archiveBudget(limits);
     if (input.byteLength > budget.maxCompressedBytes) {
         throw new Error(`OOXML compressed package size limit exceeded: ${input.byteLength} > ${budget.maxCompressedBytes}`);
@@ -56,6 +60,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             if (info.originalSize > budget.maxPartUncompressedBytes) {
                 throw new Error(`OOXML part size limit exceeded for ${normalized}: ${info.originalSize} > ${budget.maxPartUncompressedBytes}`);
             }
+            request?.expand(normalized,info.originalSize);
             totalUncompressedBytes += info.originalSize;
             if (totalUncompressedBytes > budget.maxTotalUncompressedBytes) {
                 throw new Error(`OOXML archive total size limit exceeded: ${totalUncompressedBytes} > ${budget.maxTotalUncompressedBytes}`);

@@ -1,11 +1,11 @@
-import { sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from './dom.js';
 import type { Anchor } from './dom.js';
 import { renderOfficeChart } from './office-chart.js';
 import { object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
 
-type Column = { label: string; original: string[]; cells: HTMLInputElement[] };
+type Column = { label: string; original: string[]; cells: HTMLInputElement[]; area: ReturnType<typeof sheetRange> };
 type Series = { index: unknown; label: string; name: HTMLInputElement; category: Column; value: Column };
 type ChartDataOptions = {
   theme: Fields;
@@ -51,7 +51,9 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     panel.append(preview, button(label(['关闭', 'Close']), () => tools.app.popups.close(true), undefined, 'flat-button'));
     return show();
   }
-  panel.append(element('p', 'office-slide-chart-data-source', sourceCaption), preview);
+  const location = element('p', 'office-slide-chart-data-source', sourceCaption);
+  location.setAttribute('aria-live', 'polite');
+  panel.append(location, preview);
   const form = element('form');
   const viewport = element('div', 'office-slide-chart-data-viewport');
   const table = element('table', 'office-slide-chart-data-grid');
@@ -68,7 +70,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     const area = formula ? sheetRange(formula) : undefined;
     const length = area ? area.end.row - area.start.row + area.end.column - area.start.column + 1 : original.length;
     while (original.length < length) original.push('');
-    const track: Column = { label, original, cells: [] };
+    const track: Column = { label, original, cells: [], area };
     columns.push(track);
     return track;
   }
@@ -76,9 +78,10 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
   const series: Series[] = originalSeries.map((item, index) => {
     const seriesName = label([`系列 ${index + 1}`, `Series ${index + 1}`]);
     const name = input(seriesName + ' · ' + label(['名称', 'Name']), stringValue(item.name));
-    const source = stringValue(item.categoryFormula).toLowerCase();
+    const formula = stringValue(item.categoryFormula);
+    const source = formula.toLowerCase();
     const present = source ? shared.get(source) : undefined;
-    const category = present ?? column(item.categories, seriesName + ' · ' + label(['类目', 'Category']), source);
+    const category = present ?? column(item.categories, seriesName + ' · ' + label(['类目', 'Category']), formula);
     if (source && !present) shared.set(source, category);
     const value = column(item.values, seriesName + ' · ' + label(['数值', 'Value']), stringValue(item.valueFormula));
     const header = element('th');
@@ -107,6 +110,11 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
       const cell = input(column.label + ' · ' + (index + 1), column.original[index] ?? '');
       cell.dataset.chartRow = String(index);
       cell.dataset.chartColumn = String(columnIndex);
+      const binding = workbook && sheetSeriesCell(column.area, index);
+      if (binding) {
+        cell.dataset.sourceAddress = binding.sheet + '!' + binding.reference;
+        cell.title = cell.dataset.sourceAddress;
+      }
       if (valueColumns.has(column)) cell.inputMode = 'decimal';
       cell.disabled = workbook && index >= column.original.length;
       column.cells.push(cell);
@@ -114,6 +122,10 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     }
   }
   for (let i = 0; i < count; i++) appendRow(i);
+  form.addEventListener('focusin', event => {
+    const address = event.target instanceof HTMLInputElement && event.target.dataset.sourceAddress;
+    location.textContent = address ? sourceCaption + ' · ' + address : sourceCaption;
+  });
   const footer = element('div', 'office-slide-chart-data-actions');
   const removeRow = button(label(['删除末行', 'Remove last row']), () => {
     if (body.rows.length <= 1) return;
@@ -226,6 +238,14 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     event.preventDefault();
     const row = Number(cell.dataset.chartRow), column = Number(cell.dataset.chartColumn);
     const lines = text.replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n');
+    // Never silently apply the top-left fragment of a WPS selection.
+    if (workbook && lines.some((line, dr) => line.split('\t').some((_, dc) => {
+      const target = columns[column + dc]?.cells[row + dr];
+      return !target || target.disabled;
+    }))) {
+      error.textContent = label(['粘贴区域超出图表数据范围，未修改任何单元格', 'Paste exceeds the chart data range. No cells changed.']);
+      return;
+    }
     if (!workbook) while (body.rows.length < row + lines.length) appendRow(body.rows.length);
     for (const [dr, line] of lines.entries()) for (const [dc, value] of line.split('\t').entries()) {
       const target = columns[column + dc]?.cells[row + dr];

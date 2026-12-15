@@ -92,7 +92,7 @@ export function projectPptxPresentationAst<Presentation extends ProjectablePrese
     format: 'pptx' as const,
     officeKind: 'presentation' as const,
     title: basename(filePath),
-    warnings: [],
+    warnings: ast.identityConflicts?.map(c => c.partPath + ' · ' + c.message) ?? [],
     resources,
     presentation: {
       ...presentation, slides: slides.map(renderSlide),

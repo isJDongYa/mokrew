@@ -11,6 +11,8 @@ type Relationship = Readonly<{
   target: string;
   targetMode: 'Internal' | 'External';
   resolvedTarget?: string;
+  // Bound by the editor for a live page that has no package part yet.
+  targetSlideId?: string;
 }>;
 type ActionContext = {
   relationshipMap?: ReadonlyMap<string, Relationship>;
@@ -29,7 +31,7 @@ export function parsePptxDrawingAction(node: Syntax, context: ActionContext = {}
   const actionSetting = readPptxActionSetting(rawAction);
   const external = !actionSetting && relation?.type === relationships + '/hyperlink' && relation.targetMode === 'External';
   const slide = actionSetting?.kind === 'slide' && relation?.type === relationships + '/slide' && relation.targetMode === 'Internal'
-    && relation.resolvedTarget && (!context.entries || context.entries.has(relation.resolvedTarget));
+    && relation.resolvedTarget && (relation.targetSlideId !== undefined || !context.entries || context.entries.has(relation.resolvedTarget));
   const relative = actionSetting?.kind === 'relative';
   const kind = external ? 'external' : slide ? 'slide' : relative ? 'relative'
     : actionSetting && !['slide', 'unknown'].includes(actionSetting.kind) ? 'native' : 'unresolved';
@@ -37,6 +39,7 @@ export function parsePptxDrawingAction(node: Syntax, context: ActionContext = {}
   return Object.freeze({
     kind,
     ...(external ? { target: relation.target } : slide ? { target: relation.resolvedTarget } : {}),
+    ...(slide && relation.targetSlideId ? { targetSlideId: relation.targetSlideId } : {}),
     ...(relative ? { jump: actionSetting.jump } : {}),
     ...(rawAction !== undefined ? { rawAction } : {}),
     ...(actionSetting ? { actionSetting } : {}),

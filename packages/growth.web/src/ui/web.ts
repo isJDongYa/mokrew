@@ -1316,9 +1316,9 @@ export class Workbench {
     const submit = element('button', 'primary-button', accept);
     submit.type = 'submit';
     const restoreDialogFocus = () => queueMicrotask(() => {
-      if (!dialog || document.activeElement !== document.body) return;
+      if (!dialog) return;
       if (dialog.restoreFocus) dialog.restoreFocus();
-      else if (anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+      else if (document.activeElement === document.body && anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
     });
     form.append(...inputs.map(item => item.view));
     const cancel = dialog ? button(this.tr('cancel'), () => dismiss(), undefined, 'flat-button') : undefined;

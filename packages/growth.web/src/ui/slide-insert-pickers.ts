@@ -9,7 +9,7 @@ import type { OfficeView } from './office-workbench.js';
 import type { Workbench } from './web.js';
 
 export function openSlideImportPicker(app: Workbench, options: {
-  source: string; destination: string; pages: readonly { title: string; hidden: boolean }[];
+  source: string; destination: string; pages: readonly { title: string; hidden: boolean; sourceLayout: string; destinationLayout: string }[];
   signal: AbortSignal; render: (index: number, frame: HTMLElement, signal: AbortSignal) => void;
   apply: (pages: readonly number[], theme: 'source' | 'destination') => Promise<void>; closed: () => void;
 }): void {
@@ -71,6 +71,11 @@ export function openSlideImportPicker(app: Workbench, options: {
     status.textContent = local([`已选择 ${selected.size} 页`, `${selected.size} slides selected`]);
     for (const [index, control] of buttons.entries()) {
       control.setAttribute('aria-pressed', String(selected.has(index + 1)));
+      const page = options.pages[index]!;
+      const match = theme.value === 'source' ? page.sourceLayout : page.destinationLayout;
+      const description = control.querySelector<HTMLElement>('[data-import-layout]')!;
+      description.textContent = match;
+      control.title = match;
       control.disabled = applying;
     }
     apply.disabled = applying || !selected.size;
@@ -98,11 +103,17 @@ export function openSlideImportPicker(app: Workbench, options: {
     card.dataset.importSlideNumber = String(number);
     const preview = element('span', 'office-slide-sorter-card-preview');
     preview.setAttribute('aria-hidden', 'true');
-    card.replaceChildren(preview, element('span', '', caption));
+    const description = element('small');
+    description.dataset.importLayout = '';
+    description.style.cssText = 'display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400';
+    const text = element('span', '', caption);
+    text.append(description);
+    card.replaceChildren(preview, text);
     cards.append(card);
     buttons.push(card);
     observer.observe(card);
   }
+  theme.addEventListener('change', sync, { signal:lifetime.signal });
   footer.append(selectAll, status, theme, cancel, apply);
   dialog.addEventListener('cancel', event => {
     event.preventDefault();

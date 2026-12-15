@@ -224,7 +224,8 @@ function paintMark(surface: CanvasRenderingContext2D, operation: Mark): void {
   surface.restore();
 }
 
-export function showSlideOcr(app: Workbench, recognized: string, signal: AbortSignal): void {
+export function showSlideOcr(app: Workbench, recognized: string, signal: AbortSignal,
+  insert?: (value: string) => Promise<void>): void {
   if (signal.aborted) return;
   const title = officeLabel(app, ['图片识别文字', 'Recognized image text']);
   const dialog = element('dialog', 'office-slide-ocr');
@@ -234,9 +235,25 @@ export function showSlideOcr(app: Workbench, recognized: string, signal: AbortSi
   area.rows = 9;
   area.placeholder = officeLabel(app, ['没有识别到文字', 'No text detected']);
   const close = () => dialog.close();
-  dialog.append(field(title, area), button(officeLabel(app, ['复制结果', 'Copy result']), () => app.act(() => navigator.clipboard.writeText(area.value))),
-    button(app.tr('close'), close));
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  dialog.append(field(title, area), button(officeLabel(app, ['复制结果', 'Copy result']), () => app.act(() => navigator.clipboard.writeText(area.value))));
+  if (insert) {
+    const submit = button(officeLabel(app, ['插入为文本框', 'Insert as text box']), () => app.act(async () => {
+      if (!area.value.trim() || signal.aborted || !dialog.open) return;
+      area.readOnly = submit.disabled = true;
+      try {
+        await insert(area.value);
+        close();
+      } finally { area.readOnly = submit.disabled = false; }
+    }));
+    submit.disabled = !area.value.trim();
+    area.addEventListener('input', () => { submit.disabled = !area.value.trim(); });
+    dialog.append(submit);
+  }
+  dialog.append(button(app.tr('close'), close));
+  dialog.addEventListener('close', () => {
+    signal.removeEventListener('abort', close);
+    dialog.remove();
+  }, { once: true });
   signal.addEventListener('abort', close, { once: true });
   document.body.append(dialog);
   dialog.showModal();

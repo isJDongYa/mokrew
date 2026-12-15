@@ -1,8 +1,18 @@
-import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
+import { resolvePptxTable } from '@mokrew/document/drawing/pptx-table-style';
+import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
+import { pptxSlideRemoval } from './slideRemoval.js';
+import { pptxEffectPlayback, pptxAdvanceSettings, pptxSlideSchedule } from '@mokrew/document/drawing/pptx-timeline';
+import { pptxReadingOrder } from '@mokrew/document/drawing/pptx-reading-order';
+import { pptxShowOrder } from '@mokrew/document/drawing/pptx-show';
+import { PPTX_STANDARD_TRANSITION_TYPES } from '../presentation/transitionValidation.js';
+import { pptxTransitionDuration, pptxTransitionPlayback } from '@mokrew/document/drawing/pptx-transition';
 import { drawingShapeHandleAxes } from '@mokrew/document/drawing/shape-geometry';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry';
+import { effectivePptxRun } from './textCascade.js';
 import { inspectTextStyles, objectCapabilities, slideTemplate } from './inspection.js';
+import { inspectPptxRegion } from './region.js';
 import { inspectPptxQuality } from './quality.js';
+import { textBoundaries } from './textBoundaries.js';
 import { pptxSearchMatches } from './search.js';
 import { pptxTimingRecords } from './timingStructure.js';
 import type { TimingSlide } from './timingStructure.js';
@@ -13,6 +23,7 @@ import type { PptxChartSeriesSources } from './chartSources.js';
 import type { PptxChartAppearance } from './chartAppearance.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
 import type { PptxDrawingAction } from './drawingAction.js';
+import { tableIdentity, isCellKey } from './tableIdentity.js';
 import type { PptxModel3d } from './model3d.js';
 import { pptxMathOverview, selectPptxOfficeMath } from './mathSelection.js';
 import type { PptxMathProjection } from './mathSelection.js';
@@ -47,6 +58,8 @@ export type Shape = Fields & {
   readonly rows?: readonly { readonly id?: string; readonly height?: number; readonly cells: readonly Cell[] }[];
   readonly columns?: readonly { readonly id?: string; readonly width?: number }[];
   readonly chartAppearance?: PptxChartAppearance;
+  readonly axes?: readonly Fields[];
+  readonly plots?: readonly { type:string; axisIds:readonly string[]; series:NonNullable<Shape['series']> }[];
   readonly diagram?: PptxDiagramProjection;
   readonly series?: readonly (Fields & {
     readonly categories?: readonly unknown[];
@@ -116,6 +129,9 @@ export type Presentation = {
   readonly notesMasters: readonly AuxiliaryMaster[];
   readonly handoutMasters: readonly AuxiliaryMaster[];
   readonly printProperties?: Fields;
+  readonly showProperties?: Fields & { readonly selection?: Fields };
+  readonly customShows?: readonly { readonly id: string; readonly name: string; readonly slideIds: readonly string[] }[];
+  readonly sections?: readonly { readonly id: string; readonly name: string; readonly slideIds: readonly string[] }[];
   readonly slides: readonly Slide[];
   readonly masters: readonly SlideMaster[];
   readonly layouts: readonly SlideDesignLayout[];
@@ -167,7 +183,7 @@ function shapeGeometrySelection(shape: Shape, options: Fields, offset: number, l
 }
 
 function excerpt(text = '', max = 320) {
-  return text.length > max ? { text: text.slice(0, max), textLength: text.length } : { text };
+  return text.length > max ? { text: text.slice(0, textBoundaries(text).floor(max)), textLength: text.length } : { text };
 }
 
 function* shapes(elements: readonly Shape[], groupPath: readonly string[] = []): Generator<LocatedShape> {
@@ -215,15 +231,24 @@ function mediaSummary(shape: Shape, offset: number, limit: number) {
   };
 }
 
-function attachmentSummary(shape: Shape) {
+function attachmentSummary(shape: Shape, detail: boolean, offset: number, limit: number) {
   if (shape.type !== 'embedded-object' || !shape.embeddedObject) return undefined;
   const embedded = shape.embeddedObject as Fields;
   const fallback = embedded.fallback as Fields | undefined;
   return {
+    ...(detail && shape.workbookAst ? { workbook: {
+      cells: window(shape.workbookAst.sheets.flatMap(sheet => Object.keys(sheet.cells).map(cell => ({sheet, cell}))),
+        offset, limit, ({sheet, cell}) => {
+          const {value, formula} = sheet.cells[cell]!;
+          return {sheet:sheet.name, cell, value, formula,
+            writable: !!embedded.editableWorkbook && !(shape.locks as Fields | undefined)?.noSelect && !sheet.protected && !formula && value !== undefined};
+        }),
+    } } : {}),
     kind: embedded.kind, name: embedded.name, programId: embedded.programId, showAsIcon: embedded.showAsIcon,
     sourcePartPath: embedded.sourcePartPath, sourceRelationshipType: embedded.sourceRelationshipType,
     relationshipId: embedded.relationshipId, externalTarget: embedded.externalTarget,
-    mimeType: embedded.mimeType, byteLength: embedded.byteLength,
+    mimeType: embedded.mimeType, ...(embedded.pendingWorkbook
+      ? {pendingWorkbook:true,originalByteLength:embedded.byteLength} : {byteLength:embedded.byteLength}),
     ...(fallback ? { fallback: { resourceId: fallback.resourceId, relationshipId: fallback.relationshipId, mimeType: fallback.mimeType } } : {}),
   };
 }
@@ -244,11 +269,11 @@ function inkSummary(shape: Shape, offset: number, limit: number) {
   };
 }
 
-function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number, cacheLevel: number) {
+function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number, cacheLevel: number, indices?: readonly number[]) {
   const pointCount = Math.max(series.categories?.length ?? 0, series.values?.length ?? 0, series.bubbleSizes?.length ?? 0);
   const points = Array.from({ length: Math.max(0, Math.min(limit, pointCount - offset)) }, (_, index) => {
     const position = index + offset;
-    return { index: position, category: series.categories?.[position], value: series.values?.[position], bubbleSize: series.bubbleSizes?.[position] };
+    return { index: indices?.[position] ?? position, category: series.categories?.[position], value: series.values?.[position], bubbleSize: series.bubbleSizes?.[position] };
   });
   return {
     index: series.index, order: series.order, name: series.name, nameFormula: series.nameFormula,
@@ -279,14 +304,28 @@ function commentSummary(comment: Comment, textLimit: number) {
 
 function commentSelection(slide: Slide, options: Fields, offset: number, limit: number) {
   const comments = [...(slide.comments ?? []), ...(slide.modernComments ?? [])];
-  if (options.commentId === undefined) return { comments: window(comments, offset, limit, comment => commentSummary(comment, 480)) };
+  if (options.commentId === undefined) {
+    return { comments: window(comments, offset, limit, comment => ({
+      ...commentSummary(comment, 480),
+      ...(options.detail === true ? { replies: window(comment.replies ?? [], 0, 3, reply => ({
+        ...commentSummary(reply, 320), parentCommentId: comment.id, parentNodeId: comment.meta.nodeId,
+      })) } : {}),
+    })) };
+  }
   const id = identifier(options.commentId, '需要有效的 PPTX 批注 ID。');
-  const matching = comments.filter(comment => comment.meta.nodeId === id || comment.id === id);
+  const matching: { comment: Comment; parent?: Comment }[] = [];
+  const matches = (comment: Comment) => comment.meta.nodeId === id || comment.id === id;
+  for (const comment of comments) {
+    if (matches(comment)) matching.push({ comment });
+    for (const reply of comment.replies ?? []) if (matches(reply)) matching.push({ comment: reply, parent: comment });
+  }
   if (matching.length !== 1) throw new Error('PPTX 批注已失效、不存在或 ID 重复，请用列表中返回的 nodeId。');
-  const comment = matching[0]!;
+  const { comment, parent } = matching[0]!;
   return {
-    comment: commentSummary(comment, 2000),
-    replies: window(comment.replies ?? [], offset, limit, reply => commentSummary(reply, 1000)),
+    comment: { ...commentSummary(comment, 2000), ...(parent ? { parentCommentId: parent.id, parentNodeId: parent.meta.nodeId } : {}) },
+    replies: window(comment.replies ?? [], offset, limit, reply => ({
+      ...commentSummary(reply, 1000), parentCommentId: comment.id, parentNodeId: comment.meta.nodeId,
+    })),
   };
 }
 
@@ -346,28 +385,33 @@ function slideDesignSelection(presentation: Presentation, options: Fields, offse
   const describeShape = ({ shape, parentShapeId, position }: LocatedShape) => ({
     nodeId: `pptx:design:${part.partPath}:shape:${shape.id}`, shapeId: shape.id, parentShapeId, position,
     type: shape.type, name: shape.name, bounds: shape.bounds, placeholder: shape.placeholder,
+    placeholderSources: shape.placeholderSources,
     ...(shape.text === undefined ? {} : excerpt(shape.text)),
   });
+  const references = options.detail === true ? {
+    referencedBy: window(presentation.slides.flatMap((slide, index) => {
+      const ref = layout ? slide.layout : slide.master;
+      return ref?.partPath === part.partPath ? [{ slideId: slide.id, page: index + 1, layoutPartPath: slide.layout?.partPath }] : [];
+    }), offset, limit, ref => ref),
+  } : {};
   const selected = layout ? { layout: { ...describe(layout), masterPartPath: layout.master?.partPath } }
     : { master: describe(part), layouts: window((master?.layoutPartPaths ?? []).flatMap(path => {
       const child = presentation.layouts.find(item => item.partPath === path);
       return child ? [child] : [];
     }), offset, limit, describe) };
-  if (options.shapeId === undefined) return { ...selected, shapes: window(contents, offset, limit, describeShape) };
+  if (options.shapeId === undefined) return { ...selected, ...references, shapes: window(contents, offset, limit, describeShape) };
   const shapeId = identifier(options.shapeId, '需要有效的 PPTX 母版或版式形状 ID。');
   const matches = contents.filter(item => item.shape.id === shapeId);
   if (matches.length !== 1) throw new Error('PPTX 母版或版式形状已失效、不存在或 ID 重复。');
-  return { ...selected, shape: describeShape(matches[0]!) };
+  return { ...selected, ...references, shape: describeShape(matches[0]!) };
 }
 
 
 function validTextBoundary(text: string, start: number, end: number): boolean {
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > text.length) return false;
-  const parts = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
-  return [start, end].every(index => index === text.length || parts.containing(index)?.index === index);
+  return textBoundaries(text).valid(start, end);
 }
 
-function richTextSelection(body: TextBody | undefined, options: Fields, offset: number, limit: number) {
+function richTextSelection(body: TextBody | undefined, options: Fields, offset: number, limit: number, fonts?: Fields) {
   const paragraphs = body?.paragraphs ?? [];
   // Use the same absolute coordinates as Editor, including breaks and the
   // single line feed between paragraphs. Pagination never resets the offset.
@@ -388,7 +432,9 @@ function richTextSelection(body: TextBody | undefined, options: Fields, offset: 
   }
   function describe({ run, range, index, paragraph }: ReturnType<typeof runsFor>[number]) {
     const { math, ...style } = run;
+    const cascade = options.detail === true && !math && !run.break ? effectivePptxRun(paragraphs[paragraph]!, style, fonts) : undefined;
     return { ...style, index, paragraph, range, ...excerpt(run.text, 1000),
+      ...(cascade ? { effective: cascade.values, sources: cascade.sources } : {}),
       ...(math ? { math: pptxMathOverview(math) } : {}) };
   }
   if (options.range !== undefined) {
@@ -431,7 +477,7 @@ function tableCell(shape: Shape, requested: unknown): Cell {
   return matches[0]!;
 }
 
-function describeCell(table: Shape, cell: Cell, detail = false) {
+function describeCell(table: Shape, cell: Cell, identity: ReturnType<typeof tableIdentity>, detail = false) {
   const { id, row, column, rowSpan, columnSpan, horizontalMerge, verticalMerge, fill } = cell;
   const rows = table.rows!;
   let top = row, left = column;
@@ -442,7 +488,7 @@ function describeCell(table: Shape, cell: Cell, detail = false) {
     throw new Error('表格合并区域缺少有效的起点。');
   }
   const covered = owner !== cell;
-  return { id, row, column, rowId: rows[row]?.id, columnId: table.columns?.[column]?.id,
+  return { id, cellKey: identity.key(row, column), ownerCellKey: identity.key(top, left), row, column, rowId: rows[row]?.id, columnId: table.columns?.[column]?.id,
     rowSpan, columnSpan, horizontalMerge, verticalMerge, ownerCellId: owner.id, covered,
     ...(covered ? {} : excerpt(cell.text, detail ? 4096 : 1000)), fill,
     ...(detail ? { rowHeight: rows[row]?.height, columnWidth: table.columns?.[column]?.width,
@@ -486,6 +532,42 @@ export function readPptxSelection(input: unknown, selection: unknown) {
   return anchor.shapes.map(id => selected.get(id)!.text).filter(Boolean).join('\n');
 }
 
+export function selectPptxPage(presentation: Presentation, options: Fields, fallbackPage?: unknown) {
+  const requestedSlideId = options.slideId === undefined ? undefined : identifier(options.slideId, '需要有效的 PPTX 幻灯片 ID。');
+  const position = requestedSlideId === undefined
+    ? integer(options.page ?? fallbackPage, 1, 'PPTX 页码必须为正整数。', 1) - 1
+    : presentation.slides.findIndex(slide => slide.id === requestedSlideId);
+  const slide = presentation.slides[position];
+  if (!slide) throw new Error('PPTX 幻灯片已失效或不存在，请重新读取演示文稿。');
+  if (requestedSlideId !== undefined && presentation.slides.some((page, i) => i !== position && page.id === requestedSlideId)) {
+    throw new Error('PPTX 幻灯片 ID 重复，请重新选择。');
+  }
+  if (options.page !== undefined && position + 1 !== options.page ||
+      fallbackPage !== undefined && position + 1 !== fallbackPage) throw new Error('PPTX 页码与幻灯片 ID 不匹配。');
+  return { slide, position, requestedSlideId };
+}
+
+function showDetails(presentation: Presentation, offset: number, limit: number) {
+  const { slides, customShows = [], sections = [], showProperties = {} } = presentation;
+  const indices = new Map(slides.map((s, i) => [s, i + 1]));
+  const order = pptxShowOrder(slides, customShows, showProperties.selection ?? {});
+  const membership = (item: { id: string; name: string; slideIds: readonly string[] }) => ({
+    id: item.id, name: item.name, count: item.slideIds.length,
+  });
+  const affiliations = new Map<string, string>();
+  for (const section of sections) for (const id of section.slideIds) affiliations.set(id, section.id);
+  return {
+    showProperties,
+    sections: window(sections, offset, limit, membership),
+    customShows: window(customShows, offset, limit, membership),
+    showOrder: window(order, offset, limit, (s, i) => ({
+      position: i + 1, slideId: s.id, page: indices.get(s), sectionId: affiliations.get(s.id), hidden: s.hidden === true,
+      advanceOnClick: s.transition?.advanceOnClick !== false,
+      advanceAfterMs: showProperties.useTimings === false ? undefined : s.transition?.advanceAfterMs,
+    })),
+  };
+}
+
 export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPage?: unknown) {
   assertPptxPresentationAst(input);
   const ast = input as PptxPresentationSnapshot<Presentation>;
@@ -500,10 +582,14 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     return result({
       conformance: presentation.conformance, sourcePart: presentation.partPath, slideSize: presentation.slideSize,
       ...(scope === 'overview' ? {
+        ...(ast.identityConflicts?.length ? { readOnly: true, identityConflicts: window(ast.identityConflicts, offset, limit, c => c) } : {}),
         masterCount: presentation.masters.length, layoutCount: presentation.layouts.length,
+        ...(options.detail === true ? { customProperties: window(presentation.package?.properties?.custom ?? [], offset, limit,
+          ({ name, propertyId, valueType }) => ({ name, propertyId, valueType })) } : {}),
         themeCount: presentation.themes.length, resourceCount: ast.resourcePaths.length,
         ...(presentation.printProperties ? { printProperties: presentation.printProperties } : {}),
       } : {}),
+      ...(scope === 'slides' && options.detail === true ? showDetails(presentation, offset, limit) : {}),
       slides: window(presentation.slides, offset, limit, slideSummary),
     });
   }
@@ -535,20 +621,15 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'styles' && options.page === undefined && options.slideId === undefined && fallbackPage === undefined) {
     return result(inspectTextStyles(presentation, undefined, offset, limit));
   }
-  if (!['quality', 'styles', 'capabilities', 'template', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'model3d', 'diagram'].includes(String(scope))) {
+  if (!['region', 'quality', 'styles', 'capabilities', 'template', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'model3d', 'diagram'].includes(String(scope))) {
     throw new TypeError('不支持的 PPTX AST 查询范围。');
   }
-  const requestedSlideId = options.slideId === undefined ? undefined : identifier(options.slideId, '需要有效的 PPTX 幻灯片 ID。');
-  const position = requestedSlideId === undefined
-    ? integer(options.page ?? fallbackPage, 1, 'PPTX 页码必须为正整数。', 1) - 1
-    : presentation.slides.findIndex(slide => slide.id === requestedSlideId);
-  const slide = presentation.slides[position];
-  if (!slide) throw new Error('PPTX 幻灯片已失效或不存在，请重新读取演示文稿。');
-  if (requestedSlideId !== undefined && presentation.slides.some((page, i) => i !== position && page.id === requestedSlideId)) {
-    throw new Error('PPTX 幻灯片 ID 重复，请重新选择。');
+  const { slide, position, requestedSlideId } = selectPptxPage(presentation, options, fallbackPage);
+  if (scope === 'region') {
+    if (typeof options.snapshot !== 'string' || !options.snapshot) throw new Error('请先读取页面并传入对应的快照 snapshot。');
+    if (requestedSlideId === undefined && options.page === undefined && fallbackPage === undefined) throw new Error('请指定反查页码或幻灯片 ID。');
+    return result(inspectPptxRegion(slide, presentation.slideSize, options.region, offset, limit));
   }
-  if (options.page !== undefined && position + 1 !== options.page ||
-      fallbackPage !== undefined && position + 1 !== fallbackPage) throw new Error('PPTX 页码与幻灯片 ID 不匹配。');
   if (scope === 'styles') return result(inspectTextStyles(presentation, position, offset, limit));
   if (scope === 'quality') return result(inspectPptxQuality(presentation, ast.resourcePaths, position, offset, limit, options.issueKind));
   const info = slideSummary(slide, position);
@@ -562,7 +643,14 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const shapeId = options.shapeId === undefined ? undefined : identifier(options.shapeId, '需要有效的 PPTX 三维模型形状 ID。');
     const models = slide.models3d ?? [];
     const matches = shapeId === undefined ? models : models.filter(model => model.drawingId === shapeId || model.primaryDrawingId === shapeId);
-    return result({ slide: info, models: window(matches, offset, limit, model => model) });
+    const byId = new Map([...shapes(slide.elements)].map(({ shape }) => [shape.id, shape]));
+    return result({ slide: info, models: window(matches, offset, limit, model => {
+      const visible = model.drawingId && byId.get(model.drawingId);
+      const fallback = visible && visible.type === 'image' ? visible : undefined;
+      return { ...model, geometry: 'preserve-only', preview: fallback ? 'fallback-picture' : 'unavailable',
+        fallback: fallback && { shapeId: fallback.id, bounds: fallback.bounds, rotation: fallback.rotation, resourceId: fallback.resourceId,
+          crop: fallback.crop, editsAffectModelData: false }, placement: model.pairedDrawing && fallback ? 'paired-frame' : 'preserve-only' };
+    }) });
   }
   if (scope === 'comments') return result({ slide: info, ...commentSelection(slide, options, offset, limit) });
   if (scope === 'notes') {
@@ -572,16 +660,40 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'timing') {
     const nodes = options.detail === true || typeof options.query === 'string'
       ? window(pptxTimingRecords(slide, options.query), offset, limit, node => node) : undefined;
+    const previous = presentation.slides[position - 1];
+    const playback = nodes && slide.transition
+      ? pptxTransitionPlayback(slide.transition, slide.transitionFallback, slide.elements, previous?.elements) : undefined;
     return result({ slide: info, transition: slide.transition,
+      ...(playback ? { transitionPlayback: {
+        writable: slide.transition?.type === 'morph' || PPTX_STANDARD_TRANSITION_TYPES.includes(String(slide.transition?.type)),
+        type: playback.type, mode: playback.mode, reason: playback.reason, durationMs: pptxTransitionDuration(playback.transition),
+        previousSlideId: previous?.id, matches: window(playback.matches, offset, limit, item => item),
+      } } : {}),
       ...(slide.transition ? { effectiveDurationMs: pptxTransitionDuration(slide.transition) } : {}),
       ...(slide.transitionFallback ? { transitionFallback: slide.transitionFallback } : {}),
-      ...(nodes ? { nodes } : {}),
+      ...(nodes ? { nodes, playbackEffects: window(slide.animations ?? [], offset, limit, item => ({
+        id: item.id, playback: pptxEffectPlayback(item), nativePreset: item.preset, nativeSubtype: item.presetSubtype,
+      })), advance:pptxAdvanceSettings(slide.transition ?? {},presentation.showProperties?.useTimings !== false),
+        schedule:window(pptxSlideSchedule(slide,presentation.showProperties?.showAnimation !== false),offset,limit,item=>item) } : {}),
       timing: window(slide.timingNodeIds ?? [], offset, limit, id => ({ id })),
       animations: window(slide.animations ?? [], offset, limit, item => item) });
   }
   if (scope === 'slide') {
+    const reading = options.detail === true ? pptxReadingOrder(slide.elements) : undefined;
+    const title = reading?.find(item => item.role === 'title' && item.order !== undefined);
+    const deletion = options.detail === true ? pptxSlideRemoval(presentation, slide) : undefined;
     return result({
       slide: info,
+      ...(reading ? { readingOrder: {
+        basis: 'slide-tree', scope: 'slide-objects', hidden: slide.hidden === true,
+        ...(title ? { title: excerpt(title.text) } : slide.name ? { title: excerpt(slide.name) } : {}),
+        ...window(reading, offset, limit, ({text, alternative, ...item}) => ({
+          ...item, ...(item.order ? excerpt(text) : {}), ...(alternative ? { alternative: excerpt(alternative) } : {}),
+        })),
+      } } : {}),
+      ...(deletion ? { deletion: { allowed: deletion.allowed, blocked: deletion.blocked.length,
+        ...(deletion.range ? { range: deletion.range } : {}),
+        impacts: window(deletion.impacts, offset, limit, item => item) } } : {}),
       shapes: window([...shapes(slide.elements)], offset, limit, located => shapeSummary(slide, located)),
       inheritedShapeCount: slide.inheritedElements?.length ?? 0,
     });
@@ -591,15 +703,22 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (locatedShapes.length > 1) throw new Error('PPTX 形状 ID 重复，请重新选择。');
   const located = locatedShapes[0];
   if (!located) throw new Error('PPTX 形状已失效或不存在，请重新读取幻灯片。');
+  if (options.groupPath !== undefined && (!Array.isArray(options.groupPath)
+    || options.groupPath.length !== located.groupPath.length
+    || options.groupPath.some((id, i) => id !== located.groupPath[i]))) {
+    throw new Error('PPTX 形状的组合路径不匹配，请重新读取幻灯片。');
+  }
   const shape = located.shape;
+  const grid = shape.type === 'table' && ['text', 'table', 'capabilities'].includes(String(scope)) ? tableIdentity(slide.id, shape) : undefined;
+  const cellId = grid && isCellKey(options.cellId) ? grid.resolve(options.cellId) : options.cellId;
   const target = shapeSummary(slide, located, scope !== 'text' || options.range === undefined);
   if (scope === 'capabilities') {
     if (options.seriesIndex !== undefined) integer(options.seriesIndex, 0, '图表系列序号必须为非负整数。');
     if (options.pointIndex !== undefined) integer(options.pointIndex, 0, '图表数据点序号必须为非负整数。');
-    const cell = options.cellId === undefined ? undefined : tableCell(shape, options.cellId);
+    const cell = options.cellId === undefined ? undefined : tableCell(shape, cellId);
     const parents = [...shapes(slide.elements)].filter(item => located.groupPath.includes(item.shape.id)).map(item => item.shape);
     return result({ slide: info, shape: target,
-      capabilities: objectCapabilities(presentation, shape, options, ast.signatureRemoval === true, cell, parents) });
+      capabilities: objectCapabilities(presentation, shape, options, ast.signatureRemoval === true, cell, parents, slide.models3d) });
   }
   if (scope === 'diagram') {
     const diagram = shape.diagram;
@@ -622,16 +741,35 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   }
   if (scope === 'math') return result({ slide: info, shape: target, ...selectPptxOfficeMath(shape.textBody, options, offset, limit) });
   if (scope === 'text') {
-    const cell = options.cellId === undefined ? undefined : tableCell(shape, options.cellId);
+    const cell = options.cellId === undefined ? undefined : tableCell(shape, cellId);
     if (cell?.horizontalMerge || cell?.verticalMerge) throw new Error('请使用表格合并起点的单元格 ID。');
-    return result({ slide: info, shape: target, ...(cell ? { cellId: cell.id } : {}),
-      ...richTextSelection(cell ? cell.textBody : shape.textBody, options, offset, limit) });
+    return result({ slide: info, shape: target, ...(cell ? { cellId: cell.id, cellKey: grid!.key(cell.row, cell.column) } : {}),
+      ...(options.detail === true && shape.placeholderSources ? { placeholderSources: shape.placeholderSources } : {}),
+      ...richTextSelection(cell ? cell.textBody : shape.textBody, options, offset, limit, slide.theme?.fonts) });
   }
   if (scope === 'table') {
     if (shape.type !== 'table') throw new Error('请选择 PPTX 表格形状。');
     const rows = shape.rows ?? [];
     if (options.cellId !== undefined) {
-      return result({ slide: info, shape: target, cell: describeCell(shape, tableCell(shape, options.cellId), true) });
+      const cell = tableCell(shape, cellId);
+      const resultCell = describeCell(shape, cell, grid!, true);
+      if (options.detail !== true || cell.horizontalMerge || cell.verticalMerge) return result({ slide:info, shape:target, cell:resultCell });
+      const appearance = resolvePptxTable(presentation, slide, shape);
+      const edges: Fields[] = [];
+      const endRow = cell.row + (cell.rowSpan ?? 1), endColumn = cell.column + (cell.columnSpan ?? 1);
+      let total = 0;
+      appearance.visitEdges((position, line, segment) => {
+        const [axis,r,c] = segment.split(':');
+        const i = Number(r), j = Number(c);
+        if (!(axis === 'h' ? (i === cell.row || i === endRow) && j >= cell.column && j < endColumn :
+          axis === 'v' ? (j === cell.column || j === endColumn) && i >= cell.row && i < endRow :
+          i === cell.row && j === cell.column && line)) return;
+        total++;
+        if (edges.length < 128) edges.push({ segment, line, coordinates:position() });
+      });
+      return result({ slide:info, shape:target, cell:resultCell,
+        effective:{ ...appearance.cellAppearance(cell.row,cell.column), units:'table-local-EMU',
+          edges, total, truncated:total > edges.length } });
     }
     const cells = rows.flatMap(row => row.cells);
     const catalog = presentation.tableStyles;
@@ -644,14 +782,26 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
         firstRow:shape.firstRow, lastRow:shape.lastRow, firstColumn:shape.firstColumn, lastColumn:shape.lastColumn,
         bandedRows:shape.bandedRows, bandedColumns:shape.bandedColumns,
       },
-      cells: window(cells, offset, limit, cell => describeCell(shape, cell)) });
+      cells: window(cells, offset, limit, cell => describeCell(shape, cell, grid!)) });
   }
   if (scope === 'chart') {
     if (shape.type !== 'chart') throw new Error('请选择 PPTX 图表形状。');
     const index = integer(options.seriesIndex, 0, '图表系列序号必须为非负整数。');
     const cacheLevel = integer(options.cacheLevel, 0, '图表缓存层级必须为非负整数。');
-    const series = shape.series?.[index];
+    const plots = shape.plots ?? [];
+    const plotIndex = integer(options.plotIndex,0,'图表绘图区序号必须为非负整数。');
+    if (plotIndex >= Math.max(1,plots.length)) throw new Error('图表绘图区不存在。');
+    const selected = plots[plotIndex]?.series ?? shape.series;
+    const series = selected?.[index];
     if (!series) throw new Error('PPTX 图表系列已失效或不存在。');
+    const lookup = (name: string, reference: string) => {
+      const book = shape.workbookAst;
+      const sheet = book?.sheets.find(item => item.name.toLowerCase() === name.toLowerCase());
+      if (!book || !sheet || !Object.hasOwn(sheet.cells, reference)) return;
+      const cell = sheet.cells[reference]!;
+      return { sheet: sheet.name, reference, value: cell.value, formula: cell.formula,
+        writable: !sheet.protected && !book.signed && !cell.formula };
+    };
     let sourceCell;
     if (options.address !== undefined) {
       const address = options.address;
@@ -661,32 +811,53 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       const cellAddress = address.slice(split + 1);
       if (!/^\$?[a-z]{1,3}\$?[1-9]\d{0,6}$/iu.test(cellAddress)) throw new Error('PPTX 图表源单元格地址无效。');
       const reference = cellAddress.replaceAll('$', '').toUpperCase();
-      const sheet = shape.workbookAst?.sheets.find(item => item.name.toLowerCase() === sheetName);
-      if (split < 1 || !sheet || !Object.hasOwn(sheet.cells, reference)) {
+      sourceCell = lookup(sheetName, reference);
+      if (split < 1 || !sourceCell) {
         throw new Error('PPTX 图表源单元格不存在或无法访问。');
       }
-      const cell = sheet.cells[reference]!;
-      sourceCell = { sheet: sheet.name, reference, value: cell.value, formula: cell.formula,
-        writable: !sheet.protected && !shape.workbookAst!.signed && !cell.formula };
     }
     const appearance = shape.chartAppearance;
     const appearanceSeries = appearance?.series.find(item => item.index === series.index);
+    const requested = options.pointIndex === undefined ? undefined : integer(options.pointIndex,0,'图表数据点索引必须为非负整数。');
+    const positions = appearanceSeries?.indices ?? series.sources?.values?.cache?.levels[0]?.map(point=>point.index);
+    const position = requested === undefined ? offset : positions?.indexOf(requested) ?? requested;
+    if (requested !== undefined && (position < 0 || position >= Math.max(series.categories?.length ?? 0,series.values?.length ?? 0))) {
+      throw new Error('原生图表数据点不存在。');
+    }
+    const details = chartSeries(series, position, requested === undefined ? limit : 1, cacheLevel, positions);
+    // A sparse cache's native point index is the range offset, not its
+    // compacted position in the list of rendered points.
+    const address = requested !== undefined && typeof series.valueFormula === 'string'
+      ? sheetSeriesCell(sheetRange(series.valueFormula), requested) : undefined;
+    const pointCell = address && lookup(address.sheet, address.reference);
+    sourceCell ??= pointCell;
     return result({ slide: info, shape: target, chart: { type: shape.chartType, title: shape.title, source: shape.sourceWorkbook, ...(sourceCell ? { sourceCell } : {}),
+      ...(pointCell ? { pointSource: { ...pointCell, matchesCache: pointCell.value === series.values?.[position] } } : {}),
       canChangeChartType: shape.canChangeChartType,
-      seriesCount: shape.series?.length ?? 0, series: { ...chartSeries(series, offset, limit, cacheLevel),
+      axes: shape.axes?.slice(0,64), plotIndex,
+      plots:plots.slice(0,64).map(p=>({type:p.type,axisIds:p.axisIds,seriesIndices:p.series.slice(0,256).map(s=>s.index)})),
+      seriesCount: selected?.length ?? 0, series: { ...details,
+        ...(requested === undefined ? {} : { selectedPoint:{ ...details.points.items[0], index:requested,
+          color:appearanceSeries?.pointColors?.[requested] ?? appearanceSeries?.pointPaints?.[requested]?.color
+            ?? appearanceSeries?.fillColor ?? appearanceSeries?.fillPaint?.color,
+          ...(appearanceSeries?.pointPaints?.[requested] || !appearanceSeries?.pointColors?.[requested] && appearanceSeries?.fillPaint ?
+            { paint:appearanceSeries?.pointPaints?.[requested] ?? appearanceSeries?.fillPaint } : {}),
+          label:appearanceSeries?.points.find(p=>p.index===requested) } }),
+        hidden:appearance?.hiddenSeries?.includes(Number(series.index)) ?? false,
         marker: appearanceSeries?.marker, labels: appearanceSeries?.labels,
         ...(appearanceSeries?.points.length ? { pointLabels: window(appearanceSeries.points, offset, limit, value => value) } : {}),
       },
       ...(appearance ? { appearance: {
         plot: appearance.plot, valueAxisId: appearance.valueAxisId, scale: appearance.scale, logScaleAllowed: appearance.logScaleAllowed,
         minorGridlines: appearance.minorGridlines, dataTable: appearance.dataTable, layout: appearance.layout, style: appearance.style,
-        axisTitles: appearance.axisTitles, axisTitleTargets: appearance.axisTitleTargets, legend: appearance.legend, labels: appearance.labels,
+        titleLayout:appearance.titleLayout, axisTitles: appearance.axisTitles, axisTitleTargets: appearance.axisTitleTargets, legend: appearance.legend, labels: appearance.labels,
       } } : {}),
     } });
   }
   return result({ slide: info, shape: { ...target,
     rotation: shape.rotation, flipHorizontal: shape.flipHorizontal, flipVertical: shape.flipVertical,
     locks: shape.locks, placeholder: shape.placeholder, placeholderSources: shape.placeholderSources, fill: shape.fill,
+    ...(options.detail === true && shape.line ? { line:shape.line } : {}),
     ...(options.detail === true || options.pathIndex !== undefined ? { geometry: shapeGeometrySelection(shape, options, offset, limit) } : {}),
     ...(options.detail === true && shape.appearance3d ? { appearance3d: shape.appearance3d } : {}),
     resourceId: shape.resourceId, relationshipId: shape.relationshipId, partPath: shape.partPath,
@@ -696,7 +867,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       transparency: shape.transparency,
       pictureEffects: shape.pictureEffects && window(shape.pictureEffects, offset, limit, effect => effect),
       naturalSize: shape.naturalSize, title: shape.title, description: shape.description } : {}),
-    media: mediaSummary(shape, offset, limit), embeddedObject: attachmentSummary(shape),
+    media: mediaSummary(shape, offset, limit), embeddedObject: attachmentSummary(shape, options.detail === true, offset, limit),
     ...(shape.type === 'ink' && shape.ink ? { ink: inkSummary(shape, offset, limit) } : {}),
     startConnection: shape.startConnection, endConnection: shape.endConnection,
     childCount: shape.children?.length ?? 0, paragraphCount: shape.textBody?.paragraphs.length ?? 0,

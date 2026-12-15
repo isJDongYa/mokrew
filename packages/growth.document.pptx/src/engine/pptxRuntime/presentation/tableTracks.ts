@@ -40,16 +40,28 @@ export function preparePptxTableTrackClone(node: XmlNode, originals: readonly Xm
   if (!Number.isInteger(value) || value < 0 || value > 0xffffffff || known.includes(value)) {
     throw new Error('PPTX table track identity must be an unused unsigned integer');
   }
+  writePptxTableTrackId(node, kind, value);
+}
+
+export function writePptxTableTrackId(node: XmlNode, kind: Track, value: number | undefined): void {
+  if (value === undefined) return;
+  const current = readPptxTableTrackId(node, kind);
+  if (current === value) return;
+  if (current !== undefined) throw new Error('PPTX track identity disagrees with the committed grid');
+  const drawing = node.name.namespaceUri;
   const [localName, uri] = tracks[kind];
+  const existing = childOoxmlElements(node, drawing, 'extLst')[0];
+  if (existing && childOoxmlElements(existing, drawing, 'ext').some((ext: XmlNode) =>
+    getOoxmlAttribute(ext, '', 'uri')?.toUpperCase() === uri)) throw new Error('PPTX track has a malformed identity extension');
   const marker = ooxmlElement(ooxmlName('a16', localName, identityNamespace));
   setOoxmlAttribute(marker, ooxmlName('xmlns', 'a16', OOXML_NAMESPACE.xmlns), identityNamespace);
   setOoxmlAttribute(marker, ooxmlName('', 'val', ''), String(value));
   const extension: XmlNode = ooxmlElement(ooxmlName(node.name.prefix, 'ext', drawing));
   setOoxmlAttribute(extension, ooxmlName('', 'uri', ''), uri);
   extension.children.push(marker);
-  const list: XmlNode = ooxmlElement(ooxmlName(node.name.prefix, 'extLst', drawing));
+  const list: XmlNode = existing ?? ooxmlElement(ooxmlName(node.name.prefix, 'extLst', drawing));
   list.children.push(extension);
-  node.children.push(list);
+  if (!existing) node.children.push(list);
 }
 
 export function resizedPptxTableHeight(frame: number, before: number, after: number): number {

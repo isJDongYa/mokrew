@@ -423,3 +423,105 @@ export async function checkPptxPictureAppearanceDesktop({ activeDocument, evalua
   await toggleMax(false);
   await resize(1280, 900);
 }
+
+export const pptxPictureExportFixtures = ['pptx-35-picture-native-glow-shadow-reflection.pptx'];
+export async function checkPptxPictureExportDesktop({ activeDocument, evaluate, hit, host, mouseClick, openOffice, project, resize, shot, ui, until, passed }) {
+  const { createHash } = await import('node:crypto');
+  const { resolve } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const { createPptxDocumentSession } = await import(pathToFileURL(resolve('dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+  const name=pptxPictureExportFixtures[0], path=join(project,name);
+  const source=readFileSync(path);
+  const d=createPptxDocumentSession(name,source);
+  const target={shapeId:'4',slideId:'256'};
+  d.apply({kind:'presentation.setImageCrop',...target,crop:{left:18,top:0,right:10,bottom:0}});
+  d.apply({kind:'presentation.setPictureEffect',...target,effect:'outerShdw',
+    settings:{radius:8,color:'#19263B',opacity:85,direction:0,distance:22}});
+  const bytes=d.serialize();
+  d.close();
+  writeFileSync(path,bytes);
+  const original=unzipSync(source)['ppt/media/image1.png'];
+  const paper='.document-body .slide-surface[data-document-page="1"]:not([hidden])';
+  const image=paper+' [data-slide-shape="4"]';
+  const action=label=>hit(label,'.document-ribbon:not([hidden]) button[aria-label="'+label+'"]:not(:disabled)');
+  await resize(1640,1030);
+  await openOffice(name,paper);
+  await hit('edit the native picture','.document-mode[aria-label="编辑"]');
+  await hit('select cropped picture',image);
+  await until(()=>evaluate('Boolean('+ui(image+' [data-picture-shadow]')+')'),'paint the outer shadow before exporting');
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const before=await status();
+  await evaluate(`(()=>{
+    const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click,blobs=new Map();
+    window.capturedPictures=[];
+    URL.createObjectURL=function(blob){const url=create.call(URL,blob);blobs.set(url,blob);return url};
+    HTMLAnchorElement.prototype.click=function(){
+      if (blobs.has(this.href)&&this.download) window.capturedPictures.push(blobs.get(this.href));
+      else click.call(this);
+    };
+    window.restoreCapture=()=>{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click};
+  })()`);
+  try {
+    await action('下载图片源文件');
+    await until(()=>evaluate('window.capturedPictures.length===1'),'download original picture');
+    await hit('object format tools','[role=tab][aria-label="对象格式"]');
+    await action('导出选中对象图片');
+    await until(()=>evaluate('window.capturedPictures.length===2'),'download picture with effects');
+    const content=await evaluate(`(async()=>{
+      const [raw,png]=window.capturedPictures;
+      const source=await raw.arrayBuffer();
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',source)),x=>x.toString(16).padStart(2,'0')).join('');
+      const image=await createImageBitmap(png),c=document.createElement('canvas');
+      c.width=image.width;c.height=image.height;
+      const ctx=c.getContext('2d');
+      ctx.drawImage(image,0,0);
+      const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+      let transparent=0,shadow=0,opaque=0;
+      for(let i=0;i<pixels.length;i+=4){
+        if(pixels[i+3]===0) transparent++;
+        else if(pixels[i+3]===255) opaque++;
+        else if(pixels[i+2]>pixels[i] && pixels[i+2]<120)shadow++;
+      }
+      return {digest,width:c.width,height:c.height,transparent,shadow,opaque};
+    })()`);
+    assert.equal(content.digest,createHash('sha256').update(original).digest('hex'));
+    assert.ok(content.width>150 && content.height>100 && content.opaque>500 && content.transparent>500 && content.shadow>200,JSON.stringify(content));
+    const after=await status();
+    assert.deepEqual([after.revision,after.cursor,after.dirty],[before.revision,before.cursor,before.dirty]);
+    assert.deepEqual(readFileSync(path),bytes);
+    await shot('checklist-pptx-35-export-includes-crop-and-shadow');
+  } finally { await evaluate('window.restoreCapture()') }
+  // Ignore selection overlays. Compare normalized object positions, source
+  // pixels, cropping and effect ownership across all three live surfaces.
+  const inspect=selector=>until(()=>evaluate(`(() => {
+    const surface=${ui(selector)};
+    if (!surface) return;
+    const objects=[...surface.querySelectorAll('.slide-shape')];
+    if (!objects.length || objects.some(obj=>[...obj.querySelectorAll('img')].some(img=>!img.complete || !img.naturalWidth))) return;
+    return objects.map(obj=>({
+      frame:[obj.style.left,obj.style.top,obj.style.width,obj.style.height],
+      text:[...obj.querySelectorAll('.slide-text-paragraph')].map(p=>p.innerText).join(''),
+      shadow:!!obj.querySelector('[data-picture-shadow]'),
+      images:[...obj.querySelectorAll('img')].map(img=>{
+        const canvas=document.createElement('canvas');canvas.width=32;canvas.height=18;
+        canvas.getContext('2d').drawImage(img,0,0,32,18);
+        return [img.style.left,img.style.width,img.naturalWidth,img.naturalHeight,canvas.toDataURL()];
+      })
+    }));
+  })()`),'load picture comparison surface '+selector);
+  const full=await inspect(paper);
+  const thumbnail=await inspect('.office-nav [data-slide-number="1"] .slide-surface');
+  assert.equal(full.length,7);
+  assert.deepEqual(full.map(x=>x.shadow),[false,false,true,false,false,false,false]);
+  assert.deepEqual(thumbnail,full);
+  await hit('choose the show controls','.document-ribbon:not([hidden]) [role=tab][aria-label="放映"]');
+  await mouseClick('.document-ribbon:not([hidden]) button[aria-label="演讲者视图"]');
+  await until(()=>evaluate('Boolean('+ui('.form-popover select[aria-label="放映屏幕"]')+')'),'choose a native display');
+  await mouseClick('.form-popover button[type=submit]');
+  const presenter=await inspect('.office-slideshow[open] .office-presenter-current .slide-surface');
+  assert.deepEqual(presenter,full);
+  await shot('pptx-35-presenter-current');
+  await hit('close the presenter','.office-slideshow[open] button[aria-label="关闭"]');
+  assert.equal((await status()).revision,before.revision);
+  passed('K199 35 native shadow, crop, seven frames and normalized image pixels across editor, thumbnail and presenter');
+}

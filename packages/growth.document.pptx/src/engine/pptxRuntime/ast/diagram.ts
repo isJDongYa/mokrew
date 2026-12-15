@@ -33,6 +33,7 @@ export type PptxDiagramProjection = Readonly<{
   nodes: readonly PptxDiagramNode[];
   connections: readonly PptxDiagramConnection[];
   semanticOrder: readonly string[];
+  readOnlyReason?: string;
   appearance?: Readonly<{ layout?: string; palette?: string; reset?: boolean }>;
   hierarchy?: readonly PptxDiagramLevel[];
   layout?: Readonly<{ id?: string; name?: string }>;

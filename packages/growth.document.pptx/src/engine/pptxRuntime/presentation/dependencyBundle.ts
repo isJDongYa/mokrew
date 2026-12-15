@@ -1,7 +1,9 @@
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { parsePptxPresentationAst } from '../parser/presentation.js';
+import type { parsePptxPresentationAst } from '../parser/presentation.js';
+import { readPptxResourceBytes } from '../ast/resourceBytes.js';
+import { pptxDependencyUsage } from '../ast/dependencies.js';
 import { projectPptxPresentationAst } from '../render/presentationProjection.js';
 import { readPptxEmbeddedFont } from './embeddedFonts.js';
 
@@ -103,7 +105,7 @@ function mediaCategory(mimeType: string): Dependency['category'] | undefined {
 const fileName = (name: string, fallback: string) => name.normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1F\x7F]/gu,'_')
   .replace(/^[. ]+|[. ]+$/gu,'').slice(0,140) || fallback;
 
-function packDependencies(sourceName: string, items: Candidate[], request: Request) {
+function packDependencies(sourceName: string, items: Candidate[], request: Request, external: number, embedded: number) {
   if (!Array.isArray(request.selected) || !request.selected.length || request.selected.length>items.length) {
     throw new Error('Select one or more authorized presentation dependencies');
   }
@@ -140,13 +142,28 @@ function packDependencies(sourceName: string, items: Candidate[], request: Reque
     manifest.push({ sourcePart:item.asset.id,path,mimeType:item.asset.mimeType,category:item.asset.category,sha256:item.asset.digest,licensePath,
       permissionConfirmed:true,embeddedFontNotice:font ? {copyright:item.asset.copyright,license:item.asset.license,licenseUrl:item.asset.licenseUrl} : undefined });
   }
-  archive.set('manifest.json',Buffer.from(JSON.stringify({ source:sourceName,assets:manifest },null,2)+'\n','utf8'));
+  // Report omissions without leaking unapproved paths, resource names or URLs.
+  const omissions = new Map<string,number>();
+  for (const {asset} of items) {
+    if (seen.has(asset.id)) continue;
+    const reason = asset.status === 'confirm-rights' ? 'not-selected' : asset.status;
+    const key = asset.category + '/' + reason;
+    omissions.set(key,(omissions.get(key) ?? 0)+1);
+  }
+  const excluded = Array.from(omissions,([key,count]) => {
+    const [category,reason] = key.split('/');
+    return { category,reason,count };
+  });
+  if (external) excluded.push({category:'external',reason:'not-fetched',count:external});
+  if (embedded) excluded.push({category:'document',reason:'retained-in-source',count:embedded});
+  archive.set('manifest.json',Buffer.from(JSON.stringify({ source:sourceName,assets:manifest,excluded },null,2)+'\n','utf8'));
   return { name:sourceName.replace(/\.[^.]+$/u,'')+'-dependencies.zip',mime:'application/zip',base64:writeOoxmlArchive(archive).toString('base64') };
 }
 
-export function previewPptxDependencies(entries: Map<string,Uint8Array>, filePath: string, request: Request) {
-  const ast = parsePptxPresentationAst(entries);
+export function previewPptxDependencies(ast: ReturnType<typeof parsePptxPresentationAst> & Parameters<typeof readPptxResourceBytes>[0],
+  entries: ReadonlyMap<string,Uint8Array>, filePath: string, request: Request) {
   const { resources } = projectPptxPresentationAst({ ast,filePath,resourceUrlBuilder:() => '' });
+  const live = pptxDependencyUsage(ast.presentation);
   const items: Candidate[] = [];
   const parts = new Set<string>();
   for (const family of ast.presentation.embeddedFonts as FontFamily[]) {
@@ -165,14 +182,23 @@ export function previewPptxDependencies(entries: Map<string,Uint8Array>, filePat
     }
   }
   for (const [id,entry] of Object.entries(resources as Record<string,PreviewResource>)) {
+    if (!live.resources.has(id)) continue;
     const mimeType = entry.mimeType ?? '';
     const category = mediaCategory(mimeType);
-    const bytes = entries.get(id);
-    if (!category || parts.has(id) || !bytes) continue;
+    const bytes = readPptxResourceBytes(ast, entries, id);
+    if (!category || parts.has(id)) continue;
+    if (!bytes) {
+      items.push({ asset:{ id,name:basename(id),category,mimeType,bytes:0,status:'missing' } });
+      continue;
+    }
     const data = Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     items.push({ asset:{ id,name:basename(id),category,mimeType,bytes:data.length,status:'confirm-rights',digest:sha256Hex(data) },data });
   }
   const sourceName = fileName(basename(filePath),'Presentation.pptx');
-  if (request.view === 'presentation-dependency-bundle') return packDependencies(sourceName,items,request);
-  return { assets:items.map(item => item.asset) };
+  const external = new Set(live.hyperlinks);
+  for (const set of ast.source.relationshipSets) for (const rel of set.relationships) {
+    if (rel.targetMode === 'External' && !rel.type.endsWith('/hyperlink')) external.add(rel.target);
+  }
+  if (request.view === 'presentation-dependency-bundle') return packDependencies(sourceName,items,request,external.size,live.embedded.size);
+  return { assets:items.map(item => item.asset), external:[...external], embedded:[...live.embedded] };
 }

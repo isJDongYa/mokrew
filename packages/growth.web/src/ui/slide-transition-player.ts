@@ -1,22 +1,17 @@
-import { pptxTransitionDuration } from '@mokrew/document/drawing/pptx-transition';
+import { pptxTransitionDuration, pptxTransitionPlayback } from '@mokrew/document/drawing/pptx-transition';
 import { numeric, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 
 const playing = new WeakMap<HTMLElement, () => void>();
-const supportedTransitions = new Set(['none', 'cut', 'fade', 'push', 'cover', 'pull', 'wipe', 'split', 'wheel', 'zoom', 'comb', 'blinds', 'newsflash', 'dissolve']);
-
-function activeTransition(authored: Fields, fallback: Fields): Fields {
-  return !supportedTransitions.has(stringValue(authored.type)) && fallback.type ? fallback : authored;
-}
-
 export function previewPullUsesPreviousSlide(authored: Fields, fallback: Fields): boolean {
-  return activeTransition(authored, fallback).type === 'pull';
+  return pptxTransitionPlayback(authored, fallback).type === 'pull';
 }
 
 export function playSlideTransition(surface: HTMLElement, authored: Fields, fallback: Fields = {},
-  previous?: { surface?: HTMLElement; preview?: boolean; finished?: () => void }): (() => void) | undefined {
+  previous?: { surface?: HTMLElement; source?: Fields[]; destination?: Fields[]; preview?: boolean; finished?: () => void }): (() => void) | undefined {
   playing.get(surface)?.();
-  const transition = activeTransition(authored, fallback);
+  const plan = pptxTransitionPlayback(authored, fallback, previous?.destination, previous?.source);
+  const transition = plan.transition;
   const type = stringValue(transition.type);
   if (!type || type === 'none' || (type === 'cut' && transition.throughBlack !== true)
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -39,10 +34,26 @@ export function playSlideTransition(surface: HTMLElement, authored: Fields, fall
     surface.classList.add('office-slide-transition-wheel');
   }
   const animation = target.animate(frame, { duration, easing: transition.throughBlack ? 'linear' : 'ease-out' });
+  const objects: Animation[] = [];
+  surface.dataset.transitionPlayback = plan.mode;
+  if (plan.mode === 'object') {
+    const targets = new Map<string, HTMLElement>();
+    for (const node of surface.querySelectorAll<HTMLElement>('[data-presentation-shape],[data-slide-text-object]')) {
+      const id = node.dataset.presentationShape ?? node.dataset.slideTextObject?.match(/^slide:(.+)$/u)?.[1];
+      if (id) targets.set(id, node);
+    }
+    for (const { to, translate, scale } of plan.matches) {
+      const node = targets.get(to);
+      if (!node) continue;
+      objects.push(node.animate([{ translate, scale }, { translate: '0 0', scale: '1 1' }], { duration, easing: 'ease-out' }));
+    }
+  }
   const cleanup = () => {
     if (playing.get(surface) !== cleanup) return;
     playing.delete(surface);
     animation.cancel();
+    for (const object of objects) object.cancel();
+    delete surface.dataset.transitionPlayback;
     outgoing?.remove();
     if (sweep) {
       surface.classList.remove('office-slide-transition-wheel');

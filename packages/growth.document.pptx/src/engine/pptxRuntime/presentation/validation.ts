@@ -13,10 +13,22 @@ import { inspectPptxPackage } from './package.js';
 import { PptxParseError } from '../parser/diagnostics.js';
 import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
 
+// Opening can retain an otherwise readable slide with ambiguous native
+// drawing IDs. Saving, imports and generated packages still use strict checks.
+export function validatePptxPackageForOpen(entries, inspection) {
+  const conflicts = [];
+  validatePackage(entries, inspection, conflict => conflicts.push(conflict));
+  return conflicts;
+}
+
 export function validatePptxPackageForSave(entries, inspection = inspectPptxPackage(entries)) {
-  validateRelationshipTargets(entries, inspection);
+  return validatePackage(entries, inspection);
+}
+
+function validatePackage(entries, inspection, reportConflict) {
+  validateRelationshipTargets(entries, inspection, !!reportConflict);
   validateSlideDeclarations(inspection);
-  for (const slide of inspection.parts.slides) validateLocalDrawingReferences(entries, slide.partPath, inspection.profile);
+  for (const slide of inspection.parts.slides) validateLocalDrawingReferences(entries, slide.partPath, inspection.profile, reportConflict);
   return Object.freeze({
     conformance: inspection.profile.conformance,
     presentationPart: inspection.parts.presentation,
@@ -24,12 +36,17 @@ export function validatePptxPackageForSave(entries, inspection = inspectPptxPack
   });
 }
 
-function validateRelationshipTargets(entries, inspection) {
+function validateRelationshipTargets(entries, inspection, opening) {
   for (const set of inspection.packageModel.relationshipSets) {
     for (const relationship of set.relationships) {
       if (relationship.targetMode !== 'Internal') continue;
       const target = relationship.resolvedTarget.replace(/[?#].*$/u, '');
       if (!entries.has(target)) {
+        // Only optional image payloads can be unavailable in a readable slide.
+        // Saving still requires a complete archive. Never relax validation of
+        // slide, master, theme or unknown relationship types.
+        if (opening && relationship.type === inspection.profile.documentRelationships + '/image'
+          && target && inspection.parts.slides.some(slide => slide.partPath === set.sourcePart)) continue;
         throw new PptxParseError({
           code: 'broken-relationship',
           message: `PPTX relationship target is missing from ${set.sourcePart || '<package>'}: ${target}`,
@@ -57,7 +74,7 @@ function validateSlideDeclarations(inspection) {
   }
 }
 
-function validateLocalDrawingReferences(entries, partPath, profile) {
+function validateLocalDrawingReferences(entries, partPath, profile, reportConflict) {
   const raw = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const document = processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES, { validateOrder:true, ignorePreservation:true });
   const shapeIds = new Set();
@@ -69,7 +86,10 @@ function validateLocalDrawingReferences(entries, partPath, profile) {
     if (namespaceUri === profile.presentationml && localName === 'cNvPr') {
       const id = attribute(element, 'id');
       if (!id) throw new Error(`PPTX non-visual shape properties have no Id in ${partPath}`);
-      if (shapeIds.has(id)) throw new Error(`PPTX slide has duplicate shape Id ${id}: ${partPath}`);
+      if (shapeIds.has(id)) {
+        if (!reportConflict) throw new Error(`PPTX slide has duplicate shape Id ${id}: ${partPath}`);
+        reportConflict({ code: 'duplicate-shape-id', shapeId: id, partPath, message: '幻灯片包含重复对象 ID ' + id + '，当前文稿只能检查。' });
+      }
       shapeIds.add(id);
     }
     if (namespaceUri === profile.presentationml && localName === 'cTn') {

@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorTextTransition.mjs
 import * as path from 'node:path';
+import { pairedModelDrawing, synchronizeModelFrame } from './editorXmlSupport.js';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -100,6 +101,9 @@ export function applyPptxShapeActionEdit(entries, command) {
       const jump = PPTX_RELATIVE_SHAPE_ACTIONS[action.jump];
       if (!jump) throw new TypeError(`Unsupported PPTX relative shape action: ${action.jump}`);
       actionSetting = `ppaction://hlinkshowjump?jump=${jump}`;
+    }
+    else if (action.kind === 'native' && action.actionSetting?.kind === 'media' && event === 'hlinkClick') {
+      actionSetting = 'ppaction://media';
     }
     else throw new TypeError(`Unsupported PPTX shape action kind: ${action.kind}`);
     let tooltip;
@@ -288,6 +292,8 @@ export function applyPptxShapeTransformEdit(entries, command, options = {}) {
   if (command.flipVertical !== undefined) {
     setOoxmlAttribute(transform, ooxmlName('', 'flipV', ''), command.flipVertical ? '1' : undefined);
   }
+  const pair = shape.name.localName === 'pic' && pairedModelDrawing(context.slideRoot, shape);
+  if (pair) synchronizeModelFrame(pair, transform);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

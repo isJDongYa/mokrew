@@ -93,8 +93,8 @@ export function parsePptxModernCommentAuthors(entries, packageModel, presentatio
   return authors;
 }
 
-export function parsePptxModernCommentsForSlide(entries, packageModel, slideRecord, authors, elements = []) {
-  const target = modernCommentPartForSlide(entries, packageModel, slideRecord, { required: false });
+export function parsePptxModernCommentsForSlide(entries, packageModel, slideRecord, authors, elements = [], incomingMarkup) {
+  const target = modernCommentPartForSlide(entries, packageModel, slideRecord, { required: false, incomingMarkup });
   if (!target) return Object.freeze([]);
   const seenIds = new Set();
   return Object.freeze(elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)
@@ -402,7 +402,7 @@ function modernEditContext(entries, slideId) {
   return { entries, inspection, slide };
 }
 
-function modernCommentPartForSlide(entries, packageModel, slideRecord, { required }) {
+function modernCommentPartForSlide(entries, packageModel, slideRecord, { required, incomingMarkup }) {
   const slideDocument = parseOoxmlXml(readArchiveText(entries, slideRecord.partPath), slideRecord.partPath);
   const slideRoot = root(slideDocument);
   const extension = elementChildren(slideRoot, 'extLst').flatMap((list) => elementChildren(list, 'ext'))
@@ -424,7 +424,7 @@ function modernCommentPartForSlide(entries, packageModel, slideRecord, { require
   if (!relationship) throw new Error(`PPTX modern comment relationship is missing: ${relationshipId ?? '<missing>'}`);
   const partPath = requiredInternalPart(entries, relationship, 'modern comment');
   assertContentType(packageModel, partPath, PPTX_MODERN_COMMENTS_CONTENT_TYPE, 'modern comment');
-  const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+  const document = incomingMarkup?.get(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const partRoot = root(document);
   assertRoot(partRoot, 'cmLst', partPath);
   return { relationship, extension: extension[0], partPath, document, root: partRoot, slideDocument, slideRoot };

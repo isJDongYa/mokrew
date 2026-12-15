@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
+import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
+import { masterPlaceholderType, matchPptxSlot } from '../ast/placeholder.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -43,7 +45,7 @@ const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625
 
 export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
   readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia, captureTextInheritance,
-  selectedSlideIds) {
+  selectedSlideIds, incomingMarkup) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
@@ -144,6 +146,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     addResource,
     commentAuthors,
     modernCommentAuthors,
+    incomingMarkup,
     entries,
     index,
     packageModel,
@@ -214,7 +217,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
   });
 }
 
-function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
+function parseSlide({ readMarkup, incomingMarkup, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
   notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText, captureSlideMedia }) {
   const document = readMarkup(record.partPath);
   const slideRoot = root(document);
@@ -244,7 +247,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
       textBoxes[id] = Object.freeze({
         syntax: syntax && freezePptxTextMarkup(syntax),
         ...(mathFallback ? { mathFallback: freezePptxTextMarkup(mathFallback) } : {}),
-        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(freezePptxTextMarkup)),
+        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(style => style && freezePptxTextMarkup(style))),
         inheritedBoxProperties: Object.freeze({
           ...sources?.master?.textBody?.properties,
           ...sources?.layout?.textBody?.properties,
@@ -292,7 +295,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot), profile.presentationml, { entries,
     relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
-  const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements);
+  const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements, incomingMarkup);
   const attachedMetadata = readPptxAttachedMetadata(entries, packageModel, profile, record.partPath, slideRoot, commonSlide);
   const directBackground = parsePptxBackground(commonSlide, theme, {
     entries, packageModel, addResource, relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
@@ -350,22 +353,15 @@ function attachMediaPlayback(elements, playbackByShapeId) {
   }));
 }
 
-function masterPlaceholderType(type) {
-  if (type === 'ctrTitle') return 'title';
-  return ['obj', 'chart', 'tbl', 'dgm', 'media', 'pic', 'clipArt'].includes(type) ? 'body' : type;
-}
-
 function findPlaceholderSources(placeholder, layoutElements, masterElements) {
-  const index = placeholder.index ?? 0;
-  const layoutsAtIndex = layoutElements.filter(candidate => candidate.placeholder && (candidate.placeholder.index ?? 0) === index);
-  const layout = layoutsAtIndex.length === 1 ? layoutsAtIndex[0]
-    : layoutsAtIndex.find(candidate => candidate.placeholder.type === placeholder.type);
+  const describe = shape => shape.placeholder;
+  const layoutMatch = matchPptxSlot(placeholder, layoutElements, describe, 'layout');
+  const layout = layoutMatch.shape;
   const type = layout?.placeholder.type ?? placeholder.type;
-  const matchingType = match => masterElements.filter(candidate => candidate.placeholder?.type === match);
-  const masterCandidates = matchingType(type);
-  const masters = masterCandidates.length ? masterCandidates : matchingType(masterPlaceholderType(type));
-  const master = masters.find(candidate => (candidate.placeholder.index ?? 0) === (layout?.placeholder.index ?? index)) ?? masters[0];
-  return { layout, master, type };
+  const masterMatch = matchPptxSlot(layout?.placeholder ?? placeholder, masterElements, describe, 'master');
+  const ambiguous = [layoutMatch, masterMatch].flatMap((match, i) => match.ambiguous.length
+    ? [Object.freeze({ layer: i ? 'master' : 'layout', shapeIds: Object.freeze(match.ambiguous.map(shape => shape.id)) })] : []);
+  return { layout, master: masterMatch.shape, type, ambiguous: ambiguous.length ? Object.freeze(ambiguous) : undefined };
 }
 
 function inheritedPlaceholderTextStyles(placeholder, layout, master, stylesByPart, defaultTextStyle, ownStyles) {
@@ -375,23 +371,24 @@ function inheritedPlaceholderTextStyles(placeholder, layout, master, stylesByPar
   const masterStyles = stylesByPart.get(master?.partPath);
   const type = masterPlaceholderType(sources.type);
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
+  // Retain empty slots. The paragraph cascade uses the same layer positions on open and after edits.
   return [layoutStyles?.placeholders.get(sources.layout?.id), masterStyles?.placeholders.get(sources.master?.id),
-    firstChild(ownStyles ?? masterStyles?.defaults, role), defaultTextStyle].filter(Boolean);
+    firstChild(ownStyles ?? masterStyles?.defaults, role), defaultTextStyle];
 }
 
 function resolveSlidePlaceholders(elements, layoutElements, masterElements, source = {}) {
   return Object.freeze(elements.map((element) => {
     if (!element.placeholder || element.placeholder.index === 0xffffffff) return element;
-    const { layout, master } = findPlaceholderSources(element.placeholder, layoutElements, masterElements);
+    const { layout, master, ambiguous } = findPlaceholderSources(element.placeholder, layoutElements, masterElements);
     const inherited = layout ? mergePlaceholder(master, layout) : master;
-    if (!inherited) return element;
+    if (!inherited && !ambiguous) return element;
     const identify = (item, partPath) => item && partPath ? Object.freeze({
       partPath, shapeId: item.id, type: item.placeholder.type, index: item.placeholder.index ?? 0,
     }) : undefined;
     return Object.freeze({
       ...mergePlaceholder(inherited, element),
       placeholderSources: Object.freeze(compact({
-        direct: identify(element, source.directPartPath),
+        ambiguous, direct: identify(element, source.directPartPath),
         layout: identify(layout, source.layoutPartPath),
         master: identify(master, source.masterPartPath),
         transform: element.transformExplicit ? 'direct' : layout?.transformExplicit ? 'layout' : master?.transformExplicit ? 'master' : undefined,
@@ -418,15 +415,21 @@ function inheritedSlideElements(layout, master, showMasterShapes) {
 function mergePlaceholder(base, direct) {
   if (!base) return direct;
   if (!direct) return base;
+  const bounds = direct.transformExplicit ? direct.bounds : base.bounds;
+  // A placeholder may have no local xfrm. The paths, text rectangle and
+  // connection sites must all be evaluated in the inherited size together.
+  const source = direct.geometryExplicit === false ? base.geometry ?? direct.geometry : direct.geometry ?? base.geometry;
+  const geometry = source && bounds && (source !== direct.geometry || !direct.transformExplicit)
+    ? resolveDrawingShapeGeometry(source, bounds.width, bounds.height) : source;
   return {
     ...base,
     ...direct,
-    bounds: direct.transformExplicit ? direct.bounds : base.bounds,
+    bounds,
     rotation: direct.transformExplicit ? direct.rotation : base.rotation,
     flipHorizontal: direct.transformExplicit ? direct.flipHorizontal : base.flipHorizontal,
     flipVertical: direct.transformExplicit ? direct.flipVertical : base.flipVertical,
     transformExplicit: direct.transformExplicit || base.transformExplicit,
-    geometry: direct.geometry ?? base.geometry,
+    geometry,
     fill: direct.fill ?? base.fill,
     line: direct.line ?? base.line,
     effects: direct.effects?.length ? direct.effects : base.effects,
@@ -463,7 +466,7 @@ export function pptxSlideTextInheritance(placeholder, layout, master, inheritanc
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
   return {
     styles: Object.freeze([layoutStyles?.placeholders[sources.layout?.id], masterStyles?.placeholders[sources.master?.id],
-      firstChild(masterStyles?.defaults, role), inheritance.defaults].filter(Boolean)),
+      firstChild(masterStyles?.defaults, role), inheritance.defaults]),
     properties: Object.freeze({
       ...sources.master?.textBody?.properties,
       ...sources.layout?.textBody?.properties,

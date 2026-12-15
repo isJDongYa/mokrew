@@ -3,7 +3,7 @@
 // containing a literal source file name must remain byte-for-byte identical.
 const pathFields = /(?:PartPath|Part|ResourceId|PartPaths|^resourceId|^partPath|^partPaths|^resolvedTarget|^target|^tableStyleThemeKey)$/u;
 
-export function bindImportedPresentation(donor, edit, paths, authors) {
+export function bindImportedPresentation(donor, edit, paths) {
   const linked = new Map();
   const masterIds = new Map();
   for (const declaration of edit.masters) {
@@ -38,8 +38,7 @@ export function bindImportedPresentation(donor, edit, paths, authors) {
     slides: deck.slides.map(page => rebind(page)),
     masters: moved(deck.masters), layouts: moved(deck.layouts), themes: moved(deck.themes),
     notesMasters: moved(deck.notesMasters), tableStyles: deck.tableStyles && { ...deck.tableStyles, themes: index(deck.tableStyles.themes) },
-    commentAuthors: deck.commentAuthors.filter(a => paths.has(a.partPath) || authors?.has(a.id))
-      .map(a => authors?.has(a.id) ? { ...a, id: authors.get(a.id), partPath: edit.commentAuthors.partPath } : rebind(a)),
+    commentAuthors: moved(deck.commentAuthors),
     modernCommentAuthors: moved(deck.modernCommentAuthors),
   };
   return {

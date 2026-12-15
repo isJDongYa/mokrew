@@ -13,11 +13,15 @@ type ChartDrawing = Readonly<{
   canChangeChartType?: boolean;
   compatibility?: Readonly<{ values: readonly Readonly<{ path: string }>[]; legacyDrawing?: unknown }>;
   chartAppearance?: PptxChartAppearance;
+  plots?: readonly { axisIds: readonly string[]; series: ChartDrawing['series'] }[];
   axes?: readonly PptxChartValueAxis[];
   series: readonly Readonly<{ values: readonly (number | string)[] }>[];
 }>;
 
 export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxChartAppearanceCommand) {
+  if (drawing.type === 'chart' && command.kind === 'presentation.setChartLogScale') {
+    return editValueScale(drawing,command);
+  }
   if (drawing.type !== 'chart' || !drawing.chartAppearance) {
     throw new Error('PPTX appearance editing requires a single column or line plot');
   }
@@ -54,8 +58,11 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       }
       if (color !== null && (typeof color !== 'string' || !/^#[0-9A-F]{6}$/iu.test(color))) throw new TypeError('Expected #RRGGBB');
       const value = color?.toUpperCase();
-      const { pointColors, fillColor, ...other } = current;
-      if ((pointIndex === undefined ? fillColor : pointColors?.[pointIndex]) === value) return undefined;
+      const { pointColors, fillColor, fillPaint, pointPaints, ...other } = current;
+      const reference = pointIndex === undefined ? fillPaint : pointPaints?.[pointIndex];
+      if (!reference && (pointIndex === undefined ? fillColor : pointColors?.[pointIndex]) === value) return undefined;
+      const paints = { ...pointPaints };
+      if (pointIndex !== undefined) delete paints[pointIndex];
       const colors = { ...pointColors };
       if (pointIndex !== undefined) {
         if (value) colors[pointIndex] = value;
@@ -63,6 +70,8 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       }
       const base = pointIndex === undefined ? value : fillColor;
       const changed = Object.freeze({ ...other, ...(base ? { fillColor: base } : {}),
+        ...(fillPaint && pointIndex !== undefined ? {fillPaint} : {}),
+        ...(Object.keys(paints).length ? {pointPaints:Object.freeze(paints)} : {}),
         ...(Object.keys(colors).length ? { pointColors: Object.freeze(colors) } : {}) });
       return finish({ ...target, kind: 'chartElementFill', seriesIndex, pointIndex, color: value ?? null }, {
         ...appearance, series: Object.freeze(appearance.series.map(series => series === current ? changed : series)),
@@ -227,22 +236,6 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       return finish({ ...target, kind: 'chartSeriesMarker', seriesIndex, marker }, { ...appearance, series },
         { canChangeChartType: false });
     }
-    case 'presentation.setChartLogScale': {
-      const axis = valueAxis(drawing, appearance, command.axisId);
-      const { base } = command;
-      if (!appearance.valueAxisHasScaling || !appearance.scale) throw new Error('PPTX value axis scaling was not found');
-      if (base !== null && (!Number.isFinite(base) || base < 2 || base > 1000)) throw new TypeError('Invalid PPTX logarithmic base');
-      const canUseLog = canUsePptxLogScale(drawing.series, appearance.scale);
-      if (base !== null && !canUseLog) throw new Error('PPTX logarithmic scale requires positive values and bounds');
-      if (appearance.scale.logBase === (base ?? undefined)) return undefined;
-      const { logBase: ignoredScaleBase, ...oldScale } = appearance.scale;
-      const scale = Object.freeze({ ...oldScale, ...(base === null ? {} : { logBase: base }) });
-      const { logBase: ignoredAxisBase, ...oldAxis } = axis;
-      const nextAxis = Object.freeze({ ...oldAxis, ...(base === null ? {} : { logBase: base }) });
-      const axes = Object.freeze(drawing.axes!.map(item => item === axis ? nextAxis : item));
-      return finish({ ...target, kind: 'chartValueScale', axisId: axis.id, base },
-        { ...appearance, scale, logScaleAllowed: canUseLog }, { axes });
-    }
     case 'presentation.setChartMinorGridlines': {
       const axis = valueAxis(drawing, appearance, command.axisId);
       if (typeof command.visible !== 'boolean') throw new TypeError('Choose whether to show PPTX minor gridlines');
@@ -302,4 +295,48 @@ function valueAxis(drawing: ChartDrawing, appearance: PptxChartAppearance, axisI
   const axes = drawing.axes?.filter(axis => axis.id === id && axis.type === 'value') ?? [];
   if (!id || (axisId !== undefined && axisId !== id) || axes.length !== 1) throw new Error('PPTX value axis was not found');
   return axes[0]!;
+}
+
+function editValueScale(drawing: ChartDrawing, command: Extract<PptxChartAppearanceCommand,{ kind:'presentation.setChartLogScale' }>) {
+  const { base, bounds, slideId, shapeId } = command;
+  const appearance = drawing.chartAppearance;
+  const axisId = command.axisId ?? appearance?.valueAxisId;
+  const targets = drawing.axes?.filter(axis => axis.id === axisId);
+  if (!axisId || targets?.length !== 1 || targets[0]?.type !== 'value') throw new Error('PPTX value axis was not found');
+  const axis = targets[0];
+  const linked = drawing.plots?.filter(plot=>plot.axisIds.includes(axisId));
+  const series = linked?.length ? linked.flatMap(plot=>plot.series) :
+    appearance?.valueAxisId === axisId && appearance.valueAxisHasScaling ? drawing.series : undefined;
+  if (!series) throw new Error('PPTX axis has no editable plot association');
+  if (base !== null && (!Number.isFinite(base) || base < 2 || base > 1000)) throw new TypeError('Invalid PPTX logarithmic base');
+  const properties = ['minimum','maximum','majorUnit','minorUnit'] as const;
+  if (bounds !== undefined && (!bounds || typeof bounds !== 'object' || Array.isArray(bounds) ||
+    Object.keys(bounds).some(k=>!properties.some(name=>name===k)))) throw new TypeError('Invalid PPTX axis bounds');
+  const nextAxis = { ...axis };
+  for (const key of properties) {
+    const value = bounds?.[key];
+    if (value === undefined) continue;
+    if (value === null) delete nextAxis[key];
+    else if (!Number.isFinite(value) || Math.abs(value)>1e100 || key.endsWith('Unit') && value<=0) {
+      throw new RangeError('Invalid PPTX axis interval or limit');
+    } else nextAxis[key]=value;
+  }
+  if (base === null) delete nextAxis.logBase;
+  else nextAxis.logBase = base;
+  const { minimum:min, maximum:max, majorUnit:step, minorUnit:minorStep, logBase } = nextAxis;
+  if (min !== undefined && max !== undefined && min >= max || step !== undefined && minorStep !== undefined && minorStep>step) {
+    throw new RangeError('Invalid PPTX value axis range or interval');
+  }
+  const scale = Object.freeze({ ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}),
+    ...(step !== undefined ? { step } : {}), ...(minorStep !== undefined ? { minorStep } : {}),
+    ...(logBase !== undefined ? { logBase } : {}) });
+  const logScaleAllowed = canUsePptxLogScale(series,scale);
+  if (base !== null && !logScaleAllowed) throw new Error('PPTX logarithmic scale requires positive values and bounds');
+  if (axis.logBase === logBase && properties.every(key=>nextAxis[key]===axis[key])) return undefined;
+  const axes = Object.freeze(drawing.axes!.map(item=>item===axis ? Object.freeze(nextAxis) : item));
+  return {
+    drawing:Object.freeze({ ...drawing,axes,...(appearance?.valueAxisId === axisId
+      ? { chartAppearance:Object.freeze({ ...appearance,scale,logScaleAllowed }) } : {}) }),
+    edit:Object.freeze({ kind:'chartValueScale' as const,slideId,shapeId,axisId,base,...(bounds ? { bounds } : {}) }),
+  };
 }

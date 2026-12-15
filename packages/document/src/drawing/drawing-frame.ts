@@ -52,6 +52,14 @@ export function pointInParent(shape: DrawingTransform, point: DrawingPoint): Dra
   return transform(shapeTransform(shape), point);
 }
 
+// A single drawing may have zero width or height (for example, a vertical
+// connector). Its local coordinates still admit a rotation and translation.
+export function shapeDrawingFrame(parent: DrawingFrame, shape: DrawingTransform): DrawingFrame {
+  if (!parent.toPage) return { parent };
+  const toPage = compose(parent.toPage,shapeTransform(shape));
+  return { parent, toPage, fromPage:invert(toPage) };
+}
+
 /** DrawingML maps chOff/chExt to off/ext before applying the group's flips and rotation. */
 export function childDrawingFrame(parent: DrawingFrame, group: string, shape: DrawingTransform, children?: DrawingBounds): DrawingFrame {
   const childWidth = children?.width || shape.bounds.width;

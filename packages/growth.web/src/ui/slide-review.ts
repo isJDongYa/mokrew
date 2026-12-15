@@ -1,5 +1,6 @@
+import { pptxReadingText } from '@mokrew/document/drawing/pptx-reading-order';
 import { button, element } from './dom.js';
-import { object, officeLabel, records, stringValue } from './office-ribbon.js';
+import { officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
@@ -8,19 +9,7 @@ export function slideReviewObjects(slide: Fields): Fields[] {
 }
 
 export function slideReadingText(slide: Fields): string {
-  const collect = (shape: Fields): string[] => {
-    if (shape.hidden === true || shape.decorative === true) return [];
-    if (shape.type === 'table') return records(shape.rows).map(row => records(row.cells)
-      .filter(cell => !cell.horizontalMerge && !cell.verticalMerge).map(cell => stringValue(cell.text).trim()).join('\t'));
-    if (shape.type === 'group') {
-      const alternative = stringValue(shape.description ?? shape.title).trim();
-      return alternative ? [alternative] : records(shape.children).flatMap(collect);
-    }
-    if (shape.type === 'chart') return [stringValue(shape.title ?? shape.text).trim()].filter(Boolean);
-    const text = stringValue(shape.text ?? object(shape.textBody).text).trim();
-    return [text || stringValue(shape.description ?? shape.title).trim()].filter(Boolean);
-  };
-  return slideReviewObjects(slide).flatMap(collect).filter(line => Boolean(line.trim())).join('\n');
+  return pptxReadingText(records(slide.elements));
 }
 
 export async function slideSpelling(app: Workbench, value: string, language: string, signal: AbortSignal): Promise<void> {

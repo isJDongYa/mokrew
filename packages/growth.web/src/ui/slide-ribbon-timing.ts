@@ -81,7 +81,10 @@ export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, s
     { id: 'repeat', label: ['重复次数', 'Repetitions'], type: 'number', value: stringValue(selected?.repeatTimes ?? 1) },
     { id: 'accelerate', label: ['加速（%）', 'Accelerate (%)'], type: 'number', value: stringValue(selected?.accelerate ?? 0) },
     { id: 'decelerate', label: ['减速（%）', 'Decelerate (%)'], type: 'number', value: stringValue(selected?.decelerate ?? 0) },
+    { id: 'reverse', label: ['自动反向', 'Auto-reverse'], value: selected?.autoReverse ? 'yes' : 'no',
+      options: [['no', ['否', 'No']], ['yes', ['是', 'Yes']]] },
   ], selected ? values => mutate('updateAnimation', {
+    ...((values.reverse === 'yes') === !!selected.autoReverse ? {} : { autoReverse: values.reverse === 'yes' }),
     ...(Number(values.repeat) === (selected.repeatTimes ?? 1) ? {} : { repeatTimes: Number(values.repeat) }),
     accelerate: Number(values.accelerate), decelerate: Number(values.decelerate),
   }) : undefined);

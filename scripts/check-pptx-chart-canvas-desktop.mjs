@@ -313,6 +313,9 @@ export async function checkPptxChartLocalToolsDesktop(context) {
   const y = val => 241 - (val - (originalChart.chartAppearance.scale.min ?? 0))
     / ((originalChart.chartAppearance.scale.max ?? 52) - (originalChart.chartAppearance.scale.min ?? 0)) * (241 - 49);
   const at = [71 + (613-71) / 2 + 32.5 + 18, (y(originalChart.series[1].values[1]) + 241) / 2];
+  // Activate the chart first. Further clicks drill into the series and point.
+  await click(...at);
+  await aim('area:::');
   await click(...at);
   await aim('series::1:');
   await click(...at);
@@ -320,6 +323,7 @@ export async function checkPptxChartLocalToolsDesktop(context) {
   await tab('图表工具');
   const pointPicker = '.document-ribbon ' + tool('编辑单点标签');
   await hit('check the regular chart label command is preselected for this point', pointPicker);
+  await wait('.form-popover form [aria-label="数据点"]', 'open point label controls');
   assert.equal(await evaluate(ui('.form-popover form [aria-label="数据点"]') + '.value'), '1:1');
   await key('Escape',27);
   await popup('elements','图表元素');
@@ -390,6 +394,8 @@ export async function checkPptxChartLocalToolsDesktop(context) {
   await page(2);
   await painted();
   const firstBar = [71 + (613-71) / 6 - 32.5 - 18, (y(originalChart.series[0].values[0]) + 241) / 2];
+  await click(570, 24);
+  await aim('area:::');
   await click(...firstBar);
   await aim('series::0:');
   await tab('图表工具');

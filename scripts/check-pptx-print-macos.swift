@@ -48,11 +48,27 @@ guard CommandLine.arguments.count == 3,
     exit(1)
 }
 
-let app = AXUIElementCreateApplication(pid)
+// Only inspect the native helper launched by this particular desktop.
+func printApplication(_ parent: pid_t) -> AXUIElement? {
+    var children = [pid_t](repeating: 0, count: 128)
+    let bytes = proc_listchildpids(parent, &children, Int32(128 * MemoryLayout<pid_t>.size))
+    guard bytes > 0 else { return nil }
+    for child in children where child > 0 {
+        var path = [CChar](repeating: 0, count: 4096)
+        if proc_pidpath(child, &path, UInt32(path.count)) > 0,
+           String(cString: path).hasSuffix("/print-slides-macos") {
+            return AXUIElementCreateApplication(child)
+        }
+    }
+    return nil
+}
+
+var app = AXUIElementCreateApplication(pid)
 _ = process.activate()
 let deadline = Date(timeIntervalSinceNow: 12)
 var observed: (role: String, controls: [String], cancel: AXUIElement)?
 while Date() < deadline {
+    if let helper = printApplication(pid) { app = helper }
     if let panel = printPanels(app).last {
         observed = panel
         let total = "All\\s*\(expected)\\s*pages|所有\\s*\(expected)\\s*页"

@@ -196,7 +196,13 @@ export function applyPptxTablePaintEdit(entries, command) {
       row: rowIndex, column, fill: null,
       borders: Object.fromEntries(Object.keys(PPTX_TABLE_CELL_LINES).map(side => [side, null])),
     })));
-    return writeTablePaintCells(context, matrix, cells);
+    if (command.cellId === undefined) return writeTablePaintCells(context, matrix, cells);
+    const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
+    const cell = matrix[row][column];
+    if (['hMerge','vMerge'].some(k => ['1','true'].includes(attribute(cell,k)))) throw new Error('PPTX table paint needs a visible cell');
+    const rows = Number(attribute(cell,'rowSpan') ?? 1), columns = Number(attribute(cell,'gridSpan') ?? 1);
+    return writeTablePaintCells(context, matrix, cells.filter(c => c.row >= row && c.row < row + rows &&
+      c.column >= column && c.column < column + columns));
   }
   const paint = normalizePptxTablePaint(command);
   const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);

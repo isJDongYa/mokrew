@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { DRAWING_LOCK_DEFINITIONS } from '../ast/drawingLocks.js';
 import { pptxTextEffectList } from './textAppearance.js';
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorXmlSupport.mjs
 import * as path from 'node:path';
@@ -54,14 +55,6 @@ function requiredShape(slideRoot, shapeId) {
   return matches[0];
 }
 
-const DRAWING_LOCK_DEFINITIONS = Object.freeze({
-  sp: Object.freeze({ path: ['nvSpPr', 'cNvSpPr'], element: 'spLocks', attributes: ['noChangeAspect', 'noGrp', 'noMove', 'noResize', 'noRot', 'noSelect', 'noTextEdit', 'noAdjustHandles', 'noEditPoints'] }),
-  pic: Object.freeze({ path: ['nvPicPr', 'cNvPicPr'], element: 'picLocks', attributes: ['noChangeAspect', 'noCrop', 'noGrp', 'noMove', 'noResize', 'noRot', 'noSelect'] }),
-  graphicFrame: Object.freeze({ path: ['nvGraphicFramePr', 'cNvGraphicFramePr'], element: 'graphicFrameLocks', attributes: ['noChangeAspect', 'noDrilldown', 'noGrp', 'noMove', 'noResize', 'noSelect'] }),
-  grpSp: Object.freeze({ path: ['nvGrpSpPr', 'cNvGrpSpPr'], element: 'grpSpLocks', attributes: ['noChangeAspect', 'noGrp', 'noMove', 'noResize', 'noRot', 'noSelect', 'noUngrp'] }),
-  cxnSp: Object.freeze({ path: ['nvCxnSpPr', 'cNvCxnSpPr'], element: 'cxnSpLocks', attributes: ['noAdjustHandles', 'noChangeArrowheads', 'noChangeAspect', 'noChangeShapeType', 'noEditPoints', 'noGrp', 'noMove', 'noResize', 'noRot', 'noSelect'] }),
-});
-
 function drawingLockContext(shape) {
   const definition = DRAWING_LOCK_DEFINITIONS[shape?.name?.localName];
   if (!definition) return {};
@@ -111,6 +104,44 @@ function assertShapeUnlocked(shape, lockName, operation) {
   if (shapeLockEnabled(shape, lockName)) {
     throw new Error(`PPTX ${operation} is locked for shape ${shapeIdentity(shape)} (${lockName})`);
   }
+}
+
+// A single native model and its fallback are two representations of one
+// drawing. Keep the compatibility envelope intact when copying or removing it.
+export function pairedModelDrawing(root, picture) {
+  const namespace = OOXML_NAMESPACE.markupCompatibility;
+  const fallback = findParent(root, picture);
+  if (fallback?.name.namespaceUri !== namespace || fallback.name.localName !== 'Fallback') return;
+  const wrapper = findParent(root, fallback);
+  if (wrapper?.name.namespaceUri !== namespace || wrapper.name.localName !== 'AlternateContent') return;
+  const branches = elementChildren(wrapper);
+  const choice = branches.find(part => part.name.namespaceUri === namespace && part.name.localName === 'Choice');
+  if (!choice || branches.length !== 2 || elementChildren(choice).length !== 1 || elementChildren(fallback).length !== 1) return;
+  const frame = elementChildren(choice)[0];
+  if (frame.name.localName !== 'graphicFrame' || frame.name.namespaceUri !== picture.name.namespaceUri) return;
+  const graphic = firstChild(firstChild(frame, 'graphic'), 'graphicData');
+  const model = firstChild(graphic, 'model3d');
+  if (model?.name.namespaceUri !== 'http://schemas.microsoft.com/office/drawing/2017/model3d') return;
+  return { wrapper, frame, model };
+}
+
+export function synchronizeModelFrame(pair, transform) {
+  const target = firstChild(pair.frame, 'xfrm');
+  if (!target) throw new Error('PPTX model requires a frame transform');
+  const inner = firstChild(firstChild(pair.model, 'spPr'), 'xfrm');
+  for (const [name, keys] of [['off', ['x', 'y']], ['ext', ['cx','cy']]]) {
+    const from = firstChild(transform, name), to = firstChild(target, name);
+    if (!from || !to) throw new Error('PPTX model requires explicit bounds');
+    for (const key of keys) {
+      const property = ooxmlName('', key, '');
+      const value = attribute(from, key);
+      // Keep custom model-space crops. The default local viewport follows the frame.
+      const viewport = inner && name === 'ext' && firstChild(inner, name);
+      if (viewport && attribute(viewport, key) === attribute(to, key)) setOoxmlAttribute(viewport, property, value);
+      setOoxmlAttribute(to, property, value);
+    }
+  }
+  for (const field of ['rot', 'flipH', 'flipV']) setOoxmlAttribute(target, ooxmlName('', field, ''), attribute(transform, field));
 }
 
 function explicitShapeTransform(shape) {
@@ -288,7 +319,11 @@ function replaceTextBodyParagraphs(textBody, paragraphs, profile, paragraphOrigi
   const extensionIndex = textBody.children.findIndex((child) => child.kind === 'element' && child.name.localName === 'extLst');
   const insertion = paragraphs.map((paragraph, index) => {
     const preserved = authored[paragraphOrigins?.[index]];
-    if (preserved) return preserved;
+    if (preserved) {
+      // The native paragraph is still the owner of its fields, hyperlinks and formatting.
+      replaceTextBodyCharacters({ children: [preserved] }, [paragraph]);
+      return preserved;
+    }
     const node = paragraphElement(paragraph, profile, Boolean(paragraphOrigins));
     // Some producers declare the DrawingML namespace only on each authored paragraph.
     setOoxmlAttribute(node, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);

@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/presentationMaterializer.mjs
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
+import { publishWorkbook } from './embeddedWorkbook.js';
 import { writePptxChartSeries } from './chartSeries.js';
 import { writePptxChartInsertion } from './chartInsertion.js';
 import { writePptxChartAppearance } from './chartAppearance.js';
@@ -50,7 +51,7 @@ import { reconcilePptxDeletedShapeResources, writePptxDeletedShape } from './del
 import { writePptxMergedShapeGeometry } from './mergeShapes.js';
 import { writePptxModernComments } from './modernComments.js';
 import { writePptxPrintProperties } from './printProperties.js';
-import { writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
+import { writePptxSlideFrames, writePptxAuxiliaryPaper } from './auxiliaryPaper.js';
 import { isPptxMasterDesignDeletion, writePptxMasterDesign, writePptxPlaceholderTransformReset, writePptxThemeDesign } from './slideDesign.js';
 import { writePptxDrawingInsertion } from './drawingInsertion.js';
 import { writePptxShapeGeometry } from './shapeGeometry.js';
@@ -140,6 +141,7 @@ export function materializePptxPresentationAst(ast, sourceEntries) {
   materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts);
   for (const edit of retiredDesignParts) entries = writePptxMasterDesign(entries, ast, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
+  if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation);
   writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
   writePptxCustomProperties(entries, ast);
   materializePptxRetiredIdentities(entries, ast.retiredIdentities);
@@ -276,6 +278,7 @@ function materializeElement(entries, ast, slide, element, dirtyNodeIds, direct) 
   const nodeId = `pptx:shape:${slide.id}:${element.id}`;
   if (!dirtyNodeIds.has(nodeId)) return;
   const fields = new Set(ast.dirtyFields?.[nodeId] ?? []);
+  if (fields.has('embeddedWorkbook')) publishWorkbook(entries, ast.embeddedWorkbookEdits[element.embeddedObject.sourcePartPath]);
   if (fields.has('nativeTextBody')) {
     const body = ast.textBodiesBySlide[slide.id].boxes[element.id];
     writePptxTextBody(entries, slide.id, element.id, body.syntax, ast.textPictureAssets,

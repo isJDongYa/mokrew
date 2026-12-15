@@ -3,7 +3,8 @@ import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocumen
 
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
-  preflight?(command: DocumentFields, options?: { signal?: AbortSignal }): unknown;
+  compare?(selector: DocumentFields, saved: boolean, other: NativeSession, signal: AbortSignal): unknown;
+  preflight?(command: DocumentFields, options?: { signal?: AbortSignal; checkQuality?: boolean }): unknown;
   apply(command: DocumentFields): unknown;
   replay?(command: DocumentFields): unknown;
   undo(): boolean;
@@ -14,6 +15,7 @@ export type NativeSession = {
   readWorkbookView?(request: DocumentFields): unknown;
   readPreviewResource?(id: string): DocumentAsset;
   preview?(options?: DocumentFields): unknown;
+  projectionGuard?(request: DocumentFields): ((result: unknown) => void) | undefined;
   ast?(): { model?: unknown };
   acceptSaved(): void;
   close(): void;
@@ -84,11 +86,11 @@ export class NativeFormat implements DocumentEngine {
     }
     return native.assertEditable?.(modifyPassword);
   }
-  preflight(id: string, command: DocumentFields, signal?: AbortSignal): unknown {
+  preflight(id: string, command: DocumentFields, signal?: AbortSignal, checkQuality?: boolean): unknown {
     const native = this.requireNative(id);
     if (!native.preflight) throw new Error('当前格式不支持命令预检。');
     native.assertEditable?.();
-    return native.preflight(command, signal ? { signal } : {});
+    return native.preflight(command, { signal, checkQuality });
   }
   apply(id: string, command: DocumentFields): unknown {
     const native = this.requireNative(id);
@@ -105,12 +107,24 @@ export class NativeFormat implements DocumentEngine {
     native.assertEditable?.();
     return native.redo();
   }
+  async compare(id: string, otherId: string, selector: DocumentFields, savedSource: boolean, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const native = this.requireNative(id);
+    if (!native.compare) throw new Error('当前格式不支持稿件比较。');
+    const verify = native.projectionGuard?.({ view: 'pptx-agent-ast', selector, savedSource });
+    const result = native.compare(selector, savedSource, this.requireNative(otherId), signal);
+    signal.throwIfAborted();
+    verify?.(result);
+    return result;
+  }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const value = this.get(id);
+    const verify = value.native?.projectionGuard?.(request);
     const result = this.driver.projection ? await this.driver.projection(value, request, signal)
       : value.native?.preview?.({ resourceUrlBuilder: resourceUrl });
     signal?.throwIfAborted();
+    verify?.(result);
     return result;
   }
   async serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array> {
@@ -130,6 +144,7 @@ export class NativeFormat implements DocumentEngine {
       : Promise.resolve(value.native?.readPreviewResource?.(resource));
   }
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset> {
+    if (this.format === 'pptx') return this.project(id, { view: 'pptx-agent-page', selector: { page } }, signal) as Promise<DocumentAsset>;
     if (!this.driver.render) throw new Error('请指定此文档中的图像资源 ID');
     return this.driver.render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
   }

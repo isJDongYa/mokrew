@@ -13,6 +13,7 @@
         "project",
         "editable",
         "preflight",
+        "compare",
         "apply",
         "undo",
         "redo",

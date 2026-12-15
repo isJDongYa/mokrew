@@ -49,11 +49,13 @@ export async function checkPptxLayoutReferencesDesktop(context) {
     await g.tab('视图');
     await g.tool('幻灯片母版');
     await g.wait(designRow,'show the layout under its design master');
+    await g.nextFrame();
     await mouseClick(designRow);
     const remove = ribbon+command('删除版式')+':disabled';
     await g.wait(remove,'prevent deletion of a referenced layout');
     assert.equal(await evaluate(ui(remove) + '.getAttribute("aria-description")'),'有 '+expected.length+' 页使用此版式');
-    await hit('review the pages using the selected layout',ribbon+command(referenceButton));
+    await g.nextFrame();
+    await hit('review the pages using the selected layout',ribbon+command(referenceButton)+':not(:disabled)');
     await g.wait(visibleReferences,'provide a destination for each layout reference');
     const entries=await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(visibleReferences)}),item=>
       Number(item.getAttribute('aria-label').match(/第 (\\d+) 页/)[1]))`);
@@ -67,6 +69,7 @@ export async function checkPptxLayoutReferencesDesktop(context) {
   assert.equal(await evaluate('Boolean(' + ui('.office-master-paper') + ')'),false);
 
   await choose(1);
+  await g.painted();
   await g.tab('开始');
   const node = normal(1)+' [data-slide-shape="2"]';
   await hit('select the first slide title for native direct formatting',node);
@@ -74,34 +77,44 @@ export async function checkPptxLayoutReferencesDesktop(context) {
   await key('F2',113);
   const editor = node + ' > ' + slideTextEditor;
   await g.wait(editor,'edit part of the original native title');
+  await g.nextFrame();
   await evaluate(selectSlideText(ui(editor),0,7));
+  await until(() => evaluate('window.getSelection().toString() === "Arrival"'), 'select only the first word');
   await mouseClick(ribbon+command('斜体')+':not(:disabled)');
+  await g.nextFrame();
   await choose(1);
   const direct = await until(async () => {
     const shape=title(await current());
     return shape.textBody.paragraphs[0].runs.some(run=>run.text==='Arrival' && run.italic===true) && shape;
   },'commit the explicit italic range before applying another layout');
+  await g.painted();
   const savedRuns = direct.textBody.paragraphs;
   await g.history('撤销');
   await until(async () => !title(await current()).textBody.paragraphs[0].runs.some(run=>run.italic===true),'undo the authored italic range');
+  await g.painted();
   await g.history('重做');
   await until(async () => title(await current()).textBody.paragraphs[0].runs.some(run=>run.text==='Arrival' && run.italic===true),
     'redo the native direct formatting');
+  await g.painted();
 
   await g.tool('版式');
   const option = '.office-slide-layout-picker [data-layout-part=' + JSON.stringify(targetLayout.partPath) + ']';
   await g.wait(option,'show the chosen layout and its actual placeholders');
+  await g.nextFrame();
   await mouseClick(option);
   const applied = await until(async () => {
     const slide=await current();
     return slide.layout.partPath===targetLayout.partPath && slide.elements.some(shape=>shape.placeholder?.type==='obj') && slide;
   },'apply the new layout and create a native content placeholder');
+  await g.painted();
   assert.deepEqual(title(applied).textBody.paragraphs,savedRuns);
   assert.deepEqual(rootOrder(applied),rootOrder(native));
   await g.history('撤销');
   await until(async () => (await current()).layout.partPath===layout,'undo the layout change');
+  await g.painted();
   await g.history('重做');
   await until(async () => (await current()).layout.partPath===targetLayout.partPath,'redo the layout change');
+  await g.painted();
 
   await g.tab('视图');
   await g.tool('属性窗格');
@@ -111,6 +124,7 @@ export async function checkPptxLayoutReferencesDesktop(context) {
   const directX = Math.round(title(await current()).bounds.x/12700)+75;
   await valueOf(x,String(directX));
   await until(async () => title(await current()).bounds.x===directX*12700,'give the title an explicit native position to reset');
+  await g.painted();
   await g.tab('开始');
   await g.tool('重置占位符位置');
   const reset = await until(async () => {
@@ -118,13 +132,16 @@ export async function checkPptxLayoutReferencesDesktop(context) {
     const direct=page.directElements.find(shape=>shape.id===authoredTitle.id);
     return direct.transformExplicit===false && title(page).bounds.x!==directX*12700 && page;
   },'reset placeholder position through the newly applied layout');
+  await g.painted();
   assert.deepEqual(title(reset).textBody.paragraphs,savedRuns);
   assert.deepEqual(rootOrder(reset),rootOrder(native));
   const inheritedX = title(reset).bounds.x;
   await g.history('撤销');
   await until(async () => title(await current()).bounds.x===directX*12700,'undo the placeholder reset');
+  await g.painted();
   await g.history('重做');
   await until(async () => title(await current()).bounds.x===inheritedX,'redo the placeholder reset');
+  await g.painted();
   await shot('pptx-110-applied-layout-with-direct-title-style');
   await openReferences(references.slice(1));
   await g.cancel();

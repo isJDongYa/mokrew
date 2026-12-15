@@ -7,13 +7,15 @@ import { pptxLocalReferenceId } from '../ast/timingReferences.js';
 import { relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 import { removeUnusedPptxDeletedShapeRelationships } from '../presentation/editorShapesMedia.js';
 import { removePptxInkDrawing } from '../presentation/slideInk.js';
-import { attribute, elementChildren, findParent, removeNode, requiredShape, shapeIdentity, slideEditContext } from '../presentation/editorXmlSupport.js';
+import { attribute, elementChildren, findParent, removeNode, requiredShape, pairedModelDrawing, shapeIdentity, slideEditContext } from '../presentation/editorXmlSupport.js';
 
 /** Write a previously planned AST deletion and return its candidate resource relations. */
 export function writePptxDeletedShape(entries, deletion) {
   const context = slideEditContext(entries, deletion.slideId);
   const target = requiredShape(context.slideRoot, deletion.shapeId);
-  const drawing = deletion.math ? mathDrawingEnvelope(context.slideRoot, target) ?? target : target;
+  const drawing = deletion.pairedModel ? pairedModelDrawing(context.slideRoot, target)?.wrapper
+    : deletion.math ? mathDrawingEnvelope(context.slideRoot, target) ?? target : target;
+  if (!drawing) throw new Error('PPTX model could not be paired with its preview');
   const relationships = deletion.ink ? removePptxInkDrawing(context.slideRoot, target) : relationshipReferences(drawing);
   if (!deletion.ink) {
     const container = findParent(context.slideRoot, drawing);

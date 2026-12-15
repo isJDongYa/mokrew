@@ -9,7 +9,7 @@ const missingFamily = 'Echo Ink Absent Slide Typeface 64';
 export const pptxEmbeddedFontFixtures = [name];
 export async function checkPptxEmbeddedFontsDesktop(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, valueOf, toggleMax,
-    resize, project, savedChecklistSamples, ui, waitForForm, call } = context;
+    resize, project, savedChecklistSamples, ui, waitForForm, call, host, activeDocument } = context;
   const surface = '.document-body .slide-surface';
   const slide = number => surface + '[data-document-page="' + number + '"]:not([hidden])';
   const face = (number,id) => slide(number) + ' [data-slide-text-object="slide:' + id + '"] .slide-text-paragraph:nth-of-type(2) span';
@@ -71,6 +71,7 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
   await jump(2);
   await inspectSubstitution(widths[0]);
   await shot('checklist-pptx-46-font-substitution');
+  await jump(1);
   await hit('enter editable presentation',caption('编辑') + '.document-mode');
   await exists('.document-mode[aria-label="只读"]:not([aria-busy])', 'finish entering the editable presentation');
   await hit('search the ribbon commands', '.document-ribbon:not([hidden]) ' + caption('查找命令'));
@@ -86,10 +87,41 @@ export async function checkPptxEmbeddedFontsDesktop(context) {
   await evaluate(`(() => {
     const form = document.querySelector('.form-popover form') || document.querySelector('form.form-popover');
     form.querySelector('[aria-label="查找"]').value='Pressure gauge lettering';
-    form.querySelector('[aria-label="替换为"]').value='Pressure gauge type review';
+    form.querySelector('[aria-label="替换为"]').value='Temporary font draft';
+    const original = FontFace.prototype.load;
+    const gate = new Promise(resolve => { window.resumeSlideFonts = () => {
+      FontFace.prototype.load = original;
+      resolve();
+    } });
+    window.lateSlideTitles = [];
+    window.lateSlideObserver = new MutationObserver(() => {
+      if (document.querySelector('.document-body .slide-surface')?.textContent.includes('Temporary font draft'))
+        window.lateSlideTitles.push('stale');
+    });
+    window.lateSlideObserver.observe(document.body, {childList:true,subtree:true,characterData:true});
+    FontFace.prototype.load = function() {
+      const face = original.call(this);
+      if (!this.family.includes('mokrew Slide Font')) return face;
+      window.slideFontDelayed = true;
+      return gate.then(()=>face);
+    };
     form.requestSubmit();
   })()`);
+  try {
+    await until(()=>evaluate('window.slideFontDelayed && Boolean(document.querySelector("[data-slide-fonts-pending]"))'),
+      'hold embedded fonts at the first revision');
+    const id=await activeDocument();
+    const {revision}=await host.runtime.dispatch('document.status',{id});
+    await host.runtime.dispatch('document.command',{id,revision,command:{kind:'presentation.replaceText',slideId:'256',
+      search:'Temporary font draft',replacement:'Pressure gauge type review'}});
+  } finally {
+    await evaluate('window.resumeSlideFonts()');
+  }
   await waitForForm();
+  await until(()=>evaluate(`${ui(slide(1))}?.textContent.includes('Pressure gauge type review') && !document.querySelector('[data-slide-fonts-pending]')`),
+    'publish only the newest content after the delayed font resolves');
+  assert.deepEqual(await evaluate('window.lateSlideObserver.disconnect(), window.lateSlideTitles'),[]);
+  await inspectEmbedded();
   await saveDocument();
   const zip = unzipSync(readFileSync(filePath));
   for (const [part,bytes] of Object.entries(original)) if (part !== 'ppt/slides/slide1.xml') assert.deepEqual(zip[part],bytes,part);

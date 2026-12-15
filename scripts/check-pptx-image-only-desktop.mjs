@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 
-const file = 'pptx-69-image-only-shoreline-report.pptx';
+const sourceName = 'pptx-69-image-only-shoreline-report.pptx';
 const page = index => '.office-workspace .office-center .document-body .slide-surface[data-document-page="' + index + '"]:not([hidden])';
 const chrome = '.document-reading-controls:not([hidden])';
 const ribbon = '.document-ribbon:not([hidden])';
-export const pptxImageOnlyFixtures = [file];
+const witness = 'pptx-25-picture-sources-and-vector-graphics.pptx';
+export const pptxImageOnlyFixtures = [sourceName, witness];
 
 export async function checkPptxImageOnlyDesktop(context) {
   const { call, openOffice, saveDocument, reopenSavedOffice, evaluate, valueOf, ui, hit, resize, shot, until, passed,
@@ -35,6 +36,7 @@ export async function checkPptxImageOnlyDesktop(context) {
       return {x: Math.round(area.left) + 6, y: Math.round(area.top) + 6,
         width: Math.floor(area.width) - 12, height: Math.floor(area.height) - 12, scale: 1};
     })()`), 'display the complete slide surface in the viewport');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     const { data } = await call('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true, fromSurface: true });
     const shown = await loadImage(Buffer.from(data, 'base64'));
     const canvas = createCanvas(clip.width, clip.height);
@@ -48,6 +50,17 @@ export async function checkPptxImageOnlyDesktop(context) {
     return { width: clip.width, height: clip.height, geometry, pixels: Buffer.from(draw.getImageData(0, 0, clip.width, clip.height).data) };
   };
 
+  // Some copies of 69 carry two independent PNG parts with identical bytes.
+  // Compare the original in the core test, and use a distinct second resource
+  // in an isolated derivative for the desktop's wrong-page pixel assertion.
+  let file = sourceName;
+  const parts = unzipSync(readFileSync(join(project, sourceName)));
+  if (Buffer.from(parts['ppt/media/image.png']).equals(parts['ppt/media/image2.png'])) {
+    file = 'pptx-69-distinct-image-sources.pptx';
+    parts['ppt/media/image2.png'] = unzipSync(readFileSync(join(project,witness)))['ppt/media/route-fallback.png'];
+    assert.ok(parts['ppt/media/image2.png']?.length);
+    writeFileSync(join(project,file),zipSync(parts),{ flag:'wx' });
+  }
   await resize(1560, 975);
   await openOffice(file, page(1));
   await image(1);

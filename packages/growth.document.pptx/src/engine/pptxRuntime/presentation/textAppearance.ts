@@ -76,6 +76,11 @@ export function patchPptxTextScene(layout, field, value, profile) {
   }
   const points = (part, label) => Math.round(checked(part, 0, 200, label) * 12_700);
   if (!materials.includes(value.material)) throw new TypeError('Unsupported PPTX 3D text material');
+  if (current && Object.keys(value).length === 1) {
+    if (attribute(current,'prstMaterial') === value.material) return false;
+    setOoxmlAttribute(current,ooxmlName('', 'prstMaterial', ''),value.material);
+    return true;
+  }
   const extrusion = create(profile, 'sp3d', {
     extrusionH: points(value.depth, 'text extrusion depth'), contourW: points(value.contour, 'text contour width'),
     prstMaterial: value.material,

@@ -5,8 +5,8 @@ import { validatePptxViewProperties } from '../presentation/viewProperties.js';
 import { assignPptxSlideGuideIds, assertPptxSlideGuidesUnlocked } from '../presentation/slideGuides.js';
 
 export function setPptxAstViewProperties(ast, command) {
-  const validated = validatePptxViewProperties(command);
   const previous = ast.presentation.viewProperties;
+  const validated = validatePptxViewProperties({ ...previous, ...command });
   const byId = new Map(previous.guides.filter(guide => guide.id !== undefined).map(guide => [guide.id, guide]));
   const edited = validated.guides.map(guide => {
     const old = byId.get(guide.id);

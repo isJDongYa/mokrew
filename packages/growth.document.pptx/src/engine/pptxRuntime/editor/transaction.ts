@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { refreshPptxSlideNumbers } from './textRange.js';
+import { requiresPptxOpaqueOwner } from '../ast/opaqueMarkup.js';
+import { isCellKey, tableIdentity } from '../ast/tableIdentity.js';
 import { assertPptxEditKind } from '../presentation/commandProtocol.js';
 import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
@@ -14,7 +17,9 @@ import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
 import { planPptxEdit } from './changePlan.js';
 import { freezePptxSnapshot } from '../ast/immutable.js';
+import { planPptxDrawingCopies } from './duplicateShape.js';
 import { pptxShapeCopyPlacements, pptxShapeNudges } from './nudgeShapes.js';
+import { pictureReplacementEdits } from './pictureSources.js';
 import { planPptxPictureBatch } from './pictureBatch.js';
 import { editPptxTransitionSound } from './transitionSound.js';
 
@@ -30,6 +35,7 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
       && snapshot.ast.presentation.package.specialParts.signatures.length > 0) {
     throw new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed');
   }
+  if (snapshot.ast.identityConflicts?.length) throw new Error(snapshot.ast.identityConflicts[0].message);
   // Keep caller-owned objects out of both the published snapshot and its undo records.
   command = structuredClone(command);
   const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
@@ -41,13 +47,21 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   const results = [];
   for (const nested of commands) {
     assertPptxEditKind(nested.kind);
+    if (nested.expectedTarget !== undefined) verifyTarget(working.ast, nested);
     if (isFinal(working.ast) && !resume && command.kind !== 'document.removeDigitalSignatures') {
       throw new Error('文稿已定稿，请先单独恢复编辑。');
     }
     options.signal?.throwIfAborted();
-    const next = applyOne(working, nested, options);
+    const next = applyOne(working, resolveCellKeys(working.ast, nested), options);
     working = next;
     results.push(working.result);
+  }
+  if (working.ast.presentation.slides !== snapshot.ast.presentation.slides) {
+    const refreshed = refreshPptxSlideNumbers(snapshot.ast, working.ast, working.sourceEntries, options.signal);
+    if (refreshed.changes.length) {
+      working = { ...working, ast: refreshed.ast };
+      results.push(...refreshed.changes);
+    }
   }
   const previous = new Map(snapshot.ast.presentation.slides.map(slide => [slide.id, slide]));
   const affectedSlideIds = [];
@@ -73,7 +87,103 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
   });
 }
 
+// Resolve at the point of use, after preceding row and column edits in the
+// same batch. Only positional addresses enter the ordered compiler deltas.
+function resolveCellKeys(ast, command) {
+  const keys = ['cellId', 'startCellId', 'endCellId'].filter(key => isCellKey(command[key]));
+  if (!keys.length) return command;
+  const slide = ast.presentation.slides.find(s => s.id === command.slideId);
+  function locate(shapes) {
+    return shapes.flatMap(shape => shape.id === command.shapeId ? [shape] : shape.children ? locate(shape.children) : []);
+  }
+  const matches = locate(slide?.elements ?? []);
+  if (matches.length !== 1 || matches[0].type !== 'table') throw new Error('PPTX 表格不存在或身份不唯一。');
+  const identity = tableIdentity(slide.id, matches[0]);
+  return { ...command, ...Object.fromEntries(keys.map(key => [key, identity.resolve(command[key])])) };
+}
+
+// Selection locks apply to explicit targets, including descendants. Walk the
+// current candidate so a preceding lock change in a batch takes effect now.
+const textChanges = new Set([
+  'setShapeText', 'setShapeTextCharacters', 'setTableCellText', 'setTableCellCharacters',
+  'pasteTableRange', 'replaceTextMatch', 'formatTextRange', 'clearTextFormatting',
+  'insertMath', 'setMathSlot', 'insertTextToken', 'setTextHyperlink', 'setParagraphProperties',
+].map(name => 'presentation.' + name));
+
+const structural = new Set(['deleteShape', 'mergeShapes', 'groupShapes', 'ungroupShape', 'ungroupShapes', 'reorderShape',
+  'eraseInk'].map(name => 'presentation.' + name));
+
+function checkTargetLocks(ast, command) {
+  if (!command.slideId) return;
+  const targets = new Set(Array.isArray(command.shapeIds) ? command.shapeIds : []);
+  if (command.shapeId) targets.add(command.shapeId);
+  if (!targets.size) return;
+  const slide = ast.presentation.slides.find(s => s.id === command.slideId);
+  if (slide && structural.has(command.kind)) {
+    const owner = ast.textBodiesBySlide?.[slide.id]?.sourcePart ?? slide.partPath;
+    const unsafe = ast.source.opaqueMarkup?.find(node => node.partPath === owner && requiresPptxOpaqueOwner(node)
+      && node.shapeIds.some(id => targets.has(id)));
+    if (unsafe) throw new Error('PPTX 保留扩展依赖该对象，无法安全删除或改变层级。' + owner + ' ' + unsafe.name);
+  }
+  function visit(elements, groupLock) {
+    for (const shape of elements) {
+      const locked = groupLock || shape.locks?.noSelect;
+      if (targets.has(shape.id)) {
+        if (locked && (groupLock || command.kind !== 'presentation.setShapeLocks')) {
+          throw new Error('PPTX drawing selection is locked (noSelect): ' + shape.id);
+        }
+        if (shape.locks?.noTextEdit && textChanges.has(command.kind)) {
+          throw new Error('PPTX text editing is locked (noTextEdit): ' + shape.id);
+        }
+        targets.delete(shape.id);
+      }
+      if (!targets.size) return;
+      if (shape.children) visit(shape.children, locked);
+    }
+  }
+  if (slide) visit(slide.elements, false);
+}
+
+// Inspect removed identities on the candidate tree. Grouping and reordering
+// preserve child anchors. Deleting a group also removes its descendants.
+function retainReviewAnchors(before, after, command) {
+  if (!command.slideId || !structural.has(command.kind)) return;
+  const previous = before.presentation.slides.find(s => s.id === command.slideId);
+  const slide = after.presentation.slides.find(s => s.id === command.slideId);
+  if (!slide?.modernComments?.length || !previous) return;
+  const ids = elements => {
+    const result = new Set();
+    function visit(nodes) {
+      for (const shape of nodes) {
+        result.add(shape.id);
+        if (shape.children) visit(shape.children);
+      }
+    }
+    visit(elements);
+    return result;
+  };
+  const original = ids(previous.elements), remaining = ids(slide.elements);
+  const detached = anchor => anchor?.kind === 'multiple' ? anchor.targets.some(detached)
+    : anchor?.shapeId && original.has(anchor.shapeId) && !remaining.has(anchor.shapeId);
+  for (const thread of slide.modernComments) {
+    if (detached(thread.anchor) || thread.replies?.some(reply => detached(reply.anchor))) {
+      throw new Error('PPTX 操作会移除批注锚点，请先调整或移除讨论串。' + thread.id);
+    }
+  }
+}
+
 function applyOne(working, command, options) {
+  checkTargetLocks(working.ast, command);
+  if (command.kind === 'presentation.replaceImage' && (command.replacementMode !== undefined || command.focalPoint !== undefined)) {
+    const { replacementMode, focalPoint, ...replace } = command;
+    let current = applyOne(working, replace, options);
+    const changes = [current.result];
+    for (const edit of pictureReplacementEdits(current.ast, command)) {
+      current = applyOne(current, edit, options);
+      changes.push(current.result);
+    }
+    return { ...current, result: mergeChangeResults(command, changes) };
+  }
   if (command.kind === 'presentation.processPictures') {
     const planned = planPptxPictureBatch(working.ast, working.sourceEntries, command);
     let current = working;
@@ -96,15 +206,18 @@ function applyOne(working, command, options) {
   if (command.kind === 'presentation.duplicateShapes') {
     let current = working;
     const changes = [];
-    for (const { shapeId, bounds } of pptxShapeCopyPlacements(working.ast, command)) {
+    const placements = pptxShapeCopyPlacements(working.ast, command);
+    const copyPlan = planPptxDrawingCopies(working.ast, command.slideId, placements.map(item => item.shapeId));
+    for (const { shapeId, bounds } of placements) {
       current = applyOne(current, { kind: 'presentation.duplicateShape', slideId: command.slideId, shapeId },
-        { ...options, copyBounds: bounds });
+        { ...options, copyPlan, copyBounds: bounds });
       changes.push(current.result);
     }
     return { ...current, result: mergeChangeResults(command, changes) };
   }
   const native = editSnapshot(working, command, options);
   if (!native?.changed) return { ...working, result: mergeChangeResults(command, []) };
+  retainReviewAnchors(working.ast,native.ast,command);
   const assets = pruneUnusedPptxMediaAssets(pruneUnusedPptxTextPictures(pruneUnusedPictureFillAssets(native.ast)));
   const candidate = retainPptxNodeIdentities(working.ast, pruneUnusedPptxAttachmentAssets(assets));
   const { ast, changedParts } = planPptxEdit(working.ast, candidate, command, native);
@@ -112,6 +225,11 @@ function applyOne(working, command, options) {
 }
 
 function editSnapshot({ ast, sourceEntries }, command, options) {
+  if (command.clipboardToken !== undefined) {
+    const { fragment, sameDocument } = options.resolveClipboard(command);
+    command = { ...command, sameDocument };
+    options = { ...options, clipboardFragment: fragment };
+  }
   if (isPptxMediaResourceEdit(command.kind)) return editPptxMediaResource(ast, command);
   if (command.kind === 'presentation.setShapePictureFill') return editPptxShapePictureFill(ast, command);
   if (isPptxConnectorAnchorEdit(ast, command)) {
@@ -119,10 +237,10 @@ function editSnapshot({ ast, sourceEntries }, command, options) {
     return { ast: applied.ast, ...mergeChangeResults(command, applied.changes) };
   }
   if (command.kind === 'presentation.importSlides') {
-    const imported = importPptxAstSlides(sourceEntries, ast, command);
+    const imported = importPptxAstSlides(sourceEntries, ast, command, options.clipboardFragment);
     return { ...imported.result, ast: imported.ast };
   }
-  if (command.kind === 'presentation.setCustomProperty') return editPptxCustomProperty(ast, command);
+  if (command.kind === 'presentation.setCustomProperty') return editPptxCustomProperty(ast, command, options.recovering);
   if (command.kind === 'document.removeDigitalSignatures') {
     if (ast.signatureRemoval) return;
     const signatures = ast.presentation.package.specialParts.signatures;
@@ -143,6 +261,25 @@ function editSnapshot({ ast, sourceEntries }, command, options) {
   const result = applyPptxAstCommand(ast, command, { ...options, sourceEntries });
   if (!result) throw new Error(`PPTX does not support edit command ${command.kind}`);
   return result;
+}
+
+// An optional locator copied from document_read also binds an edit to
+// the original parent chain. Re-evaluate it after each preceding batch step.
+function verifyTarget(ast, command) {
+  const { slideId, shapeId, expectedTarget: locator } = command;
+  const mismatch = () => { throw new Error('PPTX 编辑目标的页面、对象或父组已变更，请重新定位。') };
+  if (!locator || typeof slideId !== 'string' || typeof shapeId !== 'string' || locator.slideId !== slideId ||
+      locator.shapeId !== shapeId || !Array.isArray(locator.groupPath) || typeof locator.nodeId !== 'string') mismatch();
+  const pages = ast.presentation.slides.filter(s => s.id === slideId);
+  if (pages.length !== 1) mismatch();
+  let children = pages[0].elements;
+  for (const id of locator.groupPath) {
+    const group = children.filter(s => s.id === id);
+    if (group.length !== 1 || !Array.isArray(group[0].children)) mismatch();
+    children = group[0].children;
+  }
+  const found = children.filter(s => s.id === shapeId);
+  if (found.length !== 1 || locator.nodeId !== (found[0].meta?.nodeId ?? 'pptx:shape:' + slideId + ':' + shapeId)) mismatch();
 }
 
 function validateDocumentBatch(command) {

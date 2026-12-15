@@ -7,7 +7,14 @@ export function freezePptxSnapshot<T>(value: T): T {
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Map || value instanceof Set) {
     throw new TypeError('PPTX snapshots require immutable data. Store binary resources outside the tree.');
   }
+  // A rejected binary leaf must not make its parent eligible for the
+  // fast path on retry. Keep the cycle guard during the traversal.
   sealed.add(value);
-  for (const child of Object.values(value)) freezePptxSnapshot(child);
-  return Object.freeze(value);
+  try {
+    for (const child of Object.values(value)) freezePptxSnapshot(child);
+    return Object.freeze(value);
+  } catch (error) {
+    sealed.delete(value);
+    throw error;
+  }
 }

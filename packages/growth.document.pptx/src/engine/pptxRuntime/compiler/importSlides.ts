@@ -14,8 +14,9 @@ export function writePptxImportedSlides(entries, edit) {
     else entries.set(part.partPath, Buffer.from(part.bytes, 'base64'));
     if (part.relationships.length) updateOoxmlRelationships(entries, part.partPath, { upsert: part.relationships });
   }
-  if (edit.commentAuthors) {
-    const { partPath, authors } = edit.commentAuthors;
+  for (const roster of [edit.commentAuthors, edit.modernCommentAuthors]) {
+    if (!roster) continue;
+    const { partPath, authors } = roster;
     const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     for (const author of authors) insertBeforeNamedChildren(root(document), cloneOoxmlNode(author), ['extLst']);
     writeArchiveText(entries, partPath, serializeOoxmlXml(document));

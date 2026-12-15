@@ -140,6 +140,11 @@ export async function checkPptxScene3dDesktop(context) {
     const [inside] = await points(shape(4,4),[[1.38,.49]]);
     return Math.abs(inside[0]-37)<6 && Math.abs(inside[1]-138)<6 && Math.abs(inside[2]-92)<6;
   },'authored child extends beyond group coordinate frame');
+  // The editable pasteboard deliberately shows off-page artwork. Only
+  // presentation/reader output must clip at the actual slide boundary.
+  assert.equal(await evaluate('getComputedStyle(' + ui(paper(4)) + ').overflow'),'visible');
+  await hit('verify the clipped page in read-only output', '.document-mode[aria-label="只读"]');
+  await until(() => evaluate('Boolean(' + ui(paper(4)) + ') && !' + ui(paper(4)) + '.closest(".office-slide-workspace")'), 'show the reader page');
   assert.equal(await evaluate('getComputedStyle(' + ui(paper(4)) + ').overflow'),'hidden');
   await shot('checklist-pptx-73-group-child-coordinate-extents');
   if (savedChecklistSamples) {

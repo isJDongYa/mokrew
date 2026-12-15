@@ -59,7 +59,12 @@ export class OfficeTools {
     const label = this.label(caption);
     const control = button(label, () => {
       const popup = control.closest('.office-group-popup');
-      run(popup ? popupAnchors.get(popup) ?? control : control);
+      const trigger = popup && popupAnchors.get(popup);
+      if (!trigger) return run(control);
+      // The popup closes before a file picker returns. Preserve which command
+      // opened it even if a contextual tab rebuilds the ribbon in the meantime.
+      trigger.dataset.popupCommandId = caption[1];
+      try { run(trigger) } finally { delete trigger.dataset.popupCommandId }
     }, glyph, 'office-action');
     control.dataset.officeCommand = label;
     control.dataset.officeCommandId = caption[1];

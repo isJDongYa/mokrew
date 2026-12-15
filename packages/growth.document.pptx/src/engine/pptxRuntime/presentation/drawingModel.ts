@@ -29,16 +29,13 @@ import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrackId } from './tableTracks.js';
 import { PPTX_TABLE_CELL_LINES } from './tablePaint.js';
 import { parsePptxMediaPicture } from '../parser/media.js';
+import { pptxTextCascade, pptxThemeFontKeys as THEME_FONT_KEYS } from '../ast/textCascade.js';
 import { parsePptxDrawingAction } from '../parser/drawingAction.js';
 import { pptxOfficeMathRoot, projectPptxOfficeMath } from '../parser/mathMarkup.js';
 import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
 const DEFAULT_BOUNDS = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
-const THEME_FONT_KEYS = Object.freeze({
-  '+mj-lt': 'majorLatin', '+mj-ea': 'majorEastAsian', '+mj-cs': 'majorComplexScript',
-  '+mn-lt': 'minorLatin', '+mn-ea': 'minorEastAsian', '+mn-cs': 'minorComplexScript',
-});
 const TABLE_STYLE_REGIONS = ['wholeTbl', 'band1H', 'band2H', 'band1V', 'band2V', 'firstCol', 'lastCol', 'firstRow', 'lastRow', 'nwCell', 'neCell', 'swCell', 'seCell'];
 const TABLE_STYLE_LINE_NAMES = { left: 'left', right: 'right', top: 'top', bottom: 'bottom', insideH: 'insideH', insideV: 'insideV', diagonalDown: 'tl2br', diagonalUp: 'tr2bl' };
 const BUILTIN_MEDIUM_TABLE = '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}';
@@ -252,7 +249,7 @@ export function parsePptxShapeTree({
 }) {
   if (!shapeTree) return Object.freeze([]);
   const relationshipMap = new Map(relationships.map((relationship) => [relationship.id, relationship]));
-  const context = { entries, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody, pictureMarkupSource };
+  const context = { entries, shapeTree, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody, pictureMarkupSource };
   return Object.freeze(elementChildren(shapeTree).flatMap((node) => parseShapeTreeNode(node, context)));
 }
 
@@ -472,6 +469,7 @@ function parseShape(node, context) {
     ...identity,
     locks: parseDrawingLocks(node),
     ...transform,
+    ...(placeholder ? { geometryExplicit: !!(firstChild(shapeProperties, 'prstGeom') || firstChild(shapeProperties, 'custGeom')) } : {}),
     geometry: readDrawingShapeGeometry(shapeProperties, transform.bounds.width, transform.bounds.height, 'rect'),
     ...projectPptxDrawingFormat(shapeProperties, firstChild(node, 'style'), context),
     text: textBody.text,
@@ -583,7 +581,7 @@ function pictureSources(blip, context) {
     const usable = bytes && (!expectedMime || mimeType === expectedMime && isPptxSvg(bytes));
     const resourceId = usable ? context.addResource(part, mimeType) : undefined;
     return Object.freeze(compact({ relationshipId, target: relationship.target, targetMode: relationship.targetMode,
-      resourceId, mimeType, byteLength: bytes?.byteLength }));
+      ...(part && !bytes ? { missingPart: part } : {}), resourceId, mimeType, byteLength: bytes?.byteLength }));
   };
   const extension = (uri, namespace, name) => {
     const container = elementChildren(firstChild(blip, 'extLst'), 'ext').find(node =>
@@ -631,6 +629,23 @@ function parsePictureEffects(blip, theme) {
   });
 }
 
+// Rebinding a poster is safe only when this frame is the only user of
+// that local relationship. A second slide may share the PNG itself.
+function localReferenceCount(context, id) {
+  if (!context.localReferences) {
+    const counts = new Map();
+    function visit(node) {
+      for (const attr of node.attributes ?? []) {
+        if (/\/relationships$/u.test(attr.name.namespaceUri)) counts.set(attr.value, (counts.get(attr.value) ?? 0) + 1);
+      }
+      for (const child of elementChildren(node)) visit(child);
+    }
+    visit(context.shapeTree);
+    context.localReferences = counts;
+  }
+  return context.localReferences.get(id);
+}
+
 function parseGraphicFrame(node, context) {
   const identity = parseIdentity(node, context);
   const childrenIn = (parent, localName, namespace) => elementChildren(parent, localName)
@@ -654,10 +669,22 @@ function parseGraphicFrame(node, context) {
     const linked = firstChild(ole, 'link');
     const picture = firstChild(ole, 'pic');
     const fallback = picture ? parsePicture(picture, context) : undefined;
+    let workbookAst;
+    if (!linked && bytes && /\.xlsx$/iu.test(partPath) && /\/package$/u.test(objectSource.type)
+        && attribute(ole, 'progId') === 'Excel.Sheet.12' && !optionalBoolean(attribute(ole, 'showAsIcon'))
+        && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        && fallback?.mimeType === 'image/png' && fallback.pictureSources?.embedded && !fallback.pictureSources.vector
+        && !fallback.pictureSources.link && !fallback.pictureSources.vectorLink
+        && localReferenceCount(context, relationshipId) === 1 && localReferenceCount(context, fallback.relationshipId) === 1
+        && context.packageModel.relationshipSets.flatMap(set => set.relationships.filter(r => r.resolvedTarget === partPath)).length === 1) {
+      try { workbookAst = parseChartWorkbookAst(bytes); }
+      catch { /* Unrecognized, malformed or oversized packages remain opaque attachments. */ }
+    }
     return Object.freeze({
-      type: 'embedded-object', ...common,
+      type: 'embedded-object', ...common, ...(workbookAst ? { workbookAst } : {}),
       embeddedObject: Object.freeze(compact({
         kind: linked ? 'linked' : 'embedded',
+        ...(workbookAst && !workbookAst.signed ? { editableWorkbook: true } : {}),
         name: attribute(ole, 'name'),
         programId: attribute(ole, 'progId'),
         shapeIdentifier: attribute(ole, 'spid'),
@@ -695,7 +722,7 @@ function parseGraphicFrame(node, context) {
     const relationshipId = relationshipAttribute(chartReference, 'id');
     const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
     const chart = relationship?.targetMode === 'Internal' && context.entries.has(relationship.resolvedTarget)
-      ? parseChart(context.entries, relationship.resolvedTarget, context.packageModel)
+      ? parseChart(context.entries, relationship.resolvedTarget, context.packageModel, context.theme)
       : emptyChart();
     return Object.freeze(compact({
       type: 'chart', ...common, relationshipId,
@@ -1158,8 +1185,17 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
   const cascades = [properties, ...inherited];
   const value = name => cascades.map(node => attribute(node, name)).find(item => item !== undefined);
   const childProperty = name => cascades.map(node => firstChild(node, name)).find(Boolean);
-  const runDefaults = cascades.toReversed().map(node => firstChild(node, 'defRPr')).filter(Boolean)
-    .map(node => parseTextCharacterProperties(node, theme, relationshipMap, sourceContext));
+  // The direct paragraph is followed by a level and a fallback for each layer.
+  // An absent layout style may not promote the master into the layout slot.
+  const layers = ['textBody', 'layout', 'master', 'masterStyle', 'presentation'];
+  const runDefaults = cascades.flatMap((parent, offset) => {
+    const node = firstChild(parent, 'defRPr');
+    if (!node) return [];
+    const source = !offset ? 'paragraph' : layers[Math.floor((offset - 1) / 2)]
+      + (offset % 2 ? '.level' + (integer(attribute(properties, 'lvl'), 0) + 1) : '.default');
+    return [{ style: parseTextCharacterProperties(node, theme, relationshipMap, sourceContext), source }];
+  });
+  const defaults = runDefaults.length ? pptxTextCascade(runDefaults.reverse(), theme?.fonts) : undefined;
   const runs = [];
   let mathOrdinal = 0;
   for (const child of elementChildren(paragraph)) {
@@ -1195,7 +1231,8 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     latinLineBreak: optionalBoolean(value('latinLnBrk')),
     hangingPunctuation: optionalBoolean(value('hangingPunct')),
     tabStops: parseTabStops(childProperty('tabLst')),
-    defaultRunProperties: mergeTextCharacterDefaults(runDefaults, theme),
+    defaultRunProperties: defaults?.values,
+    defaultRunSources: inherited.length > 2 ? defaults?.sources : undefined,
     endParagraphRunProperties: firstChild(paragraph, 'endParaRPr')
       ? parseTextCharacterProperties(firstChild(paragraph, 'endParaRPr'), theme, relationshipMap, sourceContext)
       : undefined,
@@ -1204,20 +1241,6 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     spaceBefore: parseTextSpacing(childProperty('spcBef')),
     spaceAfter: parseTextSpacing(childProperty('spcAft')),
   }));
-}
-
-function mergeTextCharacterDefaults(defaults, theme) {
-  if (!defaults.length) return undefined;
-  const merged = Object.assign({}, ...defaults);
-  const roles = Object.assign({}, ...defaults.map(style => style.fontRoles));
-  if (Object.keys(roles).length) {
-    merged.fontRoles = Object.freeze(roles);
-    merged.fontFamily = roles.latin ?? roles.eastAsian ?? roles.complexScript;
-    const resolved = theme?.fonts?.[THEME_FONT_KEYS[merged.fontFamily]];
-    if (resolved) merged.resolvedFontFamily = resolved;
-    else delete merged.resolvedFontFamily;
-  }
-  return Object.freeze(merged);
 }
 
 function parseTabStops(tabList) {
@@ -1391,7 +1414,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
   };
 }
 
-function parseChart(entries, partPath, packageModel) {
+function parseChart(entries, partPath, packageModel, theme) {
   const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const root = rootElement(document);
   const styles = packageModel ? readPptxChartStyleParts(entries, packageModel, partPath) : {};
@@ -1407,8 +1430,9 @@ function parseChart(entries, partPath, packageModel) {
     index: integer(attribute(firstChild(seriesNode, 'idx'), 'val'), index),
     order: integer(attribute(firstChild(seriesNode, 'order'), 'val'), index),
     name: chartText(firstChild(seriesNode, 'tx')),
-    categories: Object.freeze(chartValues(firstChild(seriesNode, 'cat')).map(String)),
-    values: Object.freeze(chartValues(firstChild(seriesNode, 'val')).map((value) => numericOrText(value))),
+    categories: Object.freeze(chartValues(firstChild(seriesNode,'cat') ?? firstChild(seriesNode,'xVal')).map(String)),
+    values: Object.freeze(chartValues(firstChild(seriesNode,'val') ?? firstChild(seriesNode,'yVal')).map(value=>numericOrText(value))),
+    ...(firstChild(seriesNode,'xVal') ? { xValues:Object.freeze(chartValues(firstChild(seriesNode,'xVal')).map(value=>numericOrText(value))) } : {}),
     bubbleSizes: Object.freeze(chartValues(firstChild(seriesNode, 'bubbleSize')).map((value) => numericOrText(value))),
     nameFormula: sources.name?.formula?.trim() || undefined,
     categoryFormula: sources.categories?.formula?.trim() || undefined,
@@ -1418,7 +1442,8 @@ function parseChart(entries, partPath, packageModel) {
   }));
   const series = seriesFor(chartNode);
   const plots = plotsSource.map((plot, index) => Object.freeze({
-    type: chartTypeName(plot.name.localName), axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
+    type: chartTypeName(plot.name.localName),
+    ...(attribute(firstChild(plot,'barDir'),'val') === 'bar' ? { direction:'bar' } : {}), axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
     series: index === 0 ? series : seriesFor(plot),
   }));
   const axes = readPptxChartAxes(plotArea);
@@ -1438,8 +1463,9 @@ function parseChart(entries, partPath, packageModel) {
   }
   return Object.freeze({
     chartType,
+    ...(plots[0]?.direction === 'bar' ? { direction:'bar' } : {}),
     ...(workbookAst ? { workbookAst } : {}),
-    chartAppearance: readPptxChartAppearance(root,plotArea),
+    chartAppearance: readPptxChartAppearance(root,plotArea,node => parseColorNode(node,theme)),
     ...styles,
     ...(compatibility ? { compatibility } : {}),
     ...(axes.length ? { axes } : {}),
@@ -1448,7 +1474,7 @@ function parseChart(entries, partPath, packageModel) {
     title: chartText(titleNode),
     ...(titleFormula ? { titleFormula } : {}),
     ...(workbook ? { sourceWorkbook: workbook } : {}),
-    editableData: (!workbook || !!workbookAst && !workbookAst.signed)
+    editableData: plots.length === 1 && (!workbook || !!workbookAst && !workbookAst.signed)
       && ['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d', 'radar', 'stock', 'surface', 'surface-3d', 'of-pie'].includes(chartType),
     series,
   });

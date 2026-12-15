@@ -154,6 +154,13 @@ export async function checkPptxInkDesktop(context) {
   await until(async () => await tally() === 1, 'exclude the undone mark from the retained slide');
   await hit('persist ink via the native slideshow exit', show + ' button[aria-label="关闭"]');
   await until(async () => (await nativeInk()).length === 2, 'turn the retained mark into a native InkML stroke');
+  const quick = label => '.office-quick-actions button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
+  assert.equal((await nativeStatus()).cursor, beforeShow.cursor + 1);
+  await hit('undo the whole retained ink transaction', quick('撤销'));
+  await until(async () => (await nativeInk()).length === 1, 'restore the authored ink exactly once');
+  assert.equal((await nativeStatus()).cursor, beforeShow.cursor);
+  await hit('redo retained ink', quick('重做'));
+  await until(async () => (await nativeInk()).length === 2, 'redo the same native stroke without duplicates');
   await saveDocument();
   await reopenSavedOffice(name, canvas);
   assert.equal((await nativeInk()).length, 2);

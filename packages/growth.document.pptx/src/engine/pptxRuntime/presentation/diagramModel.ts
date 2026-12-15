@@ -122,23 +122,27 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
     views.push(item.id);
     matches.set(key, views);
   }
+  const appearance = diagramAppearance(parts.data.element, drawing, layout, parts.colors?.element, parts.quickStyle?.element);
+  const id = attribute(layout,'uniqueId');
+  const supported = !!appearance.layout || id === 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1'
+    || id === 'urn:echoink:drawingml:layout/picture-caption-list/1';
   const nodes = records.filter(item => item.id).map(({ point, ...item }) => {
     const views = matches.get(item.id);
-    const editable = ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && !!views;
+    const editable = supported && ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && !!views;
     return Object.freeze({ ...item, editable, ...(editable ? { drawingIds: Object.freeze(views) } : {}) });
   });
   const connections = modelConnections(parts.data.element);
   const ordered = orderSemanticLabels(nodes, connections);
   const labels = ordered.map(item => item.text).filter(Boolean);
-  const hierarchy = drawing ? readDiagramHierarchy(parts.data.element, drawing, { width, height }) : undefined;
+  const hierarchy = supported && drawing ? readDiagramHierarchy(parts.data.element, drawing, { width, height }) : undefined;
   return Object.freeze({
     parts: Object.freeze(Object.fromEntries(Object.entries(parts).filter(([, part]) => part).map(([slot, part]) => [slot, part.partPath]))),
     nodes: Object.freeze(nodes), connections: Object.freeze(connections),
     semanticOrder: Object.freeze(ordered.map(item => item.id)),
-    canInsert: !!drawing && canInsertProcessNode(parts.data.element, drawing),
-    canDelete: !!drawing && canDeleteProcessNode(parts.data.element, drawing),
-    canSplit: !!drawing && canSplitPptxDiagram(drawing),
-    appearance: diagramAppearance(parts.data.element, drawing, layout, parts.colors?.element, parts.quickStyle?.element),
+    canInsert: supported && !!drawing && canInsertProcessNode(parts.data.element, drawing),
+    canDelete: supported && !!drawing && canDeleteProcessNode(parts.data.element, drawing),
+    canSplit: supported && !!drawing && canSplitPptxDiagram(drawing),
+    ...(supported ? { appearance } : { readOnlyReason:'unsupported-diagram-layout', appearance:Object.freeze({}) }),
     ...(hierarchy ? { hierarchy: Object.freeze(hierarchy) } : {}),
     layout: layout && Object.freeze({ name: attribute(firstChild(layout, 'title'), 'val'),
       id: attribute(layout, 'uniqueId'), tree: layoutTree(firstChild(layout, 'layoutNode')) }),

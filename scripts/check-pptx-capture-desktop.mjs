@@ -118,12 +118,34 @@ export async function checkPptxCaptureDesktop(context) {
   await hit('edit the saved capture', '.document-mode[aria-label="编辑"]');
   await hit('select the reopened native capture', image);
   await tab('图片工具');
-  await hit('recognize text from the selected native picture', ribbon + ' button[aria-label="识别图片文字"]');
+  const recognize = async () => {
+    const button = 'button[aria-label="识别图片文字"]:not(:disabled)';
+    const target = ribbon + ' ' + button;
+    await until(() => evaluate('Boolean(' + ui(target) + ')'), 'selected picture exposes native OCR');
+    const compact = await evaluate(`${ui(target)}.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`);
+    if (compact) await mouseClick(ribbon + ' .office-group-trigger[aria-label="图片"]');
+    await hit('recognize the selected native picture', compact ? '.office-group-popup ' + button : target);
+  };
+  await recognize();
   const pictureOcr = '.office-slide-ocr[open] textarea';
-  await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize text from the actual reopened native picture');
+  await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize text from the actual reopened native picture')
+    .catch(async error=>{throw new Error(await evaluate('JSON.stringify([' + ui(pictureOcr) + '?.value?.slice(0,150),document.querySelector("#notice")?.textContent])'),{cause:error})});
   await appendCorrection(pictureOcr, 'Reopened image verified');
   await shot('checklist-pptx-58-reopened-picture-ocr-correction');
+  const originalCount = (await objects()).length;
   await hit('close the editable OCR result', '.office-slide-ocr[open] button[aria-label="关闭"]');
+  assert.equal((await objects()).length, originalCount);
+  await hit('select the picture again', image);
+  await tab('图片工具');
+  await recognize();
+  await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'wait for OCR');
+  await appendCorrection(pictureOcr, 'Explicit correction');
+  await hit('confirm OCR as editable text', '.office-slide-ocr[open] button[aria-label="插入为文本框"]');
+  await until(async ()=>(await objects()).some(s=>s.type==='shape' && s.text?.includes('Explicit correction')), 'insert the confirmed corrected text');
+  assert.equal((await objects()).length, originalCount + 1);
+  assert.equal((await objects()).find(s=>s.id===picture.id).resourceId,picture.resourceId);
+  await hit('undo only the new text', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async ()=>(await objects()).length===originalCount, 'retain the picture on undo');
   if (savedChecklistSamples) copyFileSync(join(project, name), join(output, 'pptx-58-annotated-capture-desktop-reopened.pptx'));
   await toggleMax(false);
   passed('PPTX-E209', 'PPTX-E262', 'PPTX-E315', 'PPTX-E316', 'PPTX-E317', 'PPTX-E318', 'PPTX-E319',

@@ -138,7 +138,8 @@ export function mountSlideMotionPath(app: Workbench, surface: HTMLElement, targe
           readout.remove();
           if (handle.hasPointerCapture(start.pointerId)) handle.releasePointerCapture(start.pointerId);
           Object.assign(point, previous);
-          if (event && moved) {
+          // A fast release can be delivered before a coalesced pointermove.
+          if (event && (moved || Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) >= 3)) {
             const next = value(event);
             if (next.x !== point.x || next.y !== point.y) {
               Object.assign(point, next);

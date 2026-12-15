@@ -287,23 +287,39 @@ export async function checkPptxEditorControlsDesktop(context) {
   await select(1, titleId);
   await focus(shape(1, titleId));
   const base = await read();
+  const agentTitle = async () => {
+    const owner = await read();
+    const selector = { scope: 'text', page: 1, shapeId: titleId };
+    // The file browser owns a shared editor tab. Inspect the Agent projection
+    // on that tab without granting a separate tool session access to its draft.
+    const { content, document } = await host.runtime.dispatch('document.preview', { id, view: 'pptx-agent-ast', selector });
+    assert.equal(document.readSource, 'live');
+    assert.equal(document.revision, owner.revision);
+    return content.pptx.paragraphs.items[0].text;
+  };
   const compose = text => call('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
   await key('F2');
   await wait(inline, 'the title uses the real inline slide editor');
   await compose('待取消');
+  assert.equal(await agentTitle(), editedTitle);
   assert.match(await evaluate(ui(inline) + '.textContent'), /待取消/u);
   await compose('');
   await key('Escape');
   await gone(inline, 'cancel a provisional IME edit');
   await seen(page(1), editedTitle);
   assert.equal((await read()).revision, base.revision);
+  assert.equal(await agentTitle(), editedTitle);
+  assert.equal((await read()).cursor, base.cursor);
   passed('PPTX-E016');
 
   await focus(shape(1, titleId));
   await key('F2');
   await wait(inline, 'reopen the original, untouched native text');
   await call('Input.insertText', { text: ' ' });
-  await compose('复核通过');
+  for (const value of ['复', '复核', '复核通过']) {
+    await compose(value);
+    assert.equal(await agentTitle(), editedTitle);
+  }
   assert.equal((await read()).revision, base.revision);
   await call('Input.insertText', { text: '复核通过' });
   await key('Enter');
@@ -311,6 +327,7 @@ export async function checkPptxEditorControlsDesktop(context) {
   const committed = await read();
   assert.equal(committed.revision, base.revision + 1);
   assert.equal(committed.cursor, base.cursor + 1);
+  assert.equal(await agentTitle(), approvedTitle);
   passed('PPTX-E015');
 
   await showSlide(2);
