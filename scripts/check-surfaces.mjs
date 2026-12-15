@@ -156,7 +156,7 @@ try {
       : join(testSamples, 'files', name);
     copyFileSync(source, join(home, name));
   }
-  writeFileSync(join(home, 'fixture.ts'), 'export const fixture = true;\n'
+  writeFileSync(join(home, 'fixture.ts'), 'export const fixture = true;\n"ready".toUpperCase();\n'
     + '// Fixture text through the ordinary editor read endpoint.\n'.repeat(500)
     + 'export const lastLine = true;\n');
   const terminal = await runtime.dispatch('terminal.start', { session: first.id });
@@ -1539,7 +1539,7 @@ try {
   const code = fileRow('fixture.ts');
   await until(() => evaluate('Boolean(' + code + ')'), 'TypeScript file in the workspace');
   await evaluate(code + '.click()');
-  await until(() => evaluate('Boolean(document.querySelector(".monaco-editor"))'), 'Monaco code view');
+  await until(() => evaluate('Boolean(document.querySelector(".editorHost .monaco-editor"))'), 'Monaco code view');
   assert.ok(await evaluate(`(() => {
     const node = document.querySelector('.editorHost .monaco-editor');
     const editor = monaco.editor.getEditors().find(item => item.getDomNode() === node);
@@ -1549,6 +1549,26 @@ try {
       && getComputedStyle(thumb).width === '10px' && getComputedStyle(thumb).backgroundClip === 'padding-box';
   })()`), 'Monaco paints the same inset thumb while preserving its drag width');
   assert.equal(await dockId('editor'), rightDock);
+  await resize(880, 820);
+  await until(() => evaluate(`${openTextEditor}.getLayoutInfo().width < 360`), 'narrow editor Dock');
+  await evaluate(`(() => {
+    const editor = ${openTextEditor};
+    editor.focus();
+    editor.setPosition({ lineNumber: 2, column: 9 });
+    return editor.getAction('editor.action.triggerSuggest').run();
+  })()`);
+  await until(() => evaluate(`(() => {
+    const widget = document.querySelector('.suggest-widget.visible');
+    if (!widget?.querySelector('.monaco-list-row')) return false;
+    const box = widget.getBoundingClientRect();
+    const dock = document.querySelector('.editorHost').getBoundingClientRect();
+    return box.left >= 0 && box.left + 12 < dock.left && box.right <= innerWidth && box.bottom <= innerHeight
+      && widget.contains(document.elementFromPoint(box.left + 12, box.top + 12));
+  })()`), 'Monaco suggestions are visible and interactive outside the narrow editor Dock');
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', windowsVirtualKeyCode: 27 });
+  await until(() => evaluate('!document.querySelector(".suggest-widget.visible")'), 'Escape dismisses the completion list');
+  await resize(1280, 900);
+  await until(() => evaluate(`${openTextEditor}.getLayoutInfo().width > 360`), 'restore the editor width');
   const dockWidths = () => evaluate('[...document.querySelectorAll(".dock")].map(dock => Math.round(dock.getBoundingClientRect().width))');
   const initialWidths = await dockWidths();
   await evaluate('document.activeElement.blur()');

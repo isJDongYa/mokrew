@@ -772,6 +772,9 @@
 .unsupported-file { display: grid; block-size: 100%; place-content: center; justify-items: center; gap: 7px; padding: 16px; text-align: center; overflow-wrap: anywhere }
 .unsupported-file .icon { inline-size: 42px; block-size: 42px; margin-block-end: 4px; color: var(--muted); opacity: .5 }
 .editorHost, .editor-preview, .terminal-body, .document-body { min-block-size: 0; min-inline-size: 0; flex: 1 }
+.monaco-editor.editor-widgets { position: fixed; inset: 0 auto auto 0; inline-size: 0; block-size: 0; z-index: 5 }
+/* A hidden Dock keeps its editor alive until the file is closed. */
+#workbench:not(:has(.editorHost:not([hidden]))) > .editor-widgets { display: none }
 .editor-preview { overflow: auto; background: var(--canvas) }
 .editor-preview:focus-visible { outline: 0; box-shadow: inset 2px 0 var(--focus) }
 .editor-svg-preview { display: grid; min-block-size: 100%; place-items: center; padding: 18px }
