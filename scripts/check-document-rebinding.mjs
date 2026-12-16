@@ -98,7 +98,16 @@ try {
             const content=await engine.project(id,{view,selector});
             const text=content.word?.text ?? content.xlsx?.cell.value ?? content.pptx?.shapes.items[0].text ?? content.items[0].text;
             assert.equal(text,label(3));
-            record('before-activation',{candidate,text,oldGeneration:prior.generation,count});
+            const dependent=[];
+            if (format==='xlsx') {
+              for (const [cell,formula,expected] of [['B1','A1+1',text+1],['C1','B1*2',(text+1)*2]]) {
+                const result=await engine.project(id,{view,selector:{...selector,cell}});
+                assert.equal(result.xlsx.cell.formula.text,formula);
+                assert.equal(result.xlsx.cell.value,expected);
+                dependent.push({cell,formula,value:result.xlsx.cell.value});
+              }
+            }
+            record('before-activation',{candidate,text,dependent,oldGeneration:prior.generation,count});
           }
         };
         return engine;
