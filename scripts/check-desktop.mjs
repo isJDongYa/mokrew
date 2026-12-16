@@ -285,6 +285,10 @@ try {
       axisClipboard: ['./check-xlsx-selection-clipboard-desktop.mjs', 'xlsxAxisClipboardFixtures', 'checkXlsxAxisClipboard'],
       pasteSpecial: ['./check-xlsx-paste-special-desktop.mjs', 'xlsxPasteSpecialFixtures', 'checkXlsxPasteSpecial'],
       dispatchFill: ['./check-xlsx-fill-series-desktop.mjs', 'dispatchFillFixtures', 'checkDispatchFill'],
+      splitWizard: ['./check-xlsx-split-wizard-desktop.mjs','splitWizardFixtures','checkSplitWizard'],
+      editLinks: ['./check-xlsx-edit-links-desktop.mjs','editLinksFixtures','checkEditLinks'],
+      lookupEntry: ['./check-xlsx-lookup-entry-desktop.mjs','lookupEntryFixtures','checkLookupEntry'],
+      consolidateUI: ['./check-xlsx-consolidate-desktop.mjs','consolidateFixtures','checkConsolidate'],
       validAlerts: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationAlerts'],
       validConditions: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationConditions'],
       validCircles: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationCircles'],
@@ -4406,21 +4410,34 @@ try {
       await openOffice(original,'.worksheet-grid');
       await edit();
       await openTool('分列');
-      await valueOf(field('源范围'),'B5:B10');
-      await valueOf(field('目标首格'),'D5');
+      const splitInput=(name,value)=>evaluate(`(()=>{
+        const el=`+ui(field(name))+`;el.value=`+JSON.stringify(value)+`;el.dispatchEvent(new Event('input',{bubbles:true}));
+      })()`);
+      const splitPreview=async()=>{
+        await splitInput('源范围','B5:B10');
+        await click(field('下一步'));
+        await until(()=>evaluate('Boolean('+ui(inputAt('B5'))+')'),'read source');
+        if(!await evaluate(ui(field('逗号'))+'.checked'))await click(field('逗号'));
+        await click(field('下一步'));
+        await splitInput('目标首格','D5');
+      };
+      await splitPreview();
       await message('待分列行数 6');
       assert.match(await tableText(),/Dock, east/u);
       assert.match(await tableText(),/Gate "A"/u);
       assert.match(await tableText(),/line one\nline two/u);
       const revision=(await status()).revision;
-      await valueOf(field('目标首格'),'D6');
+      await splitInput('目标首格','D6');
       await message('I11');
-      assert.equal(await evaluate(ui(popup+' button[type=submit]')+'.disabled'),true);
-      await valueOf(field('源范围'),'B12');
+      await click(field('完成'));
+      await until(()=>evaluate('Boolean('+ui(popup+' [role=alertdialog]:not([hidden])')+')'),'confirm split overwrite');
+      await click(field('否'));
+      assert.equal((await status()).revision,revision);
+      await openTool('分列');
+      await splitInput('源范围','B12');
       await message('Unclosed quote');
       assert.equal((await status()).revision,revision);
-      await valueOf(field('源范围'),'B5:B10');
-      await valueOf(field('目标首格'),'D5');
+      await splitPreview();
       await message('待分列行数 6');
       await valueOf(type(2),'number');
       await until(()=>evaluate(ui(inputAt('F5'))+'?.dataset.dataSplitKind === "number"'),'preview typed number');
@@ -4430,7 +4447,9 @@ try {
       await until(()=>evaluate(ui(inputAt('I6'))+'?.dataset.dataSplitKind === "boolean"'),'preview typed boolean');
       await shot('xlsx-32-split-preview');
       await click(popup+' button[type=submit]');
-      await waitForForm();
+      await until(()=>evaluate('Boolean('+ui(popup+' [role=alertdialog]:not([hidden])')+')'),'formatted output confirmation');
+      await click(field('是'));
+      await until(()=>evaluate('!'+ui(popup)),'split wizard closes');
       await gridValue('Inbound records','D5','00017');
       await gridValue('Inbound records','E5','Dock, east');
       await gridValue('Inbound records','H8','=2+3');

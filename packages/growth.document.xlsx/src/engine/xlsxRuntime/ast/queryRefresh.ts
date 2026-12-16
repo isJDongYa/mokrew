@@ -8,7 +8,7 @@ type Query = {partPath:string; sourcePart:string; name:string; connectionId:numb
   backgroundRefresh:boolean; refreshOnLoad:boolean; fields:readonly Field[]};
 type Connection = {connectionId:number; name:string; deleted:boolean; background:boolean; refreshOnLoad:boolean;
   saveData:boolean; keepAlive:boolean};
-type External = {id:string;partPath:string;kind:string;relationshipId:string;sheetNames:readonly string[];
+type External = {id:string;pathMissing?:boolean;partPath:string;kind:string;relationshipId:string;sheetNames:readonly string[];
   extensions?: readonly import('../spreadsheet/sourceExtensionHost.js').SourceFeature[];
   cache?:{definedNames:readonly {name:string;sheetId?:number}[];values:number;unresolvedCells:number}};
 export type DataSources = {advancedData?:{queryTables?:readonly Query[]}; connections?:readonly Connection[];
@@ -34,7 +34,7 @@ export function *dataSourceMetadata(workbook:DataSources) {
   }
   for(const [index,item] of (workbook.externalReferences??[]).entries()) {
     yield {kind:'external-reference',externalReferenceId:item.id,linkIndex:index+1,partPath:item.partPath,
-      relationshipId:item.relationshipId,sourceType:item.kind,policy:'inert-no-auto-refresh',sheets:item.sheetNames.length,
+      relationshipId:item.relationshipId,sourceType:item.kind,...(item.pathMissing?{pathMissing:true}:{}),policy:'inert-no-auto-refresh',sheets:item.sheetNames.length,
       cachedValues:item.cache?.values,unresolvedCells:item.cache?.unresolvedCells,readOnly:true};
     for(const feature of item.extensions??[])yield {...feature,partPath:item.partPath,externalReferenceId:item.id,
       readOnly:true,execution:'blocked',network:false};

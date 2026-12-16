@@ -122,6 +122,74 @@ test('C-087 reject malformed input, source or target changes, grouped ranges and
   }finally{s.close()}
 });
 
+test('U-G23 multiple delimiters, Unicode separators, compact dates and a digest bound to date order',()=>{
+  const s=blank(file);
+  try{
+    const source=['0002,"A;Ω",;12;02/03/2024','0003🔹"D,T";13🔹04052023'];
+    s.apply(matrix('B3',source.map(x=>[x])));
+    const op={kind:'sheet.textToColumns',sheetId,range:'B3:B4',destination:'D3',
+      delimiters:[';',',','🔹'],qualifier:'"',collapse:true,defaultType:'auto',columns:['auto','text','auto','date'],
+      dateOrders:['YMD','YMD','YMD','DMY']};
+    const raw=preview(s,{...op,previewSource:true});
+    assert.deepEqual(raw.rows.map(x=>x.text),source);
+    const review=preview(s,op);
+    assert.equal(review.rows[0].fields[3].value.slice(0,10),'2024-03-02');
+    assert.equal(review.rows[1].fields[3].value.slice(0,10),'2023-05-04');
+    assert.equal(review.rows[1].fields[2].type,'number');
+    unchanged(s,()=>{
+      assert.throws(()=>s.apply({...op,dateOrders:['YMD','YMD','YMD','MDY'],targetDigest:review.targetDigest}),{code:'XLSX_IMPORT_CHANGED'});
+      assert.throws(()=>preview(s,{...op,delimiters:['"']}),/delimiter/u);
+      assert.throws(()=>preview(s,{...op,delimiters:['x','ab']}),/delimiter/u);
+      assert.throws(()=>preview(s,{...op,dateOrders:['MMD']}),/date order/u);
+    });
+    s.apply({...op,targetDigest:review.targetDigest});
+    inspect(s,doc=>{
+      assert.deepEqual(snapshot(doc,'DEF',3),['0002','A;Ω',12]);
+      assert.deepEqual(snapshot(doc,'DEF',4),['0003','D,T',13]);
+      assert.equal(cell(doc,'G3').formattedValue,'2024-03-02');
+      assert.equal(cell(doc,'G4').formattedValue,'2023-05-04');
+    });
+    s.undo();
+    assert.equal(value(s,'B3'),source[0]);
+    assert.equal(value(s,'D3'),null);
+  }finally{s.close()}
+});
+
+test('U-G23 smart split preserves punctuation, reversible boundaries, keyword position and type options',()=>{
+  const s=blank(file);
+  try{
+    const text='00024;"Wharf; gate";007';
+    s.apply(set('B13',text));
+    const args={kind:'sheet.textToColumns',sheetId,range:'B13',destination:'B13',
+      columns:['text','auto','auto'],smart:{mode:'automatic'}};
+    const tokens=options=>preview(s,{...args,...options}).rows[0].fields.map(f=>f.token);
+    const automatic=['00024',';"Wharf; gate','";007'];
+    assert.deepEqual(tokens({}),automatic);
+    assert.deepEqual(tokens({smart:{mode:'automatic',joined:[1]}}),['00024;"Wharf; gate','";007']);
+    assert.deepEqual(tokens({smart:{mode:'kind',kinds:['digit']}}),['00024',';"Wharf; gate";007']);
+    assert.deepEqual(tokens({smart:{mode:'keyword',keywords:[';']}}),['00024;','"Wharf;',' gate";','007']);
+    assert.deepEqual(tokens({smart:{mode:'keyword',keywords:[';'],before:true}}),['00024',';"Wharf','; gate"',';007']);
+    assert.deepEqual(tokens({smart:{mode:'keyword',keywords:[';'],keep:false}}),['00024','"Wharf',' gate"','007']);
+    const plan=preview(s,args);s.apply({...args,targetDigest:plan.targetDigest});
+    inspect(s,doc=>{
+      assert.deepEqual(snapshot(doc,'BCD',13),automatic);
+      if(doc!==s)assert.equal(doc.ast().worksheets.get(sheetId).cellPresentations.get('B13').resolvedStyle.numberFormat.code,'@');
+    });
+    assert.ok(s.undo());assert.equal(value(s,'B13'),text);
+    s.apply(set('B13','2.5-\n-14\n2026-01-07'));
+    const custom={smart:undefined,delimiters:['\n'],allowLineBreaks:true,columns:[],detectDates:true,defaultType:'auto'};
+    const values=op=>preview(s,{...args,...custom,...op}).rows[0].fields.map(f=>f.value);
+    assert.deepEqual(values({}),['2.5-',-14,46029]);
+    assert.deepEqual(values({trailingMinus:true}),[-2.5,-14,46029]);
+    assert.deepEqual(tokens({...custom,joinAfter:[1]}),['2.5-\n-14','2026-01-07']);
+    unchanged(s,()=>{
+      assert.throws(()=>tokens({smart:{mode:'keyword',keywords:['']}}),/keyword/u);
+      assert.throws(()=>tokens({smart:{mode:'kind',kinds:['other']}}),/character class/u);
+      assert.throws(()=>tokens({smart:{mode:'automatic',joined:[-1]}}),/boundaries/u);
+    });
+  }finally{s.close()}
+});
+
 test('C-087 date-system boundaries agree in preview and persisted date columns',()=>{
   for(const dateSystem of ['1900','1904']){
     const s=blank(file);

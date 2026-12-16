@@ -20,7 +20,7 @@ export function applyXlsxWorkbookResourceEdit(entries, edit) {
     if (edit.kind === 'setPivotCache' || edit.kind === 'removePivotCache')
         return editPivotCache(entries, edit);
     if (edit.kind === 'removeExternalReference')
-        return removeExternalReference(entries, edit.externalReferenceId);
+        return removeExternalReference(entries, edit);
     if (edit.kind === 'setWebPublishing')
         return setWebPublishing(entries, edit);
     return editCustomView(entries, edit);
@@ -93,12 +93,19 @@ function editPivotCache(entries, edit) {
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     return Object.freeze([context.partPath, cache.partPath, '[Content_Types].xml']);
 }
-function removeExternalReference(entries, externalReferenceId) {
+function removeExternalReference(entries, { externalReferenceId, keepValues, part }) {
     const context = workbookContext(entries);
     const reference = context.model.externalReferences.find(({ id }) => id === externalReferenceId);
     if (!reference)
         throw new Error(`XLSX external reference was not found: ${externalReferenceId}`);
     const externalReferenceIndex = context.model.externalReferences.indexOf(reference) + 1;
+    if (keepValues !== undefined && typeof keepValues !== 'boolean') throw new TypeError('Invalid keepValues option');
+    if ((keepValues || part !== undefined) && (reference.kind !== 'externalBook' || part !== reference.partPath))
+        throw new Error('The selected external workbook has changed');
+    const freeze = keepValues ? {
+        namespace: context.inspection.profile.spreadsheetml,
+        worksheets: new Set(context.model.sheets.filter(s => s.kind === 'worksheet').map(s => s.partPath)),
+    } : undefined;
     const container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'externalReferences');
     const element = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'externalReference').find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === reference.relationshipId);
     if (!container || !element)
@@ -111,7 +118,7 @@ function removeExternalReference(entries, externalReferenceId) {
     updateOoxmlRelationships(entries, context.partPath, { removeIds: [reference.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, reference.partPath);
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
-    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex);
+    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex, freeze);
     return Object.freeze([context.partPath, reference.partPath, '[Content_Types].xml']);
 }
 function setWebPublishing(entries, edit) {

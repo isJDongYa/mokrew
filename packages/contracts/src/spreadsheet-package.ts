@@ -37,6 +37,7 @@ export type WorkbookDataSourceRecord = {
   kind: 'query' | 'connection' | 'external-book' | 'external-cell' | 'dde' | 'dde-value' | 'ole-link' | 'volatile'
     | 'local-cube' | 'subtotal' | 'consolidation' | 'scenario' | 'power-query' | 'data-model' | 'xml-map' | 'xml-schema' | 'xml-binding';
   part: string; title: string; sheet?: string; reference?: string; dataType?: string; value?: string; target?: string;
+  externalReferenceId?: string; pathMissing?: boolean;
   connection?: string; credentials?: string; signOn?: string; cacheState?: 'saved' | 'unavailable'; refresh?: { onLoad: boolean; background: boolean; disabled: boolean };
   detail?: string[]; rows?: number; columns?: number; bytes?: number; xml?: string;
   valueType?: 'b' | 'n' | 'e' | 's'; dependencies?: { sheetId:string; reference:string }[];

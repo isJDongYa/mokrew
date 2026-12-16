@@ -270,13 +270,14 @@ export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
 export function applyXlsxTextToColumnsEdit(entries, edit) {
     const plan=planTextToColumns(dataToolAst(entries,edit),edit);
     checkDelimitedTarget(plan,edit,'split');
-    const {sheet,dateRanges}=plan;
+    const {sheet,dateRanges,textRanges}=plan;
     const writes=plan.rows.flatMap(row=>row.fields);
     applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
     const changed=new Set([sheet.partPath]);
-    if(dateRanges.length){
-        const [range,...additionalRanges]=dateRanges;
-        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat:'yyyy-mm-dd'}}))
+    for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']]){
+        if(!ranges.length)continue;
+        const [range,...additionalRanges]=ranges;
+        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
             changed.add(part);
     }
     if(sheet.cells.some(cell=>cell.content?.kind==='sharedString')){

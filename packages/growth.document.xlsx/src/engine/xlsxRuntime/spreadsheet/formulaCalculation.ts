@@ -380,7 +380,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace, numberFormatRanges: options.numberFormatRanges,
         signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
-        recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets,
+        recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets, linkedSource:options.linkedSource,
     };
     const localCubeSources = new Map((workbook.localCubes ?? []).flatMap(definition => {
         const source = sheets.find(({sheet}) => sheet.name === definition.sheetName);
@@ -839,6 +839,15 @@ function evaluateAstNode(ast, current, context) {
     if (ast.kind === 'array') return array(ast.rows.map((row) => row.map((value) => evaluateAst(value, current, context))));
     if (['reference', 'axisRange', 'range', 'structured', 'union', 'intersection', 'name', 'spill'].includes(ast.kind)) {
         if (ast.kind === 'name' && ast.workbook === undefined) return evaluateName(ast, current, context);
+        const source = context.linkedSource;
+        if (source && ast.kind==='reference' && ast.workbook===source.index && ast.sheet) {
+            const sheet=source.worksheets.get(ast.sheet.toLocaleLowerCase('und'));
+            if (sheet) {
+                const cell=cellAt(sheet.cells,parseXlsxCellReference(canonicalCell(ast.reference)));
+                if (!cell) return number(0);
+                if (cell.content) return contentValue(cell.content,source.sharedStrings,xlsxCalendarSystem(context.workbook));
+            }
+        }
         const areas = calculationReference(ast, current, context);
         if (typeof areas === 'string') return error(areas);
         if (!areas?.length) return error('#CALC!');

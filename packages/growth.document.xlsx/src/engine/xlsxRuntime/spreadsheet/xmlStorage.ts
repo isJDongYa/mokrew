@@ -1,8 +1,9 @@
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { validateOoxmlSchema } from '@mokrew/document/opc/ooxml/schemaValidation';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { isWpsSpreadsheet } from './wpsSpreadsheet.js';
 import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
 import { contentDrawingNamespace, drawingContentDetails } from './drawingContent.js';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -173,10 +174,14 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
       issue(path,link,'Expected datastoreItem in the workbook customXml namespace');continue;
     }
     const id=getOoxmlAttribute(props,ns,'itemID')?.trim();
-    if(!id||!/^\{[0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12}\}$/u.test(id))
+    // WPS writes lowercase GUIDs in transitional custom XML properties.
+    // Preserve their spelling, but compare identities case-insensitively.
+    const key=id?.toUpperCase();
+    if(!id||!key||!/^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$/u.test(id)
+      ||(id!==key && (profile.conformance!=='transitional'||!isWpsSpreadsheet(entries,model))))
       issue(path,link,'Missing or invalid custom XML itemID');
-    else if(ids.has(id))issue(path,link,'Duplicate custom XML itemID');
-    else {data.itemID=id;ids.add(id)}
+    else if(ids.has(key))issue(path,link,'Duplicate custom XML itemID');
+    else {data.itemID=id;ids.add(key)}
     data.schemaRefs=[];
     for(const list of childOoxmlElements(props,ns,'schemaRefs'))for(const ref of childOoxmlElements(list,ns,'schemaRef')){
       const uri=getOoxmlAttribute(ref,ns,'uri');
@@ -210,7 +215,21 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
   if(!parts.length)return;
   // Only validate standardized parts. schemaRef values are metadata, never
   // names of files to open, and generic XML may contain any vocabulary.
-  const input=new Map(parts.map(({path})=>[path,serializeXlsxXmlTree(inspectXlsxPartTree(entries,path))]));
+  const input=new Map<string,Uint8Array>();
+  const lowercaseIds=new Set(stores.items.filter(s=>s.itemID!==s.itemID?.toUpperCase()).map(s=>s.propertiesPart));
+  for(const {path} of parts){
+    let tree=inspectXlsxPartTree(entries,path);
+    if(lowercaseIds.has(path)){
+      // Project only the validated itemID onto an XSD copy. The original
+      // property part must remain unchanged in full and incremental exports.
+      tree=structuredClone(tree);
+      const ns=trans+'/customXml';
+      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem');
+      const id=item?.attributes.find(a=>a.name.namespaceUri===ns && a.name.localName==='itemID');
+      if(id)id.value=id.value.toUpperCase();
+    }
+    input.set(path,serializeXlsxXmlTree(tree));
+  }
   const result=validateOoxmlSchema(input,parts,profile.conformance);
   if(result.issues.length)throw new Error(result.issues[0]!.part+': '+result.issues[0]!.detail);
   if(result.checkedParts!==parts.length)throw new Error('Missing XSD for an XLSX shared XML part');

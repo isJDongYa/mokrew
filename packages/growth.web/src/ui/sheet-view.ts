@@ -5592,14 +5592,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       target.setRangeText(value,target.selectionStart,target.selectionEnd,'end');
       target.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:value}));
     },
-    pickLocalRange(change:(value:string)=>void) {
+    pickLocalRange(change:(value:string)=>void, includeSheet=false) {
       if (entry || wizardSheet || !current || writing) return;
       const paper=print;
       if(paper)setPrint(false);
       const initial=selectionAnchor();
       if (!initial)return;
       wizardSheet=initial.sheet;
-      pickRange=value=>{if (!value.includes('!'))change(value)};
+      pickRange=value=>{if (includeSheet || !value.includes('!'))change(value)};
       return ()=>{
         wizardSheet=undefined;
         pickRange=undefined;

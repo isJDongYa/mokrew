@@ -303,6 +303,46 @@ for(const conformance of ['strict','transitional']){
   });
 }
 
+test('C-086 WPS static output, one reference, label corner, captured local book and undo',()=>{
+  const s=blank(file),other=blank('other.xlsx');
+  try{
+    s.apply(matrix('A1',[['Station','A'],['Tide',14],['Meter',9]]));
+    other.apply(batch(matrix('A1',[['Station','A'],['Tide',11],['Meter',8]]),formula('B3','4+4')));
+    const local={sheetId,range:'A1:B3'};
+    const cmd={...consolidate,destination:'J2',link:false,useLeftColumn:true,useTopRow:true,sources:[local]};
+    const result=preview(s,cmd);
+    assert.deepEqual(result.rows.map(row=>row.fields.map(f=>f.value)),[[null,'A'],['Tide',14],['Meter',9]]);
+    s.apply(cmd);
+    inspect(s,false,saved=>{
+      const settings=model(saved).dataConsolidate;
+      assert.equal(settings.link,false);
+      assert.equal(settings.refs[0].ref,'A1:B3');
+      assert.equal(value(saved,'K3'),14);
+      assert.equal(cell(saved,'K3')?.formula,undefined);
+    });
+    s.undo();
+    assert.equal(value(s,'K3'),null);
+    const capture=other.readWorkbookView({view:'consolidateRanges',sheetId,captureRange:'A1:B3'});
+    assert.equal(capture.values[5].value,8);
+    const snapshot={...capture,book:'Other.xlsx'};
+    const cross={...cmd,sources:[local,{...local,snapshot}]};
+    unchanged(s,()=>{
+      assert.throws(()=>s.apply({...cross,link:true}),/cannot supply live references/u);
+      assert.throws(()=>s.apply({...cmd,sources:[{...local,snapshot:{...snapshot,values:[]}}]}),/snapshot/u);
+      assert.throws(()=>s.apply({...cmd,sources:[{...local,snapshot:{...snapshot,values:snapshot.values.map(()=>({kind:'formula'}))}}]}),/snapshot/u);
+    });
+    const captured=preview(s,cross);
+    assert.deepEqual(captured.rows.map(row=>row.fields.map(f=>f.value)),[[null,'A'],['Tide',25],['Meter',17]]);
+    s.apply(cross);
+    s.apply(set('B2',90));other.apply(set('B2',500));
+    inspect(s,false,saved=>{
+      assert.deepEqual(list(saved,'J2','K2','K3','K4'),[null,'A',25,17]);
+      assert.equal(model(saved).dataConsolidate,undefined);
+      assert.equal(cell(saved,'K4')?.formula,undefined);
+    });
+  }finally{s.close();other.close()}
+});
+
 test('C-086 native and saved sources follow inserted rows, columns and complete removal of an input',()=>{
   const s=blank(file,{preview:false});
   try{
@@ -429,13 +469,26 @@ if(process.env.XLSX_TEST_CHROME)test('C-085, C-086 browser previews, hidden rows
       check(command.kind==='sheet.categorizedSubtotal'&&command.destination==='F10'&&command.operation==='COUNTA'
         &&command.columns.join(',')==='2,3'&&command.excludeHidden&&command.allowOverwrite&&location==='F10','subtotal submit');
       open('consolidate');await tick();
+      const reference=field('引用位置'),refs=field('所有引用位置'),add=field('添加(A)'),remove=field('删除(D)');
+      check(field('函数').value==='SUM'&&!refs.length&&add.disabled&&remove.disabled,'initial references');
+      check(dialog.scrollWidth<=dialog.clientWidth+1,'consolidate dialog overflows');
+      const include=async value=>{
+        reference.value=value;
+        reference.dispatchEvent(new Event('input',{bubbles:true}));
+        add.click();await tick();
+      };
+      await include('a1:d4');
+      check(refs.length===1&&refs.value==='One!$A$1:$D$4','first reference');
       confirm().click();check(submit().disabled,'blocked destination');
       await change('目标首格','K2');
-      await change('来源范围 1','a1:d4');await change('来源范围 2','c3:e5');
-      field('使用首行标签').click();await tick();field('使用首列标签').click();await tick();
+      await include('Two!c3:e5');
+      check(refs.length===2&&!remove.disabled,'second reference');
+      remove.click();await tick();check(refs.length===1&&remove.disabled,'remove source');
+      await include("'Two'!$C$3:$E$5");
+      field('首行(T)').click();await tick();field('最左列(L)').click();await tick();
       check(last.useTopRow&&last.useLeftColumn&&submit().disabled&&!confirm().checked,'labels');
       confirm().click();submit().click();await tick();
-      check(command.kind==='sheet.consolidateRanges'&&command.sources[1].sheetId===sheets[1].id
+      check(command.kind==='sheet.consolidateRanges'&&!command.link&&command.sources[1].sheetId===sheets[1].id
         &&command.sources.map(item=>item.range).join(',')==='A1:D4,C3:E5'&&command.allowOverwrite&&location==='K2','consolidate submit');
       document.body.innerText='UI_OK';
     }catch(error){document.body.innerText='UI_ERROR '+error.stack}

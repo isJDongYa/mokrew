@@ -3,6 +3,7 @@ import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxml
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseXlsxFormula, serializeXlsxFormula, visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { missingWorkbookPath } from './externalLinkExtensions.js';
 import { parseXlsxScenarios } from './worksheetReview.js';
 
 type Entries = ReadonlyMap<string, Uint8Array>;
@@ -149,6 +150,9 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     }
   }
 
+  // Formula indices follow workbook declaration order, not relationship order.
+  const referenceIds = kids(child(root(layout.workbook),'externalReferences'),'externalReference')
+    .map(entry=>attr(entry,'id',profile.relationshipAttributes));
   function bookLink(link: Relationship, owner: XmlElement) {
     const part = link.resolved;
     const resourceLinks = bySource.get(part) ?? [];
@@ -160,13 +164,18 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     const ole = child(owner,'oleLink');
     if (book) {
       const destination = target(book);
-      const title = externalBookName(destination,link.id);
+      const missing = resourceLinks.find(rel=>rel.id===attr(book,'id',profile.relationshipAttributes) &&
+        rel.mode==='External' && rel.type===missingWorkbookPath);
+      const title = externalBookName(destination ?? missing?.target,link.id);
+      const index = referenceIds.indexOf(link.id);
       const names = kids(child(book,'sheetNames'),'sheetName').map(sheet => attr(sheet,'val') ?? '');
       const namesAndRanges = kids(child(book,'definedNames'),'definedName').map(item =>
         [attr(item,'name'), attr(item,'refersTo'), names[optionalNumber(attr(item,'sheetId')) ?? -1]].filter(Boolean).join(' · '));
       const sheets = kids(child(book,'sheetDataSet'),'sheetData');
       const available = sheets.some(sheet => kids(sheet,'row').some(row => kids(row,'cell').some(cell => child(cell,'v'))));
-      rows.push({ kind:'external-book',part,title,target:destination,detail:[...names,...namesAndRanges],
+      rows.push({ kind:'external-book',part,title,target:destination,
+        ...(index<0?{}:{externalReferenceId:'workbook:external-reference:'+index}),
+        ...(missing?{pathMissing:true}:{}),detail:[...names,...namesAndRanges],
         cacheState:available ? 'saved' : 'unavailable' });
       for (const sheet of sheets) {
         const id = attr(sheet,'sheetId');

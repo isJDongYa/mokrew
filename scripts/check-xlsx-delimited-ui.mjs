@@ -105,9 +105,10 @@ try {
     const ready=()=>until(()=>!by('导入').disabled);
     const reviewed=()=>until(()=>!confirm().closest('label').hidden);
     const submit=async()=>{await ready();by('导入').click();await until(()=>!dialog.open)};
-    const showSplit=()=>{
+    const fits=()=>dialog.scrollWidth<=dialog.clientWidth+1;
+    const showSplit=(mode='split',source='A1:A2')=>{
       const app={language:'zh',tr:k=>k,popups:{open:(_,el)=>{dialog=el;document.body.append(el)},close:()=>dialog.remove()}};
-      split.openSheetDataTool(app,document.body,'split',locationId,'A1:A2',request,dispatch,()=>{},()=>{});
+      split.openSheetDataTool(app,document.body,mode,locationId,source,request,dispatch,()=>{},()=>{});
     };
   `);
   const run=source=>evaluate('(async()=>{'+source+'})()');
@@ -155,22 +156,107 @@ try {
     });
     set('A1','001,"one,two",2024/2/29');set('A2','002,"a""b",2025-01-09');set('B2','protected by review');
     await run(`
-      showSplit();title('下一步').click();title('下一步').click();
+      showSplit();await until(()=>dialog.querySelector('td'));
+      if(!fits()||dialog.dataset.splitStep!=='1')throw Error('split step one');
+      title('下一步').click();
+      await until(()=>dialog.querySelector('[data-data-split-cell="A1"]'));
+      if(!by('Tab键').checked)throw Error('default Tab separator');
+      by('逗号').click();
+      await until(()=>dialog.querySelector('[data-data-split-cell="C1"]'));
+      if(!fits()||!by('逗号').checked)throw Error('split separator preview');
+      title('下一步').click();
       await until(()=>dialog.querySelector('[data-data-split-type="2"]')&&!dialog.querySelector('[data-data-split-type="2"]').disabled);
+      if(!fits())throw Error('split format overflow');
       change('目标列 3','date');
       await until(()=>dialog.querySelector('[data-data-split-cell="C1"]')?.textContent==='2024-02-29');
     `);
-    assert.equal(await run('return dialog.querySelector("[type=submit]").disabled'),true);
     await run(`
-      const check=[...dialog.querySelectorAll('label')].find(el=>el.textContent==='覆盖目标中的已有值').querySelector('input');
-      check.click();change('目标首格','K10');await until(()=>!dialog.querySelector('[type=submit]').disabled);
-      if(check.checked)throw Error('reused confirmation');
-      dialog.querySelector('[type=submit]').click();await until(()=>!dialog.isConnected);
+      title('完成').click();await until(()=>!dialog.querySelector('[role=alertdialog]').hidden);
+      title('否').click();await until(()=>!dialog.isConnected);
+    `);
+    assert.equal(raw(session,'B2').value,'protected by review');
+    await run(`
+      showSplit();title('下一步').click();await until(()=>dialog.querySelector('[data-data-split-cell="A1"]'));
+      by('逗号').click();title('下一步').click();change('目标首格','K10');
+      await until(()=>dialog.querySelector('[data-data-split-cell="M10"]'));
+      change('目标列 3','date');
+      await until(()=>dialog.querySelector('[data-data-split-cell="M10"]')?.textContent==='2024-02-29');
+      if(!dialog.querySelector('[role=alertdialog]').hidden)throw Error('reused confirmation');
+      title('完成').click();await until(()=>!dialog.isConnected);
     `);
     checked(session,s=>{
       assert.equal(raw(s,'B2').value,'protected by review');
       assert.equal(raw(s,'K10').value,'001');assert.equal(raw(s,'L10').value,'one,two');
       assert.equal(raw(s,'L11').value,'a"b');assert.equal(raw(s,'M10').formattedValue,'2024-02-29');
+    });
+    set('A1','QZ123ABC');set('A2','AZ432XYZ');
+    await run(`
+      showSplit();by('固定宽度').click();title('下一步').click();
+      await until(()=>dialog.querySelector('[data-tick="5"]'));
+      if(!fits())throw Error('fixed width overflow');
+      const clickAt=n=>{
+        const left=dialog.querySelector('.sheet-split-grid').getBoundingClientRect().left;
+        dialog.querySelector('[data-tick="'+n+'"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,clientX:left+n*15}));
+      };
+      clickAt(5);clickAt(2);
+      if(by('断点位置').value!=='2,5')throw Error('unsorted ruler');
+      title('下一步').click();change('目标首格','P9');
+      await until(()=>dialog.querySelector('[data-data-split-cell="R9"]')?.textContent==='ABC');
+      title('上一步').click();await until(()=>dialog.querySelector('[data-split-break="5"]'));
+      if(by('断点位置').value!=='2,5')throw Error('lost breaks on back');
+      dialog.querySelector('[data-split-break="2"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+      if(by('断点位置').value!=='5')throw Error('remove break');
+      title('取消').click();
+    `);
+    assert.equal(raw(session,'P9')?.value??null,null);
+    set('A1','A|West|02/03/2024');set('A2','B|South|15/04/2024');
+    await run(`
+      showSplit('smartSplit');
+      await until(()=>dialog.querySelector('[data-data-split-cell="B1"]')?.textContent==='West');
+      if(by('自动分列').getAttribute('aria-pressed')!=='true')throw Error('smart detection');
+      title('下一步').click();change('目标首格','P9');
+      await until(()=>dialog.querySelector('[data-data-split-cell="R9"]'));
+      dialog.querySelector('[data-data-split-cell="R9"]').click();
+      by('日期').click();change('日期顺序','DMY');
+      await until(()=>dialog.querySelector('[data-data-split-cell="R10"]')?.textContent==='2024-04-15');
+      title('完成').click();await until(()=>!dialog.isConnected);
+    `);
+    checked(session,s=>{
+      assert.equal(raw(s,'P9').value,'A');assert.equal(raw(s,'Q10').value,'South');
+      assert.equal(raw(s,'R9').formattedValue,'2024-03-02');
+      assert.equal(raw(s,'R10').formattedValue,'2024-04-15');
+    });
+    session.close();
+    session=blank(name);
+    set('A1','00024;"Wharf; gate";007');
+    await run(`
+      showSplit('smartSplit','A1');
+      const cell=ref=>dialog.querySelector('[data-data-split-cell="'+ref+'"]');
+      const waitReady=()=>until(()=>!by('完成').disabled);
+      await waitReady();if(!fits()||cell('B1')?.textContent!==';"Wharf; gate')throw Error('automatic classes');
+      by('分列线 1').click();await waitReady();
+      if(by('分列线 1').getAttribute('aria-pressed')!=='false')throw Error('join');
+      by('分列线 1').click();await waitReady();
+      by('自定义分列').click();by('数字').click();await waitReady();
+      if(!fits()||cell('B1')?.textContent!==';"Wharf; gate";007')throw Error('digits');
+      by('分隔符号').click();change('输入分隔符号',';');await waitReady();
+      if(!fits()||cell('B1')?.textContent!=='Wharf; gate')throw Error('custom qualifier');
+      by('按关键字').click();change('关键字 1',';');await waitReady();
+      if(!fits()||cell('A1')?.textContent!=='00024;')throw Error('keep');
+      by('关键字前').click();await waitReady();
+      if(cell('B1')?.textContent!==';"Wharf')throw Error('keyword before');
+      by('保留分列关键字').click();await waitReady();
+      if(cell('B1')?.textContent!=='"Wharf')throw Error('drop keyword');
+      by('固定宽度').click();change('输入创建分列线位置','5');by('创建').click();await waitReady();
+      if(!fits()||!dialog.querySelector('[data-split-break="5"]'))throw Error('custom break');
+      by('自动分列').click();await waitReady();by('下一步').click();await waitReady();
+      if(!fits()||!by('文本').checked||cell('C1')?.textContent!=='";007')throw Error('result formats');
+      by('完成').click();await until(()=>!dialog.isConnected);
+    `);
+    checked(session,s=>{
+      assert.equal(raw(s,'A1').value,'00024');
+      assert.equal(raw(s,'B1').value,';"Wharf; gate');
+      assert.equal(raw(s,'C1').value,'";007');
     });
     session.close();
   }

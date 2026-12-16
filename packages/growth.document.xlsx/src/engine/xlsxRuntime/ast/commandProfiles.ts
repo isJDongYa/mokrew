@@ -164,7 +164,7 @@ const declarations:Readonly<Record<string,readonly [string,...string[]]>>={
   'workbook.recalculate': ['domain','default','formulaViewport=object'],
   'workbook.refreshLinkedWorkbook': ['source','base64=string,part=string,path=string'],
   'workbook.removeConnection': ['source','connectionId=number'],
-  'workbook.removeExternalReference': ['source','externalReferenceId=string'],
+  'workbook.removeExternalReference': ['source','externalReferenceId=string','externalReferenceId=string,keepValues=true,part=string'],
   'workbook.removePivotCache': ['source','cacheId=number'],
   'workbook.renameDefinedName': ['source','name=string,newName=string','name=string,newName=string,scopeSheetId=string'],
   'workbook.renameSheet': ['domain,source','name=string,sheetId=string'],

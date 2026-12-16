@@ -3,7 +3,7 @@
 import { readTextSettings } from './textConnection.js';
 import { parseVolatileDependencies } from './volatileDependencies.js';
 import { sheetAddress, sheetLimits } from '@mokrew/document/sheet-layout';
-import { readExternalLinkExtensions } from './externalLinkExtensions.js';
+import { missingWorkbookPath, readExternalLinkExtensions } from './externalLinkExtensions.js';
 import { parseXlsxWebPublishItems } from './webPublish.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -66,11 +66,12 @@ function parseExternalReference(entries, inspection, packageModel, relationships
         .map(sheet => getOoxmlAttribute(sheet, undefined, 'val') ?? '');
     const externalRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath)?.relationships ?? [];
     const pathType = inspection.profile.documentRelationships + '/externalLinkPath';
-    const externalPaths = externalRelationships.filter(({ type }) => type === pathType);
+    const externalPaths = externalRelationships.filter(({ type }) => type === pathType || type === missingWorkbookPath);
     let externalPath;
     if (externalBook || kind === 'oleLink') {
         const id = requiredRelationshipId(source, inspection, kind);
-        externalPath = requiredRelationship(externalPaths, id, pathType, partPath);
+        const missing = externalBook && externalPaths.some(path => path.id === id && path.type === missingWorkbookPath);
+        externalPath = requiredRelationship(externalPaths, id, missing ? missingWorkbookPath : pathType, partPath);
         if (externalPath.targetMode !== 'External' || !externalPath.target)
             throw new Error(`XLSX external link path must be external: ${partPath}#${id}`);
     }
@@ -94,7 +95,9 @@ function parseExternalReference(entries, inspection, packageModel, relationships
         relationshipId,
         partPath,
         kind,
-        ...(externalPath ? { externalTarget: externalPath.target, pathRelationshipId: externalPath.id } : {}),
+        ...(externalPath?.type === missingWorkbookPath
+            ? { pathMissing: true, pathRelationshipId: externalPath.id }
+            : externalPath ? { externalTarget: externalPath.target, pathRelationshipId: externalPath.id } : {}),
         ...(cache ? { cache } : {}),
         ...(extensions.length ? { extensions:Object.freeze(extensions) } : {}),
         sheetNames: Object.freeze(sheetNames),

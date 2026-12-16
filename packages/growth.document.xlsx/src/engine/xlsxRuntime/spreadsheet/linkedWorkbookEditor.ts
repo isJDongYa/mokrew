@@ -11,6 +11,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { inspectXlsxPackage } from './package.js';
+import { missingWorkbookPath } from './externalLinkExtensions.js';
 import { applyXlsxUpdateTableEdit } from './tableEditor.js';
 
 type EntryMap = Map<string, Uint8Array>;
@@ -181,8 +182,10 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const book = first(root,ns,'externalBook');
   const id = attr(book,'id',profile.relationshipAttributes);
   const type = profile.documentRelationships+'/externalLinkPath';
-  const relationship = links(pkg.relationshipSets,part).find(item=>item.id===id&&item.type===type&&item.targetMode==='External');
+  const relationship = links(pkg.relationshipSets,part).find(item=>item.id===id&&(item.type===type||item.type===missingWorkbookPath)&&item.targetMode==='External');
   if (!book||!relationship) throw new Error('This link does not point to an external workbook');
+  if (relationship.type===missingWorkbookPath && command.kind!=='workbook.replaceLinkedWorkbook')
+    throw new Error('Missing link source. Select a replacement workbook first.');
   const upstream = accessibleWorkbook(command,destinationPath);
   const model = parseXlsxWorkbookModel(upstream.entries);
   const labels = children(first(book,ns,'sheetNames'),ns,'sheetName').map(item=>normalized(attr(item,'val')??''));
@@ -208,6 +211,10 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   const rendered:SourceWorkbook={worksheets,definedNames:model.definedNames,
     sharedStrings:parseXlsxSharedStringTable(upstream.entries)?.items ?? []};
   if (refreshWorkbookCache(book,rendered,profile.conformance==='strict')) writeXlsxPartTree(entries, part, document);
+  // This source is available only during the explicit, user-selected refresh.
+  // Do not attach the upstream book or paths to the saved formula environment.
+  return {index:String(workbook.workbook.externalReferences.findIndex(item=>item.partPath===part)+1),
+    worksheets,sharedStrings:rendered.sharedStrings};
 }
 
 export function editLinkedQueryRange(entries: EntryMap, workbook: CurrentWorkbook, command: Record<string,unknown>) {

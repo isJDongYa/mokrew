@@ -198,7 +198,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   const results = [];
   // A rectangle contains unique addresses. Validate every cell against the
   // same input snapshot, then merge it once instead of copying the grid N times.
-  const batch = (command.kind === 'sheet.setRange' || command.kind === 'sheet.textToColumns' || report?.levels || report?.dataConsolidate) && !ast.metadataCatalog;
+  const batch = (command.kind === 'sheet.setRange' || command.kind === 'sheet.textToColumns' || report?.levels || command.kind==='sheet.consolidateRanges') && !ast.metadataCatalog;
   for (const mutation of mutations) {
     const result = planCellMutation(next, mutation);
     if (!result.changed) continue;
@@ -208,12 +208,14 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   if (batch && results.length) next = commitCellMutations(next,results);
   const structure = report && (report.levels || report.dataConsolidate) && stageAnalysisStructure(next,report);
   if (structure) next=structure.ast;
-  const dateFormats = [];
-  for (const range of report?.dateRanges ?? []) {
-    const edit=applyNumberFormatMutation(next,{sheetId:report.sheet.id,range,style:{numberFormat:'yyyy-mm-dd'}});
-    if(edit?.changed){next=edit.ast;dateFormats.push(edit)}
+  const numberFormats = [];
+  for (const [ranges,numberFormat] of [[report?.dateRanges,'yyyy-mm-dd'],[report?.textRanges,'@']]) {
+    for(const range of ranges ?? []){
+      const edit=applyNumberFormatMutation(next,{sheetId:report.sheet.id,range,style:{numberFormat}});
+      if(edit?.changed){next=edit.ast;numberFormats.push(edit)}
+    }
   }
-  if (results.length === 0 && !structure && !dateFormats.length) return noChange(ast);
+  if (results.length === 0 && !structure && !numberFormats.length) return noChange(ast);
   if (!report?.dateRanges && next.workbook.conformance !== 'strict') for (const plan of results) {
     if (plan.content.kind !== 'date') continue;
     const {sheetId,address,reference} = plan;
@@ -227,7 +229,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     const edit = applyNumberFormatMutation(next, {sheetId,range:address,style:{numberFormat}});
     if (edit?.changed) {
       next = edit.ast;
-      dateFormats.push(edit);
+      numberFormats.push(edit);
     }
   }
   if (report && (!next.metadataCatalog || structure?.dataConsolidate)) {
@@ -286,9 +288,9 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       sheet,cell,clear:materializeKind==='sheet.setCell' && value===null && formula===undefined,
     })),
     validateMaterialization: true,
-    changedNodeIds: Object.freeze([...new Set([...(structure?.nodeIds ?? []), ...dateFormats.flatMap(edit=>edit.changedNodeIds), ...(append?.changedNodeIds ?? []), ...(visibility?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
-    structuralChanges: Object.freeze([...(structure?.changes ?? []), ...dateFormats.flatMap(edit=>edit.structuralChanges), ...(append?.changes ?? []), ...(visibility?.structuralChanges ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),
-    inverse: Object.freeze(dateFormats.length || append || pivot || visibility?.changed || structure ? {kind:'xlsx.internal.restore',commandKind:command.kind} : {
+    changedNodeIds: Object.freeze([...new Set([...(structure?.nodeIds ?? []), ...numberFormats.flatMap(edit=>edit.changedNodeIds), ...(append?.changedNodeIds ?? []), ...(visibility?.changedNodeIds ?? []), ...(pivot ? [pivot.table.id] : []), ...results.flatMap(({ changedNodeIds }) => changedNodeIds)])]),
+    structuralChanges: Object.freeze([...(structure?.changes ?? []), ...numberFormats.flatMap(edit=>edit.structuralChanges), ...(append?.changes ?? []), ...(visibility?.structuralChanges ?? []), ...(pivot ? [{kind:'insert',nodeId:pivot.table.id,after:pivot.table}] : []), ...results.flatMap(({ structuralChanges }) => structuralChanges)]),
+    inverse: Object.freeze(numberFormats.length || append || pivot || visibility?.changed || structure ? {kind:'xlsx.internal.restore',commandKind:command.kind} : {
       kind: 'document.batch',
       commands: Object.freeze(results.map(({ inverse }) => inverse).reverse()),
     }),

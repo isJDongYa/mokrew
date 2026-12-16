@@ -1,4 +1,5 @@
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { isWpsSpreadsheet } from './wpsSpreadsheet.js';
 import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -211,7 +212,28 @@ function tableFormulas(table: Element): Element[] {
 // The legacy XSD lacks the 2026 CT_TableFormula xml:space attribute. Validate
 // it separately and omit only that attribute from a disposable schema copy.
 // WPS also sometimes omits mc:Ignorable on its boolean autoFilter flag.
-function schemaInput(entries: Entries, {role,path,element}: Binding): Uint8Array {
+// Some WPS saves use an empty, connection-only FileBinding. The normal
+// binding checks above still require an active connection and a known map.
+// Supply that map's own schema to the legacy XSD validator on a copy only.
+// Never invent a payload for an unbound map or change the authored part.
+function connectionOnlyMap(entries: Entries, path:string, graph: Graph) {
+  if(!isWpsSpreadsheet(entries,graph))return entries.get(path)!;
+  const tree=structuredClone(inspectXlsxPartTree(entries,path));
+  const info=tree.children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
+  if(!info || info.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml)return entries.get(path)!;
+  let projected=false;
+  for(const map of children(info,'Map')){
+    const binding=child(map,'DataBinding');
+    if(!binding || binding.children.length || attr(binding,'FileBinding')!=='true' ||
+      attr(binding,'DataBindingLoadMode')!=='1'||!attr(binding,'ConnectionID')||binding.attributes.length!==3)continue;
+    const schema=children(info,'Schema').find(s=>attr(s,'ID')===attr(map,'SchemaID'));
+    const payload=schema?.children.find(node=>node.kind==='element' && node.name.namespaceUri==='http://www.w3.org/2001/XMLSchema' && node.name.localName==='schema');
+    if(payload){binding.children.push(structuredClone(payload));projected=true}
+  }
+  return projected?serializeXlsxXmlTree(tree):entries.get(path)!;
+}
+function schemaInput(entries: Entries, {role,path,element}: Binding, graph:Graph): Uint8Array {
+  if(role==='xmlMaps')return connectionOnlyMap(entries,path,graph);
   if (role!=='table') return entries.get(path)!;
   const ns = 'http://www.wps.cn/officeDocument/2017/etCustomData';
   const name = 'filterBottomFollowUsedRange';
@@ -289,7 +311,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
       }
     }
     if (roots.has(role) || role==='table') {
-      input.set(path,schemaInput(entries,part));
+      input.set(path,schemaInput(entries,part,graph));
       validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes,path)});
     }
   }

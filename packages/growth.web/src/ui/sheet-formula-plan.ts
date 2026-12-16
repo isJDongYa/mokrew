@@ -32,11 +32,11 @@ const asCell=(c:Fields):Cell=>{
 };
 
 // This AST view limits each reply to 500 cells. Read it in strips so a request never silently truncates.
-async function grid(read:Read,sheet:string,range:string,t:Label):Promise<Grid> {
+export async function readFormulaGrid(read:Read,sheet:string,range:string,t:Label,limit=50000):Promise<Grid> {
   const area=sheetRange(range);
   if(!area||area.sheet)throw new Error(t('请选择当前表内的一处数据区域','Select a contiguous range on this sheet'));
   const {start,end}=area,width=end.column-start.column+1,height=end.row-start.row+1;
-  if(width*height>50000)throw new Error(t('请分次处理，每次最多 50000 格','Process at most 50,000 cells at a time'));
+  if(width*height>limit)throw new Error(t('请分次处理，每次最多 '+limit+' 格','Process at most '+limit.toLocaleString('en-US')+' cells at a time.'));
   const rows:Cell[][]=Array.from({length:height},()=>[]);
   let dateSystem:System='1900';
   const step=Math.max(1,Math.floor(500/width));
@@ -127,7 +127,7 @@ export async function lookupHeaders(read:Read,sheet:string,ranges:string[],t:Lab
     if(!bounds||bounds.sheet||bounds.start.column===bounds.end.column||bounds.start.row===bounds.end.row)
       throw new Error(t('请选择至少两行两列、包含标题的数据区域','Select at least two rows and two columns including headers'));
     const {row,column}=bounds.start;
-    const headers=await grid(read,sheet,reference(row,column)+':'+reference(row,bounds.end.column),t);
+    const headers=await readFormulaGrid(read,sheet,reference(row,column)+':'+reference(row,bounds.end.column),t);
     return headers.rows[0]!.map((cell,i)=>({column:sheetColumn(column+i),name:text(cell.value)}));
   }));
 }
@@ -165,7 +165,7 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
   const {kind,range,mode,option}=request;
   const cache=new Map<string,Grid>();
   async function source(range:string) {
-    const data=cache.get(range)??await grid(read,sheet,range,t);
+    const data=cache.get(range)??await readFormulaGrid(read,sheet,range,t);
     cache.set(range,data);
     return data;
   }
@@ -273,6 +273,6 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
     });
   }
   if(commands.length>1000)throw new Error(t('单次操作最多可写入 1000 条公式','Write up to 1,000 formulas at a time'));
-  const occupied=inserted||overwrite?0:(await grid(read,sheet,startCell+':'+reference(end.row,end.column),t)).rows.flat().filter(nonempty).length;
+  const occupied=inserted||overwrite?0:(await readFormulaGrid(read,sheet,startCell+':'+reference(end.row,end.column),t)).rows.flat().filter(nonempty).length;
   return {commands,preview,warnings,written:width*height,occupied};
 }

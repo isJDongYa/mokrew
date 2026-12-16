@@ -1,3 +1,4 @@
+import {openEditLinks} from './sheet-edit-links.js';
 import {bookOutputMenu} from './sheet-book-output.js';
 import type {PathListing} from '@mokrew/contracts/paths';
 import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-package';
@@ -14,7 +15,7 @@ type Scalar=string|number|boolean|null;
 type Matrix=Scalar[][];
 type Source={id:string;revision:number;name:string;sheets:Fields[]};
 export type DataContext={counts:()=>Fields;scope:{workspace?:string;id:string};file:(path:string,extensions:readonly string[])=>Promise<OfficeFile>;
-  current:()=>{id:string;revision:number;name:string;shared?:boolean}|undefined;locate:(sheet:string,ref:string)=>void;
+  current:()=>{id:string;revision:number;name:string;path?:string;shared?:boolean}|undefined;locate:(sheet:string,ref:string)=>void;
   authorized:Map<string,string>};
 type State={id:string;revision:number;name:string};
 const pathName=(path:string)=>path.split(/[\\/]/u).at(-1)??path;
@@ -175,7 +176,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     ]);return menu;
   };
 
-  async function sources(anchor:HTMLElement,mode:'all'|'links'|'connection'|'query'|'refresh'){
+  async function sourceRecords(){
     const found:WorkbookDataSourceRecord[]=[];
     for(let offset=0;;){
       const result=(await read(scope.id,{view:'workbook-package',section:'data-sources',offset,query:''})).content;
@@ -184,6 +185,22 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       offset+=list.length;
       if(!list.length||offset>=Number(result.total??offset))break;
     }
+    return found;
+  }
+  const editLinks=()=>tools.action(['编辑链接','Edit links'],'link',()=>app.act(async()=>{
+    const state=current();
+    const rows=async()=>{
+      const version=current();
+      const result=(await sourceRecords()).filter(r=>r.kind==='external-book');
+      guard(version);
+      return result;
+    };
+    const initial=await rows();
+    guard(state);
+    openEditLinks(tools,context,initial,rows,tableExt,async query=>(await read(scope.id,{view:'search',queryMode:'formula',query})).content);
+  }),{disabled:!context.counts().links});
+  async function sources(anchor:HTMLElement,mode:'all'|'connection'|'query'|'refresh'){
+    const found=await sourceRecords();
     const links=found.filter(x=>x.kind==='external-book'),queries=found.filter(x=>x.kind==='query');
     async function refresh(){
       const report:string[]=[];
@@ -209,7 +226,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
         report.push(r.title+' · '+t('仅保留连接，没有本地结果范围','Connection retained, no local output range'));
       return report;
     }
-    const label=mode==='links'?t('编辑链接','Edit links'):mode==='query'?t('数据区域属性','Data range properties'):
+    const label=mode==='query'?t('数据区域属性','Data range properties'):
       mode==='refresh'?t('全部刷新','Refresh all'):t('工作簿连接','Workbook connections');
     const p=localPanel(tools,anchor,label,t('关闭','Close'),async()=>p.close());
     const info=(s:string)=>element('div','muted',s);
@@ -237,7 +254,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
         if(anchor.isConnected)await sources(anchor,mode);
       });
     };
-    const include=found.filter(r=>mode==='links'?links.includes(r):mode==='query'?queries.includes(r):true);
+    const include=mode==='query'?queries:found;
     for(const row of include){
       const block=element('section','sheet-local-source');
       block.dataset.sourceType=row.kind;
@@ -285,10 +302,10 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
   const sourceTools=()=>[
     getData(),
     ...([['connection','连接属性','Connection properties','database'],['query','数据区域属性','Data range properties','table-properties'],
-      ['links','编辑链接','Edit links','link'],['refresh','全部刷新','Refresh all','refresh-cw']] as const).map(([mode,zh,en,glyph])=>
+      ['refresh','全部刷新','Refresh all','refresh-cw']] as const).map(([mode,zh,en,glyph])=>
         tools.action([zh,en],glyph,anchor=>app.act(()=>sources(anchor,mode)),{
           disabled:mode==='query'?!context.counts().queries:mode==='connection'?!(context.counts().connections||context.counts().links):
-            mode==='links'?!context.counts().links:!Object.values(context.counts()).some(Boolean)})),
+            !Object.values(context.counts()).some(Boolean)})),
   ];
 
   const split=()=>tools.action(['按工作表拆分','Split by worksheet'],'files',anchor=>{
@@ -400,5 +417,5 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       };
     },
   });
-  return {sourceTools,split,merge,outputs};
+  return {sourceTools,editLinks,split,merge,outputs};
 }

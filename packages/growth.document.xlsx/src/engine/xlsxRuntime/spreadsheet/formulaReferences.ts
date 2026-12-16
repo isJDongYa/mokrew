@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaReferences.mjs
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { formatXlsxCellReference, parseXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { transformXlsxGridCoordinate, transformXlsxGridInterval, validateXlsxGridMutation } from './referenceTransform.js';
@@ -480,7 +481,41 @@ export function rewriteXlsxSheetReferences(entries, oldName, newName, partPaths,
     }
     return Object.freeze(changedParts);
 }
-export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedIndex) {
+// Break Link materializes only the selected book's ordinary cell formulas.
+// Keep the typed cache and style in place. Never fabricate a value for an
+// absent cache or detach only one member of a shared/array formula.
+function freezeLinkedCells(document, ns, removedIndex) {
+    const worksheet = firstOoxmlElement(document, ns, 'worksheet');
+    const data = worksheet && firstOoxmlElement(worksheet, ns, 'sheetData');
+    if (!data) return false;
+    let changed = false;
+    const protection = firstOoxmlElement(worksheet, ns, 'sheetProtection');
+    for (const row of childOoxmlElements(data, ns, 'row')) {
+        for (const cell of childOoxmlElements(row, ns, 'c')) {
+            const formula = firstOoxmlElement(cell, ns, 'f');
+            if (!formula) continue;
+            let linked = false;
+            rewriteFormulaHost(formula, text => {
+                rewriteXlsxFormulaExternalReferenceIndex(text, removedIndex, () => { linked = true });
+                return text;
+            });
+            if (!linked) continue;
+            const ref = getOoxmlAttribute(cell, '', 'r') ?? '';
+            if (protection && ['true','1'].includes(getOoxmlAttribute(protection, '', 'sheet')))
+                throw new Error('Cannot break links on a protected sheet: '+ref);
+            if ((getOoxmlAttribute(formula, '', 't') ?? 'normal') !== 'normal' || getOoxmlAttribute(formula, '', 'ref'))
+                throw new Error('Cannot break an external link inside a formula group: '+ref);
+            const cache = firstOoxmlElement(cell, ns, 'v');
+            const type = getOoxmlAttribute(cell, '', 't') ?? 'n';
+            if (!cache || (type !== 'str' && !cache.children.some(n => (n.kind === 'text' || n.kind === 'cdata') && n.value.trim())))
+                throw new Error('Missing saved value for linked formula: '+ref);
+            cell.children.splice(cell.children.indexOf(formula), 1);
+            changed = true;
+        }
+    }
+    return changed;
+}
+export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedIndex, freeze) {
     if (!Number.isSafeInteger(removedOneBasedIndex) || removedOneBasedIndex <= 0) {
         throw new TypeError(`XLSX external reference index must be positive: ${removedOneBasedIndex}`);
     }
@@ -491,9 +526,12 @@ export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedInde
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
         const document = readXlsxPartTree(entries, partPath);
-        let changed = false;
+        let changed = freeze?.worksheets.has(partPath) && freezeLinkedCells(document, freeze.namespace, removedOneBasedIndex);
+        const unresolved = freeze ? () => {
+            throw new Error('Cannot keep values for an external link outside ordinary worksheet cells: '+partPath);
+        } : undefined;
         visitFormulaElements(document, (element) => {
-            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaExternalReferenceIndex(text, removedOneBasedIndex)) || changed;
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaExternalReferenceIndex(text, removedOneBasedIndex, unresolved)) || changed;
         });
         if (!changed)
             continue;
@@ -502,7 +540,7 @@ export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedInde
     }
     return Object.freeze(changedParts);
 }
-export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBasedIndex) {
+export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBasedIndex, onRemoved) {
     let output = '';
     let index = 0;
     while (index < formula.length) {
@@ -515,7 +553,7 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBase
         if (formula[index] === "'") {
             const token = quotedSheetToken(formula, index);
             if (token) {
-                output += rewriteExternalToken(token.value, removedOneBasedIndex, true);
+                output += rewriteExternalToken(token.value, removedOneBasedIndex, true, onRemoved);
                 output += '!';
                 index = token.end + 1;
                 continue;
@@ -524,7 +562,7 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBase
         if (formula[index] === '[') {
             const token = unquotedExternalToken(formula, index);
             if (token) {
-                output += rewriteExternalToken(token.value, removedOneBasedIndex, false);
+                output += rewriteExternalToken(token.value, removedOneBasedIndex, false, onRemoved);
                 output += '!';
                 index = token.end + 1;
                 continue;
@@ -535,13 +573,15 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBase
     }
     return output;
 }
-function rewriteExternalToken(value, removedIndex, quoted) {
+function rewriteExternalToken(value, removedIndex, quoted, onRemoved) {
     const match = /^\[(\d+)\](.*)$/u.exec(value);
     if (!match)
         return quoted ? quoteSheetToken(value) : value;
     const index = Number(match[1]);
-    if (index === removedIndex)
+    if (index === removedIndex) {
+        onRemoved?.();
         return '#REF';
+    }
     const rewritten = index > removedIndex ? `[${index - 1}]${match[2]}` : value;
     return quoted ? quoteSheetToken(rewritten) : rewritten;
 }

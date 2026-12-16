@@ -303,7 +303,10 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
 
   const grid = ['sheet.setCell','sheet.setTypedCell','sheet.setRange'].includes(input.kind);
   const targets = shared ?? (grid ? sourceCellTargets(working.ast, input) : undefined);
-  const apply = grid && working.ast.sharedStrings.length ? entries => {
+  let linkedSource;
+  const apply = command.kind==='workbook.refreshLinkedWorkbook' ? entries => {
+    linkedSource=sourceEdit.apply(entries);
+  } : grid && working.ast.sharedStrings.length ? entries => {
     sourceEdit.apply(entries);
     synchronizeSharedStringCounts(entries);
   } : sourceEdit.apply;
@@ -312,6 +315,17 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
     const calculated = recalculateXlsxAst(ast, { automatic: true }, options);
     ast = calculated.ast;
     changedParts = Object.freeze([...new Set([...changedParts, ...calculated.changedParts])].sort());
+  }
+  if (linkedSource) {
+    const references=[];
+    for (const sheet of ast.worksheets.values()) for (const cell of sheet.cells) {
+      if (cell.formula?.text?.includes('['+linkedSource.index+']')) references.push([sheet.id,cell.reference]);
+    }
+    if (references.length) {
+      const calculated=recalculateXlsxAst(ast,{references},{...options,linkedSource});
+      ast=calculated.ast;
+      changedParts=Object.freeze([...new Set([...changedParts,...calculated.changedParts])].sort());
+    }
   }
   const { nodeId, property } = sourceEdit;
   const changed = changedParts.length > 0;
@@ -416,7 +430,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       if (readPolicy==='current') {
         // A filter can inherit a range from an earlier command. Pivot and
         // consolidation sources can belong to sheets other than the target.
-        const areas=nested.kind==='sheet.consolidateRanges' ? nested.sources :
+        const areas=nested.kind==='sheet.consolidateRanges' ? nested.sources?.filter(source=>source?.snapshot===undefined) :
           [{ sheetId:nested.kind==='sheet.createPivotTable' ? nested.sourceSheetId : nested.sheetId,
             range:nested.range ?? nested.reference ?? (nested.kind==='sheet.setAutoFilterColumn'
               ? working.ast.worksheets.get(nested.sheetId)?.autoFilter?.reference : undefined) }];

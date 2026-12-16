@@ -160,7 +160,7 @@ workbook.rebuildCalculationChain	checkpoint	source	default
 workbook.recalculate	recompute	domain	default|formulaViewport=object
 workbook.refreshLinkedWorkbook	checkpoint	source	base64=string,part=string,path=string
 workbook.removeConnection	checkpoint	source	connectionId=number
-workbook.removeExternalReference	checkpoint	source	externalReferenceId=string
+workbook.removeExternalReference	checkpoint	source	externalReferenceId=string|externalReferenceId=string,keepValues=true,part=string
 workbook.removePivotCache	checkpoint	source	cacheId=number
 workbook.renameDefinedName	checkpoint	source	name=string,newName=string|name=string,newName=string,scopeSheetId=string
 workbook.renameSheet	checkpoint	domain,source	name=string,sheetId=string

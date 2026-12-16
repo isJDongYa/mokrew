@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { containsSubtotal, dataToolContext } from './dataToolsView.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
+import { XLSX_CELL_ERROR_CODES } from '../spreadsheet/cellContent.js';
 import { consolidationNames } from '../spreadsheet/consolidation.js';
 import { xlsxFilterEffectRows } from './worksheetFilters.js';
 import { formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -182,8 +183,33 @@ export function planCategorizedSubtotal(ast, query, formulaEnvironment) {
   return {...plan,levels};
 }
 
+// The source document service projects a bounded rectangle of typed values.
+// Neither filenames nor external formulas are resolved by the target workbook.
+function snapshotValue(item) {
+  const {kind,value,code}=item ?? {};
+  if (kind==='blank') return blank();
+  if (kind==='error' && XLSX_CELL_ERROR_CODES.includes(code)) return {kind,code};
+  if (kind==='number' && Number.isFinite(value) || kind==='boolean' && typeof value==='boolean' ||
+      kind==='text' && typeof value==='string' && value.length<=32767) return {kind,value};
+  throw new TypeError('Invalid consolidation snapshot value');
+}
+
+function capturedSource(from) {
+  const range=parseXlsxCellRangeReference(from.range);
+  const width=range.end.column-range.start.column+1, height=range.end.row-range.start.row+1;
+  const {book,name,values}=from.snapshot ?? {};
+  if (typeof book!=='string'||!book||typeof name!=='string'||!name||width*height>maximumCells||
+      !Array.isArray(values)||values.length!==width*height) throw new TypeError('Invalid consolidation snapshot');
+  const cells=new Map();
+  for (let i=0;i<values.length;i++)
+    cells.set(ref(range.start.row+Math.floor(i/width),range.start.column+i%width),snapshotValue(values[i]));
+  const sheet={id:JSON.stringify([book,from.sheetId]),name};
+  return {sheet,range,width,height,external:true,value:address=>cells.get(address)};
+}
+
 function sourceFor(ast,from,formulaEnvironment) {
   if (typeof from?.sheetId!=='string' || typeof from.range!=='string') throw new TypeError('Invalid consolidation source');
+  if (from.snapshot!==undefined) return capturedSource(from);
   const sheet=ast.workbook.sheets.find(sheet=>sheet.id===from.sheetId) ?? ast.workbook.sheets.find(sheet=>sheet.name===from.sheetId);
   if (!sheet) throw new Error('Unknown source worksheet: '+from.sheetId);
   const context=dataToolContext(ast,{sheetId:sheet.id,range:from.range});
@@ -193,8 +219,8 @@ function sourceFor(ast,from,formulaEnvironment) {
 
 export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
   const operation=operationName(query);
-  if (!Array.isArray(query.sources) || query.sources.length<2) throw new Error('Add two or more source ranges');
-  for (const flag of ['useLeftColumn','useTopRow']) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
+  if (!Array.isArray(query.sources) || query.sources.length<1) throw new Error('Add at least one source range');
+  for (const flag of ['useLeftColumn','useTopRow','link']) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
     throw new TypeError('Invalid consolidation option: '+flag);
   const inputs=[];
   let total=0;
@@ -205,6 +231,9 @@ export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
     inputs.push(source);
   }
   if (new Set(inputs.map(({sheet,range})=>sheet.id+'!'+range.reference)).size!==inputs.length) throw new Error('Source ranges must be distinct');
+  const external=inputs.some(source=>source.external);
+  if (external && query.link===true) throw new Error('An external snapshot cannot supply live references');
+  const linked=!external && query.link!==false;
   const left=query.useLeftColumn===true;
   const top=query.useTopRow===true;
   const rowAxes=new Map();
@@ -221,7 +250,7 @@ export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
   }
   for (const {sheet,range,value,width,height} of inputs) {
     if (width<=Number(left) || height<=Number(top)) throw new Error('Each consolidation range needs at least one value');
-    if (left && top) corner??=value(range.startCell);
+    if (linked && left && top) corner??=value(range.startCell);
     const rows=Array.from({length:height-Number(top)},(_,index)=>{
       const row=range.start.row+index+Number(top);
       const at=ref(row,range.start.column);
@@ -248,14 +277,16 @@ export function planMultiRangeConsolidation(ast,query,formulaEnvironment) {
     matrix.push(item('consolidated',[...(left ? [field(label)] : []),...columns.map(({index:colIndex})=>{
       const items=matching.get(rowIndex+'!'+colIndex);
       if (!items?.length) return field(blank());
+      if (!linked) return field(aggregate(operation,items.map(item=>item.value)));
       const formula=operation+'('+items.map(item=>item.source).join(',')+')';
       if (items.length>255 || formula.length>8192) throw new RangeError('Too many references for one consolidation result');
       return field(aggregate(operation,items.map(item=>item.value)),formula);
     })]));
   }
   const plan=outputPlan(ast,query,matrix,{sources:inputs.length,operation},inputs,columns.map(({label})=>display(label)));
+  if (external) return plan;
   const refs=inputs.map(({sheet,range})=>Object.freeze({sheet:sheet.name,ref:range.reference}));
-  const dataConsolidate=Object.freeze({function:consolidationNames[operation],topLabels:top,startLabels:left,link:true,
+  const dataConsolidate=Object.freeze({function:consolidationNames[operation],topLabels:top,startLabels:left,link:linked,
     refs:Object.freeze(refs)});
   return {...plan,dataConsolidate};
 }
@@ -298,6 +329,13 @@ export function planCleanupPreview(ast,query) {
 }
 
 export function readXlsxAnalysisTool(ast,query,formulaEnvironment) {
+  if (query.view==='consolidateRanges' && query.captureRange!==undefined) {
+    const {sheet,range,width,height,value}=sourceFor(ast,{sheetId:query.sheetId,range:query.captureRange},formulaEnvironment);
+    if (width*height>maximumCells) throw new RangeError('Source range contains too many cells');
+    const values=Array.from({length:width*height},(_,i)=>snapshotValue(
+      value(ref(range.start.row+Math.floor(i/width),range.start.column+i%width))));
+    return {name:sheet.name,range:range.reference,values};
+  }
   if (query.view==='cleanupPreview') return planCleanupPreview(ast,query);
   const plan=query.view==='categorizedSubtotal' ? planCategorizedSubtotal(ast,query,formulaEnvironment) : planMultiRangeConsolidation(ast,query,formulaEnvironment);
   return {...plan.meta,schema:plan.schema,destination:plan.destination,rowCount:plan.rows.length,collisions:plan.collisions.slice(0,80),

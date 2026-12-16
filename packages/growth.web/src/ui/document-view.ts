@@ -2982,7 +2982,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               (sheet,cell) => { sheetView?.locate(sheet,cell); },tool==='pivotChart');
           } else if (tool === 'subtotal' || tool === 'consolidate' || tool === 'cleanup') {
             const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
-            openSheetAnalysisTool(app, anchor, tool, selection.sheet, selection.range, sources, read, apply, locate);
+            openSheetAnalysisTool(app, anchor, tool, selection.sheet, selection.range, sources, read, apply, locate, {
+              scope,editor:Boolean(tab.localFile),pick:change=>sheetView?.pickLocalRange(change,true),
+              revision:()=>!disposed&&document?.id===scope.id&&document.mode==='edit'?document.revision:undefined,
+            });
           } else openSheetDataTool(app, anchor, tool, selection.sheet, selection.range, read, apply, locate,change=>sheetView?.pickLocalRange(change));
         }, obj(snapshot.workbook).revisionHistory ? anchor => showSheetRevisionHistory(anchor.getBoundingClientRect()) : undefined,
           { open: showSheetAnnotations, available: hasSheetAnnotations() }, transformSheetSelection, sheetClipboard, fillSheetSelection,

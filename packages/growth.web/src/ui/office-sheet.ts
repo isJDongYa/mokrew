@@ -862,7 +862,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.action(['排序', 'Sort'],'arrow-down-up',anchor=>sort(anchor,'quick'),{disabled:!canSort}),
         sortOptions());
   const books=workbookTools(tools,view.localData,sheets,selected,structureLocked);
-  const localPanels=localSheetPanels(view,sheets,sheet,selected,!sheetId||sheetProtected);
+  const localPanels=localSheetPanels(view,sheets,sheet,selected,!sheetId||sheetProtected,formulaTools.pick,formulaTools.read);
   const duplicateTools=sheetDuplicates({tools,selected,read:formulaTools.read,pick:formulaTools.pick,
     preview:formulaTools.previewSort,sheets,locked:structureLocked});
   const rangeTools=rangeOperations(tools,formulaTools.read,sheets,selected);
@@ -890,6 +890,21 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   },{disabled:!target});
   outputs.setAttribute('aria-haspopup','menu');
   const advancedSplit=sheetAdvancedSplit(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
+  const textColumns=()=>{
+    const disabled=!target||sheetProtected;
+    const launch=(mode:'split'|'smartSplit',anchor:HTMLElement)=>{
+      const selection=selected();
+      if(selection&&!disabled)dataTool(mode,anchor,selection);
+    };
+    const main=tools.action(['分列','Text to columns'],'columns-2',anchor=>launch('split',anchor),{disabled});
+    const choices=tools.menu(['分列选项','Text to columns options'],'chevron-down',[
+      {label:tools.label(['分列','Text to columns']),icon:'columns-2',disabled,run:()=>launch('split',main)},
+      {label:tools.label(['智能分列','Smart text to columns']),icon:'scan-text',disabled,run:()=>launch('smartSplit',main)},
+      {...advancedSplit,disabled:disabled||advancedSplit.disabled},
+    ]);
+    choices.disabled=disabled;
+    return dataSplit(main,choices);
+  };
   const annotationActions=sheetAnnotationTools(tools,selected,formulaTools.read,rangeTools.batch,formulaTools.pick);
   const fileLinks=sheetFileLinks(tools,selected,formulaTools.read,rangeTools.batch,next=>{
     let directory='';
@@ -1463,7 +1478,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.group(['排序与筛选', 'Sort and filter'],toggleFilter(true),filterState(),sortSplit(true)),
       tools.group(['数据工具', 'Data tools'],
       tools.menu(['重复项','Duplicates'],'copy',duplicateTools.menu),
-      localPanels.lookup(),launchTool('split', ['分列', 'Text to columns'], 'columns-2'),
+      localPanels.lookup(),textColumns(),
       dataSplit(tools.action(['有效性','Data validation'], 'list-checks', anchor => {
         const selection=selected();
         if(selection)editDataValidation(anchor,selection);
@@ -1478,12 +1493,12 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           const selection=selected();if(selection)editDataValidation(document.body,selection,'clearCircles');
         }},
       ])),directionFill(),
-        tools.action(['高级分列','Advanced text to columns'],'columns-2',()=>advancedSplit.run(),{disabled:!target||sheetProtected}),
         launchTool('smartFill',['智能填充','Smart fill'],'sparkles'),
       tools.action(['下拉列表','Drop-down list'],'list',anchor=>{
         const selection=selected();
         if(selection)editDataValidation(anchor,selection,true);
       },{disabled:!sheetId || sheetProtected}),),
+      tools.group(['链接','Links'],books.editLinks()),
       tools.group(['整理记录','Organize records'],
       launchTool('remove', ['删除重复项', 'Remove duplicates'], 'list-filter'),
       launchTool('inspect', ['检查重复值', 'Inspect duplicate values'], 'scan-search'),

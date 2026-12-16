@@ -32,6 +32,7 @@ export function dataToolContext(ast, edit) {
 }
 
 import {fixedWidthColumns} from './columnBreaks.js';
+import {smartSplitter} from './smartSplit.js';
 
 export function planTextToColumns(ast, edit, formulaEnvironment) {
   const { sheet, range, cells, width } = dataToolContext(ast, edit);
@@ -40,13 +41,26 @@ export function planTextToColumns(ast, edit, formulaEnvironment) {
   if (edit.columns!==undefined && (!Array.isArray(edit.columns) || edit.columns.some(type=>!supportedTypes.has(type))))
     throw new Error('Unknown XLSX text-to-columns column type');
   if (edit.collapse!==undefined && typeof edit.collapse!=='boolean') throw new TypeError('Invalid delimiter collapse option');
-  const fixed = edit.breaks===undefined?undefined:fixedWidthColumns(edit.breaks);
-  const delimiter = edit.delimiter;
+  const fixed = edit.smart!==undefined?smartSplitter(edit.smart):edit.breaks===undefined?undefined:fixedWidthColumns(edit.breaks);
   const qualifier = edit.qualifier === 'none' ? undefined : (edit.qualifier ?? '"');
-  if (!fixed && (typeof delimiter !== 'string' || Array.from(delimiter).length !== 1 || /[\r\n]/u.test(delimiter)
-    || qualifier === delimiter || qualifier !== undefined && !['"', "'"].includes(qualifier))) {
+  const delimiters = edit.delimiters ?? [edit.delimiter];
+  if (!fixed && (!Array.isArray(delimiters) || delimiters.length>64 || !delimiters.length ||
+      delimiters.some(c=>typeof c!=='string'||Array.from(c).length!==1||(edit.allowLineBreaks?c==='\r':/[\r\n]/u.test(c))||c===qualifier)
+      || qualifier !== undefined && !['"', "'"].includes(qualifier))) {
     throw new TypeError('Invalid XLSX field delimiter or qualifier');
   }
+  const separators = fixed ? undefined : new Set(delimiters);
+  if(edit.defaultType!==undefined&&!['auto','text'].includes(edit.defaultType))
+    throw new TypeError('Invalid default split column type');
+  for(const key of ['detectDates','trailingMinus','reviewFormatted','allowLineBreaks'])
+    if(edit[key]!==undefined&&typeof edit[key]!=='boolean')throw new TypeError('Invalid split option '+key);
+  if(edit.dateOrders!==undefined&&(!Array.isArray(edit.dateOrders)||edit.dateOrders.length>MAX_XLSX_COLUMN||
+      edit.dateOrders.some(order=>!['YMD','YDM','MDY','MYD','DMY','DYM'].includes(order))))
+    throw new TypeError('Invalid XLSX split date order');
+  if(edit.joinAfter!==undefined&&(!Array.isArray(edit.joinAfter)||edit.joinAfter.length>16383||
+      edit.joinAfter.some(n=>!Number.isSafeInteger(n)||n<1||n>16383)||fixed||delimiters.length!==1))
+    throw new Error('Invalid joined delimiters');
+  const joined=new Set(edit.joinAfter);
   const target = parseXlsxCellReference(edit.destination || range.startCell);
   const raw = [];
   let fieldCount = 0;
@@ -55,13 +69,23 @@ export function planTextToColumns(ast, edit, formulaEnvironment) {
     let tokens;
     const cell=cells.get(ref);
     const text=cell?String(scalarValue(cell,ast.sharedStrings)??''):'';
-    try { tokens = fixed?fixed(text):tokenize(text, delimiter, qualifier, edit.collapse === true) }
+    try {
+      // In the wizard, a row without the selected separator is a single field.
+      // A quoted comma list must remain readable while only Tab is selected.
+      tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some(c=>text.includes(c))
+        ? [text] : tokenize(text,separators,qualifier,edit.collapse===true);
+    }
     catch (error) { throw new Error(ref + ' · ' + error.message) }
+    if(joined.size)tokens=tokens.reduce((output,part,i)=>{
+      if(joined.has(i))output[output.length-1]+=delimiters[0]+part;
+      else output.push(part);
+      return output;
+    },[]);
     if(tokens.length*(range.end.row-range.start.row+1)>limit)throw new RangeError('Too many split fields');
     raw.push({ ref, tokens });
     fieldCount = Math.max(fieldCount, tokens.length);
   }
-  const types = Array.from({length:fieldCount}, (_, index) => edit.columns?.[index] ?? 'text');
+  const types = Array.from({length:fieldCount}, (_, index) => edit.columns?.[index] ?? (edit.defaultType==='auto'?'auto':'text'));
   const outputIndexes = types.flatMap((type, index) => type === 'skip' ? [] : [index]);
   const rowCount = raw.length;
   if (!outputIndexes.length) throw new Error('Select at least one destination column');
@@ -70,22 +94,47 @@ export function planTextToColumns(ast, edit, formulaEnvironment) {
       || rowCount * widthOutput > limit) throw new RangeError('XLSX text-to-columns output exceeds the worksheet or operation size');
   const destination=address(target.row,target.column);
   const review=delimitedTarget(ast,{sheetId:sheet.id,startCell:destination,rowCount,columnCount:widthOutput},
-    {inPlace:destination===range.startCell,input:[range.reference,types,raw]});
+    {inPlace:destination===range.startCell,input:[range.reference,types,raw,edit.dateOrders,edit.trailingMinus,edit.detectDates]});
+  let hasFormattedTarget=false;
   const rows = raw.map(({ref,tokens}, row) => {
     const fields = outputIndexes.map((index, column) => {
       const slot = address(target.row + row, target.column + column);
-      try { return { cell:slot, token:tokens[index] ?? '', content: splitContent(tokens[index] ?? '', types[index],ast.workbook.properties.dateSystem) } }
+      const token=tokens[index] ?? '';
+      try {
+        const type=types[index],dateSystem=ast.workbook.properties.dateSystem;
+        const existing=cells.get(slot);
+        if(edit.reviewFormatted&&existing?.styleIndex&&slot!==ref)hasFormattedTarget=true;
+        let value=type==='date'&&token&&edit.dateOrders?.[index]?orderedDate(token,edit.dateOrders[index]):token;
+        if(edit.trailingMinus&&(type==='number'||type==='auto')&&/^\s*\d+(?:\.\d+)?-\s*$/u.test(value))
+          value='-'+value.trim().slice(0,-1);
+        if(edit.detectDates&&type==='auto'){
+          const match=/^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/u.exec(value.trim());
+          if(match){
+            try{
+              const serial=xlsxDateTimeToSerial({year:+match[1],month:+match[3],day:+match[4]},dateSystem);
+              return {cell:slot,token,content:{kind:'number',value:serial},date:true};
+            }catch{ /* An unrecognized calendar date stays text in General. */ }
+          }
+        }
+        return {cell:slot,token,content:splitContent(value,type,dateSystem)};
+      }
       catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + error.message) }
     });
     return { ref, fields };
   });
-  const dateRanges=[];
+  const dateRanges=[],textRanges=[];
   for (const [column,index] of outputIndexes.entries()) {
-    if (types[index]!=='date') continue;
+    // A column explicitly set to Text must remain text on later edits.
+    // Don't reformat implicit string columns in older agent commands.
+    if (edit.columns?.[index]==='text') {
+      const first=rows[0].fields[column].cell,last=rows.at(-1).fields[column].cell;
+      textRanges.push(first===last?first:first+':'+last);
+    }
+    if (types[index]!=='date'&&!(edit.detectDates&&types[index]==='auto')) continue;
     let first;
     for (let row=0;row<=rows.length;row++) {
       const field=rows[row]?.fields[column];
-      if(field&&field.content.kind!=='blank'){first??=field.cell;continue}
+      if(field&&field.content.kind!=='blank'&&(field.date||types[index]==='date')){first??=field.cell;continue}
       if(first){
         const last=rows[row-1].fields[column].cell;
         dateRanges.push(first===last?first:first+':'+last);
@@ -93,10 +142,10 @@ export function planTextToColumns(ast, edit, formulaEnvironment) {
       }
     }
   }
-  return { sheet, range, rows, ...review, types, outputIndexes, destination, dateRanges };
+  return { sheet, range, rows, ...review, types, outputIndexes, destination, dateRanges, textRanges, hasFormattedTarget };
 }
 
-function tokenize(value, delimiter, qualifier, collapse) {
+function tokenize(value, separators, qualifier, collapse) {
   const characters = Array.from(value);
   const tokens = [];
   let current = '';
@@ -111,11 +160,11 @@ function tokenize(value, delimiter, qualifier, collapse) {
       } else current += character;
       continue;
     }
-    if (character === delimiter) {
+    if (separators.has(character)) {
       tokens.push(current);
       current = '';
       closed = false;
-      while (collapse && characters[cursor + 1] === delimiter) cursor += 1;
+      while (collapse && separators.has(characters[cursor + 1])) cursor += 1;
       continue;
     }
     if (closed || /[\r\n]/u.test(character)) throw new Error('Unexpected content after a quoted field or unquoted line break');
@@ -125,6 +174,20 @@ function tokenize(value, delimiter, qualifier, collapse) {
   if (quoted) throw new Error('Unclosed quote');
   tokens.push(current);
   return tokens.map(token=>token.replace(/\r\n?/gu,'\n'));
+}
+
+function orderedDate(token, order) {
+  const text=token.trim();
+  const match=/^(\d{1,4})([-/.])(\d{1,4})\2(\d{1,4})$/u.exec(text);
+  let parts;
+  if(match)parts=[match[1],match[3],match[4]];
+  else if(/^\d{8}$/u.test(text)) {
+    let pos=0;
+    parts=Array.from(order,c=>{const start=pos;pos+=c==='Y'?4:2;return text.slice(start,pos)});
+  }else throw new Error('Invalid split date for '+order);
+  const [y,m,d]=Array.from('YMD',c=>parts[order.indexOf(c)]);
+  if(y.length!==4||m.length>2||d.length>2)throw new Error('Invalid split date for '+order);
+  return [y,m,d].join('-');
 }
 
 export function splitContent(token, type, dateSystem=undefined) {
@@ -324,8 +387,18 @@ export function readXlsxDataTool(ast, request, formulaEnvironment) {
     return { retained:retained.length, removed:duplicates.reduce((total, group)=>total+group.rows.length-1,0),
       groups:duplicates.slice(0,120),columns,headers };
   }
-  const { rows, types, outputIndexes, collisions, destination, targetDigest, collisionCount } = planTextToColumns(ast, edit, formulaEnvironment);
-  return { types, outputIndexes, destination, rowCount:rows.length, collisionCount, collisions, targetDigest,
+  if (view==='textToColumns' && request.previewSource===true) {
+    const {sheet,range,cells,width,height}=dataToolContext(ast,edit);
+    if(width!==1)throw new Error('XLSX text-to-columns source must contain exactly one column');
+    assertXlsxPasteValues(ast,sheet.id,range,formulaEnvironment);
+    const rows=Array.from({length:Math.min(height,80)},(_,i)=>{
+      const ref=address(range.start.row+i,range.start.column),cell=cells.get(ref);
+      return {ref,text:cell?String(scalarValue(cell,ast.sharedStrings)??''):''};
+    });
+    return {rows,rowCount:height};
+  }
+  const { rows, types, outputIndexes, collisions, destination, targetDigest, collisionCount, hasFormattedTarget } = planTextToColumns(ast, edit, formulaEnvironment);
+  return { types, outputIndexes, destination, rowCount:rows.length, collisionCount, collisions, targetDigest, hasFormattedTarget,
     rows:rows.slice(0,80).map(({ref,fields}) => ({ref, fields:fields.map(({cell, token, content}) => ({
       cell, token, type:content.kind, value:content.kind === 'inlineString' ? content.value.text : content.value ?? content.iso ?? null,
     }))})) };

@@ -5,6 +5,10 @@ import {decodeSpreadsheetText} from './spreadsheetText.js';
 import {attr,children,flag,structure,text,type Archive,type Element,type Profile} from './linkedExtension.js';
 import {alternateNs,child,one,string,uint,x14,type SourceFeature} from './sourceExtensionHost.js';
 
+// WPS can preserve the sheet name without a usable location. This is
+// metadata only. It must never be resolved relative to the open document.
+export const missingWorkbookPath='http://schemas.microsoft.com/office/2006/relationships/xlExternalLinkPath/xlPathMissing';
+
 type Path={id:string;type:string;target:string;targetMode:string};
 type Choice={selected:number|'fallback'|null;choices:{requires:{namespace:string}[]}[]};
 const supported=new Set([...SUPPORTED_XLSX_NAMESPACES,alternateNs]);

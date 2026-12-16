@@ -1,6 +1,8 @@
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button,element,field,input } from './dom.js';
 import { object,records,stringValue,type Fields,type OfficeTools } from './office-ribbon.js';
+import { openLookupEntry } from './sheet-lookup-entry.js';
+import type { RangePicker } from './sheet-page-setup.js';
 import type { OfficeView, SheetSelection } from './office-workbench.js';
 
 export function gridValue(cell:Fields):string|number|boolean|null{
@@ -36,7 +38,8 @@ export function selectField(label:string,items:[string,string][],selected?:strin
   return control;
 }
 
-export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean){
+export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean,
+  pick:RangePicker,read:(fields:Fields)=>Promise<Fields>){
   const {tools}=view;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const sheetId=stringValue(sheet.id);
@@ -100,63 +103,8 @@ export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,se
       element('small','muted',t('设置区域格式，保留原表结构。','Formats cells and retains the existing table structure.')));
     p.body.oninput=()=>tools.app.act(repaint);p.open();tools.app.act(repaint);
   },{disabled});
-  const lookup=()=>tools.action(['查找录入','Lookup and fill'],'search',anchor=>{
-    const names=sheets.map(s=>[stringValue(s.id),stringValue(s.name)] as [string,string]);
-    const stages=[t('查找表','Lookup sheet'),t('录入表','Destination sheet')].map((name,i)=>{
-      const target=selectField(name,names,sheetId);
-      const range=input(name+t('范围',' range'),selected()?.range);
-      const key=selectField(name+t('匹配字段',' key'),[]);
-      const val=selectField(i?t('录入字段','Output column'):t('返回字段','Return column'),[]);
-      const page=element('div','sheet-local-body');
-      page.append(field(name,target),field(range.placeholder,range),field(key.ariaLabel!,key),field(val.ariaLabel!,val));
-      const refresh=()=>{
-        const b=sheetRange(range.value.trim());
-        const cols=b&&!b.sheet?Array.from({length:Math.min(64,b.end.column-b.start.column+1)},(_,j)=>b.start.column+j):[];
-        for(const c of [key,val])c.replaceChildren(...cols.map(k=>new Option(sheetColumn(k),String(k))));
-        val.selectedIndex=cols.length-1;
-      };
-      refresh();range.oninput=refresh;
-      return {page,target,range,key,val};
-    });
-    const check=(i:number)=>{
-      const s=stages[i]!,b=sheetRange(s.range.value.trim());
-      if(!b||b.sheet||b.start.row===b.end.row||b.end.column-b.start.column>=64||b.end.row-b.start.row>1000||s.key.value===s.val.value)
-        throw new Error(t('请选择含标题、两个不同字段及最多 1000 条记录的区域。','Include headers, two different columns and up to 1000 records.'));
-      return {...s,b};
-    };
-    const load=async(i:number)=>{
-      const {target,b,val,key}=check(i);
-      const rows:Map<number,unknown>[]=[];
-      for(let row=b.start.row+1;row<=b.end.row;row+=64){
-        const result=await view.sheetData('grid',{sheet:target.value,rowStart:row,rowCount:Math.min(64,b.end.row-row+1),
-          columnStart:b.start.column,columnCount:b.end.column-b.start.column+1});
-        for(const line of records(result.rows))rows.push(new Map(records(line.cells).map(c=>[Number(c.column),gridValue(c)])));
-      }
-      return rows.map((line,j)=>({key:stringValue(line.get(Number(key.value))).trim().toLocaleLowerCase(),
-        value:line.get(Number(val.value)),row:b.start.row+1+j}));
-    };
-    let step=0;
-    const next=t('下一步','Next'),finish=t('确认录入','Fill matches');
-    const p=localPanel(tools,anchor,t('查找录入','Lookup and fill'),next,async()=>{
-      check(step);
-      if(!step){step=1;show();return}
-      const s=check(1),id=s.target.value,col=sheetColumn(Number(s.val.value));
-      if(object(sheets.find(w=>w.id===id)?.protection).sheet)throw new Error(t('录入表受保护','Destination is protected'));
-      const values=new Map<string,unknown>();
-      for(const {key,value} of await load(0))if(key&&!values.has(key))values.set(key,value);
-      const commands=(await load(1)).filter(r=>values.has(r.key)).map(r=>({kind:'sheet.setRange',sheet:id,startCell:col+r.row,values:[[values.get(r.key)??null]]}));
-      if(!commands.length)throw new Error(t('没有匹配记录。','No matches.'));
-      if(!p.panel.isConnected)return;
-      await tools.dispatch({kind:'document.batch',commands});p.close();
-    });
-    const back=button(t('上一步','Back'),()=>{step=0;show()});
-    p.actions.prepend(back);
-    const show=()=>{
-      p.body.replaceChildren(element('strong','',(step+1)+' / 2'),stages[step]!.page);
-      p.status.textContent=t('首行作为标题。重复键取第一条，匹配行覆盖目标值。','Headers in row one. First match replaces the destination value.');
-      back.hidden=!step;p.action.textContent=step?finish:next;p.action.ariaLabel=p.action.textContent;
-    };
-    show();p.open();
+  const lookup=()=>tools.action(['查找录入','Lookup and fill'],'search',()=>{
+    openLookupEntry(tools,sheetId,sheets,pick,read);
   },{disabled});
   return {beautify,watermark,lookup};
 }
