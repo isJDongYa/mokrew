@@ -17,6 +17,11 @@ export function create(drawing?: CanvasEnvironment, files?: Pick<FileEnvironment
   const workbookSessions = new Map<string, () => number>();
   const openWorksheetCount = () => [...workbookSessions.values()].reduce((total, count) => total + count(), 0);
   return new NativeFormat('xlsx', {
+    policy: target => [
+      {rule:'date-epoch',behavior:'workbook-date-system',basis:'document'},
+      {rule:'calculation',behavior:'workbook-calculation-mode',basis:'document'},
+      {rule:'grid',behavior:target.purpose === 'print' ? 'print-bands' : 'worksheet-view',basis:'standard'},
+    ],
     originalIfUnchanged: true,
     async open({ id, name, path, bytes, password, isolatedRead }) {
       const compound = inspectOfficeCompoundContainer(bytes);

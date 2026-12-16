@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { demandedPredecessors, canonicalCell, cellKey, reverseDependencies, formulaDependents, affectedFormulaCells, executionOrder } from './dependencySchedule.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
 import { localCall, localFunctions } from './formulaLocal.js';
 import { entityMember, localEntity } from './formulaMembers.js';
@@ -197,7 +198,6 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
     const reuse = options.references && options.bindingPlan;
     const formulas = reuse ? bindFormulaPlan(reuse.formulas,sheetById) : new Map();
     const graph = reuse?.graph ?? new Map();
-    const reverseGraph = reuse?.reverseGraph ?? new Map();
     const dependencyAreas = reuse?.dependencyAreas ?? new Map();
     const wideRanges = reuse?.wideRanges ?? new Map();
     const volatileReferences = reuse?.volatileReferences ?? [];
@@ -324,7 +324,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
             graph.set(member.key, [key]);
         }
     }
-    return {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, reverseGraph, dependencyAreas,
+    return {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, dependencyAreas,
         wideRanges, volatileReferences, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers};
 }
@@ -345,35 +345,19 @@ export function planXlsxCalculationChain(input) {
 }
 
 export function calculateXlsxModel(workbook, models, sharedStrings, options = {}) {
-    const {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, reverseGraph, dependencyAreas,
+    const {signal, progress, sheets, sheetById, referenceContext, cells, reuse, formulas, graph, dependencyAreas,
         wideRanges, volatileReferences, versions, sensitive, diagnostics, parsedFormulas, scalarOnly, results, storedValue,
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers} =
         indexXlsxModel(workbook, models, sharedStrings, options);
-    if (!reuse) for (const [formulaKey, dependencies] of graph) {
-        for (const dependency of dependencies) {
-            const dependents = reverseGraph.get(dependency) ?? [];
-            dependents.push(formulaKey);
-            reverseGraph.set(dependency, dependents);
-        }
-    }
-    if (!reuse) for (const [key, dependents] of reverseGraph)
-        reverseGraph.set(key, Object.freeze([...new Set(dependents)].sort()));
-    if (reuse && options.captureBindings) options.captureBindings({...reuse,versions,sensitive});
-    if (!reuse && scalarOnly && options.captureBindings) {
-        const bindings = new Map();
-        for (const [key,{item,cell,text,ast,error}] of formulas) {
-            bindings.set(key,{sheetId:item.sheet.id,row:cell.row,column:cell.column,text,ast,error});
-        }
-        options.captureBindings({formulas:bindings,versions,sensitive,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,
-            diagnostics:diagnostics.slice()});
-    }
+    const reverseGraph = reuse?.reverseGraph ?? reverseDependencies(graph, signal);
+    const bindingDiagnostics = options.captureBindings ? diagnostics.slice() : undefined;
     const state = new Map();
     const order = [];
     let calculationTime;
     const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock.now() } : undefined;
     const hyperlinkTargets = new Map();
     const context = {
-        workbook, sharedStrings, formulas, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(),
+        workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(),
         resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
         forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(), entityResults: new Map(),
@@ -427,7 +411,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     }
     const targets = changed === undefined ? [...formulas.keys()].filter(key => !options.sheetId || formulas.get(key).item.sheet.id === options.sheetId)
         : [...new Set([...changed.map(([sheetId, reference]) => cellKey(sheetId, canonicalCell(reference))),
-            ...affectedFormulaCells(changed, reverseGraph, wideRanges)])].filter(key => formulas.has(key));
+            ...affectedFormulaCells(changed, reverseGraph, wideRanges, signal)])].filter(key => formulas.has(key));
     const active = targets.filter(key => !options.skipDataTables || formulas.get(key).cell.formula.kind !== 'dataTable');
     calculateXlsxNumericIterations(workbook.calculation,active,graph,reverseGraph,formulas,cells,(key,iterationGuesses)=>{
         const formula=formulas.get(key);
@@ -449,6 +433,18 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         context.resolvedAddresses = undefined;
     }
     progress('calculate',active.length,active.length);
+    signal?.throwIfAborted();
+    // Publish a complete binding plan only after evaluation and cancellation checks.
+    if (reuse && options.captureBindings) options.captureBindings({...reuse,versions,sensitive});
+    if (!reuse && scalarOnly && options.captureBindings) {
+        const bindings = new Map();
+        for (const [key,{item,cell,text,ast,error}] of formulas) {
+            bindings.set(key,{sheetId:item.sheet.id,row:cell.row,column:cell.column,text,ast,error});
+        }
+        options.captureBindings({formulas:bindings,versions,sensitive,graph,reverseGraph,dependencyAreas,wideRanges,volatileReferences,
+            diagnostics:bindingDiagnostics});
+    }
+
     return Object.freeze({
         results,
         arrayFollowers,
@@ -495,61 +491,9 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     });
 }
 
-// Topologically visit *requested* formulas, never pre-evaluate the unused
-// side of a lazy branch on another sheet. Cycles still use the evaluator's
-// dynamic branch check or the configured numerical iteration policy.
-function executionOrder(active, graph, signal) {
-    const pending = new Set(active);
-    const output = [];
-    for (const root of active) {
-        if (!pending.delete(root)) continue;
-        const stack = [{key:root,index:0,edges:graph.get(root) ?? []}];
-        while (stack.length) {
-            const current = stack.at(-1);
-            if (current.index === current.edges.length) {
-                output.push(current.key);
-                stack.pop();
-                continue;
-            }
-            const child = current.edges[current.index++];
-            if (pending.delete(child)) {
-                if ((pending.size & 1023) === 0) signal?.throwIfAborted();
-                stack.push({key:child,index:0,edges:graph.get(child) ?? []});
-            }
-        }
-    }
-    return output;
-}
-
 function containsSourceCell(range, cell) {
     return !!cell && cell.row >= range.start.row && cell.row <= range.end.row
         && cell.column >= range.start.column && cell.column <= range.end.column;
-}
-
-function formulaDependents(key, reverseGraph, wideRanges) {
-    const split = key.lastIndexOf('!');
-    const ranges = wideRanges.get(key.slice(0, split));
-    if (!ranges?.length) return reverseGraph.get(key) ?? Object.freeze([]);
-    const cell = parseXlsxCellReference(key.slice(split + 1));
-    const direct = new Set(reverseGraph.get(key) ?? []);
-    for (const { key: dependent, area } of ranges) if (xlsxAreaContains(area, cell.row, cell.column)) direct.add(dependent);
-    return Object.freeze([...direct].sort());
-}
-
-function affectedFormulaCells(references, reverseGraph, wideRanges) {
-    if (!Array.isArray(references))
-        throw new TypeError('XLSX affectedBy references must be an array');
-    const output = new Set();
-    const pending = references.map(([sheetId, reference]) => cellKey(sheetId, canonicalCell(reference)));
-    for (let index = 0; index < pending.length; index++) {
-        const current = pending[index];
-        if (output.has(current))
-            continue;
-        output.add(current);
-        for (const dependent of formulaDependents(current, reverseGraph, wideRanges))
-            pending.push(dependent);
-    }
-    return Object.freeze([...output].sort());
 }
 
 export function formulaText(cell) {
@@ -576,6 +520,18 @@ function evaluateCell(key, context) {
     return result;
 }
 
+function unconditionalScalar(key, context) {
+    const binding = context.formulas.get(key);
+    if (!binding?.ast || context.dynamicArrays.has(key) || context.legacyArrays.has(key)) return false;
+    let safe = true;
+    visitXlsxFormula(binding.ast, item => {
+        safe &&= ['number','boolean','text','group','percent','reference','binary','unary'].includes(item.kind)
+            && item.workbook === undefined;
+        return safe;
+    });
+    return safe;
+}
+
 function readCalculatedCell(key, context) {
     const iterationValue = context.iterationGuesses?.get(key);
     if (iterationValue) return iterationValue;
@@ -589,6 +545,15 @@ function readCalculatedCell(key, context) {
     if (context.state.get(key) === 'visiting') {
         context.diagnostics.push(Object.freeze({ kind: 'circular-reference', cell: key }));
         return error('#NUM!');
+    }
+    if (context.callDepth >= 16 && !context.iterationGuesses && !context.draining && context.graph) {
+        const order = demandedPredecessors(key, context.graph, context.state,
+            address => unconditionalScalar(address, context), context.signal);
+        if (order.length) {
+            const isolated = { ...context, draining:true, pending:undefined, callDepth:0 };
+            for (const address of order) readCalculatedCell(address, isolated);
+            return context.results.get(key);
+        }
     }
     if (context.callDepth >= 96) {
         context.diagnostics.push(Object.freeze({kind:'depth-limit',cell:key}));
@@ -3024,13 +2989,6 @@ function compareValues(left, right) {
     const rightNumber = toNumber(right);
     if (leftNumber !== undefined && rightNumber !== undefined) return compareNumbers(leftNumber, rightNumber);
     return toText(left).localeCompare(toText(right), 'und', { sensitivity: 'base' });
-}
-function canonicalCell(reference) {
-    const parsed = parseXlsxCellReference(reference.replaceAll('$', ''));
-    return formatXlsxCellReference(parsed);
-}
-function cellKey(sheetId, reference) {
-    return `${sheetId}!${reference}`;
 }
 function blank() { return Object.freeze({ kind: 'blank' }); }
 // FORMATNUMBER carries presentation on the numeric value. Arithmetic

@@ -334,6 +334,9 @@ try {
       paginationParity: ['./check-xlsx-pagination-parity-desktop.mjs', 'xlsxPaginationParityFixtures', 'checkXlsxPaginationParity'],
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
+      ...(process.env.MOKREW_XLSX_SCENARIO==='session417' ? {
+        session417: ['./check-xlsx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      } : {}),
       astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
       revisionRender: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxRevisionRender'],
       viewportRevision: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxViewportRevision'],

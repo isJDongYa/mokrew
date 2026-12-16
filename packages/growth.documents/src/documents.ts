@@ -1101,7 +1101,13 @@ export class Documents {
 
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
     const execute = () => this.applyChange(id, args, fromAgent, pdfEditor);
-    if (this.get(id).format === 'xlsx') return this.sessions.run(id, execute);
+    if (this.get(id).format === 'xlsx') {
+      // The source projection may be waiting on another workbook. Keep the
+      // destination editable and check both revisions again before applying.
+      if ((args.command as Fields | undefined)?.kind === 'workbook.copyWorksheetFrom')
+        return this.sessions.snapshot(id, execute);
+      return this.sessions.run(id, execute);
+    }
     return this.sessions.edit(id, args, fromAgent, execute);
   }
 
@@ -1771,9 +1777,9 @@ export class Documents {
             const checkBinding = this.sessions.guard(now, engine);
             const content = await readWorkbookAst(args, now, request => engine.project(id, request, context.signal));
             const latest = document(args, context);
-            checkBinding(latest);
             if (latest.id !== id || latest.revision !== revision || latest.version !== version)
               throw Object.assign(new Error('工作簿版本已更改，请重新读取'), { code:'XLSX_STALE_READ' });
+            checkBinding(latest);
             return { document: this.view(now), content };
           };
           const content = entry ? entry.format === 'xlsx' ? await activeWorkbook()
