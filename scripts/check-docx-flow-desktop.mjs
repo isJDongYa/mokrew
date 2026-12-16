@@ -60,6 +60,54 @@ export async function checkDocxFlow(ctx) {
     return {flat,summary,signature:data.pages.map(page=>page.map(p=>[p.start,p.text]))};
   };
   const base=await inspect('baseline',4122);
+  if (process.env.MOKREW_DOCX_417_EDIT==='constraints') {
+    const plan=['WIDOW','ORPHAN','KEEP'].map(label=>({
+      kind:'word.setParagraphFormat',paragraphId:base.flat.find(p=>p.text.startsWith(label+'   block A')).id,
+      paragraphFormat:label==='KEEP'?{keepLines:false}:{widowControl:false},
+    }));
+    function fragments(view) {
+      return ['WIDOW','ORPHAN','KEEP'].map(word=>view.signature.flatMap((page,i)=>{
+        const hits=page.filter(([,text])=>text.includes(word+'   block '));
+        return hits.map(([start,text])=>[i+1,start,(text.match(/block [A-D]/gu)??[]).length]);
+      }));
+    }
+    const grouped=view=>fragments(view).map(group=>group.map(([page,,count])=>[page,count]));
+    assert.deepEqual(grouped(base),[[[4,4]],[[5,2],[6,2]],[[8,4]]]);
+    const waitForLayout=async enabled=>{
+      const expected=enabled?1:2;
+      const selector='p[data-paragraph="'+plan[0].paragraphId+'"]';
+      await until(()=>evaluate('document.querySelectorAll('+JSON.stringify(selector)+').length==='+expected),
+        'reflow after the widow-control edit',60000);
+    };
+    let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name:'document_edit',
+      input:{id,revision:base.summary.revision,requestId:'paragraph-controls',command:{kind:'document.batch',commands:plan}}});
+    if(result.detailResource)result=JSON.parse(host.runtime.resources.bytes(result.detailResource));
+    assert.ok(result.ok,result.text);
+    await waitForLayout(false);
+    const off=await inspect('disabled',4122);
+    const evidence={plan,enabled:fragments(base),disabled:fragments(off)};
+    console.log('controls',JSON.stringify(evidence));
+    assert.deepEqual(grouped(off),[[[3,1],[4,3]],[[5,3],[6,1]],[[7,2],[8,2]]]);
+    assert.equal(digest(),original);
+    await hit('undo controls','.office-quick-actions button[aria-label="撤销"]');
+    await waitForLayout(true);
+    assert.deepEqual((await inspect('undo',4122)).signature,base.signature);
+    await hit('redo controls','.office-quick-actions button[aria-label="重做"]');
+    await waitForLayout(false);
+    assert.deepEqual((await inspect('redo',4122)).signature,off.signature);
+    await saveDocument();
+    await reopenSavedOffice(name,first);
+    id=await activeDocument();
+    await mode();
+    const cold=await inspect('reopen',4122);
+    assert.deepEqual(cold.signature,off.signature);
+    assert.notEqual(digest(),original);
+    if (savedChecklistSamples) {
+      copyFileSync(path,join(savedChecklistSamples,name));
+      writeFileSync(join(savedChecklistSamples,'controls.json'),JSON.stringify({...evidence,original,output:digest()},null,2));
+    }
+    return;
+  }
   const start=base.flat[0].id;
   const tail=base.flat.find(p=>p.text.includes('paragraph 3965')).id;
   const insert=afterParagraphId=>({kind:'word.insertParagraph',afterParagraphId,position:'before',text:''});

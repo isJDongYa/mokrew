@@ -1,4 +1,4 @@
-import { exactLineExtent, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
+import { exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
 import { pageNumberText } from '../../word-page-number.js';
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
@@ -208,6 +208,7 @@ function blockSize(node: HTMLElement) {
   const pitch = node.style.lineHeight.endsWith('pt') ? pixels(parseFloat(node.style.lineHeight)) : parseFloat(style.lineHeight);
   const extent = exact ? exactLineExtent(rect.height,pitch,1/64) : rect.height;
   return { before, after, height: extent + before + after,
+    ...(exact ? {lineGrid:exactLineGrid(rect.height,pitch,1/64)} : {}),
     ...(equationWidth>available+.5?{equationOverflow:{available,required:equationWidth}}:{}),
     ...(available<required && node.tagName==='P' ? {narrow:{available,required}} : {}) };
 }
@@ -811,7 +812,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             if (wrapped) return wrapped.prefix(room, minimumLines, canAdvance);
             viewport.append(probe);
             try {
-              return planWordParagraphSplit(node, probe, width, room, minimumLines, canAdvance);
+              return planWordParagraphSplit(node, probe, width, fragmentRoom(room,size.lineGrid), minimumLines, canAdvance);
             } finally { probe.remove() }
           }
           let part = fitFragment(0);

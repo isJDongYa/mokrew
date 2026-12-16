@@ -16,6 +16,24 @@ export function exactLineExtent(measured:number, pitch:number, quantum:number) {
   return count>0 && Math.abs(measured-count*pitch)<=quantum*count ? count*pitch : measured;
 }
 
+// The layout budget is in authored units. A device can snap every line
+// independently, including inside a multi-column measurement probe.
+export type LineGrid = Readonly<{pitch:number; devicePitch:number}>;
+export function exactLineGrid(measured:number, pitch:number, quantum:number):LineGrid|undefined {
+  const count=Math.round(measured/pitch);
+  if (!(count>0) || !Number.isFinite(count) || exactLineExtent(measured,pitch,quantum)!==count*pitch) return;
+  return {pitch,devicePitch:measured/count};
+}
+
+export function fragmentRoom(room:number, grid?:LineGrid) {
+  if (!grid || !(room>0)) return room;
+  // Use the same tolerance as the final paragraph fit check. Never allow
+  // a measurement probe to pay for another line with accumulated rounding.
+  const lines=Math.floor((room+.05)/grid.pitch);
+  if (!lines) return room;
+  return lines*grid.devicePitch;
+}
+
 // Position within a section is not paragraph identity. Use a logical anchor
 // for a unique paragraph. Repeated fragments remain tied to their flow slots.
 export function reflowKeys(ids:readonly (string|undefined)[]) {

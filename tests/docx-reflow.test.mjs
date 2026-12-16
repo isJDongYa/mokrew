@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {paragraphPlacement,startDocxReflow,reflowKeys,exactLineExtent} from '../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js';
+import {paragraphPlacement,startDocxReflow,reflowKeys,exactLineExtent,exactLineGrid,fragmentRoom} from '../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js';
 
 test('DOCX bands move a feasible keep chain before relaxing the rule on an empty page',()=>{
   const size={height:40,before:0,after:4};
@@ -56,4 +56,17 @@ test('exact pitch survives device rounding while oversized boxes and duplicate a
   assert.equal(layout(100,120).measured,1);
   assert.equal(layout(102,120).reused,1);
   assert.equal(layout(102,121).reused,0);
+});
+
+
+test('exact pitch is converted back to the device grid for paragraph splits only',()=>{
+  const pitch=20*96/72;
+  const grid=exactLineGrid(4*26.671875,pitch,1/64);
+  assert.equal(fragmentRoom(80,grid),3*26.671875);
+  assert.equal(fragmentRoom(2*pitch-1e-9,grid),2*26.671875);
+  assert.equal(fragmentRoom(80-.2,grid),2*26.671875);
+  assert.equal(fragmentRoom(80,exactLineGrid(4*pitch+1,pitch,1/64)),80);
+  assert.equal(fragmentRoom(-1,grid),-1);
+  assert.equal(fragmentRoom(0,grid),0);
+  assert.equal(fragmentRoom(80),80);
 });
